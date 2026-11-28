@@ -24,7 +24,7 @@ __all__ = ["main"]
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8765"
 DEFAULT_POLL_INTERVAL = 1.0
-DEFAULT_HTTP_TIMEOUT = 300.0
+_DEFAULT_HTTP_TIMEOUT = 300.0
 DEFAULT_DEEP_CRAWL_BFS_DEPTH = 2
 
 EXIT_SUCCESS = 0
@@ -32,6 +32,7 @@ EXIT_PARTIAL = 1
 EXIT_USAGE = 2
 EXIT_SERVER_OR_TRANSPORT = 3
 EXIT_SIGINT = 130
+EXIT_PROTOCOL = 4
 
 #: Cap on a single service body the CLI buffers into RAM. Service envelopes are
 #: small JSON; this is a backstop against a hostile payload (no safety imports here).
@@ -242,7 +243,12 @@ def _exit_code_from_body(body: bytes, exit_on: str) -> int:
     try:
         data = json.loads(body)
     except (json.JSONDecodeError, ValueError):
-        return EXIT_SUCCESS
+        # A body that cannot be parsed is an unknown outcome under strict
+        # modes; refusing is correct even though the service said 200.
+        return EXIT_PROTOCOL
+    if not isinstance(data, dict):
+        # A parsed non-dict body is an unknown outcome under strict modes.
+        return EXIT_PROTOCOL
     if exit_on == "partial":
         return EXIT_SUCCESS if bool(data.get("success", True)) else EXIT_PARTIAL
     # exit_on == "any": any individual result carrying an error makes it partial.
@@ -312,7 +318,7 @@ def run_crawl(
 
     own_client = False
     if client is None:
-        client = CrawlClient(base_url=base_url, api_key=api_key, timeout=DEFAULT_HTTP_TIMEOUT)
+        client = CrawlClient(base_url=base_url, api_key=api_key, timeout=_DEFAULT_HTTP_TIMEOUT)
         own_client = True
     try:
         async_door = args.wait or args.async_mode or bool(args.webhook)

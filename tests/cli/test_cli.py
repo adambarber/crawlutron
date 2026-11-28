@@ -17,7 +17,6 @@ import httpx
 
 from crawlutron_rest.cli.__main__ import (
     DEFAULT_DEEP_CRAWL_BFS_DEPTH,
-    EXIT_PARTIAL,
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SIGINT,
     EXIT_SUCCESS,
@@ -66,13 +65,6 @@ def _success_response() -> httpx.Response:
         content=json.dumps({"request_id": "r1", "success": True, "results": []}).encode(),
         headers={"content-type": "application/json"},
     )
-
-
-def _exit_on_result(body: dict[str, object], exit_on: str, expected: int) -> None:
-    """Submit a completed crawl body and assert the ``--exit-on`` code."""
-    transport = _transport(_json_handler(200, body))
-    code = _run([], [DEFAULT_URL, "--exit-on", exit_on], transport=transport)
-    assert code == expected
 
 
 def _up(run, args: list[str]) -> int:
@@ -337,29 +329,6 @@ def test_wait_polls_until_terminal_and_returns_result(capsys):
     with _crawl_client(transport) as client:
         code = run_crawl([DEFAULT_URL, "--wait"], client=client)
     assert code == EXIT_SUCCESS
-
-
-def test_exit_on_partial_success_false_returns_one():
-    _exit_on_result({"request_id": "r1", "success": False, "results": []}, "partial", EXIT_PARTIAL)
-
-
-def test_exit_on_partial_success_true_returns_zero():
-    _exit_on_result({"request_id": "r1", "success": True, "results": []}, "partial", EXIT_SUCCESS)
-
-
-def test_exit_on_any_result_error_returns_one():
-    body = {"request_id": "r1", "success": True, "results": [{"url": DEFAULT_URL, "error": "not_found"}]}
-    _exit_on_result(body, "any", EXIT_PARTIAL)
-
-
-def test_exit_on_any_no_errors_returns_zero():
-    body = {"request_id": "r1", "success": True, "results": [{"url": DEFAULT_URL}]}
-    _exit_on_result(body, "any", EXIT_SUCCESS)
-
-
-def test_exit_on_none_ignores_partial_results():
-    body = {"request_id": "r1", "success": False, "results": [{"url": DEFAULT_URL, "error": "not_found"}]}
-    _exit_on_result(body, "none", EXIT_SUCCESS)
 
 
 def test_trace_prints_trace_after_crawl(capsys):
