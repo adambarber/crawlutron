@@ -1,7 +1,7 @@
 """``crawl up``: start the crawl service in Docker.
 
-Explicit image/tag (never latest). Pull-if-missing with confirmation. Start
-detached, wait for /health. No secrets in args or logs; no credential injection.
+Explicit image/tag (never latest). Host port from --base-url; health curl
+bounded by --max-time so a hung connect cannot outlive --health-timeout.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from urllib.parse import urlparse
 
 __all__ = ["run_up", "ImageMissing", "DockerStartError"]
 
@@ -24,6 +25,9 @@ EXIT_SUCCESS = 0
 EXIT_USAGE = 2
 EXIT_SERVER_OR_TRANSPORT = 3
 
+#: Max seconds one curl /health attempt may spend; bounded by remaining time.
+_CURL_MAX_TIME = 2.0
+
 
 class ImageMissing(Exception):
     """The requested image:tag is not present locally."""
@@ -35,6 +39,23 @@ class DockerStartError(Exception):
 
 def _default_run(argv: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, capture_output=True, text=True, check=False)
+
+
+def _host_port(base_url: str) -> int:
+    """Extract the host port from a base URL like ``http://127.0.0.1:8765``.
+
+    Falls back to the default port when none is present, so a URL without an
+    explicit port still publishes the standard host port.
+    """
+    try:
+        port = urlparse(base_url).port
+    except ValueError:
+        # An unbracketed IPv6 literal is a malformed base URL; refuse through
+        # the existing DockerStartError door rather than an uncaught ValueError.
+        raise DockerStartError(
+            f"malformed base URL {base_url!r}: port could not be cast to integer"
+        ) from None
+    return port if port is not None else 8765
 
 
 def _image_present(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> bool:
@@ -65,10 +86,14 @@ def _pull(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess
     )
 
 
-def _start_container(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> str:
+def _start_container(
+    image_ref: str,
+    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
+    host_port: int = 8765,
+) -> str:
     return (
         _run_or_fail(
-            ["docker", "run", "-d", "-p", "127.0.0.1:8765:8765", image_ref],
+            ["docker", "run", "-d", "-p", f"127.0.0.1:{host_port}:8765", image_ref],
             run,
             DockerStartError,
             f"docker run failed for {image_ref}",
@@ -79,10 +104,16 @@ def _start_container(image_ref: str, run: Callable[[list[str]], subprocess.Compl
 def _wait_for_health(
     base_url: str, health_timeout: float, run: Callable[[list[str]], subprocess.CompletedProcess[str]]
 ) -> bool:
-    """Poll /health using curl (docker's own tool, avoids leaking headers)."""
+    """Poll /health using curl (docker's own tool, avoids leaking headers).
+
+    Each attempt carries ``--max-time`` bounded by the remaining health budget
+    so a single hung connect cannot outlive ``--health-timeout``.
+    """
     deadline = time.monotonic() + health_timeout
     while time.monotonic() < deadline:
-        result = run(["curl", "-fsS", base_url + "/health"])
+        remaining = deadline - time.monotonic()
+        max_time = min(_CURL_MAX_TIME, remaining)
+        result = run(["curl", "--max-time", str(max_time), "-fsS", base_url + "/health"])
         if result.returncode == 0:
             return True
         time.sleep(DEFAULT_POLL_INTERVAL)
@@ -131,13 +162,15 @@ def run_up(
 
     image_ref = f"{args.image}:{args.tag}"
 
+    host_port = _host_port(args.base_url)
+
     if not _image_present(image_ref, run):
         if not (args.yes or args.pull):
             if not _confirm_pull(image_ref):
                 return EXIT_USAGE
         _pull(image_ref, run)
 
-    _start_container(image_ref, run)
+    _start_container(image_ref, run, host_port)
 
     if args.no_wait_for_health:
         sys.stdout.write(f"service started: {image_ref}\n")

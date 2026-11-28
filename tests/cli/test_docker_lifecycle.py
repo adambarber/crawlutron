@@ -1,0 +1,179 @@
+"""Docker lifecycle: ``crawl up`` publishes the base-url-derived host port and
+bounds each curl /health attempt with ``--max-time``. Hermetic: scripted
+subprocess, no Docker daemon or network.
+"""
+
+from __future__ import annotations
+
+import io
+import subprocess
+
+import pytest
+
+from crawlutron_rest.cli.__main__ import EXIT_SUCCESS, EXIT_USAGE
+from crawlutron_rest.cli.docker import DockerStartError, run_up
+
+
+class _ScriptedRun:
+    """Scripted subprocess runner that records every call and answers like docker."""
+
+    def __init__(self, image_present: bool = True) -> None:
+        self.calls: list[list[str]] = []
+        self.image_present = image_present
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(argv))
+        if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
+            return subprocess.CompletedProcess(argv, 0 if self.image_present else 1, "", "")
+        if len(argv) >= 2 and argv[1] == "pull":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == "curl":
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+        return subprocess.CompletedProcess(argv, 0, "container-1", "")
+
+
+def _docker_run_script(image_present: bool = True) -> _ScriptedRun:
+    return _ScriptedRun(image_present=image_present)
+
+
+def _up(run, args: list[str]) -> int:
+    """Run ``crawl up`` with the scripted docker runner."""
+    return run_up(args, run=run)
+
+
+def _up_ok(run, args: list[str]) -> None:
+    """Run ``crawl up`` and assert it exits successfully."""
+    code = _up(run, args)
+    assert code == EXIT_SUCCESS
+
+
+def test_run_up_image_present_starts_container_and_waits_for_health():
+    run = _docker_run_script()
+    _up_ok(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes"])
+    assert any(c[1:3] == ["image", "inspect"] for c in run.calls)
+    assert any(c[1] == "run" for c in run.calls)
+    assert any(c[0] == "curl" for c in run.calls)
+
+
+def test_run_up_missing_image_without_yes_returns_usage(monkeypatch):
+    monkeypatch.setattr("crawlutron_rest.cli.docker.sys.stdin", io.StringIO("n\n"))
+    run = _docker_run_script(image_present=False)
+    code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3"])
+    assert code == EXIT_USAGE
+    assert not any(c[1] == "pull" for c in run.calls)
+
+
+def test_run_up_missing_image_with_yes_pulls_and_starts():
+    run = _docker_run_script(image_present=False)
+    _up_ok(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes"])
+    assert any(c[1] == "pull" for c in run.calls)
+    assert any(c[1] == "run" for c in run.calls)
+
+
+def test_run_up_refuses_latest_tag():
+    run = _docker_run_script()
+    code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "latest"])
+    assert code == EXIT_USAGE
+    assert not any(c[1] == "pull" for c in run.calls)
+    assert not any(c[1] == "run" for c in run.calls)
+
+
+def test_run_up_no_wait_for_health_starts_without_curl():
+    run = _docker_run_script()
+    code = _up(
+        run,
+        ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes", "--no-wait-for-health"],
+    )
+    assert code == EXIT_SUCCESS
+    assert any(c[1] == "run" for c in run.calls)
+    assert not any(c[0] == "curl" for c in run.calls)
+
+
+def test_run_up_default_base_url_uses_default_host_port():
+    """Default base URL publishes host port 8765."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if len(argv) >= 2 and argv[1] == "pull":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == "curl":
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+        return subprocess.CompletedProcess(argv, 0, "container-1", "")
+
+    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes"], run=run)
+    assert code == EXIT_SUCCESS
+    run_calls = [c for c in calls if c[0] == "docker" and len(c) > 1 and c[1] == "run"]
+    assert run_calls, "no docker run call recorded"
+    dash_p = run_calls[0].index("-p")
+    assert run_calls[0][dash_p + 1] == "127.0.0.1:8765:8765"
+
+
+def test_run_up_uses_base_url_derived_host_port():
+    """An alternate --base-url publishes its host port instead of 8765."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if len(argv) >= 2 and argv[1] == "pull":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == "curl":
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+        return subprocess.CompletedProcess(argv, 0, "container-1", "")
+
+    code = run_up(
+        ["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://127.0.0.1:9999"],
+        run=run,
+    )
+    assert code == EXIT_SUCCESS
+    run_calls = [c for c in calls if c[0] == "docker" and len(c) > 1 and c[1] == "run"]
+    assert run_calls, "no docker run call recorded"
+    dash_p = run_calls[0].index("-p")
+    assert run_calls[0][dash_p + 1] == "127.0.0.1:9999:8765"
+
+
+def test_run_up_curl_attempt_carries_bounded_max_time():
+    """Each curl /health attempt carries --max-time bounded by the remaining budget."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "ok", "")
+
+    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "10"], run=run)
+    assert code == EXIT_SUCCESS
+    curl_calls = [c for c in calls if c[0] == "curl"]
+    assert curl_calls, "no curl call recorded"
+    assert "--max-time" in curl_calls[0], f"curl call missing --max-time: {curl_calls[0]}"
+
+
+def test_run_up_curl_max_time_is_bounded_by_short_health_timeout():
+    """With a short health timeout, --max-time is the remaining budget, not 2.0s."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "ok", "")
+
+    code = run_up(
+        ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.5"],
+        run=run,
+    )
+    assert code == EXIT_SUCCESS
+    curl_calls = [c for c in calls if c[0] == "curl"]
+    assert curl_calls, "no curl call recorded"
+    mt_index = curl_calls[0].index("--max-time")
+    max_time = float(curl_calls[0][mt_index + 1])
+    assert max_time < 2.0, f"--max-time not bounded by short timeout: {max_time}"
+
+
+def test_run_up_unbracketed_ipv6_refuses(monkeypatch):
+    """An unbracketed IPv6 literal in --base-url is a malformed base URL:
+    refused through DockerStartError, never an uncaught ValueError."""
+    monkeypatch.setattr("crawlutron_rest.cli.docker.shutil.which", lambda *a, **k: "/usr/bin/docker")
+    with pytest.raises(DockerStartError):
+        run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://::1:8765"])

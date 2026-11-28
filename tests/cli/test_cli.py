@@ -7,10 +7,8 @@ scripted for ``crawl up``. No real Docker daemon, no network, no SSRF/policy imp
 from __future__ import annotations
 
 import ast
-import io
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import httpx
@@ -24,7 +22,6 @@ from crawlutron_rest.cli.__main__ import (
     run_crawl,
 )
 from crawlutron_rest.cli.client import CrawlClient
-from crawlutron_rest.cli.docker import run_up
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -65,17 +62,6 @@ def _success_response() -> httpx.Response:
         content=json.dumps({"request_id": "r1", "success": True, "results": []}).encode(),
         headers={"content-type": "application/json"},
     )
-
-
-def _up(run, args: list[str]) -> int:
-    """Run ``crawl up`` with the scripted docker runner."""
-    return run_up(args, run=run)
-
-
-def _up_ok(run, args: list[str]) -> None:
-    """Run ``crawl up`` and assert it exits successfully."""
-    code = _up(run, args)
-    assert code == EXIT_SUCCESS
 
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "fixtures" / "golden"
@@ -356,64 +342,6 @@ def test_main_help_returns_zero():
     from crawlutron_rest.cli.__main__ import main
 
     assert main(["--help"]) == EXIT_SUCCESS
-
-
-def _docker_run_script(image_present: bool = True):
-    calls = []
-
-    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-        calls.append(list(argv))
-        if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
-            return subprocess.CompletedProcess(argv, 0 if image_present else 1, "", "")
-        if len(argv) >= 2 and argv[1] == "pull":
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[0] == "curl":
-            return subprocess.CompletedProcess(argv, 0, "ok", "")
-        return subprocess.CompletedProcess(argv, 0, "container-1", "")
-
-    return run, calls
-
-
-def test_run_up_image_present_starts_container_and_waits_for_health():
-    run, calls = _docker_run_script()
-    _up_ok(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes"])
-    assert any(c[1:3] == ["image", "inspect"] for c in calls)
-    assert any(c[1] == "run" for c in calls)
-    assert any(c[0] == "curl" for c in calls)
-
-
-def test_run_up_missing_image_without_yes_returns_usage(monkeypatch):
-    monkeypatch.setattr("crawlutron_rest.cli.docker.sys.stdin", io.StringIO("n\n"))
-    run, calls = _docker_run_script(image_present=False)
-    code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3"])
-    assert code == EXIT_USAGE
-    assert not any(c[1] == "pull" for c in calls)
-
-
-def test_run_up_missing_image_with_yes_pulls_and_starts():
-    run, calls = _docker_run_script(image_present=False)
-    _up_ok(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes"])
-    assert any(c[1] == "pull" for c in calls)
-    assert any(c[1] == "run" for c in calls)
-
-
-def test_run_up_refuses_latest_tag():
-    run, calls = _docker_run_script()
-    code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "latest"])
-    assert code == EXIT_USAGE
-    assert not any(c[1] == "pull" for c in calls)
-    assert not any(c[1] == "run" for c in calls)
-
-
-def test_run_up_no_wait_for_health_starts_without_curl():
-    run, calls = _docker_run_script()
-    code = _up(
-        run,
-        ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes", "--no-wait-for-health"],
-    )
-    assert code == EXIT_SUCCESS
-    assert any(c[1] == "run" for c in calls)
-    assert not any(c[0] == "curl" for c in calls)
 
 
 def _sent_limits(argv: list[str]) -> dict[str, object]:
