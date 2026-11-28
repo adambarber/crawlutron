@@ -782,6 +782,7 @@ version = "0.5.0"
 source = { editable = "packages/rest" }
 dependencies = [
     { name = "crawlutron-core" },
+    { name = "crawlutron-mcp" },
     { name = "fastapi" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -789,6 +790,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "crawlutron-core", editable = "packages/core" },
+    { name = "crawlutron-mcp", editable = "packages/mcp" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "uvicorn", extras = ["standard"], specifier = "==0.54.0" },
 ]

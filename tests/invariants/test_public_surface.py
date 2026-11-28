@@ -9,8 +9,8 @@ import ast
 import pathlib
 import re
 
+from crawlutron import deployment
 from crawlutron.orchestration import engine
-from crawlutron_rest.cli import docker
 from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import assignment_targets, canonical_tree
@@ -369,6 +369,6 @@ def test_engine_exposes_no_robots_reexport_aliases() -> None:
         assert not hasattr(engine, name), name
 
 
-def test_docker_cli_exposes_no_unused_error_type() -> None:
-    """The docker-missing path reports usage, not an unused exception."""
-    assert not hasattr(docker, "DockerUnavailable")
+def test_deployment_exposes_no_unused_error_type() -> None:
+    """The deployment module reports usage, not an unused exception."""
+    assert not hasattr(deployment, "DockerUnavailable")

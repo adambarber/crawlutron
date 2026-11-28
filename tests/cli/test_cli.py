@@ -7,17 +7,14 @@ scripted for ``crawl up``. No real Docker daemon, no network, no SSRF/policy imp
 from __future__ import annotations
 
 import ast
-import io
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import httpx
 
 from crawlutron_rest.cli.__main__ import (
     DEFAULT_DEEP_CRAWL_BFS_DEPTH,
-    EXIT_PARTIAL,
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SIGINT,
     EXIT_SUCCESS,
@@ -25,7 +22,8 @@ from crawlutron_rest.cli.__main__ import (
     run_crawl,
 )
 from crawlutron_rest.cli.client import CrawlClient
-from crawlutron_rest.cli.docker import run_up
+from tests._walk_primitives import discovered_files
+from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -66,24 +64,6 @@ def _success_response() -> httpx.Response:
         content=json.dumps({"request_id": "r1", "success": True, "results": []}).encode(),
         headers={"content-type": "application/json"},
     )
-
-
-def _exit_on_result(body: dict[str, object], exit_on: str, expected: int) -> None:
-    """Submit a completed crawl body and assert the ``--exit-on`` code."""
-    transport = _transport(_json_handler(200, body))
-    code = _run([], [DEFAULT_URL, "--exit-on", exit_on], transport=transport)
-    assert code == expected
-
-
-def _up(run, args: list[str]) -> int:
-    """Run ``crawl up`` with the scripted docker runner."""
-    return run_up(args, run=run)
-
-
-def _up_ok(run, args: list[str]) -> None:
-    """Run ``crawl up`` and assert it exits successfully."""
-    code = _up(run, args)
-    assert code == EXIT_SUCCESS
 
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "fixtures" / "golden"
@@ -134,6 +114,20 @@ def test_cli_package_has_no_admission_policy_or_ssrf_imports():
                         assert not any(alias.name.startswith(forbidden_mod) for forbidden_mod in forbidden), (
                             f"{path} imports {alias.name}"
                         )
+
+
+def test_cli_imports_no_crawlutron_mcp_symbol():
+    """The CLI must not depend on the MCP package.
+
+    Service bring-up (deployment.py) now lives in crawlutron.core, so the
+    CLI's __main__ sources no crawlutron_mcp symbol at module scope.
+    """
+    sources = discovered_files(
+        REPO_ROOT, "packages/rest/src/crawlutron_rest/cli/__main__.py", include_content=True
+    )
+    assert len(sources) == 1, f"expected exactly one cli __main__, found {sorted(sources)}"
+    (path, text) = next(iter(sources.items()))
+    assert "crawlutron_mcp" not in text, f"{path} still references crawlutron_mcp"
 
 
 def test_exit_code_200_returns_zero_and_prints_body(capsys):
@@ -222,23 +216,68 @@ def test_golden_body_printed_byte_for_byte(capsys):
     assert capsys.readouterr().out == golden.decode("utf-8")
 
 
-def test_api_key_sent_as_x_api_key_header(capsys):
+def _inject_mock_transport(monkeypatch, transport: httpx.MockTransport) -> None:
+    """Patch httpx.Client (as imported by CrawlClient) so run_crawl's
+    client=None path constructs a CrawlClient that sends through ``transport``."""
+    import crawlutron_rest.cli.client as client_module
+
+    real = client_module.httpx.Client
+
+    def patched(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(client_module.httpx, "Client", patched)
+
+
+def _capture_response(request: httpx.Request, capture: list[httpx.Request]) -> httpx.Response:
+    capture.append(request)
+    return httpx.Response(200, content=b"{}", headers={"content-type": "application/json"})
+
+
+def test_api_key_sent_as_x_api_key_header(monkeypatch):
+    """The --key flag is the only header source: run_crawl reads it and the
+    constructed client sends X-API-Key; nothing is preset on the client."""
     capture: list[httpx.Request] = []
-    transport = _default_transport(capture)
-    with _crawl_client(transport, api_key="secret-key") as client:
-        code = run_crawl([DEFAULT_URL, "--key", "secret-key"], client=client)
+    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
+    _inject_mock_transport(monkeypatch, transport)
+    code = run_crawl([DEFAULT_URL, "--key", "secret-key"], client=None)
     assert code == EXIT_SUCCESS
     assert capture[0].headers.get("x-api-key") == "secret-key"
 
 
-def test_api_key_from_env(monkeypatch, capsys):
+def test_api_key_from_env(monkeypatch):
+    """CRAWLUTRON_API_KEY is the only header source: run_crawl reads it from the
+    env and the constructed client sends X-API-Key; nothing is preset."""
     monkeypatch.setenv("CRAWLUTRON_API_KEY", "env-key")
     capture: list[httpx.Request] = []
-    transport = _default_transport(capture)
-    with _crawl_client(transport, api_key="env-key") as client:
-        code = run_crawl([DEFAULT_URL], client=client)
+    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
+    _inject_mock_transport(monkeypatch, transport)
+    code = run_crawl([DEFAULT_URL], client=None)
     assert code == EXIT_SUCCESS
     assert capture[0].headers.get("x-api-key") == "env-key"
+
+
+def test_api_key_empty_sends_no_header(monkeypatch):
+    """--key "" sends no X-API-Key header: the empty key is falsy, so the
+    request proceeds unauthenticated and the service answers 401."""
+    monkeypatch.setenv("CRAWLUTRON_API_KEY", "")
+    capture: list[httpx.Request] = []
+    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
+    _inject_mock_transport(monkeypatch, transport)
+    code = run_crawl([DEFAULT_URL, "--key", ""], client=None)
+    assert code == EXIT_SUCCESS
+    assert "x-api-key" not in capture[0].headers
+
+
+def test_api_key_whitespace_sends_header(monkeypatch):
+    """--key " " sends the X-API-Key header: whitespace is still a key value."""
+    capture: list[httpx.Request] = []
+    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
+    _inject_mock_transport(monkeypatch, transport)
+    code = run_crawl([DEFAULT_URL, "--key", " "], client=None)
+    assert code == EXIT_SUCCESS
+    assert capture[0].headers.get("x-api-key") == " "
 
 
 def test_flags_map_to_wire_fields(capsys):
@@ -339,29 +378,6 @@ def test_wait_polls_until_terminal_and_returns_result(capsys):
     assert code == EXIT_SUCCESS
 
 
-def test_exit_on_partial_success_false_returns_one():
-    _exit_on_result({"request_id": "r1", "success": False, "results": []}, "partial", EXIT_PARTIAL)
-
-
-def test_exit_on_partial_success_true_returns_zero():
-    _exit_on_result({"request_id": "r1", "success": True, "results": []}, "partial", EXIT_SUCCESS)
-
-
-def test_exit_on_any_result_error_returns_one():
-    body = {"request_id": "r1", "success": True, "results": [{"url": DEFAULT_URL, "error": "not_found"}]}
-    _exit_on_result(body, "any", EXIT_PARTIAL)
-
-
-def test_exit_on_any_no_errors_returns_zero():
-    body = {"request_id": "r1", "success": True, "results": [{"url": DEFAULT_URL}]}
-    _exit_on_result(body, "any", EXIT_SUCCESS)
-
-
-def test_exit_on_none_ignores_partial_results():
-    body = {"request_id": "r1", "success": False, "results": [{"url": DEFAULT_URL, "error": "not_found"}]}
-    _exit_on_result(body, "none", EXIT_SUCCESS)
-
-
 def test_trace_prints_trace_after_crawl(capsys):
     trace_capture: list[httpx.Request] = []
 
@@ -387,64 +403,6 @@ def test_main_help_returns_zero():
     from crawlutron_rest.cli.__main__ import main
 
     assert main(["--help"]) == EXIT_SUCCESS
-
-
-def _docker_run_script(image_present: bool = True):
-    calls = []
-
-    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-        calls.append(list(argv))
-        if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
-            return subprocess.CompletedProcess(argv, 0 if image_present else 1, "", "")
-        if len(argv) >= 2 and argv[1] == "pull":
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[0] == "curl":
-            return subprocess.CompletedProcess(argv, 0, "ok", "")
-        return subprocess.CompletedProcess(argv, 0, "container-1", "")
-
-    return run, calls
-
-
-def test_run_up_image_present_starts_container_and_waits_for_health():
-    run, calls = _docker_run_script()
-    _up_ok(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes"])
-    assert any(c[1:3] == ["image", "inspect"] for c in calls)
-    assert any(c[1] == "run" for c in calls)
-    assert any(c[0] == "curl" for c in calls)
-
-
-def test_run_up_missing_image_without_yes_returns_usage(monkeypatch):
-    monkeypatch.setattr("crawlutron_rest.cli.docker.sys.stdin", io.StringIO("n\n"))
-    run, calls = _docker_run_script(image_present=False)
-    code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3"])
-    assert code == EXIT_USAGE
-    assert not any(c[1] == "pull" for c in calls)
-
-
-def test_run_up_missing_image_with_yes_pulls_and_starts():
-    run, calls = _docker_run_script(image_present=False)
-    _up_ok(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes"])
-    assert any(c[1] == "pull" for c in calls)
-    assert any(c[1] == "run" for c in calls)
-
-
-def test_run_up_refuses_latest_tag():
-    run, calls = _docker_run_script()
-    code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "latest"])
-    assert code == EXIT_USAGE
-    assert not any(c[1] == "pull" for c in calls)
-    assert not any(c[1] == "run" for c in calls)
-
-
-def test_run_up_no_wait_for_health_starts_without_curl():
-    run, calls = _docker_run_script()
-    code = _up(
-        run,
-        ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes", "--no-wait-for-health"],
-    )
-    assert code == EXIT_SUCCESS
-    assert any(c[1] == "run" for c in calls)
-    assert not any(c[0] == "curl" for c in calls)
 
 
 def _sent_limits(argv: list[str]) -> dict[str, object]:

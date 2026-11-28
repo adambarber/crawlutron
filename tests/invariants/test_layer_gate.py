@@ -31,7 +31,7 @@ _REST_PREFIX = "packages/rest/src/crawlutron_rest/"
 _FETCHERS = "packages/core/src/crawlutron/transport/fetchers.py"
 _POOL = "packages/core/src/crawlutron/runtime/pool.py"
 _IDS = "packages/core/src/crawlutron/storage/ids.py"
-_SANCTIONED_SUBPROCESS = "packages/rest/src/crawlutron_rest/cli/docker.py"
+_SANCTIONED_SUBPROCESS = "packages/core/src/crawlutron/deployment.py"
 _ALLOWED_SETTINGS = (
     "packages/core/src/crawlutron/service/",
     "packages/core/src/crawlutron/orchestration/",
