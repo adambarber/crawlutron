@@ -187,6 +187,9 @@ class BrowserDriver:
         self._browser_reused = False
         self._render_count = 0
         self._launch_key: tuple | None = None
+        #: Serializes check-launch-assign and release so concurrent open_page
+        #: callers cannot double-launch the browser (lock binds lazily to the loop).
+        self._browser_lock = asyncio.Lock()
 
     async def open_page(self, browser_profile: BrowserProfileRecord | None) -> RenderPage:
         """Return a page on a (possibly reused) browser, with profile kwargs applied.
@@ -223,7 +226,8 @@ class BrowserDriver:
 
     async def close(self) -> None:
         """Drop the cached browser. Best-effort, and safe to call more than once."""
-        await self._release_browser()
+        async with self._browser_lock:
+            await self._release_browser()
 
     def create_camoufox_browser(self, **kwargs: object):
         """Factory for AsyncCamoufox browser."""
@@ -255,32 +259,36 @@ class BrowserDriver:
         return page_kwargs(browser_profile)
 
     async def _acquire_browser(self, browser_profile: BrowserProfileRecord | None) -> BrowserHandle:
-        """Return/recycle a browser; launch key includes proxy URL (S4)."""
+        """Return/recycle a browser; launch key includes proxy URL (S4).
+
+        The check-launch-assign critical section is owned by ``self._browser_lock``.
+        """
         launch_kwargs = self.browser_kwargs(browser_profile)
         launch_key = _launch_key(launch_kwargs)
-        if (
-            self._browser is None
-            or _browser_closed(self._browser)
-            or self._render_count >= self._max_browser_renders
-            or launch_key != self._launch_key
-        ):
-            if self._browser is not None:
-                await self._release_browser()
-            cm = self._browser_factory(**launch_kwargs)
-            # The yielded handle is object-typed in the wild (Browser|BrowserContext);
-            # the driver only calls new_page on it, so narrow to the handle here.
-            browser = cast(BrowserHandle, await cm.__aenter__())
-            self._browser = browser
-            self._browser_cm = cm
-            self._browser_reused = False
-            self._render_count = 0
-            self._launch_key = launch_key
-        else:
-            self._browser_reused = True
-        browser = self._browser
-        if browser is None:  # unreachable: both arms above assign it
-            raise AssertionError("_acquire_browser left no browser")
-        return browser
+        async with self._browser_lock:
+            if (
+                self._browser is None
+                or _browser_closed(self._browser)
+                or self._render_count >= self._max_browser_renders
+                or launch_key != self._launch_key
+            ):
+                if self._browser is not None:
+                    await self._release_browser()
+                cm = self._browser_factory(**launch_kwargs)
+                # The yielded handle is object-typed in the wild (Browser|BrowserContext);
+                # the driver only calls new_page on it, so narrow to the handle here.
+                browser = cast(BrowserHandle, await cm.__aenter__())
+                self._browser = browser
+                self._browser_cm = cm
+                self._browser_reused = False
+                self._render_count = 0
+                self._launch_key = launch_key
+            else:
+                self._browser_reused = True
+            browser = self._browser
+            if browser is None:  # unreachable: both arms above assign it
+                raise AssertionError("_acquire_browser left no browser")
+            return browser
 
     async def _release_browser(self) -> None:
         """Take the cached context manager and tear it down, best-effort.
