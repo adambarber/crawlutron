@@ -14,7 +14,18 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlparse
 
-__all__ = ["run_up", "ImageMissing", "DockerStartError"]
+__all__ = [
+    "DEFAULT_IMAGE",
+    "DEFAULT_BASE_URL",
+    "DEFAULT_HEALTH_TIMEOUT",
+    "DEFAULT_POLL_INTERVAL",
+    "EXIT_SUCCESS",
+    "EXIT_USAGE",
+    "EXIT_SERVER_OR_TRANSPORT",
+    "ImageMissing",
+    "DockerStartError",
+    "run_up",
+]
 
 DEFAULT_IMAGE = "crawlutron/crawlutron"
 DEFAULT_BASE_URL = "http://127.0.0.1:8765"

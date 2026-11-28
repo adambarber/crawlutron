@@ -31,6 +31,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # Delta crawl classification (#714); RAISED to (14, 7) for BaselineEntry and
     # extract_baseline_entries/removed_entry_keys, the per-entry removal substrate.
     "packages/core/src/crawlutron/delta.py": (14, 7),
+    # #1542 layer correction: the Docker lifecycle helper is owned by core so
+    # the CLI never depends on the MCP package; run_up is its entry point.
+    "packages/core/src/crawlutron/deployment.py": (10, 1),
     # RAISED to (10, 8) by #314/F2: connection_data_version is the one PRAGMA read
     # chokepoint outside configure_store_connection, backing the table-trust digest.
     "packages/core/src/crawlutron/storage/sqlite_store.py": (11, 9),
@@ -302,9 +305,7 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/strategy_request.py": (1, 0),
     # Issue #710: crawl CLI facade. Counts derived by running the gate, not
     # predicted.
-    "packages/rest/src/crawlutron_rest/cli/__main__.py": (11, 2),
+    "packages/rest/src/crawlutron_rest/cli/__main__.py": (10, 2),
     "packages/rest/src/crawlutron_rest/cli/client.py": (3, 1),
-    # #1389: down-only after the unused DockerUnavailable surface was removed.
-    "packages/rest/src/crawlutron_rest/cli/docker.py": (10, 1),
     "packages/rest/src/crawlutron_rest/cli/output.py": (1, 1),
 }

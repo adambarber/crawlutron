@@ -22,6 +22,8 @@ from crawlutron_rest.cli.__main__ import (
     run_crawl,
 )
 from crawlutron_rest.cli.client import CrawlClient
+from tests._walk_primitives import discovered_files
+from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -112,6 +114,20 @@ def test_cli_package_has_no_admission_policy_or_ssrf_imports():
                         assert not any(alias.name.startswith(forbidden_mod) for forbidden_mod in forbidden), (
                             f"{path} imports {alias.name}"
                         )
+
+
+def test_cli_imports_no_crawlutron_mcp_symbol():
+    """The CLI must not depend on the MCP package.
+
+    Service bring-up (deployment.py) now lives in crawlutron.core, so the
+    CLI's __main__ sources no crawlutron_mcp symbol at module scope.
+    """
+    sources = discovered_files(
+        REPO_ROOT, "packages/rest/src/crawlutron_rest/cli/__main__.py", include_content=True
+    )
+    assert len(sources) == 1, f"expected exactly one cli __main__, found {sorted(sources)}"
+    (path, text) = next(iter(sources.items()))
+    assert "crawlutron_mcp" not in text, f"{path} still references crawlutron_mcp"
 
 
 def test_exit_code_200_returns_zero_and_prints_body(capsys):

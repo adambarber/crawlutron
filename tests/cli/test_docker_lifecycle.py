@@ -7,11 +7,21 @@ from __future__ import annotations
 
 import io
 import subprocess
+import tomllib
 
 import pytest
 
-from crawlutron_rest.cli.__main__ import EXIT_SUCCESS, EXIT_USAGE
-from crawlutron_rest.cli.docker import DockerStartError, run_up
+from crawlutron.deployment import DockerStartError, run_up
+from crawlutron_rest.cli.__main__ import (
+    EXIT_SERVER_OR_TRANSPORT,
+    EXIT_SUCCESS,
+    EXIT_USAGE,
+)
+from crawlutron_rest.cli.__main__ import (
+    run_up as cli_run_up,
+)
+from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import discovered_files
 
 
 class _ScriptedRun:
@@ -56,7 +66,7 @@ def test_run_up_image_present_starts_container_and_waits_for_health():
 
 
 def test_run_up_missing_image_without_yes_returns_usage(monkeypatch):
-    monkeypatch.setattr("crawlutron_rest.cli.docker.sys.stdin", io.StringIO("n\n"))
+    monkeypatch.setattr("crawlutron.deployment.sys.stdin", io.StringIO("n\n"))
     run = _docker_run_script(image_present=False)
     code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3"])
     assert code == EXIT_USAGE
@@ -174,6 +184,115 @@ def test_run_up_curl_max_time_is_bounded_by_short_health_timeout():
 def test_run_up_unbracketed_ipv6_refuses(monkeypatch):
     """An unbracketed IPv6 literal in --base-url is a malformed base URL:
     refused through DockerStartError, never an uncaught ValueError."""
-    monkeypatch.setattr("crawlutron_rest.cli.docker.shutil.which", lambda *a, **k: "/usr/bin/docker")
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *a, **k: "/usr/bin/docker")
     with pytest.raises(DockerStartError):
         run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://::1:8765"])
+
+
+def test_run_up_when_docker_is_missing_returns_usage(monkeypatch):
+    """docker not on PATH reports usage without touching subprocess."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *a, **k: None)
+    assert run_up(["--image", "img", "--tag", "1.2.3", "--yes"]) == EXIT_USAGE
+
+
+def test_run_up_when_docker_run_fails_raises(monkeypatch):
+    """A failing ``docker run`` raises DockerStartError via _run_or_fail."""
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == "curl":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 1, "", "")
+
+    monkeypatch.setattr("crawlutron.deployment.subprocess.run", run)
+    with pytest.raises(DockerStartError):
+        run_up(["--image", "img", "--tag", "1.2.3", "--yes"])
+
+
+def test_run_up_uses_default_runner_when_run_not_given(monkeypatch):
+    """run_up() with no run= argument exercises _default_run."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr("crawlutron.deployment.subprocess.run", run)
+    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--no-wait-for-health"])
+    assert code == EXIT_SUCCESS
+    assert calls
+
+
+def test_run_up_never_becomes_healthy(monkeypatch):
+    """A service that never turns healthy exits with a transport error after the deadline."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if len(argv) >= 2 and argv[1] == "pull":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == "curl":
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        return subprocess.CompletedProcess(argv, 0, "container-1", "")
+
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
+    code = run_up(
+        ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.2"],
+        run=run,
+    )
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert any(c[0] == "curl" for c in calls)  # at least one curl /health attempt
+
+
+def test_cli_up_delegates_to_deployment_helper():
+    """``crawl up`` / ``crawl service up`` delegate to the one deployment helper."""
+    assert cli_run_up is run_up
+
+
+def test_mcp_console_script_targets_deployment_helper():
+    """The MCP wheel ships ``crawlutron-mcp-up`` -> crawlutron.deployment:run_up."""
+    texts = discovered_files(
+        REPO_ROOT / "packages" / "mcp",
+        "pyproject.toml",
+        include_content=True,
+    )
+    data = tomllib.loads(texts[REPO_ROOT / "packages" / "mcp" / "pyproject.toml"])
+    scripts = data["project"]["scripts"]
+    assert scripts["crawlutron-mcp-up"] == "crawlutron.deployment:run_up"
+
+
+def test_cli_console_script_declares_main():
+    """The REST wheel ships ``crawl`` -> crawlutron_rest.cli.__main__:main."""
+    texts = discovered_files(
+        REPO_ROOT / "packages" / "rest",
+        "pyproject.toml",
+        include_content=True,
+    )
+    data = tomllib.loads(texts[REPO_ROOT / "packages" / "rest" / "pyproject.toml"])
+    scripts = data["project"]["scripts"]
+    assert scripts["crawl"] == "crawlutron_rest.cli.__main__:main"
+
+
+def test_cli_does_not_redeclare_default_base_url():
+    """http://127.0.0.1:8765 is declared once (deployment.py); the CLI imports it."""
+    path = REPO_ROOT / "packages" / "rest" / "src" / "crawlutron_rest" / "cli" / "__main__.py"
+    sources = discovered_files(path.parent, path.name, include_content=True)
+    source = sources[path]
+    assert "DEFAULT_BASE_URL = " not in source, "__main__.py must not redeclare DEFAULT_BASE_URL"
+    assert "from crawlutron.deployment import DEFAULT_BASE_URL" in source
+
+
+def test_readmes_refuse_stale_serve_command_and_port_8000():
+    """Package READMEs name real commands on port 8765, not ``crawlutron serve:8000``."""
+    readmes = [
+        REPO_ROOT / "packages" / "rest" / "README.md",
+        REPO_ROOT / "packages" / "mcp" / "README.md",
+    ]
+    for readme in readmes:
+        texts = discovered_files(readme.parent, readme.name, include_content=True)
+        text = texts[readme]
+        assert "crawlutron serve" not in text, f"{readme} still documents crawlutron serve"
+        assert "--port 8000" not in text, f"{readme} still documents port 8000"

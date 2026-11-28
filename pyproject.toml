@@ -364,11 +364,9 @@ max-statements = 87
     "S404",
     "S603",
 ]
-# crawlutron_rest/cli/docker.py shells out to the docker CLI to start the service
-# (crawl up, Spike A, issue #710). The argv is built from the operator's explicit
-# --image/--tag (never caller input, never credentials), so importing and invoking
-# subprocess is intentional, not a bypassable sink.
-"packages/rest/src/crawlutron_rest/cli/docker.py" = [
+# crawlutron/deployment.py is the moved Docker lifecycle owner (#1542); same
+# intentional subprocess use as the old cli/docker.py.
+"packages/core/src/crawlutron/deployment.py" = [
     "S404",  # intentional: the docker CLI is the only way to start the service
     "S603",  # intentional: argv is operator-supplied image/tag, never caller credentials
 ]

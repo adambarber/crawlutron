@@ -14,15 +14,14 @@ import time
 
 import httpx
 
+from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 
 from .client import CrawlClient, CrawlClientError
-from .docker import run_up
 from .output import write_body
 
 __all__ = ["main"]
 
-DEFAULT_BASE_URL = "http://127.0.0.1:8765"
 DEFAULT_POLL_INTERVAL = 1.0
 _DEFAULT_HTTP_TIMEOUT = 300.0
 DEFAULT_DEEP_CRAWL_BFS_DEPTH = 2
