@@ -16,10 +16,21 @@ def may_publish(validation: Mapping[str, bool], roster: Sequence[str]) -> bool:
     return set(validation) == set(roster) and all(validation.values())
 
 
+def _wheel_version(wheel: Path) -> str:
+    return wheel.name.split("-")[1]
+
+
+def _version_segments(version: str) -> tuple[str, ...]:
+    return tuple(version.split("."))
+
+
 def _version_matches(dist: Path, selector: str, version: str) -> bool:
     staged = dist / f"dist-{selector}"
     wheels = sorted(staged.glob("*.whl"))
-    return bool(wheels) and all(version in wheel.name for wheel in wheels)
+    if not wheels:
+        return False
+    wanted = _version_segments(version)
+    return all(_version_segments(_wheel_version(wheel)) == wanted for wheel in wheels)
 
 
 def main() -> int:

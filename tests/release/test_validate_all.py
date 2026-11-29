@@ -66,3 +66,14 @@ def test_gate_checks_every_dist_when_roster_is_complete(tmp_path: Path, monkeypa
 
     assert _MODULE.main() == 0
     assert any("twine" in command and "--strict" in command for command in run.commands)
+
+
+def test_version_segment_mismatch_refuses(tmp_path: Path, monkeypatch) -> None:
+    """Version 1.2 must not match wheel 1.20.0 (substring would wrongly pass)."""
+    entries = [{"selector": "alpha", "version": "1.2"}]
+    _stage(tmp_path, "alpha", "1.20.0")
+    _roster(monkeypatch, entries)
+    monkeypatch.setattr(_MODULE, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(_MODULE, "_run", FakeRun())
+
+    assert _MODULE.main() != 0

@@ -23,7 +23,7 @@ def main() -> int:
         print(f"Build failed: {build_result.stderr}", file=sys.stderr)
         return 3
 
-    wheels = sorted((REPO_ROOT / "dist").glob("*.whl"))
+    wheels = sorted((REPO_ROOT / "dist").glob(f"{selector}-*.whl"))
     if not wheels:
         print("no wheel built", file=sys.stderr)
         return 3

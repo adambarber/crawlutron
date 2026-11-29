@@ -6,6 +6,7 @@ import json
 import tempfile
 from pathlib import Path
 
+from scripts.release.emit_roster import TAG_TREE_MISMATCH
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._test_base import _make_script_runner
 
@@ -36,17 +37,14 @@ class TestEmitRoster:
         finally:
             Path(github_output).unlink(missing_ok=True)
 
-    def test_unknown_tag_yields_empty_set(self) -> None:
-        """Unknown RELEASE_TAG → empty released set (not an error)."""
+    def test_unknown_tag_rev_parse_failure_refuses(self) -> None:
+        """A tag that fails rev-parse must refuse, not skip the guard (fail closed)."""
         with tempfile.NamedTemporaryFile(mode="w", delete=False) as f:
             github_output = f.name
         try:
             result = _run_script({"RELEASE_TAG": "crawlutron-v99.99.99", "GITHUB_OUTPUT": github_output})
-            assert result.returncode == 0
-            assert "0 package(s) tagged" in result.stdout
-
-            output_content = Path(github_output).read_text()
-            assert "packages=[]" in output_content
+            assert result.returncode != 0
+            assert TAG_TREE_MISMATCH in result.stderr
         finally:
             Path(github_output).unlink(missing_ok=True)
 
