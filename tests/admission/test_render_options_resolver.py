@@ -295,3 +295,56 @@ class TestRawDictCallerFloors:
     def test_a_string_timeout_below_the_floor_is_refused(self):
         with pytest.raises(ValueError, match="timeout_seconds"):
             resolve_render_options({"timeout_seconds": "0"}, {})
+
+
+class TestBooleanRenderKnobs:
+    """The three render knobs admit only real booleans: strings and numbers
+    refuse at the boundary, mirroring the numeric-knob discipline."""
+
+    @pytest.mark.parametrize(
+        ("key", "bad"),
+        [
+            ("respect_robots", "false"),
+            ("respect_robots", "0"),
+            ("respect_robots", 0),
+            ("respect_robots", 1),
+            ("respect_robots", "true"),
+            ("respect_robots", 1.5),
+            ("include_html", "false"),
+            ("include_html", "0"),
+            ("include_html", 0),
+            ("include_html", 1),
+            ("include_text", "false"),
+            ("include_text", "0"),
+            ("include_text", 0),
+            ("include_text", 1),
+        ],
+    )
+    def test_a_non_boolean_render_knob_is_refused(self, key, bad):
+        """``bool("false")`` is True, so the old coercion admitted a value the
+        type cannot represent: refuse it here with the key named, like numerics.
+        """
+        with pytest.raises(ValueError, match=key):
+            resolve_render_options({key: bad}, {})
+
+    @pytest.mark.parametrize("key", ["respect_robots", "include_html", "include_text"])
+    def test_a_real_bool_crosses_for_each_render_knob(self, key):
+        for value in (True, False):
+            options = resolve_render_options({key: value}, {})
+            assert getattr(options, key) is value
+
+    @pytest.mark.parametrize("key", ["respect_robots", "include_html", "include_text"])
+    def test_a_non_boolean_default_is_refused(self, key):
+        """The defaults side is operator-owned, but the boundary still admits
+        only booleans: a string default refuses naming the key."""
+        with pytest.raises(ValueError, match=key):
+            resolve_render_options(None, {key: "false"})
+
+    def test_bool_defaults_pass_through_unchanged(self):
+        options = resolve_render_options(
+            None,
+            {"respect_robots": False, "include_html": True, "include_text": False},
+        )
+        assert options.respect_robots is False
+        assert options.include_html is True
+        assert options.include_text is False
