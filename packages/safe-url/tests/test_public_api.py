@@ -25,8 +25,8 @@ from safe_url import (
 )
 from safe_url.host_policy import allow_private_targets, reset_private_target_memo
 from safe_url.safe_regex import compile_untrusted
-from tests._ci_contract import safe_url_dependencies
 from tests._host_assert import host_in, host_of
+from tests._manifest_contract import safe_url_dependencies
 
 UNRESTRICTED = HostPolicy.unrestricted()
 STRICT = HostPolicy.from_strings("example.com", "")

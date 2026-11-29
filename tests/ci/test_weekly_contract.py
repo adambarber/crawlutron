@@ -6,6 +6,7 @@ import shlex
 from collections.abc import Iterator
 from pathlib import Path
 
+from tests._manifest_contract import mutmut_dev_pin
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -89,26 +90,66 @@ def test_mutmut_in_dev_dependencies() -> None:
     dev_deps = data.get("project", {}).get("optional-dependencies", {}).get("dev", [])
     assert isinstance(dev_deps, list), "dev dependencies must be a list"
 
-    mutmut_found = any(dep.startswith("mutmut==3.2.0") for dep in dev_deps)
-    assert mutmut_found, f"mutmut==3.2.0 not found in dev dependencies: {dev_deps}"
+    mutmut_found = any(dep == mutmut_dev_pin() for dep in dev_deps)
+    assert mutmut_found, f"{mutmut_dev_pin()} not found in dev dependencies: {dev_deps}"
 
 
 def _mutmut_cli_surface() -> tuple[frozenset[str], dict[str, frozenset[str]]]:
-    """Derive commands and flags from the pinned mutmut click CLI."""
-    from mutmut.__main__ import cli
+    """Derive commands and flags from the PINNED mutmut CLI, not ambient install.
 
-    commands = frozenset(cli.commands)
-    flags = {
-        name: frozenset(
-            option
-            for param in command.params
-            for option in (*param.opts, *param.secondary_opts)
-            if option.startswith("-")
-        )
-        | {"--help"}
-        for name, command in cli.commands.items()
-    }
+    Invokes .venv/bin/mutmut --help via subprocess; a manually installed mutmut bump
+    cannot red the guard without a repository change. Authority: manifest -> workflow -> guard.
+    """
+    from tests._subprocess_helpers import run_cmd
+
+    mutmut_bin = SERVICE_ROOT / ".venv" / "bin" / "mutmut"
+
+    def run_help(*args: str) -> str:
+        completed = run_cmd([str(mutmut_bin), *args, "--help"], capture=True, check=True)
+        return completed.stdout
+
+    commands = frozenset(_click_commands(run_help()))
+
+    flags: dict[str, frozenset[str]] = {}
+    for command in commands:
+        flags[command] = frozenset(_click_flags(run_help(str(command)))) | {"--help"}
+
     return commands, flags
+
+
+def _click_commands(help_text: str) -> list[str]:
+    """Parse command names from click's 'Commands:' section."""
+    commands: list[str] = []
+    in_commands = False
+    for line in help_text.splitlines():
+        if line.strip() == "Commands:":
+            in_commands = True
+            continue
+        if in_commands:
+            stripped = line.strip()
+            if not stripped:
+                break
+            commands.append(stripped.split()[0])
+    return commands
+
+
+def _click_flags(help_text: str) -> list[str]:
+    """Parse flag names from click's 'Options:' section."""
+    flags: list[str] = []
+    in_options = False
+    for line in help_text.splitlines():
+        if line.strip() == "Options:":
+            in_options = True
+            continue
+        if in_options:
+            stripped = line.strip()
+            if not stripped:
+                break
+            for token in stripped.split():
+                if token.startswith("-"):
+                    flags.append(token.split("=")[0])
+                    break
+    return flags
 
 
 def _mutmut_argument_lists(document: object) -> Iterator[list[str]]:
@@ -142,7 +183,9 @@ def _mutmut_argument_lists(document: object) -> Iterator[list[str]]:
 def test_weekly_invokes_only_flags_from_the_pinned_mutmut_cli() -> None:
     """No mutmut call in weekly.yml may use a flag or command the pin lacks."""
     commands, flags = _mutmut_cli_surface()
-    for args in _mutmut_argument_lists(workflow_document()):
+    argument_lists = list(_mutmut_argument_lists(workflow_document()))
+    assert argument_lists, "weekly.yml must invoke mutmut (non-empty argument set)"
+    for args in argument_lists:
         command = next((arg for arg in args if not arg.startswith("-")), None)
         assert command in commands, f"unknown mutmut command {command!r}; supported: {sorted(commands)}"
         unsupported = [arg for arg in args if arg.startswith("-") and arg.split("=")[0] not in flags[command]]
