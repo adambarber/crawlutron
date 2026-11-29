@@ -57,21 +57,25 @@ class TestEnvDecisionMemo:
         monkeypatch.setenv("CRAWLUTRON_TEST_MEMO", "0")
         assert memo.decide() is False
 
-    def test_both_twins_delegate_to_the_shared_memo(self, monkeypatch):
-        """safe_url parses the private-target env var inline; patching crawlutron's
-        parse_bool_value does not reach it — the twins diverge by design (#998)."""
+    def test_library_decision_is_independent_of_the_app_parser(self, monkeypatch):
+        """The library owns generic env parsing; the app may inject its own decision."""
         import crawlutron.config.env as config_env
+        from safe_url import EgressContext, configure_egress_context, default_egress_context
         from safe_url.host_policy import allow_private_targets, reset_private_target_memo
 
         def exploded(raw, default, *, env_name):
-            raise AssertionError("twin parsed outside the shared memo")
+            raise AssertionError("library decision called the app parser")
 
-        monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
+        previous = default_egress_context()
         monkeypatch.setattr(config_env, "parse_bool_value", exploded)
+        monkeypatch.setenv("SAFE_URL_TEST_PRIVATE", "0")
+        configure_egress_context(EgressContext(private_target_env="SAFE_URL_TEST_PRIVATE"))
         reset_private_target_memo()
-        # safe_url parses inline, not through crawlutron's parse_bool_value:
-        # no AssertionError escapes, and the decision is still derived from env.
-        assert allow_private_targets() is False
+        try:
+            assert allow_private_targets() is False
+        finally:
+            configure_egress_context(previous)
+            reset_private_target_memo()
 
     def test_typo_falls_back_to_default(self, monkeypatch, caplog):
         monkeypatch.setenv("CRAWLUTRON_TEST_INT", "four")

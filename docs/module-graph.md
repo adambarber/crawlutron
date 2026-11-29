@@ -1,5 +1,6 @@
 ```mermaid
 graph LR
+     --> safety_egress_context
     admission_admission --> admission_admission_links
     admission_admission --> admission_policy
     admission_admission --> config_settings_cache
@@ -397,6 +398,7 @@ graph LR
     runtime_worker_dispatch --> models_crawl_job
     runtime_worker_dispatch --> models_crawl_result
     runtime_worker_dispatch --> models_crawl_worker
+    safety_egress_context --> config_env
     safety_header_authority --> vocabulary_identity
     safety_json_safe --> models_json_value
     safety_json_safe --> url_redaction
@@ -1636,6 +1638,7 @@ graph LR
     models --> generated_taxonomies
     models --> pydantic
      --> address_class
+     --> egress_context
      --> host_canonical
      --> host_policy
      --> normalized_url
@@ -1644,6 +1647,7 @@ graph LR
      --> scope_match
      --> url_redaction
     host_policy --> address_class
+    host_policy --> egress_context
     host_policy --> host_canonical
     host_policy --> process_state
     normalized_url --> pydantic_core

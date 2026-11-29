@@ -179,7 +179,7 @@ def _canonical_parts(url: str, *, policy: HostPolicy) -> tuple[str, str, str, st
     # nothing here dials one, so refuse rather than de-bracket it into a hostname.
     if parsed.netloc.startswith("[") and ":" not in host:
         raise ValueError("ipvfuture_refused")
-    reason = host_policy_reason(host, policy=policy) or host_egress_reason(host)
+    reason = host_policy_reason(host, policy=policy) or host_egress_reason(host, context=policy.context)
     if reason:
         raise ValueError(reason)
 
@@ -387,7 +387,9 @@ def admit_or_none(candidate: str | NormalizedUrl | None, *, policy: HostPolicy) 
     if isinstance(candidate, NormalizedUrl):
         # Re-run the policy predicate: a value admitted under one posture can
         # cross a stricter door, and deny-list accounting must not be bypassed.
-        if host_policy_reason(candidate.host, policy=policy) or host_egress_reason(candidate.host):
+        if host_policy_reason(candidate.host, policy=policy) or host_egress_reason(
+            candidate.host, context=policy.context
+        ):
             return None
         return candidate
     if not candidate or not candidate.strip():

@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 from safe_url.address_class import AddressClass, classify, is_loopback_bind
+from safe_url.egress_context import (
+    DEFAULT_PRIVATE_TARGET_ENV,
+    EgressContext,
+    configure_egress_context,
+    default_egress_context,
+)
 from safe_url.host_canonical import idna_host, punycode_host
 from safe_url.host_policy import (
     HostPolicy,
@@ -27,9 +33,11 @@ from safe_url.url_redaction import is_secret_name, redact_url, redact_urls_in_te
 
 __all__ = [
     "DEFAULT_MATCH_TIMEOUT_SECONDS",
+    "DEFAULT_PRIVATE_TARGET_ENV",
     "MAX_PATTERN_LENGTH",
     "AddressClass",
     "BoundedPattern",
+    "EgressContext",
     "HostPolicy",
     "NormalizedUrl",
     "RegexTimeout",
@@ -39,6 +47,8 @@ __all__ = [
     "allow_private_targets",
     "classify",
     "compile_untrusted",
+    "configure_egress_context",
+    "default_egress_context",
     "host_egress_reason",
     "host_policy_reason",
     "idna_host",
