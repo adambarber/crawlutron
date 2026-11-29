@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import secrets
 import sqlite3
 import threading
 import time
@@ -12,6 +11,7 @@ from contextlib import closing
 
 import pytest
 
+import crawlutron.storage.coordination_store as _coord_store
 from crawlutron.storage.caller_key_store import CallerKeyStore
 
 
@@ -187,19 +187,11 @@ def test_the_secret_format_has_one_parser(tmp_path):
     assert store.verify_key(f"{issued.secret}.extra") is None
 
 
-def _rotated_secret_for(key_id: str) -> str:
-    """A presentable secret for ``key_id``: ck_<id-hex>.<body>.
-
-    Rotation re-issues under the same key id, so the new secret must embed it.
-    """
-    return f"ck_{key_id[4:]}.{secrets.token_urlsafe(32)}"
-
-
 def _rotated_key(tmp_path):
     store = CallerKeyStore(tmp_path / "keys.db")
     issued = store.issue_key("agent-a")
-    new_secret = _rotated_secret_for(issued.key_id)
-    assert store.rotate_key(issued.key_id, new_secret) is True
+    new_secret = store.rotate_key(issued.key_id)
+    assert new_secret is not None
     return store, issued, new_secret
 
 
@@ -239,25 +231,31 @@ def test_revocation_clears_current_and_previous(tmp_path):
 
 def test_rotating_an_unknown_key_is_refused(tmp_path):
     store = CallerKeyStore(tmp_path / "keys.db")
-    key_id = "key_" + "a" * 32
-    assert store.rotate_key(key_id, _rotated_secret_for(key_id)) is False
+    key_id = "key_" + "a" * 16
+    try:
+        assert store.rotate_key(key_id) is None
+    finally:
+        store.close()
 
 
-def test_rotation_rejects_a_secret_for_another_key_id(tmp_path):
+def test_unknown_key_rotation_audits_refusal(tmp_path):
+    """A refused rotation records a refused audit outcome, never granted."""
+    events: list[dict[str, str]] = []
+
+    class _Audit:
+        def record_event(self, **kwargs) -> None:
+            events.append(kwargs)
+
     store = CallerKeyStore(tmp_path / "keys.db")
-    issued = store.issue_key("agent-a")
-    other = store.issue_key("agent-b")
-    assert store.rotate_key(issued.key_id, _rotated_secret_for(other.key_id)) is False
-    assert store.verify_key(issued.secret) is not None  # untouched
+    store.attach_audit(_Audit())
+    key_id = "key_" + "a" * 16
 
-
-def test_rotate_refuses_an_empty_body_secret(tmp_path):
-    """#927: ck_<id>. keeps the key's credential from degrading to hash-of-empty."""
-    store = CallerKeyStore(tmp_path / "keys.db")
-    issued = store.issue_key("agent-a")
-
-    assert store.rotate_key(issued.key_id, f"ck_{issued.key_id[4:]}.") is False
-    assert store.verify_key(issued.secret) is not None  # untouched
+    try:
+        assert store.rotate_key(key_id) is None
+        assert events[-1]["action"] == "key_rotate"
+        assert events[-1]["outcome"] == "refused"
+    finally:
+        store.close()
 
 
 def test_verify_refuses_an_empty_body_secret(tmp_path):
@@ -266,16 +264,6 @@ def test_verify_refuses_an_empty_body_secret(tmp_path):
     issued = store.issue_key("agent-a")
 
     assert store.verify_key(f"ck_{issued.key_id[4:]}.") is None
-
-
-def test_rotate_still_admits_a_single_char_body_secret(tmp_path):
-    """#927: the guard refuses only the empty body, not a legitimate rotation."""
-    store = CallerKeyStore(tmp_path / "keys.db")
-    issued = store.issue_key("agent-a")
-    secret = f"ck_{issued.key_id[4:]}.x"
-
-    assert store.rotate_key(issued.key_id, secret) is True
-    assert store.verify_key(secret) is not None
 
 
 def test_verify_cost_one_pbkdf2_on_current_hit_two_on_previous_hit(tmp_path):
@@ -295,9 +283,8 @@ def test_verify_cost_one_pbkdf2_on_current_hit_two_on_previous_hit(tmp_path):
 async def test_async_rotate_twin_moves_current_to_previous(tmp_path):
     store = CallerKeyStore(tmp_path / "keys.db")
     issued = await store.aissue_key("agent-a")
-    new_secret = _rotated_secret_for(issued.key_id)
-
-    assert await store.arotate_key(issued.key_id, new_secret) is True
+    new_secret = await store.arotate_key(issued.key_id)
+    assert new_secret is not None
     assert await store.averify_key(issued.secret) is not None
     assert await store.averify_key(new_secret) is not None
 
@@ -341,7 +328,7 @@ def test_derive_does_not_block_admin_ops(tmp_path, monkeypatch):
             started = time.perf_counter()
             assert store.list_keys() != []
             assert store.issue_key("agent-b") is not None
-            assert store.rotate_key(issued.key_id, f"ck_{issued.key_id[4:]}.{secrets.token_urlsafe(32)}")
+            assert store.rotate_key(issued.key_id) is not None
             elapsed = time.perf_counter() - started
             assert elapsed < 1.0, f"admin ops blocked {elapsed:.2f}s behind the derivation"
         finally:
@@ -406,13 +393,51 @@ def test_an_audit_write_failure_does_not_fail_a_rotate(tmp_path, caplog):
     store = CallerKeyStore(tmp_path / "keys.db")
     issued = store.issue_key("agent-a")
     store.attach_audit(_FailingAudit())
-    new_secret = _rotated_secret_for(issued.key_id)
 
     with caplog.at_level(logging.WARNING, logger="crawlutron.storage.caller_key_store"):
-        rotated = store.rotate_key(issued.key_id, new_secret)
+        rotated = store.rotate_key(issued.key_id)
 
-    assert rotated is True
-    assert store.verify_key(new_secret) is not None  # rotation committed, usable
+    assert rotated is not None
+    assert store.verify_key(rotated) is not None  # rotation committed, usable
     assert any(record.message == "admin_audit_write_failed" for record in caplog.records), (
         f"audit failure not logged: {[record.message for record in caplog.records]}"
     )
+
+
+def test_concurrent_rotations_chain_previous_hashes(tmp_path, monkeypatch):
+    """Two concurrent rotations over one DB both land; both secrets verify."""
+    monkeypatch.setattr(_coord_store, "process_lock", lambda _key: threading.RLock())
+
+    store_a = CallerKeyStore(tmp_path / "keys.db")
+    store_b = CallerKeyStore(tmp_path / "keys.db")
+    issued = store_a.issue_key("agent-a")
+    start = threading.Barrier(2, timeout=5)
+    results: dict[str, list[str | None]] = {"a": [], "b": []}
+
+    def rotate_a() -> None:
+        start.wait()
+        results["a"].append(store_a.rotate_key(issued.key_id))
+
+    def rotate_b() -> None:
+        start.wait()
+        results["b"].append(store_b.rotate_key(issued.key_id))
+
+    ta = threading.Thread(target=rotate_a)
+    tb = threading.Thread(target=rotate_b)
+    ta.start()
+    tb.start()
+    ta.join(15)
+    tb.join(15)
+
+    try:
+        secret_a, secret_b = results["a"][0], results["b"][0]
+        assert secret_a is not None and secret_b is not None
+
+        record = store_a.get_for_id(issued.key_id)
+        assert record is not None
+        assert store_a.verify_key(secret_a) is not None
+        assert store_a.verify_key(secret_b) is not None
+        assert store_a.verify_key(issued.secret) is None
+    finally:
+        store_a.close()
+        store_b.close()

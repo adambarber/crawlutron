@@ -5,24 +5,16 @@ fetch; the pure base check keeps its I/O-free, anonymous-capable contract.
 
 from __future__ import annotations
 
-from fastapi import FastAPI
-
 from crawlutron_rest.api.throttle import Throttle, shared_throttle
-from tests._app_factory import fresh_app
-from tests._async_harnesses import serve
+from tests._app_factory import serve_fresh_app
 
 #: A well-formed secret whose parseable key id mints its own throttle bucket.
 _SECRET = "ck_deadbeefdeadbeef.testbody"
 
 
-def _layered_admit_app() -> FastAPI:
-    """The real app: the layer lives on the router, not in a test double."""
-    return fresh_app()
-
-
 async def test_the_pure_arm_stays_anonymous_and_unchanged():
     """check_robots=false stays I/O-free and anonymous-capable over the real app."""
-    async with serve(_layered_admit_app()) as client:
+    async with serve_fresh_app() as (_, client):
         response = await client.post("/v1/admit", json={"url": "https://Example.com:443/a?b=1"})
     assert response.status_code == 200, response.text
     body = response.json()
@@ -39,7 +31,7 @@ async def test_the_robots_arm_refuses_an_exhausted_caller():
     throttle = shared_throttle()
     for _ in range(Throttle.MAX_FAILURES):
         throttle.record_failure(_SECRET)
-    async with serve(_layered_admit_app()) as client:
+    async with serve_fresh_app() as (_, client):
         response = await client.post(
             "/v1/admit",
             headers={"X-API-Key": _SECRET},
@@ -62,7 +54,7 @@ async def test_the_robots_arm_meters_a_live_caller_without_refusing(monkeypatch)
         return RobotsRules([], [], None, RobotsSource.policy)
 
     monkeypatch.setattr("crawlutron.service.admit_endpoint.load_robots_rules", _fake_loader)
-    async with serve(_layered_admit_app()) as client:
+    async with serve_fresh_app() as (_, client):
         response = await client.post(
             "/v1/admit",
             json={"url": "https://example.com/x", "check_robots": True},

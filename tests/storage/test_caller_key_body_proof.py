@@ -44,8 +44,8 @@ def test_rotation_invalidates_old_body_proof(tmp_path):
     store = CallerKeyStore(tmp_path / "keys.db")
     issued = store.issue_key("agent-a")
     _assert_proven(store, issued.secret)
-    new_secret = "ck_" + issued.key_id[len("key_") :] + ".rotated-body-xyz"
-    assert store.rotate_key(issued.key_id, new_secret) is True
+    new_secret = store.rotate_key(issued.key_id)
+    assert new_secret is not None
     assert store.key_body_proven(issued.secret) is False
     assert store.key_body_proven(new_secret) is False
     assert store.verify_key(new_secret) is not None

@@ -1,16 +1,11 @@
-"""The operator-supplied replacement secret for a key rotation."""
+"""Empty body for POST /v1/keys/{key_id}/rotate: the store generates the secret."""
 
 from __future__ import annotations
 
-from typing import Annotated
-
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict
 
 
 class KeyRotateRequest(BaseModel):
-    """The new ``ck_<id>.<body>`` secret: typed SecretStr, repr-hidden,
-    bounded to 512 characters and refused when empty."""
+    """A rotation carries no caller-chosen key material."""
 
     model_config = ConfigDict(extra="forbid")
-
-    new_secret: Annotated[SecretStr, Field(repr=False, min_length=1, max_length=512)]

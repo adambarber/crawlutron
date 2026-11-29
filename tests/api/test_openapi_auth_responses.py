@@ -97,13 +97,18 @@ async def test_only_quota_spending_routes_declare_429(async_client):
 
 
 async def test_rotate_route_declares_its_wire_shape(async_client):
-    """The OpenAPI contract pins the rotate body field and its 404 refusal."""
+    """The OpenAPI contract pins an empty rotate body and a generated secret."""
     from crawlutron_rest.main import app
 
     assert app is not None, "the lifespan-set app is absent; re-ground this spec walk"
     spec = app.openapi()
     op = spec["paths"]["/v1/keys/{key_id}/rotate"]["post"]
     assert "404" in op["responses"]
+    assert "422" in op["responses"]
     ref = op["requestBody"]["content"]["application/json"]["schema"]["$ref"]
     body = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]
-    assert set(body["properties"]) == {"new_secret"}
+    assert body["properties"] == {}
+    assert body["additionalProperties"] is False
+    response = op["responses"]["200"]["content"]["application/json"]["schema"]
+    result = spec["components"]["schemas"][response["$ref"].rsplit("/", 1)[-1]]
+    assert set(result["properties"]) == {"status", "key_id", "secret"}

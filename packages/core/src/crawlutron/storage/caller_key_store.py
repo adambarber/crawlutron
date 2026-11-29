@@ -64,6 +64,12 @@ def _store_hash(secret: str) -> str:
     return f"{salt.hex()}${_hash_secret(secret, salt)}"
 
 
+def _generate_secret(key_id: str) -> tuple[str, str]:
+    """One generation door: the full secret and its hashed body for ``key_id``."""
+    body = secrets.token_urlsafe(_SECRET_BODY_BYTES)
+    return f"ck_{key_id[len('key_') :]}.{body}", body
+
+
 def _record_from_row(row: tuple) -> CallerKey:
     """One key record from its selected columns, in select order."""
     (
@@ -182,8 +188,7 @@ class CallerKeyStore(CoordinationStore):
         if max_pages < 0 or max_concurrency < 0:
             raise ValueError("key quotas must be zero (unbounded) or positive")
         key_id = f"key_{secrets.token_hex(_KEY_ID_BYTES)}"
-        body = secrets.token_urlsafe(_SECRET_BODY_BYTES)
-        secret = f"ck_{key_id[len('key_') :]}.{body}"
+        secret, body = _generate_secret(key_id)
         # wall: persisted row stamps anchor to wall so they survive restarts.
         created_at = time.time()
         with self._lock:
@@ -281,31 +286,21 @@ class CallerKeyStore(CoordinationStore):
         self._commit_and_audit("key_revoke", key_id, outcome="granted" if cur.rowcount > 0 else "refused")
         return cur.rowcount > 0
 
-    def rotate_key(self, key_id: str, new_secret: str) -> bool:
-        """Rotate ``key_id`` to ``new_secret``: current becomes ``previous``
-        (stamped with ``previous_rotated_at``) and ``new_secret`` becomes
-        current. True iff a live key existed; unknown ids write nothing.
-        """
-        parsed = _secret_id_and_body(new_secret)
-        if parsed is None or parsed[0] != key_id:
-            return False
+    def rotate_key(self, key_id: str) -> str | None:
+        """Generate and install a fresh secret; return it once, or None if absent."""
+        secret, body = _generate_secret(key_id)
         now = time.time()
         with self._lock:
-            with txn_read(self._conn, owner="caller_key_store.rotate_key"):
-                row = self._conn.execute(
-                    "SELECT key_hash FROM caller_keys WHERE key_id = ?", (key_id,)
-                ).fetchone()
-            if row is None:
-                return False
             with txn_write(self._conn, owner="caller_key_store.rotate_key"):
-                self._conn.execute(
-                    "UPDATE caller_keys SET key_hash = ?, previous_hash = ?,"
+                cur = self._conn.execute(
+                    "UPDATE caller_keys SET key_hash = ?, previous_hash = key_hash,"
                     " previous_rotated_at = ? WHERE key_id = ?",
-                    (_store_hash(parsed[1]), row[0], now, key_id),
+                    (_store_hash(body), now, key_id),
                 )
                 self._proven_bodies.discard(key_id)
-        self._commit_and_audit("key_rotate", key_id)
-        return True
+        granted = cur.rowcount > 0
+        self._commit_and_audit("key_rotate", key_id, outcome="granted" if granted else "refused")
+        return secret if granted else None
 
     def get_for_id(self, key_id: str) -> CallerKey | None:
         """The record for ``key_id``, or None when no live key has that id; the

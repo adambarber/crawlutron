@@ -6,14 +6,13 @@ policy-suggestions meters wrong-token guesses per-credential only.
 from __future__ import annotations
 
 from crawlutron_rest.api.throttle import Throttle, shared_throttle
-from tests._app_factory import fresh_app
-from tests._async_harnesses import serve
+from tests._app_factory import serve_fresh_app
 
 
 async def test_metrics_wrong_token_guesses_trip_the_cooldown():
     """MAX_FAILURES wrong tokens on /metrics pace the admin bucket; the next
     operator-gated guess is a 429 before comparison work (parity with /v1/keys)."""
-    async with serve(fresh_app()) as client:
+    async with serve_fresh_app() as (_, client):
         for i in range(Throttle.MAX_FAILURES):
             response = await client.get("/metrics", headers={"X-API-Key": f"wrong-{i}"})
             assert response.status_code == 200, response.text
@@ -28,7 +27,7 @@ async def test_metrics_exhausted_bucket_still_serves_base_exposition():
     throttle = shared_throttle()
     for _ in range(Throttle.MAX_FAILURES):
         await throttle.arecord_admin_failure()
-    async with serve(fresh_app()) as client:
+    async with serve_fresh_app() as (_, client):
         response = await client.get("/metrics")
         assert response.status_code == 200, response.text
         assert "by_caller_total" not in response.text
