@@ -119,9 +119,12 @@ async def search(
     admission: AdmissionDep,
     settings=settings_dep,
 ) -> SearchResponse:
+    # Request_gate OUTER; the caller-quota admission is the endpoint's own,
+    # entered once with this door's tracking (the create_job_core shape).
     async with request_gate("search_request_rejected", logger=logger):
-        async with admission.admit(caller, 0, tracking=tracking):
-            return await search_handler(payload, settings=settings, caller=caller)
+        return await search_handler(
+            payload, settings=settings, caller=caller, caller_auth=admission, tracking=tracking
+        )
 
 
 __all__ = ["router"]

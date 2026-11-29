@@ -5,6 +5,7 @@ admission slot for other callers."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
@@ -14,11 +15,14 @@ import pytest
 if TYPE_CHECKING:
     from httpx import AsyncClient
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.effects import EffectContainer, EffectKind
 from crawlutron.service.errors import QUOTA_EXCEEDED_MESSAGE
+from crawlutron_rest.api.dependencies import get_settings
 from tests._app_harnesses import mounted_app
 from tests._async_harnesses import issue_key
 from tests._quota_harness import mcp_crawl_keys_routers, service_client
+from tests._timing_harnesses import await_until
 from tests.mcp._tool_calls import tool_call
 
 
@@ -186,4 +190,44 @@ async def test_same_key_concurrent_crawls_do_not_both_run(tmp_path, monkeypatch)
 
         released.set()
         first_result = await asyncio.wait_for(first, timeout=5)
+        assert first_result["isError"] is False, first_result
+
+
+async def test_same_key_concurrent_mcp_searches_do_not_both_run(tmp_path, monkeypatch):
+    """max_concurrency=1 paces two same-key MCP searches: the second is refused
+    while the first holds the slot. The provider HTTP seam is stubbed, so the
+    endpoint's own admission is what paces the pair."""
+    entered, released = asyncio.Event(), asyncio.Event()
+    body = json.dumps({"results": [{"title": "A", "url": "https://example.gov/a", "content": "d"}]})
+
+    async def slow_provider_http(*args, **kwargs):
+        entered.set()
+        await released.wait()
+        return 200, body
+
+    monkeypatch.setattr("crawlutron.search.providers.provider_http", slow_provider_http)
+
+    async with service_client(tmp_path, routers=mcp_crawl_keys_routers(), with_results=True) as (
+        client,
+        _job_store,
+        _keys,
+    ):
+        mounted_app(client).dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping(
+            {"CRAWLUTRON_SEARCH_PROVIDER": "tavily", "CRAWLUTRON_TAVILY_API_KEY": "k"}
+        )
+        secret = await issue_key(client, max_pages=0, max_concurrency=1)
+
+        async def _first():
+            return await tool_call(client, "search", {"query": "x"}, key=secret)
+
+        async def _second():
+            await await_until(entered.is_set, "the first search never reached the provider")
+            second = await tool_call(client, "search", {"query": "y"}, key=secret)
+            released.set()
+            return second
+
+        first_result, second_result = await asyncio.gather(_first(), _second())
+        assert second_result["isError"] is True, second_result
+        assert second_result["content"][0]["text"] == QUOTA_EXCEEDED_MESSAGE, second_result
+        assert second_result["structuredContent"]["code"] == "quota_exceeded", second_result
         assert first_result["isError"] is False, first_result
