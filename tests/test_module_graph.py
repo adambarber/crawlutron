@@ -146,3 +146,11 @@ def test_only_discovered_sources_enter_the_graph(tmp_path, monkeypatch) -> None:
     modules, _importers = build_graph()
     assert "crawlutron.tracked" in modules
     assert "crawlutron.untracked" not in modules
+
+
+def test_every_generated_edge_names_both_endpoints() -> None:
+    """A blank node label is a dangling mermaid edge, not a valid module name."""
+    graph, _ = build_graph()
+    edges = [line.strip() for line in module_graph.mermaid(graph).splitlines()[1:]]
+    malformed = [edge for edge in edges if len(edge.split(" --> ")) != 2 or not all(edge.split(" --> "))]
+    assert not malformed, f"dangling module graph edges: {malformed[:3]}"

@@ -228,7 +228,7 @@ def mermaid(modules: dict[str, set[str]]) -> str:
             if shortened == prefix or shortened.startswith(prefix + "."):
                 shortened = shortened[len(prefix) :].lstrip(".")
                 break
-        return shortened.replace(".", "_").replace("-", "_")
+        return (shortened or name).replace(".", "_").replace("-", "_")
 
     lines = ["graph LR"]
     for name in sorted(modules):
