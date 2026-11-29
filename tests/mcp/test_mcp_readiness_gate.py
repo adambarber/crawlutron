@@ -85,8 +85,15 @@ def _stub_for(label: str, active, held: list[int]) -> Callable[..., Awaitable[ob
         held.append(active())
         return {"all_urls": []}
 
-    async def _record_search(payload: JsonValue, *, settings: CrawlerSettings, caller: object) -> object:
-        del settings, caller
+    async def _record_search(
+        payload: JsonValue,
+        *,
+        settings: CrawlerSettings,
+        caller: object,
+        caller_auth: object,
+        tracking: object,
+    ) -> object:
+        del settings, caller, caller_auth, tracking
         held.append(active())
         return {"success": True, "data": []}
 

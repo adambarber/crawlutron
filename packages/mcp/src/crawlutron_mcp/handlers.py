@@ -327,21 +327,21 @@ async def _render_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
 
 
 async def _search_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
-    """The search door: caller-bound through the concurrency register every sync door uses."""
-    caller: CallerIdentity | None = door.caller
-    return await _admit_tool(
-        caller,
-        0,
-        tracking=_tracking(door),
-        caller_auth=door.caller_auth,
-        work=lambda: tool_result(
-            search_endpoint_handler(
-                cast("SearchRequest", payload),
-                settings=door.settings,
-                caller=caller_for(caller),
+    """The search door: the caller-quota admission is the endpoint's own, entered once."""
+    try:
+        # Request_gate OUTER; the endpoint enters admit with this door's tracking.
+        async with request_gate("mcp_request_rejected", logger=_logger):
+            return await tool_result(
+                search_endpoint_handler(
+                    cast("SearchRequest", payload),
+                    settings=door.settings,
+                    caller=caller_for(door.caller),
+                    caller_auth=_port(door),
+                    tracking=_tracking(door),
+                )
             )
-        ),
-    )
+    except DomainError as error:
+        return tool_error_result(error)
 
 
 async def _map_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
