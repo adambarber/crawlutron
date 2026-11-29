@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-import tomllib
-from pathlib import Path
 
 import pytest
 
@@ -27,6 +25,7 @@ from safe_url import (
 )
 from safe_url.host_policy import allow_private_targets, reset_private_target_memo
 from safe_url.safe_regex import compile_untrusted
+from tests._ci_contract import safe_url_dependencies
 from tests._host_assert import host_in, host_of
 
 UNRESTRICTED = HostPolicy.unrestricted()
@@ -164,9 +163,6 @@ def test_scope_allows_matches_against_url_without_query():
 
 def test_manifest_declares_regex_and_psl_as_hard_dependencies():
     """regex and publicsuffixlist are hard dependencies, not optional extras."""
-    manifest = tomllib.loads(
-        (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
-    )
-    deps = manifest["project"]["dependencies"]
-    assert "regex==2026.11.19" in deps
-    assert "publicsuffixlist==1.1.2.20261101" in deps
+    deps = safe_url_dependencies()
+    for name in ("regex", "publicsuffixlist"):
+        assert any(dep.startswith(f"{name}==") for dep in deps), f"{name} is not a hard-pinned dependency"

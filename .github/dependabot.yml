@@ -14,6 +14,7 @@ updates:
     groups:
       crawlutron-deps:
         patterns: ["*"]
+        exclude-patterns: ["mutmut"]
 
   # Dependabot understands SHA-pinned actions: it bumps the SHA and its version
   # comment together, so the manual-pin policy stays current with less toil.
