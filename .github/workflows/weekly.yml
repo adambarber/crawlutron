@@ -75,3 +75,36 @@ jobs:
           name: lowest-direct-resolution-probe
           path: /tmp/lowest-direct.txt
           if-no-files-found: error
+
+  mutation-probe:
+    name: Weekly mutmut mutation probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install the frozen environment
+        run: uv sync --frozen --extra dev
+        env:
+          UV_PYTHON_PREFERENCE: only-system
+        shell: bash
+
+      - name: Run weekly mutmut mutation probe
+        run: .venv/bin/mutmut run --max-children 4

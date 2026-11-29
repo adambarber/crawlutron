@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests._ci_contract import crawlutron_deps_exclude_patterns
+from tests._manifest_contract import crawlutron_deps_exclude_patterns
 
 
 def test_crawlutron_deps_excludes_mutmut_from_bulk_bump():
