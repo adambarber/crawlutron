@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import discovered_files
 from tests.release._fake_run import FakeRun
@@ -197,3 +199,254 @@ class TestDockerLoginTokenStdin:
         end = text.index("def _build_image", start)
         body = text[start:end]
         assert '"-p"' not in body and "'-p'" not in body
+
+
+def _live_version() -> str:
+    """The released root version, derived from the manifest, never hand-maintained."""
+    return json.loads(read_file_text(REPO_ROOT / ".release-please-manifest.json"))["."]
+
+
+class TestImageTags:
+    """_image_tags: stable X.Y.Z moves :latest; prerelease/local never do."""
+
+    def test_stable_semver_returns_version_and_latest_refs(self) -> None:
+        """0.5.2 -> version ref plus :latest."""
+        image = load_script("image")
+        assert image._image_tags("0.5.2", "owner") == (
+            "ghcr.io/owner/crawlutron:0.5.2",
+            "ghcr.io/owner/crawlutron:latest",
+        )
+
+    def test_prerelease_returns_version_ref_only(self) -> None:
+        """0.5.2-rc1 -> version ref only; it must never move :latest."""
+        image = load_script("image")
+        assert image._image_tags("0.5.2-rc1", "owner") == ("ghcr.io/owner/crawlutron:0.5.2-rc1",)
+
+    def test_local_version_returns_version_ref_only(self) -> None:
+        """0.5.2+DEV -> version ref only; a local segment never moves :latest."""
+        image = load_script("image")
+        assert image._image_tags("0.5.2+DEV", "owner") == ("ghcr.io/owner/crawlutron:0.5.2-dev",)
+
+    def test_image_tag_delegates_to_first_returned_tag(self) -> None:
+        """_image_tag stays the public door, yielding the first tag of _image_tags."""
+        image = load_script("image")
+        assert image._image_tag("0.5.2", "owner") == image._image_tags("0.5.2", "owner")[0]
+        assert image._image_tag("0.5.2-rc1", "owner") == image._image_tags("0.5.2-rc1", "owner")[0]
+
+
+class TestPushImage:
+    """_push_image: a non-zero push or digest lookup exits 4, naming the failure on stderr."""
+
+    def test_failed_push_exits_four_naming_the_failure(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """docker push returning non-zero -> SystemExit(4), stderr names the push failure."""
+        image = load_script("image")
+        run = FakeRun(returncode=1, stderr="denied by daemon: repository does not exist")
+        monkeypatch.setattr(image, "_run", run)
+        with pytest.raises(SystemExit) as refusal:
+            image._push_image("ghcr.io/owner/crawlutron:0.5.2")
+        assert refusal.value.code == 4
+        err = capsys.readouterr().err
+        assert "Docker push failed" in err
+        assert "denied by daemon" in err
+        assert run.commands[0] == ["docker", "push", "ghcr.io/owner/crawlutron:0.5.2"]
+
+    def test_failed_digest_lookup_exits_four_naming_the_failure(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """digest lookup returning non-zero -> SystemExit(4), stderr names the lookup failure."""
+        image = load_script("image")
+        calls: list[list[str]] = []
+
+        def runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            calls.append(list(command))
+            if command[1] == "push":
+                return subprocess.CompletedProcess([], 0, "", "sha256:0123456789abcdef")
+            return subprocess.CompletedProcess([], 1, "", "manifest unknown: not found")
+
+        monkeypatch.setattr(image, "_run", runner)
+        with pytest.raises(SystemExit) as refusal:
+            image._push_image("ghcr.io/owner/crawlutron:0.5.2")
+        assert refusal.value.code == 4
+        err = capsys.readouterr().err
+        assert "Attestation digest lookup failed" in err
+        assert "manifest unknown" in err
+        assert calls[0][1] == "push" and calls[1][1] == "buildx"
+
+
+class _Done:
+    returncode = 0
+
+
+def test_main_tags_and_pushes_every_returned_ref(tmp_path, monkeypatch) -> None:
+    """main() builds images[0], smokes it, then tags and pushes every returned ref."""
+    image = load_script("image")
+    monkeypatch.setenv("NATIVE_VERSION", "0.5.2")
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "owner")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "github_output"))
+
+    built: list[str] = []
+    smoked: list[str] = []
+    sbommed: list[str] = []
+    pushed: list[str] = []
+
+    tags = image._image_tags("0.5.2", "owner")
+
+    monkeypatch.setattr(image, "_docker_login", lambda: None)
+    monkeypatch.setattr(image, "_build_image", lambda ref: built.append(ref))
+    monkeypatch.setattr(image, "_smoke_image", lambda name, ref, version: smoked.append(ref))
+    monkeypatch.setattr(image, "_generate_sbom", lambda ref: sbommed.append(ref))
+
+    def _push(ref: str) -> str:
+        pushed.append(ref)
+        return "sha256:0123456789abcdef"
+
+    monkeypatch.setattr(image, "_push_image", _push)
+    monkeypatch.setattr(image, "_export_outputs", lambda digest: None)
+    monkeypatch.setattr(image, "_run", lambda *args, **kwargs: _Done())
+
+    assert image.main() == 0
+    assert built == [tags[0]]
+    assert smoked == [tags[0]]
+    assert sbommed == [tags[0]]
+    assert pushed == list(tags)
+
+
+def _quickstart_section(readme: str) -> str:
+    """The quickstart section, from its heading to the next top-level heading."""
+    lines = readme.splitlines()
+    start = None
+    for index, raw in enumerate(lines):
+        if raw.strip() == "## Quickstart — first crawl in 30 seconds":
+            start = index
+            break
+    if start is None:
+        return ""
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if lines[index].startswith("## "):
+            end = index
+            break
+    return "\n".join(lines[start:end])
+
+
+def _live_health_route() -> str:
+    """The liveness probe path, derived from the live health router — never a literal denylist."""
+    from fastapi.routing import APIRoute
+
+    from crawlutron_rest.discovery.health import create_health_router
+
+    router, _ = create_health_router()
+    for route in router.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        if getattr(route.endpoint, "__name__", "") == "health":
+            return route.path
+    raise AssertionError("health endpoint not found on the live router")
+
+
+def _quickstart_offenders(readme: str) -> list[str]:
+    """Offenders found in the quickstart section of the given readme text."""
+    section = _quickstart_section(readme)
+    offenders: list[str] = []
+    if not section:
+        return ["README.md: quickstart section is missing"]
+    tags = load_script("image")._image_tags(_live_version(), "adambarber")
+    latest = tags[1] if len(tags) > 1 else tags[0]
+    if latest not in section:
+        offenders.append(f"README.md: quickstart does not use the published {latest} ref from _image_tags()")
+
+    health_path = _live_health_route()
+    lines = section.splitlines()
+    curl_lines = [raw for raw in lines if raw.lstrip().startswith("curl")]
+    probes = [
+        raw
+        for raw in curl_lines
+        if health_path in raw and "-X POST" not in raw and "-d " not in raw and "--data" not in raw
+    ]
+    posts = [raw for raw in curl_lines if "-X POST" in raw or "/v1/crawl" in raw]
+
+    if not probes:
+        offenders.append(
+            f"README.md: quickstart has no GET probe curl to {health_path} before the crawl POST"
+        )
+    elif len(probes) > 1:
+        offenders.append(
+            f"README.md: quickstart has {len(probes)} probe curls to {health_path}; exactly one is required"
+        )
+    for raw in probes:
+        if "-d " in raw or "--data" in raw:
+            offenders.append(
+                f"README.md: probe curl to {health_path} carries a JSON body; the probe must have no body"
+            )
+            break
+    if not posts:
+        offenders.append("README.md: quickstart has no crawl POST curl")
+    elif probes and posts:
+        probe_index = lines.index(probes[0])
+        post_index = lines.index(posts[0])
+        if probe_index > post_index:
+            offenders.append(
+                f"README.md: probe curl to {health_path} is ordered after"
+                " the crawl POST; probe must come first"
+            )
+
+    if "docker compose up" in section:
+        offenders.append("README.md: quickstart still requires docker compose up")
+    if "fresh clone" in section.lower():
+        offenders.append("README.md: quickstart still requires a fresh clone")
+    if "amd64" not in section.lower():
+        offenders.append("README.md: quickstart does not document the amd64-only image")
+    if "baked in" not in section:
+        offenders.append("README.md: quickstart does not document the baked-in browser runtime")
+    return offenders
+
+
+def test_readme_quickstart_uses_published_image_and_health_smoke() -> None:
+    """The quickstart pulls :latest from _image_tags() and probes /health first."""
+    assert not (failures := _quickstart_offenders(read_file_text(REPO_ROOT / "README.md"))), "; ".join(
+        failures
+    )
+
+
+def test_readme_quickstart_does_not_require_fresh_clone_or_compose_up() -> None:
+    failures = [
+        hit
+        for hit in _quickstart_offenders(read_file_text(REPO_ROOT / "README.md"))
+        if "docker compose up" in hit or "fresh clone" in hit
+    ]
+    assert not failures, "; ".join(failures)
+
+
+def test_readme_documents_amd64_only_and_browser_posture() -> None:
+    failures = [
+        hit
+        for hit in _quickstart_offenders(read_file_text(REPO_ROOT / "README.md"))
+        if "amd64" in hit or "baked in" in hit
+    ]
+    assert not failures, "; ".join(failures)
+
+
+def test_readme_quickstart_rejects_duplicate_probe_curl() -> None:
+    """Two GET probe curls to the health path produce the duplicate-probe offender."""
+    health_path = _live_health_route()
+    tags = load_script("image")._image_tags(_live_version(), "adambarber")
+    latest = tags[1] if len(tags) > 1 else tags[0]
+    section = "\n".join(
+        [
+            "## Quickstart — first crawl in 30 seconds",
+            "",
+            f"docker pull {latest}",
+            f"curl {health_path}",
+            f"curl {health_path}",
+            "curl -X POST http://localhost:8000/v1/crawl -d '{}'",
+            "",
+            "amd64-only image, baked in browser runtime",
+            "## Next section",
+        ]
+    )
+    failures = _quickstart_offenders(section)
+    assert any("probe curls to" in hit and "exactly one is required" in hit for hit in failures), (
+        f"expected the duplicate-probe offender, got: {failures}"
+    )

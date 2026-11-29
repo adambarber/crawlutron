@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -268,29 +269,56 @@ def _export_outputs(digest: str) -> None:
         out.write(f"sbom-path={SBOM_PATH}\n")
 
 
+_STABLE_SEMVER = re.compile(r"\d+\.\d+\.\d+")
+
+
+def _is_stable_semver(native_version: str) -> bool:
+    """True only for a stable X.Y.Z release: no prerelease or local segment."""
+    return _STABLE_SEMVER.fullmatch(native_version) is not None
+
+
+def _image_tags(native_version: str, repository_owner: str) -> tuple[str, ...]:
+    """OCI image references for a released version.
+
+    A stable X.Y.Z release returns the version ref and :latest; a prerelease or
+    local version returns the version ref only, so it never moves :latest.
+    """
+    tag = native_version.lower().replace("+", "-")
+    base = f"ghcr.io/{repository_owner}/crawlutron:{tag}"
+    if _is_stable_semver(native_version):
+        return (base, f"ghcr.io/{repository_owner}/crawlutron:latest")
+    return (base,)
+
+
 def _image_tag(native_version: str, repository_owner: str) -> str:
     """The OCI image reference for a released version."""
-    tag = native_version.lower().replace("+", "-")
-    return f"ghcr.io/{repository_owner}/crawlutron:{tag}"
+    return _image_tags(native_version, repository_owner)[0]
 
 
 def main() -> int:
     native_version, repository_owner = _validate_env()
-    image = _image_tag(native_version, repository_owner)
+    images = _image_tags(native_version, repository_owner)
     name = "crawlutron-smoke"
 
     _docker_login()
-    _build_image(image)
+    _build_image(images[0])
 
     try:
-        _smoke_image(name, image, native_version)
+        _smoke_image(name, images[0], native_version)
     finally:
         _run(["docker", "rm", "-f", name], capture=True)
 
-    _generate_sbom(image)
-    digest = _push_image(image)
+    _generate_sbom(images[0])
+    for extra in images[1:]:
+        tag_result = _run(["docker", "tag", images[0], extra], capture=True)
+        if tag_result.returncode != 0:
+            print(f"Docker tag failed: {tag_result.stderr}", file=sys.stderr)
+            sys.exit(3)
+    digest = _push_image(images[0])
+    for image in images[1:]:
+        digest = _push_image(image)
     _export_outputs(digest)
-    print(f"image built, smoked, SBOMed, and pushed: {image}")
+    print(f"image built, smoked, SBOMed, and pushed: {images[0]}")
     return 0
 
 

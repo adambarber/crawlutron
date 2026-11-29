@@ -98,16 +98,22 @@ production deployments typically front it with a transport-auth reverse proxy (T
 
 ## Quickstart — first crawl in 30 seconds
 
-Start the service from a fresh clone, then POST one public URL. No API key is
+Pull the published image and run it, then POST one public URL. No API key is
 needed on localhost; keyless callers use a bounded shared identity.
 
 ```bash
-docker compose up -d crawlutron
+docker pull ghcr.io/adambarber/crawlutron:latest
+docker run -d --name crawlutron -p 8765:8765 ghcr.io/adambarber/crawlutron:latest
+curl --retry-connrefused --retry 30 --retry-delay 1 -fsS http://127.0.0.1:8765/health > /dev/null
 
 curl -sS -X POST http://127.0.0.1:8765/v1/crawl \
   -H 'Content-Type: application/json' \
   -d '{"url": "https://example.com/"}'
 ```
+
+The image is amd64-only for now (multi-arch is opt-in later); the Camoufox
+browser runtime is baked in, so JavaScript-dependent pages render headless with
+no extra volumes or env.
 
 The `200` response is a unified envelope. Trimmed to its top-level fields:
 
