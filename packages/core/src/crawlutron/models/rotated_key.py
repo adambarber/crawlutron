@@ -1,14 +1,15 @@
-"""A rotated key's acknowledgement: idempotent status plus the key id."""
+"""Response for a rotated caller key: the generated secret is handed back once."""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RotatedKey(BaseModel):
-    """The response body for a successful key rotation; the secret is not echoed."""
+    """The newly generated credential; repr never exposes it."""
 
     model_config = ConfigDict(extra="ignore")
 
-    status: str = "rotated"
+    status: str
     key_id: str
+    secret: str = Field(repr=False)

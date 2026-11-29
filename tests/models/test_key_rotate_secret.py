@@ -1,45 +1,24 @@
-"""The key-rotation secret is a typed, bounded credential at the model boundary."""
+"""The rotation body carries no caller-chosen key material."""
 
 from __future__ import annotations
 
 import pytest
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
 from crawlutron.models.key_rotate_request import KeyRotateRequest
 
-_SECRET_ID = "a" * 16
-_SECRET_BODY = "b" * 492  # "ck_" + 16 + "." + 492 == 512 characters
-_VALID_SECRET = f"ck_{_SECRET_ID}.{_SECRET_BODY}"
+_CHOSEN = "ck_" + "a" * 16 + "." + "b" * 32
 
 
-def test_secret_repr_never_exposes_the_value():
-    request = KeyRotateRequest(new_secret=_VALID_SECRET)
-    assert _VALID_SECRET not in repr(request)
-    assert _VALID_SECRET not in str(request.new_secret)
+def test_rotation_request_is_empty():
+    assert KeyRotateRequest().model_dump() == {}
 
 
-def test_secret_is_a_typed_secret_str():
-    request = KeyRotateRequest(new_secret=_VALID_SECRET)
-    assert isinstance(request.new_secret, SecretStr)
-    assert request.new_secret.get_secret_value() == _VALID_SECRET
-
-
-def test_overlong_secret_is_refused_at_construction():
-    too_long = f"ck_{_SECRET_ID}." + "b" * 493  # 513 characters
+def test_rotation_request_refuses_any_supplied_field():
     with pytest.raises(ValidationError):
-        KeyRotateRequest(new_secret=too_long)
+        KeyRotateRequest.model_validate({"new_secret": _CHOSEN})
 
 
-def test_empty_secret_is_refused():
+def test_rotation_request_refuses_an_unknown_field():
     with pytest.raises(ValidationError):
-        KeyRotateRequest(new_secret="")
-
-
-def test_boundary_length_secret_is_accepted():
-    request = KeyRotateRequest(new_secret=_VALID_SECRET)
-    assert request.new_secret.get_secret_value() == _VALID_SECRET
-
-
-def test_wrong_case_field_name_is_refused():
-    with pytest.raises(ValidationError):
-        KeyRotateRequest.model_validate({"NEW_SECRET": _VALID_SECRET})
+        KeyRotateRequest.model_validate({"secret": _CHOSEN})

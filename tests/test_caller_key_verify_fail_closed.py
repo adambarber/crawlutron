@@ -1,6 +1,5 @@
 """verify_key must refuse a credential whose stored salt$hash it cannot parse."""
 
-import secrets
 import sqlite3
 from contextlib import closing
 
@@ -91,8 +90,8 @@ def test_a_corrupted_previous_hash_fails_closed_in_the_grace_window(tmp_path):
     """Rotation parked the old hash in previous_hash; corrupting it refuses the old secret."""
     store = CallerKeyStore(tmp_path / "keys.db")
     issued = store.issue_key("agent-eta")
-    new_secret = f"ck_{issued.key_id[4:]}.{secrets.token_urlsafe(32)}"
-    assert store.rotate_key(issued.key_id, new_secret) is True
+    new_secret = store.rotate_key(issued.key_id)
+    assert new_secret is not None
     conn = sqlite3.connect(tmp_path / "keys.db")
     try:
         conn.execute("UPDATE caller_keys SET previous_hash = ? WHERE key_id = ?", ("garbage", issued.key_id))

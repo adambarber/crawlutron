@@ -86,13 +86,14 @@ async def revoke_key(
     response_model=RotatedKey,
     summary="Rotate a caller API key",
     description=(
-        f"Replace a live key's secret. The previous secret keeps authenticating for "
-        f"{int(GRACE_WINDOW_SECONDS)} seconds by design, then stops. The new secret is "
-        "accepted only through the store's shape door; it is not echoed back. "
+        f"Generate a replacement secret for a live key. The previous secret keeps "
+        f"authenticating for {int(GRACE_WINDOW_SECONDS)} seconds by design, then stops. "
+        "The generated secret is returned here once; the body must be empty. "
         "Requires the operator token (X-API-Key: CRAWLUTRON_KEY_ADMIN_TOKEN)."
     ),
     responses={
-        404: {"model": ErrorResponse, "description": "Key not found or secret does not match key_id."},
+        404: {"model": ErrorResponse, "description": "Key not found."},
+        422: {"model": ErrorResponse, "description": "Invalid rotation body."},
     },
 )
 async def rotate_key(
@@ -100,9 +101,10 @@ async def rotate_key(
     payload: KeyRotateRequest,
     key_store: CallerKeyStoreDep,
 ) -> RotatedKey:
-    if not await key_store.arotate_key(key_id, payload.new_secret.get_secret_value()):
+    rotated = await key_store.arotate_key(key_id)
+    if rotated is None:
         raise http_error(404, "not_found", f"Unknown key_id: {key_id}")
-    return RotatedKey(status="rotated", key_id=key_id)
+    return RotatedKey(status="rotated", key_id=key_id, secret=rotated)
 
 
 __all__ = ["issue_key", "list_keys", "revoke_key", "rotate_key", "router"]

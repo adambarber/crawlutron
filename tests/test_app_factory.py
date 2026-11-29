@@ -1,10 +1,12 @@
 """The create_app factory owns store construction, logging and lifespan (#A1)."""
 
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 
 from crawlutron.config.settings import CrawlerSettings
@@ -22,6 +24,26 @@ def test_create_app_returns_a_wired_app():
     assert app.state.caller_key_store is not None
     assert not hasattr(app.state, "key_admin_token"), "ONE home: the settings object (#666)"
     assert app.router.lifespan_context is not None
+
+
+async def test_served_fresh_app_closes_every_store_it_opened():
+    """The fresh-app door releases its sqlite handles without a lifespan run."""
+    from tests._app_factory import serve_fresh_app
+
+    async with serve_fresh_app() as (app, _):
+        stores = (
+            app.state.job_store,
+            app.state.result_store,
+            app.state.spill_store,
+            app.state.watch_store,
+            app.state.caller_key_store,
+            app.state.audit_store,
+        )
+        connections = [store._conn for store in stores]
+
+    for connection in connections:
+        with pytest.raises(sqlite3.ProgrammingError):
+            connection.execute("SELECT 1")
 
 
 def test_create_app_accepts_settings():

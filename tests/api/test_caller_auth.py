@@ -299,8 +299,8 @@ async def test_rotated_previous_key_crawls_within_grace_window(tmp_path):
     async with quota_client(tmp_path) as (client, _store, _results, keys):
         issued = await _issue_key_as_admin(client)
         key_id = issued.json()["key_id"]
-        new_secret = f"ck_{key_id[4:]}.{secrets.token_urlsafe(32)}"
-        assert await keys.arotate_key(key_id, new_secret) is True
+        new_secret = await keys.arotate_key(key_id)
+        assert new_secret is not None
 
         crawl = await _post_crawl(client, issued.json()["secret"])
         assert crawl.status_code == 202, crawl.text  # previous still valid within grace
@@ -311,18 +311,36 @@ async def test_operator_rotates_key_through_http_door(tmp_path):
     async with isolation_client(tmp_path) as (client, _store, _results, _keys):
         issued = await _issue_key_as_admin(client)
         key_id = issued.json()["key_id"]
-        new_secret = f"ck_{key_id[4:]}.{secrets.token_urlsafe(32)}"
 
         rotated = await client.post(
             f"/v1/keys/{key_id}/rotate",
-            json={"new_secret": new_secret},
+            json={},
             headers={"X-API-Key": "test-admin-token"},
         )
         assert rotated.status_code == 200, rotated.text
-        assert rotated.json() == {"status": "rotated", "key_id": key_id}
+        new_secret = rotated.json()["secret"]
+        assert rotated.json()["status"] == "rotated"
+        assert rotated.json()["key_id"] == key_id
 
         assert (await _post_crawl(client, new_secret)).status_code == 202
         assert (await _post_crawl(client, issued.json()["secret"])).status_code == 202
+
+
+async def test_rotate_refuses_a_caller_supplied_secret(tmp_path):
+    """The wire door refuses key material; the store generates the replacement."""
+    async with isolation_client(tmp_path) as (client, _store, _results, keys):
+        issued = await _issue_key_as_admin(client)
+        key_id = issued.json()["key_id"]
+        chosen = f"ck_{key_id[4:]}.{secrets.token_urlsafe(32)}"
+
+        refused = await client.post(
+            f"/v1/keys/{key_id}/rotate",
+            json={"new_secret": chosen},
+            headers={"X-API-Key": "test-admin-token"},
+        )
+        assert refused.status_code == 422, refused.text
+        assert await keys.averify_key(issued.json()["secret"]) is not None
+        assert await keys.averify_key(chosen) is None
 
 
 async def test_rotating_unknown_key_is_404(tmp_path):
@@ -331,7 +349,7 @@ async def test_rotating_unknown_key_is_404(tmp_path):
         missing = f"key_{secrets.token_hex(8)}"
         rotated = await client.post(
             f"/v1/keys/{missing}/rotate",
-            json={"new_secret": f"ck_{missing[4:]}.{secrets.token_urlsafe(32)}"},
+            json={},
             headers={"X-API-Key": "test-admin-token"},
         )
         assert rotated.status_code == 404, rotated.text
@@ -345,15 +363,14 @@ async def test_non_operator_cannot_rotate_a_key(tmp_path):
         victim_secret = await issue_key(client)
         victim_key = await keys.averify_key(victim_secret)
         assert victim_key is not None
-        new_secret = f"ck_{victim_key.key_id[4:]}.{secrets.token_urlsafe(32)}"
 
         refused = await client.post(
             f"/v1/keys/{victim_key.key_id}/rotate",
-            json={"new_secret": new_secret},
+            json={},
             headers={"X-API-Key": victim_secret},
         )
         _assert_401(refused)
-        anonymous = await client.post(f"/v1/keys/{victim_key.key_id}/rotate", json={"new_secret": new_secret})
+        anonymous = await client.post(f"/v1/keys/{victim_key.key_id}/rotate", json={})
         _assert_401(anonymous)
         assert await keys.averify_key(victim_secret) is not None
 
@@ -365,13 +382,13 @@ async def test_previous_secret_is_refused_after_the_grace_window(tmp_path, monke
     async with isolation_client(tmp_path) as (client, _store, _results, _keys):
         issued = await _issue_key_as_admin(client)
         key_id = issued.json()["key_id"]
-        new_secret = f"ck_{key_id[4:]}.{secrets.token_urlsafe(32)}"
         rotated = await client.post(
             f"/v1/keys/{key_id}/rotate",
-            json={"new_secret": new_secret},
+            json={},
             headers={"X-API-Key": "test-admin-token"},
         )
         assert rotated.status_code == 200, rotated.text
+        new_secret = rotated.json()["secret"]
 
         real_time = key_store_module.time
         offset = key_store_module.GRACE_WINDOW_SECONDS + 1.0
