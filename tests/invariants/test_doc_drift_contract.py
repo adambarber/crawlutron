@@ -32,6 +32,7 @@ _BANNED_CLAIMS = (
     re.compile(r"\b\d+(?:\.\d+)?% of (?:users|customers|traffic)\b", re.I),
     re.compile(r"\bbypass\s+(?:Cloudflare|WAF|CAPTCHA|anti-bot)", re.I),
 )
+_CODEOWNERS_403 = re.compile(r"rulesets?\s+return\s+403", re.I)
 _STALE_CHANGELOG_CLAIMS = ("Fully machine-generated", "do not hand-edit")
 
 
@@ -153,6 +154,15 @@ def _adoption_offenders(root: Path) -> list[str]:
         for number, raw in enumerate(lines, start=1):
             if any(pattern.search(raw) for pattern in _BANNED_CLAIMS):
                 offenders.append(f"{name}:{number}: banned sponsor, metric, or bypass claim")
+    return offenders
+
+
+def _codeowners_offenders(text: str) -> list[str]:
+    """Refuse the stale ruleset-403 claim in CODEOWNERS; live API returns 200."""
+    offenders: list[str] = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        if _CODEOWNERS_403.search(raw):
+            offenders.append(f".github/CODEOWNERS:{number}: stale ruleset-403 claim")
     return offenders
 
 
@@ -317,3 +327,18 @@ def test_adoption_gate_bites_an_ownership_transfer(tmp_path):
 def test_adoption_gate_follows_a_transferred_owner_when_governance_updates(tmp_path):
     _scratch_ownership(tmp_path, "@newmaintainer", "@newmaintainer")
     assert not _adoption_offenders(tmp_path), _adoption_offenders(tmp_path)
+
+
+def test_codeowners_refuses_stale_ruleset_403_claim() -> None:
+    """CODEOWNERS must not claim rulesets return 403; the live API returns 200."""
+    text = _read(REPO_ROOT / ".github" / "CODEOWNERS")
+    offenders = _codeowners_offenders(text)
+    assert not offenders, offenders
+
+
+def test_codeowners_403_gate_bites_restored_claim() -> None:
+    """Restoring the stale 403 claim makes the gate fail, naming file:line."""
+    text = _read(REPO_ROOT / ".github" / "CODEOWNERS")
+    stale = text.replace("The live rulesets API answers", "GitHub rulesets return 403 on")
+    offenders = _codeowners_offenders(stale)
+    assert any("CODEOWNERS:4:" in hit for hit in offenders), offenders
