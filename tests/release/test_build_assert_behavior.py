@@ -49,3 +49,19 @@ def test_matching_version_runs_twine_strict(tmp_path: Path, monkeypatch: pytest.
 
     assert _MODULE.main() == 0
     assert any("twine" in command and "--strict" in command for command in run.commands)
+
+
+def test_unrelated_wheel_in_dist_does_not_satisfy_selector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unrelated wheel in shared dist/ must not pass for this selector."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    with zipfile.ZipFile(dist / "unrelated-1.0-py3-none-any.whl", "w") as wheel:
+        wheel.writestr("unrelated-1.0.dist-info/METADATA", "Version: 1.0\n")
+    monkeypatch.setattr(_MODULE, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(_MODULE, "_run", FakeRun())
+    monkeypatch.setenv("SELECTOR", "package")
+    monkeypatch.setenv("EXPECTED_VERSION", "1.0")
+
+    assert _MODULE.main() != 0

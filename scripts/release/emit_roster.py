@@ -29,7 +29,7 @@ def main() -> int:
         # A tag at another commit would publish a roster built from this tree.
         tagged = _git_rev_parse(f"{release_tag}^{{commit}}")
         head = _git_rev_parse("HEAD")
-        if tagged is not None and head is not None and tagged != head:
+        if tagged is None or head is None or tagged != head:
             print(TAG_TREE_MISMATCH, file=sys.stderr)
             return 4
 
