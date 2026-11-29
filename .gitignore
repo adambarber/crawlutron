@@ -25,7 +25,9 @@ htmlcov/
 # up in the tree this service is extracted from.
 .cortexkit/
 logs/
-cache/
+# /cache/ anchors to the repo root: bare `cache/` would gitignore
+# .github/action-snapshots/actions/cache/, but vendored snapshots are tracked.
+/cache/
 .env
 tmp/
 *.log

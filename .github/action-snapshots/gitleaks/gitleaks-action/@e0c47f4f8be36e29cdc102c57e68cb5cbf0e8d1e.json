@@ -1,0 +1,6 @@
+{
+  "dependency": "gitleaks/gitleaks-action",
+  "inputs": {},
+  "manifest": "action.yml",
+  "sha": "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e"
+}

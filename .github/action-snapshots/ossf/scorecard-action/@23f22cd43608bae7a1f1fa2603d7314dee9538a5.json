@@ -1,0 +1,45 @@
+{
+  "dependency": "ossf/scorecard-action",
+  "inputs": {
+    "fail_on_publish_error": {
+      "default": false,
+      "description": "INPUT: Fail the step when the Scorecard API rejects published results. Network errors, 408, 429 and 5xx responses are retried and only produce a warning.",
+      "required": false
+    },
+    "file_mode": {
+      "default": "archive",
+      "description": "INPUT: Method to fetch files from GitHub",
+      "required": false
+    },
+    "internal_default_token": {
+      "default": "${{ github.token }}",
+      "description": "INPUT: Default GitHub token. (Internal purpose only, not intended for developers to set. Used for pull requests configured with a PAT).",
+      "required": false
+    },
+    "internal_publish_base_url": {
+      "default": "https://api.scorecard.dev",
+      "description": "INPUT: Base URL for publishing results. Used for testing.",
+      "required": false
+    },
+    "publish_results": {
+      "default": false,
+      "description": "INPUT: Publish results",
+      "required": false
+    },
+    "repo_token": {
+      "default": "${{ github.token }}",
+      "description": "INPUT: GitHub token with read access",
+      "required": false
+    },
+    "results_file": {
+      "description": "OUTPUT: Path to file to store results",
+      "required": true
+    },
+    "results_format": {
+      "description": "OUTPUT: format of the results [json, sarif, intoto]",
+      "required": true
+    }
+  },
+  "manifest": "action.yaml",
+  "sha": "23f22cd43608bae7a1f1fa2603d7314dee9538a5"
+}

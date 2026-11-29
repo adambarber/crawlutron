@@ -1,0 +1,76 @@
+{
+  "dependency": "pypa/gh-action-pypi-publish",
+  "inputs": {
+    "attestations": {
+      "default": "true",
+      "description": "Enable support for PEP 740 attestations. Only works with PyPI and TestPyPI via Trusted Publishing.",
+      "required": false
+    },
+    "packages-dir": {
+      "description": "The target directory for distribution",
+      "required": false
+    },
+    "packages_dir": {
+      "default": "dist",
+      "deprecationMessage": "The inputs have been normalized to use kebab-case. Use `packages-dir` instead.",
+      "description": "[DEPRECATED] The target directory for distribution",
+      "required": false
+    },
+    "password": {
+      "description": "Password for your PyPI user or an access token",
+      "required": false
+    },
+    "print-hash": {
+      "description": "Show hash values of files to be uploaded",
+      "required": false
+    },
+    "print_hash": {
+      "default": "true",
+      "deprecationMessage": "The inputs have been normalized to use kebab-case. Use `print-hash` instead.",
+      "description": "[DEPRECATED] Show hash values of files to be uploaded",
+      "required": false
+    },
+    "repository-url": {
+      "description": "The repository URL to use",
+      "required": false
+    },
+    "repository_url": {
+      "default": "https://upload.pypi.org/legacy/",
+      "deprecationMessage": "The inputs have been normalized to use kebab-case. Use `repository-url` instead.",
+      "description": "[DEPRECATED] The repository URL to use",
+      "required": false
+    },
+    "skip-existing": {
+      "description": "Do not fail if a Python package distribution exists in the target package index",
+      "required": false
+    },
+    "skip_existing": {
+      "default": "false",
+      "deprecationMessage": "The inputs have been normalized to use kebab-case. Use `skip-existing` instead.",
+      "description": "[DEPRECATED] Do not fail if a Python package distribution exists in the target package index",
+      "required": false
+    },
+    "user": {
+      "default": "__token__",
+      "description": "PyPI user",
+      "required": false
+    },
+    "verbose": {
+      "default": "true",
+      "description": "Show verbose output.",
+      "required": false
+    },
+    "verify-metadata": {
+      "description": "Check metadata before uploading",
+      "required": false
+    },
+    "verify_metadata": {
+      "default": "true",
+      "deprecationMessage": "The inputs have been normalized to use kebab-case. Use `verify-metadata` instead.",
+      "description": "[DEPRECATED] Check metadata before uploading",
+      "required": false
+    }
+  },
+  "manifest": "action.yml",
+  "sha": "7245906fb61fa33a13554f9d5fb856fe61758086"
+}

@@ -1,0 +1,20 @@
+{
+  "dependency": "anchore/sbom-action/download-syft",
+  "inputs": {
+    "run": {
+      "default": "download-syft",
+      "description": "The action to run",
+      "options": [
+        "download-syft"
+      ],
+      "required": true,
+      "type": "choice"
+    },
+    "syft-version": {
+      "description": "The version of Syft to download",
+      "required": false
+    }
+  },
+  "manifest": "download-syft/action.yml",
+  "sha": "dfcb83b97731532d72be422cbc51ee64adb6fd56"
+}

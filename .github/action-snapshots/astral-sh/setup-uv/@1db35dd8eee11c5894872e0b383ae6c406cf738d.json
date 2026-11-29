@@ -1,0 +1,120 @@
+{
+  "dependency": "astral-sh/setup-uv",
+  "inputs": {
+    "activate-environment": {
+      "default": "false",
+      "description": "Use uv venv to activate a venv ready to be used by later steps. "
+    },
+    "add-problem-matchers": {
+      "default": "true",
+      "description": "Add problem matchers."
+    },
+    "cache-dependency-glob": {
+      "default": "**/*requirements*.txt\n**/*requirements*.in\n**/*constraints*.txt\n**/*constraints*.in\n**/pyproject.toml\n**/uv.lock\n**/*.py.lock\n",
+      "description": "Glob pattern to match files relative to the working directory to control the cache."
+    },
+    "cache-local-path": {
+      "default": "",
+      "description": "Local path to store the cache."
+    },
+    "cache-python": {
+      "default": "false",
+      "description": "Upload managed Python installations to the Github Actions cache."
+    },
+    "cache-suffix": {
+      "description": "Suffix for the cache key",
+      "required": false
+    },
+    "checksum": {
+      "description": "The checksum of the uv version to install",
+      "required": false
+    },
+    "download-from-astral-mirror": {
+      "default": "true",
+      "description": "Download uv from the Astral mirror instead of directly from GitHub Releases."
+    },
+    "enable-cache": {
+      "default": "auto",
+      "description": "Enable the GitHub Actions cache for uv. 'auto' enables caching on GitHub-hosted runners except for release, tag push, pull_request_target, and workflow_run events."
+    },
+    "github-token": {
+      "default": "${{ github.token }}",
+      "description": "Used when downloading uv from GitHub releases.",
+      "required": false
+    },
+    "ignore-empty-workdir": {
+      "default": "false",
+      "description": "Ignore when the working directory is empty."
+    },
+    "ignore-nothing-to-cache": {
+      "default": "false",
+      "description": "Ignore when nothing is found to cache."
+    },
+    "manifest-file": {
+      "description": "URL to a custom manifest file in the astral-sh/versions format.",
+      "required": false
+    },
+    "no-project": {
+      "default": "false",
+      "description": "Pass --no-project when creating the venv with activate-environment."
+    },
+    "prune-cache": {
+      "default": "false",
+      "description": "Prune cache before saving."
+    },
+    "python-arch": {
+      "description": "The Python architecture to set UV_PYTHON_ARCH to, e.g., x86_64 or aarch64. Overrides UV_PYTHON_ARCH.",
+      "required": false
+    },
+    "python-version": {
+      "description": "The version of Python to set UV_PYTHON to. Overrides the Python version from .tool-versions.",
+      "required": false
+    },
+    "quiet": {
+      "default": "false",
+      "description": "Suppress info-level log output. Only warnings and errors are shown."
+    },
+    "require-checksums": {
+      "default": "false",
+      "description": "Require a SHA-256 checksum bundled with setup-uv or supplied through the checksum input."
+    },
+    "resolution-strategy": {
+      "default": "highest",
+      "description": "Resolution strategy to use when resolving version ranges. 'highest' uses the latest compatible version, 'lowest' uses the oldest compatible version."
+    },
+    "restore-cache": {
+      "default": "true",
+      "description": "Whether to restore the cache if found."
+    },
+    "save-cache": {
+      "default": "auto",
+      "description": "Whether to save the cache after the run. 'auto' disables saving for merge_group events."
+    },
+    "tool-bin-dir": {
+      "description": "Custom path to set UV_TOOL_BIN_DIR to.",
+      "required": false
+    },
+    "tool-dir": {
+      "description": "Custom path to set UV_TOOL_DIR to.",
+      "required": false
+    },
+    "venv-path": {
+      "default": "",
+      "description": "Custom path for the virtual environment when using activate-environment. Defaults to '.venv' in the working directory."
+    },
+    "version": {
+      "default": "",
+      "description": "The version of uv to install, e.g., `0.5.0`, `latest`, or `latest-known`. Defaults to the version in pyproject.toml or `latest`."
+    },
+    "version-file": {
+      "default": "",
+      "description": "Path to a file containing the version of uv to install, e.g., uv.toml, pyproject.toml, .tool-versions, requirements.txt or uv.lock. A selected .tool-versions file can also provide the Python version. Defaults to searching for uv.toml and if not found pyproject.toml."
+    },
+    "working-directory": {
+      "default": "${{ github.workspace }}",
+      "description": "The directory to execute all commands in and look for files such as pyproject.toml"
+    }
+  },
+  "manifest": "action.yml",
+  "sha": "1db35dd8eee11c5894872e0b383ae6c406cf738d"
+}

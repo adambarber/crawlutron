@@ -1,0 +1,43 @@
+{
+  "dependency": "dorny/paths-filter",
+  "inputs": {
+    "base": {
+      "description": "Git reference (e.g. branch name) against which the changes will be detected. Defaults to repository default branch (e.g. master).\nIf it references same branch it was pushed to, changes are detected against the most recent commit before the push.\nThis option is ignored if action is triggered by pull_request event.\n",
+      "required": false
+    },
+    "filters": {
+      "description": "Path to the configuration file or YAML string with filters definition",
+      "required": true
+    },
+    "initial-fetch-depth": {
+      "default": "100",
+      "description": "How many commits are initially fetched from base branch.\nIf needed, each subsequent fetch doubles the previously requested number of commits\nuntil the merge-base is found or there are no more commits in the history.\nThis option takes effect only when changes are detected using git against different base branch.\n",
+      "required": false
+    },
+    "list-files": {
+      "default": "none",
+      "description": "Enables listing of files matching the filter:\n  'none'  - Disables listing of matching files (default).\n  'csv'   - Coma separated list of filenames.\n            If needed it uses double quotes to wrap filename with unsafe characters.\n  'json'  - Serialized as JSON array.\n  'shell' - Space delimited list usable as command line argument list in linux shell.\n            If needed it uses single or double quotes to wrap filename with unsafe characters.\n  'escape'- Space delimited list usable as command line argument list in linux shell.\n            Backslash escapes every potentially unsafe character.\n",
+      "required": false
+    },
+    "predicate-quantifier": {
+      "default": "some",
+      "description": "allows to override the \"at least one pattern\" behavior:\n  'some'                - file is included if it matches at least one pattern (default).\n  'every'               - file is included only if it matches all of the patterns.\n  'some-with-excludes'  - file is included if it matches at least one pattern\n                          and no negated pattern (the ones prefixed with '!').\n",
+      "required": false
+    },
+    "ref": {
+      "description": "Git reference (e.g. branch name) from which the changes will be detected.\nThis option is ignored if action is triggered by pull_request event.\n",
+      "required": false
+    },
+    "token": {
+      "default": "${{ github.token }}",
+      "description": "GitHub Access Token",
+      "required": false
+    },
+    "working-directory": {
+      "description": "Relative path under $GITHUB_WORKSPACE where the repository was checked out.",
+      "required": false
+    }
+  },
+  "manifest": "action.yml",
+  "sha": "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d"
+}
