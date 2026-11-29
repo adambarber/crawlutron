@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 
@@ -14,6 +15,8 @@ from crawlutron.service.effects import (
     container_effect,
 )
 from crawlutron.service.errors import DomainError
+from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
+from crawlutron_admit.values import Count, Duration
 
 
 def _bounds(caller: float) -> EffectBounds:
@@ -172,3 +175,48 @@ async def test_container_effect_returns_captured_value_on_success() -> None:
         return 42
 
     assert await container_effect(container, EffectKind.FETCH, _work, timeout_seconds=1.0) == 42
+
+
+async def _assert_db_write_permit_outlives_thread(container: EffectContainer, *, cancel: bool) -> None:
+    """A timed-out or cancelled caller must not free the width-1 permit early."""
+    entered = threading.Event()
+    release = threading.Event()
+    second_entered = threading.Event()
+    registry = NamedRegistry("test:db-write-permit", Count(2), Duration(1.0))
+    scope = TaskScope.process(registry=registry, grace=Grace(1.0))
+
+    def first_txn() -> str:
+        entered.set()
+        assert release.wait(2.0)
+        return "first"
+
+    def second_txn() -> str:
+        second_entered.set()
+        return "second"
+
+    async with scope:
+        first = scope.spawn_now(lambda: container.db_write(first_txn, timeout_seconds=0.1))
+        assert await asyncio.wait_for(asyncio.to_thread(entered.wait, 2.0), 2.0)
+        if cancel:
+            await scope.stop(first, Grace(1.0))
+            assert first.task.cancelled()
+        else:
+            done, pending = await asyncio.wait({first.task}, timeout=2.0)
+            assert done and not pending
+            assert isinstance(next(iter(done)).exception(), asyncio.TimeoutError)
+
+        second = scope.spawn_now(lambda: container.db_write(second_txn, timeout_seconds=2.0))
+        await asyncio.sleep(0.05)
+        assert not second_entered.is_set()
+        release.set()
+        done, pending = await asyncio.wait({second.task}, timeout=2.0)
+        assert done and not pending
+        assert next(iter(done)).result() == "second"
+
+
+async def test_db_write_permit_survives_timeout() -> None:
+    await _assert_db_write_permit_outlives_thread(EffectContainer(), cancel=False)
+
+
+async def test_db_write_permit_survives_cancellation() -> None:
+    await _assert_db_write_permit_outlives_thread(EffectContainer(), cancel=True)

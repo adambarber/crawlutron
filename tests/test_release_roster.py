@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import tomllib
@@ -13,6 +12,7 @@ import yaml
 
 from scripts.release_roster import primary_tag, released, roster
 from tests._ci_contract import SERVICE_ROOT
+from tests._release_git import git_env
 from tests.chokepoint_paths import REPO_ROOT
 
 RELEASE_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/release.yml"
@@ -28,7 +28,7 @@ def _git(root: Path, *arguments: str) -> None:
     """
     # Drop hook-exported GIT_* vars: cmd.Dir alone cannot escape a GIT_DIR or
     # GIT_COMMON_DIR pointing at the host repo, so git init would target it.
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    environment = git_env()
     environment.update(
         {
             "GIT_DIR": str(root / ".git"),

@@ -181,13 +181,19 @@ class EffectContainer:
         owner: str = "",
         timeout_seconds: float = 30.0,
     ) -> _T:
-        """Run sync ``txn`` off the loop under the DB_WRITE semaphore (width 1).
+        """Run sync ``txn`` off-loop under DB_WRITE; its permit lasts until the thread ends.
 
-        ``owner`` is for tracing; the container is claim-oblivious. ``txn`` runs via
-        ``asyncio.to_thread`` so the writer thread has no running loop.
+        ``owner`` is for tracing only.
         """
-        async with self._semaphore(EffectKind.DB_WRITE):
-            return await asyncio.wait_for(asyncio.to_thread(txn), timeout=timeout_seconds)
+        semaphore = self._semaphore(EffectKind.DB_WRITE)
+        await semaphore.acquire()
+        try:
+            thread_future = asyncio.get_running_loop().run_in_executor(None, txn)
+        except BaseException:
+            semaphore.release()
+            raise
+        thread_future.add_done_callback(lambda _: semaphore.release())
+        return await asyncio.wait_for(asyncio.shield(thread_future), timeout=timeout_seconds)
 
     async def webhook_post(
         self,
