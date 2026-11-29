@@ -19,12 +19,15 @@ on:
     tags:
       - "v*"
       - "crawlutron-v*"
+      - "crawlutron-cli-app-v*"
       - "crawlutron-core-v*"
       - "crawlutron-extract-v*"
       - "crawlutron-mcp-v*"
+      - "crawlutron-mcp-app-v*"
       - "crawlutron-rest-v*"
       - "crawlutron-safe-url-v*"
       - "crawlutron-sdk-v*"
+      - "crawlutron-service-app-v*"
   workflow_dispatch:
     inputs:
       tag:

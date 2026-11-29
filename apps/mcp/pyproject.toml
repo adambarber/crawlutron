@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "crawlutron-mcp-app"
+version = "0.1.0"
+description = "The Crawlutron MCP app: thin HTTP client surface"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+
+[tool.hatch.build.targets.wheel]
+# Stage 1 declares identity only: an empty wheel until Stage 2 moves code in.
+# An empty `packages` list is not enough -- hatchling's name heuristic refuses
+# it, so file selection is bypassed outright (the root project's own pattern).
+bypass-selection = true

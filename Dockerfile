@@ -34,9 +34,10 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
 # graph. ``--locked`` refuses a stale lock; ``--no-editable`` installs members
 # as wheels and the root dist with the release version the smoke test asserts.
 # Members are copied before the sync because [tool.uv.sources] resolves them
-# from packages/<name>; a lockfile-only stage dies at file:///app/packages/core.
+# from packages/ and apps/; a lockfile-only stage dies on a missing member source.
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY packages/ ./packages/
+COPY apps/ ./apps/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-editable --python /usr/local/bin/python
 
@@ -210,6 +211,7 @@ USER root
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
 COPY pyproject.toml uv.lock ./
 COPY packages/ ./packages/
+COPY apps/ ./apps/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --extra dev --no-install-project --python /app/.venv/bin/python
 

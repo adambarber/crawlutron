@@ -3,6 +3,7 @@ and bare `docker build .` fetches the browser over the wire."""
 
 from __future__ import annotations
 
+from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -95,16 +96,22 @@ def test_dockerfile_fetches_the_browser_without_a_seed_mount() -> None:
 
 
 def test_every_stage_that_syncs_the_workspace_first_copies_the_members() -> None:
-    """`uv sync --locked` resolves the workspace members, so a stage must copy them.
-
-    A stage holding only `pyproject.toml` and `uv.lock` dies at "Distribution not
-    found at: file:///app/packages/core".
+    """`uv sync --locked` resolves every member; a syncing stage must COPY and
+    allowlist both packages/ and apps/, or it dies resolving a workspace source.
     """
     for stage in _syncing_stages():
-        copy = next(line for line in stage.splitlines() if line.startswith("COPY "))
-        assert any(line.startswith("COPY ") and "packages" in line for line in stage.splitlines()), (
-            "a stage runs `uv sync --locked` without copying packages/: the workspace "
-            f"members it resolves live there, and the first COPY is {copy!r}"
+        copies = [line for line in stage.splitlines() if line.startswith("COPY ")]
+        for tree in ("packages", "apps"):
+            assert any(f"COPY {tree}/" in line for line in copies), (
+                f"a stage runs `uv sync --locked` without copying {tree}/: the workspace "
+                f"members it resolves live there, and its COPY lines are {copies!r}"
+            )
+    ignore_texts = discovered_files(DOCKERFILE_PATH.parent, ".dockerignore", include_content=True)
+    assert ignore_texts, ".dockerignore is missing from the build context"
+    ignore = next(iter(ignore_texts.values()))
+    for tree in ("packages", "apps"):
+        assert f"!{tree}/" in ignore and f"!{tree}/**" in ignore, (
+            f".dockerignore does not re-admit {tree}/ for the syncing stages"
         )
 
 
