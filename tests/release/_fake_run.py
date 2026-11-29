@@ -12,6 +12,7 @@ class FakeRun:
         self.result = subprocess.CompletedProcess([], returncode, "", stderr)
         self.commands: list[list[str]] = []
         self.environments: list[dict[str, str] | None] = []
+        self.inputs: list[str | None] = []
 
     def __call__(
         self,
@@ -20,7 +21,9 @@ class FakeRun:
         capture: bool = True,
         check: bool = False,
         env: dict[str, str] | None = None,
+        input: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         self.commands.append(list(command))
         self.environments.append(env)
+        self.inputs.append(input)
         return self.result

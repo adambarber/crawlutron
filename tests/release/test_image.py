@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import ast
+import subprocess
+from pathlib import Path
+
+import pytest
 
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import discovered_files
+from tests.release._fake_run import FakeRun
+from tests.release._script_loader import load_script
 from tests.release._test_base import _make_script_runner
 
 SCRIPT = REPO_ROOT / "scripts" / "release" / "image.py"
@@ -84,3 +91,109 @@ class TestImage:
         # No external example.com dependency
         forbidden = "example.com"
         assert forbidden not in probe_str, "Probe must not depend on external DNS"
+
+
+class TestDockerLoginTokenStdin:
+    """docker login takes the GitHub token on stdin only — never on argv."""
+
+    def _login_module(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        token: str,
+        actor: str,
+    ):
+        image = load_script("image")
+        run = FakeRun()
+        monkeypatch.setattr(image, "_run", run)
+        env_values = {"GITHUB_ACTOR": actor, "GITHUB_TOKEN": token}
+        monkeypatch.setattr(image, "_require_env", lambda var: env_values.get(var, ""))
+        return image, run
+
+    def test_login_argv_has_no_token_and_no_p_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """argv is exactly docker login --password-stdin -u <actor>; token absent."""
+        image, run = self._login_module(monkeypatch, "ghp_supersecret123", "the-actor")
+        image._docker_login()
+        argv = run.commands[0]
+        assert argv == ["docker", "login", "ghcr.io", "--password-stdin", "-u", "the-actor"]
+        assert "-p" not in argv
+        assert "ghp_supersecret123" not in " ".join(argv)
+
+    def test_login_stdin_carries_token_exactly_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The token is fed to stdin exactly once and argv does not carry it."""
+        image, run = self._login_module(monkeypatch, "ghp_supersecret123", "the-actor")
+        image._docker_login()
+        assert run.inputs == ["ghp_supersecret123"]
+        assert len(run.inputs) == 1
+
+    def test_empty_token_fed_via_stdin_argv_clean(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Empty token still uses --password-stdin; argv carries nothing secret."""
+        image, run = self._login_module(monkeypatch, "", "the-actor")
+        image._docker_login()
+        assert run.inputs == [""]
+        assert run.commands[0] == [
+            "docker",
+            "login",
+            "ghcr.io",
+            "--password-stdin",
+            "-u",
+            "the-actor",
+        ]
+
+    def test_whitespace_token_fed_exactly(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Whitespace-only token is passed through stdin byte-for-byte."""
+        image, run = self._login_module(monkeypatch, " \t\n", "the-actor")
+        image._docker_login()
+        assert run.inputs == [" \t\n"]
+
+    def test_special_character_token_stdin_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Shell metacharacters and spaces in the token stay on stdin, off argv."""
+        image, run = self._login_module(monkeypatch, 'a b"c$`( )', "the-actor")
+        image._docker_login()
+        assert run.inputs == ['a b"c$`( )']
+        assert "-p" not in run.commands[0]
+        assert 'a b"c$`( )' not in " ".join(run.commands[0])
+
+    def test_token_never_surfaces_in_sinks(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Token is absent from argv, stdout, stderr, and env of the spawn."""
+        image, run = self._login_module(monkeypatch, "ghp_supersecret123", "the-actor")
+        token = "ghp_supersecret123"
+        image._docker_login()
+        argv_flat = " ".join(run.commands[0])
+        assert token not in argv_flat
+        assert token not in run.result.stdout
+        assert token not in run.result.stderr
+        for env in run.environments:
+            assert env is None or token not in str(env.values())
+
+    def test_failed_login_error_does_not_leak_token(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A failed login prints docker's stderr only; the token stays off the error."""
+        image, run = self._login_module(monkeypatch, "ghp_secret", "the-actor")
+        run.result = subprocess.CompletedProcess([], 1, "", "denied by daemon")
+        with pytest.raises(SystemExit) as refusal:
+            image._docker_login()
+        assert refusal.value.code == 3
+        err = capsys.readouterr().err
+        assert "ghp_secret" not in err
+        assert "denied by daemon" in err
+
+    def test_only_one_docker_login_spawn_site(self) -> None:
+        """scripts/release/ spawns docker login in exactly one place: image.py."""
+        release_dir = REPO_ROOT / "scripts" / "release"
+        files = discovered_files(release_dir, "*.py", include_content=True)
+        login_files: list[Path] = [
+            path for path, text in files.items() if '"docker"' in text and '"login"' in text
+        ]
+        assert len(login_files) == 1, (
+            f"expected exactly one file spawning docker login, found: {[f.name for f in login_files]}"
+        )
+        assert login_files[0].name == "image.py"
+        text = files[login_files[0]]
+        assert "--password-stdin" in text
+        # The docker login call itself never carries -p paired with a token:
+        # scope the check to the _docker_login function body.
+        start = text.index("def _docker_login()")
+        end = text.index("def _build_image", start)
+        body = text[start:end]
+        assert '"-p"' not in body and "'-p'" not in body

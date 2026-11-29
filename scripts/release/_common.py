@@ -19,8 +19,9 @@ def _run(
     capture: bool = True,
     check: bool = False,
     env: dict[str, str] | None = None,
+    input: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a command in the repo root."""
+    """Run a command in the repo root, optionally feeding ``input`` on stdin."""
     return subprocess.run(
         cmd,
         cwd=str(REPO_ROOT),
@@ -28,6 +29,7 @@ def _run(
         text=True,
         check=check,
         env=env,
+        input=input,
     )
 
 

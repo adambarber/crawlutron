@@ -59,12 +59,12 @@ def _docker_login() -> None:
             "docker",
             "login",
             "ghcr.io",
+            "--password-stdin",
             "-u",
             github_actor,
-            "-p",
-            github_token,
         ],
         capture=True,
+        input=github_token,
     )
     if login_result.returncode != 0:
         print(f"Docker login failed: {login_result.stderr}", file=sys.stderr)
