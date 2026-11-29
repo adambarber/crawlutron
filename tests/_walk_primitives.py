@@ -65,6 +65,7 @@ __all__ = [
     "path_components",
     "prepend_member_roots",
     "python_bearing_roots",
+    "read_file_text",
     "relative_posix",
     "scan_roots",
     "uv_workspace_members",
@@ -127,6 +128,11 @@ def discovered_files(
     if include_content:
         return {path: path.read_text(encoding="utf-8") for path in selected}
     return selected
+
+
+def read_file_text(path: pathlib.Path) -> str:
+    """Read a file's text through the sanctioned door (tests._walk_primitives)."""
+    return path.read_text(encoding="utf-8")
 
 
 @dataclass(frozen=True)

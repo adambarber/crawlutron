@@ -14,6 +14,7 @@ from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron_rest.api.crawl_router import router
 from crawlutron_sdk import CrawlRequest as SdkCrawlRequest
 from crawlutron_sdk import CrawlutronClient
+from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 _CURL = re.compile(r"curl\s+[^\n]*?(https?://[^\s'\"\\]+)")
@@ -22,7 +23,7 @@ _BODY = re.compile(r"-d\s+'([^']+)'")
 
 def _readme_text() -> str:
     """The live README, read on every call so a planted edit is seen."""
-    return (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    return read_file_text(REPO_ROOT / "README.md")
 
 
 def _quickstart(text: str) -> list[tuple[int, str]]:
@@ -60,38 +61,131 @@ def _live_route() -> tuple[str, set[str]]:
     raise AssertionError("the live crawl route is not registered")
 
 
+def _live_health_route() -> tuple[str, set[str]]:
+    """The path and verbs of the registered health handler, not a literal denylist."""
+    from crawlutron_rest.discovery.health import create_health_router
+
+    health_router, _ = create_health_router()
+    for route in health_router.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        if getattr(route.endpoint, "__name__", None) == "health":
+            return route.path, set(route.methods or ())
+    raise AssertionError("the live health route is not registered")
+
+
+def _is_probe(command: str, health_path: str) -> bool:
+    """True when a curl command is the liveness probe: GET to the health path, no body."""
+    url_match = _CURL.search(command)
+    if url_match is None:
+        return False
+    if urlparse(url_match.group(1)).path != health_path:
+        return False
+    if "-X POST" in command or "-d " in command or "--data" in command:
+        return False
+    return True
+
+
+def _probe_offenders(commands: list[tuple[int, str]], health_path: str) -> list[str]:
+    """Probe rules: exactly one GET probe to health path, no body, before the crawl POST."""
+    probes = [cmd for _, cmd in commands if _is_probe(cmd, health_path)]
+    posts = [cmd for _, cmd in commands if "-X POST" in cmd or "/v1/crawl" in cmd]
+    offenders: list[str] = []
+    if not probes:
+        offenders.append(
+            f"README.md: quickstart has no GET probe curl to {health_path} before the crawl POST"
+        )
+    elif len(probes) > 1:
+        offenders.append(
+            f"README.md: quickstart has {len(probes)} probe curls to {health_path}; exactly one is required"
+        )
+    else:
+        probe = probes[0]
+        if "-d " in probe or "--data" in probe:
+            offenders.append(
+                f"README.md: probe curl to {health_path} carries a JSON body; the probe must have no body"
+            )
+        if posts:
+            probe_number = next(number for number, cmd in commands if cmd == probe)
+            post_number = next(number for number, cmd in commands if cmd == posts[0])
+            if probe_number > post_number:
+                offenders.append(
+                    f"README.md: probe curl to {health_path} is ordered after"
+                    " the crawl POST; probe must come first"
+                )
+    if not posts:
+        offenders.append("README.md: quickstart has no crawl POST curl")
+    return offenders
+
+
+def _health_path_offenders(commands: list[tuple[int, str]], health_path: str) -> list[str]:
+    """Health-path curls that are not valid probes (e.g. probe with a body)."""
+    offenders: list[str] = []
+    for number, command in commands:
+        url_match = _CURL.search(command)
+        if url_match is None:
+            continue
+        if urlparse(url_match.group(1)).path == health_path and not _is_probe(command, health_path):
+            if "-d " in command or "--data" in command:
+                offenders.append(
+                    f"README.md:{number + 1}: probe curl to {health_path}"
+                    " carries a JSON body; the probe must have no body"
+                )
+    return offenders
+
+
+def _crawl_offenders(
+    commands: list[tuple[int, str]],
+    health_path: str,
+    live_path: str,
+    methods: set[str],
+    fields: set[str],
+) -> list[str]:
+    """Crawl route rules for non-probe curls."""
+    offenders: list[str] = []
+    for number, command in commands:
+        if _is_probe(command, health_path):
+            continue
+        url_match = _CURL.search(command)
+        if url_match is None:
+            offenders.append(f"README.md:{number + 1}: curl has no URL to derive")
+            continue
+        path = urlparse(url_match.group(1)).path
+        if path == health_path:
+            continue
+        if path != live_path:
+            offenders.append(f"README.md:{number + 1}: curl path {path!r} != live route {live_path!r}")
+        if "POST" not in methods:
+            offenders.append(f"README.md:{number + 1}: live route {live_path!r} is not POST")
+        body_match = _BODY.search(command)
+        if body_match is None:
+            offenders.append(f"README.md:{number + 1}: curl has no JSON body to derive")
+            continue
+        payload = json.loads(body_match.group(1))
+        unknown = set(payload) - fields
+        if unknown:
+            offenders.append(
+                f"README.md:{number + 1}: body keys {sorted(unknown)} are not live request fields"
+            )
+    return offenders
+
+
 def _offenders(text: str) -> list[str]:
     """Every quickstart curl claim that no longer matches the live contract."""
     section = _quickstart(text)
     if not section:
         return ["README.md: quickstart section is missing"]
-    failures: list[str] = []
     live_path, methods = _live_route()
+    health_path, _health_methods = _live_health_route()
     fields = set(CrawlRequest.model_fields)
     commands = list(_commands(section))
     if not commands:
-        failures.append("README.md: quickstart has no curl command")
-    for number, command in commands:
-        url_match = _CURL.search(command)
-        if url_match is None:
-            failures.append(f"README.md:{number + 1}: curl has no URL to derive")
-            continue
-        path = urlparse(url_match.group(1)).path
-        if path != live_path:
-            failures.append(f"README.md:{number + 1}: curl path {path!r} != live route {live_path!r}")
-        if "POST" not in methods:
-            failures.append(f"README.md:{number + 1}: live route {live_path!r} is not POST")
-        body_match = _BODY.search(command)
-        if body_match is None:
-            failures.append(f"README.md:{number + 1}: curl has no JSON body to derive")
-            continue
-        payload = json.loads(body_match.group(1))
-        unknown = set(payload) - fields
-        if unknown:
-            failures.append(
-                f"README.md:{number + 1}: body keys {sorted(unknown)} are not live request fields"
-            )
-    return failures
+        return ["README.md: quickstart has no curl command"]
+    return (
+        _probe_offenders(commands, health_path)
+        + _health_path_offenders(commands, health_path)
+        + _crawl_offenders(commands, health_path, live_path, methods, fields)
+    )
 
 
 def _with_changed_curl(text: str, old: str, new: str) -> str:
@@ -116,6 +210,65 @@ def test_quickstart_contract_bites_an_unknown_request_field():
     stale = _with_changed_curl(_readme_text(), '"url"', '"urlz"')
     failures = _offenders(stale)
     assert any(re.match(r"^README\.md:\d+:", item) and "body keys ['urlz']" in item for item in failures), (
+        failures
+    )
+
+
+def _with_probe_removed(text: str) -> str:
+    """Remove the probe curl line from the quickstart section."""
+    health_path = _live_health_route()[0]
+    lines = text.splitlines()
+    for index, raw in enumerate(lines):
+        if "curl" in raw and health_path in raw:
+            return "\n".join(lines[:index] + lines[index + 1 :])
+    return text
+
+
+def _with_probe_misordered(text: str) -> str:
+    """Move the probe curl after the complete crawl POST command."""
+    health_path = _live_health_route()[0]
+    lines = text.splitlines()
+    probe_index = next(i for i, raw in enumerate(lines) if "curl" in raw and health_path in raw)
+    post_start = next(i for i, raw in enumerate(lines) if "curl" in raw and "-X POST" in raw)
+    post_end = post_start
+    while post_end + 1 < len(lines) and lines[post_end].rstrip().endswith("\\"):
+        post_end += 1
+    probe_line = lines.pop(probe_index)
+    if probe_index < post_end:
+        post_end -= 1
+    lines.insert(post_end + 1, probe_line)
+    return "\n".join(lines)
+
+
+def _with_probe_body(text: str) -> str:
+    """Add a JSON body to the probe curl line."""
+    health_path = _live_health_route()[0]
+    lines = text.splitlines()
+    for index, raw in enumerate(lines):
+        if "curl" in raw and health_path in raw:
+            lines[index] = raw.replace(" > /dev/null", " -d '{}' > /dev/null")
+            return "\n".join(lines)
+    return text
+
+
+def test_quickstart_contract_bites_a_missing_probe():
+    stale = _with_probe_removed(_readme_text())
+    failures = _offenders(stale)
+    assert any(re.match(r"^README\.md:", item) and "no GET probe curl" in item for item in failures), failures
+
+
+def test_quickstart_contract_bites_a_misordered_probe():
+    stale = _with_probe_misordered(_readme_text())
+    failures = _offenders(stale)
+    assert any(
+        re.match(r"^README\.md:", item) and "ordered after the crawl POST" in item for item in failures
+    ), failures
+
+
+def test_quickstart_contract_bites_a_probe_with_body():
+    stale = _with_probe_body(_readme_text())
+    failures = _offenders(stale)
+    assert any(re.match(r"^README\.md:", item) and "carries a JSON body" in item for item in failures), (
         failures
     )
 

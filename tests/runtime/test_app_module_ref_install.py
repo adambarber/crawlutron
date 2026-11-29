@@ -84,3 +84,19 @@ def test_reload_fresh_callable_at_the_same_site_is_still_idempotent():
 def test_module_app_without_a_provider_raises():
     with pytest.raises(RuntimeError, match="not installed"):
         module_app()
+
+
+def test_provider_wiring_snapshot_none_when_uninstalled():
+    """provider_wiring_snapshot returns None when no provider is installed."""
+    try:
+        ref.reset_module_app_provider()
+    except RuntimeError:
+        pass
+    assert ref.provider_wiring_snapshot() is None
+
+
+def test_restore_provider_wiring_none_resets_state():
+    """restore_provider_wiring(None) resets provider and site to None."""
+    ref.set_module_app_provider(_sentinel_provider("marker"))
+    ref.restore_provider_wiring(None)
+    assert ref.provider_wiring_snapshot() is None
