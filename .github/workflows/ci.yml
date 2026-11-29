@@ -503,6 +503,20 @@ jobs:
       - name: pin-verify check
         run: .venv/bin/pre-commit run pin-verify --all-files
 
+  workflow-input:
+    name: Workflow input drift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+      - uses: $/.github/actions/prepare
+      - name: workflow-input
+        run: .venv/bin/pre-commit run workflow-input --all-files
+
   pin-freshness:
     name: pin-freshness
     runs-on: ubuntu-24.04
@@ -567,6 +581,7 @@ jobs:
       - audit
       - secret-scan
       - zizmor
+      - workflow-input
       - pin-verify
       - pin-freshness
       - dependency-review
@@ -594,6 +609,7 @@ jobs:
           test "${{ needs.audit.result }}" = "success"
           test "${{ needs.secret-scan.result }}" = "success"
           test "${{ needs.zizmor.result }}" = "success"
+          test "${{ needs.workflow-input.result }}" = "success"
           test "${{ needs.pin-verify.result }}" = "success"
           test "${{ needs.pin-freshness.result }}" = "success"
           test "${{ needs.dependency-review.result }}" = "success"

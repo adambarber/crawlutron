@@ -93,6 +93,7 @@ REPORTING_JOBS = {
     "secret-scan",
     "zizmor",
     "pin-verify",
+    "workflow-input",
     "pin-freshness",
     "dependency-review",
 }

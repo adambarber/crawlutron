@@ -1,0 +1,87 @@
+{
+  "dependency": "github/codeql-action/analyze",
+  "inputs": {
+    "add-snippets": {
+      "deprecationMessage": "The input \"add-snippets\" has been removed and no longer has any effect.",
+      "description": "Does not have any effect.",
+      "required": false
+    },
+    "category": {
+      "description": "String used by Code Scanning for matching the analyses",
+      "required": false
+    },
+    "check_name": {
+      "description": "The name of the check run to add text to.",
+      "required": false
+    },
+    "checkout_path": {
+      "default": "${{ github.workspace }}",
+      "description": "The path at which the analyzed repository was checked out. Used to relativize any absolute paths in the uploaded SARIF file.",
+      "required": false
+    },
+    "cleanup-level": {
+      "description": "DEPRECATED. This option is ignored since, for performance reasons, the CodeQL Action automatically manages cleanup of intermediate results.",
+      "required": false
+    },
+    "expect-error": {
+      "default": "false",
+      "description": "[Internal] It is an error to use this input outside of integration testing of the codeql-action.",
+      "required": false
+    },
+    "matrix": {
+      "default": "${{ toJson(matrix) }}"
+    },
+    "output": {
+      "default": "../results",
+      "description": "The path of the directory in which to save the SARIF results from the CodeQL CLI.",
+      "required": false
+    },
+    "post-processed-sarif-path": {
+      "description": "Before uploading the SARIF files produced by the CodeQL CLI, the CodeQL Action may perform some post-processing on them. Ordinarily, these post-processed SARIF files are not saved to disk. However, if a path is provided as an argument for this input, they are written to the specified directory.",
+      "required": false
+    },
+    "ram": {
+      "description": "The amount of memory in MB that can be used by CodeQL for database finalization and query execution. By default, this action will use the same amount of memory as previously set in the \"init\" action. If the \"init\" action also does not have an explicit \"ram\" input, this action will use most of the memory available in the system (which for GitHub-hosted runners is 6GB for Linux, 5.5GB for Windows, and 13GB for macOS).",
+      "required": false
+    },
+    "ref": {
+      "description": "The ref where results will be uploaded. If not provided, the Action will use the GITHUB_REF environment variable. If provided, the sha input must be provided as well. This input is ignored for pull requests from forks. Expected format: refs/heads/<branch name>, refs/tags/<tag>, refs/pull/<number>/merge, or refs/pull/<number>/head.",
+      "required": false
+    },
+    "sha": {
+      "description": "The sha of the HEAD of the ref where results will be uploaded. If not provided, the Action will use the GITHUB_SHA environment variable. If provided, the ref input must be provided as well. This input is ignored for pull requests from forks.",
+      "required": false
+    },
+    "skip-queries": {
+      "default": "false",
+      "description": "If this option is set, the CodeQL database will be built but no queries will be run on it. Thus, no results will be produced.",
+      "required": false
+    },
+    "threads": {
+      "description": "The number of threads that can be used by CodeQL for database finalization and query execution. By default, this action will use the same number of threads as previously set in the \"init\" action. If the \"init\" action also does not have an explicit \"threads\" input, this action will use all the hardware threads available in the system (which for GitHub-hosted runners is 2 for Linux and Windows and 3 for macOS).",
+      "required": false
+    },
+    "token": {
+      "default": "${{ github.token }}",
+      "description": "GitHub token to use for authenticating with this instance of GitHub. The token must be the built-in GitHub Actions token, and the workflow must have the `security-events: write` permission. Most of the time it is advisable to avoid specifying this input so that the workflow falls back to using the default value.",
+      "required": false
+    },
+    "upload": {
+      "default": "always",
+      "description": "Upload the SARIF file to Code Scanning. Defaults to 'always' which uploads the SARIF file to Code Scanning for successful and failed runs. 'failure-only' only uploads debugging information to Code Scanning if the workflow run fails, for users post-processing the SARIF file before uploading it to Code Scanning. 'never' avoids uploading the SARIF file to Code Scanning, even if the code scanning run fails. This is not recommended for external users since it complicates debugging.",
+      "required": false
+    },
+    "upload-database": {
+      "default": "true",
+      "description": "Whether to upload the resulting CodeQL database",
+      "required": false
+    },
+    "wait-for-processing": {
+      "default": "true",
+      "description": "If true, the Action will wait for the uploaded SARIF to be processed before completing.",
+      "required": true
+    }
+  },
+  "manifest": "analyze/action.yml",
+  "sha": "915412ff23e8b7659517e607487dbeae018f2934"
+}
