@@ -6,12 +6,12 @@ so the sibling tag's event does not own publish side effects.
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 from pathlib import Path
 
 from scripts.release._common import primary_tag
+from tests._release_git import git_env
 
 ROOT_MANIFEST = (
     '[project]\nname = "crawlutron"\nversion = "1.2.3"\n\n[tool.uv.workspace]\nmembers = ["packages/*"]\n'
@@ -24,8 +24,7 @@ MEMBER_TAG = "alpha-v1.2.3"
 def _git(root: Path, *argv: str) -> None:
     git = shutil.which("git")
     assert git is not None, "git must be on PATH to build the election fixture"
-    # GIT_* from an enclosing hook redirect git at the workspace; strip it.
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    environment = git_env()
     subprocess.run(
         [git, "-c", "user.name=bite", "-c", "user.email=bite@example.invalid", *argv],
         cwd=str(root),

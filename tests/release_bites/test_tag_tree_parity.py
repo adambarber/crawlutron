@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from scripts.release._common import _run
+from tests._release_git import git_env
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._test_base import _run_script
 
@@ -15,7 +16,7 @@ MANIFEST = '[project]\nname = "crawlutron"\nversion = "0.3.0"\n'
 
 
 def _git(root: Path, *argv: str) -> None:
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    environment = git_env()
     command = ["git", "-C", str(root), "-c", "user.name=bite", "-c", "user.email=bite@example.invalid", *argv]
     result = _run(command, env=environment)
     assert result.returncode == 0, result.stderr
