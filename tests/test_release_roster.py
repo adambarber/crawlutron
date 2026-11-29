@@ -177,12 +177,15 @@ def test_the_release_trigger_names_component_tags_not_any_dash_vee() -> None:
     assert set(triggers["push"]["tags"]) == {
         "v*",
         "crawlutron-v*",
+        "crawlutron-cli-app-v*",
         "crawlutron-core-v*",
         "crawlutron-extract-v*",
         "crawlutron-mcp-v*",
+        "crawlutron-mcp-app-v*",
         "crawlutron-rest-v*",
         "crawlutron-safe-url-v*",
         "crawlutron-sdk-v*",
+        "crawlutron-service-app-v*",
     }
 
 

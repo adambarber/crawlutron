@@ -18,6 +18,7 @@
 #   uv.lock                   builder, camoufox-binary, development
 #   packages/                 builder, development (wheel builds; the runtime
 #                             stage copies no source, its venv carries all six)
+#   apps/                     builder, development (Stage 1 workspace members)
 #   uvicorn-log-config.json   runtime
 #   Dockerfile                the build itself
 #   scripts/egress_proxy_sidecar.py  runtime-base (egress sidecar)
@@ -25,6 +26,8 @@
 *
 !packages/
 !packages/**
+!apps/
+!apps/**
 !pyproject.toml
 !uv.lock
 !scripts/camoufox_offline_fetch.py
