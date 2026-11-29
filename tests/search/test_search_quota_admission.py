@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ from crawlutron.models.search_request import SearchRequest
 from crawlutron.models.search_response import SearchResponse
 from crawlutron.models.search_result_item import SearchResultItem
 from crawlutron.search import endpoint
-from crawlutron.service.caller_auth import Tracking
+from crawlutron.service.caller_auth import CALLER_QUOTA_ADMISSION, Tracking
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 from crawlutron.service.errors import QuotaRefusal
 from tests._timing_harnesses import await_until
@@ -88,12 +89,22 @@ def _stub_provider(
     monkeypatch.setattr(endpoint, "get_search_provider", _getter)
 
 
-async def test_a_caller_at_quota_never_reaches_the_provider(monkeypatch: pytest.MonkeyPatch):
-    """At the concurrency budget the search is refused before the provider resolves."""
+def _tracked_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    release: asyncio.Event | None = None,
+) -> tuple[CallerConcurrencyTracker, list[int], list[tuple[str, int]]]:
+    """One caller tracker and the provider stand-in wired to counting lists."""
     tracker = CallerConcurrencyTracker()
     resolved: list[int] = []
     calls: list[tuple[str, int]] = []
-    _stub_provider(monkeypatch, calls, resolved)
+    _stub_provider(monkeypatch, calls, resolved, release=release)
+    return tracker, resolved, calls
+
+
+async def test_a_caller_at_quota_never_reaches_the_provider(monkeypatch: pytest.MonkeyPatch):
+    """At the concurrency budget the search is refused before the provider resolves."""
+    tracker, resolved, calls = _tracked_provider(monkeypatch)
     await _spend(tracker, "k1", 1)
     with pytest.raises(QuotaRefusal):
         await _admitted_search(tracker, _caller("k1", 1))
@@ -103,10 +114,7 @@ async def test_a_caller_at_quota_never_reaches_the_provider(monkeypatch: pytest.
 
 async def test_one_under_quota_calls_the_provider_exactly_once(monkeypatch: pytest.MonkeyPatch):
     """A caller with budget to spare is admitted once, and the slot releases after."""
-    tracker = CallerConcurrencyTracker()
-    resolved: list[int] = []
-    calls: list[tuple[str, int]] = []
-    _stub_provider(monkeypatch, calls, resolved)
+    tracker, resolved, calls = _tracked_provider(monkeypatch)
     response = await _admitted_search(tracker, _caller("k1", 2))
     assert response.success is True, response
     assert resolved == [1]
@@ -116,10 +124,7 @@ async def test_one_under_quota_calls_the_provider_exactly_once(monkeypatch: pyte
 
 async def test_a_refused_search_consumes_no_budget(monkeypatch: pytest.MonkeyPatch):
     """The refusal spends nothing: with the spent slot returned, the caller is admitted."""
-    tracker = CallerConcurrencyTracker()
-    resolved: list[int] = []
-    calls: list[tuple[str, int]] = []
-    _stub_provider(monkeypatch, calls, resolved)
+    tracker, resolved, calls = _tracked_provider(monkeypatch)
     await _spend(tracker, "k1", 1)
     with pytest.raises(QuotaRefusal):
         await _admitted_search(tracker, _caller("k1", 1))
@@ -131,24 +136,23 @@ async def test_a_refused_search_consumes_no_budget(monkeypatch: pytest.MonkeyPat
 
 async def test_gathered_searches_cannot_exceed_the_caller_quota(monkeypatch: pytest.MonkeyPatch):
     """Concurrency 2 admits exactly two concurrent searches; the third is refused."""
-    tracker = CallerConcurrencyTracker()
-    resolved: list[int] = []
-    calls: list[tuple[str, int]] = []
     release = asyncio.Event()
-    _stub_provider(monkeypatch, calls, resolved, release=release)
+    tracker, resolved, calls = _tracked_provider(monkeypatch, release=release)
 
     async def _run(query: str) -> SearchResponse:
         return await _admitted_search(tracker, _caller("k1", 2), query=query)
 
     async def _third() -> bool:
         await await_until(lambda: len(calls) == 2, "the first two searches never reached the provider")
+        refused = False
         try:
-            await _run("q3")
+            await asyncio.wait_for(_run("q3"), timeout=1)
         except QuotaRefusal:
-            release.set()
-            return True
+            refused = True
+        except TimeoutError:
+            pass
         release.set()
-        return False
+        return refused
 
     first, second, third_refused = await asyncio.gather(_run("q1"), _run("q2"), _third())
     assert third_refused is True
@@ -160,10 +164,7 @@ async def test_gathered_searches_cannot_exceed_the_caller_quota(monkeypatch: pyt
 @pytest.mark.parametrize("caller_id", ["", "ключ-🔍", "k" * 300])
 async def test_hostile_caller_ids_meter_their_own_budget(monkeypatch: pytest.MonkeyPatch, caller_id: str):
     """Unicode, empty, and oversized ids meter like any caller: same refusal."""
-    tracker = CallerConcurrencyTracker()
-    resolved: list[int] = []
-    calls: list[tuple[str, int]] = []
-    _stub_provider(monkeypatch, calls, resolved)
+    tracker, resolved, calls = _tracked_provider(monkeypatch)
     await _spend(tracker, caller_id, 1)
     with pytest.raises(QuotaRefusal):
         await _admitted_search(tracker, _caller(caller_id, 1))
@@ -174,18 +175,34 @@ async def test_a_spent_bucket_does_not_refuse_a_different_caller(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Keying is per caller id: one caller at quota never refuses another."""
-    tracker = CallerConcurrencyTracker()
-    resolved: list[int] = []
-    calls: list[tuple[str, int]] = []
-    _stub_provider(monkeypatch, calls, resolved)
+    tracker, resolved, calls = _tracked_provider(monkeypatch)
     await _spend(tracker, "k1", 1)
     response = await _admitted_search(tracker, _caller("k2", 1))
     assert response.success is True, response
 
 
+async def test_a_direct_search_without_tracking_still_enters_the_quota_door(monkeypatch):
+    """Omitted caller_auth and tracking fall back to the real door, not a bypass."""
+    entered: list[int] = []
+    real_admit = CALLER_QUOTA_ADMISSION.admit
+
+    @contextlib.asynccontextmanager
+    async def _counted(caller, pages, tracking=None):
+        entered.append(1)
+        async with real_admit(caller, pages, tracking=tracking):
+            yield
+
+    monkeypatch.setattr(CALLER_QUOTA_ADMISSION, "admit", _counted)
+    _tracked_provider(monkeypatch)
+    response = await endpoint.search(SearchRequest(query="x"), settings=_settings())
+    assert response.success is True, response
+    assert entered == [1]
+
+
 def _endpoint_source() -> str:
     directory = Path(endpoint.__file__).parent
     sources = discovered_files(directory, "endpoint.py", include_content=True)
+    assert len(sources) == 1, "the admission guard must scope to exactly one endpoint"
     return next(iter(sources.values()))
 
 

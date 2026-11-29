@@ -147,16 +147,21 @@ async def _admit_tool(
     payload: CrawlRequest | MapRequest | None = None,
     work: Callable[[], Awaitable[ToolResult]],
     caller_auth: CallerQuotaAdmission | None = None,
+    already_admitted: bool = False,
 ) -> ToolResult:
-    """Admit one fetch tool; hold the quota slot across the effect run (REST parity)."""
+    """The one MCP gate; endpoints owning admission pass already_admitted."""
     port = CALLER_QUOTA_ADMISSION if caller_auth is None else caller_auth
-    # request_gate OUTER, admit INNER: the slot stays held while work() runs.
+
+    async def _admitted() -> ToolResult:
+        if already_admitted:
+            return await work()
+        async with port.admit(caller, pages, tracking=tracking, payload=payload) as owner:
+            _ = owner
+            return await work()
+
     try:
         async with request_gate("mcp_request_rejected", logger=_logger):
-            async with port.admit(caller, pages, tracking=tracking, payload=payload) as owner:
-                # Admission decision made; the slot stays held across the effect run.
-                _ = owner
-                return await work()
+            return await _admitted()
     except DomainError as error:
         return tool_error_result(error)
 
@@ -327,21 +332,22 @@ async def _render_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
 
 
 async def _search_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
-    """The search door: the caller-quota admission is the endpoint's own, entered once."""
-    try:
-        # Request_gate OUTER; the endpoint enters admit with this door's tracking.
-        async with request_gate("mcp_request_rejected", logger=_logger):
-            return await tool_result(
-                search_endpoint_handler(
-                    cast("SearchRequest", payload),
-                    settings=door.settings,
-                    caller=caller_for(door.caller),
-                    caller_auth=_port(door),
-                    tracking=_tracking(door),
-                )
+    """The search door: the endpoint owns admission; this door owns the gate."""
+    return await _admit_tool(
+        door.caller,
+        0,
+        tracking=_tracking(door),
+        already_admitted=True,
+        work=lambda: tool_result(
+            search_endpoint_handler(
+                cast("SearchRequest", payload),
+                settings=door.settings,
+                caller=caller_for(door.caller),
+                caller_auth=_port(door),
+                tracking=_tracking(door),
             )
-    except DomainError as error:
-        return tool_error_result(error)
+        ),
+    )
 
 
 async def _map_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
