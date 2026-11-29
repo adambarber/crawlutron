@@ -61,6 +61,11 @@ class EnvDecisionMemo:
         self._warning = warning
         self._decision: tuple[str | None, bool] | None = None
 
+    @property
+    def env_name(self) -> str:
+        """The knob this decision reads; callers derive their wire name from it."""
+        return self._env_name
+
     def decide(self) -> bool:
         raw = os.environ.get(self._env_name)
         cached = self._decision

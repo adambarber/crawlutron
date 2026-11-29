@@ -23,7 +23,11 @@ from safe_url import (
     registrable_domain,
     scope_allows,
 )
-from safe_url.host_policy import allow_private_targets, reset_private_target_memo
+from safe_url.host_policy import (
+    allow_private_targets,
+    default_egress_context,
+    reset_private_target_memo,
+)
 from safe_url.safe_regex import compile_untrusted
 from tests._host_assert import host_in, host_of
 from tests._manifest_contract import safe_url_dependencies
@@ -34,7 +38,7 @@ STRICT = HostPolicy.from_strings("example.com", "")
 
 @pytest.fixture(autouse=True)
 def _reset_private_target_state(monkeypatch):
-    monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
+    monkeypatch.setenv(default_egress_context().private_target_env, "0")
     reset_private_target_memo()
 
 
@@ -85,13 +89,14 @@ def test_host_egress_reason_blocks_private():
 
 
 def test_garbage_private_target_env_warns_and_falls_back(monkeypatch, caplog):
-    """CRAWLUTRON_ALLOW_PRIVATE_TARGETS=2 warns and falls back to the secure default."""
-    monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "2")
+    """An invalid private-target env warns and falls back to secure."""
+    monkeypatch.setenv(default_egress_context().private_target_env, "2")
     reset_private_target_memo()
     caplog.set_level(logging.WARNING, logger="safe_url.host_policy")
     assert allow_private_targets() is False
     assert any(
-        "invalid_bool_env for CRAWLUTRON_ALLOW_PRIVATE_TARGETS" in r.getMessage() for r in caplog.records
+        f"invalid_bool_env for {default_egress_context().private_target_env}" in r.getMessage()
+        for r in caplog.records
     )
 
 

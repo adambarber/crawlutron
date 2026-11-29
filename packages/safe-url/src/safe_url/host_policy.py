@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from urllib.parse import urlparse
 
 import safe_url.process_state as process_state
 from safe_url.address_class import AddressClass, classify
+from safe_url.egress_context import EgressContext, default_egress_context
 from safe_url.host_canonical import punycode_host
 
 
@@ -38,24 +39,39 @@ def _policy_hosts(raw: str) -> tuple[str, ...]:
     return tuple(entry for item in raw.split(",") if (entry := _policy_host_entry(item)))
 
 
+#: Spelling variants that enable the private-target escape hatch.
+_ON_SPELLINGS = frozenset({"1", "true", "yes", "on"})
+
+#: The env name and raw value together form the cache key.
+_PRIVATE_TARGET_CACHE: dict[tuple[str, str | None], bool] = {}
+
+
 @dataclass(frozen=True)
 class HostPolicy:
     allowed_hosts: tuple[str, ...]
     denied_hosts: tuple[str, ...]
+    context: EgressContext = field(default_factory=default_egress_context)
 
     @classmethod
-    def unrestricted(cls) -> HostPolicy:
-        return cls((), ())
+    def unrestricted(cls, *, context: EgressContext | None = None) -> HostPolicy:
+        return cls((), (), context=context or default_egress_context())
 
     @classmethod
-    def from_strings(cls, allowed_hosts: str, denied_hosts: str) -> HostPolicy:
-        return cls(_policy_hosts(allowed_hosts), _policy_hosts(denied_hosts))
+    def from_strings(
+        cls, allowed_hosts: str, denied_hosts: str, *, context: EgressContext | None = None
+    ) -> HostPolicy:
+        return cls(
+            _policy_hosts(allowed_hosts),
+            _policy_hosts(denied_hosts),
+            context=context or default_egress_context(),
+        )
 
     @classmethod
-    def from_settings(cls, settings: object) -> HostPolicy:
+    def from_settings(cls, settings: object, *, context: EgressContext | None = None) -> HostPolicy:
         return cls.from_strings(
             str(getattr(settings, "allowed_hosts", "") or ""),
             str(getattr(settings, "denied_hosts", "") or ""),
+            context=context,
         )
 
     def __post_init__(self) -> None:
@@ -83,18 +99,7 @@ def host_policy_reason(host: str, *, policy: HostPolicy) -> str | None:
     return None
 
 
-#: (raw env value, parsed decision) for CRAWLUTRON_ALLOW_PRIVATE_TARGETS.
-#: Dict keyed by the raw value; unchanged value hits the cache.
-_PRIVATE_TARGET_CACHE: dict[str | None, bool] = {}
-
-#: Hosts that name this machine rather than a site on the internet.
-_PRIVATE_HOSTS = frozenset({"localhost", "host.docker.internal"})
-
-#: Spelling variants that enable the private-target escape hatch.
-_ON_SPELLINGS = frozenset({"1", "true", "yes", "on"})
-
-
-def _parse_private_target_env(raw: str | None) -> bool:
+def _parse_private_target_env(raw: str | None, *, env_name: str) -> bool:
     """Parse the raw env value into a private-target decision.
 
     Garbage warns and falls back to the default; unset/on/off parse cleanly.
@@ -107,52 +112,54 @@ def _parse_private_target_env(raw: str | None) -> bool:
     if lowered in {"0", "false", "no", "off"}:
         return False
     logging.getLogger("safe_url.host_policy").warning(
-        "invalid_bool_env for CRAWLUTRON_ALLOW_PRIVATE_TARGETS: %r (using default %r)",
+        "invalid_bool_env for %s: %r (using default %r)",
+        env_name,
         raw,
         False,
-        extra={
-            "env_name": "CRAWLUTRON_ALLOW_PRIVATE_TARGETS",
-            "env_value": raw,
-            "fallback": False,
-        },
+        extra={"env_name": env_name, "env_value": raw, "fallback": False},
     )
     return False
 
 
-def _private_target_warning(raw: str | None) -> str:
+def _private_target_warning(raw: str | None, *, env_name: str) -> str:
     return (
-        "SSRF private-target guard DISABLED by CRAWLUTRON_ALLOW_PRIVATE_TARGETS=%r: "
+        f"SSRF private-target guard DISABLED by {env_name}={raw!r}: "
         "caller-supplied URLs may now reach private, loopback, and link-local "
         "addresses, including cloud metadata endpoints. Unset it, or set it to 0, "
         "outside local development."
     )
 
 
-def _decide_private_targets() -> bool:
-    """Read the private-target escape hatch from env (inverted default).
+def _decide_private_targets(context: EgressContext | None = None) -> bool:
+    """Read the escape hatch through the app's typed decision, or its env name.
 
-    The raw env string is the cache key: an unchanged value skips the parse.
+    The injected decision memoizes its own raw-read; the generic path keys on
+    the env name and raw value so an unchanged pair skips work.
     """
-    raw = os.environ.get("CRAWLUTRON_ALLOW_PRIVATE_TARGETS")
-    if raw in _PRIVATE_TARGET_CACHE:
-        return _PRIVATE_TARGET_CACHE[raw]
-    decision = _parse_private_target_env(raw)
-    _PRIVATE_TARGET_CACHE[raw] = decision
-    if decision:
-        logging.getLogger("safe_url.host_policy").warning(
-            _private_target_warning(raw),
-            extra={"env_name": "CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "env_value": raw},
-        )
-    return decision
+    ctx = context if context is not None else default_egress_context()
+    if ctx.private_target_decision is not None:
+        return ctx.private_target_decision()
+    env_name = ctx.private_target_env
+    raw = os.environ.get(env_name)
+    key = (env_name, raw)
+    if key not in _PRIVATE_TARGET_CACHE:
+        decision = _parse_private_target_env(raw, env_name=env_name)
+        _PRIVATE_TARGET_CACHE[key] = decision
+        if decision:
+            logging.getLogger("safe_url.host_policy").warning(
+                _private_target_warning(raw, env_name=env_name),
+                extra={"env_name": env_name, "env_value": raw},
+            )
+    return _PRIVATE_TARGET_CACHE[key]
 
 
-def allow_private_targets() -> bool:
+def allow_private_targets(*, context: EgressContext | None = None) -> bool:
     """Memoized read of the private-target escape hatch (inverted default).
 
     Host verdicts are a pure function of the host and never go stale; the env
     decision memo warns once per distinct value, not per call.
     """
-    return _decide_private_targets()
+    return _decide_private_targets(context)
 
 
 def reset_private_target_memo() -> None:
@@ -178,13 +185,12 @@ process_state.register(__name__, _reset, _has)
 
 
 @lru_cache(maxsize=8192)
-def _host_is_public(host: str) -> bool:
-    """SSRF verdict for one canonical host (bounded memo, pure function).
+def _host_is_public(host: str, context: EgressContext) -> bool:
+    """SSRF verdict for one canonical host under one immutable context.
 
-    Deterministic per host and guarded-call-independent, so entries never go stale;
-    the bounded memo caps attacker-influenced host floods from growing memory.
+    The bounded memo caps attacker-influenced host floods from growing memory.
     """
-    if host in _PRIVATE_HOSTS:
+    if host in context.private_hosts:
         return False
     if "%" in host:
         # A zone id is never a routable target: refuse unconditionally rather
@@ -195,13 +201,14 @@ def _host_is_public(host: str) -> bool:
     return classify(host) in (AddressClass.NOT_AN_ADDRESS, AddressClass.PUBLIC)
 
 
-def host_egress_reason(host: str) -> str | None:
+def host_egress_reason(host: str, *, context: EgressContext | None = None) -> str | None:
     """Why this host may not be reached, or None when the SSRF guard admits it.
 
     Separate from ``host_policy_reason``: that asks "on the list?", this "can we leave?".
     The list check runs first, so an unlisted-but-private host answers ``host_not_allowed``.
     """
-    if allow_private_targets() or _host_is_public(host):
+    ctx = context if context is not None else default_egress_context()
+    if allow_private_targets(context=ctx) or _host_is_public(host, ctx):
         return None
     return "private_network_target"
 

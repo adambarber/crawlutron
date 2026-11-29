@@ -95,6 +95,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/egress_proxy_runtime.py": (3, 3),
     # #998: safe-url package modules.
     "packages/safe-url/src/safe_url/address_class.py": (3, 2),
+    # #1534: the app-supplied egress vocabulary lives in its own bounded module.
+    "packages/safe-url/src/safe_url/egress_context.py": (4, 3),
     "packages/safe-url/src/safe_url/host_canonical.py": (2, 2),
     "packages/safe-url/src/safe_url/host_policy.py": (5, 5),
     "packages/safe-url/src/safe_url/normalized_url.py": (6, 4),

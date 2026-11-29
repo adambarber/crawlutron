@@ -1,5 +1,6 @@
 ```mermaid
 graph LR
+    crawlutron --> safety_egress_context
     admission_admission --> admission_admission_links
     admission_admission --> admission_policy
     admission_admission --> config_settings_cache
@@ -397,6 +398,7 @@ graph LR
     runtime_worker_dispatch --> models_crawl_job
     runtime_worker_dispatch --> models_crawl_result
     runtime_worker_dispatch --> models_crawl_worker
+    safety_egress_context --> config_env
     safety_header_authority --> vocabulary_identity
     safety_json_safe --> models_json_value
     safety_json_safe --> url_redaction
@@ -1187,13 +1189,13 @@ graph LR
     vocabulary_taxonomy_values --> models_crawl_status
     vocabulary_taxonomy_values --> models_crawl_strategy
     vocabulary_taxonomy_values --> vocabulary_taxonomy
-     --> errors
-     --> gate
-     --> gauge
-     --> policy
-     --> seams
-     --> task_scope
-     --> values
+    crawlutron_admit --> errors
+    crawlutron_admit --> gate
+    crawlutron_admit --> gauge
+    crawlutron_admit --> policy
+    crawlutron_admit --> seams
+    crawlutron_admit --> task_scope
+    crawlutron_admit --> values
     errors --> values
     gate --> errors
     gate --> gate_decisions
@@ -1214,17 +1216,17 @@ graph LR
     sensing_pressure_memory --> sensing_cgroup_sense
     sensing_pressure_probes --> sensing_cgroup_sense
     task_scope --> values
-     --> _extract
-     --> css_select
-     --> html_diagnostics
-     --> js_endpoints
-     --> limits
-     --> links
-     --> models
-     --> pagination
-     --> schema
-     --> sitemap
-     --> xpath_select
+    crawlutron_extract --> _extract
+    crawlutron_extract --> css_select
+    crawlutron_extract --> html_diagnostics
+    crawlutron_extract --> js_endpoints
+    crawlutron_extract --> limits
+    crawlutron_extract --> links
+    crawlutron_extract --> models
+    crawlutron_extract --> pagination
+    crawlutron_extract --> schema
+    crawlutron_extract --> sitemap
+    crawlutron_extract --> xpath_select
     _extract --> charset
     _extract --> html_pass
     _extract --> limits
@@ -1272,7 +1274,7 @@ graph LR
     xpath_eval --> html_dom
     xpath_eval --> xpath_select
     xpath_select --> _select_common
-     --> registry
+    crawlutron_mcp --> registry
     constants --> vocabulary_identity
     crawl_shaping --> models_crawl_and_extract_response
     crawl_shaping --> models_extracted_page
@@ -1635,15 +1637,17 @@ graph LR
     client --> pydantic
     models --> generated_taxonomies
     models --> pydantic
-     --> address_class
-     --> host_canonical
-     --> host_policy
-     --> normalized_url
-     --> registrable_domain
-     --> safe_regex
-     --> scope_match
-     --> url_redaction
+    safe_url --> address_class
+    safe_url --> egress_context
+    safe_url --> host_canonical
+    safe_url --> host_policy
+    safe_url --> normalized_url
+    safe_url --> registrable_domain
+    safe_url --> safe_regex
+    safe_url --> scope_match
+    safe_url --> url_redaction
     host_policy --> address_class
+    host_policy --> egress_context
     host_policy --> host_canonical
     host_policy --> process_state
     normalized_url --> pydantic_core
