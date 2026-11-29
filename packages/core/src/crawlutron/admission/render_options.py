@@ -83,7 +83,9 @@ def resolve_render_options(
     for key in ("respect_robots", "include_html", "include_text"):
         value = _pick(request, base, key)
         if value is not None:
-            kwargs[key] = bool(value)
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be a boolean, got {value!r}")
+            kwargs[key] = value
     # The vocabulary authority is the render edge's validation boundary: unknown
     # keys, over-ceiling knobs, and off-vocabulary values all refuse here (422).
     raw_profile = _pick(request, base, "browser_profile")
