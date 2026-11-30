@@ -6,6 +6,7 @@ import ast
 import pathlib
 
 from tests._error_door_trees import error_door_trees
+from tests.chokepoint_paths import APP_ROOT, REST_ROOT, TRANSPORT_DIR
 from tests.chokepoint_walks import (
     SANCTIONED,
     calls_named_leaf,
@@ -13,6 +14,8 @@ from tests.chokepoint_walks import (
     named_calls_to_any,
     offender_at,
     resolved_expr_name,
+    trees_excluding,
+    try_blocks,
 )
 from tests.rules import Bites, Registry, Rule, Trips
 
@@ -173,11 +176,165 @@ NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT = Rule(
 )
 
 
+# Derived scan roots (never hand-listed): REST api, core orchestration, core transport.
+_INV_B_ROOTS = (REST_ROOT / "api", APP_ROOT / "orchestration", TRANSPORT_DIR)
+
+
+def _scope_roots(roots: tuple[pathlib.Path, ...], *, exclude: frozenset[str]):
+    skip = frozenset(exclude)
+    for root in roots:
+        yield from trees_excluding(root, *skip)
+
+
+# ----- INV-B: broad except must not map to a generic classification string
+_BROAD_EXCEPT_CLASSIFICATION_SANCTIONED: frozenset[str] = frozenset()
+
+
+def _is_broad_except(handler: ast.ExceptHandler) -> bool:
+    exc = handler.type
+    if exc is None:
+        return True
+    if isinstance(exc, ast.Name) and exc.id in {"Exception", "BaseException"}:
+        return True
+    return False
+
+
+def _is_classification_ctor(tree: ast.AST, call: ast.Call) -> bool:
+    """True if ``call``'s callee resolves to ``Classification`` — directly, via an
+    import alias, or through an attribute chain ending in ``Classification``."""
+    resolved = resolved_expr_name(tree, call.func)
+    return bool(resolved) and resolved.rsplit(".", 1)[-1] == "Classification"
+
+
+def _classification_literal_nodes(tree: ast.AST, node: ast.AST) -> list[ast.Constant]:
+    """``classification=<str literal>`` keywords and ``Classification(<str literal>)`` ctors."""
+    out: list[ast.Constant] = []
+    if isinstance(node, ast.Call):
+        for kw in node.keywords:
+            if (
+                kw.arg == "classification"
+                and isinstance(kw.value, ast.Constant)
+                and isinstance(kw.value.value, str)
+            ):
+                out.append(kw.value)
+        if (
+            _is_classification_ctor(tree, node)
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            out.append(node.args[0])
+    return out
+
+
+def _broad_except_classification_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
+    offenders: list[str] = []
+    for tr in try_blocks(tree):
+        for h in tr.handlers:
+            if not _is_broad_except(h):
+                continue
+            for node in ast.walk(h):
+                for lit in _classification_literal_nodes(tree, node):
+                    offenders.append(
+                        offender_at(
+                            path,
+                            lit,
+                            f"broad except maps classification to string literal {lit.value!r}; "
+                            "use a Classification member reference",
+                        )
+                    )
+                if (
+                    isinstance(node, ast.Assign)
+                    and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == "classification"
+                    and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                ):
+                    offenders.append(
+                        offender_at(
+                            path,
+                            node.value,
+                            f"broad except maps classification to string literal {node.value.value!r}; "
+                            "use a Classification member reference",
+                        )
+                    )
+    return offenders
+
+
+NO_GENERIC_CLASSIFICATION_STRING_IN_BROAD_EXCEPT = Rule(
+    name="no-generic-classification-string-in-broad-except",
+    find=_broad_except_classification_offenders,
+    summary="a broad except must use a Classification member, not a generic bucket string",
+    excludes=_BROAD_EXCEPT_CLASSIFICATION_SANCTIONED,
+    scope=lambda *, exclude: _scope_roots(_INV_B_ROOTS, exclude=exclude),
+    bite=lambda: (
+        Bites(
+            "async def f():\n"
+            "    try:\n"
+            "        crawl()\n"
+            "    except Exception:\n"
+            '        return terminal_crawl_result(classification="network_error")\n',
+            "broad except maps classification to string literal",
+        ),
+        Bites(
+            "async def f():\n"
+            "    try:\n"
+            "        crawl()\n"
+            "    except Exception:\n"
+            '        return Classification("network_error")\n',
+            "broad except maps classification to string literal",
+        ),
+        Bites(
+            "async def f():\n"
+            "    try:\n"
+            "        crawl()\n"
+            "    except Exception:\n"
+            "        classification = 'network_error'\n",
+            "broad except maps classification to string literal",
+        ),
+        # P1 (#806): import-alias callee evades a bare Name check.
+        Bites(
+            "from crawlutron.models.taxonomy import Classification as C\n"
+            "async def f():\n"
+            "    try:\n"
+            "        crawl()\n"
+            "    except Exception:\n"
+            '        return terminal_crawl_result(classification=C("network_error"))\n',
+            "broad except maps classification to string literal",
+        ),
+        # P1 (#806): attribute callee whose final component is Classification.
+        Bites(
+            "import crawlutron.models.taxonomy as m\n"
+            "async def f():\n"
+            "    try:\n"
+            "        crawl()\n"
+            "    except Exception:\n"
+            '        return terminal_crawl_result(classification=m.Classification("network_error"))\n',
+            "broad except maps classification to string literal",
+        ),
+    ),
+    clean=lambda: (
+        "async def f():\n"
+        "    try:\n"
+        "        crawl()\n"
+        "    except Exception:\n"
+        "        return terminal_crawl_result(classification=Classification.network_error)\n",
+        "async def f():\n"
+        "    try:\n"
+        "        crawl()\n"
+        "    except Exception:\n"
+        '        return terminal_crawl_result(classification=Other("network_error"))\n',
+    ),
+)
+
+
 RULES = Registry(
     (
         _HAND_ROLLED_ERROR_ENVELOPES_FORBIDDEN,
         NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD,
         NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT,
+        NO_GENERIC_CLASSIFICATION_STRING_IN_BROAD_EXCEPT,
     )
 )
 
