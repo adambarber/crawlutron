@@ -11,6 +11,7 @@ import crawlutron.transport.http_client_pool as http_mod
 from crawlutron.runtime import process_state
 from crawlutron.transport import pooled_clients as pc
 from crawlutron.transport.fetchers import cffi_fetch
+from crawlutron.transport.pooled_client_release import LIVE_LOOP_CLOSE_TASKS
 from crawlutron.transport.pooled_clients import (
     PooledClient,
     discard_if_unowned_loop,
@@ -437,7 +438,14 @@ def test_reset_from_inside_the_pools_own_loop_leaves_no_survivors(stub_builder):
         # Arm a tracked close onto this running loop, as a supersede would.
         namespace: dict[str, PooledClient | None] = {"_slot": client}
         _discard(client.aclose, "_slot", namespace)
-        await asyncio.sleep(0)  # let the cleared tracked close finish its teardown
+        # Wait for the scheduled close task to complete (bounded, hang-safe):
+        # its done callback removes it from the live-task map.
+        for _ in range(100):
+            if not LIVE_LOOP_CLOSE_TASKS:
+                break
+            await asyncio.sleep(0)
+        else:
+            raise AssertionError("the scheduled close task never completed")
         return _reset_twice_results()
 
     first, second = asyncio.run(_acquire_arm())

@@ -77,7 +77,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/http_classify.py": (3, 3),
     "packages/core/src/crawlutron/transport/pooled_clients.py": (9, 6),
     # #820/unit-3: release machinery split out of pooled_clients for the ceiling.
-    "packages/core/src/crawlutron/transport/pooled_client_release.py": (10, 8),
+    "packages/core/src/crawlutron/transport/pooled_client_release.py": (10, 7),
     "packages/core/src/crawlutron/transport/pooled_socket_abort.py": (1, 1),
     # #314/wave-2: JobAccumulators (one class) moved here whole from job_store_state
     # to hold the 500-line ceiling; the seam owns every accumulator table.
