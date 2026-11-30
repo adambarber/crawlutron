@@ -62,6 +62,15 @@ def test_selected_component_explicit_tag_selects_its_entry(tmp_path: Path):
     assert selected_component(entries, "nonexistent-v1.0.0") is None
 
 
+def test_selected_component_explicit_prefix_of_a_tag_selects_nothing(tmp_path: Path):
+    """A strict prefix of a real tag matches nothing: exact tag-match only."""
+    root = _tagged_at_one_commit(tmp_path)
+    entries = released(root)
+    prefix = ROOT_TAG[:-2]  # "crawlutron-v1.2": a real tag's prefix, never itself a tag
+    assert prefix not in {e["tag"] for e in entries}
+    assert selected_component(entries, prefix) is None
+
+
 def test_selected_component_cannot_publish_sibling(tmp_path: Path):
     """Prove a two-component run cannot publish the sibling: each tag selects only itself."""
     root = _tagged_at_one_commit(tmp_path)
