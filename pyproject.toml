@@ -131,6 +131,9 @@ dev = [
     # Mutation testing for weekly.yml invariant-critical probe; pinned so the
     # weekly workflow doesn't need a runtime pip install.
     "mutmut==3.2.0",
+    # Release metadata verification, pinned so release-time `uvx twine` never
+    # fetches an unpinned tool from the network. Routes through the dev venv.
+    "twine==7.0.0",
 ]
 
 # No [project.scripts]: this wheel ships no modules (bypass-selection below),

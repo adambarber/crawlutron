@@ -50,7 +50,7 @@ Env contract:
 - Permissions required: none (no OIDC/id-token — a build backend executes arbitrary code, so a job holding id-token must not also build).
 - Builds only this distribution: `uv build --package "$SELECTOR" --out-dir dist`.
 - Asserts the built artifacts carry the release version: each wheel's `.dist-info/METADATA` `Version` header equals `EXPECTED_VERSION` (mismatch fails, naming the wheel and its carried version).
-- Runs `uvx twine check --strict dist/*` on the verified artifacts.
+- Runs `uv run --extra dev twine check --strict dist/*` on the verified artifacts (twine pinned in `[project.optional-dependencies] dev`, never `uvx twine`).
 Exit codes: 0 success (built, version asserted, twine check strict passes); 2 env/arg error; 3 build failure; 4 version mismatch; 5 twine check failure.
 Semantic validation: no wheel built ⇒ failure; a wheel carrying a version other than the released entry's version ⇒ failure naming file+line. Static versions in `pyproject.toml` bind the build to the exact release commit; a repeat push reuses the declared version (`skip-existing` makes TestPyPI upload a no-op until release-please bumps it).
 RELEASE_TAG rule: `SELECTOR`/`VERSION` come from the released entry resolved at HEAD (or at `RELEASE_TAG` when non-empty); empty `RELEASE_TAG` on tag push resolves tags at HEAD.

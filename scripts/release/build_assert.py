@@ -6,7 +6,7 @@ import email
 import sys
 import zipfile
 
-from scripts.release._common import UV, _require_env, _run
+from scripts.release._common import TWINE, UV, _require_env, _run
 from utils.paths import REPO_ROOT
 
 
@@ -39,8 +39,8 @@ def main() -> int:
             print(f"{wheel.name} carries {version}, the release is {expected_version}", file=sys.stderr)
             return 4
 
-    # Run twine check --strict
-    twine_result = _run(["uvx", "twine", "check", "--strict", "dist/*"], capture=True)
+    # Run twine check --strict through the pinned dev-extra door (never uvx).
+    twine_result = _run([*TWINE, "check", "--strict", "dist/*"], capture=True)
     if twine_result.returncode != 0:
         for line in twine_result.stdout.strip().split("\n"):
             if line:

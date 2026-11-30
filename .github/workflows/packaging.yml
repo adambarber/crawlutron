@@ -35,8 +35,9 @@ jobs:
       - name: Inspect every artifact
         # twine reads the metadata a package index reads: a bad README path, a
         # missing license, an invalid version, or a description that will not
-        # render fails here rather than on upload.
-        run: uvx twine check --strict dist/*
+        # render fails here rather than on upload. Runs through the pinned dev
+        # extra instead of uvx, which would fetch unpinned.
+        run: uv run --extra dev twine check --strict dist/*
       - name: Install and import every wheel in a clean environment
         run: uv run --no-project --python 3.12 python -m scripts.check_packaging
 

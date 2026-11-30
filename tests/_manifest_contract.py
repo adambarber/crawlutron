@@ -75,6 +75,20 @@ def mutmut_dev_pin() -> str:
     raise AssertionError("mutmut==<version> not found in [project.optional-dependencies] dev")
 
 
+def twine_dev_pin() -> str:
+    """The twine pin from [project.optional-dependencies] dev, derived from the manifest.
+
+    The single source of truth for the pinned twine used by every release-time
+    twine check; no second version literal may appear anywhere else.
+    """
+    data = tomllib.loads((SERVICE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    dev_deps = data.get("project", {}).get("optional-dependencies", {}).get("dev", [])
+    for dep in dev_deps:
+        if str(dep).startswith("twine=="):
+            return str(dep)
+    raise AssertionError("twine==<version> not found in [project.optional-dependencies] dev")
+
+
 _PIN_EXACT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^;\s#]+)")
 
 
