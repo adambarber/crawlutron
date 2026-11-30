@@ -28,7 +28,7 @@ dependencies = [
     "crawlutron-safe-url>=0.4.0.dev0",
     "camoufox==0.5.9",
     "curl_cffi==0.17.0",
-    "charset-normalizer==3.5.2",
+    "charset-normalizer==3.5.3",
     "h2==4.4.1",
     "httpx==0.28.1",
     "brotli==1.2.1",
