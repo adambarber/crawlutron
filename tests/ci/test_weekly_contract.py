@@ -81,7 +81,7 @@ def _get_source_pkgs_from_pyproject() -> list[str]:
 
 
 def test_mutmut_in_dev_dependencies() -> None:
-    """pyproject.toml must include mutmut==3.2.0 in [project.optional-dependencies] dev."""
+    """pyproject.toml must include an exact mutmut pin in [project.optional-dependencies] dev."""
     import tomllib
 
     with PYPROJECT_PATH.open("rb") as f:
