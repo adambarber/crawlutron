@@ -1,8 +1,4 @@
-"""Bite: multi-tag election.
-
-Two tags point at one commit; the elected publishing tag is the root project's,
-so the sibling tag's event does not own publish side effects.
-"""
+"""Bite: per-event single-component selection fails closed on ambiguity."""
 
 from __future__ import annotations
 
@@ -10,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from scripts.release._common import primary_tag
+from scripts.release._common import released, selected_component
 from tests._release_git import git_env
 
 ROOT_MANIFEST = (
@@ -49,8 +45,33 @@ def _tagged_at_one_commit(tmp_path: Path) -> Path:
     return root
 
 
-def test_multi_tag_election_prefers_the_root_project_tag(tmp_path: Path):
-    """The root tag is elected though the member tag sorts first; only it publishes."""
+def test_selected_component_fails_closed_on_ambiguous_multi_tag(tmp_path: Path):
+    """Two tags at one commit with no explicit tag: fail closed (None)."""
     root = _tagged_at_one_commit(tmp_path)
-    assert primary_tag(root=root, event_name="push", ref_name=ROOT_TAG) is True
-    assert primary_tag(root=root, event_name="push", ref_name=MEMBER_TAG) is False
+    entries = released(root)
+    assert {e["name"] for e in entries} == {"crawlutron", "alpha"}
+    assert selected_component(entries) is None
+
+
+def test_selected_component_explicit_tag_selects_its_entry(tmp_path: Path):
+    """An explicit tag selects exactly its entry from a multi-entry roster."""
+    root = _tagged_at_one_commit(tmp_path)
+    entries = released(root)
+    assert selected_component(entries, ROOT_TAG) is not None
+    assert selected_component(entries, MEMBER_TAG) is not None
+    assert selected_component(entries, "nonexistent-v1.0.0") is None
+
+
+def test_selected_component_cannot_publish_sibling(tmp_path: Path):
+    """Prove a two-component run cannot publish the sibling: each tag selects only itself."""
+    root = _tagged_at_one_commit(tmp_path)
+    entries = released(root)
+    root_selected = selected_component(entries, ROOT_TAG)
+    assert root_selected is not None
+    assert root_selected["name"] == "crawlutron"
+    member_selected = selected_component(entries, MEMBER_TAG)
+    assert member_selected is not None
+    assert member_selected["name"] == "alpha"
+    # The root tag never yields the member, and vice versa
+    assert root_selected["name"] != "alpha"
+    assert member_selected["name"] != "crawlutron"

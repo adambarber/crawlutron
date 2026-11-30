@@ -227,7 +227,7 @@ def ci_no_direct_codecov(bundle: Bundle) -> Iterator[Finding]:
 
 def _roster_matrix(job: Job) -> bool:
     matrix = job.strategy.matrix if job.strategy else {}
-    return any("released.outputs.packages" in str(value) for value in matrix.values())
+    return any("released.outputs" in str(value) for value in matrix.values())
 
 
 def _publisher(bundle: Bundle, stem: str) -> Job | None:

@@ -51,22 +51,31 @@ graph is stale and it has no SLA.
 
 ## What CI does with the tags
 
-`.github/workflows/release.yml` runs on the CI completion of a `main` push and
-publishes only the packages whose `<component>-v<version>` tag points at the
-commit CI just passed:
+`.github/workflows/release.yml` runs on a tag push or `workflow_dispatch` and
+publishes exactly one component per event. The pushed tag (or the explicit
+`workflow_dispatch tag` input) selects a single released component via
+`scripts/release_roster.py --selected`, which fails closed (returns nothing)
+when the tag resolves to zero or more than one released entry — so a sibling
+tag at the same commit can never publish the root, and vice versa.
 
 | Job | Publishes | Guard |
 |---|---|---|
-| `released` | nothing (gate only) | `scripts/release_roster.py --released` derives the released set from the tags at HEAD |
-| `publish` | one package per matrix job (sdist + wheel) to **PyPI** | asserts the built wheel's `Version` equals the tag, then `twine check --strict`; `skip-existing` resumes a partial upload |
-| `install-graph` | nothing | installs the just-published `name==version` from the index in a clean venv and runs `pip check`; for `crawlutron` it also imports every member |
-| `image` | the `runtime` image to **GHCR** | only when the root released; runs the image before pushing, asserting the baked root distribution via `version('crawlutron')` equals the tag (not `crawlutron.__version__`, which reads core metadata) |
-| `sbom` | a CycloneDX SBOM attached to each package's release | built from the frozen lock |
+| `released` | nothing (gate only) | `scripts/release_roster.py --released` derives the released set from the tags at HEAD; `--selected` picks exactly one component |
+| `ci` | runs the full CI suite on the tagged commit | only when `selected` is non-empty |
+| `publish-build` | builds the selected package's distribution | one matrix job over the selected component |
+| `publish` | one package (sdist + wheel) to **PyPI** | asserts the built wheel's `Version` equals the tag, then `twine check --strict`; `skip-existing` resumes a partial upload |
+| `validate-all` | nothing | validates the **full** released set before any upload; always runs when `selected` is non-empty |
+| `install-graph` | nothing | installs the just-published `name==version` from the index and runs `pip check` |
+| `image` | the `runtime` image to **GHCR** | only when the event-selected component is the root (`crawlutron`); runs the image before pushing, asserting the baked root distribution via `version('crawlutron')` equals the tag |
+| `sbom` | a CycloneDX SBOM attached to the selected package's release | built from the frozen lock |
+| `release-artifacts` | attaches the selected package's distributions and checksums | one matrix job over the selected component |
 
-Publishing is one matrix job per package with `max-parallel: 1`, so uploads are
+Publishing is one matrix job per component with `max-parallel: 1`, so uploads are
 spaced by job startup instead of bursting the roster at PyPI and hitting the 429
 rate limit that lost `crawlutron-safe-url` and `crawlutron-sdk` in run
 43535563524. A re-run of a failed matrix job publishes only that distribution.
+A second dispatch for the same tag performs no new publication (PyPI
+`skip-existing`, GHCR digest comparison) and cannot publish a sibling component.
 
 A tag that names a version the tree does not declare releases nothing, and a
 wheel whose version disagrees with its tag fails before upload, so no artifact

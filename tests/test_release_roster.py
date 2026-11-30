@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.release_roster import primary_tag, released, roster
+from scripts.release_roster import released, roster, selected_component
 from tests._ci_contract import SERVICE_ROOT
 from tests._release_git import git_env
 from tests.chokepoint_paths import REPO_ROOT
@@ -102,15 +102,38 @@ def test_tag_queries_ignore_inherited_git_env(tmp_path: Path, monkeypatch: pytes
     assert [entry["name"] for entry in released(root)] == ["one"]
 
 
-def test_the_primary_tag_is_deterministic_and_a_dispatch_owns_the_release(tmp_path: Path) -> None:
-    """One of N tags at a commit publishes; a manual retry always publishes."""
+def test_selected_component_returns_the_single_released_entry(tmp_path: Path) -> None:
+    """When exactly one component is tagged at HEAD, selected_component returns it."""
+    root = _stand_up(tmp_path)
+    _tag(root, "one-v2.0.0")
+    entries = released(root)
+    assert selected_component(entries) == entries[0]
+
+
+def test_selected_component_returns_none_when_multiple_released(tmp_path: Path) -> None:
+    """When multiple components are tagged at HEAD and no tag is given, fail closed (None)."""
     root = _stand_up(tmp_path)
     _tag(root, "one-v2.0.0")
     _tag(root, "app-v1.0.0")
-    assert primary_tag(root, "push", "app-v1.0.0") is True
-    assert primary_tag(root, "push", "one-v2.0.0") is False
-    assert primary_tag(root, "workflow_dispatch", "main") is True
-    assert primary_tag(root, "push", "not-a-release") is False
+    entries = released(root)
+    assert selected_component(entries) is None
+
+
+def test_selected_component_returns_the_tagged_entry(tmp_path: Path) -> None:
+    """An explicit tag selects exactly its entry from a multi-entry roster."""
+    root = _stand_up(tmp_path)
+    _tag(root, "one-v2.0.0")
+    _tag(root, "app-v1.0.0")
+    entries = released(root)
+    assert selected_component(entries, "one-v2.0.0") == entries[1]
+
+
+def test_selected_component_returns_none_for_untagged(tmp_path: Path) -> None:
+    """A tag naming no released entry fails closed (None)."""
+    root = _stand_up(tmp_path)
+    _tag(root, "one-v2.0.0")
+    entries = released(root)
+    assert selected_component(entries, "app-v1.0.0") is None
 
 
 def test_tag_runs_for_one_commit_share_a_concurrency_group() -> None:
@@ -121,15 +144,15 @@ def test_tag_runs_for_one_commit_share_a_concurrency_group() -> None:
     assert concurrency["cancel-in-progress"] is False
 
 
-def test_only_the_primary_tag_runs_the_gates_and_publishes() -> None:
-    """Non-primary tag runs resolve the roster but touch no gate or index."""
+def test_per_component_selection_runs_the_gates_and_publishes() -> None:
+    """Each tag event selects exactly one component; only it runs the gates and publishes."""
     document = yaml.safe_load(RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8"))
     jobs = document["jobs"]
     assert jobs["released"].get("needs") in (None, [])
     called = yaml.safe_load(RELEASED_WORKFLOW_PATH.read_text(encoding="utf-8"))
     triggers = called.get("on", called.get(True))
-    assert "primary" in triggers["workflow_call"]["outputs"]
-    assert "needs.released.outputs.primary == 'true'" in jobs["ci"]["if"]
+    assert "selected" in triggers["workflow_call"]["outputs"]
+    assert "needs.released.outputs.selected != '[]'" in jobs["ci"]["if"]
     for name in (
         "publish-build",
         "publish",
@@ -138,7 +161,17 @@ def test_only_the_primary_tag_runs_the_gates_and_publishes() -> None:
         "sbom",
         "release-artifacts",
     ):
-        assert "needs.released.outputs.primary == 'true'" in jobs[name]["if"], name
+        assert "needs.released.outputs.selected != '[]'" in jobs[name]["if"], name
+    # Publish side-effect jobs matrix over the selected single component, not the full set
+    for name in ("publish-build", "publish", "install-graph", "sbom", "release-artifacts"):
+        matrix = jobs[name]["strategy"]["matrix"]
+        rendered = " ".join(str(value) for value in matrix.values())
+        assert "fromJSON(needs.released.outputs.selected)" in rendered, name
+        assert "fromJSON(needs.released.outputs.packages)" not in rendered, name
+    # validate-all keeps validating the full released set before any upload
+    validate_steps = jobs["validate-all"]["steps"]
+    validate_step = next(s for s in validate_steps if "env" in s and "PACKAGES" in s.get("env", {}))
+    assert validate_step["env"]["PACKAGES"] == "${{ needs.released.outputs.packages }}"
 
 
 def test_a_manual_retry_can_publish_an_existing_tag_from_the_fixed_workflow() -> None:
@@ -208,10 +241,64 @@ def test_the_root_declares_every_workspace_member_as_a_runtime_dependency() -> N
     assert declared == members
 
 
-def test_the_publish_matrix_is_the_released_set_never_a_hand_typed_list() -> None:
-    """A literal name in the matrix is a package the roster does not govern."""
+def test_the_publish_matrix_is_the_selected_component_never_a_hand_typed_list() -> None:
+    """Publish side-effect jobs matrix over the selected single component, never hand-typed names."""
     document = yaml.safe_load(RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8"))
-    matrix = document["jobs"]["publish"]["strategy"]["matrix"]
-    rendered = " ".join(str(value) for value in matrix.values())
-    assert "fromJSON(needs.released.outputs.packages)" in rendered
-    assert "fromJSON(needs.roster" not in rendered, "the roster job is the writer; never re-parse it"
+    for name in ("publish-build", "publish", "install-graph", "sbom", "release-artifacts"):
+        matrix = document["jobs"][name]["strategy"]["matrix"]
+        rendered = " ".join(str(value) for value in matrix.values())
+        assert "fromJSON(needs.released.outputs.selected)" in rendered, name
+        assert "fromJSON(needs.released.outputs.packages)" not in rendered, name
+        assert "fromJSON(needs.roster" not in rendered, name
+
+
+def _mk_entry(name: str, version: str) -> dict[str, str]:
+    return {
+        "name": name,
+        "selector": name,
+        "version": version,
+        "tag": f"{name}-v{version}",
+        "path": ".",
+    }
+
+
+def test_selected_component_single_entry_no_tag_returns_that_entry() -> None:
+    """Exactly one released entry with no explicit tag selects that component."""
+    entries = [_mk_entry("crawlutron", "0.5.2")]
+    assert selected_component(entries) == entries[0]
+
+
+def test_selected_component_single_entry_matching_tag_returns_that_entry() -> None:
+    """A single entry whose tag matches selects that component."""
+    entries = [_mk_entry("crawlutron", "0.5.2")]
+    assert selected_component(entries, "crawlutron-v0.5.2") == entries[0]
+
+
+def test_selected_component_single_entry_nonmatching_tag_returns_none() -> None:
+    """A tag that names no released entry fails closed (None)."""
+    entries = [_mk_entry("crawlutron", "0.5.2")]
+    assert selected_component(entries, "crawlutron-core-v0.4.0") is None
+
+
+def test_selected_component_multiple_entries_no_tag_returns_none() -> None:
+    """More than one released entry and no tag fails closed: ambiguous."""
+    entries = [_mk_entry("crawlutron", "0.5.2"), _mk_entry("core", "0.4.0")]
+    assert selected_component(entries) is None
+
+
+def test_selected_component_multiple_entries_matching_tag_returns_that_entry() -> None:
+    """An explicit tag selects exactly its entry from a multi-entry roster."""
+    entries = [_mk_entry("crawlutron", "0.5.2"), _mk_entry("core", "0.4.0")]
+    assert selected_component(entries, "core-v0.4.0") == entries[1]
+
+
+def test_selected_component_multiple_entries_nonmatching_tag_returns_none() -> None:
+    """A tag naming no entry among several fails closed."""
+    entries = [_mk_entry("crawlutron", "0.5.2"), _mk_entry("core", "0.4.0")]
+    assert selected_component(entries, "nonexistent-v1.0.0") is None
+
+
+def test_selected_component_empty_entries_returns_none() -> None:
+    """No released entries selects nothing, with or without a tag."""
+    assert selected_component([]) is None
+    assert selected_component([], "crawlutron-v0.5.2") is None

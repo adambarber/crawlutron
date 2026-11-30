@@ -130,15 +130,10 @@ def released(root: Path = REPO_ROOT, tag: str | None = None) -> list[dict[str, s
     return [entry for entry in entries if f"{entry['name']}-v{entry['version']}" in tags]
 
 
-def primary_tag(root: Path = REPO_ROOT, event_name: str = "", ref_name: str = "") -> bool:
-    """Whether this event owns the publish side effects for the tags at HEAD."""
-    if event_name == "workflow_dispatch":
-        return True
-    entries = roster(root)
-    expected = {f"{entry['name']}-v{entry['version']}" for entry in entries}
-    tags = _tags_at_head(root) & expected
-    if not tags:
-        return False
-    root_tag = f"{entries[0]['name']}-v{entries[0]['version']}"
-    chosen = root_tag if root_tag in tags else sorted(tags)[0]
-    return ref_name == chosen
+def selected_component(entries: list[dict[str, str]], tag: str | None = None) -> dict[str, str] | None:
+    """Select exactly one released component; fail closed (None) when ambiguous."""
+    if tag:
+        matches = [entry for entry in entries if entry["tag"] == tag]
+    else:
+        matches = list(entries)
+    return matches[0] if len(matches) == 1 else None

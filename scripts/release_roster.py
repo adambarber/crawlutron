@@ -17,26 +17,25 @@ from utils.paths import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 from scripts.release._common import (
-    primary_tag,
     released,
     roster,
+    selected_component,
 )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--released", action="store_true", help="only packages tagged at HEAD")
-    parser.add_argument("--primary", action="store_true", help="is this event the publishing one")
+    parser.add_argument(
+        "--selected",
+        action="store_true",
+        help="the single component this event selects for side effects",
+    )
     arguments = parser.parse_args()
-    if arguments.primary:
-        print(
-            "true"
-            if primary_tag(
-                event_name=os.environ.get("GITHUB_EVENT_NAME", ""),
-                ref_name=os.environ.get("GITHUB_REF_NAME", ""),
-            )
-            else "false"
-        )
+    if arguments.selected:
+        entries = released(tag=os.environ.get("RELEASE_TAG") or None)
+        chosen = selected_component(entries, os.environ.get("RELEASE_TAG") or None)
+        print(chosen["name"] if chosen else "")
         return
     entries = released(tag=os.environ.get("RELEASE_TAG") or None) if arguments.released else roster()
     print(json.dumps(entries, indent=2))
