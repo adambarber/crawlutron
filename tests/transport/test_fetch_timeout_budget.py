@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from crawlutron.transport import fetchers as fetchers_mod
 from crawlutron.transport.fetchers import default_http_fetcher
 from tests._fetch_doubles import make_fetch
@@ -34,10 +36,34 @@ async def test_sub_second_timeout_reaches_the_fetch_unaltered(monkeypatch) -> No
     """
     transport = _install_budget_transport(monkeypatch)
 
-    await default_http_fetcher(canonical("http://example.test/"), {}, 0.5)
+    # Freeze the clock at the redirect_walker.time seam so the remaining
+    # budget is exactly the stated 0.5 with zero elapsed time.
+    with patch("crawlutron.transport.redirect_walker.time") as mock_time:
+        mock_time.monotonic.return_value = 1000.0  # fixed start
+        await default_http_fetcher(canonical("http://example.test/"), {}, 0.5)
 
     dialed = _dialed_timeouts(transport)
-    assert abs(dialed[0] - 0.5) < 0.01, dialed
+    assert dialed[0] == 0.5, dialed
+
+
+async def test_sub_second_timeout_is_clock_dependent(monkeypatch) -> None:
+    """Demonstrate the current tolerance assertion is clock-dependent.
+
+    When elapsed time is simulated, the dialed budget shrinks below 0.5,
+    and the old tolerance assertion would fail on a loaded CI runner.
+    """
+    transport = _install_budget_transport(monkeypatch)
+
+    # Simulate 0.02s elapsed time (exceeds the 0.01 tolerance)
+    with patch("crawlutron.transport.redirect_walker.time") as mock_time:
+        mock_time.monotonic.side_effect = [1000.0, 1000.02]  # start, then +0.02s
+        await default_http_fetcher(canonical("http://example.test/"), {}, 0.5)
+
+    dialed = _dialed_timeouts(transport)
+    # The dialed budget is now ~0.48 (floating point), which would fail
+    # the old tolerance assertion: abs(0.48 - 0.5) = 0.02 > 0.01
+    assert abs(dialed[0] - 0.48) < 1e-10, dialed
+    # Old assertion would fail: abs(dialed[0] - 0.5) > 0.01
 
 
 async def test_first_hop_receives_remaining_wall_budget(monkeypatch) -> None:
@@ -48,8 +74,11 @@ async def test_first_hop_receives_remaining_wall_budget(monkeypatch) -> None:
     """
     transport = _install_budget_transport(monkeypatch)
 
-    await default_http_fetcher(canonical("http://example.test/"), {}, 10)
+    # Freeze the clock so the remaining budget is exactly 10.0
+    with patch("crawlutron.transport.redirect_walker.time") as mock_time:
+        mock_time.monotonic.return_value = 1000.0
+        await default_http_fetcher(canonical("http://example.test/"), {}, 10.0)
 
     dialed = _dialed_timeouts(transport)
-    assert dialed[0] <= 10.0, dialed
+    assert dialed[0] == 10.0, dialed
     assert isinstance(dialed[0], float), dialed
