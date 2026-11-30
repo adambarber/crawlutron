@@ -330,12 +330,13 @@ def test_spawn_now_registers_a_task_from_sync_code():
     asyncio.run(run())
 
 
-def test_stop_now_cancels_and_releases_without_awaiting():
+def test_stop_now_cancels_and_releases_when_task_completes():
     async def run() -> None:
         scope = _process()
-        handle = scope.spawn_now(_never)
+        handle = scope.spawn_now(_completes_on_cancel)
         scope.stop_now(handle)
-        await asyncio.sleep(0)
+        # Wait for task to complete so done callback fires
+        await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), 1.0)
         assert handle.task.cancelled()
         assert scope.registry.active.value == 0
         await scope.__aexit__(None, None, None)
@@ -354,5 +355,135 @@ def test_adopt_registers_a_running_task_for_door_stop():
         assert running.cancelled()
         assert scope.registry.active.value == 0
         await scope.__aexit__(None, None, None)
+
+    asyncio.run(run())
+
+
+# === Red tests for issue #1590: fix(admit) release task slots only on completion ===
+
+
+def test_stop_timeout_keeps_slot_and_handle_registered():
+    """Limit-1: stop times out -> registry.active still 1, handle tracked, second spawn refused."""
+
+    async def run() -> None:
+        scope = _process(limit=1)
+        started = asyncio.Event()
+        try:
+            handle = await scope.spawn(lambda: _ignores_first_cancel(started))
+            await asyncio.wait_for(started.wait(), 1.0)
+            # stop times out, should raise ScopeRefused but keep slot
+            with pytest.raises(ScopeRefused) as caught:
+                await asyncio.wait_for(scope.stop(handle, Grace(0.01)), 1.0)
+            assert caught.value.reason is RefusalReason.RESOURCE_PRESSURE
+            # Slot should still be held
+            assert scope.registry.active.value == 1
+            # Handle should still be tracked
+            assert handle.id in scope._handles
+            # Second spawn should be refused
+            with pytest.raises(ScopeRefused):
+                await scope.spawn(_never)
+            # Now let the task complete
+            handle.task.cancel()
+            await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), 1.0)
+            # After completion, slot should be free (but we need a mechanism to release)
+            # This will fail until we implement the done callback
+        finally:
+            await scope.__aexit__(None, None, None)
+
+    asyncio.run(run())
+
+
+async def _completes_on_cancel() -> None:
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        pass  # Allow cancellation to complete the task
+
+
+def test_stop_now_pending_task_keeps_active_count():
+    """stop_now over a pending task: active count stays 1 until the task actually finishes."""
+
+    async def run() -> None:
+        scope = _process(limit=1)
+        try:
+            handle = await scope.spawn(_completes_on_cancel)
+            # Give the task a moment to start waiting
+            await asyncio.sleep(0.01)
+            # stop_now should cancel but NOT release the slot
+            scope.stop_now(handle)
+            # Active count should still be 1 (slot held until task completes)
+            assert scope.registry.active.value == 1
+            # Handle should still be tracked (in _handles or _stopped)
+            assert handle.id in scope._handles or handle.id in scope._stopped
+            # Second spawn should be refused (slot still held)
+            with pytest.raises(ScopeRefused):
+                await scope.spawn(_never)
+            # Wait for task to complete (it completes on cancel)
+            await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), 1.0)
+            # After task completes, slot should be released via done callback
+            assert scope.registry.active.value == 0
+        finally:
+            await scope.__aexit__(None, None, None)
+
+    asyncio.run(run())
+
+
+def test_aexit_with_timed_out_predecessor_joins_before_release():
+    """__aexit__ with a timed-out predecessor: lease not released while predecessor lives."""
+
+    async def run() -> None:
+        cm, scope, _, granted = await _fresh()
+        started = asyncio.Event()
+        try:
+            handle = await scope.spawn(lambda: _ignores_first_cancel(started))
+            await asyncio.wait_for(started.wait(), 1.0)
+            # stop times out - should raise but keep slot/handle
+            with pytest.raises(ScopeRefused):
+                await asyncio.wait_for(scope.stop(handle, Grace(0.01)), 1.0)
+            # Before __aexit__, slot should still be held
+            assert scope.registry.active.value == 1
+            assert handle.id in scope._handles
+            # __aexit__ should wait for the predecessor to complete before releasing lease
+            await scope.__aexit__(None, None, None)
+            # After __aexit__, handle should be done, lease released, slot freed
+            assert handle.task.done()
+            assert granted.lease.release() is False  # already released
+            assert scope.registry.active.value == 0
+        finally:
+            await _finish(cm)
+
+    asyncio.run(run())
+
+
+def test_stop_idempotent_and_foreign_handle_refused():
+    """Underflow/idempotency matrix: double stop, double stop_now, foreign handle."""
+
+    async def run() -> None:
+        scope = _process(limit=1)
+        try:
+            handle = await scope.spawn(_completes_on_cancel)
+            # First stop
+            await scope.stop(handle, Grace(0.1))
+            assert scope.registry.active.value == 0
+            # Second stop - should be no-op
+            await scope.stop(handle, Grace(0.1))
+            assert scope.registry.active.value == 0
+            # Double stop_now
+            handle2 = await scope.spawn(_completes_on_cancel)
+            scope.stop_now(handle2)
+            scope.stop_now(handle2)  # Should be no-op
+            # Wait for task to complete so done callback fires
+            await asyncio.wait_for(asyncio.gather(handle2.task, return_exceptions=True), 1.0)
+            assert scope.registry.active.value == 0
+            # Foreign handle
+            stray = asyncio.create_task(_never())
+            foreign = Handle(id="never-registered", task=stray)
+            with pytest.raises(ScopeRefused) as caught:
+                await scope.stop(foreign, Grace(0.1))
+            assert caught.value.reason is RefusalReason.TARGET_NOT_REGISTERED
+            stray.cancel()
+            await asyncio.gather(stray, return_exceptions=True)
+        finally:
+            await scope.__aexit__(None, None, None)
 
     asyncio.run(run())

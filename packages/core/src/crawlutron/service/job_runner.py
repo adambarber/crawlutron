@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -420,8 +419,12 @@ async def resume_job(
                     grace=Grace(wedge_grace_seconds),
                 )
                 handle = scope.adopt(old)
-                with contextlib.suppress(ScopeRefused):
+                try:
                     await scope.stop(handle, Grace(wedge_grace_seconds))
+                except ScopeRefused:
+                    # Predecessor still running; do not start a duplicate runner.
+                    # Propagate a retryable state so the caller can retry later.
+                    return "busy"
         start_job(
             job_id,
             job_store,
