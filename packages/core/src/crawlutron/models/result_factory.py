@@ -93,15 +93,17 @@ def terminal_attempt(
     classification: Classification,
     elapsed_ms: int,
     error: CrawlError | None,
+    http_status: int | None = None,
 ) -> CrawlStrategyAttempt:
-    """The attempt a terminal result reports -- no HTTP status, body, or content
-    type. Public because results built in both layers need the same attempt.
+    """The attempt a terminal result reports -- no body or content type.
+    http_status is passed through when the source layer knows one (the engine),
+    None otherwise. Public because results built in both layers need the same attempt.
     """
     return CrawlStrategyAttempt(
         strategy=strategy,
         status=status,
         classification=classification,
-        http_status=None,
+        http_status=http_status,
         content_type=None,
         elapsed_ms=elapsed_ms,
         error=error,

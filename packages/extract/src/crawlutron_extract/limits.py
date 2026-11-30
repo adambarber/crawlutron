@@ -62,3 +62,18 @@ class ExtractLimits:
     max_zip_inflated_bytes: int = 10_000_000
     max_pdf_pages: int = 1000
     max_pdf_inflated_bytes: int = 10_000_000
+
+
+def _apply_caps(
+    text: str,
+    limits: ExtractLimits,
+    flags: list[str] | None = None,
+) -> tuple[str, bool]:
+    """Cap text at max_text_chars, recording truncation in flags when given."""
+    truncated = False
+    if len(text) > limits.max_text_chars:
+        text = text[: limits.max_text_chars]
+        truncated = True
+        if flags is not None:
+            flags.append("text_capped")
+    return text, truncated

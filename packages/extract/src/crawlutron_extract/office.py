@@ -10,7 +10,7 @@ import re
 import zipfile
 from collections.abc import Callable
 
-from crawlutron_extract.limits import ExtractLimits, _empty_result
+from crawlutron_extract.limits import ExtractLimits, _apply_caps, _empty_result
 
 __all__ = ["extract_office"]
 
@@ -88,16 +88,6 @@ def _check_no_dtd_or_entities(content: bytes, flags: list[str]) -> bool:
         flags.append("xml_dtd_refused")
         return False
     return True
-
-
-def _apply_caps(text: str, limits: ExtractLimits, flags: list[str]) -> tuple[str, bool]:
-    """Cap text at max_text_chars, recording truncation."""
-    truncated = False
-    if len(text) > limits.max_text_chars:
-        text = text[: limits.max_text_chars]
-        flags.append("text_capped")
-        truncated = True
-    return text, truncated
 
 
 def _strip_tags(xml_content: bytes) -> str:

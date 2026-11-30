@@ -197,6 +197,7 @@ def crawl_result_from_engine_result(engine: EngineCrawlResult, *, url: Normalize
             strategy=engine.selected_strategy,
             status=engine.status,
             classification=engine.classification,
+            http_status=engine.http_status,
             elapsed_ms=elapsed_ms,
             error=engine.error,
         ),
