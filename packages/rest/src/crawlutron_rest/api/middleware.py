@@ -33,6 +33,24 @@ class _BodyFramingError(Exception):
     """A declared body ended early or stalled; the 413 path owns the refusal."""
 
 
+def _make_deadline_receive(original_receive: Receive, deadline: float) -> Receive:
+    """Create a receive function bound to a specific deadline.
+
+    Every body-handling path (declared, undeclared, overflow drain, truncation)
+    must go through a deadline-bounded receive so no receive awaits ASGI without a bound.
+    """
+
+    async def receive() -> Message:
+        if time.monotonic() >= deadline:
+            raise _BodyFramingError
+        try:
+            return await asyncio.wait_for(original_receive(), deadline - time.monotonic())
+        except TimeoutError as error:
+            raise _BodyFramingError from error
+
+    return receive
+
+
 async def reject_hostile_origin(request: Request, call_next):
     """Reject a present, non-loopback browser Origin (DNS-rebinding defense).
 
@@ -63,12 +81,11 @@ async def _drain_declared_body(original_receive: Receive, *, max_bytes: int) -> 
     """
     drained = 0
     deadline = time.monotonic() + BODY_DEADLINE_SECONDS
+    deadline_receive = _make_deadline_receive(original_receive, deadline)
     while drained < max_bytes:
-        if time.monotonic() >= deadline:
-            return
         try:
-            message = await asyncio.wait_for(original_receive(), deadline - time.monotonic())
-        except TimeoutError:
+            message = await deadline_receive()
+        except _BodyFramingError:
             return
         if not message.get("more_body", False):
             break
@@ -98,12 +115,11 @@ async def _collect_declared_body(
     buffered: list[Message] = []
     received = 0
     deadline = time.monotonic() + BODY_DEADLINE_SECONDS
+    deadline_receive = _make_deadline_receive(original_receive, deadline)
     while received < declared:
-        if time.monotonic() >= deadline:
-            return None
         try:
-            message = await asyncio.wait_for(original_receive(), deadline - time.monotonic())
-        except TimeoutError:
+            message = await deadline_receive()
+        except _BodyFramingError:
             return None
         if message.get("type") != "http.request":
             # A non-request message mid-collect is a disconnect (uvicorn
@@ -158,10 +174,12 @@ def _capped_receive_for(original_receive: Receive, *, max_bytes: int, truncated:
     """The sticky cap for undeclared bodies: once truncating, every later
     receive hands the app nothing while the socket still drains."""
     bytes_delivered = 0
+    deadline = time.monotonic() + BODY_DEADLINE_SECONDS
+    deadline_receive = _make_deadline_receive(original_receive, deadline)
 
     async def receive() -> Message:
         nonlocal bytes_delivered, truncated
-        message = await original_receive()
+        message = await deadline_receive()
         if message.get("type") != "http.request":
             return message
         # The truncating chunk is not charged to bytes_delivered, so a later
@@ -194,17 +212,13 @@ def _declared_stream_receive(
 ) -> Receive:
     """Count a declared body through to the app without retaining it."""
     delivered = 0
-    deadline = time.monotonic() + BODY_DEADLINE_SECONDS
     capped: Receive | None = None
+    deadline = time.monotonic() + BODY_DEADLINE_SECONDS
+    deadline_receive = _make_deadline_receive(original_receive, deadline)
 
     async def receive() -> Message:
         nonlocal delivered, capped
-        if time.monotonic() >= deadline:
-            raise _BodyFramingError
-        try:
-            message = await asyncio.wait_for(original_receive(), deadline - time.monotonic())
-        except TimeoutError as error:
-            raise _BodyFramingError from error
+        message = await deadline_receive()
         if message.get("type") != "http.request":
             raise _BodyFramingError
         if capped is not None:
@@ -303,7 +317,10 @@ async def limit_request_body(request: Request, call_next, *, max_bytes: int = MA
         )
     truncating: list[bool] = [False]
     request._receive = _capped_receive_for(original_receive, max_bytes=max_bytes, truncated=truncating)
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except _BodyFramingError:
+        return _error_413(max_bytes)
     if truncating[0]:
         response.headers["Connection"] = "close"
     return response
