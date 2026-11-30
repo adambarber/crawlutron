@@ -49,12 +49,14 @@ def main() -> int:
         print(f"Failed to parse roster JSON: {e}", file=sys.stderr)
         return 3
 
-    # Resolve primary via release_roster.py --primary (never hardcoded)
-    primary_result = _run([sys.executable, "-m", "scripts.release_roster", "--primary"])
-    if primary_result.returncode != 0:
-        print(f"Primary resolution failed: {primary_result.stderr}", file=sys.stderr)
+    # Resolve selected component via release_roster.py --selected (never hardcoded)
+    selected_result = _run([sys.executable, "-m", "scripts.release_roster", "--selected"])
+    if selected_result.returncode != 0:
+        print(f"Selected resolution failed: {selected_result.stderr}", file=sys.stderr)
         return 3
-    primary = primary_result.stdout.strip() == "true"
+    selected_name = selected_result.stdout.strip()
+    selected_entry = next((e for e in entries if e["name"] == selected_name), None)
+    selected_package = [selected_entry] if selected_entry else []
 
     # Write GITHUB_OUTPUT
     github_output = _require_env("GITHUB_OUTPUT")
@@ -67,16 +69,16 @@ def main() -> int:
             root_entry = next((e for e in entries if e["name"] == "crawlutron"), None)
             root_version = root_entry["version"] if root_entry else ""
             out.write(f"root_version={root_version}\n")
-            # primary=<true|false> — result of release_roster.py --primary
-            out.write(f"primary={'true' if primary else 'false'}\n")
+            # selected=<JSON array> — zero or one entry, the component this event selects
+            out.write(f"selected={json.dumps(selected_package)}\n")
     except OSError as e:
         print(f"Failed to write GITHUB_OUTPUT: {e}", file=sys.stderr)
         return 2
 
     # Stdout: one-line summary
     root_version = root_entry["version"] if root_entry else ""
-    primary_str = "primary=true" if primary else "primary=false"
-    print(f"{len(entries)} package(s) tagged; root={root_version or 'not released'}; {primary_str}")
+    selected_str = selected_name or "(none)"
+    print(f"{len(entries)} package(s) tagged; root={root_version or 'not released'}; selected={selected_str}")
 
     return 0
 

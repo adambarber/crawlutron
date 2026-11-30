@@ -10,14 +10,14 @@ Frozen contract for `scripts/release/*` entrypoints (to be created by B1) and sc
 
 ## scripts/release_roster.py (exists — reference contract)
 
-CLI: `python3 scripts/release_roster.py [--released] [--primary]`
+CLI: `python3 scripts/release_roster.py [--released] [--selected]`
 Env contract:
 - `RELEASE_TAG`: legitimately empty on a tag push (`"" or None` ⇒ resolve tags at HEAD). Non-empty names a specific tag.
-- `GITHUB_EVENT_NAME`, `GITHUB_REF_NAME`: used only by `--primary`.
+- `GITHUB_EVENT_NAME`, `GITHUB_REF_NAME`: no longer used by the selection; the tag comes via `RELEASE_TAG`.
 Outputs (stdout JSON): list of `{name, selector, version, tag, path}`.
 Exit codes: 0 success; non-zero on git or roster failure.
 `--released`: only entries whose `<name>-v<version>` tag is released (at HEAD, or at `RELEASE_TAG` when set).
-`--primary`: prints `true` if this event owns the publish side effects for the tags at HEAD, else `false`.
+`--selected`: prints the name of the single component this event selects for side effects, or empty when the tag resolves to zero or more than one released entry (fail closed).
 
 ## scripts/release/* entrypoints [to be created by B1]
 
@@ -29,16 +29,16 @@ Name: scripts/release/emit_roster.py [to be created]
 argv: python3 scripts/release/emit_roster.py (no positional args)
 Env contract:
 - `RELEASE_TAG`: empty on tag push ⇒ emit entries tagged at HEAD; non-empty ⇒ entries for that tag.
-- `GITHUB_EVENT_NAME`, `GITHUB_REF_NAME`: feed the `--primary` resolution.
-- `GITHUB_OUTPUT`: emit_roster.py itself appends the three contract lines — it is the caller; no separate caller is implied.
-Stdout: one-line summary (`N package(s) tagged; root=...; primary=...`), never the contract lines.
+- `GITHUB_EVENT_NAME`, `GITHUB_REF_NAME`: no longer used; the tag comes via `RELEASE_TAG`.
+- `GITHUB_OUTPUT`: emit_roster.py itself appends the contract lines — it is the caller; no separate caller is implied.
+Stdout: one-line summary (`N package(s) tagged; root=...; selected=...`), never the contract lines.
 Semantic validation: `RELEASE_TAG` empty is valid (not an error); an unknown tag yields an empty released set (not an error).
 Exit codes: 0 success; 2 usage or env error; 3 roster or git failure.
 GITHUB_OUTPUT contract (emitted by emit_roster.py itself):
   - `packages=<JSON array>` — released roster entries (same entries `release_roster.py --released` prints)
   - `root_version=<string>` — version of the `crawlutron` entry, or `""`
-  - `primary=<true|false>` — result of `release_roster.py --primary`
-Coherence: `release_roster.py` prints its stdout JSON array pretty (`indent=2`, scripts/release_roster.py:114); emit_roster.py reads that array and re-serializes it compactly into `GITHUB_OUTPUT packages=<JSON array>`, matching the compact form `release.yml:92-94` uses. `primary` is always re-resolved via `release_roster.py --primary`, never copied from a stale value.
+  - `selected=<JSON array>` — zero or one entry, the component this event selects for side effects
+Coherence: `release_roster.py` prints its stdout JSON array pretty (`indent=2`, scripts/release_roster.py:114); emit_roster.py reads that array and re-serializes it compactly into `GITHUB_OUTPUT packages=<JSON array>`, matching the compact form `release.yml:92-94` uses. `selected` is always re-resolved via `release_roster.py --selected`, never copied from a stale value.
 
 ### Distribution build + version assert (release.yml:101-163, `publish-build`)
 

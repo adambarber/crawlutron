@@ -26,7 +26,7 @@ def test_publish_matrices_remain_serial_and_idempotent() -> None:
         for job in item.jobs.values()
         if any(step.uses and "gh-action-pypi-publish" in step.uses for step in job.steps)
         and job.strategy
-        and any("released.outputs.packages" in str(value) for value in job.strategy.matrix.values())
+        and any("released.outputs.selected" in str(value) for value in job.strategy.matrix.values())
     ]
     assert publishers
     for job in publishers:

@@ -28,12 +28,12 @@ class TestEmitRoster:
             assert result.returncode == 0
             assert "0 package(s) tagged" in result.stdout
             assert "root=not released" in result.stdout
-            assert "primary=false" in result.stdout
+            assert "selected=(none)" in result.stdout
 
             output_content = Path(github_output).read_text()
             assert "packages=[]" in output_content
             assert "root_version=" in output_content
-            assert "primary=false" in output_content
+            assert "selected=[]" in output_content
         finally:
             Path(github_output).unlink(missing_ok=True)
 
@@ -55,14 +55,15 @@ class TestEmitRoster:
         assert "GITHUB_OUTPUT environment variable is required" in result.stderr
 
     def test_released_entries_match_roster(self) -> None:
-        """When RELEASE_TAG is set, script calls release_roster.py --released."""
+        """When RELEASE_TAG is set, script calls release_roster.py --released and --selected."""
         # Verify the script passes RELEASE_TAG through to release_roster.py
         source = SCRIPT.read_text()
         assert "RELEASE_TAG" in source
         assert "--released" in source
+        assert "--selected" in source
 
-    def test_primary_resolved_from_release_roster(self) -> None:
-        """primary output comes from release_roster.py --primary, never hardcoded."""
+    def test_selected_resolved_from_release_roster(self) -> None:
+        """selected output comes from release_roster.py --selected, never hardcoded."""
         with tempfile.NamedTemporaryFile(mode="w", delete=False) as f:
             github_output = f.name
         try:
@@ -70,19 +71,17 @@ class TestEmitRoster:
                 {
                     "RELEASE_TAG": "",
                     "GITHUB_OUTPUT": github_output,
-                    "GITHUB_EVENT_NAME": "push",
-                    "GITHUB_REF_NAME": "refs/tags/crawlutron-v0.5.2",
                 }
             )
             assert result.returncode == 0
 
             output_content = Path(github_output).read_text()
-            assert "primary=" in output_content
+            assert "selected=" in output_content
         finally:
             Path(github_output).unlink(missing_ok=True)
 
     def test_stdout_summary_format(self) -> None:
-        """Stdout is one-line summary with count, root version, primary."""
+        """Stdout is one-line summary with count, root version, selected."""
         with tempfile.NamedTemporaryFile(mode="w", delete=False) as f:
             github_output = f.name
         try:
@@ -90,7 +89,7 @@ class TestEmitRoster:
             assert result.returncode == 0
             assert "package(s) tagged" in result.stdout
             assert "root=" in result.stdout
-            assert "primary=" in result.stdout
+            assert "selected=" in result.stdout
         finally:
             Path(github_output).unlink(missing_ok=True)
 

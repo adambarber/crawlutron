@@ -18,9 +18,9 @@ on:
       root_version:
         description: Version of the root package, or empty
         value: ${{ jobs.released.outputs.root_version }}
-      primary:
-        description: Whether this commit is the primary release
-        value: ${{ jobs.released.outputs.primary }}
+      selected:
+        description: The single component this event selects for side effects
+        value: ${{ jobs.released.outputs.selected }}
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
     outputs:
       packages: ${{ steps.roster.outputs.packages }}
       root_version: ${{ steps.roster.outputs.root_version }}
-      primary: ${{ steps.roster.outputs.primary }}
+      selected: ${{ steps.roster.outputs.selected }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -45,7 +45,7 @@ def test_the_roster_resolver_exposes_its_three_outputs() -> None:
     assert isinstance(called, dict)
     outputs = called["outputs"]
     assert isinstance(outputs, dict)
-    assert set(outputs) == {"packages", "root_version", "primary"}
+    assert set(outputs) == {"packages", "root_version", "selected"}
 
 
 @decision("packaging", Decision.REUSABLE_ONLY, jobs=())
