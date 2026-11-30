@@ -46,7 +46,10 @@ async def _cffi_chunks(response: _CffiResponse, timeout_seconds: float) -> Async
     A queued RequestException is raised; a stall raises TimeoutError so the
     caller's finally releases the handle without awaiting the producer.
     """
+    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
     while True:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("cffi chunk stream exceeded its overall deadline")
         chunk = await asyncio.wait_for(
             response.queue.get(),
             timeout=max(Timeouts.for_request(timeout_seconds).read + 5.0, 10.0),
