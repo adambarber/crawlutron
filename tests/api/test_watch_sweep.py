@@ -7,7 +7,6 @@ import asyncio
 
 import pytest
 
-import crawlutron.service.crawl_executor as crawl_executor_mod
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models import watch_state
 from crawlutron.models.watch_status import WatchStatus
@@ -47,6 +46,7 @@ async def _sweep(watch_store, stop: asyncio.Event, clock):
             shutdown_event=stop,
             interval_seconds=0.0,
             clock=clock,
+            spill_store=CrawlSpillStore(":memory:"),
         ),
         timeout=30,
     )
@@ -316,7 +316,7 @@ async def test_a_raising_watch_does_not_starve_a_co_scheduled_watch(sweeper, wat
 
     calls: list[str] = []
 
-    async def _explode(payload, *, settings, shutdown_event, urls=None):
+    async def _explode(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         calls.append(payload.url)
         if payload.url == blocking.url:
             raise RuntimeError("blocking watch flow crashed")
@@ -354,6 +354,7 @@ async def test_a_revoked_owner_watch_is_deactivated_by_the_sweep(watch_store, tm
         watch_store,
         host_policy=UNRESTRICTED_HOST_POLICY,
         settings=CrawlerSettings.from_mapping(),
+        spill_store=CrawlSpillStore(":memory:"),
         key_store=keys,
     )
 
@@ -378,7 +379,7 @@ async def _keyed_sweeper(watch_store, tmp_path, monkeypatch, *, capture: list[st
     register(watch_store, canonical(DEAD_ORIGIN), owner=record.key_id)
     tracker = CallerConcurrencyTracker()
 
-    async def _exec(payload, *, settings, shutdown_event, urls=None):
+    async def _exec(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         if capture is not None:
             capture.append(payload.url)
         return {"request_id": "x", "submitted_count": 1, "policy_schema_version": "", "results": []}
@@ -388,6 +389,7 @@ async def _keyed_sweeper(watch_store, tmp_path, monkeypatch, *, capture: list[st
         watch_store,
         host_policy=UNRESTRICTED_HOST_POLICY,
         settings=CrawlerSettings.from_mapping(),
+        spill_store=CrawlSpillStore(":memory:"),
         key_store=keys,
         concurrency_tracker=tracker,
         job_store=None,
@@ -428,41 +430,3 @@ async def test_a_owner_watch_check_releases_the_slot_after_a_check(watch_store, 
 
     # A check that completed released its owner slot rather than leaking it.
     assert await tracker.sync_in_flight(record.key_id) == 0
-
-
-async def test_watch_sweep_reuses_shared_spill_store(watch_store, monkeypatch):
-    """Watch sweep reuses the app's shared spill store, zero private stores (#765)."""
-    from crawlutron.runtime.app_module_ref import (
-        provider_wiring_snapshot,
-        reset_module_app_provider,
-        restore_provider_wiring,
-        set_module_app_provider,
-    )
-
-    saved = provider_wiring_snapshot()
-    reset_module_app_provider()
-    shared = CrawlSpillStore(":memory:")
-    inner = type("St", (), {"spill_store": shared})()
-    app_state = type("S", (), {"state": inner})()
-    set_module_app_provider(lambda: app_state)
-
-    try:
-        seen_stores = []
-        original_crawl_request = crawl_executor_mod.crawl_request
-
-        async def recording_crawl_request(payload, *, spill_store=None, **kwargs):
-            seen_stores.append(spill_store)
-            return await original_crawl_request(payload, spill_store=spill_store, **kwargs)
-
-        monkeypatch.setattr(crawl_executor_mod, "crawl_request", recording_crawl_request)
-
-        sweeper = WatchSweeper(
-            watch_store,
-            host_policy=UNRESTRICTED_HOST_POLICY,
-            settings=CrawlerSettings.from_mapping(),
-        )
-        register(watch_store, canonical("https://example.test/"))
-        await sweeper.sweep_once(now=NOW)
-        assert seen_stores == [shared], f"stores: {seen_stores}"
-    finally:
-        restore_provider_wiring(saved)

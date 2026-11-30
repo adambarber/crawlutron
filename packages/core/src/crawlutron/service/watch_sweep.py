@@ -25,6 +25,7 @@ from crawlutron.service.caller_auth import Tracking, admit, anonymous_caller, id
 from crawlutron.service.crawl_executor import CrawlRefusalError, execute_crawl
 from crawlutron.service.errors import is_quota_refusal
 from crawlutron.service.webhooks import start_webhook_delivery
+from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.storage.watch_store import WatchStore
 from crawlutron.transport.freshness import default_clock
 from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
@@ -88,6 +89,7 @@ class WatchSweeper:
         *,
         host_policy: HostPolicy,
         settings: CrawlerSettings,
+        spill_store: CrawlSpillStore,
         shutdown_event: asyncio.Event | None = None,
         key_store=None,
         concurrency_tracker: CallerConcurrencyTracker | None = None,
@@ -97,6 +99,7 @@ class WatchSweeper:
         self._store = store
         self._host_policy = host_policy
         self._settings = settings
+        self._spill_store = spill_store
         self._shutdown_event = shutdown_event
         self._key_store = key_store
         self._concurrency_tracker = concurrency_tracker
@@ -287,6 +290,7 @@ class WatchSweeper:
             payload,
             settings=self._settings,
             shutdown_event=self._shutdown_event,
+            spill_store=self._spill_store,
         )
         if not envelope["results"]:
             logger.warning("watch_check_produced_no_result", extra={"watch_id": watch.watch_id})
@@ -309,18 +313,18 @@ async def sweep_watches_forever(
     shutdown_event: asyncio.Event,
     interval_seconds: float = WATCH_SWEEP_INTERVAL_SECONDS,
     clock: Callable[[], float] = default_clock,
+    spill_store: CrawlSpillStore,
     key_store=None,
     concurrency_tracker: CallerConcurrencyTracker | None = None,
     job_store: JobStore | None = None,
 ) -> None:
-    """Sweep the registry until told to stop; the wait rides the shutdown event
-    so a stopping process leaves at once. ``key_store`` answers revoked-owner
-    liveness; the tracker/store meter checks against the owner.
-    """
+    """Sweep until the shutdown event; key_store answers revoked-owner liveness,
+    ``spill_store`` is required (no private-store default)."""
     sweeper = WatchSweeper(
         store,
         host_policy=host_policy,
         settings=settings,
+        spill_store=spill_store,
         shutdown_event=shutdown_event,
         key_store=key_store,
         concurrency_tracker=concurrency_tracker,

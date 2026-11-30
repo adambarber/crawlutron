@@ -6,6 +6,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
+from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
 
@@ -21,6 +22,7 @@ _SWEEP_GRACE_SECONDS = 5.0
 
 async def start_sweeps(app: FastAPI, settings: CrawlerSettings, shutdown_event: asyncio.Event) -> TaskScope:
     """Spawn the four sweeps under one process scope; keep task attrs for readers."""
+    spill_store = _required_spill_store(app.state)  # fail-closed before spawning anything
     from crawlutron.service.cache_sweep import sweep_cache_forever
     from crawlutron.service.retention_sweep import sweep_retention_forever
     from crawlutron.service.spill_sweep import sweep_spills_forever
@@ -58,6 +60,7 @@ async def start_sweeps(app: FastAPI, settings: CrawlerSettings, shutdown_event: 
                 host_policy=HostPolicy.from_settings(settings),
                 settings=settings,
                 shutdown_event=shutdown_event,
+                spill_store=spill_store,
                 key_store=app.state.caller_key_store,
                 concurrency_tracker=app.state.concurrency_tracker,
                 job_store=app.state.job_store,
@@ -65,6 +68,19 @@ async def start_sweeps(app: FastAPI, settings: CrawlerSettings, shutdown_event: 
         )
     ).task
     return scope
+
+
+def _required_spill_store(state) -> CrawlSpillStore:
+    """Fail-closed: the watch sweep's shared store must be wired on app.state.
+    Names the wiring site so a missing store is loud at startup, not silent per
+    check."""
+    store = getattr(state, "spill_store", None)
+    if store is None:
+        raise RuntimeError(
+            "sweep_lifecycle.start_sweeps: app.state.spill_store not wired; "
+            "the watch sweep requires a shared spill store"
+        )
+    return store
 
 
 async def stop_sweeps(scope: TaskScope) -> None:

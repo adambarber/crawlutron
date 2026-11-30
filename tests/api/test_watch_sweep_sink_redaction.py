@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 
+from crawlutron.storage.result_store import CrawlSpillStore
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
 from tests._policy_factories import canonical
@@ -69,6 +70,7 @@ async def test_the_webhook_admission_failure_sink_emits_the_redacted_url(caplog,
         watch_store,
         host_policy=HostPolicy.from_strings("", "watcher.example.com"),
         settings=CrawlerSettings.from_mapping(),
+        spill_store=CrawlSpillStore(":memory:"),
     )
     with caplog.at_level(logging.WARNING, logger="crawlutron.service.watch_sweep"):
         outcomes = await sweeper.sweep_once(now=NOW + INTERVAL)
