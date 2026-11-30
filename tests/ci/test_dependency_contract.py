@@ -107,9 +107,7 @@ def test_manifest_exact_pins_fail_closed_on_cross_manifest_conflict(tmp_path) ->
         manifest_exact_pins(base=root)
     except AssertionError as exc:
         message = str(exc)
-        assert "foo" in message
-        assert "1.0.0" in message
-        assert "2.0.0" in message
+        assert "foo pinned to 1.0.0 in . and 2.0.0 in members/pkg-a" in message
         return
     raise AssertionError("manifest_exact_pins did not fail closed on cross-manifest conflict")
 
