@@ -50,23 +50,24 @@ _parse_tally_lock = threading.Lock()
 _parse_tally = 0
 
 
-def parse_html_tree(html: str | None) -> Tree | None:
-    """Build one bounded DOM tree from HTML; None for empty or invalid input.
+def parse_html_tree(html: str | None) -> tuple[Tree | None, bool]:
+    """Build one bounded DOM tree from HTML; report whether it was truncated.
 
-    Fragments are re-wrapped to an ``html`` root to match the prior lxml shape.
+    Returns ``(tree, truncated)``. Empty input yields ``(None, False)`` and is
+    not tallied as a parse.
     """
     global _parse_tally
+    if not html:
+        return None, False
     with _parse_tally_lock:
         _parse_tally += 1
-    if not html:
-        return None
-    root, _truncated = build_dom(html, ExtractLimits().max_dom_nodes, ExtractLimits().max_dom_depth)
+    root, truncated = build_dom(html, ExtractLimits().max_dom_nodes, ExtractLimits().max_dom_depth)
     if root is not None and root.tag != "html":
         html_root = DOMNode("html", {}, None)
         html_root.add_child(root)
         root.parent = html_root
         root = html_root
-    return root
+    return root, truncated
 
 
 def _walk(tree: Tree):
@@ -103,7 +104,7 @@ def walkable(
     if not source_url:
         return None
     if tree is None:
-        tree = parse_html_tree(html)
+        tree, _ = parse_html_tree(html)
     if tree is None:
         return None
     return _Walkable(source_url=source_url, tree=tree)
@@ -117,7 +118,7 @@ class FrameCollector:
         self.frames: list[dict[str, str]] = []
 
     def feed(self, html: str) -> None:
-        tree = parse_html_tree(html)
+        tree, _ = parse_html_tree(html)
         if tree is None:
             return
         seen: set[str] = set()
