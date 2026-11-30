@@ -7,7 +7,7 @@ import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Protocol, cast
 
 from crawlutron.admission.admission_links import (
@@ -147,7 +147,13 @@ async def _robots_admitted_batch(
     allowed_jobs: list[_Admitted] = []
     for (depth, job), (allowed, delay) in zip(pending, decisions, strict=True):
         if run.respect_robots and not allowed:
-            await spill_result(run, job.index, await run.robots_disallowed(job))
+            await spill_result(
+                run.spill,
+                run.request_id,
+                job.index,
+                await run.robots_disallowed(job),
+                include_html=run.include_html,
+            )
             state.visited.add(job.normalized_url)
             continue
         if run.respect_robots and delay and delay > 0:
@@ -306,9 +312,7 @@ async def _commit_recursive_result(
     ):
         state.visited.discard(job.normalized_url)
         return False
-    if not run.include_html:
-        result = replace(result, html=None, text=None)
-    await spill_result(run, job.index, result)
+    await spill_result(run.spill, run.request_id, job.index, result, include_html=run.include_html)
     state.page_count += 1
     return True
 

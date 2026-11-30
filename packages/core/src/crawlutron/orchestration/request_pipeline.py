@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
 from crawlutron.admission.admission import normalize_sitemap_candidates
@@ -19,6 +19,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.models.crawl_worker import CrawlWorker
 from crawlutron.models.taxonomy import Classification
+from crawlutron.orchestration.admission_stall import spill_result
 from crawlutron.orchestration.recursive import run_recursive_crawl
 from crawlutron.orchestration.resource_governor import ResourceGovernor
 from crawlutron.orchestration.strategy_chain import execute_crawl_chain
@@ -282,12 +283,8 @@ async def _worker(state: PipelineState, job: CrawlTask) -> EngineCrawlResult:
 
 
 async def _spill_one(state: PipelineState, index: int, result: EngineCrawlResult) -> None:
-    """One page result to the crawl's spill rows; the store is bound before dispatch."""
-    if state.spill is None:
-        raise TypeError("spill must be bound before dispatch writes results")
-    if not state.include_html:
-        result = replace(result, html=None, text=None)
-    await state.spill.aput(state.request_id, index, result)
+    """One page result to the crawl's spill rows through the shared door."""
+    await spill_result(state.spill, state.request_id, index, result, include_html=state.include_html)
 
 
 def _build_admission(state: PipelineState) -> ResourceGovernor:

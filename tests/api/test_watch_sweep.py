@@ -7,6 +7,7 @@ import asyncio
 
 import pytest
 
+import crawlutron.service.crawl_executor as crawl_executor_mod
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models import watch_state
 from crawlutron.models.watch_status import WatchStatus
@@ -14,6 +15,7 @@ from crawlutron.service import watch_sweep
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 from crawlutron.service.watch_sweep import WatchSweeper, sweep_watches_forever
 from crawlutron.storage.caller_key_store import CallerKeyStore
+from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 from tests._watch_harnesses import (
@@ -426,3 +428,41 @@ async def test_a_owner_watch_check_releases_the_slot_after_a_check(watch_store, 
 
     # A check that completed released its owner slot rather than leaking it.
     assert await tracker.sync_in_flight(record.key_id) == 0
+
+
+async def test_watch_sweep_reuses_shared_spill_store(watch_store, monkeypatch):
+    """Watch sweep reuses the app's shared spill store, zero private stores (#765)."""
+    from crawlutron.runtime.app_module_ref import (
+        provider_wiring_snapshot,
+        reset_module_app_provider,
+        restore_provider_wiring,
+        set_module_app_provider,
+    )
+
+    saved = provider_wiring_snapshot()
+    reset_module_app_provider()
+    shared = CrawlSpillStore(":memory:")
+    inner = type("St", (), {"spill_store": shared})()
+    app_state = type("S", (), {"state": inner})()
+    set_module_app_provider(lambda: app_state)
+
+    try:
+        seen_stores = []
+        original_crawl_request = crawl_executor_mod.crawl_request
+
+        async def recording_crawl_request(payload, *, spill_store=None, **kwargs):
+            seen_stores.append(spill_store)
+            return await original_crawl_request(payload, spill_store=spill_store, **kwargs)
+
+        monkeypatch.setattr(crawl_executor_mod, "crawl_request", recording_crawl_request)
+
+        sweeper = WatchSweeper(
+            watch_store,
+            host_policy=UNRESTRICTED_HOST_POLICY,
+            settings=CrawlerSettings.from_mapping(),
+        )
+        register(watch_store, canonical("https://example.test/"))
+        await sweeper.sweep_once(now=NOW)
+        assert seen_stores == [shared], f"stores: {seen_stores}"
+    finally:
+        restore_provider_wiring(saved)

@@ -10,11 +10,13 @@ import asyncio
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING, NamedTuple
 
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.runtime.metrics import MetricsStore
+from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport.results import TerminalResult, failed_engine_result
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 
@@ -29,12 +31,20 @@ NO_PROGRESS_STALL_SECONDS: float = 60.0
 _ZERO_ADMISSION_BACKOFF_SECONDS: float = 0.2
 
 
-def spill_result(run: CrawlRun, index: int, result: EngineCrawlResult) -> Awaitable[None]:
-    """One result to the crawl's spill rows; a None spill drops it (a caller that
-    disabled spilling owns that answer)."""
-    if run.spill is None:
+def spill_result(
+    spill: CrawlSpillStore | None,
+    request_id: str,
+    index: int,
+    result: EngineCrawlResult,
+    *,
+    include_html: bool = True,
+) -> Awaitable[None]:
+    """One page result to the crawl's spill rows; a None spill drops it, and
+    conditional body stripping is caller policy applied at this single door."""
+    if spill is None:
         return _noop()
-    return run.spill.aput(run.request_id, index, result)
+    payload = result if include_html else replace(result, html=None, text=None)
+    return spill.aput(request_id, index, payload)
 
 
 async def _noop() -> None:
@@ -72,7 +82,8 @@ async def fail_remaining_frontier(run: CrawlRun, frontier: deque[tuple[int, Craw
     while frontier:
         _depth, job = frontier.popleft()
         await spill_result(
-            run,
+            run.spill,
+            run.request_id,
             job.index,
             failed_engine_result(
                 TerminalResult(
@@ -83,6 +94,7 @@ async def fail_remaining_frontier(run: CrawlRun, frontier: deque[tuple[int, Craw
                     error=CrawlClassification.admission_stalled,
                 )
             ),
+            include_html=run.include_html,
         )
 
 

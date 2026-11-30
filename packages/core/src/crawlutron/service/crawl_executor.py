@@ -38,6 +38,22 @@ class CrawlRefusalError(ValueError):
         self.reason = CrawlClassification(as_classification(reason))
 
 
+def _resolve_spill_store(spill_store: CrawlSpillStore | None) -> CrawlSpillStore:
+    """Return the caller's store, or the app's shared spill store when none
+    is supplied. Fail-closed: raises RuntimeError when no app or store wired."""
+    if spill_store is not None:
+        return spill_store
+    from crawlutron.runtime.app_module_ref import module_app
+
+    app = module_app()
+    store = None
+    if app is not None:
+        store = getattr(app.state, "spill_store", None)
+    if store is None:
+        raise RuntimeError("execute_crawl needs a spill store: none wired in the module app")
+    return store
+
+
 def _request_needs_browser(policy: CrawlPolicy) -> bool:
     """True when the request's strategy chain includes a browser step.
     Defers the ``browser_pool_unavailable`` 503 to only requests that need it,
@@ -75,7 +91,7 @@ async def execute_crawl(
         url_pairs=url_pairs,
         browser_worker=pooled_worker,
         shutdown_event=shutdown_event,
-        spill_store=spill_store,
+        spill_store=_resolve_spill_store(spill_store),
     )
 
 

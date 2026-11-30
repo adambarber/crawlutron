@@ -17,7 +17,7 @@ __all__ = [
     "PooledClient",
     "PENDING_CLIENT_CLOSE",
     "PENDING_CLIENT_CLOSE_LOCK",
-    "clear_live_loop_close_tasks",
+    "LIVE_LOOP_CLOSE_TASKS",
     "clear_pending_client_closes",
     "close_on_fresh_loop",
     "close_on_thread",
@@ -41,9 +41,9 @@ class PooledClient(Protocol):
 PENDING_CLIENT_CLOSE: list[PooledClient] = []
 PENDING_CLIENT_CLOSE_LOCK = threading.Lock()
 
-# Closes scheduled onto the currently running loop (a reset called from inside
-# the owning loop): the teardown drains these before the loop closes.
-_LIVE_LOOP_CLOSE_TASKS: set[asyncio.Task[None]] = set()
+# Tracked close tasks on the owning loop; the teardown drains them before
+# the loop closes, and a reset aborts each client's sockets loop-free.
+LIVE_LOOP_CLOSE_TASKS: dict[asyncio.Task[None], PooledClient] = {}
 
 
 async def safe_aclose(client: PooledClient) -> None:
@@ -79,8 +79,7 @@ def close_on_thread(close: Callable[[], Awaitable[object]]) -> None:
     """Close on a daemon thread's fresh loop when another loop runs here.
 
     BaseException is captured and re-raised to the caller; a wait that never
-    wakes within 30s raises TimeoutError instead of returning silently.
-    """
+    wakes within 30s raises TimeoutError instead of returning silently."""
     exc: list[BaseException | None] = [None]
     done = threading.Event()
 
@@ -128,11 +127,17 @@ def _schedule_on_owning_loop(bound: asyncio.AbstractEventLoop, client: PooledCli
     """Schedule the captured client's close on the loop the caller runs on.
 
     Blocking would deadlock that loop (stranding the socket for GC), so the
-    close is a tracked task the teardown drains before the loop closes.
-    """
+    close is a tracked task the teardown drains before the loop closes."""
     task: asyncio.Task[None] = bound.create_task(_close_captured_and_queue(client))
-    _LIVE_LOOP_CLOSE_TASKS.add(task)
-    task.add_done_callback(_LIVE_LOOP_CLOSE_TASKS.discard)
+    LIVE_LOOP_CLOSE_TASKS[task] = client
+    task.add_done_callback(_remove_live_loop_close_task)
+
+
+def _remove_live_loop_close_task(task: asyncio.Task[None]) -> None:
+    """Drop a finished close task from the tracking map.
+
+    The done callback only removes bookkeeping; it never closes the client."""
+    LIVE_LOOP_CLOSE_TASKS.pop(task, None)
 
 
 def _close_on_owning_loop(bound: asyncio.AbstractEventLoop, close: Callable[[], Awaitable[object]]) -> None:
@@ -149,8 +154,7 @@ def _abort_sockets_on_current_loop(bound: asyncio.AbstractEventLoop) -> None:
     """Abort a client bound to the loop running a reset, dropping it loop-free.
 
     The close cannot finish until that loop yields, which a synchronous reset
-    never does -- scheduling it would re-arm a tracked task (#880).
-    """
+    never does -- scheduling it would re-arm a tracked task (#880)."""
     from crawlutron.transport.pooled_socket_abort import abort_transport_sockets
 
     abort_transport_sockets((bound,))
@@ -160,8 +164,7 @@ def _close_cross_loop(close: Callable[[], Awaitable[object]]) -> None:
     """Close when the client has no open owning loop.
 
     A loop may be RUNNING on this thread even with no current loop -- hosting a
-    fresh loop there raises, so use a background thread in that case.
-    """
+    fresh loop there raises, so use a background thread in that case."""
     try:
         running = asyncio.get_running_loop() is not None
     except RuntimeError:
@@ -182,8 +185,7 @@ def discard_if_unowned_loop(
     """Release ``slot``'s object, closing on its owning loop when drivable.
 
     ``namespace`` holds the pooled object; one helper serves every pool module.
-    With ``reset``, abort a client bound to the running loop, never schedule.
-    """
+    With ``reset``, abort a client bound to the running loop, never schedule."""
     client = namespace[slot]
     if client is None:
         return
@@ -230,55 +232,77 @@ async def drain_pending_client_closes() -> None:
     # loop); the task draining right now is excluded or the gather waits on itself.
     me = asyncio.current_task()
     while pending := {
-        t for t in _LIVE_LOOP_CLOSE_TASKS if t is not me and t.get_loop() is asyncio.get_running_loop()
+        task
+        for task in LIVE_LOOP_CLOSE_TASKS
+        if task is not me and task.get_loop() is asyncio.get_running_loop()
     }:
         await asyncio.gather(*pending, return_exceptions=True)
         await asyncio.sleep(0)
 
 
-def clear_live_loop_close_tasks() -> None:
+def _clear_live_loop_close_tasks() -> None:
     """Reset door: drop every tracked live-loop close task.
 
-    The tasks are done or cancelled by the time a reset runs; the set itself
-    is module state the reset family must be able to empty.
-    """
-    _LIVE_LOOP_CLOSE_TASKS.clear()
+    The tasks are done or cancelled by the time a reset runs; the map itself
+    is module state the reset family must be able to empty."""
+    with PENDING_CLIENT_CLOSE_LOCK:
+        LIVE_LOOP_CLOSE_TASKS.clear()
 
 
 def _reset_release_state() -> None:
-    """Release this module's reset-shaped state.
-
-    A still-pending tracked task's sockets are aborted loop-free first: a gone
-    loop can never run the close, and dropping the task alone strands the socket.
-    """
+    """Fail-closed reset: snapshot+clear under one lock; live-loop tasks stay
+    tracked; closed-loop tasks get sockets aborted and tasks cancelled."""
     from crawlutron.transport.pooled_socket_abort import abort_transport_sockets
 
-    loops: list[asyncio.AbstractEventLoop] = []
-    for client in tuple(PENDING_CLIENT_CLOSE):
+    with PENDING_CLIENT_CLOSE_LOCK:
+        queued_snapshot = list(PENDING_CLIENT_CLOSE)
+        tasks_snapshot = dict(LIVE_LOOP_CLOSE_TASKS)
+        PENDING_CLIENT_CLOSE.clear()
+        LIVE_LOOP_CLOSE_TASKS.clear()
+
+    closed_loops: list[asyncio.AbstractEventLoop] = []
+    live_queued: list[PooledClient] = []
+    for client in queued_snapshot:
         bound = _bound_loop_of(client)
         if bound is not None and bound.is_closed():
-            loops.append(bound)
-    abort_transport_sockets(tuple(loops))
-    _LIVE_LOOP_CLOSE_TASKS.clear()
+            closed_loops.append(bound)
+        else:
+            live_queued.append(client)
+    if closed_loops:
+        abort_transport_sockets(tuple(closed_loops))
+
+    live_tasks: dict[asyncio.Task[None], PooledClient] = {}
+    for t, client in tasks_snapshot.items():
+        loop = t.get_loop()
+        if loop is not None and not loop.is_closed():
+            live_tasks[t] = client
+        else:
+            bound = _bound_loop_of(client)
+            if bound is not None:
+                abort_transport_sockets((bound,))
+            t.cancel()
+
     with PENDING_CLIENT_CLOSE_LOCK:
-        PENDING_CLIENT_CLOSE.clear()
+        PENDING_CLIENT_CLOSE.extend(live_queued)
+        LIVE_LOOP_CLOSE_TASKS.update(live_tasks)
 
 
 def clear_pending_client_closes() -> None:
     """Reset door: empty the pending-close queue without closing anything.
 
     The reset family releases the queued clients through the drain first;
-    this door exists so tests can isolate the queue state itself.
-    """
+    this door exists so tests can isolate the queue state itself."""
     with PENDING_CLIENT_CLOSE_LOCK:
         PENDING_CLIENT_CLOSE.clear()
 
 
 def _has_pending_client_state() -> bool:
-    """Whether the release module still holds queued clients or close tasks."""
+    """Whether the release module still holds queued clients or close tasks.
+
+    Reads the queue and the task map under one lock so the probe cannot return
+    False over populated state between a concurrent append and the clear."""
     with PENDING_CLIENT_CLOSE_LOCK:
-        queued = bool(PENDING_CLIENT_CLOSE)
-    return queued or bool(_LIVE_LOOP_CLOSE_TASKS)
+        return bool(PENDING_CLIENT_CLOSE) or bool(LIVE_LOOP_CLOSE_TASKS)
 
 
 # The release module owns its own reset-shaped state (queue + tracked tasks);
