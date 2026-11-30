@@ -305,15 +305,17 @@ class NormalizedUrl:
         """The egress posture this value was admitted under."""
         return self._policy
 
-    def resolve(self, reference: str | None) -> NormalizedUrl | None:
-        """Join ``reference`` against this URL and admit the result.
-        Every urljoin + egress-filter pair in the tree is this (resolve, then admit
-        with the same policy); None when the reference is not a public page URL.
+    def resolve(self, reference: str | None, *, policy: HostPolicy | None = None) -> NormalizedUrl | None:
+        """Join ``reference`` against this URL and admit it under ``policy``.
+        Defaults to this URL's own policy; a caller's door passes its own policy so
+        a stricter anchor never drops a link the caller admits. None on refusal.
         """
         if not reference:
             return None
+        if policy is None:
+            policy = self._policy
         try:
-            return NormalizedUrl(urljoin(self._raw, reference), policy=self._policy)
+            return NormalizedUrl(urljoin(self._raw, reference), policy=policy)
         except ValueError:
             return None
 
@@ -381,17 +383,16 @@ def _refusal_literal(reason: str) -> str:
 
 def admit_or_none(candidate: str | NormalizedUrl | None, *, policy: HostPolicy) -> NormalizedUrl | None:
     """Admit ``candidate`` as a public page URL, or drop it.
-    The constructor is the enforcement chokepoint; this is the one None-returning
-    wrapper every egress door shares. An admitted value is re-checked per door.
+    A crossing value is re-admitted under the receiving policy; none escapes
+    with a different policy than the door.
     """
     if isinstance(candidate, NormalizedUrl):
-        # Re-run the policy predicate: a value admitted under one posture can
-        # cross a stricter door, and deny-list accounting must not be bypassed.
-        if host_policy_reason(candidate.host, policy=policy) or host_egress_reason(
-            candidate.host, context=policy.context
-        ):
+        if candidate.policy == policy:
+            return candidate
+        try:
+            return NormalizedUrl(str(candidate), policy=policy)
+        except ValueError:
             return None
-        return candidate
     if not candidate or not candidate.strip():
         return None
     try:

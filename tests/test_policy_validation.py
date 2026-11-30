@@ -45,7 +45,9 @@ class TestPolicyValidation:
         strict = HostPolicy.from_strings("example.com", "")
         assert admit_or_none(admitted, policy=strict) is None
         friendly = NormalizedUrl("https://example.com/x", policy=UNRESTRICTED_HOST_POLICY)
-        assert admit_or_none(friendly, policy=strict) is friendly
+        admitted = admit_or_none(friendly, policy=strict)
+        assert admitted is not None
+        assert admitted.policy is strict
 
     def test_host_allow_list_restricts_targets(self):
         policy = HostPolicy.from_strings("example.com", "")
