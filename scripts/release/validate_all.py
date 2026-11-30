@@ -7,7 +7,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from scripts.release._common import _require_env, _run
+from scripts.release._common import TWINE, _require_env, _run
 from utils.paths import REPO_ROOT
 
 
@@ -46,7 +46,7 @@ def main() -> int:
     wheels = sorted(dist.glob("dist-*/*.whl"))
     if wheels:
         result = _run(
-            ["uvx", "twine", "check", "--strict", *[str(w.relative_to(REPO_ROOT)) for w in wheels]],
+            [*TWINE, "check", "--strict", *[str(w.relative_to(REPO_ROOT)) for w in wheels]],
             capture=True,
         )
         if result.returncode != 0:

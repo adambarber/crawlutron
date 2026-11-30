@@ -3,16 +3,32 @@
 from __future__ import annotations
 
 import pathlib
+import tomllib
 
 import pytest
 
 from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import member_import_names
 
 SERVICE_ROOT = REPO_ROOT
 WORKFLOW_PATH = SERVICE_ROOT / ".github" / "workflows" / "nightly.yml"
 CODEOWNERS_PATH = SERVICE_ROOT / ".github" / "CODEOWNERS"
 PYPROJECT_PATH = SERVICE_ROOT / "pyproject.toml"
 RUN_TESTS_ACTION_PATH = WORKFLOW_PATH.parent.parent / "actions" / "run-tests" / "action.yml"
+
+
+def committed_source_pkgs() -> list[str]:
+    """The committed [tool.coverage.run].source_pkgs from pyproject.toml."""
+    with PYPROJECT_PATH.open("rb") as handle:
+        data = tomllib.load(handle)
+    source_pkgs = data.get("tool", {}).get("coverage", {}).get("run", {}).get("source_pkgs", [])
+    assert isinstance(source_pkgs, list), "source_pkgs must be a list"
+    return [str(pkg) for pkg in source_pkgs]
+
+
+def derived_source_pkgs() -> tuple[str, ...]:
+    """The import names derived from uv workspace member wheel metadata."""
+    return member_import_names()
 
 
 def workflow_document() -> dict[object, object]:
@@ -65,14 +81,13 @@ def test_nightly_env_no_proxy_headless_false() -> None:
 def test_nightly_coverage_source_pkgs_not_overridden() -> None:
     """nightly.yml must not override coverage source_pkgs; the door uses --cov=crawlutron only."""
     import re
-    import tomllib
 
-    with PYPROJECT_PATH.open("rb") as f:
-        data = tomllib.load(f)
-    expected_source_pkgs = data.get("tool", {}).get("coverage", {}).get("run", {}).get("source_pkgs", [])
+    expected_source_pkgs = committed_source_pkgs()
     assert isinstance(expected_source_pkgs, list), "source_pkgs must be a list"
-    assert len(expected_source_pkgs) == 7, (
-        f"expected 7 source_pkgs, got {len(expected_source_pkgs)}: {expected_source_pkgs}"
+    derived = list(derived_source_pkgs())
+    assert len(expected_source_pkgs) == len(derived), (
+        f"committed source_pkgs count {len(expected_source_pkgs)} != derived member count {len(derived)}: "
+        f"{expected_source_pkgs} vs {derived}"
     )
 
     action = RUN_TESTS_ACTION_PATH.read_text(encoding="utf-8")
@@ -80,6 +95,22 @@ def test_nightly_coverage_source_pkgs_not_overridden() -> None:
     assert set(cov_matches) == {"crawlutron"}, f"expected --cov=crawlutron only, got {cov_matches}"
     assert "--cov-source" not in action, "must not override --cov-source"
     assert "--cov-config" not in action, "must not override --cov-config"
+
+
+def test_coverage_source_pkgs_match_derived_members() -> None:
+    """Drift gate: committed source_pkgs must equal the derived member import names.
+
+    Regenerate with scripts/coverage_source_pkgs.py; app stubs excluded by derived truth.
+    """
+    committed = set(committed_source_pkgs())
+    derived = set(derived_source_pkgs())
+    missing = derived - committed
+    extra = committed - derived
+    assert not missing and not extra, (
+        f"pyproject.toml [tool.coverage.run].source_pkgs drift: "
+        f"missing {sorted(missing)}, extra {sorted(extra)}; "
+        f"regenerate with scripts/coverage_source_pkgs.py"
+    )
 
 
 def test_nightly_codeowners_entry_exists() -> None:
