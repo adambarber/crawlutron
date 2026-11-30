@@ -11,6 +11,27 @@ import pytest
 from crawlutron.admission.admission_links import compile_scope_pattern as compile_scope_pattern
 
 
+@pytest.mark.parametrize("raw_len", [255, 256, 257])
+def test_scope_regex_boundary_parity_both_sides(raw_len):
+    """Boundary parity: both sides admit or refuse the same raw length."""
+    from pydantic import ValidationError
+
+    import crawlutron.models.crawl_policy as cp
+
+    pat = "a" * raw_len
+    policy_admits = True
+    try:
+        cp.CrawlPolicy(scope_regex=pat)
+    except ValidationError:
+        policy_admits = False
+    admission_admits = True
+    try:
+        compile_scope_pattern(pat)
+    except ValueError:
+        admission_admits = False
+    assert policy_admits == admission_admits
+
+
 def test_nested_quantifiers_compile_and_match_bounded():
     from safe_url.safe_regex import RegexTimeout, match_bounded
 

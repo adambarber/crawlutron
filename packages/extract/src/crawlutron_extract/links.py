@@ -29,8 +29,13 @@ def extract_discovered_links(
     source_url: str | NormalizedUrl | None,
     *,
     limits: ExtractLimits | None = None,
+    tree: object = None,
 ) -> tuple[list[LinkRecord], int]:
-    """Admitted links and the refusal count, capped after admission."""
+    """Admitted links and the refusal count, capped after admission.
+
+    When ``tree`` is supplied (a DOM already built by a single parse) the links
+    are walked from it instead of parsing ``html`` a second time.
+    """
     text, base, limits = _prepare(html, source_url, limits)
     source_host = base.host if base is not None else ""
     links: list[LinkRecord] = []
@@ -38,6 +43,63 @@ def extract_discovered_links(
     refused = 0
     max_links = limits.max_links
     current_base = base
+
+    def admit(
+        href: str, text_body: str, rel: tuple[str, ...], current_base: NormalizedUrl | None
+    ) -> NormalizedUrl | None:
+        """Admit one link: drop schemes, resolve, dedupe, cap, translate to a record."""
+        nonlocal refused
+        if not href and not text_body:
+            return current_base
+        if href.startswith(_DROP_SCHEMES):
+            refused += 1
+            return current_base
+        admitted = resolve_or_admit(href, current_base or base)
+        if admitted is None:
+            refused += 1
+            return current_base
+        if admitted.raw in seen:
+            return current_base
+        seen.add(admitted.raw)
+        if len(links) >= max_links:
+            return current_base
+        links.append(
+            LinkRecord(
+                normalized_url=admitted,
+                raw_href=href,
+                text=text_body,
+                rel=rel,
+                is_same_host=admitted.host == source_host,
+            )
+        )
+        return current_base
+
+    def adopt_base(href: str, current_base: NormalizedUrl | None) -> NormalizedUrl | None:
+        """Resolve a ``<base href>`` against ``current_base or base``."""
+        target = current_base or base
+        admitted = resolve_or_admit(href, target)
+        return admitted if admitted is not None else current_base
+
+    if tree is not None:
+
+        def visit(node, current_base: NormalizedUrl | None) -> NormalizedUrl | None:
+            if node.tag == "base":
+                href = (node.get_attribute("href") or "").strip()
+                if href:
+                    current_base = adopt_base(href, current_base)
+                return current_base
+            if node.tag == "a":
+                href = (node.get_attribute("href") or "").strip()
+                rel = tuple((node.get_attribute("rel") or "").split())
+                text_body = " ".join(node.get_text().split())
+                return admit(href, text_body, rel, current_base)
+            for child in node.children:
+                current_base = visit(child, current_base)
+            return current_base
+
+        visit(tree, current_base)
+        return links, refused
+
     in_link = False
     link_url = ""
     link_rel: tuple[str, ...] = ()
@@ -50,10 +112,7 @@ def extract_discovered_links(
             if tag == "base":
                 href = attr_dict.get("href", "").strip()
                 if href:
-                    target = current_base or base
-                    admitted = resolve_or_admit(href, target)
-                    if admitted is not None:
-                        current_base = admitted
+                    current_base = adopt_base(href, current_base)
                 return
             if tag != "a":
                 return
@@ -63,7 +122,7 @@ def extract_discovered_links(
             link_text_parts = []
 
         def handle_endtag(self, tag: str) -> None:
-            nonlocal in_link, link_url, link_rel, link_text_parts, refused
+            nonlocal in_link, link_url, link_rel, link_text_parts
             if tag != "a" or not in_link:
                 return
             in_link = False
@@ -73,30 +132,7 @@ def extract_discovered_links(
             link_rel = ()
             body = " ".join("".join(link_text_parts).split())
             link_text_parts = []
-            if not href and not body:
-                return
-            if href.startswith(_DROP_SCHEMES):
-                refused += 1
-                return
-            target = current_base or base
-            admitted = resolve_or_admit(href, target)
-            if admitted is None:
-                refused += 1
-                return
-            if admitted.raw in seen:
-                return
-            seen.add(admitted.raw)
-            if len(links) >= max_links:
-                return
-            links.append(
-                LinkRecord(
-                    normalized_url=admitted,
-                    raw_href=href,
-                    text=body,
-                    rel=rel,
-                    is_same_host=admitted.host == source_host,
-                )
-            )
+            admit(href, body, rel, current_base)
 
         def handle_data(self, data: str) -> None:
             if in_link:

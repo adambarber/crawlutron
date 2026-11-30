@@ -248,6 +248,80 @@ async def test_both_strategies_agree_on_the_discovery_result_fields(monkeypatch)
     }
 
 
+def test_post_fetch_discovery_parses_html_once(monkeypatch):
+    """All three discovery switches on must parse the HTML exactly once.
+
+    parse_html_tree (diagnostics), the links parser, and the pagination parser
+    share one composed parse; js_endpoints is a regex, no parse.
+    """
+    import crawlutron.extraction.discovery as disc
+
+    counts = {"parse_html_tree": 0}
+
+    real_pht = disc.parse_html_tree
+
+    def counting_pht(html, *a, **k):
+        counts["parse_html_tree"] += 1
+        return real_pht(html, *a, **k)
+
+    monkeypatch.setattr(disc, "parse_html_tree", counting_pht)
+
+    html = (
+        "<html><body>"
+        '<iframe src="/frame"></iframe>'
+        '<form action="/submit"><input name="q"></form>'
+        '<a href="/p1">one</a><a href="/p2" rel="next">next</a>'
+        '<script>fetch("/api/data")</script>'
+        "</body></html>"
+    )
+    source = canonical("http://example.com/")
+    result = disc.extract_post_fetch_discovery(
+        html,
+        source,
+        include_diagnostics=True,
+        include_links=True,
+        include_js_endpoints=True,
+        host_policy=UNRESTRICTED_HOST_POLICY,
+    )
+    assert counts["parse_html_tree"] == 1
+    assert result["discovered_link_count"] == 2
+    assert result["next_page_url"] == canonical("http://example.com/p2")
+
+
+def test_post_fetch_discovery_empty_input_not_parsed(monkeypatch):
+    """Empty/None html must not call parse_html_tree (P2: tally counts actual parses).
+
+    Kills the mutant: remove the empty-input guard so parse_html_tree runs on
+    empty html and inflates the tally.
+    """
+    import crawlutron.extraction.discovery as disc
+
+    counts = {"parse_html_tree": 0}
+    real_pht = disc.parse_html_tree
+
+    def counting_pht(html, *a, **k):
+        counts["parse_html_tree"] += 1
+        return real_pht(html, *a, **k)
+
+    monkeypatch.setattr(disc, "parse_html_tree", counting_pht)
+
+    source = canonical("http://example.com/")
+    for html in (None, ""):
+        result = disc.extract_post_fetch_discovery(
+            html,
+            source,
+            include_diagnostics=True,
+            include_links=True,
+            include_js_endpoints=True,
+            host_policy=UNRESTRICTED_HOST_POLICY,
+        )
+        assert result["discovered_links"] == []
+        assert result["discovered_link_count"] == 0
+        assert result["next_page_url"] is None
+        assert result["diagnostics"] == {}
+    assert counts["parse_html_tree"] == 0
+
+
 # Red-first proof (#482): the post-fetch envelope is a fixed seven-key record
 # produced once and read by hand; this test pins the declaration that holds it.
 

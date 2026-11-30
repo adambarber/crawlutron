@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import replace as _replace
 from typing import TypedDict, cast
 
-from crawlutron.extraction.trees import html_diagnostics
+from crawlutron.extraction.trees import html_diagnostics, parse_html_tree
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.page_metadata import PageMetadata
@@ -71,13 +71,12 @@ def extract_discovered_links(
     tree: object = None,
 ) -> tuple[list[DiscoveredLink], int, bool]:
     """Admitted links: package admission + cap, translated into core's type."""
-    del tree  # the package parses its own DOM
     if not html or source_url is None:
         return [], 0, False
     # Admit every unique link (no effective cap) so ``count`` reflects total
     # unique admitted before the cap; the returned list is capped at max_links.
     all_records, _refused = _package_extract_discovered_links(
-        html, source_url, limits=_replace(ExtractLimits(), max_links=10**9)
+        html, source_url, limits=_replace(ExtractLimits(), max_links=10**9), tree=tree
     )
     links = [_link_record_to_discovered_link(r, source_url) for r in all_records[:max_links]]
     count = len(all_records)
@@ -104,11 +103,13 @@ def extract_js_endpoints(
     return endpoints
 
 
-def detect_pagination(html: str | None, final_url: NormalizedUrl | None) -> NormalizedUrl | None:
+def detect_pagination(
+    html: str | None, final_url: NormalizedUrl | None, *, tree: object = None
+) -> NormalizedUrl | None:
     """First rel=next href resolved against final_url; None when absent or non-http."""
     if html is None:
         return None
-    return _package_detect_pagination(html, final_url)
+    return _package_detect_pagination(html, final_url, tree=tree)
 
 
 def extract_post_fetch_discovery(
@@ -132,17 +133,23 @@ def extract_post_fetch_discovery(
         "next_page_url": None,
         "llm_metadata": None,
     }
+    # One composed parse shared by diagnostics, links, and pagination; js_endpoints
+    # is a regex, no parse. Truncated DOM falls back to uncapped raw-html parsing.
+    tree, _truncated = parse_html_tree(html) if html else (None, False)
+    _links_tree = None if _truncated else tree
     if include_diagnostics:
         envelope["diagnostics"] = (
             cast(
                 "dict[str, JsonValue]",
-                html_diagnostics(html, final_url, tree=None, limits=ExtractLimits()),
+                html_diagnostics(html, final_url, tree=tree, limits=ExtractLimits()),
             )
             if html
             else {}
         )
     if include_links:
-        links, count, truncated = extract_discovered_links(html, final_url, max_links=max_links)
+        links, count, truncated = extract_discovered_links(
+            html, final_url, max_links=max_links, tree=_links_tree
+        )
         envelope["discovered_links"] = links
         envelope["discovered_link_count"] = count
         envelope["discovered_links_truncated"] = truncated
@@ -150,5 +157,5 @@ def extract_post_fetch_discovery(
         envelope["js_endpoints"] = extract_js_endpoints(
             html, js_base_url if js_base_url is not None else final_url, host_policy=host_policy
         )
-    envelope["next_page_url"] = detect_pagination(html, final_url)
+    envelope["next_page_url"] = detect_pagination(html, final_url, tree=_links_tree)
     return envelope

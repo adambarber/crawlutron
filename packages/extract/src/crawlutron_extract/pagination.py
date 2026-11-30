@@ -10,8 +10,17 @@ from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 __all__ = ["detect_pagination"]
 
 
-def detect_pagination(html: bytes | str, final_url: str | NormalizedUrl | None) -> NormalizedUrl | None:
-    """First rel=next href resolved against final_url; None when absent or non-http."""
+def detect_pagination(
+    html: bytes | str,
+    final_url: str | NormalizedUrl | None,
+    *,
+    tree: object = None,
+) -> NormalizedUrl | None:
+    """First rel=next href resolved against final_url; None when absent or non-http.
+
+    When ``tree`` is supplied (a DOM already built by a single parse) the
+    ``rel=next`` scan walks it instead of parsing ``html`` a second time.
+    """
     if not html or final_url is None:
         return None
     base = (
@@ -21,8 +30,25 @@ def detect_pagination(html: bytes | str, final_url: str | NormalizedUrl | None) 
     )
     if base is None:
         return None
-    text = html.decode("utf-8", "replace") if isinstance(html, bytes) else html
     found: list[NormalizedUrl] = []
+
+    if tree is not None:
+
+        def visit(node) -> None:
+            if node.tag in ("a", "link"):
+                rel = (node.get_attribute("rel") or "").lower()
+                href = (node.get_attribute("href") or "").strip()
+                if "next" in rel.split() and href:
+                    admitted = base.resolve(href)
+                    if admitted is not None:
+                        found.append(admitted)
+            for child in node.children:
+                visit(child)
+
+        visit(tree)
+        return found[0] if found else None
+
+    text = html.decode("utf-8", "replace") if isinstance(html, bytes) else html
 
     class _P(html_parser.HTMLParser):
         def __init__(self, base_url: NormalizedUrl) -> None:
