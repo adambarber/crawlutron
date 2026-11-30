@@ -46,11 +46,11 @@ def frontier_link_url(
     this door only applies the caller's host policy -- never a raw-href fallback.
     """
     if isinstance(link, DiscoveredLink):
-        return link.normalized_url
+        return admit_or_none(link.normalized_url, policy=policy)
     raw = link["normalized_url"]
     if resolve_against is None:
         return admit_or_none(raw, policy=policy)
-    return resolve_against.resolve(raw)
+    return resolve_against.resolve(raw, policy=policy)
 
 
 @dataclass(frozen=True, slots=True)
