@@ -10,6 +10,7 @@ import asyncio
 
 import pytest
 
+from crawlutron.storage.result_store import CrawlSpillStore
 from tests._clocks import arrange_clock
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result
@@ -48,7 +49,7 @@ def _parking_crawl(inside, releases):
     later calls answer straight through so a reclaiming sweep completes."""
     calls: dict[str, int] = {}
 
-    async def _crawl(payload, *, settings, shutdown_event, urls=None):
+    async def _crawl(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         calls[payload.url] = calls.get(payload.url, 0) + 1
         if calls[payload.url] == 1:
             inside[payload.url].set()
@@ -58,12 +59,15 @@ def _parking_crawl(inside, releases):
     return _crawl
 
 
-def _sweeper_reading(watch_store, clock):
+def _sweeper_reading(watch_store, clock, spill_store=None):
     """A sweeper whose lease renewals read the test's controllable clock."""
+    if spill_store is None:
+        spill_store = CrawlSpillStore(":memory:")
     return WatchSweeper(
         watch_store,
         host_policy=UNRESTRICTED_HOST_POLICY,
         settings=CrawlerSettings.from_mapping({}),
+        spill_store=spill_store,
         clock=clock,
     )
 
@@ -118,7 +122,7 @@ def _parked_crawl_double(parked, release, *, dead_after=False):
     released check fail (the stale-sweeper arrangement)."""
     calls = 0
 
-    async def _crawl(payload, *, settings, shutdown_event, urls=None):
+    async def _crawl(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         nonlocal calls
         calls += 1
         if calls > 1:
@@ -167,7 +171,7 @@ async def test_two_concurrent_sweeps_deliver_one_webhook_not_two(watch_store, et
     first_in_check = asyncio.Event()
     release = asyncio.Event()
 
-    async def _parked_crawl(payload, *, settings, shutdown_event, urls=None):
+    async def _parked_crawl(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         """Park the FIRST sweep inside its check, holding the claim window open;
         the second sweep's own check runs straight through."""
         if first_in_check.is_set():
@@ -274,7 +278,7 @@ async def test_a_row_in_webhook_delivery_is_unclaimable_until_its_reschedule_mat
     def _spawn_parked(target, payload):
         return asyncio.create_task(_parked(target, payload))
 
-    async def _always_rendered(payload, *, settings, shutdown_event, urls=None):
+    async def _always_rendered(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         return _crawl_envelope(payload.url)
 
     deliveries = _delivery_buffer(monkeypatch)
@@ -404,7 +408,7 @@ async def test_the_forever_loop_forwards_its_clock_to_the_sweeper(watch_store, e
     release = asyncio.Event()
     injected = NOW + 1.0  # epoch-2023 stamp; the live wall clock is years later
 
-    async def _parked_crawl(payload, *, settings, shutdown_event, urls=None):
+    async def _parked_crawl(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         inside.set()
         await release.wait()
         return _crawl_envelope(payload.url)
@@ -419,6 +423,7 @@ async def test_the_forever_loop_forwards_its_clock_to_the_sweeper(watch_store, e
             shutdown_event=stop,
             interval_seconds=0.0,
             clock=lambda: injected,
+            spill_store=CrawlSpillStore(":memory:"),
         )
     )
     try:

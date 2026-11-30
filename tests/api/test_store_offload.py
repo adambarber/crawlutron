@@ -6,6 +6,7 @@ import asyncio
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service import job_runner
+from crawlutron.storage.result_store import CrawlSpillStore
 from tests._job_harnesses import ScriptedExecute
 from tests._job_store_doubles import (
     _off_loop,
@@ -102,6 +103,7 @@ class TestWatchSurfaceStaysOffTheLoop:
             loop_guard_watch_store,
             host_policy=UNRESTRICTED_HOST_POLICY,
             settings=CrawlerSettings.from_mapping({}),
+            spill_store=CrawlSpillStore(":memory:"),
         )
 
         # A refused connection is the whole check: this test is about where the store is read and written, and

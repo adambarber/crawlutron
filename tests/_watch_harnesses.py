@@ -14,6 +14,7 @@ from crawlutron.models import watch_state
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.service import watch_sweep
 from crawlutron.service.watch_sweep import WatchSweeper
+from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_rest.api.dependencies import get_settings, get_watch_store
 from crawlutron_rest.api.watch_router import router as watch_router
@@ -32,12 +33,15 @@ def loopback_url(server) -> str:
     return f"http://127.0.0.1:{server.server_port}/"
 
 
-def default_sweeper(watch_store) -> WatchSweeper:
-    """A sweeper over this test's store, under the unrestricted host policy."""
+def default_sweeper(watch_store, spill_store=None) -> WatchSweeper:
+    """Sweeper over this test's store under the unrestricted host policy."""
+    if spill_store is None:
+        spill_store = CrawlSpillStore(":memory:")
     return WatchSweeper(
         watch_store,
         host_policy=UNRESTRICTED_HOST_POLICY,
         settings=CrawlerSettings.from_mapping(),
+        spill_store=spill_store,
     )
 
 
@@ -57,7 +61,7 @@ def stub_transient_failure(monkeypatch) -> None:
     """Stub execute_crawl to a transport-level failure: the transient shape the
     watch must ride out (no admission verdict at all, so nothing deactivates)."""
 
-    async def _fail(payload, *, settings, shutdown_event, urls=None):
+    async def _fail(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         raise ConnectionError("the origin is down")
 
     monkeypatch.setattr(watch_sweep, "execute_crawl", _fail)

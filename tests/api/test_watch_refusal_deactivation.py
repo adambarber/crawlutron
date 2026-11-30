@@ -57,7 +57,7 @@ async def test_a_host_denied_watch_is_deactivated_and_the_pass_survives(
     denied_watch = register_watch(watch_store, canonical(loopback_url(etag_server)), owner="key_d")
     healthy = register_watch(watch_store, canonical(DEAD_ORIGIN))
 
-    async def _refuse(payload, *, settings, shutdown_event, urls=None):
+    async def _refuse(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         if payload.url == denied_watch.url:
             raise CrawlRefusalError("host_denied")
         return {"request_id": "x", "submitted_count": 1, "policy_schema_version": "", "results": []}
@@ -84,7 +84,7 @@ async def test_a_foreign_refusal_reason_deactivates_with_the_named_fallback(
     unknown_error recorded -- the NAMED fallback, never a cast of foreign text."""
     watch = register_watch(watch_store, canonical(DEAD_ORIGIN))
 
-    async def _foreign_refusal(payload, *, settings, shutdown_event, urls=None):
+    async def _foreign_refusal(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         raise CrawlRefusalError("host_forbidden_by_new_rule")
 
     monkeypatch.setattr(watch_sweep, "execute_crawl", _foreign_refusal)

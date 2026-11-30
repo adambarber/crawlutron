@@ -482,7 +482,6 @@ graph LR
     service_crawl_executor --> config_settings_cache
     service_crawl_executor --> models_taxonomy
     service_crawl_executor --> orchestration_engine
-    service_crawl_executor --> runtime_app_module_ref
     service_crawl_executor --> service_errors
     service_crawl_executor --> storage_result_store
     service_crawl_executor --> transport_browser_pool
@@ -705,6 +704,7 @@ graph LR
     service_watch_sweep --> service_crawl_executor
     service_watch_sweep --> service_errors
     service_watch_sweep --> service_webhooks
+    service_watch_sweep --> storage_result_store
     service_watch_sweep --> storage_watch_store
     service_watch_sweep --> transport_freshness
     service_watch_sweep --> vocabulary_strategies
@@ -1633,6 +1633,7 @@ graph LR
     sweep_lifecycle --> service_retention_sweep
     sweep_lifecycle --> service_spill_sweep
     sweep_lifecycle --> service_watch_sweep
+    sweep_lifecycle --> storage_result_store
     sweep_lifecycle --> task_scope
     sweep_lifecycle --> host_policy
     _client_support --> httpx
