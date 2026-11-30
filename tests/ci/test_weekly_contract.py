@@ -81,8 +81,18 @@ def _get_source_pkgs_from_pyproject() -> list[str]:
 
 
 def test_mutmut_in_dev_dependencies() -> None:
-    """pyproject.toml must include an exact mutmut pin in [project.optional-dependencies] dev."""
+    """Installed mutmut equals the manifest-derived pin; the venv bridges
+    manifest authority to the CLI probe. No skip if stale -- sync, never
+    mask.
+    """
+    import importlib.metadata
     import tomllib
+
+    installed = importlib.metadata.version("mutmut")
+    manifest_pin = mutmut_dev_pin()
+    assert installed == manifest_pin.split("==", 1)[1], (
+        f"installed mutmut {installed} does not match manifest pin {manifest_pin}"
+    )
 
     with PYPROJECT_PATH.open("rb") as f:
         data = tomllib.load(f)
@@ -90,8 +100,8 @@ def test_mutmut_in_dev_dependencies() -> None:
     dev_deps = data.get("project", {}).get("optional-dependencies", {}).get("dev", [])
     assert isinstance(dev_deps, list), "dev dependencies must be a list"
 
-    mutmut_found = any(dep == mutmut_dev_pin() for dep in dev_deps)
-    assert mutmut_found, f"{mutmut_dev_pin()} not found in dev dependencies: {dev_deps}"
+    mutmut_found = any(dep == manifest_pin for dep in dev_deps)
+    assert mutmut_found, f"{manifest_pin} not found in dev dependencies: {dev_deps}"
 
 
 def _mutmut_cli_surface() -> tuple[frozenset[str], dict[str, frozenset[str]]]:

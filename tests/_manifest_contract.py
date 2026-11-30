@@ -38,9 +38,9 @@ def dependabot_document(path: Path = SERVICE_ROOT / ".github" / "dependabot.yml"
     return document
 
 
-def _crawlutron_deps_group() -> tuple[list[str], list[str]]:
+def _crawlutron_deps_group(base: pathlib.Path = REPO_ROOT) -> tuple[list[str], list[str]]:
     """The crawlutron-deps group's (patterns, exclude-patterns) from dependabot.yml."""
-    updates = dependabot_document().get("updates")
+    updates = dependabot_document(base / ".github" / "dependabot.yml").get("updates")
     if not isinstance(updates, list):
         raise AssertionError("dependabot.yml must declare updates")
     for update in updates:
@@ -59,13 +59,9 @@ def _crawlutron_deps_group() -> tuple[list[str], list[str]]:
     raise AssertionError("dependabot.yml declares no crawlutron-deps group")
 
 
-def crawlutron_deps_exclude_patterns() -> list[str]:
-    """The crawlutron-deps exclude-patterns from dependabot.yml.
-
-    Derived from :func:`_crawlutron_deps_group` -- one crawl of the config,
-    never two hand-maintained copies.
-    """
-    _, excludes = _crawlutron_deps_group()
+def crawlutron_deps_exclude_patterns(base: pathlib.Path = REPO_ROOT) -> list[str]:
+    """The crawlutron-deps exclude-patterns from dependabot.yml."""
+    _, excludes = _crawlutron_deps_group(base)
     return excludes
 
 
@@ -88,11 +84,7 @@ def _normalize_name(name: str) -> str:
 
 
 def manifest_exact_pins(base: pathlib.Path = REPO_ROOT) -> dict[str, tuple[str, str]]:
-    """Exact ``name==version`` pins from every workspace manifest.
-
-    Reads [project].dependencies and optional-dependency groups via
-    :func:`workspace_package_dirs`. Returns {normalized name: (version, manifest)}.
-    """
+    """Exact name==version pins from every manifest; conflicts fail closed."""
     pins: dict[str, tuple[str, str]] = {}
     for directory in workspace_package_dirs(base).values():
         manifest = directory.relative_to(base).as_posix() or "."
@@ -114,7 +106,17 @@ def manifest_exact_pins(base: pathlib.Path = REPO_ROOT) -> dict[str, tuple[str, 
                 name = name.split("[", 1)[0].strip()
                 version = version.split(";", 1)[0].strip()
                 if name and version:
-                    pins[_normalize_name(name)] = (version, manifest)
+                    key = _normalize_name(name)
+                    if key in pins:
+                        prior_version, prior_manifest = pins[key]
+                        if prior_version != version:
+                            raise AssertionError(
+                                f"{key} pinned to {prior_version} in {prior_manifest} "
+                                f"and {version} in {manifest}: conflicting exact pins "
+                                "for one distribution across manifests"
+                            )
+                        continue
+                    pins[key] = (version, manifest)
     return pins
 
 
@@ -149,7 +151,7 @@ def grouped_pin_names(base: pathlib.Path = REPO_ROOT) -> frozenset[str]:
     A distribution is grouped when it matches a group pattern and is not
     excluded. Derived from dependabot.yml, never hand-listed.
     """
-    patterns, excludes = _crawlutron_deps_group()
+    patterns, excludes = _crawlutron_deps_group(base)
     grouped: set[str] = set()
     for name in manifest_exact_pins(base):
         if any(fnmatch.fnmatchcase(name, pat) for pat in patterns):

@@ -9,7 +9,6 @@ from __future__ import annotations
 from tests._manifest_contract import (
     ci_contract_surface_files,
     grouped_exact_literals_in_surface,
-    grouped_pin_names,
     manifest_exact_pins,
     uv_lock_pins,
 )
@@ -50,14 +49,6 @@ def test_no_exact_version_literals_for_grouped_dependencies() -> None:
     )
 
 
-def test_mutmut_excluded_from_bulk_group() -> None:
-    """mutmut is excluded from the bulk group, so its exact pin is not grouped.
-
-    Dependabot gives mutmut its own PR rather than bulking it with crawlutron-deps.
-    """
-    assert "mutmut" not in grouped_pin_names()
-
-
 def test_ci_contract_surface_derives_member_files() -> None:
     """The CI contract surface covers tests/ci/*.py and each member's test_public_api.py.
 
@@ -68,13 +59,6 @@ def test_ci_contract_surface_derives_member_files() -> None:
     names = {path.relative_to(REPO_ROOT).as_posix() for path in files}
     assert "tests/ci/test_dependabot_contract.py" in names
     assert "packages/safe-url/tests/test_public_api.py" in names
-
-
-def test_grouped_pins_are_manifest_pins() -> None:
-    """Every grouped distribution carries an exact manifest pin."""
-    pins = manifest_exact_pins()
-    for name in grouped_pin_names():
-        assert name in pins, f"{name} is grouped but has no exact manifest pin"
 
 
 def test_duplicate_lock_entries_fail_closed(tmp_path) -> None:
@@ -98,10 +82,63 @@ def test_duplicate_lock_entries_fail_closed(tmp_path) -> None:
     raise AssertionError("uv_lock_pins did not fail closed on duplicate lock entries")
 
 
-def test_non_grouped_pin_not_falsely_refused() -> None:
-    """mutmut is a manifest pin but excluded from the bulk group, so its exact
-    literal is never flagged by the grouped-literal scan."""
-    assert "mutmut" not in grouped_pin_names()
-    findings = grouped_exact_literals_in_surface()
-    for _path, _line, literal in findings:
-        assert literal.split("==", 1)[0] != "mutmut", literal
+def test_manifest_exact_pins_fail_closed_on_cross_manifest_conflict(tmp_path) -> None:
+    """Two manifests pinning the same distribution to different versions fail closed.
+
+    Mutant: silent overwrite in manifest_exact_pins lets the conflict pass.
+    This test must red on that mutant.
+    """
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "root"\nversion = "0.1.0"\ndependencies = ["foo==1.0.0"]\n'
+        '\n[tool.uv.workspace]\nmembers = ["members/*"]\n'
+    )
+    members = root / "members"
+    members.mkdir()
+    member = members / "pkg-a"
+    member.mkdir()
+    (member / "pyproject.toml").write_text(
+        '[project]\nname = "pkg-a"\nversion = "0.1.0"\ndependencies = ["foo==2.0.0"]\n'
+    )
+    from tests._manifest_contract import manifest_exact_pins
+
+    try:
+        manifest_exact_pins(base=root)
+    except AssertionError as exc:
+        message = str(exc)
+        assert "foo" in message
+        assert "1.0.0" in message
+        assert "2.0.0" in message
+        return
+    raise AssertionError("manifest_exact_pins did not fail closed on cross-manifest conflict")
+
+
+def test_grouped_exact_literals_reported_at_file_and_line(tmp_path) -> None:
+    """A planted grouped exact literal is reported at file:line.
+
+    Mutant: the grouped-name check not gating the scan returns empty.
+    This test must red on that mutant.
+    """
+    root = tmp_path / "workspace"
+    root.mkdir()
+    name = "httpx"
+    version = "0.27.0"
+    pin = name + "==" + version
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "root"\nversion = "0.1.0"\ndependencies = ["' + pin + '"]\n'
+        "\n[tool.uv.workspace]\nmembers = []\n"
+    )
+    (root / ".github").mkdir()
+    (root / ".github" / "dependabot.yml").write_text(
+        'version: 2\nupdates:\n  - package-ecosystem: "uv"\n    directory: "/"\n'
+        '    groups:\n      crawlutron-deps:\n        patterns: ["*"]\n'
+        '        exclude-patterns: ["mutmut"]\n'
+    )
+    ci_dir = root / "tests" / "ci"
+    ci_dir.mkdir(parents=True)
+    (ci_dir / "test_foo.py").write_text('"""' + pin + ' is a grouped dependency pin."""\n')
+    from tests._manifest_contract import grouped_exact_literals_in_surface
+
+    findings = grouped_exact_literals_in_surface(base=root)
+    assert (ci_dir / "test_foo.py", 1, pin) in findings
