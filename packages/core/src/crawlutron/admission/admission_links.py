@@ -47,6 +47,16 @@ _MAX_SCOPE_PATTERN_LEN = 256
 #: The optional ``scheme://`` prefix; an unanchored scope pattern anchored at the
 #: host start ties to the host, never the raw string, query, or a sibling host.
 _SCOPE_ANCHOR_PREFIX = r"(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?"
+
+
+def _scope_pattern_max_len(overhead: int = 0) -> int:
+    """Effective ``max_len`` for a scope pattern: the shared bound plus anchoring
+    headroom. One bound, one derivation, used by both admission and the model
+    validator so a boundary pattern is admitted or refused identically on both sides.
+    """
+    return _MAX_SCOPE_PATTERN_LEN + overhead
+
+
 # One chunk carries a whole default batch: the chunk is a fan-out bound,
 # not politeness -- same-origin fetches coalesce in the robots cache below.
 _ROBOTS_ADMISSION_CHUNK_SIZE = 50
@@ -335,7 +345,7 @@ def compile_scope_pattern(scope_regex: str | JsonValue | None) -> BoundedPattern
         pattern = rf"^{_SCOPE_ANCHOR_PREFIX}(?:{pattern})"
         overhead = len(pattern) - len(scope_regex)
     try:
-        return compile_untrusted(pattern, max_len=_MAX_SCOPE_PATTERN_LEN + overhead)
+        return compile_untrusted(pattern, max_len=_scope_pattern_max_len(overhead))
     except UnsafePattern as exc:
         raise ValueError(f"scope_regex does not compile: {exc}") from exc
 
