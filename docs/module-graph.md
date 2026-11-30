@@ -291,6 +291,7 @@ graph LR
     orchestration_admission_stall --> models_crawl_result
     orchestration_admission_stall --> models_crawl_task
     orchestration_admission_stall --> runtime_metrics
+    orchestration_admission_stall --> storage_result_store
     orchestration_admission_stall --> transport_results
     orchestration_admission_stall --> vocabulary_taxonomy
     orchestration_engine --> _time
@@ -344,6 +345,7 @@ graph LR
     orchestration_request_pipeline --> models_crawl_task
     orchestration_request_pipeline --> models_crawl_worker
     orchestration_request_pipeline --> models_taxonomy
+    orchestration_request_pipeline --> orchestration_admission_stall
     orchestration_request_pipeline --> orchestration_recursive
     orchestration_request_pipeline --> orchestration_resource_governor
     orchestration_request_pipeline --> orchestration_strategy_chain
