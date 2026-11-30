@@ -340,3 +340,54 @@ def test_zip_cumulative_inflated_cap_refuses():
     assert result.quality == Quality.FAILED
     assert result.text == ""
     assert "zip_inflated_exceeds_cumulative_cap" in result.flags
+
+
+def _docx(body_text: str) -> bytes:
+    """Minimal DOCX whose document.xml holds body_text as one w:t run."""
+    return _make_zip(
+        _content_types_xml(
+            [
+                (
+                    b"/word/document.xml",
+                    b"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+                )
+            ]
+        ),
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
+        b'officeDocument/2006/relationships/document" Target="word/'
+        b'document.xml"/>'
+        b"</Relationships>",
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        b"<w:body>"
+        b"<w:p><w:r><w:t>" + body_text.encode("utf-8") + b"</w:t></w:r></w:p></w:body></w:document>",
+    )
+
+
+def test_oversized_office_text_is_capped_and_text_capped():
+    """Text above max_text_chars is truncated to the cap and flags text_capped."""
+    limits = ExtractLimits(max_text_chars=100)
+    result = extract(_docx("word " * 200), DOCX_TYPE, limits=limits)
+    assert result.truncated is True
+    assert len(result.text) == limits.max_text_chars
+    assert "text_capped" in result.flags
+
+
+def test_office_text_at_cap_passes_uncapped():
+    """Text exactly at max_text_chars is not capped and stays flag-free."""
+    limits = ExtractLimits(max_text_chars=100)
+    result = extract(_docx("word " * 20), DOCX_TYPE, limits=limits)
+    assert result.truncated is False
+    assert result.text == "word " * 20
+    assert "text_capped" not in result.flags
+
+
+def test_undersized_office_text_passes_uncapped():
+    """Short office text passes through uncapped and flag-free."""
+    limits = ExtractLimits(max_text_chars=1000)
+    result = extract(_docx("Hello World"), DOCX_TYPE, limits=limits)
+    assert result.truncated is False
+    assert result.text == "Hello World"
+    assert "text_capped" not in result.flags

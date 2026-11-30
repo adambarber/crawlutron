@@ -12,7 +12,7 @@ import zlib
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar
 
-from crawlutron_extract.limits import RICH_TEXT_FLOOR, _base_result
+from crawlutron_extract.limits import RICH_TEXT_FLOOR, _apply_caps, _base_result
 
 __all__ = ["extract_pdf"]
 
@@ -163,14 +163,6 @@ def _assemble(pages: list[str], limits, flags: list[str]) -> tuple[str, str]:
     text, _ = _apply_caps(text, limits)
     quality = "high" if len(text) >= RICH_TEXT_FLOOR else "medium"
     return text, quality
-
-
-def _apply_caps(text: str, limits) -> tuple[str, bool]:
-    truncated = False
-    if len(text) > limits.max_text_chars:
-        text = text[: limits.max_text_chars]
-        truncated = True
-    return text, truncated
 
 
 def _extract_strings(operand: bytes) -> list[str]:
