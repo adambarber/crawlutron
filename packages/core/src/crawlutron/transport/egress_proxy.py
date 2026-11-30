@@ -1,6 +1,6 @@
 """The sole admit-or-refuse egress door: loopback CONNECT/HTTP proxy, no MITM.
 
-The shipped topology wires all service egress here; the door owns every decision.
+The shipped topology wires all service egress here; wall-consumer: time.monotonic() bounds relay waits.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import asyncio
 import ipaddress
 import logging
 import socket
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import cast
@@ -112,8 +113,11 @@ def _clean_origin_chunk(pending: bytes, data: bytes) -> tuple[bytes, bytes | Non
 
 async def _client_to_origin(reader: _Reader, upstream_writer: _Writer) -> None:
     """Forward request bytes; a client write-EOF half-closes the origin."""
+    deadline = time.monotonic() + _TUNNEL_LIFETIME
     try:
         while True:
+            if time.monotonic() >= deadline:
+                return
             data = await reader.read(65536)
             if not data:
                 break
@@ -133,8 +137,11 @@ async def _origin_to_client(
 ) -> None:
     """Forward origin bytes; a stalled client write releases the origin."""
     pending: bytes | None = b"" if strip_refusal else None
+    deadline = time.monotonic() + _TUNNEL_LIFETIME
     try:
         while True:
+            if time.monotonic() >= deadline:
+                return
             data = await upstream_reader.read(65536)
             if not data:
                 break
