@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from tests._walk_primitives import package_roots
+from tests._walk_primitives import package_roots, workspace_package_dirs, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -136,12 +136,45 @@ DOCKER_IMAGES = (
     ),
 )
 
+# Images owned by an app member: the deployable unit that builds it declares it, so a new
+# app Dockerfile lands here by its own directory rather than by a hand-typed row.
+APP_DOCKERFILES = tuple(
+    f"{path}/Dockerfile"
+    for path, directory in sorted(workspace_package_dirs().items())
+    if path.startswith("apps/") and (directory / "Dockerfile").is_file()
+)
+
+# What the release image resolver selects by: the console script naming the deployable app.
+SERVICE_SCRIPT = "crawlutron-service"
+
+
+def _declares_service_script(directory: Path) -> bool:
+    """True if this member's manifest declares the service console script."""
+    if not (directory / "pyproject.toml").is_file():
+        return False
+    scripts = workspace_project(directory).get("scripts")
+    return isinstance(scripts, dict) and SERVICE_SCRIPT in scripts
+
+
+def service_dockerfile(base: Path = REPO_ROOT) -> Path:
+    """The image definition owned by the member declaring the service console script.
+
+    Root-relative, as a build caller names it; the same manifest criterion the release
+    image resolver uses, never a count of app Dockerfiles.
+    """
+    owners = [d for _path, d in sorted(workspace_package_dirs(base).items()) if _declares_service_script(d)]
+    if len(owners) != 1:
+        raise AssertionError(f"expected one app declaring {SERVICE_SCRIPT!r}, found {owners}")
+    return (owners[0] / "Dockerfile").relative_to(base)
+
+
 # Every file the gates read to decide what to enforce: the config/entry-point files plus the derived
 # member manifests and image Dockerfiles -- a new package or image cannot skip enforcement.
 ENFORCEMENT_INPUTS = (
     *_ENFORCEMENT_BASE_INPUTS,
     *(f"{root}/pyproject.toml" for root in package_roots()),
     *(f"{image}/Dockerfile" for image in DOCKER_IMAGES),
+    *APP_DOCKERFILES,
 )
 
 # The single trigger pattern every hook shares, held as one YAML anchor (*service_trigger). re.escape

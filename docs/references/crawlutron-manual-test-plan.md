@@ -1,7 +1,7 @@
 # Crawlutron Service — Manual Test Plan
 
 **Service:** `crawlutron` (Policy-driven universal crawler execution service)
-**Image:** built from this directory's `Dockerfile` (see `docker compose build crawlutron`)
+**Image:** built from the service app's `apps/service/Dockerfile` (see `docker compose build crawlutron`)
 **Base URL (local):** `http://127.0.0.1:8765`
 **Policy schema version:** `2026-06-23` (from `/v1/capabilities`)
 
@@ -37,7 +37,7 @@ exposed via the API contract.
 ### 2.1 Environment variables (defaults shown)
 | Variable | Default | Effect |
 |---|---|---|
-| `CRAWLUTRON_WORKERS` | 1 | uvicorn workers (Dockerfile) |
+| `CRAWLUTRON_WORKERS` | 1 | uvicorn workers (the service app resolves it) |
 | `CRAWLUTRON_GLOBAL_CONCURRENCY` | _(internal default `4`; env-overridable floor)_ | Concurrency floor for the recursive dispatcher; self-managed by the resource guard |
 | `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | `2` | Per-host parallel crawls |
 | `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | `500` | Delay between same-domain jobs |

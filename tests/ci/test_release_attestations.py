@@ -199,8 +199,12 @@ class TestSupplyChainPosture:
 
     def test_codeowners_covers_the_surface(self) -> None:
         """The release-owner boundary still names every touched file."""
+        from tests._ci_contract import service_dockerfile
+
         owners = (SERVICE_ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
         for path in (".github/workflows/release.yml", ".github/versions.toml"):
             assert path in owners, f"CODEOWNERS missing {path}"
         assert (SERVICE_ROOT / "scripts/release/image.py").exists()
         assert "scripts/release/image.py" in owners, "CODEOWNERS missing the image entrypoint"
+        image = service_dockerfile().as_posix()
+        assert image in owners, f"CODEOWNERS missing {image}, the image definition the release builds"

@@ -39,3 +39,6 @@ scripts/review_probes.py @adambarber
 scripts/review_registry.py @adambarber
 scripts/review_support.py @adambarber
 docs/RELEASE.md @adambarber
+# The image definition the release script resolves: the app's own Dockerfile sits on the
+# publish boundary, so changing how the image is built needs the same review.
+apps/service/Dockerfile @adambarber

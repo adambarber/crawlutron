@@ -5,13 +5,20 @@ from __future__ import annotations
 import ast
 import pathlib
 
+import pytest
+
 from crawlutron.config.settings import ENVIRONMENT_FIELD_ALIASES
+from tests._release_git import git_env
+from tests._subprocess_helpers import run_cmd
+from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import app_trees, class_defs, file_tree, nodes_of, string_literals
 from tests.invariants._env_knobs import (
     _KNOB_PATTERN,
     _consumed_knobs,
+    _dockerfile_knobs,
     _environment_reader_reference,
+    _image_dockerfiles,
     _relative_app_path,
     _settings_alias_declaration_constant,
 )
@@ -144,6 +151,65 @@ def _undocumented_knob_offenders() -> list[str]:
         f"{name} is read from the environment but never documented"
         for name in sorted(_consumed_knobs() - documented)
     ]
+
+
+def _git(root: pathlib.Path, *argv: str) -> None:
+    """Run one git command in ``root``, refusing a non-zero exit."""
+    identity = ("-c", "user.name=knob-probe", "-c", "user.email=knob-probe@example.invalid")
+    completed = run_cmd(["git", *identity, *argv], cwd=root, env=git_env())
+    assert completed.returncode == 0, completed.stderr
+
+
+def _git_tracked_tree(root: pathlib.Path, relative: str = "apps/service/Dockerfile") -> pathlib.Path:
+    """A scratch tree carrying a real ``.git``, so discovery takes its git branch."""
+    tracked = root / relative
+    tracked.parent.mkdir(parents=True)
+    tracked.write_text('CMD ["crawlutron-service"]\n', encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "image")
+    return tracked
+
+
+def test_the_image_walk_reads_the_git_branch_at_nested_depth(tmp_path: pathlib.Path) -> None:
+    """The repository's branch is ``git ls-files``, where only the glob spelling sees a nested image.
+
+    ``tmp_path`` carries a real ``.git`` so this is not the filesystem walk: the bare root-only
+    ``"Dockerfile"`` pathspec filters the nested image back out, shrinking the set silently.
+    """
+    image = _git_tracked_tree(tmp_path)
+    assert _image_dockerfiles(tmp_path) == (image,)
+    assert discovered_files(tmp_path, "Dockerfile") == (), "the root-only spelling must find no nested image"
+
+
+def test_the_image_walk_refuses_an_empty_result(tmp_path: pathlib.Path) -> None:
+    """No tracked image is a gate defect: the knob union would empty out and still pass."""
+    (tmp_path / "README.md").write_text("no image here\n", encoding="utf-8")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "readme")
+    with pytest.raises(AssertionError, match="no tracked image definition"):
+        _image_dockerfiles(tmp_path)
+
+
+def test_the_dockerfile_walk_ignores_a_stale_sibling_workspace(tmp_path: pathlib.Path) -> None:
+    """A stale copy in a sibling workspace must not stand in for a real consumer.
+
+    The walk runs from the repository root, which also holds every hardstand workspace;
+    discovery prunes them, so another branch's obsolete image cannot document a knob here.
+    """
+    image = tmp_path / "apps" / "service" / "Dockerfile"
+    image.parent.mkdir(parents=True)
+    image.write_text('CMD ["app", "--workers", "${CRAWLUTRON_WORKERS:-1}"]\n', encoding="utf-8")
+    stale = tmp_path / ".hardstand" / "sibling" / "Dockerfile"
+    stale.parent.mkdir(parents=True)
+    stale.write_text('CMD ["app", "--level", "${CRAWLUTRON_RETIRED_KNOB:-info}"]\n', encoding="utf-8")
+    assert stale in set(tmp_path.rglob("Dockerfile")), "the decoy must be exactly what a raw walk finds"
+    admitted = _image_dockerfiles(tmp_path)
+    assert admitted == (image,), f"a sibling workspace's image was admitted: {admitted}"
+    knobs = _dockerfile_knobs(admitted)
+    assert "CRAWLUTRON_WORKERS" in knobs
+    assert "CRAWLUTRON_RETIRED_KNOB" not in knobs, "the stale image documented a retired knob"
 
 
 def test_every_consumed_knob_is_documented():

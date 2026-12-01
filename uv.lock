@@ -860,6 +860,18 @@ requires-dist = [
 name = "crawlutron-service-app"
 version = "0.1.0"
 source = { editable = "apps/service" }
+dependencies = [
+    { name = "crawlutron-core" },
+    { name = "crawlutron-rest" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "crawlutron-core", editable = "packages/core" },
+    { name = "crawlutron-rest", editable = "packages/rest" },
+    { name = "uvicorn", extras = ["standard"], specifier = "==0.54.0" },
+]
 
 [[package]]
 name = "cryptography"

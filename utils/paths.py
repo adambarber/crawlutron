@@ -265,6 +265,8 @@ def _app_roots() -> tuple[pathlib.Path, ...]:
         # The CLI app is a client of the service, never a rest layer: it is an app
         # surface, so moving it out of packages/rest must not move it out of the gates.
         _import_root("crawlutron_cli"),
+        # The service app is the deployable unit; its runtime contract is governed too.
+        _import_root("crawlutron_service"),
     )
 
 

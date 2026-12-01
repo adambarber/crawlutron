@@ -57,6 +57,7 @@ jobs:
               'crawlutron_mcp',
               'crawlutron_rest',
               'crawlutron_sdk',
+              'crawlutron_service',
               'safe_url',
           ]
           for pkg in packages:

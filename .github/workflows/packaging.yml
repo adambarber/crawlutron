@@ -63,7 +63,7 @@ jobs:
         with:
           context: .
           target: runtime
-          file: Dockerfile
+          file: apps/service/Dockerfile
           push: false
           load: true
           tags: crawlutron:ci

@@ -1,8 +1,9 @@
 {
   "overall_floor": 90.0,
-  "seeded_from": "authoritative pre-push coverage run 2026-11-24 (11527 passed, 95% overall); apps/cli seeded from the 2026-12-01 run that moved the CLI into apps/cli (89.12%)",
+  "seeded_from": "authoritative pre-push coverage run 2026-11-24 (11527 passed, 95% overall); apps/cli seeded from the 2026-12-01 run that moved the CLI into apps/cli (89.12%); apps/service seeded from the 2026-12-01 run that made it a real wheel (100.00%)",
   "measured": {
     "apps/cli": 89.1228,
+    "apps/service": 100.0,
     "packages/core": 95.2063,
     "packages/crawlutron-admit": 95.5727,
     "packages/extract": 92.5517,
@@ -13,6 +14,7 @@
   },
   "package_floors": {
     "apps/cli": 89.1,
+    "apps/service": 100.0,
     "packages/core": 95.2,
     "packages/crawlutron-admit": 95.5,
     "packages/extract": 92.5,

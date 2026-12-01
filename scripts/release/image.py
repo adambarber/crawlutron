@@ -30,6 +30,39 @@ from tests._support._image_types import _HasCookies
 
 SBOM_PATH = pathlib.Path("crawlutron-sbom.cdx.json")
 
+#: The console script that names the deployable service app.
+_SERVICE_SCRIPT = "crawlutron-service"
+
+
+def _declares_service_script(directory: pathlib.Path) -> bool:
+    """True if this member's manifest declares the service console script."""
+    from scripts.release._common import _project
+
+    if not (directory / "pyproject.toml").is_file():
+        return False
+    scripts = _project(directory).get("scripts")
+    return isinstance(scripts, dict) and _SERVICE_SCRIPT in scripts
+
+
+def _dockerfile_path() -> str:
+    """The Dockerfile owned by the app that declares the service console script.
+
+    Derived from the member manifests, so the image is built from the file the
+    deploying app owns and a hand-typed path can never point at a stale copy.
+    """
+    from scripts.release._common import _expand, _manifest, _members
+
+    root = REPO_ROOT
+    owners = [
+        directory
+        for pattern in _members(_manifest(root))
+        for directory in _expand(root, pattern)
+        if _declares_service_script(directory)
+    ]
+    if len(owners) != 1 or not (owners[0] / "Dockerfile").is_file():
+        raise SystemExit(f"expected one service app owning a Dockerfile, found {sorted(owners)}")
+    return (owners[0] / "Dockerfile").relative_to(root).as_posix()
+
 
 async def _get_cookie_names(context: _HasCookies, target: str) -> list[str]:
     """Get cookie names with proper type hints."""
@@ -82,6 +115,8 @@ def _build_image(image: str) -> None:
             "--load",
             "--tag",
             image,
+            "--file",
+            _dockerfile_path(),
             ".",
         ],
         capture=True,

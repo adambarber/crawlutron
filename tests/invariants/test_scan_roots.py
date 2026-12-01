@@ -25,6 +25,7 @@ def test_scan_roots_equal_every_python_bearing_tree() -> None:
     """
     assert SCAN_ROOTS == (
         "apps/cli",
+        "apps/service",
         "packages/core",
         "packages/crawlutron-admit",
         "packages/extract",

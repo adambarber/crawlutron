@@ -121,13 +121,20 @@ def test_nightly_codeowners_entry_exists() -> None:
     assert "@adambarber" in line, "nightly.yml must have @adambarber owner"
 
 
+def _service_dockerfile() -> pathlib.Path:
+    """The image definition owned by the app whose wheel it deploys."""
+    from tests._ci_contract import service_dockerfile
+
+    return REPO_ROOT / service_dockerfile()
+
+
 def test_egress_default_deny_contract() -> None:
     """Compose/CI contract: egress is default-deny; only the loopback proxy is the
     sanctioned dial path. Required exceptions: proxy DNS resolution, loopback
     healthcheck, published local ports are exempted and sinkholed."""
 
     compose_path = REPO_ROOT / "docker-compose.yml"
-    dockerfile_path = REPO_ROOT / "Dockerfile"
+    dockerfile_path = _service_dockerfile()
 
     compose = compose_path.read_text(encoding="utf-8")
     dockerfile = dockerfile_path.read_text(encoding="utf-8")

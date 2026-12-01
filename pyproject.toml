@@ -164,7 +164,7 @@ bypass-selection = true
 # the tracer (measured below, see the hook's comment). `branch` stays off for
 # the default surface -- statement coverage is the measured number; branch is
 # the deeper weekly surface (see the pre-push hook's config comment).
-# `source_pkgs` lists 8 import names derived from the uv workspace members.
+# `source_pkgs` lists 9 import names derived from the uv workspace members.
 # `relative_files=true` and `parallel=true` enable distributed collection.
 [tool.coverage.run]
 core = "sysmon"
@@ -177,6 +177,7 @@ source_pkgs = [
     "crawlutron_mcp",
     "crawlutron_rest",
     "crawlutron_sdk",
+    "crawlutron_service",
     "safe_url",
 ]
 relative_files = true
@@ -227,7 +228,7 @@ ignore = [
 # is no longer at the repo root and ruff no longer auto-detects it as first-party.
 # Naming it keeps isort grouping the package and test trees where it always has,
 # rather than re-folded into the third-party block.
-known-first-party = ["crawlutron", "crawlutron_admit", "crawlutron_cli", "crawlutron_extract", "crawlutron_mcp", "crawlutron_rest", "crawlutron_sdk", "safe_url", "tests", "scripts"]
+known-first-party = ["crawlutron", "crawlutron_admit", "crawlutron_cli", "crawlutron_extract", "crawlutron_mcp", "crawlutron_rest", "crawlutron_sdk", "crawlutron_service", "safe_url", "tests", "scripts"]
 # PLR0911 (too-many-returns) and PLR0913 (too-many-arguments) are deliberately
 # NOT selected, having been measured rather than assumed:
 #

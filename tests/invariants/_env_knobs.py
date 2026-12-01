@@ -7,15 +7,17 @@ these from here, not from each other's internals. Bodies moved verbatim from tes
 from __future__ import annotations
 
 import ast
+import pathlib
 import re
 
 from crawlutron.config.settings import ENVIRONMENT_FIELD_ALIASES
 from scripts.ast_scopes import is_body_owner
+from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import app_trees, parent_map, resolved_call_name, string_literals, trees_under
 from tests.invariants._shared import _relative_app_path
 
-__all__ = ["_KNOB_PATTERN", "_consumed_knobs"]
+__all__ = ["_KNOB_PATTERN", "_consumed_knobs", "_dockerfile_knobs", "_image_dockerfiles"]
 
 _KNOB_PATTERN = re.compile(r"\bCRAWLUTRON_[A-Z0-9_]+\b")
 
@@ -125,16 +127,31 @@ def _consumed_knobs() -> set[str]:
     return names
 
 
+def _dockerfile_knobs(dockerfiles: tuple[pathlib.Path, ...]) -> set[str]:
+    """Every ``CRAWLUTRON_*`` name a container command in these images runs under."""
+    names: set[str] = set()
+    for dockerfile in dockerfiles:
+        for line in dockerfile.read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith(("CMD", "ENTRYPOINT")):
+                names.update(_KNOB_PATTERN.findall(line))
+    return names
+
+
 def _consumed_knobs_script_wide() -> set[str]:
-    """The same walk including scripts/ and Dockerfile consumption."""
+    """The same walk including scripts/ and tracked Dockerfile consumption."""
     names = _consumed_knobs()
     for _path, tree in trees_under(REPO_ROOT / "scripts"):
         for node in string_literals(tree):
             if isinstance(node.value, str) and node.value.startswith("CRAWLUTRON_"):
                 names.add(node.value)
-    dockerfile = REPO_ROOT / "Dockerfile"
-    if dockerfile.exists():
-        for line in dockerfile.read_text(encoding="utf-8").splitlines():
-            if line.lstrip().startswith(("CMD", "ENTRYPOINT")):
-                names.update(_KNOB_PATTERN.findall(line))
-    return names
+    return names | _dockerfile_knobs(_image_dockerfiles())
+
+
+def _image_dockerfiles(root: pathlib.Path = REPO_ROOT) -> tuple[pathlib.Path, ...]:
+    """Every tracked image definition under ``root``, at any depth: a root-level image and an
+    app-owned one are both consumed by the deployment the same way.
+    """
+    files = discovered_files(root, "*Dockerfile")
+    if not files:
+        raise AssertionError(f"no tracked image definition under {root}: the walk found nothing")
+    return files

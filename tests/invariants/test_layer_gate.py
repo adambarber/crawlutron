@@ -10,6 +10,45 @@ from tests._walk_primitives import offender_at
 from tests._walk_readers import call_nodes
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
 from tests.chokepoint_walks import trees_under
+from tests.invariants._layer_skips import (
+    ALLOWED_SETTINGS as _ALLOWED_SETTINGS,
+)
+from tests.invariants._layer_skips import (
+    EGRESS_FAMILY as _EGRESS_FAMILY,
+)
+from tests.invariants._layer_skips import (
+    IDS as _IDS,
+)
+from tests.invariants._layer_skips import (
+    POOL as _POOL,
+)
+from tests.invariants._layer_skips import (
+    REST_PREFIX as _REST_PREFIX,
+)
+from tests.invariants._layer_skips import (
+    SANCTIONED_SUBPROCESS as _SANCTIONED_SUBPROCESS,
+)
+from tests.invariants._layer_skips import (
+    SKIP_EGRESS as _SKIP_EGRESS,
+)
+from tests.invariants._layer_skips import (
+    SKIP_EXECUTOR as _SKIP_EXECUTOR,
+)
+from tests.invariants._layer_skips import (
+    SKIP_MUTABLE as _SKIP_MUTABLE,
+)
+from tests.invariants._layer_skips import (
+    SKIP_SETTINGS as _SKIP_SETTINGS,
+)
+from tests.invariants._layer_skips import (
+    SKIP_UPWARD as _SKIP_UPWARD,
+)
+from tests.invariants._layer_skips import (
+    WRITE_FLAG_NAMES as _WRITE_FLAG_NAMES,
+)
+from tests.invariants._layer_skips import (
+    WRITE_MODES as _WRITE_MODES,
+)
 from tests.rules import Bites, Registry, Rule
 
 
@@ -32,85 +71,6 @@ _MODELS_DIR = APP_ROOT / "models"
 _VOCAB_DIR = APP_ROOT / "vocabulary"
 _MODELS_VOCAB_TREES: tuple[tuple[pathlib.Path, ast.Module], ...] = tuple(
     (path, tree) for directory in (_MODELS_DIR, _VOCAB_DIR) for path, tree in trees_under(directory)
-)
-
-#: Package roots for the layer rules, derived from the walked surface, never hand-typed.
-_REST_PREFIX = "packages/rest/src/crawlutron_rest/"
-_FETCHERS = "packages/core/src/crawlutron/transport/fetchers.py"
-_POOL = "packages/core/src/crawlutron/runtime/pool.py"
-_IDS = "packages/core/src/crawlutron/storage/ids.py"
-_SANCTIONED_SUBPROCESS = "packages/core/src/crawlutron/deployment.py"
-_ALLOWED_SETTINGS = (
-    "packages/core/src/crawlutron/service/",
-    "packages/core/src/crawlutron/orchestration/",
-    "packages/rest/src/crawlutron_rest/",
-    "packages/mcp/src/crawlutron_mcp/",
-)
-_WRITE_MODES = ("w", "a", "x", "r+", "w+", "a+", "x+")
-#: curl_cffi/os flag constants that denote a write (not O_RDONLY).
-_WRITE_FLAG_NAMES = frozenset({"O_WRONLY", "O_RDWR", "O_CREAT", "O_APPEND", "O_TRUNC", "O_EXCL"})
-
-#: The sanctioned egress family: fetchers, pooled_clients and pooled_cffi may construct clients.
-_EGRESS_FAMILY = frozenset(
-    {
-        _FETCHERS,
-        "packages/core/src/crawlutron/transport/pooled_clients.py",
-        "packages/core/src/crawlutron/transport/pooled_cffi.py",
-    }
-)
-
-_SKIP_EGRESS = frozenset(
-    {
-        "apps/cli/src/crawlutron_cli/__main__.py",
-        "apps/cli/src/crawlutron_cli/client.py",
-        "packages/core/src/crawlutron/transport/pooled_clients.py",
-        "packages/core/src/crawlutron/transport/pooled_cffi.py",
-        "packages/sdk/src/crawlutron_sdk/client.py",
-    }
-)
-#: pooled_clients.py imports crawlutron.config.settings at runtime (_default_settings)
-#: for pool-config defaults -- a genuine below-service-layer import kept as a skip.
-_SKIP_SETTINGS = frozenset(
-    {
-        "packages/core/src/crawlutron/extraction/documents.py",
-        "packages/core/src/crawlutron/search/providers_api.py",
-        "packages/core/src/crawlutron/transport/browser.py",
-        "packages/core/src/crawlutron/transport/browser_pool.py",
-        "packages/core/src/crawlutron/transport/content_cache.py",
-        "packages/core/src/crawlutron/transport/content_cache_key.py",
-        "packages/core/src/crawlutron/transport/content_pipeline.py",
-        "packages/core/src/crawlutron/config/settings_cache.py",
-        "packages/core/src/crawlutron/transport/http.py",
-        "packages/core/src/crawlutron/transport/http_response.py",
-        "packages/core/src/crawlutron/transport/pooled_clients.py",
-    }
-)
-_SKIP_EXECUTOR = frozenset(
-    {
-        "packages/core/src/crawlutron/extraction/documents.py",
-        "packages/core/src/crawlutron/storage/coordination_store.py",
-        "packages/core/src/crawlutron/transport/document.py",
-        "packages/core/src/crawlutron/transport/pinned_dns.py",
-        "packages/rest/src/crawlutron_rest/main.py",
-    }
-)
-_SKIP_UPWARD = frozenset(
-    {
-        "packages/core/src/crawlutron/models/caller_identity.py",
-        "packages/core/src/crawlutron/models/crawl_policy.py",
-        "packages/core/src/crawlutron/models/crawl_policy_vocabulary.py",
-        "packages/core/src/crawlutron/models/crawl_request.py",
-        "packages/core/src/crawlutron/models/credential.py",
-        "packages/core/src/crawlutron/models/fetch_validators.py",
-    }
-)
-_SKIP_MUTABLE = frozenset(
-    {
-        "packages/core/src/crawlutron/extraction/llm_format.py",
-        "packages/core/src/crawlutron/transport/robots.py",
-        # Its core adapter registers this cache's reset/probe pair on import.
-        "packages/crawlutron-admit/src/crawlutron_admit/sensing/cgroup_sense.py",
-    }
 )
 
 
