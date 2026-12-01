@@ -79,3 +79,38 @@ def test_resolve_admits_under_the_caller_policy_when_passed():
     admitted = anchor.resolve(OUTSIDE, policy=UNRESTRICTED)
     assert admitted is not None
     assert admitted.policy is UNRESTRICTED
+
+
+def test_post_init_slot_writes_raise_attribute_error():
+    """Post-init writes to _policy, _raw and _host raise AttributeError; the
+    freeze is set last so construction itself completes normally."""
+    admitted = _admitted(INSIDE, policy=STRICT)
+    for name in ("_policy", "_raw", "_host"):
+        with pytest.raises(AttributeError, match="frozen"):
+            setattr(admitted, name, object())
+
+
+def test_forged_slots_cannot_be_written_before_admission():
+    """Forging _raw/_host/_policy on an admitted object raises AttributeError
+    before admission, so the same-policy identity short-circuit never returns a
+    forged private URL under a strict door."""
+    admitted = _admitted(INSIDE, policy=STRICT)
+    with pytest.raises(AttributeError, match="frozen"):
+        admitted._raw = "https://127.0.0.1/metadata"
+    with pytest.raises(AttributeError, match="frozen"):
+        admitted._host = "127.0.0.1"
+    with pytest.raises(AttributeError, match="frozen"):
+        admitted._policy = STRICT
+    assert admit_or_none(admitted, policy=STRICT) is admitted
+    assert admitted.host == "example.com"
+
+
+def test_equality_hashing_and_resolve_are_unchanged():
+    """Canonical equality, hashing and resolve behavior are unchanged by the
+    freeze; two URLs with the same canonical string remain one value."""
+    a = _admitted(INSIDE, policy=STRICT)
+    b = _admitted(INSIDE, policy=STRICT)
+    assert a == b
+    assert hash(a) == hash(b)
+    assert a.resolve("/other") is not None
+    assert a.resolve(OUTSIDE) is None
