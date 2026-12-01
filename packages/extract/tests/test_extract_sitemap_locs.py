@@ -138,7 +138,7 @@ def test_large_input_completes_and_is_correct():
     ]
 
 
-def test_doubling_loc_count_doubles_the_admissions_not_their_cost():
+def test_doubling_loc_count_doubles_the_admissions_not_their_cost(monkeypatch):
     """Doubling the loc count doubles the admissions and the resolved sets alike:
     every loc is admitted exactly once, so a rescan of already-seen output (the
     quadratic mutant) admits more than one per loc. No seconds are measured.
@@ -158,15 +158,12 @@ def test_doubling_loc_count_doubles_the_admissions_not_their_cost():
         admitted.append(raw)
         return original(raw, base)
 
-    sitemap.resolve_or_admit = counting
-    try:
-        _, small = extract_sitemap_locs(build(3_000), limits=ExtractLimits(max_links=6_000))
-        small_admissions = len(admitted)
-        admitted.clear()
-        _, large = extract_sitemap_locs(build(6_000), limits=ExtractLimits(max_links=6_000))
-        large_admissions = len(admitted)
-    finally:
-        sitemap.resolve_or_admit = original
+    monkeypatch.setattr(sitemap, "resolve_or_admit", counting)
+    _, small = extract_sitemap_locs(build(3_000), limits=ExtractLimits(max_links=6_000))
+    small_admissions = len(admitted)
+    admitted.clear()
+    _, large = extract_sitemap_locs(build(6_000), limits=ExtractLimits(max_links=6_000))
+    large_admissions = len(admitted)
 
     assert len(small) == 3_000 and len(large) == 6_000
     assert small_admissions == 3_000, f"one admission per loc expected, saw {small_admissions}"

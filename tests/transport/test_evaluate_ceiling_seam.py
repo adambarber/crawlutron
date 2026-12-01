@@ -25,48 +25,6 @@ def _never_returns():
     return op()
 
 
-class _NeverReturningPage(BrowserFakePage):
-    """A page whose evaluate never returns: the shape the ceiling must cancel."""
-
-    async def evaluate(self, expression, *a, **k):
-        await _never_returns()
-
-
-async def test_ceiling_injection_cancels_a_wedged_evaluate(monkeypatch):
-    """A 0.1s injected ceiling cancels a never-returning evaluate --
-    the seam the wedge suites ride instead of the real 5s ceiling."""
-    monkeypatch.setattr(timeouts, "EVALUATE_CEILING_SECONDS_OVERRIDE", 0.1)
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(
-            timeouts.bounded_evaluate(_NeverReturningPage(), "() => document.title"),
-            timeout=_HANG_GUARD_SECONDS,
-        )
-
-
-async def test_ceiling_injection_cancels_a_wedged_content_read(monkeypatch):
-    """bounded_content rides the same seam: a 0.1s ceiling cancels a
-    never-returning page.content()."""
-
-    class _WedgedContentPage(BrowserFakePage):
-        async def content(self):
-            await asyncio.Event().wait()
-            raise AssertionError("unreachable: the ceiling must cancel this read")
-
-    monkeypatch.setattr(timeouts, "EVALUATE_CEILING_SECONDS_OVERRIDE", 0.1)
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(
-            timeouts.bounded_content(_WedgedContentPage()),
-            timeout=_HANG_GUARD_SECONDS,
-        )
-
-
-def test_production_ceiling_is_unchanged_and_seam_defaults_off():
-    """The production constant stays 5.0 and the seam defaults to unset, so
-    the override is a test-only knob, never a silently lowered posture."""
-    assert timeouts.MAX_EVALUATE_TIMEOUT_SECONDS == 5.0
-    assert timeouts.EVALUATE_CEILING_SECONDS_OVERRIDE is None
-
-
 async def _captured_ceiling(monkeypatch, read) -> float | None:
     """Run ``read`` and return the timeout its ``asyncio.wait_for`` was given.
 
@@ -85,6 +43,50 @@ async def _captured_ceiling(monkeypatch, read) -> float | None:
         await real_wait_for(read(), timeout=_HANG_GUARD_SECONDS)
     assert len(seen) == 1, f"the read was bounded {len(seen)} times, not once: {seen}"
     return seen[0]
+
+
+class _NeverReturningPage(BrowserFakePage):
+    """A page whose evaluate never returns: the shape the ceiling must cancel."""
+
+    async def evaluate(self, expression, *a, **k):
+        await _never_returns()
+
+
+async def test_ceiling_injection_cancels_a_wedged_evaluate(monkeypatch):
+    """A 0.1s injected ceiling is the bound a wedged evaluate is HANDED, and it
+    cancels the read -- the seam the wedge suites ride instead of the real 5s."""
+    monkeypatch.setattr(timeouts, "EVALUATE_CEILING_SECONDS_OVERRIDE", 0.1)
+
+    def read():
+        return timeouts.bounded_evaluate(_NeverReturningPage(), "() => document.title")
+
+    bounded = await _captured_ceiling(monkeypatch, read)
+    assert bounded == 0.1, f"bounded_evaluate ignored the injected ceiling: {bounded}"
+
+
+async def test_ceiling_injection_cancels_a_wedged_content_read(monkeypatch):
+    """bounded_content rides the same seam: a wedged page.content() is handed the
+    injected 0.1s ceiling, which cancels it instead of the real 5s."""
+
+    class _WedgedContentPage(BrowserFakePage):
+        async def content(self):
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable: the ceiling must cancel this read")
+
+    monkeypatch.setattr(timeouts, "EVALUATE_CEILING_SECONDS_OVERRIDE", 0.1)
+
+    def read():
+        return timeouts.bounded_content(_WedgedContentPage())
+
+    bounded = await _captured_ceiling(monkeypatch, read)
+    assert bounded == 0.1, f"bounded_content ignored the injected ceiling: {bounded}"
+
+
+def test_production_ceiling_is_unchanged_and_seam_defaults_off():
+    """The production constant stays 5.0 and the seam defaults to unset, so
+    the override is a test-only knob, never a silently lowered posture."""
+    assert timeouts.MAX_EVALUATE_TIMEOUT_SECONDS == 5.0
+    assert timeouts.EVALUATE_CEILING_SECONDS_OVERRIDE is None
 
 
 async def test_without_injection_the_constant_bounds_the_read(monkeypatch):
