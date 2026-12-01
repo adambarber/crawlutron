@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+import importlib
 from pathlib import Path
 
 import pytest
@@ -14,13 +14,15 @@ from tests._ci_contract import workflow_files
 from tests._walk_primitives import read_file_text
 from tests._workflow_documents import steps, triggers, workflow_document
 from tests.chokepoint_paths import REPO_ROOT
+from tests.makefile._model import parse_makefile
+from tests.workflows import _suite_reach as reach
 
 CI_PATH = REPO_ROOT / ".github/workflows/ci.yml"
 RELEASE_PATH = REPO_ROOT / ".github/workflows/release.yml"
 RELEASED_PATH = REPO_ROOT / ".github/workflows/released.yml"
 
 # The one door every test job runs the suite through; its history requirement is derived.
-BATTERY_DOOR = "$/.github/actions/run-tests"
+BATTERY_DOOR = reach.BATTERY_DOOR
 
 
 def _document(path) -> dict[object, object]:
@@ -118,36 +120,16 @@ def _checkouts(job: object) -> list[dict[str, object]]:
     ]
 
 
-def _pytest_hooks() -> frozenset[str]:
-    """The pre-commit hooks whose own entry runs pytest, derived from the config."""
-    config = read_file_text(contract.CONFIG_PATH)
-    return frozenset(
-        hook_id for hook_id, hook in contract._hook_blocks(config) if "pytest" in str(hook.get("entry"))
-    )
-
-
-def _invokes_pytest_hook(script: str, hooks: frozenset[str]) -> bool:
-    """Whether a `run:` script invokes a hook that runs pytest, whatever its id."""
-    return any(
-        re.search(rf"(?:^|[^\w-])pre-commit\s+run\s+{re.escape(hook)}(?:\s|$)", script) for hook in hooks
-    )
-
-
 def _runs_tests(job: object) -> bool:
-    """Whether a job runs the suite: the shared door, a pytest script, or a pytest hook."""
-    hooks = _pytest_hooks()
-    for step in _runner_steps(job):
-        if BATTERY_DOOR in str(step.get("uses") or ""):
-            return True
-        script = str(step.get("run") or "")
-        if "pytest" in script or _invokes_pytest_hook(script, hooks):
-            return True
-    return False
+    """Whether a job reaches pytest, by any shape `_suite_reach.steps_reach_pytest` judges."""
+    return reach.steps_reach_pytest(_runner_steps(job))
 
 
-def _history_offenders(root: Path) -> tuple[list[str], list[str]]:
-    """The jobs running the door or a pytest script, and those among them checking out
-    anything but full history. Both shapes read history, so both must fetch it.
+def _judged_suite_runs_and_shallow_offenders(root: Path) -> tuple[list[str], list[str]]:
+    """The jobs whose steps reach pytest and that check out anything but full history.
+
+    Judged reach: the door, a pytest script, a named pre-commit-stage pytest hook, a bare
+    `pre-commit run`, or a make target reaching pytest; ``RUNTIME_BACKSTOP_MODULE`` backstops.
     """
     ran: list[str] = []
     offenders: list[str] = []
@@ -159,7 +141,7 @@ def _history_offenders(root: Path) -> tuple[list[str], list[str]]:
             checkouts = _checkouts(job)
             if not checkouts:
                 offenders.append(
-                    f"{path.name} job {name} runs the suite but checks out nothing; "
+                    f"{path.name} job {name} reaches pytest but checks out nothing; "
                     "there is no history for the policy-schema gate to walk"
                 )
             for step in checkouts:
@@ -167,17 +149,21 @@ def _history_offenders(root: Path) -> tuple[list[str], list[str]]:
                 assert isinstance(with_, dict)
                 if with_.get("fetch-depth") != 0:
                     offenders.append(
-                        f"{path.name} job {name} runs the suite but checks out "
+                        f"{path.name} job {name} reaches pytest but checks out "
                         f"fetch-depth={with_.get('fetch-depth')!r}; the policy-schema history gate "
                         "refuses a shallow clone rather than passing over zero commits"
                     )
     return ran, offenders
 
 
-def test_a_job_that_runs_the_suite_fetches_the_history_its_gate_reads() -> None:
-    """The history requirement is derived from the suite a job runs, not a job table."""
-    ran, offenders = _history_offenders(REPO_ROOT / ".github/workflows")
-    assert ran, f"no workflow job runs pytest or {BATTERY_DOOR}: the rule would pass vacuously"
+def test_a_job_that_reaches_pytest_by_a_judged_shape_fetches_the_history_it_reads() -> None:
+    """The history requirement is derived from the judged shapes, not a job table.
+
+    The backstop outside that set is the runtime shallow-clone refusal named by
+    ``reach.RUNTIME_BACKSTOP_MODULE``.
+    """
+    ran, offenders = _judged_suite_runs_and_shallow_offenders(REPO_ROOT / ".github/workflows")
+    assert ran, f"no workflow job reaches pytest by a judged shape or {BATTERY_DOOR}: the rule is vacuous"
     assert not offenders, "\n".join(offenders)
 
 
@@ -230,6 +216,45 @@ jobs:
       - run: .venv/bin/pre-commit run battery --all-files
 """
 
+MAKE_TARGET_WORKFLOW = """
+name: probe
+on: push
+jobs:
+  make-target:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: make test
+"""
+
+BARE_PRECOMMIT_WORKFLOW = """
+name: probe
+on: push
+jobs:
+  bare-precommit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: .venv/bin/pre-commit run --all-files
+"""
+
+MAKE_LINT_WORKFLOW = """
+name: probe
+on: push
+jobs:
+  make-lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: make lint
+"""
+
 
 def _written_workflow(root: Path, body: str) -> Path:
     """A one-file workflow directory, so a hole shape is judged by the live rule."""
@@ -241,29 +266,99 @@ def _written_workflow(root: Path, body: str) -> Path:
 
 def test_a_door_job_with_no_checkout_is_refused_by_name(tmp_path: Path) -> None:
     """A door job that checks out nothing never fetches the history it reads."""
-    _, offenders = _history_offenders(_written_workflow(tmp_path, GHOST_DOOR_WORKFLOW))
-    assert offenders, "job ghost-door runs the suite with no checkout step, and was not refused"
+    _, offenders = _judged_suite_runs_and_shallow_offenders(_written_workflow(tmp_path, GHOST_DOOR_WORKFLOW))
+    assert offenders, "job ghost-door reaches pytest with no checkout step, and was not refused"
     assert "ghost-door" in offenders[0], offenders
 
 
 def test_a_job_running_pytest_itself_is_held_to_full_history(tmp_path: Path) -> None:
     """The policy-schema gate runs inside a pytest script, not only inside the door."""
-    _, offenders = _history_offenders(_written_workflow(tmp_path, RAW_PYTEST_WORKFLOW))
+    _, offenders = _judged_suite_runs_and_shallow_offenders(_written_workflow(tmp_path, RAW_PYTEST_WORKFLOW))
     assert offenders, "job raw-pytest runs pytest at fetch-depth 1, and was not refused"
     assert "raw-pytest" in offenders[0], offenders
 
 
 def test_a_shallow_job_that_runs_no_tests_is_left_alone(tmp_path: Path) -> None:
     """The converse is not universal: a testless job's depth is its own business."""
-    _, offenders = _history_offenders(_written_workflow(tmp_path, SHALLOW_NON_TEST_WORKFLOW))
+    written = _written_workflow(tmp_path, SHALLOW_NON_TEST_WORKFLOW)
+    _, offenders = _judged_suite_runs_and_shallow_offenders(written)
     assert not offenders
 
 
 def test_a_job_reaching_the_suite_through_a_hook_is_held_to_full_history(tmp_path: Path) -> None:
-    """The battery hook runs pytest, so invoking it is running the suite by another name."""
-    _, offenders = _history_offenders(_written_workflow(tmp_path, HOOK_ALIAS_WORKFLOW))
-    assert offenders, "job hook-alias runs the battery hook at fetch-depth 1, and was not refused"
+    """The battery hook runs pytest, so naming it is reaching the suite by another name."""
+    _, offenders = _judged_suite_runs_and_shallow_offenders(_written_workflow(tmp_path, HOOK_ALIAS_WORKFLOW))
+    assert offenders, "job hook-alias names the battery hook at fetch-depth 1, and was not refused"
     assert "hook-alias" in offenders[0], offenders
+
+
+def test_a_make_target_that_reaches_pytest_is_held_to_full_history(tmp_path: Path) -> None:
+    """`make test` is the documented suite entry; the target is expanded through the parser."""
+    _, offenders = _judged_suite_runs_and_shallow_offenders(_written_workflow(tmp_path, MAKE_TARGET_WORKFLOW))
+    assert offenders, "job make-target runs `make test` at fetch-depth 1, and was not refused"
+    assert "make-target" in offenders[0], offenders
+
+
+def test_a_bare_precommit_run_is_held_to_full_history(tmp_path: Path) -> None:
+    """`pre-commit run` with no hook id runs every pre-commit-stage hook, the battery included."""
+    written = _written_workflow(tmp_path, BARE_PRECOMMIT_WORKFLOW)
+    _, offenders = _judged_suite_runs_and_shallow_offenders(written)
+    assert offenders, "job bare-precommit runs every hook at fetch-depth 1, and was not refused"
+    assert "bare-precommit" in offenders[0], offenders
+
+
+def test_a_make_target_that_reaches_no_pytest_hook_is_left_alone(tmp_path: Path) -> None:
+    """The converse holds by derivation: `make lint` reaches the ruff hook, not the suite."""
+    _, offenders = _judged_suite_runs_and_shallow_offenders(_written_workflow(tmp_path, MAKE_LINT_WORKFLOW))
+    assert not offenders
+
+
+def test_a_make_target_that_delegates_to_a_pytest_hook_is_judged(tmp_path: Path) -> None:
+    """A pytest hook reached through `make` is the same suite run, not a spellable escape."""
+    makefile = tmp_path / "Makefile"
+    makefile.write_text(
+        "hook-target:\n\t$(PRE_COMMIT) run coverage --all-files\n"
+        "bare-target:\n\t$(PRE_COMMIT) run --all-files\n"
+        "lint-target:\n\t$(PRE_COMMIT) run ruff\n",
+        encoding="utf-8",
+    )
+    parsed = parse_makefile(makefile)
+    assert reach.make_reaches_pytest("make hook-target", parsed) is True, (
+        "a make target delegating to a pytest hook runs the suite and must be judged"
+    )
+    assert reach.make_reaches_pytest("make bare-target", parsed) is True, (
+        "a make target running every hook reaches the pytest hooks and must be judged"
+    )
+    assert reach.make_reaches_pytest("make lint-target", parsed) is False
+
+
+def test_a_make_target_that_delegates_to_another_target_is_judged(tmp_path: Path) -> None:
+    """Make indirection is resolved by data: a target invoking a suite target is a suite run."""
+    makefile = tmp_path / "Makefile"
+    makefile.write_text(
+        "check:\n\t$(MAKE) suite\nsuite:\n\t$(PYTHON) -m pytest -q\nstyle:\n\t$(MAKE) checks-lint\n"
+        "checks-lint:\n\t$(PRE_COMMIT) run ruff\n",
+        encoding="utf-8",
+    )
+    parsed = parse_makefile(makefile)
+    assert reach.make_reaches_pytest("make check", parsed) is True, (
+        "a make target that invokes a target running pytest runs the suite, and must be judged"
+    )
+    assert reach.make_reaches_pytest("make style", parsed) is False
+
+
+def test_the_history_backstop_outside_the_judged_shapes_refuses_a_shallow_clone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A suite run this module does not judge is still caught at runtime, by name."""
+    backstop = importlib.import_module(reach.RUNTIME_BACKSTOP_MODULE.removesuffix(".py").replace("/", "."))
+    monkeypatch.setattr(backstop, "_git", lambda *args: "true")
+    with pytest.raises(AssertionError) as refusal:
+        getattr(backstop, reach.RUNTIME_BACKSTOP_TEST)()
+    assert "shallow clone" in str(refusal.value), (
+        f"{reach.RUNTIME_BACKSTOP_MODULE}:{reach.RUNTIME_BACKSTOP_TEST} no longer refuses a shallow clone, "
+        "so a suite run outside the judged shapes would pass this gate over zero commits"
+    )
 
 
 def test_no_ci_job_fetches_tags() -> None:

@@ -76,7 +76,9 @@ async def test_aclose_reaps_a_live_connect_tunnel(monkeypatch: pytest.MonkeyPatc
                 assert (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)).startswith(
                     b"HTTP/1.1 200"
                 )
-                assert upstream, "no upstream socket was dialed"
+                # The 200 is written by the PROXY once its dial returns; the accept is a
+                # separate origin task, so the socket exists only once that task is scheduled.
+                await await_until(lambda: bool(upstream), "the origin to accept the tunnel")
                 if phase == "mid_body":
                     writer.write(b"tls-client-bytes")
                     await writer.drain()
