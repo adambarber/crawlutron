@@ -88,6 +88,48 @@ def dependency_name(action: str) -> str:
     return "/".join(parts[:2])
 
 
+def load_pairs() -> dict[str, tuple[str, ...]]:
+    """The pinned-pair groups: actions that must carry one sanctioned commit."""
+    data: object = tomllib.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+    table = _object(data, "pairs")
+    if table is None:
+        return {}
+    pairs: dict[str, tuple[str, ...]] = {}
+    for group, members in table.items():
+        if not isinstance(group, str) or not isinstance(members, list) or len(members) < 2:
+            raise ValueError(f"{REGISTRY_PATH}: malformed pair group {group!r}")
+        names = tuple(str(member) for member in members)
+        missing = [name for name in names if name not in load_registry()]
+        if missing:
+            raise ValueError(f"{REGISTRY_PATH}: pair {group} names unregistered actions {missing}")
+        pairs[group] = names
+    return pairs
+
+
+def verify_pairs(used: set[str] | None = None) -> list[str]:
+    """Every pair half is registry-governed and actually used by a workflow.
+
+    The halves are independent release trains upstream, so version equality would be a
+    false law; a half with no workflow site is a dead contract a per-site check misses.
+    """
+    errors: list[str] = []
+    registry = load_registry()
+    for group, names in sorted(load_pairs().items()):
+        unregistered = [name for name in names if name not in registry]
+        if unregistered:
+            errors.append(f"{REGISTRY_PATH.name}: pair {group} names unregistered {unregistered}")
+            continue
+        if used is None:
+            continue
+        missing = [name for name in names if name not in used]
+        if missing:
+            errors.append(
+                f"{REGISTRY_PATH.name}: pair {group} has no workflow site for {missing}: "
+                "the producer/consumer contract is broken"
+            )
+    return errors
+
+
 def verify_pins() -> list[str]:
     registry = load_registry()
     errors: list[str] = []
@@ -116,6 +158,7 @@ def verify_pins() -> list[str]:
                 )
     for dependency in sorted(set(registry) - used):
         errors.append(f"{REGISTRY_PATH.name}: dependency {dependency} is unused")
+    errors.extend(verify_pairs(used))
     return errors
 
 

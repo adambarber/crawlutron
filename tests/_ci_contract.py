@@ -371,6 +371,11 @@ def _assert_failure_propagation(workflow: str) -> None:
     assert REPORTING_JOBS <= needs, (
         f"the required aggregate must depend on every reporting job, missing {REPORTING_JOBS - needs}"
     )
+    derived = derived_required_needs(workflow)
+    assert needs == derived, (
+        "the required aggregate's needs must be the job graph's own gates, not a hand-kept list: "
+        f"missing {sorted(derived - needs)}, unexpected {sorted(needs - derived)}"
+    )
     _required_gate_shell(workflow)
     script = _required_gate_script(workflow)
     for job_name in sorted(needs):
@@ -500,3 +505,24 @@ def _jobs(workflow: str) -> dict[str, dict[str, object]]:
         assert isinstance(job, dict), f"job {name} is not a mapping"
         typed[str(name)] = job
     return typed
+
+
+def derived_required_needs(workflow: str) -> set[str]:
+    """Every job the required aggregate must depend on, derived from the job graph.
+
+    A hand-kept list lets a new gate job land unnoticed; the only exclusions are
+    ``changes``, ``required`` itself, and everything transitively downstream of it.
+    """
+    jobs = _jobs(workflow)
+    downstream = {"required"}
+    changed = True
+    while changed:
+        changed = False
+        for name, job in jobs.items():
+            needs = job.get("needs")
+            if name in downstream or not isinstance(needs, list):
+                continue
+            if any(str(need) in downstream for need in needs):
+                downstream.add(name)
+                changed = True
+    return set(jobs) - {"changes"} - downstream

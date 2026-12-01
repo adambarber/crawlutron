@@ -1,0 +1,193 @@
+"""CI hygiene contracts: the lists CI keeps by hand are derived, and proven derived (#1279)."""
+
+from __future__ import annotations
+
+import pytest
+import yaml
+
+from tests import _ci_contract as contract
+from tests import _release_tags
+from tests._ci_contract import workflow_files
+from tests._walk_primitives import read_file_text
+from tests._workflow_documents import steps, triggers, workflow_document
+from tests.chokepoint_paths import REPO_ROOT
+
+CI_PATH = REPO_ROOT / ".github/workflows/ci.yml"
+RELEASE_PATH = REPO_ROOT / ".github/workflows/release.yml"
+RELEASED_PATH = REPO_ROOT / ".github/workflows/released.yml"
+REHEARSAL_PATH = REPO_ROOT / ".github/workflows/rehearsal.yml"
+
+
+def _document(path) -> dict[object, object]:
+    loaded = workflow_document(path)
+    return loaded
+
+
+def _jobs(path) -> dict[str, object]:
+    """One workflow's jobs mapping, narrowed once so every read below is typed."""
+    jobs = _document(path).get("jobs")
+    assert isinstance(jobs, dict)
+    return {str(key): value for key, value in jobs.items()}
+
+
+def _jobs_of(document: dict[object, object]) -> dict[str, object]:
+    jobs = document.get("jobs")
+    assert isinstance(jobs, dict)
+    return {str(key): value for key, value in jobs.items()}
+
+
+def _tag_patterns() -> list[str]:
+    """The release workflow's push tag patterns, narrowed from the parsed document."""
+    on = triggers(_document(RELEASE_PATH))
+    push = on.get("push")
+    assert isinstance(push, dict)
+    tags = push.get("tags")
+    assert isinstance(tags, list)
+    return [str(tag) for tag in tags]
+
+
+def _required_steps_from(document: dict[object, object]) -> list[dict[str, object]]:
+    return steps(_jobs_of(document)["required"])
+
+
+def _runner_steps(job: object) -> list[dict[str, object]]:
+    """A job's steps, or none when the job is a reusable-workflow call (it has no steps)."""
+    assert isinstance(job, dict)
+    return steps(job) if job.get("steps") is not None else []
+
+
+def test_the_required_needs_are_the_job_graph_derivation() -> None:
+    """A new gate job is invisible only if the aggregate is a hand-kept list."""
+    text = read_file_text(CI_PATH)
+    assert contract._required_needs(text) == contract.derived_required_needs(text)
+
+
+def test_an_added_gate_job_reds_the_aggregate_contract() -> None:
+    """Bite: a job the aggregate does not need is reported by name."""
+    document = _document(CI_PATH)
+    jobs = _jobs_of(document)
+    jobs["a-new-gate"] = {"runs-on": "ubuntu-24.04", "timeout-minutes": "5", "steps": []}
+    document["jobs"] = jobs
+    mutated = yaml.safe_dump(document)
+    with pytest.raises(AssertionError) as refusal:
+        contract._assert_failure_propagation(mutated)
+    assert "a-new-gate" in str(refusal.value)
+
+
+def test_every_gate_job_in_the_aggregate_is_a_real_job() -> None:
+    """The converse direction: a needs edge naming no job would never go green."""
+    derived = contract.derived_required_needs(read_file_text(CI_PATH))
+    assert "changes" not in derived, "the filter producer is not a gate"
+    assert "required" not in derived, "the aggregate cannot need itself"
+    assert "coverage" in derived and "battery" in derived
+
+
+def test_the_release_tags_are_the_roster_vocabulary() -> None:
+    """Both drift directions: a missing member tag, and a tag nothing publishes."""
+    declared = _tag_patterns()
+    assert not _release_tags.undeclared_tag_patterns(declared)
+    assert not _release_tags.unexpected_tag_patterns(declared)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["crawlutron-admit-v*", "crawlutron-sdk-v*", "v*"],
+    ids=["admit", "sdk", "root-alias"],
+)
+def test_a_missing_release_tag_pattern_is_named(missing: str) -> None:
+    """Bite: the live list minus one pattern is refused, naming that pattern."""
+    declared = [item for item in _tag_patterns() if item != missing]
+    assert _release_tags.undeclared_tag_patterns(declared) == [missing]
+
+
+def test_a_stale_release_tag_pattern_is_named() -> None:
+    """Bite: a pattern for a package that does not exist reads green and ships nothing."""
+    declared = [*_tag_patterns(), "crawlutron-ghost-v*"]
+    assert _release_tags.unexpected_tag_patterns(declared) == ["crawlutron-ghost-v*"]
+
+
+def test_the_checkout_depth_matches_whether_a_job_reads_history() -> None:
+    """tags-at-HEAD needs one commit; the battery's history gate needs the log."""
+    for path, stem in ((RELEASED_PATH, "released"), (REHEARSAL_PATH, "rehearsal")):
+        for job in _jobs(path).values():
+            job_steps = _runner_steps(job)
+            for step in job_steps:
+                uses = str(step.get("uses") or "")
+                if not uses.startswith("actions/checkout@"):
+                    continue
+                with_ = step.get("with") or {}
+                assert isinstance(with_, dict)
+                runs_the_battery = any("run-tests" in str(s.get("uses") or "") for s in job_steps)
+                expected = 0 if runs_the_battery else 1
+                assert with_.get("fetch-depth") == expected, (
+                    f"{stem}.yml: a checkout in a job that "
+                    f"{'runs' if runs_the_battery else 'does not run'} the battery "
+                    f"uses fetch-depth={with_.get('fetch-depth')!r}, expected {expected}"
+                )
+
+
+def test_the_battery_checkout_carries_the_history_its_gate_reads() -> None:
+    """The policy-schema gate walks `git log`; a shallow clone would pass over nothing."""
+    battery = steps(_jobs(CI_PATH)["battery"])
+    checkouts = [step for step in battery if str(step.get("uses") or "").startswith("actions/checkout@")]
+    assert len(checkouts) == 1
+    with_ = checkouts[0].get("with") or {}
+    assert isinstance(with_, dict)
+    assert with_.get("fetch-depth") == 0
+    assert with_.get("fetch-tags") is False
+
+
+def test_every_artifact_upload_refuses_an_empty_surface() -> None:
+    """A surface that must produce an artifact cannot warn and carry on."""
+    for path in workflow_files(REPO_ROOT / ".github/workflows"):
+        for job in _jobs(path).values():
+            for step in _runner_steps(job):
+                uses = str(step.get("uses") or "")
+                if "upload-artifact" not in uses:
+                    continue
+                with_ = step.get("with") or {}
+                assert isinstance(with_, dict)
+                assert with_.get("if-no-files-found") == "error", (
+                    f"{path.name}: {with_.get('name')!r} may not pass without its files"
+                )
+
+
+def test_the_artifact_pair_is_registry_governed_and_used() -> None:
+    """The producer/consumer pair cannot half-disappear from the workflows."""
+    import scripts.pin_verify as pv
+
+    registry = pv.load_registry()
+    used = {site[2] for source in pv.discover_sources() for site in pv.extract_pins(source)}
+    assert not pv.verify_pairs(used)
+    pairs = pv.load_pairs()
+    assert "artifacts" in pairs
+    assert set(pairs["artifacts"]) <= set(registry)
+
+
+def test_a_half_lost_artifact_pair_is_named() -> None:
+    """Bite: a consumer with no workflow site breaks the contract by name."""
+    import scripts.pin_verify as pv
+
+    used = {site[2] for source in pv.discover_sources() for site in pv.extract_pins(source)}
+    without_consumer = {name for name in used if name != "actions/download-artifact"}
+    errors = pv.verify_pairs(without_consumer)
+    assert errors and "download-artifact" in errors[0], errors
+
+
+def test_the_release_ref_expression_is_whitespace_normalized() -> None:
+    """The pin compares collapsed text, so no call site has to spell the spacing."""
+    roster = steps(_jobs(RELEASED_PATH)["released"])[0]
+    with_ = roster.get("with") or {}
+    assert isinstance(with_, dict)
+    collapsed = " ".join(str(with_["ref"]).split())
+    assert collapsed == "${{ inputs.tag || github.sha }}"
+
+
+def test_the_coverage_door_measures_every_declared_member() -> None:
+    """`--cov=crawlutron` does not narrow the surface: config `source_pkgs` still applies."""
+    import coverage
+
+    cov = coverage.Coverage(source=["crawlutron"], config_file=True)
+    assert len(cov.config.source_pkgs) >= 8, cov.config.source_pkgs
+    for member in ("crawlutron_cli", "crawlutron_mcp", "crawlutron_sdk", "safe_url"):
+        assert member in cov.config.source_pkgs

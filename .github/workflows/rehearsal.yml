@@ -38,6 +38,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          # Full history is REQUIRED here: this job runs the battery, and the
+          # policy-schema gate in tests/test_policy_schema_invariant.py walks commit
+          # history and refuses a shallow clone rather than passing over nothing.
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -61,8 +64,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
-          fetch-tags: true
+          # Only the published-index probe runs here (no git read): one commit is
+          # enough, and the tags are irrelevant to it.
+          fetch-depth: 1
+          fetch-tags: false
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

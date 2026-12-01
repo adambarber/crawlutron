@@ -192,8 +192,22 @@ def test_the_workflow_is_written_for_the_repository_root_it_will_run_from() -> N
         )
 
 
+# Jobs that judge git history, and so must not receive a shallow checkout. Each
+# entry names what reads the history; a job absent here is expected to be shallow.
+FULL_HISTORY_JOBS = {
+    # gitleaks scans the commit range, not just the tip.
+    "secret-scan": "gitleaks scans the commit range",
+    # the policy-schema gate runs `git log` over the commits touching crawl_policy.py.
+    "battery": "the policy-schema history gate walks commits that touched crawl_policy.py",
+}
+
+
 def test_every_job_checks_out_full_history() -> None:
-    """ci.yml uses shallow checkout except secret scanning, which needs history for its commit range."""
+    """Deep checkout ONLY where a gate reads git history; the rest stay shallow.
+
+    A shallow clone does not fail a history gate: `git log` answers with fewer commits,
+    so an assertion passes over nothing (the battery refuses a shallow clone for this).
+    """
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
     for name, job in _jobs(workflow).items():
         job_steps = job.get("steps")
@@ -205,16 +219,19 @@ def test_every_job_checks_out_full_history() -> None:
         ]
         if not checkouts:
             continue
+        full = name in FULL_HISTORY_JOBS
         for step in checkouts:
             fetch_depth = (step.get("with") or {}).get("fetch-depth")
-            fetch_tags = (step.get("with") or {}).get("fetch-tags")
-            expected = 0 if name == "secret-scan" else 1
+            expected = 0 if full else 1
             assert fetch_depth == expected, (
                 f"job {name} checkouts with fetch-depth={fetch_depth!r}; "
                 f"ci.yml job {name} must use fetch-depth {expected}"
+                + (f" ({FULL_HISTORY_JOBS[name]})" if full else "")
             )
-            assert fetch_tags is False, (
-                f"job {name} checkouts with fetch-tags={fetch_tags!r}; "
+            # Tags are fetched only where a gate reads them; the battery does not.
+            expected_tags = False
+            assert (step.get("with") or {}).get("fetch-tags") is expected_tags, (
+                f"job {name} checkouts with fetch-tags={(step.get('with') or {}).get('fetch-tags')!r}; "
                 "ci.yml jobs must not fetch tags (fetch-tags: false)"
             )
 

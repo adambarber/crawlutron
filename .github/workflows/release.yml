@@ -17,8 +17,11 @@ name: Release
 on:
   push:
     tags:
+      # Derived from the roster, not hand-listed: tests/_release_tags.py owns the
+      # vocabulary and tests/test_release_tags.py fails on a missing or stale entry.
       - "v*"
       - "crawlutron-v*"
+      - "crawlutron-admit-v*"
       - "crawlutron-cli-app-v*"
       - "crawlutron-core-v*"
       - "crawlutron-extract-v*"
@@ -84,7 +87,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.sha }}
-          fetch-depth: 0
+          # A release build reads the manifest's static version, not git history.
+          fetch-depth: 1
           fetch-tags: true
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -117,7 +121,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.sha }}
-          fetch-depth: 0
+          # Validates staged wheels against the roster; no git read.
+          fetch-depth: 1
           fetch-tags: true
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

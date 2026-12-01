@@ -24,6 +24,14 @@
 "ossf/scorecard-action" = { version = "2.6.0", sha = "23f22cd43608bae7a1f1fa2603d7314dee9538a5" }
 "pypa/gh-action-pypi-publish" = { version = "1.14.3", sha = "7245906fb61fa33a13554f9d5fb856fe61758086" }
 
+# Producer/consumer pairs: both halves must be registry-governed AND present in a
+# workflow. The two are not on one release train upstream (upload-artifact v7,
+# download-artifact v8), so one-pin equality would be a false law; what IS a law is
+# that each half carries exactly its one sanctioned ref and that neither half silently
+# drops out of the workflows, which no single-site pin check can see.
+[pairs]
+"artifacts" = ["actions/upload-artifact", "actions/download-artifact"]
+
 # Intentional holds on newer upstream releases. Each entry must name a reason;
 # this table may only shrink. Empty means every pin must be latest stable.
 [outdated_waivers]
