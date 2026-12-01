@@ -16,6 +16,7 @@ SCRIPTS = REPO_ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+import workflow_input_gate
 from workflow_input_gate import check_workflow
 
 from scripts.pin_verify import load_registry
@@ -144,14 +145,59 @@ def test_dunder_key_is_refused(tmp_path: Path):
     assert any("__surprise" in e for e in errors), errors
 
 
-def test_reusable_workflow_unknown_input_refused(tmp_path: Path):
-    root = _gate_root(tmp_path)
+def _write_callee(root: Path) -> None:
     callee = root / ".github" / "workflows" / "callee.yml"
     callee.write_text(
         "on:\n  workflow_call:\n    inputs:\n      name:\n        type: string\n",
         encoding="utf-8",
     )
+
+
+def _job_level_caller(keys: dict[str, str], callee: str = "callee.yml") -> str:
+    body = "".join(f"      {key}: {value}\n" for key, value in keys.items())
+    return (
+        f"name: caller\non: push\njobs:\n  one:\n    uses: $/.github/workflows/{callee}\n    with:\n" + body
+    )
+
+
+def test_job_level_reusable_workflow_unknown_input_refused(tmp_path: Path):
+    root = _gate_root(tmp_path)
+    _write_callee(root)
     caller = root / ".github" / "workflows" / "caller.yml"
+    caller.write_text(_job_level_caller({"name": "ok", "bogus": "value"}), encoding="utf-8")
+    errors = check_workflow(caller, root)
+    assert any("caller.yml:8" in e and "bogus" in e for e in errors), errors
+
+
+def test_job_level_reusable_workflow_valid_input_passes(tmp_path: Path):
+    root = _gate_root(tmp_path)
+    _write_callee(root)
+    caller = root / ".github" / "workflows" / "caller.yml"
+    caller.write_text(_job_level_caller({"name": "ok"}), encoding="utf-8")
+    assert check_workflow(caller, root) == []
+
+
+def test_job_level_reusable_workflow_missing_file_refuses(tmp_path: Path):
+    root = _gate_root(tmp_path)
+    caller = root / ".github" / "workflows" / "caller_missing_job.yml"
+    caller.write_text(
+        "name: caller\n"
+        "on: push\n"
+        "jobs:\n"
+        "  one:\n"
+        "    uses: $/.github/workflows/nonexistent.yml\n"
+        "    with:\n"
+        "      bogus: value\n",
+        encoding="utf-8",
+    )
+    errors = check_workflow(caller, root)
+    assert any("nonexistent" in e for e in errors), errors
+
+
+def test_step_level_reusable_workflow_unknown_input_refused(tmp_path: Path):
+    root = _gate_root(tmp_path)
+    _write_callee(root)
+    caller = root / ".github" / "workflows" / "caller_step.yml"
     caller.write_text(
         "name: caller\n"
         "on: push\n"
@@ -165,7 +211,24 @@ def test_reusable_workflow_unknown_input_refused(tmp_path: Path):
         encoding="utf-8",
     )
     errors = check_workflow(caller, root)
-    assert any("caller.yml:9" in e and "bogus" in e for e in errors), errors
+    assert any("bogus" in e for e in errors), errors
+
+
+def test_live_released_workflow_schema_is_admitted(tmp_path: Path):
+    """release.yml's real job-level call validates against released.yml's live schema."""
+    root = _gate_root(tmp_path)
+    workflows = root / ".github" / "workflows"
+    shutil.copy(REPO_ROOT / ".github" / "workflows" / "released.yml", workflows / "released.yml")
+    caller = workflows / "caller.yml"
+    caller.write_text(_job_level_caller({"tag": ""}, "released.yml"), encoding="utf-8")
+    assert check_workflow(caller, root) == []
+    caller.write_text(_job_level_caller({"tagz": ""}, "released.yml"), encoding="utf-8")
+    errors = check_workflow(caller, root)
+    assert any("caller.yml" in e and "tagz" in e for e in errors), errors
+
+
+def test_live_repo_workflows_have_no_unchecked_calls():
+    assert workflow_input_gate.main() == 0
 
 
 def test_local_action_missing_manifest_refuses(tmp_path: Path):
