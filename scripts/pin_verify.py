@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 import shutil
-import subprocess
 import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from scripts import action_snapshots as snapshots
+from scripts import pin_grammar as grammar
+from scripts import upstream_pins as upstream
 from utils.paths import REPO_ROOT
 
 ROOT = REPO_ROOT
 REGISTRY_PATH = ROOT / ".github" / "versions.toml"
-SHA = re.compile(r"[0-9a-f]{40}\Z")
-USES = re.compile(r"uses:\s*(\S+?)(?:\s+#\s*(\S+))?\s*$")
-_VERSION = re.compile(r"\d+(?:\.\d+)*\Z")
+SNAPSHOT_SUBDIR = snapshots.SNAPSHOT_SUBDIR
+SHA = grammar.SHA
+USES = grammar.USES
 
 # Positional aliases keep the registry data out of a class the metrics budget seals at zero.
 Pin = tuple[str, str]
@@ -33,8 +33,7 @@ def pin_sha(pin: Pin) -> str:
 
 
 def _object(value: object, key: str) -> dict[str, object] | None:
-    nested = value.get(key) if isinstance(value, dict) else None
-    return nested if isinstance(nested, dict) else None
+    return grammar.object_table(value, key)
 
 
 def load_registry() -> dict[str, Pin]:
@@ -82,10 +81,13 @@ def extract_pins(source: Path) -> list[PinSite]:
 
 
 def dependency_name(action: str) -> str:
-    parts = action.split("/")
-    if len(parts) < 2:
-        raise ValueError(f"unqualified action {action!r}")
-    return "/".join(parts[:2])
+    """The `owner/repo` a possibly sub-action ref belongs to."""
+    return grammar.dependency_name(action)
+
+
+def action_subpath(action: str) -> str:
+    """The composite sub-path of an action ref; empty for a repository root action."""
+    return grammar.action_subpath(action)
 
 
 def load_pairs() -> dict[str, tuple[str, ...]]:
@@ -130,6 +132,11 @@ def verify_pairs(used: set[str] | None = None) -> list[str]:
     return errors
 
 
+def snapshot_path(action: str, sha: str, root: Path | None = None) -> Path:
+    """The one snapshot path derivation, rooted at this module's ROOT by default."""
+    return snapshots.snapshot_path(action, sha, ROOT if root is None else root)
+
+
 def verify_pins() -> list[str]:
     registry = load_registry()
     errors: list[str] = []
@@ -162,61 +169,61 @@ def verify_pins() -> list[str]:
     return errors
 
 
+def pinned_sites() -> list[tuple[str, str]]:
+    """Every (action, sha) site the workflow surface pins, deduplicated in walk order."""
+    return [
+        (name, sha)
+        for source in discover_sources()
+        for _file, _line, name, sha, _version in extract_pins(source)
+        if SHA.fullmatch(sha or "")
+    ]
+
+
+def pinned_snapshot_set() -> set[str]:
+    """Snapshot paths the sanctioned pin sites require, sub-action refs included."""
+    registry = load_registry()
+    paths: set[str] = set()
+    for name, sha in pinned_sites():
+        try:
+            dependency = dependency_name(name)
+        except ValueError:
+            continue
+        pin = registry.get(dependency)
+        # An unregistered or drifting pin is refused by verify_pins; do not restate it.
+        if pin is None or pin_sha(pin) != sha:
+            continue
+        paths.add(snapshot_path(name, sha).relative_to(ROOT).as_posix())
+    return paths
+
+
+def verify_snapshots() -> list[str]:
+    """The vendored snapshot set EQUALS the live pin set: no orphan, no missing."""
+    return snapshots.verify_set(pinned_snapshot_set(), snapshots.committed_set(ROOT))
+
+
+def prune_orphan_snapshots() -> list[str]:
+    """Delete every vendored snapshot no live pin references; return their paths."""
+    return snapshots.prune_orphans(ROOT, pinned_snapshot_set())
+
+
 def _gh_value(endpoint: str) -> object | None:
-    executable = shutil.which("gh")
-    if executable is None:
-        return None
-    result = subprocess.run(
-        [executable, "api", endpoint],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    if result.returncode != 0:
-        return None
-    try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return None
-
-
-def _gh_json(endpoint: str) -> dict[str, object] | None:
-    data = _gh_value(endpoint)
-    return data if isinstance(data, dict) else None
+    """One upstream API response; the gh door lives in scripts.upstream_pins."""
+    return upstream.gh_value(endpoint)
 
 
 def peel_to_commit(dependency: str, version: str) -> str | None:
-    ref = _gh_json(f"repos/{dependency}/git/ref/tags/v{version}")
-    obj = _object(ref, "object")
-    sha, kind = obj.get("sha") if obj else None, obj.get("type") if obj else None
-    if not isinstance(sha, str) or not isinstance(kind, str):
-        return None
-    if kind == "tag":
-        tag = _gh_json(f"repos/{dependency}/git/tags/{sha}")
-        peeled = _object(tag, "object")
-        sha = peeled.get("sha") if peeled else None
-        if not isinstance(sha, str):
-            return None
-    if not SHA.fullmatch(sha) or _gh_json(f"repos/{dependency}/commits/{sha}") is None:
-        return None
-    return sha
+    """The commit a v<version> tag resolves to; delegated to the upstream door."""
+    return upstream.peel_to_commit(dependency, version)
 
 
 def parse_version(value: str) -> tuple[int, ...] | None:
     """Numeric dotted version; pre-releases and bundle-style tags are not stable."""
-    text = value.removeprefix("v")
-    if not _VERSION.fullmatch(text):
-        return None
-    return tuple(int(part) for part in text.split("."))
+    return grammar.parse_version(value)
 
 
 def latest_stable_tag(tags: Sequence[str]) -> str | None:
     """The greatest numeric tag; prereleases and non-version tags are ignored."""
-    stable = [(version, tag) for tag in tags if (version := parse_version(tag)) is not None]
-    if not stable:
-        return None
-    return max(stable, key=lambda item: item[0])[1]
+    return grammar.latest_stable_tag(tags)
 
 
 def waivers() -> dict[str, str]:
@@ -290,17 +297,9 @@ def outdated_pins(latest_of: Callable[[str], str | None]) -> list[str]:
     return errors
 
 
-def _gh_items(endpoint: str) -> list[object] | None:
-    data = _gh_value(endpoint)
-    return data if isinstance(data, list) else None
-
-
 def latest_version(dependency: str) -> str | None:
     """Latest stable upstream tag from the tag list, not a bundle-style release."""
-    items = _gh_items(f"repos/{dependency}/tags?per_page=100") or []
-    tags = [item["name"] for item in items if isinstance(item, dict) and isinstance(item.get("name"), str)]
-    tag = latest_stable_tag(tags)
-    return tag.removeprefix("v") if tag else None
+    return upstream.latest_version(dependency)
 
 
 def refresh_registry() -> list[str]:
@@ -364,12 +363,29 @@ def _rewrite_sites(changes: dict[str, tuple[str, str, str, str]]) -> None:
             source.write_text("".join(lines), encoding="utf-8")
 
 
+def _prune_snapshots(changes: dict[str, tuple[str, str, str, str]]) -> list[str]:
+    """Delete snapshots whose pin moved; the vendorer writes their replacements."""
+    return snapshots.prune_retired(ROOT, changes)
+
+
+def _vendor_snapshots() -> list[str]:
+    """Regenerate every snapshot through the vendorer; late import avoids a cycle."""
+    from scripts import vendor_action_snapshots
+
+    return [] if vendor_action_snapshots.main() == 0 else ["bump: vendoring the new snapshots failed"]
+
+
 def bump(
     latest_of: Callable[[str], str | None],
     peel: Callable[[str, str], str | None],
     dry_run: bool = False,
+    vendor: Callable[[], list[str]] | None = None,
 ) -> list[str]:
-    """Auto-bump every non-waived outdated pin to its authentic latest commit."""
+    """Auto-bump every non-waived outdated pin to its authentic latest commit.
+
+    ``vendor`` makes one command atomic: registry, workflow sites, and the
+    snapshot set all move together, so no retired snapshot survives.
+    """
     errors: list[str] = []
     resolved = _resolved_pins(errors, latest_of)
     if errors:
@@ -390,7 +406,12 @@ def bump(
     if not dry_run:
         _rewrite_registry(changes)
         _rewrite_sites(changes)
+        pruned = _prune_snapshots(changes)
+        for relative in pruned:
+            print(f"pruned retired snapshot {relative}")
         errors = verify_pins() + outdated_pins(latest_of)
+        if not errors and vendor is not None:
+            errors = vendor() + verify_snapshots()
     return errors
 
 
@@ -401,13 +422,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     command = args.command
     if command == "check":
-        errors = verify_pins()
+        errors = verify_pins() + verify_snapshots()
     elif command == "refresh":
         errors = refresh_registry()
     elif command == "outdated":
         errors = outdated_pins(latest_version)
     else:
-        errors = bump(latest_version, peel_to_commit, dry_run=args.dry_run)
+        errors = bump(latest_version, peel_to_commit, dry_run=args.dry_run, vendor=_vendor_snapshots)
     if errors:
         for error in errors:
             print(error)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,22 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 REPO_ROOT = _SCRIPTS_DIR.parent
+
+
+def _pin_modules() -> tuple[str, ...]:
+    """Every `scripts.<module>` the pin tooling imports, derived from its own AST."""
+    tree = ast.parse((_SCRIPTS_DIR / "pin_verify.py").read_text(encoding="utf-8"))
+    names = {
+        f"{alias.name}.py"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "scripts"
+        for alias in node.names
+    }
+    assert names, "pin_verify imports no sibling scripts module"
+    return tuple(sorted({"pin_verify.py", *names}))
+
+
+_PIN_MODULES = _pin_modules()
 
 
 class PinTree:
@@ -51,12 +68,13 @@ def pin_tree(tmp_path: Path) -> PinTree:
     """A disposable copy of every input `pin_verify.py check` reads."""
     root = tmp_path / "pin_tree"
     (root / "scripts").mkdir(parents=True)
-    shutil.copy2(REPO_ROOT / "scripts" / "pin_verify.py", root / "scripts" / "pin_verify.py")
+    for module in _PIN_MODULES:
+        shutil.copy2(REPO_ROOT / "scripts" / module, root / "scripts" / module)
     shutil.copytree(REPO_ROOT / "utils", root / "utils", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
     (root / ".github").mkdir()
     shutil.copy2(REPO_ROOT / ".github" / "versions.toml", root / ".github" / "versions.toml")
-    for surface in ("workflows", "actions"):
+    for surface in ("workflows", "actions", "action-snapshots"):
         source = REPO_ROOT / ".github" / surface
         if source.is_dir():
             shutil.copytree(source, root / ".github" / surface, ignore=shutil.ignore_patterns("__pycache__"))
