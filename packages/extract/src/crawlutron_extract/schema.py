@@ -5,6 +5,7 @@ Defines FieldSpec, Schema, extract_records(); declares lxml, pdfminer, safe-url.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import assert_never
@@ -89,9 +90,10 @@ def _find_base_href(node: DOMNode) -> str | None:
 
 def _coerce_number(value: str) -> float | None:
     try:
-        return float(value)
+        result = float(value)
     except (ValueError, TypeError):
         return None
+    return result if math.isfinite(result) else None
 
 
 def _coerce_integer(value: str) -> int | None:

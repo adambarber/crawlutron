@@ -158,3 +158,25 @@ def test_expires_seconds_garbage_returns_none():
     assert expires_seconds({"expires": "not a date"}, now=1_445_420_000.0) is None
     assert expires_seconds({"expires": ""}, now=1_445_420_000.0) is None
     assert expires_seconds({}, now=1_445_420_000.0) is None
+
+
+# Non-finite freshness values must not reach int() (OverflowError) -- treated as absent/no-store.
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "max-age=inf",
+        "max-age=-inf",
+        "max-age=nan",
+        "s-maxage=inf",
+        "s-maxage=-inf",
+        "s-maxage=nan",
+    ],
+)
+def test_max_age_seconds_rejects_non_finite_is_absent(header):
+    assert max_age_seconds({"cache-control": header}) is None
+
+
+def test_max_age_seconds_returns_negative_finite():
+    assert max_age_seconds({"cache-control": "max-age=-1"}) == -1.0
