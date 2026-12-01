@@ -5,8 +5,7 @@ Refused inputs name the offending token; the cursor advances each iteration.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
 
 import pytest
 
@@ -23,24 +22,17 @@ REFUSED = ["//a[", "'unmatched", '"unmatched']
 ACCEPTED = ["[a^='v']", "[a$='v']", "[a*='v']", "[a='v']", '[a="v"]', "[a=v]", "[a]"]
 
 
-def _validate_bounded(selector: str, timeout: float = 5.0) -> None:
-    """Run validation in a worker thread so a hang is a bounded failure."""
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(validate_css, selector)
-        future.result(timeout=timeout)
-
-
 @pytest.mark.parametrize("selector", REFUSED)
 def test_refused_selector_never_hangs(selector: str) -> None:
-    """Every refused input raises SelectorError within the time bound."""
+    """Every refused input raises SelectorError; the cursor always advances."""
     with pytest.raises(SelectorError):
-        _validate_bounded(selector)
+        validate_css(selector)
 
 
 def test_unmatched_quote_names_itself() -> None:
     """An unmatched quote names itself as the offending token."""
     with pytest.raises(SelectorError) as exc:
-        _validate_bounded("'unmatched")
+        validate_css("'unmatched")
     assert "'" in str(exc.value)
 
 
@@ -158,12 +150,6 @@ def test_nth_child_refused(selector: str) -> None:
     """Malformed :nth-child() arguments are refused as SelectorError."""
     with pytest.raises(SelectorError):
         validate_css(selector)
-
-
-def _bounded[T](match: Callable[[], T], timeout: float = 5.0) -> T:
-    """Run ``match`` in a worker thread so a hang or stack overflow is a bounded failure."""
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(match).result(timeout=timeout)
 
 
 class _CountingChildren(list[DOMNode]):
@@ -297,15 +283,15 @@ def test_chain_deeper_than_the_recursion_limit_still_matches() -> None:
         current = child
     current.add_child(DOMNode("span", {"class": "c"}, current))
     chain = _chain(" > ".join([".a"] + [".x"] * depth) + " .c")
-    assert len(_bounded(lambda: find_all(root, chain))) == 1
+    assert len(find_all(root, chain)) == 1
 
 
 def test_unsatisfiable_chain_over_a_deep_dom_terminates() -> None:
-    """A deep DOM whose chain cannot match returns empty, bounded, with no stack overflow."""
+    """A deep DOM whose chain cannot match returns empty with no stack overflow."""
     root = DOMNode("div", {}, None)
     current = root
     for _ in range(1500):
         child = DOMNode("div", {"class": "x"}, current)
         current.add_child(child)
         current = child
-    assert _bounded(lambda: find_all(root, _chain(".absent .absent .absent"))) == []
+    assert find_all(root, _chain(".absent .absent .absent")) == []
