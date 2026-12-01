@@ -4,6 +4,7 @@ from crawlutron.admission.policy import read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
 from crawlutron.models.json_value import JsonValue
+from crawlutron.models.taxonomy import Classification
 from crawlutron.transport.cache import HttpCache
 from crawlutron.transport.fetch_policy import looks_like_binary_body
 from crawlutron.transport.fetchers import default_http_fetcher
@@ -19,6 +20,7 @@ from tests._fetcher_factories import (
     strategy_request,
 )
 from tests._policy_factories import canonical
+from tests.helpers.server import BLOCKED_HTML
 
 
 def http_policy(**overrides: JsonValue) -> CrawlPolicy:
@@ -197,11 +199,27 @@ class TestHttpStrategy:
         assert result.http_status == 404
 
     async def test_http_strategy_access_denied_page_blocked(self, base_url):
+        """A prose "access denied" page classifies as access_denied, and the evidence
+        names the signature that decided it -- a status default would classify the same
+        page without the classifier reading a word.
+        """
+        del base_url  # the page is a served value; no origin readiness to wait for
+        fetcher = FetcherDouble(
+            lambda url, *_: {"status": 200, "ctype": "text/html", "body": BLOCKED_HTML.encode("utf-8")}
+        )
         result = await _run(
-            url=f"{base_url}/blocked",
+            url="http://blocked.test/",
+            http_fetcher=fetcher,
+            cache=HttpCache(),
+            content_cache=None,
         )
         assert result.classification == "access_denied"
         assert result.status == "blocked"
+        # The evidence names the prose signature that decided it: a status-code default
+        # would classify the same page without the classifier having read a word.
+        assert [(row["classification"], row["signature"]) for row in result.classification_evidence] == [
+            (Classification.access_denied, "access denied")
+        ]
 
     async def test_http_conditional_cache_returns_not_modified_on_304(self, base_url):
         url = f"{base_url}/with_etag"
