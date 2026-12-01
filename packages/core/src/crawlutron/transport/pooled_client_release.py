@@ -18,13 +18,11 @@ __all__ = [
     "PENDING_CLIENT_CLOSE",
     "PENDING_CLIENT_CLOSE_LOCK",
     "LIVE_LOOP_CLOSE_TASKS",
-    "RESET_HOOK",
     "clear_pending_client_closes",
     "close_on_fresh_loop",
     "close_on_thread",
     "discard_if_unowned_loop",
     "drain_pending_client_closes",
-    "schedule_on_owning_loop",
     "safe_aclose",
 ]
 
@@ -49,7 +47,7 @@ LIVE_LOOP_CLOSE_TASKS: dict[asyncio.Task[None], PooledClient] = {}
 
 # Hooks invoked at the reset's clear→update window, after the map is cleared
 # and before live tasks are re-added; hooks run outside the lock.
-RESET_HOOK: list[Callable[[], None]] = []
+_RESET_HOOK: list[Callable[[], None]] = []
 
 
 async def safe_aclose(client: PooledClient) -> None:
@@ -129,7 +127,7 @@ def _close_captured_and_queue(client: PooledClient) -> Coroutine[object, object,
     return _run()
 
 
-def schedule_on_owning_loop(bound: asyncio.AbstractEventLoop, client: PooledClient) -> None:
+def _schedule_on_owning_loop(bound: asyncio.AbstractEventLoop, client: PooledClient) -> None:
     """Schedule the captured client's close on the loop the caller runs on.
 
     Blocking would deadlock that loop (stranding the socket for GC), so the
@@ -210,7 +208,7 @@ def discard_if_unowned_loop(
                 if reset:
                     _abort_sockets_on_current_loop(bound)
                 else:
-                    schedule_on_owning_loop(bound, client)
+                    _schedule_on_owning_loop(bound, client)
             else:
                 _close_on_owning_loop(bound, close)
         else:
@@ -290,7 +288,7 @@ def _reset_release_state() -> None:
                 t.cancel()
 
     # clear→update window: run hooks while the map is cleared, before re-add.
-    for hook in list(RESET_HOOK):
+    for hook in list(_RESET_HOOK):
         hook()
 
     # Re-add live-loop tasks under lock, checking done at re-add time

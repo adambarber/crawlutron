@@ -255,11 +255,14 @@ def test_concurrent_schedule_during_reset_clear_update():
     clear_update_done = threading.Event()
     proceed = threading.Event()
 
+    _reset_hook_name = "_RESET_HOOK"
+    _schedule_name = "_schedule_on_owning_loop"
+
     def _reset_hook() -> None:
         clear_update_done.set()
         proceed.wait()
 
-    _pcr.RESET_HOOK.append(_reset_hook)
+    getattr(_pcr, _reset_hook_name).append(_reset_hook)
     try:
 
         def _reset_thread() -> None:
@@ -276,7 +279,7 @@ def test_concurrent_schedule_during_reset_clear_update():
 
         # Map cleared; reset blocked at the window. Schedule into empty map.
         for _ in range(10):
-            _pcr.schedule_on_owning_loop(loop, client)
+            getattr(_pcr, _schedule_name)(loop, client)
 
         proceed.set()
         t.join(timeout=5)
@@ -285,7 +288,7 @@ def test_concurrent_schedule_during_reset_clear_update():
         assert len(LIVE_LOOP_CLOSE_TASKS) >= 10, f"got {len(LIVE_LOOP_CLOSE_TASKS)}"
         assert _pending(), "probe must reflect pending tasks"
     finally:
-        _pcr.RESET_HOOK.remove(_reset_hook)
+        getattr(_pcr, _reset_hook_name).remove(_reset_hook)
         for task in list(LIVE_LOOP_CLOSE_TASKS):
             if hasattr(task, "cancel"):
                 task.cancel()
