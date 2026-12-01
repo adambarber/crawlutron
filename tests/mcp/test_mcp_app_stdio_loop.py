@@ -1,0 +1,209 @@
+"""#1543 Wave 3: the app's stdio loop, entry point, and discovery knobs behave as one app.
+
+The loop is scripted through real ``sys.stdin``/``sys.stdout`` streams, so the wire
+shape a client sees is asserted, not a helper's return value.
+"""
+
+from __future__ import annotations
+
+import io
+import runpy
+import sys
+from typing import cast
+
+import httpx
+import pytest
+
+from crawlutron.models.json_value import JsonValue
+from crawlutron_mcp.constants import INVALID_REQUEST, METHOD_NOT_FOUND
+from crawlutron_mcp.transport import ServiceRefusal
+from crawlutron_mcp_app import __main__ as entry
+from crawlutron_mcp_app.http_transport import HttpServiceTransport
+from crawlutron_mcp_app.server import dispatch, serve
+from crawlutron_mcp_app.service_url import resolve_api_key, resolve_base_url
+
+
+class _EchoTransport:
+    """A transport that answers one canned result, so the loop needs no service."""
+
+    async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        return {"content": [], "structuredContent": {"tool": name, "arguments": arguments}, "isError": False}
+
+
+def _scripted(monkeypatch: pytest.MonkeyPatch, script: str) -> io.StringIO:
+    """Point the loop's stdin at ``script`` and return the stdout capture."""
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(script))
+    monkeypatch.setattr(sys, "stdout", out)
+    return out
+
+
+async def test_the_loop_answers_every_non_empty_line_and_skips_blanks(monkeypatch) -> None:
+    """One response per non-empty line: a valid call, a broken body, and EOF."""
+    script = (
+        '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", '
+        '"params": {"name": "list_jobs", "arguments": {}}}\n'
+        "\n"
+        "   \n"
+        '{"jsonrpc": "2.0", "id": 2, \n'
+        "[1, 2, 3]\n"
+    )
+    out = _scripted(monkeypatch, script)
+    assert await serve(_EchoTransport()) == 0
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 3
+    assert '"id": 1' in lines[0]
+    assert str(INVALID_REQUEST) in lines[1]
+    assert str(INVALID_REQUEST) in lines[2]
+
+
+async def test_the_loop_refuses_an_unparseable_body(monkeypatch) -> None:
+    """A refused parse never reaches the transport: the error names the request."""
+    out = _scripted(monkeypatch, "not json at all\n")
+    assert await serve(_EchoTransport()) == 0
+    response = out.getvalue().strip()
+    assert str(INVALID_REQUEST) in response
+    assert "Invalid JSON-RPC request" in response
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ({"jsonrpc": "2.0", "method": "tools/list"}, INVALID_REQUEST),
+        ({"jsonrpc": "2.0", "id": True, "method": "tools/list"}, INVALID_REQUEST),
+        ({"jsonrpc": "2.0", "id": 3.5, "method": "tools/list"}, INVALID_REQUEST),
+        ({"jsonrpc": "2.0", "id": 4, "method": "resources/list"}, METHOD_NOT_FOUND),
+    ],
+)
+async def test_dispatch_refuses_a_missing_id_or_unknown_method(body, code) -> None:
+    """Both refusals are protocol-level: no transport call, the code names the class."""
+    response = await dispatch(cast("dict[str, JsonValue]", body), _EchoTransport())
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == code
+
+
+def test_the_console_script_exits_three_on_an_unreachable_service(capsys) -> None:
+    """The real entry point proves the service first: a dead address is exit 3."""
+    assert entry.main(["--base-url", "http://127.0.0.1:1"]) == 3
+    assert "http://127.0.0.1:1" in capsys.readouterr().err
+
+
+def test_the_entry_point_serves_when_the_service_proves_reachable(monkeypatch) -> None:
+    """A reachable service reaches the loop, and EOF is a clean exit 0."""
+    monkeypatch.setattr(entry, "HttpServiceTransport", _ReachableTransport)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    assert entry.main(["--base-url", "http://service"]) == 0
+
+
+def test_the_module_entry_point_exits_three_without_a_service(monkeypatch, capsys) -> None:
+    """``python -m crawlutron_mcp_app`` is the same verdict the console script gives."""
+    monkeypatch.setattr(sys, "argv", ["crawlutron-mcp", "--base-url", "http://127.0.0.1:1"])
+    sys.modules.pop("crawlutron_mcp_app.__main__", None)
+    try:
+        with pytest.raises(SystemExit) as exit_code:
+            runpy.run_module("crawlutron_mcp_app.__main__", run_name="__main__")
+    finally:
+        sys.modules.pop("crawlutron_mcp_app.__main__", None)
+    assert exit_code.value.code == 3
+    assert "127.0.0.1:1" in capsys.readouterr().err
+
+
+def test_the_knobs_resolve_flag_then_env_then_default(monkeypatch) -> None:
+    """Resolution is total: the flag wins, env fills the gap, absence falls back."""
+    monkeypatch.setenv("CRAWLUTRON_BASE_URL", "  http://env-service  ")
+    monkeypatch.setenv("CRAWLUTRON_API_KEY", "  env-key  ")
+    assert resolve_base_url("http://flag-service") == "http://flag-service"
+    assert resolve_base_url() == "http://env-service"
+    assert resolve_base_url("   ") == "http://env-service"
+    assert resolve_api_key() == "env-key"
+    assert resolve_api_key(" flag-key ") == "flag-key"
+
+
+def test_the_knobs_treat_an_empty_env_as_unset(monkeypatch) -> None:
+    """An empty or whitespace-only knob is the shell's ``:-``: it falls back."""
+    monkeypatch.setenv("CRAWLUTRON_BASE_URL", "   ")
+    monkeypatch.setenv("CRAWLUTRON_API_KEY", "")
+    assert resolve_base_url() == resolve_base_url(None)
+    assert resolve_api_key() is None
+
+
+async def test_a_service_error_status_is_a_typed_refusal() -> None:
+    """A 500 is unreachable-by-contract: the refusal names the address."""
+    transport = HttpServiceTransport("http://service", transport=httpx.ASGITransport(app=_BrokenApp()))
+    try:
+        with pytest.raises(ServiceRefusal) as refusal:
+            await transport.call_tool("list_jobs", {})
+    finally:
+        await transport.aclose()
+    assert "http://service" in str(refusal.value)
+
+
+async def test_an_answer_without_a_result_is_a_typed_refusal() -> None:
+    """A body that is not a JSON-RPC result cannot be relayed: it is refused, not reshaped."""
+    transport = HttpServiceTransport(
+        "http://service", transport=httpx.ASGITransport(app=_BrokenApp(body=True))
+    )
+    try:
+        with pytest.raises(ServiceRefusal) as refusal:
+            await transport.call_tool("list_jobs", {})
+    finally:
+        await transport.aclose()
+    assert "no result" in str(refusal.value)
+
+
+async def test_health_passes_on_200_and_refuses_anything_else() -> None:
+    """Health is the same door the relay uses: 200 passes silently, else the refusal."""
+    healthy = HttpServiceTransport(
+        "http://service", transport=httpx.ASGITransport(app=_BrokenApp(health=True))
+    )
+    try:
+        await healthy.health()
+    finally:
+        await healthy.aclose()
+    broken = HttpServiceTransport("http://service", transport=httpx.ASGITransport(app=_BrokenApp()))
+    try:
+        with pytest.raises(ServiceRefusal) as refusal:
+            await broken.health()
+    finally:
+        await broken.aclose()
+    assert "GET /health answered 500" in str(refusal.value)
+
+
+class _ReachableTransport:
+    """The entry point's transport seam: healthy, closes, and serves nothing else."""
+
+    def __init__(self, base_url: str, api_key: str | None = None) -> None:
+        self.base_url = base_url
+        self.api_key = api_key
+
+    async def health(self) -> None:
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+    async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        return {"content": [], "structuredContent": {}, "isError": False}
+
+
+class _BrokenApp:
+    """A two-route ASGI stub: a 200 ``/health``, a 200 body, or a 500 for everything else."""
+
+    def __init__(self, *, health: bool = False, body: bool = False) -> None:
+        self._health = health
+        self._body = body
+
+    async def __call__(self, scope, receive, send) -> None:
+        """Answer by path and mode; the payloads are the two refusal shapes."""
+        if scope["path"] == "/health" and self._health:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"{}"})
+            return
+        if self._body:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b'{"jsonrpc": "2.0", "id": 1}'})
+            return
+        await send({"type": "http.response.start", "status": 500, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})

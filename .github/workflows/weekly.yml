@@ -55,6 +55,7 @@ jobs:
               'crawlutron_cli',
               'crawlutron_extract',
               'crawlutron_mcp',
+              'crawlutron_mcp_app',
               'crawlutron_rest',
               'crawlutron_sdk',
               'crawlutron_service',

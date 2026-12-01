@@ -41,6 +41,8 @@ SKIP_EGRESS = frozenset(
     {
         "apps/cli/src/crawlutron_cli/__main__.py",
         "apps/cli/src/crawlutron_cli/client.py",
+        # The MCP app builds its own client to talk TO the service, like the CLI's.
+        "apps/mcp/src/crawlutron_mcp_app/http_transport.py",
         "packages/core/src/crawlutron/transport/pooled_clients.py",
         "packages/core/src/crawlutron/transport/pooled_cffi.py",
         "packages/sdk/src/crawlutron_sdk/client.py",

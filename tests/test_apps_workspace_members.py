@@ -21,7 +21,7 @@ _APPS = ("apps/service", "apps/cli", "apps/mcp")
 _APP_IMPORT_ROOT: dict[str, str | None] = {
     "apps/cli": "crawlutron_cli",
     "apps/service": "crawlutron_service",
-    "apps/mcp": None,
+    "apps/mcp": "crawlutron_mcp_app",
 }
 
 
