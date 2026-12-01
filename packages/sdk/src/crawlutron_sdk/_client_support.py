@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import httpx
 
 
@@ -29,8 +31,10 @@ def retry_wait(response: httpx.Response) -> float:
     try:
         wait_seconds = float(retry_after) if retry_after is not None else 2.0
     except ValueError:
-        wait_seconds = 2.0
-    return min(wait_seconds, 30.0)
+        return 2.0
+    if not math.isfinite(wait_seconds):
+        return 2.0
+    return max(0.0, min(wait_seconds, 30.0))
 
 
 def payload_dict(payload: object) -> dict[str, object]:

@@ -167,3 +167,26 @@ def test_path_ids_are_percent_encoded():
         with pytest.raises(CrawlutronNotFoundError):
             client.get_job("a/b?c#d")
     assert paths == ["http://test/v1/jobs/a%2Fb%3Fc%23d"]
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("nan", 2.0),
+        ("inf", 2.0),
+        ("-inf", 2.0),  # non-finite -> default 2
+        ("-1", 0.0),  # negative -> clamped to floor 0
+        ("100", 30.0),  # over-cap -> clamped to ceiling 30
+        ("5", 5.0),
+        ("30", 30.0),
+        ("0", 0.0),  # in-range unchanged
+    ],
+)
+def test_retry_wait_requires_finite_and_clamps_to_bounds(header, expected, monkeypatch):
+    """Non-finite Retry-After defaults to 2; finite values clamp to [0, 30], no wall sleep."""
+    captured: list[float] = []
+    monkeypatch.setattr("time.sleep", lambda s: captured.append(s))
+    with _sync_client(lambda request: httpx.Response(429, headers={"Retry-After": header})) as client:
+        with pytest.raises(CrawlutronTooManyRequestsError):
+            client.admit(AdmitRequest(url="https://example.com/"))
+    assert captured == [expected] * 3

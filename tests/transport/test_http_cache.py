@@ -1,5 +1,7 @@
 """HTTP fetch cache: batched stores, memory mirror and envelope edges."""
 
+import pytest
+
 from crawlutron.models.json_value import JsonValue
 from crawlutron.transport.cache import HttpCache
 from tests._clocks import Timeline
@@ -181,3 +183,25 @@ async def test_http_cache_validators_isolated_across_cookie_namespaces():
     # B's crawl must not inherit A's If-None-Match; a fresh full fetch yields a rendered page.
     assert seen[1].get("If-None-Match") is None
     assert result.classification != "not_modified"
+
+
+from crawlutron.transport.content_cache import ContentCache
+
+
+@pytest.mark.parametrize("header", ["max-age=inf", "max-age=-inf", "max-age=nan"])
+async def test_store_tolerates_non_finite_max_age_without_crash(header, tmp_path):
+    """Non-finite freshness is treated as no-store: the crawl succeeds, never errors."""
+    responses = iter(
+        [
+            {"status": 200, "headers": {"cache-control": header, "etag": "v1"}, "body": b"<html>ok</html>"},
+        ]
+    )
+    fetcher = FetcherDouble(lambda url, sent_headers, *_: next(responses))
+    result = await run_http_strategy(
+        url="http://example.com/x",
+        policy={"limits": {}},
+        http_fetcher=fetcher,
+        cache=HttpCache(),
+        content_cache=ContentCache(tmp_path),
+    )
+    assert result.error is None, result.error

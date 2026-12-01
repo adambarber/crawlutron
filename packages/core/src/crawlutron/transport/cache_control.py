@@ -6,6 +6,7 @@ layer, so a caller's directive is honored exactly once per decision.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 
 _NO_STORE = frozenset({"no-store"})
@@ -62,7 +63,7 @@ def max_age_seconds(headers: Mapping[str, str]) -> float | None:
     over max-age (5.2.2.1); None when neither parses."""
     for name in ("s-maxage", "max-age"):
         seconds = _directive_argument(headers, name)
-        if seconds is not None:
+        if seconds is not None and math.isfinite(seconds):
             return seconds
     return None
 
