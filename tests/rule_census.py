@@ -91,7 +91,6 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_service_framework_seal.py",
         "tests/invariants/test_spill_single_pass.py",
         "tests/invariants/test_subprocess_call_site_ratchet.py",
-        "tests/invariants/test_suite_trees_uses_cache.py",
         "tests/invariants/test_syntax_floor_parse.py",
         "tests/invariants/test_taxonomy_construction.py",
         "tests/invariants/test_url_assertions_use_host_helper.py",
@@ -103,7 +102,7 @@ PLAIN_ASSERTION_SET = frozenset(
 )
 
 #: Measured class-B census at #1474; down only, never raised to absorb growth.
-PLAIN_ASSERTION_CEILING = 82
+PLAIN_ASSERTION_CEILING = 81
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.
