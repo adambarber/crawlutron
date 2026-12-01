@@ -87,7 +87,7 @@ def test_pinfreshness_is_a_required_pr_job() -> None:
     jobs = document["jobs"]
     assert "pin-freshness" in jobs
     assert "pin-freshness" in jobs["required"]["needs"]
-    assert "pin-freshness" in REPORTING_JOBS
+    assert "pin-freshness" in REPORTING_JOBS, "the derived gate set must still classify it as a gate"
     runs = " ".join(step.get("run", "") for step in jobs["pin-freshness"]["steps"])
     assert "pin_verify outdated" in runs
 

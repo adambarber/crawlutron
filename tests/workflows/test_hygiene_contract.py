@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 import yaml
 
@@ -115,31 +118,152 @@ def _checkouts(job: object) -> list[dict[str, object]]:
     ]
 
 
-def _runs_the_battery(job: object) -> bool:
-    """Whether a job runs the suite through the shared door, which is what reads history."""
-    return any(BATTERY_DOOR in str(step.get("uses") or "") for step in _runner_steps(job))
+def _pytest_hooks() -> frozenset[str]:
+    """The pre-commit hooks whose own entry runs pytest, derived from the config."""
+    config = read_file_text(contract.CONFIG_PATH)
+    return frozenset(
+        hook_id for hook_id, hook in contract._hook_blocks(config) if "pytest" in str(hook.get("entry"))
+    )
 
 
-def test_a_job_that_runs_the_door_fetches_the_history_its_gate_reads() -> None:
-    """The history requirement is derived from the door, never kept in a job table.
+def _invokes_pytest_hook(script: str, hooks: frozenset[str]) -> bool:
+    """Whether a `run:` script invokes a hook that runs pytest, whatever its id."""
+    return any(
+        re.search(rf"(?:^|[^\w-])pre-commit\s+run\s+{re.escape(hook)}(?:\s|$)", script) for hook in hooks
+    )
 
-    Door implies full history; the converse is not universal, so a shallow job that
-    runs no tests is that job's own business."""
-    door_jobs: list[str] = []
-    for path in workflow_files(REPO_ROOT / ".github/workflows"):
+
+def _runs_tests(job: object) -> bool:
+    """Whether a job runs the suite: the shared door, a pytest script, or a pytest hook."""
+    hooks = _pytest_hooks()
+    for step in _runner_steps(job):
+        if BATTERY_DOOR in str(step.get("uses") or ""):
+            return True
+        script = str(step.get("run") or "")
+        if "pytest" in script or _invokes_pytest_hook(script, hooks):
+            return True
+    return False
+
+
+def _history_offenders(root: Path) -> tuple[list[str], list[str]]:
+    """The jobs running the door or a pytest script, and those among them checking out
+    anything but full history. Both shapes read history, so both must fetch it.
+    """
+    ran: list[str] = []
+    offenders: list[str] = []
+    for path in workflow_files(root):
         for name, job in _jobs(path).items():
-            if not _runs_the_battery(job):
+            if not _runs_tests(job):
                 continue
-            door_jobs.append(f"{path.name}:{name}")
-            for step in _checkouts(job):
+            ran.append(f"{path.name}:{name}")
+            checkouts = _checkouts(job)
+            if not checkouts:
+                offenders.append(
+                    f"{path.name} job {name} runs the suite but checks out nothing; "
+                    "there is no history for the policy-schema gate to walk"
+                )
+            for step in checkouts:
                 with_ = step.get("with") or {}
                 assert isinstance(with_, dict)
-                assert with_.get("fetch-depth") == 0, (
-                    f"{path.name} job {name} runs {BATTERY_DOOR} but checks out "
-                    f"fetch-depth={with_.get('fetch-depth')!r}; the policy-schema history gate "
-                    "refuses a shallow clone rather than passing over zero commits"
-                )
-    assert door_jobs, f"no workflow job runs {BATTERY_DOOR}: the rule would pass vacuously"
+                if with_.get("fetch-depth") != 0:
+                    offenders.append(
+                        f"{path.name} job {name} runs the suite but checks out "
+                        f"fetch-depth={with_.get('fetch-depth')!r}; the policy-schema history gate "
+                        "refuses a shallow clone rather than passing over zero commits"
+                    )
+    return ran, offenders
+
+
+def test_a_job_that_runs_the_suite_fetches_the_history_its_gate_reads() -> None:
+    """The history requirement is derived from the suite a job runs, not a job table."""
+    ran, offenders = _history_offenders(REPO_ROOT / ".github/workflows")
+    assert ran, f"no workflow job runs pytest or {BATTERY_DOOR}: the rule would pass vacuously"
+    assert not offenders, "\n".join(offenders)
+
+
+GHOST_DOOR_WORKFLOW = """
+name: probe
+on: push
+jobs:
+  ghost-door:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: $/.github/actions/run-tests
+"""
+
+RAW_PYTEST_WORKFLOW = """
+name: probe
+on: push
+jobs:
+  raw-pytest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: .venv/bin/python -m pytest -q
+"""
+
+SHALLOW_NON_TEST_WORKFLOW = """
+name: probe
+on: push
+jobs:
+  shallow-lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: .venv/bin/ruff check .
+"""
+
+HOOK_ALIAS_WORKFLOW = """
+name: probe
+on: push
+jobs:
+  hook-alias:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: .venv/bin/pre-commit run battery --all-files
+"""
+
+
+def _written_workflow(root: Path, body: str) -> Path:
+    """A one-file workflow directory, so a hole shape is judged by the live rule."""
+    workflows = root / "workflows"
+    workflows.mkdir()
+    (workflows / "probe.yml").write_text(body, encoding="utf-8")
+    return workflows
+
+
+def test_a_door_job_with_no_checkout_is_refused_by_name(tmp_path: Path) -> None:
+    """A door job that checks out nothing never fetches the history it reads."""
+    _, offenders = _history_offenders(_written_workflow(tmp_path, GHOST_DOOR_WORKFLOW))
+    assert offenders, "job ghost-door runs the suite with no checkout step, and was not refused"
+    assert "ghost-door" in offenders[0], offenders
+
+
+def test_a_job_running_pytest_itself_is_held_to_full_history(tmp_path: Path) -> None:
+    """The policy-schema gate runs inside a pytest script, not only inside the door."""
+    _, offenders = _history_offenders(_written_workflow(tmp_path, RAW_PYTEST_WORKFLOW))
+    assert offenders, "job raw-pytest runs pytest at fetch-depth 1, and was not refused"
+    assert "raw-pytest" in offenders[0], offenders
+
+
+def test_a_shallow_job_that_runs_no_tests_is_left_alone(tmp_path: Path) -> None:
+    """The converse is not universal: a testless job's depth is its own business."""
+    _, offenders = _history_offenders(_written_workflow(tmp_path, SHALLOW_NON_TEST_WORKFLOW))
+    assert not offenders
+
+
+def test_a_job_reaching_the_suite_through_a_hook_is_held_to_full_history(tmp_path: Path) -> None:
+    """The battery hook runs pytest, so invoking it is running the suite by another name."""
+    _, offenders = _history_offenders(_written_workflow(tmp_path, HOOK_ALIAS_WORKFLOW))
+    assert offenders, "job hook-alias runs the battery hook at fetch-depth 1, and was not refused"
+    assert "hook-alias" in offenders[0], offenders
 
 
 def test_no_ci_job_fetches_tags() -> None:

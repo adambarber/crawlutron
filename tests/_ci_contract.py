@@ -74,30 +74,6 @@ def precommit_hook_ids(config: str) -> tuple[str, ...]:
     return tuple(ids)
 
 
-# Every job that reports a result the aggregate must depend on: one per gate,
-# plus the two supply-chain gates added by #623, plus dependency-review from #1204.
-REPORTING_JOBS = {
-    "actionlint",
-    "ruff",
-    "ruff-format",
-    "basedpyright",
-    "jscpd",
-    "lock",
-    "mypy",
-    "vulture",
-    "battery",
-    "coverage",
-    "real-pbkdf2",
-    "test-browser",
-    "audit",
-    "secret-scan",
-    "zizmor",
-    "pin-verify",
-    "workflow-input",
-    "pin-freshness",
-    "dependency-review",
-}
-
 # GitHub's template form for an errexit shell. The required aggregate is a chain of `test` lines, so its exit
 # code is its last line's without errexit.
 ERREXIT_SHELL = "bash -e {0}"
@@ -334,9 +310,6 @@ def _assert_failure_propagation(workflow: str) -> None:
             _assert_no_continue_on_error(step, f"a step in {name}")
 
     needs = _required_needs(workflow)
-    assert REPORTING_JOBS <= needs, (
-        f"the required aggregate must depend on every reporting job, missing {REPORTING_JOBS - needs}"
-    )
     derived = derived_required_needs(workflow)
     assert needs == derived, (
         "the required aggregate's needs must be the job graph's own gates, not a hand-kept list: "
@@ -492,3 +465,7 @@ def derived_required_needs(workflow: str) -> set[str]:
                 downstream.add(name)
                 changed = True
     return set(jobs) - {"changes"} - downstream
+
+
+# The reporting jobs are the derived gate set itself, never a roster kept beside it.
+REPORTING_JOBS = frozenset(derived_required_needs(WORKFLOW_PATH.read_text(encoding="utf-8")))
