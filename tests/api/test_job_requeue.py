@@ -10,6 +10,7 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.service import job_runner
 from crawlutron.storage.job_store import JobStatus
+from tests._clocks import await_until
 from tests._job_harnesses import (
     ScriptedExecute,
     _create_api_job,
@@ -65,13 +66,12 @@ async def _start_and_pause_job(job_store, execute_crawl):
     job = job_store.create(GRAPH_ROOT, CrawlPolicy())
     job_runner.start_job(job.job_id, job_store, settings, asyncio.Event())
     await _wait_status(job_store, job.job_id, {"running"})
-    # Wait for the task to reach the hang event
-    for _ in range(50):
-        if getattr(execute_crawl, "hang_waited", False):
-            break
-        await asyncio.sleep(0.01)
-    else:
-        pass
+    # Wait for the task to reach the hang event - must reach it or FAIL LOUDLY
+    await await_until(
+        lambda: getattr(execute_crawl, "hang_waited", False),
+        "predecessor reached hang",
+        guard=5.0,
+    )
 
     from crawlutron.service.job_lifecycle import tracked_task
 
