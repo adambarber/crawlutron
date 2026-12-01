@@ -11,7 +11,7 @@ import pathlib
 from collections.abc import Iterator
 from functools import cache
 
-from tests._walk_primitives import _parsed_copy
+from tests._walk_primitives import canonical_tree
 from tests.chokepoint_paths import REPO_ROOT
 
 __all__ = [
@@ -89,9 +89,9 @@ def wall_read(node: ast.expr, wall: set[str]) -> bool:
 
 @cache
 def suite_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """One shared copy set of ``tests/**``, isolated from ``trees_under``'s copies."""
+    """One shared read-only tree per module under tests/**; derived once, read everywhere."""
     return tuple(
-        (path, _parsed_copy(path))
+        (path, canonical_tree(path))
         for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
         if "__pycache__" not in path.parts
     )
