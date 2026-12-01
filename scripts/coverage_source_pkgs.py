@@ -28,7 +28,7 @@ def regenerate() -> str:
     )
 
     source = re.sub(
-        r"`source_pkgs` lists all \w+ import names from the uv workspace members\.",
+        r"`source_pkgs` lists (?:\w+|all \w+) import names (?:derived )?from the uv workspace members\.",
         f"`source_pkgs` lists {len(names)} import names derived from the uv workspace members.",
         source,
     )

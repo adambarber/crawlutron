@@ -13,14 +13,15 @@
 # being named, so none of them needs a line here to stay out. Being wrong costs
 # a loud `COPY failed: not found`, never a silently missing file.
 #
-# The sources, from the Dockerfile's own COPY lines:
+# The sources, from the Dockerfile's own COPY lines (the Dockerfile itself is
+# `apps/service/Dockerfile`, admitted by the `!apps/**` negation below):
 #   pyproject.toml            builder, camoufox-binary, development
 #   uv.lock                   builder, camoufox-binary, development
 #   packages/                 builder, development (wheel builds; the runtime
-#                             stage copies no source, its venv carries all six)
-#   apps/                     builder, development (Stage 1 workspace members)
+#                             stage copies no source, its venv carries every member)
+#   apps/                     builder, development (app members, including the
+#                             service app's Dockerfile)
 #   uvicorn-log-config.json   runtime
-#   Dockerfile                the build itself
 #   scripts/egress_proxy_sidecar.py  runtime-base (egress sidecar)
 #   scripts/api_ingress_sidecar.py   runtime-base (API ingress relay)
 *
@@ -36,7 +37,6 @@
 !README.md
 !LICENSE
 !uvicorn-log-config.json
-!Dockerfile
 
 # `!packages/**` re-admits local bytecode sitting beside the
 # source, which the leading `*` had already excluded, so it has to be excluded again

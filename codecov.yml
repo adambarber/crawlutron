@@ -42,6 +42,9 @@ component_management:
     - component_id: crawlutron_rest
       paths:
         - packages/rest/src/crawlutron_rest/**
+    - component_id: crawlutron_service
+      paths:
+        - apps/service/src/crawlutron_service/**
     - component_id: safe_url
       paths:
         - packages/safe-url/src/safe_url/**

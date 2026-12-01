@@ -1219,9 +1219,9 @@ graph LR
     sensing_pressure_memory --> sensing_cgroup_sense
     sensing_pressure_probes --> sensing_cgroup_sense
     task_scope --> values
-    __main__ --> deployment
-    __main__ --> models_crawl_extraction_method
-    __main__ --> httpx
+    crawlutron_cli___main__ --> deployment
+    crawlutron_cli___main__ --> models_crawl_extraction_method
+    crawlutron_cli___main__ --> httpx
     crawlutron_cli_client --> httpx
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
@@ -1642,6 +1642,10 @@ graph LR
     client_base --> pydantic
     crawlutron_sdk_models --> generated_taxonomies
     crawlutron_sdk_models --> pydantic
+    crawlutron_service___main__ --> config_settings_cache
+    crawlutron_service___main__ --> uvicorn
+    crawlutron_service_runtime --> config_env
+    crawlutron_service_runtime --> config_settings
     safe_url --> address_class
     safe_url --> egress_context
     safe_url --> host_canonical

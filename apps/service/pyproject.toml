@@ -9,9 +9,25 @@ description = "The Crawlutron service app: owns the Dockerfile and the running c
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+dependencies = [
+    # The FastAPI surface this app serves. `packages/rest` stays the library;
+    # this app is the deployable unit that declares how it runs.
+    "crawlutron-rest>=0.4.0.dev0",
+    # The settings home the runtime contract resolves its knobs through, and the
+    # env reader it bounds the worker count with.
+    "crawlutron-core>=0.4.0.dev0",
+    # The server the container command starts; pinned to the lock's resolution.
+    "uvicorn[standard]==0.54.0",
+]
+
+[project.scripts]
+# How the service runs, declared once: the image's command and an operator's
+# terminal start the same door.
+crawlutron-service = "crawlutron_service.__main__:main"
+
+[tool.uv.sources]
+crawlutron-core = { workspace = true }
+crawlutron-rest = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
-# Stage 1 declares identity only: an empty wheel until Stage 2 moves code in.
-# An empty `packages` list is not enough -- hatchling's name heuristic refuses
-# it, so file selection is bypassed outright (the root project's own pattern).
-bypass-selection = true
+packages = ["src/crawlutron_service"]

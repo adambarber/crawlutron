@@ -1,0 +1,95 @@
+"""The service's runtime contract: one resolution of host, port, workers and logging.
+
+Knobs come from CrawlerSettings (the one env home); explicit flags from the container.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from crawlutron.config.env import get_env_int
+from crawlutron.config.settings import CrawlerSettings
+
+__all__ = [
+    "DEFAULT_LOG_LEVEL",
+    "LOG_CONFIG_PATH",
+    "SERVICE_APP",
+    "SERVICE_PORT",
+    "Runtime",
+    "default_log_config",
+    "runtime_from",
+]
+
+#: The ASGI application this app serves. The library owns the FastAPI app; the
+#: deployable unit owns the address it is served under.
+SERVICE_APP = "crawlutron_rest.main:app"
+
+#: Where the image places the JSON log configuration uvicorn applies at startup.
+LOG_CONFIG_PATH = "/app/uvicorn-log-config.json"
+
+#: The container's fixed listen port (compose, the healthcheck and the ingress
+#: relay's upstream all name it).
+SERVICE_PORT = 8765
+
+#: The log level the image runs at unless an operator says otherwise.
+DEFAULT_LOG_LEVEL = "info"
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """One fully resolved uvicorn invocation for this process."""
+
+    app: str
+    host: str
+    port: int
+    workers: int
+    log_config: str
+    log_level: str
+    reload: bool = False
+
+
+def default_log_config() -> str:
+    """The image's log config path: the runtime stage installs this file, so a
+    missing one is a broken image that must fail loudly at uvicorn startup.
+    """
+    return LOG_CONFIG_PATH
+
+
+def _resolve_string(value: str | None, fallback: str) -> str:
+    """A knob value, with an empty string treated as unset (the shell's ``:-``)."""
+    if value is None:
+        return fallback
+    stripped = value.strip()
+    return stripped if stripped else fallback
+
+
+def _resolve_workers(workers: int | None) -> int:
+    """The explicit worker count, else the ``CRAWLUTRON_WORKERS`` home, never below one."""
+    if workers is not None:
+        return max(1, workers)
+    return get_env_int("CRAWLUTRON_WORKERS", 1, lo=1)
+
+
+def runtime_from(
+    settings: CrawlerSettings,
+    *,
+    workers: int | None = None,
+    log_level: str | None = None,
+    reload: bool = False,
+    log_config: str | None = None,
+    port: int = SERVICE_PORT,
+) -> Runtime:
+    """Resolve the runtime from settings and the command line's explicit flags.
+
+    ``reload`` pins one worker: uvicorn refuses to reload a forked worker.
+    """
+    resolved_workers = 1 if reload else _resolve_workers(workers)
+    return Runtime(
+        app=SERVICE_APP,
+        host=_resolve_string(settings.host, "127.0.0.1"),
+        port=port,
+        workers=resolved_workers,
+        log_config=_resolve_string(log_config, default_log_config()),
+        log_level=_resolve_string(log_level, _resolve_string(settings.log_level, DEFAULT_LOG_LEVEL)),
+        reload=reload,
+    )

@@ -265,7 +265,8 @@ invariant suite and the fail-closed SSRF/auth guards. See `docs/architecture-gov
 The quickstart above is the shortest path to a first crawl; this section is
 about the image build and the browser-rendering prerequisite behind it. The
 service ships with a standalone `docker-compose.yml` and a multi-stage
-`Dockerfile`, so it builds from a fresh clone without any parent monorepo.
+Dockerfile owned by the service app (`apps/service/Dockerfile`), so it builds
+from a fresh clone without any parent monorepo.
 
 ```bash
 # `docker compose up -d crawlutron` builds the image on first run; this makes
@@ -581,7 +582,6 @@ with `422`.
 
 ```
 .  # repository root (clone of crawlutron)
-├── Dockerfile            # Multi-stage build; isolated camoufox-binary stage (context: .)
 ├── docker-compose.yml    # Standalone local stack (loopback-only)
 ├── pyproject.toml        # Package metadata + deps (single source; uv.lock pins every pin)
 ├── uv.lock               # Frozen transitive dependency graph + hashes
@@ -613,8 +613,11 @@ with `422`.
 │   └── sdk/
 │       └── src/crawlutron_sdk/  # client SDK mirroring the REST wire surface
 ├── apps/                 # runnable app members (they consume packages, never the reverse)
-│   └── cli/
-│       └── src/crawlutron_cli/  # the `crawl` console script: thin HTTP client for the service
+│   ├── cli/
+│   │   └── src/crawlutron_cli/  # the `crawl` console script: thin HTTP client for the service
+│   └── service/
+│       ├── Dockerfile           # Multi-stage build; isolated camoufox-binary stage (context: .)
+│       └── src/crawlutron_service/  # the `crawlutron-service` entrypoint: how the service runs
 ├── tests/                # Behavior tests (no mocks; real HTTP + real Camoufox)
 ├── docs/                 # Reviews, testing guide, agent contract (docs/references/)
 ├── scripts/run-tests.sh  # Full battery entrypoint (mirrored by make targets)

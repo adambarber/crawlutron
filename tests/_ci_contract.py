@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from tests._walk_primitives import package_roots
+from tests._walk_primitives import package_roots, workspace_package_dirs
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -136,12 +136,21 @@ DOCKER_IMAGES = (
     ),
 )
 
+# Images owned by an app member: the deployable unit that builds it declares it, so a new
+# app Dockerfile lands here by its own directory rather than by a hand-typed row.
+APP_DOCKERFILES = tuple(
+    f"{path}/Dockerfile"
+    for path, directory in sorted(workspace_package_dirs().items())
+    if path.startswith("apps/") and (directory / "Dockerfile").is_file()
+)
+
 # Every file the gates read to decide what to enforce: the config/entry-point files plus the derived
 # member manifests and image Dockerfiles -- a new package or image cannot skip enforcement.
 ENFORCEMENT_INPUTS = (
     *_ENFORCEMENT_BASE_INPUTS,
     *(f"{root}/pyproject.toml" for root in package_roots()),
     *(f"{image}/Dockerfile" for image in DOCKER_IMAGES),
+    *APP_DOCKERFILES,
 )
 
 # The single trigger pattern every hook shares, held as one YAML anchor (*service_trigger). re.escape

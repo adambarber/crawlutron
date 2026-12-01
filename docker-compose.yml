@@ -18,7 +18,7 @@ services:
   crawlutron:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: apps/service/Dockerfile
       target: runtime
     image: crawlutron:local
     restart: unless-stopped
@@ -64,7 +64,7 @@ services:
   api-ingress:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: apps/service/Dockerfile
       target: runtime
     image: crawlutron:local
     restart: "no"
@@ -91,7 +91,7 @@ services:
   egress-proxy:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: apps/service/Dockerfile
       target: runtime
     image: crawlutron:egress-proxy
     restart: "no"

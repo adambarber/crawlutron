@@ -309,4 +309,8 @@ DECLARED_SURFACE_RATCHET = {
     "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),
+    # #1543 Stage 2 Wave 2: the service app's runtime contract (four named
+    # constants + the resolved runtime + its two doors) and its console script.
+    "apps/service/src/crawlutron_service/runtime.py": (7, 2),
+    "apps/service/src/crawlutron_service/__main__.py": (1, 1),
 }

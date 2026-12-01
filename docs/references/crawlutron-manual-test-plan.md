@@ -1,7 +1,7 @@
 # Crawlutron Service — Manual Test Plan
 
 **Service:** `crawlutron` (Policy-driven universal crawler execution service)
-**Image:** built from this directory's `Dockerfile` (see `docker compose build crawlutron`)
+**Image:** built from the service app's `apps/service/Dockerfile` (see `docker compose build crawlutron`)
 **Base URL (local):** `http://127.0.0.1:8765`
 **Policy schema version:** `2026-06-23` (from `/v1/capabilities`)
 

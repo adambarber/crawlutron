@@ -1,0 +1,286 @@
+"""The service app owns how the service runs: its wheel, its script, its Dockerfile.
+
+`packages/rest` stays the FastAPI library; `apps/service` is the deployable unit.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.metadata
+import pathlib
+import tomllib
+from collections.abc import Mapping
+
+import pytest
+import yaml
+
+from tests._walk_primitives import discovered_files, import_roots, workspace_project
+from tests.chokepoint_paths import REPO_ROOT
+
+SERVICE_APP = "crawlutron-service-app"
+SCRIPT = "crawlutron-service"
+EXPECTED_TARGET = "crawlutron_service.__main__:main"
+IMPORT_NAME = "crawlutron_service"
+
+
+def _service_import_root() -> str:
+    """The service app's wheel import root, derived from every member manifest."""
+    roots = [root for root in import_roots() if root.rsplit("/", 1)[-1] == IMPORT_NAME]
+    assert roots == [f"apps/service/src/{IMPORT_NAME}"], (
+        f"no app member ships {IMPORT_NAME}: the derived import roots are {sorted(import_roots())}"
+    )
+    return roots[0]
+
+
+def _service_app_dir() -> pathlib.Path:
+    """The member directory owning the service import root."""
+    return (REPO_ROOT / _service_import_root()).parents[1]
+
+
+def _dockerfile() -> pathlib.Path:
+    """The service image definition the deployable unit owns."""
+    return _service_app_dir() / "Dockerfile"
+
+
+def _console_scripts(distribution: str) -> dict[str, str]:
+    """Every console script one installed wheel declares, as ``{name: target}``."""
+    return {
+        entry.name: entry.value
+        for entry in importlib.metadata.distribution(distribution).entry_points
+        if entry.group == "console_scripts"
+    }
+
+
+def _wheel_table() -> Mapping[str, object]:
+    """The service app's declared wheel build table."""
+    directory = _service_app_dir()
+    manifest = directory / "pyproject.toml"
+    texts = discovered_files(directory, "pyproject.toml", include_content=True)
+    assert manifest in texts, f"{manifest} is not a tracked member manifest"
+    table = tomllib.loads(texts[manifest])
+    wheel = table.get("tool", {}).get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {})
+    assert isinstance(wheel, Mapping), f"{manifest} declares no wheel build target"
+    return wheel
+
+
+def test_the_service_app_wheel_owns_the_service_script() -> None:
+    """`crawlutron-service` is the app's entry point, installed and declared."""
+    assert _console_scripts(SERVICE_APP).get(SCRIPT) == EXPECTED_TARGET
+
+
+def test_the_manifest_declares_exactly_one_service_script_owner() -> None:
+    """The source the next build reads: one app manifest declares the script."""
+    scripts = workspace_project(_service_app_dir()).get("scripts")
+    assert scripts == {SCRIPT: EXPECTED_TARGET}
+    assert "scripts" not in workspace_project(REPO_ROOT / "packages/rest")
+
+
+def test_the_service_app_wheel_ships_real_python() -> None:
+    """A declaration-only stub is refused: the app owns an import root and no bypass."""
+    wheel = _wheel_table()
+    assert "bypass-selection" not in wheel, (
+        "apps/service still bypasses wheel selection, so its wheel ships no code"
+    )
+    assert wheel.get("packages") == [f"src/{IMPORT_NAME}"]
+
+
+def test_the_service_script_target_resolves_to_a_callable() -> None:
+    """The declared target names a module and attribute that exist."""
+    module_name, _, attribute = EXPECTED_TARGET.partition(":")
+    module = importlib.import_module(module_name)
+    assert callable(getattr(module, attribute, None))
+
+
+def test_the_service_app_serves_the_rest_library_app() -> None:
+    """The app owns the ASGI target string, and that target is the library's app."""
+    from crawlutron_service.runtime import SERVICE_APP as declared
+
+    module_name, _, attribute = declared.partition(":")
+    module = importlib.import_module(module_name)
+    assert attribute == "app", declared
+    assert callable(getattr(module, attribute, None)), f"{declared} does not resolve to a callable app"
+
+
+def test_the_runtime_contract_keeps_every_documented_default() -> None:
+    """Host/port/workers/log-config/log-level are unchanged from the shell command."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    runtime = runtime_from(CrawlerSettings.from_mapping({}), workers=1)
+    assert runtime.host == "127.0.0.1"
+    assert runtime.port == 8765
+    assert runtime.workers == 1
+    assert runtime.log_config == "/app/uvicorn-log-config.json"
+    assert runtime.log_level == "info"
+    assert runtime.reload is False
+
+
+def test_the_runtime_contract_reads_the_operators_env_knobs() -> None:
+    """`CRAWLUTRON_HOST` and `CRAWLUTRON_LOG_LEVEL` reach the bind and the log level."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    settings = CrawlerSettings.from_mapping({"CRAWLUTRON_HOST": "0.0.0.0", "CRAWLUTRON_LOG_LEVEL": "warning"})
+    runtime = runtime_from(settings, workers=4)
+    assert runtime.host == "0.0.0.0"
+    assert runtime.log_level == "warning"
+    assert runtime.workers == 4
+
+
+def test_an_empty_log_level_falls_back_to_the_documented_default() -> None:
+    """The shell's `${CRAWLUTRON_LOG_LEVEL:-info}` treated empty as unset; so must the app."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    settings = CrawlerSettings.from_mapping({"CRAWLUTRON_LOG_LEVEL": ""})
+    assert runtime_from(settings, log_level="").log_level == "info"
+
+
+def test_the_workers_knob_defaults_to_one() -> None:
+    """The worker count reads `CRAWLUTRON_WORKERS` through its one home."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    assert runtime_from(CrawlerSettings.from_mapping({})).workers == 1
+
+
+def test_the_host_flag_comes_from_the_command_line_or_the_settings_home() -> None:
+    """`--host` reaches the bind through the one settings field the app replaces."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    settings = CrawlerSettings.from_mapping({"CRAWLUTRON_HOST": "127.0.0.1"})
+    assert runtime_from(settings).host == "127.0.0.1"
+
+
+def test_development_reload_pins_one_worker_and_debug_logging() -> None:
+    """The dev stage's `--reload --log-level debug` survives: reload cannot fork workers."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    runtime = runtime_from(CrawlerSettings.from_mapping({}), reload=True, log_level="debug", workers=8)
+    assert runtime.reload is True
+    assert runtime.workers == 1
+    assert runtime.log_level == "debug"
+
+
+def test_the_entry_point_starts_uvicorn_with_the_runtime_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`main` hands uvicorn exactly the resolved runtime, and returns its exit code."""
+    import uvicorn
+
+    from crawlutron_service import __main__ as service_main
+
+    recorded: dict[str, object] = {}
+
+    def record(app: str, **kwargs: object) -> None:
+        recorded["app"] = app
+        recorded.update(kwargs)
+
+    monkeypatch.setattr(uvicorn, "run", record)
+    assert service_main.main([]) == 0
+    assert recorded["app"] == "crawlutron_rest.main:app"
+    assert recorded["host"] == "127.0.0.1"
+    assert recorded["port"] == 8765
+    assert recorded["log_config"] == "/app/uvicorn-log-config.json"
+    assert recorded["log_level"] == "info"
+    assert recorded["reload"] is False
+
+
+def test_the_entry_point_keeps_the_development_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--reload --log-level debug` on the console script is the dev stage's command."""
+    import uvicorn
+
+    from crawlutron_service import __main__ as service_main
+
+    recorded: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: recorded.update(kwargs, app=app))
+    assert service_main.main(["--reload", "--log-level", "debug"]) == 0
+    assert recorded["reload"] is True
+    assert recorded["log_level"] == "debug"
+    assert recorded["workers"] == 1
+
+
+def test_an_explicit_host_flag_overrides_the_settings_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--host` is the command line's own override of the settings bind."""
+    import uvicorn
+
+    from crawlutron_service import __main__ as service_main
+
+    recorded: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: recorded.update(kwargs, app=app))
+    assert service_main.main(["--host", "0.0.0.0", "--port", "9999"]) == 0
+    assert recorded["host"] == "0.0.0.0"
+    assert recorded["port"] == 9999
+
+
+def test_the_module_runs_as_a_script(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`python -m crawlutron_service` is the same door, exiting with its code."""
+    import runpy
+    import sys
+
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: None)
+    monkeypatch.setattr(sys, "argv", ["crawlutron-service"])
+    sys.modules.pop("crawlutron_service.__main__", None)
+    try:
+        with pytest.raises(SystemExit) as exit_code:
+            runpy.run_module("crawlutron_service.__main__", run_name="__main__")
+        assert exit_code.value.code == 0
+    finally:
+        sys.modules.pop("crawlutron_service.__main__", None)
+
+
+def test_the_service_dockerfile_lives_with_the_deployable_unit() -> None:
+    """The image definition moves under the app; the repository root keeps none."""
+    assert _dockerfile().is_file(), f"{_dockerfile()} is missing"
+    assert not (REPO_ROOT / "Dockerfile").exists(), (
+        "the root Dockerfile must move under apps/service: the app owns how the service runs"
+    )
+
+
+def _compose_documents() -> dict[str, object]:
+    """Every compose file, parsed, keyed by name."""
+    texts = discovered_files(REPO_ROOT, "docker-compose*.yml", include_content=True)
+    assert texts, "no compose file is tracked at the repository root"
+    return {path.name: yaml.safe_load(text) for path, text in texts.items()}
+
+
+def test_compose_builds_from_the_app_owned_dockerfile() -> None:
+    """Every compose build points at the moved file, with the root context kept.
+
+    An override that only retargets a stage inherits ``dockerfile``/``context``
+    from the base file, so this resolves the value compose merges.
+    """
+    expected = _dockerfile().relative_to(REPO_ROOT).as_posix()
+    documents = _compose_documents()
+    asserts: list[tuple[str, str, str]] = []
+    for name, document in documents.items():
+        assert isinstance(document, dict), f"{name} is not a compose document"
+        services = document.get("services")
+        assert isinstance(services, dict), f"{name} declares no services"
+        for service, spec in services.items():
+            if not isinstance(spec, dict) or "build" not in spec:
+                continue
+            build = spec["build"]
+            assert isinstance(build, dict), f"{name}:{service} build is not a mapping"
+            asserts.append(
+                (f"{name}:{service}", str(build.get("dockerfile", "")), str(build.get("context", "")))
+            )
+    assert asserts, "no compose file builds an image"
+
+    def _base_value(service_key: str, key: str) -> str:
+        """The base compose file's value, which an override inherits."""
+        base = documents["docker-compose.yml"]
+        assert isinstance(base, dict)
+        service = service_key.rsplit(":", 1)[-1]
+        spec = base["services"][service]
+        return str(spec["build"].get(key, "")) if key in spec.get("build", {}) else ""
+
+    for where, dockerfile, context in asserts:
+        effective_file = dockerfile or _base_value(where, "dockerfile")
+        effective_context = context or _base_value(where, "context")
+        assert effective_file == expected, f"{where} builds {effective_file!r}, expected {expected!r}"
+        assert effective_context == ".", (
+            f"{where} must keep the repository-root build context, got {effective_context!r}"
+        )

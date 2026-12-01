@@ -7,6 +7,7 @@ these from here, not from each other's internals. Bodies moved verbatim from tes
 from __future__ import annotations
 
 import ast
+import pathlib
 import re
 
 from crawlutron.config.settings import ENVIRONMENT_FIELD_ALIASES
@@ -132,9 +133,14 @@ def _consumed_knobs_script_wide() -> set[str]:
         for node in string_literals(tree):
             if isinstance(node.value, str) and node.value.startswith("CRAWLUTRON_"):
                 names.add(node.value)
-    dockerfile = REPO_ROOT / "Dockerfile"
-    if dockerfile.exists():
+    for dockerfile in _image_dockerfiles():
         for line in dockerfile.read_text(encoding="utf-8").splitlines():
             if line.lstrip().startswith(("CMD", "ENTRYPOINT")):
                 names.update(_KNOB_PATTERN.findall(line))
     return names
+
+
+def _image_dockerfiles() -> tuple[pathlib.Path, ...]:
+    """Every image definition in the tree, app-owned or not: a knob named in any
+    container command is consumed by the deployment the same way."""
+    return tuple(sorted(path for path in REPO_ROOT.rglob("Dockerfile") if ".git" not in path.parts))

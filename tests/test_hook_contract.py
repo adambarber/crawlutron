@@ -10,6 +10,7 @@ from pathlib import Path
 
 from scripts.executables import GIT, require_executable
 from tests._ci_contract import (
+    APP_DOCKERFILES,
     CONFIG_PATH,
     DOCKER_IMAGES,
     ENFORCEMENT_INPUTS,
@@ -154,10 +155,14 @@ def test_every_member_manifest_is_an_enforcement_input() -> None:
 def test_every_image_dockerfile_is_an_enforcement_input() -> None:
     """A new image's Dockerfile must fire the enforcement hooks.
 
-    ENFORCEMENT_INPUTS derives each image Dockerfile from DOCKER_IMAGES.
+    ENFORCEMENT_INPUTS derives each image Dockerfile from DOCKER_IMAGES and each
+    app-owned Dockerfile from the workspace's own app members.
     """
     for image in DOCKER_IMAGES:
         assert f"{image}/Dockerfile" in ENFORCEMENT_INPUTS, f"{image}/Dockerfile is not an enforcement input"
+    assert APP_DOCKERFILES, "no app-owned Dockerfile was derived: the image definition escaped enforcement"
+    for path in APP_DOCKERFILES:
+        assert path in ENFORCEMENT_INPUTS, f"{path} is not an enforcement input"
 
 
 def test_the_workflow_is_written_for_the_repository_root_it_will_run_from() -> None:

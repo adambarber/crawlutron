@@ -1,9 +1,11 @@
 # syntax=docker/dockerfile:1.7
-# Build context is this repository's root, where this Dockerfile lives, so the
-# build is `docker build .` (or `docker compose build`) from the repository root
-# with no extra flags. `.dockerignore` is written for that same root: it
-# allowlists the context sources the stages below COPY, which holds the build
-# context to ~2.6 MB instead of the whole working tree.
+# This file belongs to the service app (`apps/service`): the deployable unit owns
+# both the image definition and how the service runs. The build CONTEXT is still
+# the repository root -- `.dockerignore` is written for that root and the stages
+# below COPY the workspace members -- so every caller passes the file explicitly
+# (`docker compose build`, or `docker build -f apps/service/Dockerfile .`).
+# `.dockerignore` allowlists the context sources the stages below COPY, which
+# holds the build context to ~2.6 MB instead of the whole working tree.
 #
 # The base image is pinned by tag AND digest (CRAWLUTRON_BASE_IMAGE below) so a
 # rebuilt image is byte-for-byte reproducible and a fast-moving upstream tag can
@@ -218,8 +220,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Switch back to appuser
 USER appuser
 
-# Development command with hot-reloading and debug logging
-CMD ["sh", "-c", "exec uvicorn crawlutron_rest.main:app --host ${CRAWLUTRON_HOST:-127.0.0.1} --port 8765 --reload --log-config /app/uvicorn-log-config.json --log-level debug"]
+# Development command with hot-reloading and debug logging. The service app owns
+# the argv; `--reload` pins one worker because uvicorn refuses to reload a fork.
+CMD ["crawlutron-service", "--reload", "--log-level", "debug"]
 
 # ==========================================
 # 5. Runtime stage: FINAL / default image
@@ -228,7 +231,10 @@ CMD ["sh", "-c", "exec uvicorn crawlutron_rest.main:app --host ${CRAWLUTRON_HOST
 # extra and no hot reload. Release still pins --target runtime explicitly.
 FROM runtime-base AS runtime
 
-# Production command. The bind interface defaults to loopback (callers
-# authenticate with an API key; see SECURITY.md); CRAWLUTRON_HOST must be set explicitly to
-# expose the port (the compose file sets 0.0.0.0, gated by its loopback mapping).
-CMD ["sh", "-c", "exec uvicorn crawlutron_rest.main:app --host ${CRAWLUTRON_HOST:-127.0.0.1} --port 8765 --workers ${CRAWLUTRON_WORKERS:-1} --log-config /app/uvicorn-log-config.json --log-level ${CRAWLUTRON_LOG_LEVEL:-info}"]
+# Production command. The service app owns the argv and resolves every value it
+# does not pass: the bind interface comes from `CRAWLUTRON_HOST` (default
+# loopback -- callers authenticate with an API key; see SECURITY.md, and compose
+# sets 0.0.0.0 behind its loopback mapping), the worker count from
+# `CRAWLUTRON_WORKERS`, the log level from `CRAWLUTRON_LOG_LEVEL`, and the log
+# config from the path this stage installs.
+CMD ["crawlutron-service"]

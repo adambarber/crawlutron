@@ -5,7 +5,7 @@ Frozen contract for `scripts/release/*` entrypoints (to be created by B1) and sc
 ## Workspace surface (derived, not hand-listed)
 
 - Root project: `crawlutron` (static `version = "0.5.2"` at `pyproject.toml:20`; no wheel — workspace container only).
-- Members from `[tool.uv.workspace].members = ["packages/*", "apps/*"]`: core, extract, mcp, rest, safe-url, sdk, crawlutron-admit (seven library wheels) plus the app members service, mcp and cli (the cli app ships `crawlutron_cli` and the `crawl` console script; service and mcp remain declaration-only until their waves).
+- Members from `[tool.uv.workspace].members = ["packages/*", "apps/*"]`: core, extract, mcp, rest, safe-url, sdk, crawlutron-admit (seven library wheels) plus the app members service and cli (the cli app ships `crawlutron_cli` and the `crawl` console script; the service app ships `crawlutron_service`, the `crawlutron-service` console script and the image's Dockerfile; mcp remains declaration-only until its wave).
 - Per-package include patterns for coverage are derived from these members (`<member>/src` for each member), never hand-typed.
 
 ## scripts/release_roster.py (exists — reference contract)
@@ -62,7 +62,7 @@ argv: python3 scripts/release/image.py (no positional args)
 Env contract:
 - `NATIVE_VERSION`: root package version (release root_version); drives the image tag (lowercased, `+` → `-`).
 - Permissions required: `packages: write`, `attestations: write`, `id-token: write`.
-- Builds from the workflow's fixed Dockerfile (`target: runtime`, `push: false`, `load: true`); the release version comes from the resolver, not the checkout.
+- Builds from the workflow's fixed Dockerfile (`apps/service/Dockerfile`, `target: runtime`, `push: false`, `load: true`); the release version comes from the resolver, not the checkout.
 Smoke contract:
 - Runs the image, polls `/health` up to 60s, then curls `/ready`.
 - Bakes `version("crawlutron")` from `/app/.venv/bin/python` inside the container and asserts it equals `NATIVE_VERSION`.

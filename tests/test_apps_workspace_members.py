@@ -20,7 +20,7 @@ _APPS = ("apps/service", "apps/cli", "apps/mcp")
 #: stub that ships no python until its own wave fills it.
 _APP_IMPORT_ROOT: dict[str, str | None] = {
     "apps/cli": "crawlutron_cli",
-    "apps/service": None,
+    "apps/service": "crawlutron_service",
     "apps/mcp": None,
 }
 

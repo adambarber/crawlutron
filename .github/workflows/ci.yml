@@ -71,7 +71,8 @@ jobs:
             packaging:
               - 'pyproject.toml'
               - 'packages/**/pyproject.toml'
-              - 'Dockerfile'
+              - 'apps/**/pyproject.toml'
+              - 'apps/**/Dockerfile'
               - '.dockerignore'
 
   actionlint:
