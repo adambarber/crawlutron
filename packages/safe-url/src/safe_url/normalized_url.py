@@ -207,7 +207,7 @@ class NormalizedUrl:
     the bare string did; ``raw`` is the one explicit place it turns back into text.
     """
 
-    __slots__ = ("_host", "_path", "_policy", "_port", "_query", "_raw", "_scheme", "_site")
+    __slots__ = ("_host", "_path", "_policy", "_port", "_query", "_raw", "_scheme", "_site", "_frozen")
 
     def __init__(self, raw: str, *, policy: HostPolicy) -> None:
         try:
@@ -227,6 +227,15 @@ class NormalizedUrl:
         # The policy that admitted this value travels with it, so the object can
         # re-justify itself; per-job containers run one policy, so it is the right one.
         self._policy = policy
+        # Freeze last: every real slot is assigned, then post-init writes are refused.
+        object.__setattr__(self, "_frozen", True)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """Refuse any attribute write after construction; construction itself
+        runs unfrozen so __init__ can assign every slot."""
+        if getattr(self, "_frozen", False):
+            raise AttributeError(f"{type(self).__name__} is frozen after construction: cannot set {name!r}")
+        object.__setattr__(self, name, value)
 
     @property
     def raw(self) -> str:
