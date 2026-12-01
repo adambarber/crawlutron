@@ -1,6 +1,7 @@
 """Pure task-lifetime door: spawn registers real asyncio tasks under a live lease.
 
-Stop cancels and awaits a handle, releasing its admission; scope exit stops all, then the lease.
+Stop cancels and awaits a handle, releasing its admission only when the task is done.
+Scope exit stops all registered tasks and waits for them before releasing the lease.
 """
 
 from __future__ import annotations
@@ -107,9 +108,13 @@ class NamedRegistry:
 
 
 class TaskScope:
-    """Two verbs over a lease or a process marker: spawn registers, stop closes."""
+    """Two verbs over a lease or a process marker: spawn registers, stop closes.
 
-    __slots__ = ("_granted", "_registry", "_grace", "_handles", "_stopped", "_counter")
+    A slot is released ONLY when the task is actually done. On timeout, the handle
+    stays registered and the slot is held until the task completes.
+    """
+
+    __slots__ = ("_granted", "_registry", "_grace", "_handles", "_stopped", "_released", "_counter")
 
     def __init__(self, *, granted: Granted | None, registry: NamedRegistry, grace: Grace) -> None:
         self._granted = granted
@@ -117,6 +122,7 @@ class TaskScope:
         self._grace = grace
         self._handles: dict[str, Handle] = {}
         self._stopped: set[str] = set()
+        self._released: set[str] = set()
         self._counter = 0
 
     @classmethod
@@ -149,6 +155,24 @@ class TaskScope:
             retry_after=self._registry.retry_after,
         )
 
+    def _release_handle(self, handle_id: str) -> None:
+        """Release the registry slot for a completed handle exactly once."""
+        if handle_id in self._released:
+            return
+        self._released.add(handle_id)
+        if handle_id in self._handles:
+            del self._handles[handle_id]
+        self._stopped.add(handle_id)
+        self._registry.release()
+
+    def _schedule_release_on_done(self, handle: Handle) -> None:
+        """Attach a done callback that releases the slot exactly once when the task finishes."""
+
+        def _on_done(_task: asyncio.Task[Any]) -> None:
+            self._release_handle(handle.id)
+
+        handle.task.add_done_callback(_on_done)
+
     def spawn_now(self, factory: Callable[[], Coroutine[Any, Any, Any]]) -> Handle:
         """Admit and register a task from sync code already on the event loop."""
         self._registry.admit()
@@ -169,43 +193,69 @@ class TaskScope:
         return self._register(task)
 
     def stop_now(self, handle: Handle) -> None:
-        """Cancel and release a task synchronously, without awaiting its exit."""
+        """Cancel a task; if already done, release via door; otherwise release via done callback."""
         if not self._claim(handle):
             return
-        try:
-            if not handle.task.done():
-                handle.task.cancel()
-        finally:
-            self._registry.release()
+        if handle.task.done():
+            self._release_handle(handle.id)
+        else:
+            handle.task.cancel()
+            self._schedule_release_on_done(handle)
 
     async def stop(self, handle: Handle, grace: Grace) -> None:
-        """Cancel and await a registered task, then release its slot."""
-        if not self._claim(handle):
+        """Cancel and await a registered task; release its slot only when done.
+
+        On timeout, the handle stays registered and the slot is held. A done callback
+        will release the slot when the task eventually finishes.
+        """
+        if handle.id in self._stopped:
             return
-        try:
-            handle.task.cancel()
-            _done, pending = await asyncio.wait({handle.task}, timeout=grace.value)
-            if pending:
-                raise ScopeRefused(
-                    reason=RefusalReason.RESOURCE_PRESSURE,
-                    limit=self._registry.limit,
-                    retry_after=Duration(grace.value),
-                )
-            with contextlib.suppress(Exception, asyncio.CancelledError):
-                handle.task.result()
-        finally:
-            self._registry.release()
+        if handle.id not in self._handles:
+            raise ScopeRefused(
+                reason=RefusalReason.TARGET_NOT_REGISTERED,
+                limit=self._registry.limit,
+                retry_after=self._registry.retry_after,
+            )
+
+        handle.task.cancel()
+        _done, pending = await asyncio.wait({handle.task}, timeout=grace.value)
+        if pending:
+            # Timeout: keep handle registered, schedule release on completion
+            self._schedule_release_on_done(handle)
+            raise ScopeRefused(
+                reason=RefusalReason.RESOURCE_PRESSURE,
+                limit=self._registry.limit,
+                retry_after=Duration(grace.value),
+            )
+        # Task completed within grace: claim and release via door (idempotent)
+        if self._claim(handle):
+            self._release_handle(handle.id)
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            handle.task.result()
+
+    async def _wait_handle(self, handle: Handle) -> None:
+        """Wait for a handle's task to complete, then release its slot via the idempotent door."""
+        if handle.id in self._stopped:
+            return
+        if handle.id not in self._handles:
+            return
+        handle.task.cancel()
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            await handle.task
+        # Release via the idempotent door
+        if self._claim(handle):
+            self._release_handle(handle.id)
 
     async def __aenter__(self) -> TaskScope:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
-        """Stop every registered task, then release the lease."""
+        """Stop every registered task, wait for all to complete, then release the lease."""
         refused: ScopeRefused | None = None
         try:
             for handle in list(self._handles.values()):
                 try:
-                    await self.stop(handle, self._grace)
+                    await self._wait_handle(handle)
                 except ScopeRefused as failure:
                     if refused is None:
                         refused = failure

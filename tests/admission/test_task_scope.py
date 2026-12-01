@@ -43,6 +43,13 @@ async def _ignores_first_cancel(started: asyncio.Event) -> None:
         await asyncio.Event().wait()
 
 
+async def _completes_on_cancel() -> None:
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        pass  # Allow cancellation to complete the task
+
+
 def test_spawn_returns_a_registered_task_handle():
     async def run() -> None:
         cm, scope, _, _ = await _fresh()
@@ -330,12 +337,13 @@ def test_spawn_now_registers_a_task_from_sync_code():
     asyncio.run(run())
 
 
-def test_stop_now_cancels_and_releases_without_awaiting():
+def test_stop_now_cancels_and_releases_when_task_completes():
     async def run() -> None:
         scope = _process()
-        handle = scope.spawn_now(_never)
+        handle = scope.spawn_now(_completes_on_cancel)
         scope.stop_now(handle)
-        await asyncio.sleep(0)
+        # Wait for task to complete so done callback fires
+        await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), 1.0)
         assert handle.task.cancelled()
         assert scope.registry.active.value == 0
         await scope.__aexit__(None, None, None)

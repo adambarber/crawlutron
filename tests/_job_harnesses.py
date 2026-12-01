@@ -143,6 +143,7 @@ class ScriptedExecute:
         return sequence.pop(0) if len(sequence) > 1 else sequence[0]
 
     async def __call__(self, payload_dict, *, settings, shutdown_event):
+        self._hang_waited = True
         urls = await _execution_urls(payload_dict, self._hang)
         for url in urls:
             self.attempts[url.raw] = self.attempts.get(url.raw, 0) + 1
