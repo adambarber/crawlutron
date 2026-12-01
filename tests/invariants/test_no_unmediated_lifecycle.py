@@ -346,73 +346,39 @@ def test_door_exemption_is_by_relative_path_not_basename() -> None:
     assert _spawn_offenders(parsed_source(source, filename=str(door)), door) == []
 
 
-def test_door_test_admission_is_by_relative_path_not_basename() -> None:
+def _assert_door_test_admission(admitted_path: str) -> None:
+    """Assert a door test file is admitted by exact relative path, not basename."""
     source = "async def f():\n    asyncio.create_task(g())\n"
-    decoy = REPO_ROOT / "tests" / "decoys" / "test_task_scope.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(decoy)), decoy) == [
-        "tests/decoys/test_task_scope.py:2 unmediated task spawn"
-    ]
     cancel_source = "async def f(handler):\n    handler.cancel()\n"
-    assert _retire_offenders(parsed_source(cancel_source, filename=str(decoy)), decoy) == [
-        "tests/decoys/test_task_scope.py:2 bare lifecycle cancel"
+    basename = admitted_path.split("/")[-1]
+    decoy = REPO_ROOT / "tests" / "decoys" / basename
+    admitted = REPO_ROOT / admitted_path
+
+    # Decoy with same basename must be flagged
+    assert _spawn_offenders(parsed_source(source, filename=str(decoy)), decoy) == [
+        f"tests/decoys/{basename}:2 unmediated task spawn"
     ]
-    admitted = REPO_ROOT / "tests" / "admission" / "test_task_scope.py"
+    assert _retire_offenders(parsed_source(cancel_source, filename=str(decoy)), decoy) == [
+        f"tests/decoys/{basename}:2 bare lifecycle cancel"
+    ]
+
+    # Admitted real path must be clean
     assert _spawn_offenders(parsed_source(source, filename=str(admitted)), admitted) == []
     assert _retire_offenders(parsed_source(cancel_source, filename=str(admitted)), admitted) == []
-    # Reset door's own conformance suite: path-exact admission; basename alone
-    # must not admit a same-named decoy in a non-door directory.
-    reset_decoy = REPO_ROOT / "tests" / "decoys" / "test_pooled_release_reset.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(reset_decoy)), reset_decoy) == [
-        "tests/decoys/test_pooled_release_reset.py:2 unmediated task spawn"
-    ]
-    assert _retire_offenders(parsed_source(cancel_source, filename=str(reset_decoy)), reset_decoy) == [
-        "tests/decoys/test_pooled_release_reset.py:2 bare lifecycle cancel"
-    ]
-    reset_admitted = REPO_ROOT / "tests" / "transport" / "test_pooled_release_reset.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(reset_admitted)), reset_admitted) == []
-    assert _retire_offenders(parsed_source(cancel_source, filename=str(reset_admitted)), reset_admitted) == []
 
-    # Browser pool cancel-acquire test file is also admitted by full relative path.
-    browser_decoy = REPO_ROOT / "tests" / "decoys" / "test_browser_pool_cancel_acquire.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(browser_decoy)), browser_decoy) == [
-        "tests/decoys/test_browser_pool_cancel_acquire.py:2 unmediated task spawn"
-    ]
-    assert _retire_offenders(parsed_source(cancel_source, filename=str(browser_decoy)), browser_decoy) == [
-        "tests/decoys/test_browser_pool_cancel_acquire.py:2 bare lifecycle cancel"
-    ]
-    browser_admitted = REPO_ROOT / "tests" / "transport" / "test_browser_pool_cancel_acquire.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(browser_admitted)), browser_admitted) == []
-    assert (
-        _retire_offenders(parsed_source(cancel_source, filename=str(browser_admitted)), browser_admitted)
-        == []
-    )
 
-    # Idempotent-release conformance suite
-    decoy2 = REPO_ROOT / "tests" / "decoys" / "test_task_scope_idempotent_release.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(decoy2)), decoy2) == [
-        "tests/decoys/test_task_scope_idempotent_release.py:2 unmediated task spawn"
-    ]
-    assert _retire_offenders(parsed_source(cancel_source, filename=str(decoy2)), decoy2) == [
-        "tests/decoys/test_task_scope_idempotent_release.py:2 bare lifecycle cancel"
-    ]
-    admitted2 = REPO_ROOT / "tests" / "admission" / "test_task_scope_idempotent_release.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(admitted2)), admitted2) == []
-    assert _retire_offenders(parsed_source(cancel_source, filename=str(admitted2)), admitted2) == []
-
-    # Browser pool cancel-acquire test file is also admitted by full relative path.
-    browser_decoy = REPO_ROOT / "tests" / "decoys" / "test_browser_pool_cancel_acquire.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(browser_decoy)), browser_decoy) == [
-        "tests/decoys/test_browser_pool_cancel_acquire.py:2 unmediated task spawn"
-    ]
-    assert _retire_offenders(parsed_source(cancel_source, filename=str(browser_decoy)), browser_decoy) == [
-        "tests/decoys/test_browser_pool_cancel_acquire.py:2 bare lifecycle cancel"
-    ]
-    browser_admitted = REPO_ROOT / "tests" / "transport" / "test_browser_pool_cancel_acquire.py"
-    assert _spawn_offenders(parsed_source(source, filename=str(browser_admitted)), browser_admitted) == []
-    assert (
-        _retire_offenders(parsed_source(cancel_source, filename=str(browser_admitted)), browser_admitted)
-        == []
-    )
+@pytest.mark.parametrize(
+    "admitted_path",
+    [
+        "tests/admission/test_task_scope.py",
+        "tests/admission/test_task_scope_idempotent_release.py",
+        "tests/transport/test_browser_pool_cancel_acquire.py",
+        "tests/transport/test_pooled_release_reset.py",
+    ],
+)
+def test_door_test_admission_is_by_relative_path_not_basename(admitted_path: str) -> None:
+    """Door test files are admitted by exact relative path; basename alone must not admit."""
+    _assert_door_test_admission(admitted_path)
 
 
 def test_framework_narrowings_and_the_door_do_not_fire() -> None:
