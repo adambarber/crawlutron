@@ -11,7 +11,9 @@ from tests.chokepoint_walks import app_trees, class_defs, file_tree, nodes_of, s
 from tests.invariants._env_knobs import (
     _KNOB_PATTERN,
     _consumed_knobs,
+    _dockerfile_knobs,
     _environment_reader_reference,
+    _image_dockerfiles,
     _relative_app_path,
     _settings_alias_declaration_constant,
 )
@@ -144,6 +146,26 @@ def _undocumented_knob_offenders() -> list[str]:
         f"{name} is read from the environment but never documented"
         for name in sorted(_consumed_knobs() - documented)
     ]
+
+
+def test_the_dockerfile_walk_ignores_a_stale_sibling_workspace(tmp_path: pathlib.Path) -> None:
+    """A stale copy in a sibling workspace must not stand in for a real consumer.
+
+    The walk runs from the repository root, which also holds every hardstand workspace;
+    discovery prunes them, so another branch's obsolete image cannot document a knob here.
+    """
+    image = tmp_path / "apps" / "service" / "Dockerfile"
+    image.parent.mkdir(parents=True)
+    image.write_text('CMD ["app", "--workers", "${CRAWLUTRON_WORKERS:-1}"]\n', encoding="utf-8")
+    stale = tmp_path / ".hardstand" / "sibling" / "Dockerfile"
+    stale.parent.mkdir(parents=True)
+    stale.write_text('CMD ["app", "--level", "${CRAWLUTRON_RETIRED_KNOB:-info}"]\n', encoding="utf-8")
+    assert stale in set(tmp_path.rglob("Dockerfile")), "the decoy must be exactly what a raw walk finds"
+    admitted = _image_dockerfiles(tmp_path)
+    assert admitted == (image,), f"a sibling workspace's image was admitted: {admitted}"
+    knobs = _dockerfile_knobs(admitted)
+    assert "CRAWLUTRON_WORKERS" in knobs
+    assert "CRAWLUTRON_RETIRED_KNOB" not in knobs, "the stale image documented a retired knob"
 
 
 def test_every_consumed_knob_is_documented():

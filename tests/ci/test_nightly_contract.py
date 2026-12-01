@@ -123,10 +123,9 @@ def test_nightly_codeowners_entry_exists() -> None:
 
 def _service_dockerfile() -> pathlib.Path:
     """The image definition owned by the app whose wheel it deploys."""
-    from tests._ci_contract import APP_DOCKERFILES
+    from tests._ci_contract import service_dockerfile
 
-    assert len(APP_DOCKERFILES) == 1, f"expected exactly one app-owned Dockerfile, found {APP_DOCKERFILES}"
-    return REPO_ROOT / APP_DOCKERFILES[0]
+    return REPO_ROOT / service_dockerfile()
 
 
 def test_egress_default_deny_contract() -> None:

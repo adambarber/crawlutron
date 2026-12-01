@@ -6,26 +6,60 @@ from __future__ import annotations
 import pathlib
 import tomllib
 
+import pytest
 import yaml
 
-from tests._walk_primitives import discovered_files, workspace_package_dirs
+from tests._ci_contract import service_dockerfile
+from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
 
-
-def _dockerfile_path() -> pathlib.Path:
-    """The image definition, owned by the app whose wheel it deploys."""
-    owners = [
-        directory
-        for path, directory in workspace_package_dirs().items()
-        if path.startswith("apps/") and discovered_files(directory, "Dockerfile")
-    ]
-    assert len(owners) == 1, f"expected exactly one app-owned Dockerfile, found {owners}"
-    return owners[0] / "Dockerfile"
+# The image definition, selected by the criterion the release build uses: the member declaring the
+# service console script. A second app gaining a Dockerfile is not this app's concern.
+DOCKERFILE_PATH = REPO_ROOT / service_dockerfile()
 
 
-DOCKERFILE_PATH = _dockerfile_path()
+def _write_workspace_root(base: pathlib.Path) -> None:
+    """The workspace root manifest: the member glob plus the root's own project table."""
+    (base / "pyproject.toml").write_text(
+        '[tool.uv.workspace]\nmembers = ["apps/*"]\n\n[project]\nname = "root"\nversion = "1.0.0"\n',
+        encoding="utf-8",
+    )
+
+
+def _write_member(base: pathlib.Path, name: str, *, scripts: str) -> None:
+    """One workspace member with an optional console-script declaration and an image."""
+    member = base / "apps" / name
+    (member / "src").mkdir(parents=True)
+    (member / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n\n'
+        f'[project]\nname = "{name}"\nversion = "1.0.0"\n' + scripts,
+        encoding="utf-8",
+    )
+    (member / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (member / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+
+
+def test_a_second_app_dockerfile_does_not_displace_the_service_image(tmp_path: pathlib.Path) -> None:
+    """The image is chosen by the manifest that declares the service script, not by count.
+
+    Selecting ``len(app Dockerfiles) == 1`` would hard-red the whole battery the day another
+    app ships its own image, and would silently follow a copy that stopped being the service.
+    """
+    _write_workspace_root(tmp_path)
+    _write_member(tmp_path, "service", scripts='[project.scripts]\ncrawlutron-service = "app:main"\n')
+    _write_member(tmp_path, "cli", scripts='[project.scripts]\ncrawl = "cli:main"\n')
+    assert service_dockerfile(tmp_path).as_posix() == "apps/service/Dockerfile"
+
+
+def test_two_members_declaring_the_service_script_are_refused(tmp_path: pathlib.Path) -> None:
+    """Two claimants to the service script is refused, naming both: no silent first-match."""
+    _write_workspace_root(tmp_path)
+    for name in ("service", "impostor"):
+        _write_member(tmp_path, name, scripts='[project.scripts]\ncrawlutron-service = "app:main"\n')
+    with pytest.raises(AssertionError, match="impostor"):
+        service_dockerfile(tmp_path)
 
 
 def _read(path: pathlib.Path) -> str:
