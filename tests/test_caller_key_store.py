@@ -6,10 +6,7 @@ import hashlib
 import logging
 import sqlite3
 import threading
-import time
 from contextlib import closing
-
-import pytest
 
 import crawlutron.storage.coordination_store as _coord_store
 from crawlutron.storage.caller_key_store import CallerKeyStore
@@ -312,31 +309,55 @@ def _stalled_pbkdf2(stall: threading.Event, release: threading.Event):
     return stalled
 
 
-@pytest.mark.wall_assertion
 def test_derive_does_not_block_admin_ops(tmp_path, monkeypatch):
-    """PBKDF2 runs outside the store lock: a derivation in flight must not
-    stall mint/list/rotate (admin ops queue behind hash CPU otherwise)."""
+    """PBKDF2 runs outside the store lock: a derivation in flight must not stall
+    mint/list/rotate. The ORDERING is the observable -- the admin ops complete
+    while the derivation is parked in hash work, which lock serialisation forbids.
+    """
     store = CallerKeyStore(tmp_path / "keys.db")
     issued = store.issue_key("agent-a")
+    order: list[str] = []
+    parked = threading.Event()
+    release = threading.Event()
+    real_pbkdf2 = hashlib.pbkdf2_hmac
 
-    in_derive, release = _stalled_derivation(monkeypatch)
+    def parked_derive(algorithm, secret, salt, iterations):
+        # One-shot: only the verifier's derivation parks, so the admin ops' own
+        # hashing keeps running at full speed inside the same window.
+        if not parked.is_set():
+            order.append("derive-enter")
+            parked.set()
+            # Bounded park: a store that serialised on this derivation resumes
+            # and releases the lock here, so the red is an ordering failure.
+            release.wait(5)
+            order.append("derive-exit")
+        return real_pbkdf2(algorithm, secret, salt, iterations)
+
+    monkeypatch.setattr(hashlib, "pbkdf2_hmac", parked_derive)
     try:
         verifier = threading.Thread(target=lambda: store.verify_key(issued.secret))
         verifier.start()
-        assert in_derive.wait(5), "derivation never started"
+        assert parked.wait(5), "the derivation never reached the hash work"
         try:
-            started = time.perf_counter()
             assert store.list_keys() != []
+            order.append("list")
             assert store.issue_key("agent-b") is not None
+            order.append("mint")
             assert store.rotate_key(issued.key_id) is not None
-            elapsed = time.perf_counter() - started
-            assert elapsed < 1.0, f"admin ops blocked {elapsed:.2f}s behind the derivation"
+            order.append("rotate")
         finally:
             release.set()
             verifier.join(10)
             assert not verifier.is_alive()
     finally:
         store.close()
+
+    exit_at = order.index("derive-exit")
+    admin = [index for index, step in enumerate(order) if step in {"list", "mint", "rotate"}]
+    assert admin, f"no admin op ran: {order}"
+    assert max(admin) < exit_at, (
+        f"an admin op waited on the in-flight derivation instead of running beside it: {order}"
+    )
 
 
 def test_revocation_during_derivation_does_not_grant(tmp_path, monkeypatch):
