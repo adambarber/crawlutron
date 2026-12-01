@@ -223,6 +223,7 @@ class TestAsyncDeadlineBinding:
             await client.aclose()
 
         assert response.request_id == "abc"
+        assert harness.requested_timeouts == [300.0, 300.0]
 
     @pytest.mark.asyncio
     async def test_expiry_refusal_is_not_a_raw_timeout(self):
