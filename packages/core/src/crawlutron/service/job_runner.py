@@ -423,7 +423,13 @@ async def resume_job(
                     await scope.stop(handle, Grace(wedge_grace_seconds))
                 except ScopeRefused:
                     # Predecessor still running; do not start a duplicate runner.
-                    # Propagate a retryable state so the caller can retry later.
+                    # Revert status to PAUSED so the caller can retry later.
+                    await job_store.aset_status(
+                        job_id,
+                        JobStatus.PAUSED,
+                        expected=JobStatus.RUNNING,
+                        claimed_by=token,
+                    )
                     return "busy"
         start_job(
             job_id,

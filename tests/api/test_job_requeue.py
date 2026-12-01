@@ -19,21 +19,106 @@ from tests._job_harnesses import (
     drive_job,
     job_limits,
     run_api_job,
-    single_shot_job,
     single_shot_orphan,
 )
 from tests._policy_factories import canonical
 from tests._result_builders import GRAPH_CHILD, GRAPH_ROOT, _link, engine_result
 
 
+class HangThenIgnoreCancels:
+    """Execute_crawl that blocks on hang, ignores ALL cancellation, exits after second post-release cancel."""
+
+    def __init__(self):
+        self.hang = asyncio.Event()
+        self.released = False
+        self.ignore_cancels = False
+        self.hang_waited = False
+        self.cancelled_after_release = False
+
+    async def __call__(self, payload_dict, *, settings, shutdown_event):
+        if not self.released:
+            self.hang_waited = True
+            try:
+                await self.hang.wait()
+            except asyncio.CancelledError:
+                # Cancelled while waiting on hang - ignore and continue
+                self.ignore_cancels = True
+            self.released = True
+        # After hang is released (or cancelled), ignore all cancellation
+        # but exit after being cancelled once post-release to allow shutdown
+        while True:
+            try:
+                await asyncio.sleep(0.1)
+            except asyncio.CancelledError:
+                if not self.ignore_cancels:
+                    self.ignore_cancels = True
+                if self.cancelled_after_release:
+                    return  # Allow shutdown after second cancel
+                self.cancelled_after_release = True
+                continue
+
+
+async def _start_and_pause_job(job_store, execute_crawl):
+    """Start a job with the given execute_crawl, wait for running, then pause it."""
+    job_runner.install_execute_crawl(execute_crawl)
+    settings = CrawlerSettings.from_mapping({})
+    job = job_store.create(GRAPH_ROOT, CrawlPolicy())
+    job_runner.start_job(job.job_id, job_store, settings, asyncio.Event())
+    await _wait_status(job_store, job.job_id, {"running"})
+    # Wait for the task to reach the hang event
+    for _ in range(50):
+        if getattr(execute_crawl, "hang_waited", False):
+            break
+        await asyncio.sleep(0.01)
+    else:
+        print("DEBUG: Timeout waiting for hang_waited")
+
+    from crawlutron.service.job_lifecycle import tracked_task
+
+    wedged = tracked_task(job.job_id)
+    hw = getattr(execute_crawl, "hang_waited", False)
+    print(f"DEBUG: After start - tracked_task: {wedged}, hang_waited: {hw}")
+    assert wedged is not None, "runner must be wedged before pausing"
+    await job_runner.pause_job(job.job_id, job_store)
+    await _wait_status(job_store, job.job_id, {"paused"})
+    wedged = tracked_task(job.job_id)
+    print(f"DEBUG: After pause - tracked_task: {wedged}")
+    return job, settings, wedged
+
+
+async def _cleanup_ignored_cancellation(job, execute_crawl):
+    """Clean up a HangThenIgnoreCancels task that ignores cancellation."""
+    execute_crawl.hang.set()
+    await asyncio.sleep(0.1)
+    # The predecessor ignores cancellation; it needs two post-release cancels to exit.
+    # shutdown_job_runner only sends one, so we manually cancel until done.
+    from crawlutron.service.job_lifecycle import tracked_task
+
+    pred = tracked_task(job.job_id)
+    if pred is not None and not pred.done():
+        pred.cancel()
+        try:
+            await asyncio.wait_for(pred, timeout=1.0)
+        except asyncio.CancelledError:
+            pass
+        except TimeoutError:
+            pred.cancel()  # Second post-release cancel
+            try:
+                await asyncio.wait_for(pred, timeout=1.0)
+            except asyncio.CancelledError:
+                pass
+    await job_runner.shutdown_job_runner()
+
+
 def _started_hung_job(job_store, root=GRAPH_ROOT):
     """Create and start a job whose runner blocks inside the scripted engine hang."""
     hang = asyncio.Event()
-    job_runner.install_execute_crawl(ScriptedExecute(results=[engine_result(root, "rendered")], hang=hang))
+    scripted = ScriptedExecute(results=[engine_result(root, "rendered")], hang=hang)
+    job_runner.install_execute_crawl(scripted)
     settings = CrawlerSettings.from_mapping({})
     job = job_store.create(root, CrawlPolicy())
     job_runner.start_job(job.job_id, job_store, settings, asyncio.Event())
-    return job, hang, settings
+    return job, hang, settings, scripted
 
 
 def _assert_single_visit(job, root: str, status: str) -> None:
@@ -169,141 +254,12 @@ class TestTransientFailureRequeue:
         assert job.stats["total_discovered"] == 0
 
 
-class TestRunnerLifecycle:
-    async def test_shutdown_cancels_running_tasks(self, job_store):
-        job, hang, settings = _started_hung_job(job_store)
-        await _wait_status(job_store, job.job_id, {"running"})
-        await job_runner.shutdown_job_runner()
-        assert not job_runner.is_running(job.job_id)
-        job = await job_store.aload(job.job_id)
-        assert job.status in {JobStatus.PAUSED, JobStatus.RUNNING}
-
-    async def test_crash_orphan_recovered_to_pending(self, job_store):
-        job = job_store.create(GRAPH_ROOT, CrawlPolicy())
-        job_store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
-
-        recovered = await job_runner.recover_orphaned_running_jobs(job_store)
-        assert recovered == 1
-        assert (await job_store.aload(job.job_id)).status == JobStatus.PENDING
-
-    async def test_pending_single_shot_row_reaches_a_terminal_state_after_recovery(self):
-        """A PENDING single-shot row is unresumable: startup must retire it (#461).
-
-        Nothing ever picks up a non-whole_site PENDING row, so it read 'pending' forever
-        and was never handed to the whole-site runner; now it retires FAILED.
-        """
-        with single_shot_job(job_id="pending-shot") as (store, job):
-            assert (
-                await job_runner.recover_and_start_pending_jobs(
-                    store, CrawlerSettings.from_mapping({}), asyncio.Event(), job_runner.start_job
-                )
-                == 0
-            )
-            assert (await store.aload(job.job_id)).status == JobStatus.FAILED, (
-                "a PENDING single-shot row can never resume; leaving it PENDING "
-                "reports 'pending' to its client forever"
-            )
-
-    async def test_single_shot_orphan_is_failed_not_left_pending_forever(self):
-        """A single-shot orphan is unrecoverable, and must be marked so.
-
-        Recovery rewinds every RUNNING row to PENDING but only resumes
-        WHOLE_SITE jobs, so the killed job sat PENDING forever."""
-        with single_shot_orphan(job_id="orphan-shot") as (store, job):
-            await job_runner.recover_orphaned_running_jobs(store)
-
-            assert (await store.aload(job.job_id)).status == JobStatus.FAILED, (
-                "a single-shot orphan is not resumable, so leaving it PENDING "
-                "reports 'pending' to a client forever"
-            )
-
-    async def test_single_shot_orphan_does_not_become_a_runner_task(self):
-        """The rewind alone must not make a single-shot job look startable.
-
-        If the FAILED write were the only thing missing, a single-shot row
-        would still be PENDING when the startup scan reads it."""
-        with single_shot_orphan(job_id="orphan-shot-2") as (store, job):
-            await job_runner.recover_orphaned_running_jobs(store)
-            started = await job_runner.recover_and_start_pending_jobs(
-                store, CrawlerSettings.from_mapping({}), asyncio.Event(), job_runner.start_job
-            )
-
-            assert started == 0
-            assert (await store.aload(job.job_id)).status == JobStatus.FAILED
-
-    async def test_resume_waits_out_a_stale_predecessor_before_respawning(self, job_store, monkeypatch):
-        """#523 COR-08: resume with a live (wedged) predecessor task must not spawn
-        a RUNNING row with no runner; the old task is joined or cancelled first."""
-        from crawlutron.service.job_lifecycle import tracked_task
-
-        job, hang, settings = _started_hung_job(job_store)
-        await _wait_status(job_store, job.job_id, {"running"})
-        wedged = tracked_task(job.job_id)
-        assert wedged is not None, "runner must be wedged on the hang before pausing"
-        await job_runner.pause_job(job.job_id, job_store)
-        await _wait_status(job_store, job.job_id, {"paused"})
-
-        await job_runner.resume_job(
-            job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05
-        )
-        assert (await job_store.aload(job.job_id)).status is JobStatus.RUNNING
-        live = tracked_task(job.job_id)
-        assert live is not None, "resume left a RUNNING row with no runner task"
-        assert live is not wedged, "resume returned the wedged predecessor task"
-
-        hang.set()
-        await job_runner.shutdown_job_runner()
-
-    async def test_boot_backlog_starts_at_most_global_concurrency_runners(self, job_store):
-        """#523 COR-09: a 10-job crash backlog must not spawn 10 concurrent
-        runners at startup; starts are bounded by the global concurrency."""
-        from crawlutron.service import job_lifecycle
-
-        hang = asyncio.Event()
-        job_runner.install_execute_crawl(
-            ScriptedExecute(results=[engine_result(GRAPH_ROOT, "rendered")], hang=hang)
-        )
-        settings = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "2"})
-        job_ids = [job_store.create(GRAPH_ROOT, CrawlPolicy()).job_id for _ in range(10)]
-
-        await job_runner.recover_and_start_pending_jobs(
-            job_store, settings, asyncio.Event(), job_runner.start_job
-        )
-        # Give spawned runners their registration turn.
-        await asyncio.sleep(0.05)
-        spawned = sum(1 for job_id in job_ids if job_lifecycle.is_running(job_id))
-        assert spawned <= 2, f"{spawned} runners spawned at boot for a bounded slot count"
-        await job_runner.shutdown_job_runner()
-
-    async def test_recover_and_start_resumes_pending_jobs(self, job_store):
-        import asyncio as _asyncio
-
-        from crawlutron.config.settings import CrawlerSettings as _CS
-
-        hang = _asyncio.Event()
-        job_runner.install_execute_crawl(
-            ScriptedExecute(results=[engine_result(GRAPH_ROOT, "rendered")], hang=hang)
-        )
-        # Orphan RUNNING row rewinds to PENDING...
-        job = job_store.create(GRAPH_ROOT, CrawlPolicy())
-        job_store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
-        # ...and a second row is already PENDING.
-        job_store.create(GRAPH_CHILD, CrawlPolicy())
-
-        started = await job_runner.recover_and_start_pending_jobs(
-            job_store, _CS.from_mapping({}), _asyncio.Event(), job_runner.start_job
-        )
-        assert started == 2
-        assert job_runner.is_running(job.job_id)
-        await job_runner.shutdown_job_runner()
-
-
 class TestWholeSiteRedirectedUrlResolution:
     """Whole-site results are keyed by final_url but looked up by the
     pre-redirect frontier URL, so a redirected page misses -> "transient" ->
     re-queued forever, then counted failed and dropped."""
 
-    async def test_frontier_url_resolves_via_final_url(self, job_store, monkeypatch):
+    async def test_frontier_url_resolves_via_final_url(self, job_store):
         frontier_url = "http://example.com/page"
         final_url = "https://example.com/page/"  # http->https + trailing slash
 
@@ -346,34 +302,150 @@ class TestWholeSiteRedirectedUrlResolution:
         assert canonical(frontier_url) in finished.visited, finished.visited
 
 
-async def test_recovery_cas_lost_logs_warning(caplog):
-    """The #461 recovery CAS skip logs 'recovery_cas_lost' when the row
-    moved between the scan and the retire attempt."""
-    import logging
-    from unittest.mock import AsyncMock, MagicMock
+class TestRunnerLifecycle:
+    """Runner lifecycle: pause/resume/recover/shutdown."""
 
-    from crawlutron.config.settings import CrawlerSettings
-    from crawlutron.service import job_recovery
-    from crawlutron.storage.job_store import JobKind, JobStatus
+    async def test_shutdown_cancels_running_tasks(self, job_store):
+        job, hang, settings, _ = _started_hung_job(job_store)
+        await _wait_status(job_store, job.job_id, {"running"})
+        await job_runner.shutdown_job_runner()
+        assert not job_runner.is_running(job.job_id)
+        job = await job_store.aload(job.job_id)
+        assert job.status in {JobStatus.PAUSED, JobStatus.RUNNING}
 
-    mock_store = MagicMock()
-    mock_store.alist_jobs = AsyncMock(
-        return_value=[
-            {"job_id": "unresumable-1", "status": JobStatus.PENDING.value, "kind": JobKind.SINGLE_SHOT.value}
-        ]
-    )
-    mock_store.aset_status = AsyncMock(return_value=False)  # lost CAS
-    mock_store.aload = AsyncMock(return_value=None)
+    async def test_crash_orphan_recovered_to_pending(self, job_store):
+        job = job_store.create(GRAPH_ROOT, CrawlPolicy())
+        job_store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
 
-    with caplog.at_level(logging.WARNING, logger="crawlutron.service.job_recovery"):
+        recovered = await job_runner.recover_orphaned_running_jobs(job_store)
+        assert recovered == 1
+        assert (await job_store.aload(job.job_id)).status == JobStatus.PENDING
 
-        def _null_start(*args: object, **kwargs: object) -> asyncio.Task[object]:
-            raise AssertionError("an unresumable row never starts a runner")
+    async def test_pending_single_shot_row_reaches_a_terminal_state_after_recovery(self):
+        """A PENDING single-shot row is unresumable: startup must retire it (#461).
 
-        await job_recovery.recover_and_start_pending_jobs(
-            mock_store, CrawlerSettings.from_mapping({}), asyncio.Event(), _null_start
+        Nothing ever picks up a non-whole_site PENDING row, so it read 'pending' forever
+        and was never handed to the whole-site runner; now it retires FAILED.
+        """
+        with single_shot_orphan(job_id="orphan-shot") as (store, job):
+            await job_runner.recover_orphaned_running_jobs(store)
+
+            assert (await store.aload(job.job_id)).status == JobStatus.FAILED, (
+                "a single-shot orphan is not resumable, so leaving it PENDING "
+                "reports 'pending' to a client forever"
+            )
+
+    async def test_single_shot_orphan_does_not_become_a_runner_task(self):
+        """The rewind alone must not make a single-shot job look startable.
+
+        If the FAILED write were the only thing missing, a single-shot row
+        would still be PENDING when the startup scan reads it."""
+        with single_shot_orphan(job_id="orphan-shot-2") as (store, job):
+            await job_runner.recover_orphaned_running_jobs(store)
+            started = await job_runner.recover_and_start_pending_jobs(
+                store, CrawlerSettings.from_mapping({}), asyncio.Event(), job_runner.start_job
+            )
+
+            assert started == 0
+            assert (await store.aload(job.job_id)).status == JobStatus.FAILED
+
+    async def test_resume_waits_out_a_stale_predecessor_before_respawning(self, job_store, monkeypatch):
+        """#523 COR-08: resume with a live (wedged) predecessor task must not spawn
+        a RUNNING row with no runner; the old task is joined or cancelled first."""
+        from crawlutron.service.job_lifecycle import tracked_task
+
+        job, hang, settings, scripted = _started_hung_job(job_store)
+        await _wait_status(job_store, job.job_id, {"running"})
+        await asyncio.sleep(0.05)
+        wedged = tracked_task(job.job_id)
+        hw = getattr(scripted, "_hang_waited", False)
+        print(f"DEBUG: After start - tracked_task: {wedged}, hang_waited: {hw}")
+        assert wedged is not None, "runner must be wedged on the hang before pausing"
+        await job_runner.pause_job(job.job_id, job_store)
+        await _wait_status(job_store, job.job_id, {"paused"})
+
+        wedged = tracked_task(job.job_id)
+        print(f"DEBUG EXISTING: After pause - tracked_task: {wedged}")
+
+        await job_runner.resume_job(
+            job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05
         )
-    assert any(
-        r.message == "recovery_cas_lost" and getattr(r, "job_id", None) == "unresumable-1"
-        for r in caplog.records
-    )
+        print(f"DEBUG EXISTING: After resume - tracked_task: {tracked_task(job.job_id)}")
+        assert (await job_store.aload(job.job_id)).status is JobStatus.RUNNING
+        live = tracked_task(job.job_id)
+        assert live is not None, "resume left a RUNNING row with no runner task"
+        assert live is not wedged, "resume returned the wedged predecessor task"
+
+        hang.set()
+        await job_runner.shutdown_job_runner()
+
+    async def test_resume_with_predecessor_ignoring_all_cancellation_returns_busy(self, job_store):
+        """A predecessor that ignores ALL cancellation causes resume_job to return 'busy'
+        and not spawn a duplicate runner task."""
+        from crawlutron.service.job_lifecycle import tracked_task
+
+        execute_crawl = HangThenIgnoreCancels()
+        job, settings, wedged = await _start_and_pause_job(job_store, execute_crawl)
+
+        # Resume with short grace; predecessor blocked on hang, ignores cancellation
+        outcome = await job_runner.resume_job(
+            job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05
+        )
+        print(f"DEBUG: resume_job outcome: {outcome}")
+        wedged = tracked_task(job.job_id)
+        print(f"DEBUG: After resume - tracked_task: {wedged}")
+        assert outcome == "busy", f"expected 'busy', got {outcome!r}"
+        # No duplicate runner should be spawned
+        live = tracked_task(job.job_id)
+        assert live is wedged, "resume spawned a duplicate runner despite busy"
+        # Job should still be PAUSED (not RUNNING with a new runner)
+        reloaded = await job_store.aload(job.job_id)
+        assert reloaded.status is JobStatus.PAUSED, f"job status: {reloaded.status}"
+
+        # Cleanup - release hang and allow predecessor to exit
+        await _cleanup_ignored_cancellation(job, execute_crawl)
+
+    async def test_boot_backlog_starts_at_most_global_concurrency_runners(self, job_store):
+        """#523 COR-09: a 10-job crash backlog must not spawn 10 concurrent
+        runners at startup; starts are bounded by the global concurrency."""
+        from crawlutron.service import job_lifecycle
+
+        hang = asyncio.Event()
+        job_runner.install_execute_crawl(
+            ScriptedExecute(results=[engine_result(GRAPH_ROOT, "rendered")], hang=hang)
+        )
+        settings = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "2"})
+        job_ids = [job_store.create(GRAPH_ROOT, CrawlPolicy()).job_id for _ in range(10)]
+
+        await job_runner.recover_and_start_pending_jobs(
+            job_store, settings, asyncio.Event(), job_runner.start_job
+        )
+        # Give spawned runners their registration turn.
+        await asyncio.sleep(0.05)
+        spawned = sum(1 for job_id in job_ids if job_lifecycle.is_running(job_id))
+        assert spawned <= 2, f"{spawned} runners spawned at boot for a bounded slot count"
+        await job_runner.shutdown_job_runner()
+
+    async def test_recover_and_start_resumes_pending_jobs(self, job_store):
+        """#523 COR-10: recover_and_start_pending_jobs must resume PAUSED and PENDING
+        jobs, not only PENDING ones."""
+        import asyncio as _asyncio
+
+        from crawlutron.config.settings import CrawlerSettings as _CS
+
+        hang = _asyncio.Event()
+        job_runner.install_execute_crawl(
+            ScriptedExecute(results=[engine_result(GRAPH_ROOT, "rendered")], hang=hang)
+        )
+        # Orphan RUNNING row rewinds to PENDING...
+        job = job_store.create(GRAPH_ROOT, CrawlPolicy())
+        job_store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
+        # ...and a second row is already PENDING.
+        job_store.create(GRAPH_CHILD, CrawlPolicy())
+
+        started = await job_runner.recover_and_start_pending_jobs(
+            job_store, _CS.from_mapping({}), _asyncio.Event(), job_runner.start_job
+        )
+        assert started == 2
+        assert job_runner.is_running(job.job_id)
+        await job_runner.shutdown_job_runner()

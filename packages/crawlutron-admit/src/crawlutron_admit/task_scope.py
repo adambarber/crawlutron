@@ -114,7 +114,7 @@ class TaskScope:
     stays registered and the slot is held until the task completes.
     """
 
-    __slots__ = ("_granted", "_registry", "_grace", "_handles", "_stopped", "_counter")
+    __slots__ = ("_granted", "_registry", "_grace", "_handles", "_stopped", "_released", "_counter")
 
     def __init__(self, *, granted: Granted | None, registry: NamedRegistry, grace: Grace) -> None:
         self._granted = granted
@@ -122,6 +122,7 @@ class TaskScope:
         self._grace = grace
         self._handles: dict[str, Handle] = {}
         self._stopped: set[str] = set()
+        self._released: set[str] = set()
         self._counter = 0
 
     @classmethod
@@ -155,7 +156,10 @@ class TaskScope:
         )
 
     def _release_handle(self, handle_id: str) -> None:
-        """Release the registry slot for a completed handle and mark it stopped."""
+        """Release the registry slot for a completed handle exactly once."""
+        if handle_id in self._released:
+            return
+        self._released.add(handle_id)
         if handle_id in self._handles:
             del self._handles[handle_id]
         self._stopped.add(handle_id)
@@ -189,11 +193,11 @@ class TaskScope:
         return self._register(task)
 
     def stop_now(self, handle: Handle) -> None:
-        """Cancel a task; if already done, claim+release; otherwise release via done callback."""
+        """Cancel a task; if already done, release via door; otherwise release via done callback."""
         if not self._claim(handle):
             return
         if handle.task.done():
-            self._registry.release()
+            self._release_handle(handle.id)
         else:
             handle.task.cancel()
             self._schedule_release_on_done(handle)
@@ -223,14 +227,14 @@ class TaskScope:
                 limit=self._registry.limit,
                 retry_after=Duration(grace.value),
             )
-        # Task completed within grace: claim and release (if not already released by done callback)
+        # Task completed within grace: claim and release via door (idempotent)
         if self._claim(handle):
-            self._registry.release()
+            self._release_handle(handle.id)
         with contextlib.suppress(Exception, asyncio.CancelledError):
             handle.task.result()
 
     async def _wait_handle(self, handle: Handle) -> None:
-        """Wait for a handle's task to complete, then release its slot if not already released."""
+        """Wait for a handle's task to complete, then release its slot via the idempotent door."""
         if handle.id in self._stopped:
             return
         if handle.id not in self._handles:
@@ -238,9 +242,9 @@ class TaskScope:
         handle.task.cancel()
         with contextlib.suppress(Exception, asyncio.CancelledError):
             await handle.task
-        # Only release if we successfully claim (handle not already released via done callback)
+        # Release via the idempotent door
         if self._claim(handle):
-            self._registry.release()
+            self._release_handle(handle.id)
 
     async def __aenter__(self) -> TaskScope:
         return self
