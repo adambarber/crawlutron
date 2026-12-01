@@ -13,15 +13,6 @@ from tests.chokepoint_walks import offender_at
 from tests.invariants._clock_family import suite_trees, wall_names, wall_read
 from tests.rules import Bites, Registry, Rule, Silent
 
-# Wall reads here are arrangement (state construction, never asserted on) or
-# sanctioned bounds. The table only ever shrinks: a row deleted here is the ratchet.
-_EXEMPT = frozenset(
-    {
-        "tests/test_safe_regex.py",  # native C-loop timeout bound, marked
-        "tests/extraction/test_llm_format.py",  # linear-scan budgets, marked
-    }
-)
-
 
 def _marked(node, parent_class=None) -> bool:
     """``wall_assertion`` via get_closest_marker semantics: test or its class."""
@@ -54,10 +45,9 @@ def _wall_assertion_offenders(tree: ast.Module, path: pathlib.Path) -> Iterator[
     flake-seed class. A read assigned first and asserted later is matched by
     following the read's name to its uses in asserts and comparisons."""
     relative = path.relative_to(REPO_ROOT).as_posix()
-    if relative in _EXEMPT or not relative.startswith("tests/"):
+    if not relative.startswith("tests/"):
         return
-    # The law governs the test suite's timelines, not production's; the two
-    # marked files carry sanctioned native bounds.
+    # The law governs the test suite's timelines, not production's.
     wall = wall_names(tree)
     for scope, fn in _test_defs(tree):
         if _marked(fn, scope):

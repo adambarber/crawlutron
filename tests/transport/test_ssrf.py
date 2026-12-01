@@ -285,26 +285,35 @@ class TestDegradedResolverFailsClosed:
             resolve_and_pin_host(url)
 
     def test_unbounded_resolution_is_bounded_by_the_dns_budget(self, monkeypatch):
-        # A hung resolver must surface as the fail-closed ValueError within the
-        # dns_wait_for budget (#383), never wait unbounded on the caller's thread.
+        # The observable is ABANDONMENT: the refusal returns while the resolver is
+        # still parked inside getaddrinfo, so no elapsed time is bet.
         import threading
-        import time
+
+        from tests._clocks import HANG_GUARD_SECONDS
+
+        in_resolve = threading.Event()
+        release = threading.Event()
 
         def tiny_wait(timeout_seconds):
             return 0.1
 
         def hung(host, *args, **kwargs):
-            threading.Event().wait(timeout=1.0)
+            in_resolve.set()
+            release.wait(HANG_GUARD_SECONDS)
             raise AssertionError("resolver should have been abandoned")
 
         block_private_targets(monkeypatch)
         monkeypatch.setattr(http_mod, "dns_wait_for", tiny_wait)
         monkeypatch.setattr(http_mod.socket, "getaddrinfo", hung)
-        started = time.monotonic()
-        with pytest.raises(ValueError, match="cannot resolve hostname"):
-            resolve_and_pin_host(canonical("http://bfg-bounded.example/"))
-        # Unbounded would block >=1s on the hung resolver; the budget abandons at 0.1s.
-        assert time.monotonic() - started < 0.9, "the resolve was not bounded by the DNS budget"
+        try:
+            with pytest.raises(ValueError, match="cannot resolve hostname"):
+                resolve_and_pin_host(canonical("http://bfg-bounded.example/"))
+            assert in_resolve.is_set(), "the resolver never dialled; the bound was never exercised"
+            assert not release.is_set(), (
+                "the resolve returned only after the resolver came back: nothing bounded it"
+            )
+        finally:
+            release.set()
 
 
 class TestSsrfDnsPinning:

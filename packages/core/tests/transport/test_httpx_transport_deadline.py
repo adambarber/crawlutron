@@ -7,11 +7,11 @@ httpx's own timeout never trips; only the end-to-end deadline ends the hop.
 from __future__ import annotations
 
 import asyncio
-import time
+import contextlib
 
 import pytest
 
-from crawlutron.transport import http_client_pool
+from crawlutron.transport import http_client_pool, httpx_transport
 from crawlutron.transport.httpx_transport import HttpxTransport
 from crawlutron.transport.transport import FetchRequest, FetchResult
 from crawlutron_admit import Count, Duration
@@ -21,8 +21,7 @@ from tests._timing_harnesses import await_until
 
 _DRIP_INTERVAL = 0.25
 _READ_TIMEOUT = 0.30
-_DEADLINE_FACTOR = 8  # CI-load headroom on the asserted end-to-end bound
-_WAIT_FOR_BOUND = 5.0  # outer guard; must exceed the asserted bound
+_WAIT_FOR_BOUND = 5.0  # outer hang guard; never asserted against
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +49,20 @@ async def _quick_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWri
     await reader.read(1)
     writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nab")
     await writer.drain()
+
+
+class _DeadlineSpy:
+    """Records every end-to-end deadline the transport opens, then behaves exactly
+    like ``asyncio.timeout``: the budget handed to the wrapper is the observable."""
+
+    def __init__(self) -> None:
+        self.budgets: list[float | None] = []
+        # Captured before the patch lands: the module patch is global to asyncio.
+        self._real = asyncio.timeout
+
+    def timeout(self, delay: float | None) -> contextlib.AbstractAsyncContextManager:
+        self.budgets.append(delay)
+        return self._real(delay)
 
 
 @pytest.mark.real_sleeps
@@ -93,18 +106,21 @@ class TestDripFeedEndToEndDeadline:
             server.close()
             await server.wait_closed()
 
-    async def test_drip_feed_fails_within_end_to_end_deadline(self):
-        """Drip stays under the read timeout; the hop still ends at the deadline."""
-        started = time.monotonic()
-        try:
+    async def test_drip_feed_fails_within_end_to_end_deadline(self, monkeypatch):
+        """Drip stays under the read timeout; the hop still ends at the deadline.
+
+        The transport opens a wrapper carrying the caller's own budget, and the hop
+        raises instead of returning a body; an unwrapped hop records nothing.
+        """
+        spy = _DeadlineSpy()
+        monkeypatch.setattr(httpx_transport.asyncio, "timeout", spy.timeout)
+        with pytest.raises(TimeoutError):
             await self._fetch(_drip_handler)
-        except TimeoutError:
-            elapsed = time.monotonic() - started
-            assert elapsed < _READ_TIMEOUT * _DEADLINE_FACTOR, (
-                f"hop held for {elapsed:.2f}s: no end-to-end deadline"
-            )
-            return
-        pytest.fail("fetch did not raise: the drip feeder held the hop past the deadline")
+        assert len(spy.budgets) == 1, f"the hop opened {len(spy.budgets)} deadlines, not one: {spy.budgets}"
+        budget = spy.budgets[0]
+        assert budget is not None and 0 < budget <= _READ_TIMEOUT, (
+            f"the hop's end-to-end deadline was not the caller's budget: {budget}"
+        )
 
     async def test_fast_response_returns_within_deadline(self):
         """A prompt response still completes normally (no false positive)."""

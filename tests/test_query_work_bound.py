@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import time
 from urllib.parse import parse_qsl
 
 import pytest
 
+import safe_url.normalized_url as normalized_url
 from safe_url.normalized_url import NormalizedUrl, admit_with_reason
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
@@ -101,10 +101,21 @@ def test_blank_fields_count_toward_the_field_cap() -> None:
     assert _reason("&".join(["a="] * (QUERY_FIELD_CAP + 1))) == "invalid_url"
 
 
-def test_hostile_query_work_is_bounded() -> None:
-    """Kills mutant: the unbounded 400 KB / 100k-field parse on the event loop."""
+def test_hostile_query_work_never_reaches_the_parser(monkeypatch) -> None:
+    """Kills mutant: the unbounded 400 KB parse. The caps refuse the hostile shape
+    before any parse runs, so the parser sees it zero times while the same door
+    still parses an in-cap query exactly once."""
     query = "&".join(["a=1"] * 100_000)
     assert len(query) > QUERY_CHAR_CAP
-    started = time.monotonic()
+    parsed: list[str] = []
+    original = normalized_url.parse_qsl
+
+    def counting(q, *args, **kwargs):
+        parsed.append(q)
+        return original(q, *args, **kwargs)
+
+    monkeypatch.setattr(normalized_url, "parse_qsl", counting)
     assert _reason(query) == "invalid_url"
-    assert time.monotonic() - started < 1.0
+    assert parsed == [], f"the hostile query reached the parser {len(parsed)} time(s)"
+    assert _admit("a=1").query == "a=1"
+    assert parsed == ["a=1"], f"the in-cap query was parsed {len(parsed)} time(s), not once"

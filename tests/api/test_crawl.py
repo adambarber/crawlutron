@@ -1,19 +1,19 @@
 """End-to-end /v1/crawl behavior against a real local HTTP server (no mocks)."""
 
-import asyncio
 import json
-import time
 
 import pytest
 
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.json_value import JsonValue
+from crawlutron.storage.job_store import TERMINAL_STATUSES
 from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
 from tests._assertions import (
     accepted_crawl,
     assert_result_failed,
     browser_integration_test,
     completed_crawl,
+    poll_until,
     poll_webhook_delivery,
     submit_async_crawl,
     wire_dict,
@@ -36,6 +36,28 @@ EXAMPLE_SCOPE = r"^https://example\.com"
 
 #: Room for 100 links and one level of depth, so the scope is the only thing deciding what comes back.
 WIDE_LIMITS: JsonValue = {"max_discovered_links": 100, "max_depth": 1}
+
+#: The statuses a job settles in, read off the store's own set rather than re-spelled.
+SETTLED_STATUSES = frozenset(status.value for status in TERMINAL_STATUSES)
+
+
+async def _terminal_status(client, job_id: str) -> str | None:
+    """Poll one job's status over HTTP until it settles, then return that status.
+
+    The poll yields on the CONDITION (``poll_until``'s own guard bounds it), so no
+    test here guesses at a wall-clock deadline for how long a crawl takes.
+    """
+    status: str | None = None
+
+    async def _settled() -> bool:
+        nonlocal status
+        response = await client.get(f"/v1/jobs/{job_id}")
+        assert response.status_code == 200, response.text
+        status = response.json()["status"]
+        return status in SETTLED_STATUSES
+
+    await poll_until(_settled, timeout=60.0, message=f"job {job_id} never reached a terminal state")
+    return status
 
 
 class TestCrawlApi(_AsgiEndpointTests):
@@ -372,16 +394,9 @@ class TestJobApi(_AsgiEndpointTests):
         assert resp.status_code == 200, resp.text
         job_id = resp.json()["job_id"]
 
-        # Wait for the runner to reach a terminal state.
-        deadline = time.monotonic() + 15.0
-        status = None
-        while time.monotonic() < deadline:
-            job_resp = await self.client.get(f"/v1/jobs/{job_id}")
-            assert job_resp.status_code == 200, job_resp.text
-            status = job_resp.json()["status"]
-            if status in {"completed", "failed", "cancelled"}:
-                break
-            await asyncio.sleep(0.05)
+        # The runner reaches a terminal state; the wait yields on the CONDITION, so
+        # it never bets on how long the crawl takes.
+        status = await _terminal_status(self.client, job_id)
         assert status == "completed", status
 
         # State inspection of directly-persisted rows still works

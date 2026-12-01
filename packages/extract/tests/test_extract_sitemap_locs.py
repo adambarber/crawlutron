@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import time
-
+import crawlutron_extract.sitemap as sitemap
 from crawlutron_extract import ExtractLimits, extract_sitemap_locs
 
 
@@ -139,7 +138,12 @@ def test_large_input_completes_and_is_correct():
     ]
 
 
-def test_doubling_loc_count_grows_linearly_not_quadratically():
+def test_doubling_loc_count_doubles_the_admissions_not_their_cost(monkeypatch):
+    """Doubling the loc count doubles the admissions and the resolved sets alike:
+    every loc is admitted exactly once, so a rescan of already-seen output (the
+    quadratic mutant) admits more than one per loc. No seconds are measured.
+    """
+
     def build(count: int) -> str:
         parts = ["<sitemapindex>"]
         for i in range(count):
@@ -147,18 +151,40 @@ def test_doubling_loc_count_grows_linearly_not_quadratically():
         parts.append("</sitemapindex>")
         return "".join(parts)
 
-    small_xml = build(3000)
-    limits = ExtractLimits(max_links=6000)
-    t0 = time.perf_counter()
-    _, s_small = extract_sitemap_locs(small_xml, limits=limits)
-    t1 = time.perf_counter()
-    large_xml = build(6000)
-    t2 = time.perf_counter()
-    _, s_large = extract_sitemap_locs(large_xml, limits=limits)
-    t3 = time.perf_counter()
-    assert len(s_small) == 3000
-    assert len(s_large) == 6000
-    small_dt = t1 - t0
-    large_dt = t3 - t2
-    # Linear growth: 2x input must be well under 4x time (quadratic ~4x).
-    assert large_dt < 4.0 * small_dt + 1.0, f"not linear: {small_dt:.3f}s -> {large_dt:.3f}s"
+    admitted: list[str] = []
+    original = sitemap.resolve_or_admit
+
+    def counting(raw, base):
+        admitted.append(raw)
+        return original(raw, base)
+
+    monkeypatch.setattr(sitemap, "resolve_or_admit", counting)
+    _, small = extract_sitemap_locs(build(3_000), limits=ExtractLimits(max_links=6_000))
+    small_admissions = len(admitted)
+    admitted.clear()
+    _, large = extract_sitemap_locs(build(6_000), limits=ExtractLimits(max_links=6_000))
+    large_admissions = len(admitted)
+
+    assert len(small) == 3_000 and len(large) == 6_000
+    assert small_admissions == 3_000, f"one admission per loc expected, saw {small_admissions}"
+    assert large_admissions == 6_000, f"one admission per loc expected, saw {large_admissions}"
+    assert large_admissions == 2 * small_admissions
+
+
+def test_doubled_input_keeps_the_same_leading_and_trailing_locs():
+    """Structural equality at both sizes: the first and last resolved locs are the
+    same URLs regardless of how many are between them."""
+
+    def build(count: int) -> str:
+        return (
+            "<urlset>"
+            + "".join(f"<url><loc>http://example.com/{i}</loc></url>" for i in range(count))
+            + "</urlset>"
+        )
+
+    small, _ = extract_sitemap_locs(build(500), limits=ExtractLimits(max_links=6_000))
+    large, _ = extract_sitemap_locs(build(1_000), limits=ExtractLimits(max_links=6_000))
+
+    assert [str(loc) for loc in small[:2]] == [str(loc) for loc in large[:2]]
+    assert str(small[-1]) == "http://example.com/499"
+    assert str(large[-1]) == "http://example.com/999"

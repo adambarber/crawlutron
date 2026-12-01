@@ -45,11 +45,13 @@ def test_sibling_time_sleep_monkeypatch_cannot_starve_the_real_one(monkeypatch):
 
 
 @pytest.mark.real_sleeps
-def test_time_sleep_is_real_after_a_sibling_monkeypatch():
-    # Boundary: fast mode OFF means real time.sleep, not a no-op left bound.
-    started = time.monotonic()
+def test_time_sleep_is_real_after_a_sibling_monkeypatch(monkeypatch):
+    # Boundary: fast mode OFF means the real primitive took the request, never
+    # the fast-mode no-op. The REQUEST is the observable, not elapsed time.
+    requests: list[float] = []
+    monkeypatch.setattr(cf, "_REAL_TIME_SLEEP", requests.append)
     time.sleep(0.01)
-    assert time.monotonic() - started >= 0.005, "time.sleep did not sleep"
+    assert requests == [0.01], f"the real time.sleep never took the request: {requests}"
 
 
 @pytest.mark.real_sleeps
@@ -59,11 +61,18 @@ async def test_deadline_refusal_survives_a_sibling_sleep_monkeypatch(monkeypatch
     import crawlutron_rest.api.middleware as mw
 
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
+    genuine = cf._ORIGINAL_ASYNCIO_SLEEP
+    requests: list[float] = []
+
+    async def recording(delay=None, *args, **kwargs):
+        if delay is not None:
+            requests.append(delay)
+        await genuine(delay if delay is not None else 0)
+
+    monkeypatch.setattr(cf, "_ORIGINAL_ASYNCIO_SLEEP", recording)
 
     async def dribble() -> Message:
-        started = time.monotonic()
         await asyncio.sleep(0.01)
-        assert time.monotonic() - started >= 0.005, "asyncio.sleep did not sleep"
         return {"type": "http.request", "body": b"X", "more_body": True}
 
     request = make_request([], headers=[(b"content-length", b"100")], receive=dribble)
@@ -73,8 +82,8 @@ async def test_deadline_refusal_survives_a_sibling_sleep_monkeypatch(monkeypatch
             request, refuse_never("refused bodies never reach the app"), max_bytes=1024
         )
 
-    import asyncio as _a
-
-    response = await _a.wait_for(probe(), timeout=5.0)
+    response = await asyncio.wait_for(probe(), timeout=5.0)
     assert response.status_code == 413
     assert response.headers["Connection"] == "close"
+    # The dribble's own sleep reached the real primitive; it was not zeroed.
+    assert 0.01 in requests, f"the real asyncio.sleep never took a dribble: {requests}"
