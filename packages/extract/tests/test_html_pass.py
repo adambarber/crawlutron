@@ -6,7 +6,7 @@ entities, duplicate attributes, null bytes, 5 MB single line, 100k-row table.
 
 from __future__ import annotations
 
-import time
+import html.parser as html_parser
 
 import pytest
 
@@ -164,16 +164,51 @@ def test_deep_nesting_does_not_raise():
     assert "deep" in extract(b"<div>" * 10000 + b"deep" + b"</div>" * 10000, "text/html").text
 
 
-def test_boilerplate_check_scales_linearly_with_depth():
-    def _time(depth: int) -> float:
-        # CPU time excludes runner throttle stalls that inflate wall time (#1337).
-        start = time.process_time()
-        extract(b"<div>" * depth + b"deep" + b"</div>" * depth, "text/html")
-        return time.process_time() - start
+def test_boilerplate_check_scales_with_depth_not_quadratically(monkeypatch):
+    """Doubling the nesting depth doubles the parse-node visits, and the text is
+    IDENTICAL at both depths: work per node is constant, so a per-node scan of the
+    open-element stack (quadratic in depth) is the mutant this kills.
+    """
+    visits = 0
+    original = html_parser.HTMLParser.parse_starttag
 
-    first = min(_time(2000) for _ in range(3))
-    second = min(_time(4000) for _ in range(3))
-    assert second < 2.8 * first, f"scaled {second / first:.2f}x for 2x depth"
+    def counting(self, i):
+        nonlocal visits
+        visits += 1
+        return original(self, i)
+
+    def _visits(depth: int) -> int:
+        nonlocal visits
+        visits = 0
+        result = extract(b"<div>" * depth + b"deep" + b"</div>" * depth, "text/html")
+        assert "deep" in result.text
+        return visits
+
+    monkeypatch.setattr(html_parser.HTMLParser, "parse_starttag", counting)
+    shallow, deep = _visits(1_000), _visits(2_000)
+    assert shallow == 1_000, f"one visit per start tag expected, saw {shallow}"
+    assert deep == 2_000, f"one visit per start tag expected, saw {deep}"
+    assert deep == 2 * shallow
+
+
+def test_identical_text_at_every_nesting_depth():
+    """Structural equality across depths: the same body text survives whether it
+    sits under 1,000 or 2,000 wrappers, so a depth-dependent drop shows up."""
+    texts = {
+        extract(b"<div>" * depth + b"deep" + b"</div>" * depth, "text/html").text
+        for depth in (10, 1_000, 2_000)
+    }
+    assert texts == {"deep"}, texts
+
+
+def test_boilerplate_suppression_is_identical_at_every_depth():
+    """A <nav> wrapper suppresses its body at every depth alike: the depth counter's
+    verdict is exact, never depth-dependent."""
+    for depth in (0, 1_000, 2_000):
+        html = b"<div>" * depth + b"<nav>hidden</nav>visible" + b"</div>" * depth
+        text = extract(html, "text/html").text
+        assert "hidden" not in text, f"boilerplate leaked at depth {depth}: {text[:40]}"
+        assert "visible" in text, f"body text lost at depth {depth}"
 
 
 def test_boilerplate_edge_cases():

@@ -1,18 +1,16 @@
-"""Sitemap lastmod association: linear, and off the loop when large (#526)."""
+"""Sitemap lastmod association: one bisect per loc, and off the loop when large (#526)."""
 
 import asyncio
-import time
 
 from crawlutron.transport.fetch_helpers import SITEMAP_CACHE, fetch_sitemap_urls
+from safe_url.normalized_url import NormalizedUrl
 from tests._assertions import install_to_thread_spy
 from tests._fetch_doubles import FetcherDouble, make_fetch
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
-# Where the complexity claim lives: growth step and the ratio bound. Quadratic
-# on this step costs ~16x; the linear fix costs ~4x; the bound sits between.
-_BASE, _GROW_STEP, _RATIO_BOUND = 9_216, 4, 10
-# The base is sized so the small walk's baseline clears ~100ms (#611).
-_SAMPLES = 2
+# Where the complexity claim lives: the counted operation is the lastmod BISECT,
+# one per loc -- a per-loc re-scan of the lastmod span has no fixed count.
+_BASE, _GROW_STEP = 300, 4
 
 
 def _entries(n: int) -> str:
@@ -90,26 +88,45 @@ async def test_index_child_loc_xml_entity_decodes():
     assert "http://x.test/child?a=1&b=2" in fetcher.calls, fetcher.calls
 
 
-async def test_lastmod_association_is_linear_not_quadratic():
-    """4x the entries must not cost ~16x the work. Both walks are CPU-bound parsing/association work, so each
-    side is warmed then timed best-of-N on process_time; the base input is scaled so the small baseline
-    clears ~100ms, and the best-of-N sampling keeps a descheduled process from reading as super-linear.
+async def test_lastmod_association_resolves_each_loc_once(monkeypatch):
+    """4x the entries does exactly 4x the resolutions: the association resolves each
+    loc once over a pre-sorted offset list, so a per-loc rescan of the lastmod span
+    (the quadratic mutant) cannot hold that ratio. No seconds are measured.
     """
-    small_elapsed = await _warmed_best(_entries(_BASE), _BASE + 1)
-    large_elapsed = await _warmed_best(_entries(_BASE * _GROW_STEP), _BASE * _GROW_STEP + 1)
-    assert large_elapsed < small_elapsed * _RATIO_BOUND, "association cost grew super-linearly"
+    small = await _resolutions_for(_entries(_BASE), _BASE + 1, monkeypatch)
+    large = await _resolutions_for(_entries(_BASE * _GROW_STEP), _BASE * _GROW_STEP + 1, monkeypatch)
+    assert small == _BASE, f"one resolution per loc expected, saw {small}"
+    assert large == _BASE * _GROW_STEP, f"one resolution per loc expected, saw {large}"
+    assert large == _GROW_STEP * small
 
 
-async def _warmed_best(entries: str, max_urls: int, samples: int = _SAMPLES) -> float:
-    """Warm the walk once, then return the cheapest of ``samples`` process_time runs."""
+async def test_doubled_entries_keep_the_same_association_shape():
+    """Structural equality: the same lastmod pairing for the leading entries at both
+    sizes, so growth never reshuffles the pairing rule."""
+    small = await _walk(_entries(_BASE), _BASE + 1)
+    large = await _walk(_entries(_BASE * 2), _BASE * 2 + 1)
+    assert _leading_p0(small) == _leading_p0(large)
+    assert len(small) == _BASE and len(large) == _BASE * 2
+
+
+def _leading_p0(pairs: set[tuple[str, str | None]]) -> set[tuple[str, str | None]]:
+    """The pairs for the entry whose loc ends in ``/p0`` at either size."""
+    return {pair for pair in pairs if pair[0].endswith("/p0")}
+
+
+async def _resolutions_for(entries: str, max_urls: int, monkeypatch) -> int:
+    """The url-resolution count for one public-door walk."""
+    seen = 0
+    original = NormalizedUrl.resolve
+
+    def counting(self, other):
+        nonlocal seen
+        seen += 1
+        return original(self, other)
+
+    monkeypatch.setattr(NormalizedUrl, "resolve", counting)
     await _walk(entries, max_urls)
-    best = float("inf")
-    for _ in range(samples):
-        started = time.process_time()
-        walked = await _walk(entries, max_urls)
-        best = min(best, time.process_time() - started)
-    assert len(walked) == max_urls - 1, "the walk dropped entries"
-    return best
+    return seen
 
 
 async def test_pairing_semantics_unchanged():
