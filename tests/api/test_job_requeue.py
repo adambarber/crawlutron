@@ -91,22 +91,18 @@ async def _cleanup_ignored_cancellation(job, execute_crawl):
     execute_crawl.hang.set()
     await asyncio.sleep(0.1)
     # The predecessor ignores cancellation; it needs two post-release cancels to exit.
-    # shutdown_job_runner only sends one, so we manually cancel until done.
+    # shutdown_job_runner only sends one, so we send a second via the mediated door.
+    job_runner.cancel_job_task(job.job_id)
     from crawlutron.service.job_lifecycle import tracked_task
 
     pred = tracked_task(job.job_id)
     if pred is not None and not pred.done():
-        pred.cancel()
         try:
-            await asyncio.wait_for(pred, timeout=1.0)
+            await asyncio.wait([pred], timeout=1.0)
         except asyncio.CancelledError:
             pass
         except TimeoutError:
-            pred.cancel()  # Second post-release cancel
-            try:
-                await asyncio.wait_for(pred, timeout=1.0)
-            except asyncio.CancelledError:
-                pass
+            pass
     await job_runner.shutdown_job_runner()
 
 
