@@ -590,7 +590,6 @@ with `422`.
 │   ├── core/
 │   │   └── src/crawlutron/   # core engine: admission kernel, models, transport, storage, service, …
 │   │       ├── api/          # door-plane handler bodies (crawl_endpoint, render_endpoint, map_endpoint)
-│   │       ├── cli/          # crawler CLI entry points
 │   │       ├── config/       # env.py + settings.py (CRAWLUTRON_* environment surface)
 │   │       ├── discovery/    # /v1/capabilities, /v1/agent-hints, /.well-known
 │   │       ├── extraction/   # bounded shaping over crawlutron-extract (packages/extract)
@@ -606,14 +605,16 @@ with `422`.
 │   │       ├── transport/    # http.py, browser.py, document.py, content_cache.py, scheduler.py, robots.py
 │   │       └── vocabulary/   # taxonomy.py (classification enum), strategy names
 │   ├── rest/
-│   │   └── src/crawlutron_rest/   # REST facade: FastAPI app + routers + CLI
+│   │   └── src/crawlutron_rest/   # REST facade: FastAPI app + routers
 │   │       ├── main.py        # FastAPI factory (lifespan, app.state, router wiring)
-│   │       ├── api/           # one router per concern (crawl, jobs, watches, keys, metrics, policy-suggestions, …)
-│   │       └── cli/           # CLI entry (__main__, output, docker, client)
+│   │       └── api/           # one router per concern (crawl, jobs, watches, keys, metrics, policy-suggestions, …)
 │   ├── mcp/
 │   │   └── src/crawlutron_mcp/  # MCP 2026-07-28 endpoint (protocol, tools, server)
 │   └── sdk/
 │       └── src/crawlutron_sdk/  # client SDK mirroring the REST wire surface
+├── apps/                 # runnable app members (they consume packages, never the reverse)
+│   └── cli/
+│       └── src/crawlutron_cli/  # the `crawl` console script: thin HTTP client for the service
 ├── tests/                # Behavior tests (no mocks; real HTTP + real Camoufox)
 ├── docs/                 # Reviews, testing guide, agent contract (docs/references/)
 ├── scripts/run-tests.sh  # Full battery entrypoint (mirrored by make targets)

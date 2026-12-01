@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-from crawlutron_rest.cli.__main__ import (
+from crawlutron_cli.__main__ import (
     DEFAULT_DEEP_CRAWL_BFS_DEPTH,
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SIGINT,
@@ -21,7 +21,7 @@ from crawlutron_rest.cli.__main__ import (
     EXIT_USAGE,
     run_crawl,
 )
-from crawlutron_rest.cli.client import CrawlClient
+from crawlutron_cli.client import CrawlClient
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -87,9 +87,9 @@ def _run(capture: list[httpx.Request], argv: list[str], api_key: str | None = No
 
 def test_cli_package_has_no_admission_policy_or_ssrf_imports():
     """Contract pin: the CLI package imports no admission/SSRF/policy validation internals."""
-    import crawlutron_rest.cli
+    import crawlutron_cli
 
-    package = os.path.dirname(crawlutron_rest.cli.__file__)
+    package = os.path.dirname(crawlutron_cli.__file__)
     forbidden = (
         "crawlutron.admission",
         "safe_url.host_policy",
@@ -122,9 +122,7 @@ def test_cli_imports_no_crawlutron_mcp_symbol():
     Service bring-up (deployment.py) now lives in crawlutron.core, so the
     CLI's __main__ sources no crawlutron_mcp symbol at module scope.
     """
-    sources = discovered_files(
-        REPO_ROOT, "packages/rest/src/crawlutron_rest/cli/__main__.py", include_content=True
-    )
+    sources = discovered_files(REPO_ROOT, "apps/cli/src/crawlutron_cli/__main__.py", include_content=True)
     assert len(sources) == 1, f"expected exactly one cli __main__, found {sorted(sources)}"
     (path, text) = next(iter(sources.items()))
     assert "crawlutron_mcp" not in text, f"{path} still references crawlutron_mcp"
@@ -219,7 +217,7 @@ def test_golden_body_printed_byte_for_byte(capsys):
 def _inject_mock_transport(monkeypatch, transport: httpx.MockTransport) -> None:
     """Patch httpx.Client (as imported by CrawlClient) so run_crawl's
     client=None path constructs a CrawlClient that sends through ``transport``."""
-    import crawlutron_rest.cli.client as client_module
+    import crawlutron_cli.client as client_module
 
     real = client_module.httpx.Client
 
@@ -394,13 +392,13 @@ def test_trace_prints_trace_after_crawl(capsys):
 
 
 def test_main_with_no_args_returns_usage():
-    from crawlutron_rest.cli.__main__ import main
+    from crawlutron_cli.__main__ import main
 
     assert main([]) == EXIT_USAGE
 
 
 def test_main_help_returns_zero():
-    from crawlutron_rest.cli.__main__ import main
+    from crawlutron_cli.__main__ import main
 
     assert main(["--help"]) == EXIT_SUCCESS
 

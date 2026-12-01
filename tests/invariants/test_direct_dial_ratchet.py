@@ -22,7 +22,7 @@ _SANCTIONED_APP = frozenset(
         # The proxy dials the pinned IP; its dial is the door, not a bypass.
         "packages/core/src/crawlutron/transport/egress_proxy.py",
         # Inbound-to-service SDK/CLI clients do not make the service's egress.
-        "packages/rest/src/crawlutron_rest/cli/client.py",
+        "apps/cli/src/crawlutron_cli/client.py",
     }
 )
 # Runtime sidecars dial fixed configured targets; ops tools dial TO the service.

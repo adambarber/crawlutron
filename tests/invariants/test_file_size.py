@@ -16,6 +16,7 @@ LIMIT = 500
 #: Files over the ceiling per root. Exact both ways; a split wave lowers it here.
 #: Keyed by declared scan root -- a missing root fails loud, not silently empty.
 _BUDGETS = {
+    "apps/cli": 0,
     "packages/core": 0,
     "packages/crawlutron-admit": 0,
     "packages/extract": 0,

@@ -29,7 +29,7 @@ _SANCTIONED_CONSTRUCTION = frozenset(
 _ALLOWLISTED_CONSUMERS = frozenset(
     {
         "packages/sdk/src/crawlutron_sdk/client.py",
-        "packages/rest/src/crawlutron_rest/cli/client.py",
+        "apps/cli/src/crawlutron_cli/client.py",
     }
 )
 

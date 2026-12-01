@@ -157,6 +157,20 @@ def test_every_generated_edge_names_both_endpoints() -> None:
     assert not malformed, f"dangling module graph edges: {malformed[:3]}"
 
 
+def test_two_modules_sharing_a_short_label_stay_distinct_nodes() -> None:
+    """The label shortener drops the import prefix; two members with a same-named
+    submodule would fuse into one node and silently merge their edges."""
+    graph = {
+        "crawlutron_cli.client": {"httpx"},
+        "crawlutron_sdk.client": {"pydantic"},
+    }
+    edges = module_graph.mermaid(graph).splitlines()[1:]
+    assert sorted(edge.strip() for edge in edges) == [
+        "crawlutron_cli_client --> httpx",
+        "crawlutron_sdk_client --> pydantic",
+    ], edges
+
+
 def test_building_the_graph_reads_each_directory_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Directory-read counter: each directory is listed once per graph build.
 

@@ -168,8 +168,8 @@ def _capture_handler(capture: list[httpx.Request], response: httpx.Response):
 
 
 def _run_cli(capture: list[httpx.Request], argv: list[str]) -> int:
-    from crawlutron_rest.cli.__main__ import run_crawl
-    from crawlutron_rest.cli.client import CrawlClient
+    from crawlutron_cli.__main__ import run_crawl
+    from crawlutron_cli.client import CrawlClient
 
     handler = _capture_handler(
         capture, httpx.Response(200, json={"request_id": "r1", "success": True, "results": []})

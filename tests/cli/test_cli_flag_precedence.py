@@ -11,12 +11,12 @@ import json
 import httpx
 import pytest
 
-from crawlutron_rest.cli.__main__ import (
+from crawlutron_cli.__main__ import (
     DEFAULT_BASE_URL,
     EXIT_SUCCESS,
     run_crawl,
 )
-from crawlutron_rest.cli.client import CrawlClient
+from crawlutron_cli.client import CrawlClient
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -50,7 +50,7 @@ class _RecordingCrawlClient:
 def _run_resolved(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> tuple[int, _RecordingCrawlClient]:
     """Run run_crawl with its OWN client construction, capturing the resolved args."""
     _RecordingCrawlClient.instances.clear()
-    monkeypatch.setattr("crawlutron_rest.cli.__main__.CrawlClient", _RecordingCrawlClient)
+    monkeypatch.setattr("crawlutron_cli.__main__.CrawlClient", _RecordingCrawlClient)
     code = run_crawl(argv, client=None)
     fake = _RecordingCrawlClient.instances[-1]
     return code, fake

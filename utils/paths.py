@@ -254,13 +254,17 @@ def _import_root(name: str) -> pathlib.Path:
     return hits[0]
 
 
-def _app_roots() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path]:
+def _app_roots() -> tuple[pathlib.Path, ...]:
+    """Every app-surface import root: the packages the gates govern behaviour on."""
     return (
         _import_root("crawlutron"),
         _import_root("crawlutron_admit"),
         _import_root("crawlutron_rest"),
         _import_root("crawlutron_mcp"),
         _import_root("safe_url"),
+        # The CLI app is a client of the service, never a rest layer: it is an app
+        # surface, so moving it out of packages/rest must not move it out of the gates.
+        _import_root("crawlutron_cli"),
     )
 
 
@@ -274,7 +278,7 @@ _DERIVATIONS: Mapping[str, Callable[[], object]] = MappingProxyType(
         "MCP_ROOT": lambda: _app_roots()[3],
         "SDK_ROOT": lambda: _import_root("crawlutron_sdk"),
         "SAFE_URL_ROOT": lambda: _app_roots()[4],
-        "APP_ROOTS": lambda: tuple(_app_roots()[i] for i in (0, 1, 2, 3, 4)),
+        "APP_ROOTS": _app_roots,
         "TRANSPORT_DIR": lambda: _app_roots()[0] / "transport",
     }
 )

@@ -5,8 +5,8 @@ Frozen contract for `scripts/release/*` entrypoints (to be created by B1) and sc
 ## Workspace surface (derived, not hand-listed)
 
 - Root project: `crawlutron` (static `version = "0.5.2"` at `pyproject.toml:20`; no wheel — workspace container only).
-- Members from `[tool.uv.workspace].members = ["packages/*"]`: core, extract, mcp, rest, safe-url, sdk (six member wheels).
-- Per-package include patterns for coverage are derived from these members (`packages/<name>/src` for each member), never hand-typed.
+- Members from `[tool.uv.workspace].members = ["packages/*", "apps/*"]`: core, extract, mcp, rest, safe-url, sdk, crawlutron-admit (seven library wheels) plus the app members service, mcp and cli (the cli app ships `crawlutron_cli` and the `crawl` console script; service and mcp remain declaration-only until their waves).
+- Per-package include patterns for coverage are derived from these members (`<member>/src` for each member), never hand-typed.
 
 ## scripts/release_roster.py (exists — reference contract)
 

@@ -61,8 +61,8 @@ _EGRESS_FAMILY = frozenset(
 
 _SKIP_EGRESS = frozenset(
     {
-        "packages/rest/src/crawlutron_rest/cli/__main__.py",
-        "packages/rest/src/crawlutron_rest/cli/client.py",
+        "apps/cli/src/crawlutron_cli/__main__.py",
+        "apps/cli/src/crawlutron_cli/client.py",
         "packages/core/src/crawlutron/transport/pooled_clients.py",
         "packages/core/src/crawlutron/transport/pooled_cffi.py",
         "packages/sdk/src/crawlutron_sdk/client.py",

@@ -1192,24 +1192,24 @@ graph LR
     vocabulary_taxonomy_values --> models_crawl_status
     vocabulary_taxonomy_values --> models_crawl_strategy
     vocabulary_taxonomy_values --> vocabulary_taxonomy
-    crawlutron_admit --> errors
+    crawlutron_admit --> crawlutron_admit_errors
     crawlutron_admit --> gate
     crawlutron_admit --> gauge
-    crawlutron_admit --> policy
+    crawlutron_admit --> crawlutron_admit_policy
     crawlutron_admit --> seams
     crawlutron_admit --> task_scope
     crawlutron_admit --> values
-    errors --> values
-    gate --> errors
+    crawlutron_admit_errors --> values
+    gate --> crawlutron_admit_errors
     gate --> gate_decisions
-    gate --> policy
+    gate --> crawlutron_admit_policy
     gate --> seams
     gate --> values
-    gate_decisions --> policy
+    gate_decisions --> crawlutron_admit_policy
     gate_decisions --> seams
     gate_decisions --> values
     gauge --> values
-    policy --> values
+    crawlutron_admit_policy --> values
     seams --> values
     sensing --> sensing_pressure_gates
     sensing --> sensing_pressure_memory
@@ -1219,13 +1219,17 @@ graph LR
     sensing_pressure_memory --> sensing_cgroup_sense
     sensing_pressure_probes --> sensing_cgroup_sense
     task_scope --> values
+    __main__ --> deployment
+    __main__ --> models_crawl_extraction_method
+    __main__ --> httpx
+    crawlutron_cli_client --> httpx
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
     crawlutron_extract --> html_diagnostics
     crawlutron_extract --> js_endpoints
     crawlutron_extract --> limits
     crawlutron_extract --> links
-    crawlutron_extract --> models
+    crawlutron_extract --> crawlutron_extract_models
     crawlutron_extract --> pagination
     crawlutron_extract --> schema
     crawlutron_extract --> sitemap
@@ -1233,7 +1237,7 @@ graph LR
     _extract --> charset
     _extract --> html_pass
     _extract --> limits
-    _extract --> models
+    _extract --> crawlutron_extract_models
     _extract --> office
     _extract --> pdf_pass
     _extract --> text_format
@@ -1267,7 +1271,7 @@ graph LR
     schema --> html_dom
     schema --> html_text
     schema --> limits
-    schema --> models
+    schema --> crawlutron_extract_models
     sitemap --> _html_common
     sitemap --> limits
     sitemap --> text_format
@@ -1544,10 +1548,6 @@ graph LR
     api_watch_router --> api_route_layer
     api_watch_router --> fastapi
     api_watch_router --> host_policy
-    cli___main__ --> deployment
-    cli___main__ --> models_crawl_extraction_method
-    cli___main__ --> httpx
-    cli_client --> httpx
     discovery_agent_hints --> models_agent_hints_payload
     discovery_agent_hints --> models_agent_hints_response
     discovery_agent_hints --> models_crawl_strategy
@@ -1622,13 +1622,13 @@ graph LR
     main --> discovery_capabilities
     main --> discovery_health
     main --> discovery_well_known
-    main --> policy
+    main --> crawlutron_rest_policy
     main --> sweep_lifecycle
     main --> fastapi
     main --> address_class
     main --> starlette
-    policy --> config_policy
-    policy --> config_settings
+    crawlutron_rest_policy --> config_policy
+    crawlutron_rest_policy --> config_settings
     sweep_lifecycle --> service_cache_sweep
     sweep_lifecycle --> service_retention_sweep
     sweep_lifecycle --> service_spill_sweep
@@ -1637,10 +1637,10 @@ graph LR
     sweep_lifecycle --> task_scope
     sweep_lifecycle --> host_policy
     _client_support --> httpx
-    client --> httpx
-    client --> pydantic
-    models --> generated_taxonomies
-    models --> pydantic
+    crawlutron_sdk_client --> httpx
+    crawlutron_sdk_client --> pydantic
+    crawlutron_sdk_models --> generated_taxonomies
+    crawlutron_sdk_models --> pydantic
     safe_url --> address_class
     safe_url --> egress_context
     safe_url --> host_canonical
