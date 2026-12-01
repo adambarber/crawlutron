@@ -9,6 +9,7 @@ import yaml
 
 from tests import _ci_contract as contract
 from tests._clone_funnel_detectors import _is_50_mib_ceiling
+from tests._hook_surface import _assert_no_config_exclude
 from tests._walk_primitives import read_file_text
 from tests._workflow_documents import triggers
 
@@ -90,11 +91,6 @@ def test_a_malformed_on_block_is_still_refused_by_name() -> None:
     assert "an 'on' trigger" in str(refusal.value)
 
 
-@pytest.mark.parametrize(
-    "source",
-    ["x = 1024 + 50", "x = 50 + 1024 * 2", "x = 50 * 1024", "x = 1024 * 50"],
-    ids=["sum", "additive", "missing-factor", "reordered"],
-)
 def _assigned_value(source: str) -> ast.AST:
     """The value expression of the one assignment in a probe source line."""
     statement = ast.parse(source).body[0]
@@ -104,18 +100,42 @@ def _assigned_value(source: str) -> ast.AST:
 
 @pytest.mark.parametrize(
     "source",
-    ["x = 1024 + 50", "x = 50 + 1024 * 2", "x = 50 * 1024", "x = 1024 * 50"],
-    ids=["sum", "additive", "missing-factor", "reordered"],
+    [
+        "x = 1024 + 50",
+        "x = 50 + 1024 * 2",
+        "x = 50 * 1024",
+        "x = 1024 * 50",
+        "x = 5 * 1024 * 1024",
+    ],
+    ids=["sum", "additive", "missing-factor", "two-factors", "wrong-factor"],
 )
 def test_a_decoy_carrying_the_numerals_is_not_the_byte_ceiling(source) -> None:
     """The detector matches the arithmetic, so prose-adjacent numerals no longer fire."""
     assert not _is_50_mib_ceiling(_assigned_value(source))
 
 
-def test_the_real_byte_ceiling_still_matches_however_it_is_written() -> None:
-    """The production arithmetic fires, including across a line break."""
-    for source in ("x = 50 * 1024 * 1024", "x = (50) * (\n 1024\n) * 1024"):
-        assert _is_50_mib_ceiling(_assigned_value(source)), source
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x = 50 * 1024 * 1024",
+        "x = 1024 * 1024 * 50",
+        "x = 1024 * 50 * 1024",
+        "x = 50 * (1024 * 1024)",
+        "x = (50 * 1024) * 1024",
+        "x = 50.0 * 1024 * 1024",
+    ],
+    ids=[
+        "canonical",
+        "reordered-factors",
+        "reordered-middle",
+        "right-grouped",
+        "left-grouped",
+        "float-literal",
+    ],
+)
+def test_the_real_byte_ceiling_still_matches_however_it_is_written(source) -> None:
+    """Multiplication commutes: the ONE product fires in every spelling and grouping."""
+    assert _is_50_mib_ceiling(_assigned_value(source)), source
 
 
 @pytest.mark.parametrize(
@@ -126,7 +146,7 @@ def test_the_real_byte_ceiling_still_matches_however_it_is_written() -> None:
 def test_a_near_total_config_exclude_is_refused(pattern: str) -> None:
     """A denylist missed these spellings; the derived surface check catches every one."""
     with pytest.raises(AssertionError) as refusal:
-        contract._assert_no_config_exclude(f"repos: []\nexclude: '{pattern}'\n")
+        _assert_no_config_exclude(f"repos: []\nexclude: '{pattern}'\n")
     assert "enforcement inputs" in str(refusal.value)
 
 
@@ -137,9 +157,9 @@ def test_a_near_total_config_exclude_is_refused(pattern: str) -> None:
 )
 def test_an_exclude_outside_the_gate_surface_is_admitted(pattern: str) -> None:
     """Excluding a directory no hook judges is legitimate and stays allowed."""
-    contract._assert_no_config_exclude(f"repos: []\nexclude: '{pattern}'\n")
+    _assert_no_config_exclude(f"repos: []\nexclude: '{pattern}'\n")
 
 
 def test_the_shipped_configs_exclude_is_admitted() -> None:
     """The real config passes the strengthened check, so the tightening is not a wall."""
-    contract._assert_no_config_exclude(read_file_text(contract.CONFIG_PATH))
+    _assert_no_config_exclude(read_file_text(contract.CONFIG_PATH))

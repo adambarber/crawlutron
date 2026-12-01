@@ -177,13 +177,24 @@ def _factors(node: ast.AST) -> list[ast.AST]:
     return [node]
 
 
+def _numeric_factors(node: ast.AST) -> list[int | float] | None:
+    """The factors of a ``*`` chain when every one is a numeric literal, else ``None``."""
+    values: list[int | float] = []
+    for factor in _factors(node):
+        value = _constant(factor)
+        if not isinstance(value, (int, float)):
+            return None
+        values.append(value)
+    return values
+
+
 def _is_50_mib_ceiling(node) -> bool:
     """Whether a default value is production's ``50 * 1024 * 1024`` byte ceiling.
 
-    Matched on the arithmetic structure, so a decoy carrying those numerals in
-    another shape (``1024 + 50``, ``50 * 1024``, ``1024 * 50``) no longer fires."""
-    values = [_constant(factor) for factor in _factors(node)]
-    return values == [50, 1024, 1024]
+    Matched as a factor MULTISET: multiplication commutes, so ``1024 * 1024 * 50``
+    is the same ceiling, while ``1024 + 50`` / ``50 * 1024`` never match."""
+    values = _numeric_factors(node)
+    return values is not None and sorted(values) == [50, 1024, 1024]
 
 
 def _scripted_fetcher(node):
