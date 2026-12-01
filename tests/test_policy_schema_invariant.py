@@ -34,6 +34,17 @@ def _tree_decl(rev: str) -> str | None:
 
 
 def test_history_feats_touching_policy_bumped_the_schema_version():
+    """Refuse a shallow clone, which would make this assertion pass over zero commits.
+
+    ``git log`` in a shallow checkout answers with the fetched commits only. The job
+    running this suite must therefore fetch the history it judges (fetch-depth: 0).
+    """
+    if _git("rev-parse", "--is-shallow-repository").strip() == "true":
+        raise AssertionError(
+            f"{SERVICE_ROOT} is a shallow clone, so the policy-schema history gate "
+            "would pass over zero commits; the job running this suite must check out "
+            "full history (fetch-depth: 0)"
+        )
     shas = _git(
         "log",
         "--diff-filter=M",

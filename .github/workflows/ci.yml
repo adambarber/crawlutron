@@ -201,7 +201,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          # The one place the battery needs history: the policy-schema gate in
+          # tests/test_policy_schema_invariant.py reads `git log` over the commits
+          # that touched crawl_policy.py, and a shallow clone makes it pass over
+          # zero commits. It refuses a shallow clone rather than passing empty.
+          fetch-depth: 0
           fetch-tags: false
           persist-credentials: false
       - uses: $/.github/actions/prepare
@@ -363,7 +367,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          # Full history: this job runs the suite through the shared door, and the
+          # policy-schema gate in tests/test_policy_schema_invariant.py walks `git log`
+          # and refuses a shallow clone rather than passing over zero commits.
+          fetch-depth: 0
           fetch-tags: false
           persist-credentials: false
       - uses: $/.github/actions/prepare
@@ -402,7 +409,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          # Full history: the marker below selects ONLY `browser` on a pull request,
+          # but every other trigger runs the whole suite, whose policy-schema gate
+          # walks `git log` and refuses a shallow clone rather than passing over nothing.
+          fetch-depth: 0
           fetch-tags: false
           persist-credentials: false
       - uses: $/.github/actions/prepare
@@ -566,6 +576,12 @@ jobs:
   required:
     name: Required quality gate
     if: ${{ always() }}
+    # Every gate job, and only gates: derived as `jobs` minus the two non-gates
+    # (`changes` produces filter outputs, this aggregate reports on the rest) and
+    # minus everything transitively downstream of this job (publishing reads the
+    # aggregate, it does not report to it). tests/_ci_contract.py derives the same
+    # set from the job graph and fails when this list and that derivation differ, so
+    # a new gate job cannot land invisible to the required check.
     needs:
       - actionlint
       - ruff

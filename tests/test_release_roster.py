@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from scripts.release_roster import released, roster, selected_component
+from tests import _release_tags
 from tests._ci_contract import SERVICE_ROOT
 from tests._release_git import git_env
 from tests.chokepoint_paths import REPO_ROOT
@@ -180,13 +181,14 @@ def test_a_manual_retry_can_publish_an_existing_tag_from_the_fixed_workflow() ->
     dispatch_triggers = workflow_doc.get("on", workflow_doc.get(True))
     tag_input = dispatch_triggers["workflow_dispatch"]["inputs"]["tag"]
     assert tag_input["type"] == "string"
-    refs = [
-        job["steps"][i]["with"]["ref"]
+    # Whitespace in an expression is not significant to GitHub, so compare collapsed.
+    refs = {
+        " ".join(str(job["steps"][i]["with"]["ref"]).split())
         for job in workflow_doc["jobs"].values()
         for i, step in enumerate(job.get("steps", []))
         if "with" in step and "ref" in step["with"]
-    ]
-    assert refs and set(refs) == {"${{ inputs.tag || github.sha }}", "${{ github.sha }}"}
+    }
+    assert refs == {"${{ inputs.tag || github.sha }}", "${{ github.sha }}"}, refs
     # The image job now calls the script; verify the script contains the smoke logic
     image_script = (SERVICE_ROOT / "scripts" / "release" / "image.py").read_text()
     assert "range(60)" in image_script
@@ -198,28 +200,36 @@ def test_a_manual_retry_can_publish_an_existing_tag_from_the_fixed_workflow() ->
     assert released_job["uses"] == "$/.github/workflows/released.yml"
     called = yaml.safe_load(RELEASED_WORKFLOW_PATH.read_text(encoding="utf-8"))
     roster_step = called["jobs"]["released"]["steps"][0]
-    assert roster_step["with"]["ref"] == "${{ inputs.tag || github.sha }}"
+    assert " ".join(str(roster_step["with"]["ref"]).split()) == "${{ inputs.tag || github.sha }}"
     image_job = workflow_doc["jobs"]["image"]
     assert image_job["steps"][0]["with"]["ref"] == "${{ github.sha }}"
 
 
-def test_the_release_trigger_names_component_tags_not_any_dash_vee() -> None:
-    """A wildcard around `-v` would fire on unrelated tags."""
+def test_the_release_trigger_is_the_roster_tag_vocabulary() -> None:
+    """The trigger patterns ARE the roster's: both drift directions fail by name.
+
+    Eight patterns were hand-typed and had already drifted (`crawlutron-admit` had no
+    pattern to fire its release), so the vocabulary derives from each manifest's name.
+    """
     document = yaml.safe_load(RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8"))
     triggers = document.get("on", document.get(True))
-    assert set(triggers["push"]["tags"]) == {
-        "v*",
-        "crawlutron-v*",
-        "crawlutron-cli-app-v*",
-        "crawlutron-core-v*",
-        "crawlutron-extract-v*",
-        "crawlutron-mcp-v*",
-        "crawlutron-mcp-app-v*",
-        "crawlutron-rest-v*",
-        "crawlutron-safe-url-v*",
-        "crawlutron-sdk-v*",
-        "crawlutron-service-app-v*",
-    }
+    declared = triggers["push"]["tags"]
+    assert not _release_tags.undeclared_tag_patterns(declared), (
+        f"release.yml does not fire on every roster tag: {_release_tags.undeclared_tag_patterns(declared)}"
+    )
+    assert not _release_tags.unexpected_tag_patterns(declared), (
+        f"release.yml fires on tags no roster entry publishes: "
+        f"{_release_tags.unexpected_tag_patterns(declared)}"
+    )
+
+
+def test_the_release_trigger_names_no_bare_dash_vee_wildcard() -> None:
+    """A wildcard around `-v` would fire on unrelated tags; each pattern is a full name."""
+    document = yaml.safe_load(RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    triggers = document.get("on", document.get(True))
+    for pattern in triggers["push"]["tags"]:
+        assert pattern == "v*" or pattern.endswith("-v*"), pattern
+        assert pattern.count("*") == 1, pattern
 
 
 def test_an_explicit_tag_resolves_the_roster_without_moving_the_checkout(tmp_path: Path) -> None:

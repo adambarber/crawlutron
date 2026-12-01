@@ -7,7 +7,8 @@ from collections.abc import Mapping
 
 import pytest
 
-from tests._ci_contract import WORKFLOW_PATH, workflow_document
+from tests._ci_contract import WORKFLOW_PATH
+from tests._workflow_documents import workflow_document
 
 ZERO_SHA = "0" * 40
 DEPENDENCY_REVIEW_JOB = "dependency-review"

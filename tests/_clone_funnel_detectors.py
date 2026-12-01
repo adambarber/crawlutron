@@ -163,13 +163,38 @@ def _job_store(node):
     )
 
 
+def _constant(node: ast.AST) -> int | float | str | None:
+    if not isinstance(node, ast.Constant):
+        return None
+    value = node.value
+    return value if isinstance(value, (int, float, str)) else None
+
+
+def _factors(node: ast.AST) -> list[ast.AST]:
+    """The operands of a `*` chain, flattened left to right; anything else is one factor."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        return [*_factors(node.left), *_factors(node.right)]
+    return [node]
+
+
+def _numeric_factors(node: ast.AST) -> list[int | float] | None:
+    """The factors of a ``*`` chain when every one is a numeric literal, else ``None``."""
+    values: list[int | float] = []
+    for factor in _factors(node):
+        value = _constant(factor)
+        if not isinstance(value, (int, float)):
+            return None
+        values.append(value)
+    return values
+
+
 def _is_50_mib_ceiling(node) -> bool:
     """Whether a default value is production's ``50 * 1024 * 1024`` byte ceiling.
 
-    Matched on the arithmetic, not a single literal, so the detector survives a
-    reformat and still fires on a re-derived constant."""
-    dumped = ast.dump(node)
-    return "50" in dumped and "1024" in dumped
+    Matched as a factor MULTISET: multiplication commutes, so ``1024 * 1024 * 50``
+    is the same ceiling, while ``1024 + 50`` / ``50 * 1024`` never match."""
+    values = _numeric_factors(node)
+    return values is not None and sorted(values) == [50, 1024, 1024]
 
 
 def _scripted_fetcher(node):

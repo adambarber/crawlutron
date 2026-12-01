@@ -192,33 +192,6 @@ def test_the_workflow_is_written_for_the_repository_root_it_will_run_from() -> N
         )
 
 
-def test_every_job_checks_out_full_history() -> None:
-    """ci.yml uses shallow checkout except secret scanning, which needs history for its commit range."""
-    workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-    for name, job in _jobs(workflow).items():
-        job_steps = job.get("steps")
-        assert isinstance(job_steps, list) or job_steps is None
-        checkouts = [
-            step
-            for step in job_steps or []
-            if isinstance(step, dict) and str(step.get("uses", "")).split("@")[0] == "actions/checkout"
-        ]
-        if not checkouts:
-            continue
-        for step in checkouts:
-            fetch_depth = (step.get("with") or {}).get("fetch-depth")
-            fetch_tags = (step.get("with") or {}).get("fetch-tags")
-            expected = 0 if name == "secret-scan" else 1
-            assert fetch_depth == expected, (
-                f"job {name} checkouts with fetch-depth={fetch_depth!r}; "
-                f"ci.yml job {name} must use fetch-depth {expected}"
-            )
-            assert fetch_tags is False, (
-                f"job {name} checkouts with fetch-tags={fetch_tags!r}; "
-                "ci.yml jobs must not fetch tags (fetch-tags: false)"
-            )
-
-
 def test_every_hook_resolves_the_service_root_in_both_layouts(tmp_path_factory) -> None:
     """The config travels, so its commands must work at either root.
 

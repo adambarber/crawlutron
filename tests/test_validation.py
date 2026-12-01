@@ -50,9 +50,14 @@ class TestNormalizationGuardMemoization:
     def _spy(self, monkeypatch):
         import crawlutron.config.env as config_env
         import safe_url.host_policy as host_policy
+        import safe_url.process_state as process_state
 
         counts = {"parse": 0, "ip": 0}
 
+        # Cold start on BOTH memos: the host verdict, and the env decision that
+        # lives in the installed context and survives a host-memo reset alone.
+        process_state.reset_all_process_state()
+        configure_app()
         host_policy.reset_private_target_memo()
         real_parse = config_env.parse_bool_value
         real_classify = host_policy.classify
