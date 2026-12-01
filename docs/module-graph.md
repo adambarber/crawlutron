@@ -1650,6 +1650,7 @@ graph LR
     safe_url --> safe_regex
     safe_url --> scope_match
     safe_url --> url_redaction
+    egress_context --> process_state
     host_policy --> address_class
     host_policy --> egress_context
     host_policy --> host_canonical

@@ -363,8 +363,11 @@ def _clear_global_http_state() -> None:
     from safe_url import process_state as safe_url_process_state
     from tests._app_factory import service_app
 
-    process_state.reset_all_process_state()
     safe_url_process_state.reset_all_process_state()
+    process_state.reset_all_process_state()
+    from crawlutron.safety.egress_context import configure_app
+
+    configure_app()
     # The real app's shutdown event is module-global and shared by every ASGI test.
     service_app().state.shutdown_event = asyncio.Event()
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import safe_url.process_state as process_state
+
 DEFAULT_PRIVATE_TARGET_ENV = "SAFE_URL_ALLOW_PRIVATE_TARGETS"
 
 
@@ -30,7 +32,11 @@ class EgressContext:
         object.__setattr__(self, "private_hosts", tuple(hosts))
 
 
-_DEFAULT_CONTEXT = EgressContext()
+# The library default context, captured at import time before any app configures it.
+_LIBRARY_DEFAULT_CONTEXT = EgressContext()
+
+# The current context, initially the library default.
+_DEFAULT_CONTEXT = _LIBRARY_DEFAULT_CONTEXT
 
 
 def default_egress_context() -> EgressContext:
@@ -42,6 +48,20 @@ def configure_egress_context(context: EgressContext) -> None:
     """Install one immutable context for the whole library."""
     global _DEFAULT_CONTEXT
     _DEFAULT_CONTEXT = context
+
+
+def _reset_egress_context() -> None:
+    """Restore the library default context (no injected decision)."""
+    global _DEFAULT_CONTEXT
+    _DEFAULT_CONTEXT = _LIBRARY_DEFAULT_CONTEXT
+
+
+def _has_egress_context_state() -> bool:
+    """Whether an injected context (non-library-default) is currently installed."""
+    return _DEFAULT_CONTEXT is not _LIBRARY_DEFAULT_CONTEXT
+
+
+process_state.register(__name__, _reset_egress_context, _has_egress_context_state)
 
 
 __all__ = [
