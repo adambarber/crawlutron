@@ -1638,7 +1638,8 @@ graph LR
     sweep_lifecycle --> host_policy
     _client_support --> httpx
     crawlutron_sdk_client --> httpx
-    crawlutron_sdk_client --> pydantic
+    client_base --> httpx
+    client_base --> pydantic
     crawlutron_sdk_models --> generated_taxonomies
     crawlutron_sdk_models --> pydantic
     safe_url --> address_class

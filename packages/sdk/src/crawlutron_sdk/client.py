@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Awaitable, Callable
-from typing import Literal, Never, TypedDict, TypeVar
+from typing import Literal
 from urllib.parse import quote
 
 import httpx
-from pydantic import BaseModel
 
-from ._client_support import job_list_query, json_body, payload_dict, retry_wait
-from .errors import CrawlutronAcceptedError, CrawlutronTransportError, error_from_response
+from ._client_support import job_list_query, payload_dict
+from ._deadline import Budget
+from .client_base import _ClientBase
+from .errors import CrawlutronAcceptedError, CrawlutronTransportError
 from .models import (
     AdmitRequest,
     AdmitResponse,
@@ -45,104 +45,31 @@ _DEFAULT_TIMEOUT = 300.0
 
 async def _poll_result(
     request_id: str,
-    fetch: Callable[[], Awaitable[CrawlResponse]],
-    deadline: float | None,
+    fetch: Callable[[float | None], Awaitable[CrawlResponse]],
+    budget: Budget,
     poll_interval: float,
     timeout_factory: Callable[[str], CrawlutronTransportError],
+    async_sleep: Callable[[float], Awaitable[None]],
 ) -> CrawlResponse:
+    """Poll until a terminal result, spending no more than the budget allows."""
     while True:
+        if budget.exhausted():
+            raise timeout_factory(request_id)
+        remaining = budget.remaining()
         try:
-            return await fetch()
+            if remaining is None:
+                return await fetch(None)
+            async with asyncio.timeout(remaining):
+                return await fetch(remaining)
         except CrawlutronAcceptedError:
             pass
-        if deadline is not None and time.monotonic() >= deadline:
-            raise timeout_factory(request_id)
-        await asyncio.sleep(poll_interval)
-
-
-_ModelT = TypeVar("_ModelT", bound=BaseModel)
-
-
-class _ClientKwargs(TypedDict):
-    base_url: str
-    timeout: float | None
-    headers: dict[str, str]
-
-
-class _ClientBase:
-    def __init__(
-        self,
-        *,
-        base_url: str = _DEFAULT_BASE_URL,
-        api_key: str | None = None,
-        timeout: float | None = _DEFAULT_TIMEOUT,
-        transport: httpx.BaseTransport | httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        self._base_url = base_url.rstrip("/")
-        self._api_key = api_key
-        self._timeout = timeout
-        self._transport = transport
-        self._client: httpx.Client | httpx.AsyncClient | None = None
-
-    def _headers(self) -> dict[str, str]:
-        headers: dict[str, str] = {}
-        if self._api_key is not None:
-            headers["X-API-Key"] = self._api_key
-        return headers
-
-    def _client_kwargs(self) -> _ClientKwargs:
-        return {
-            "base_url": self._base_url,
-            "timeout": self._timeout,
-            "headers": self._headers(),
-        }
-
-    def _raise_for_status(
-        self,
-        status_code: int,
-        body: dict[str, object],
-        *,
-        accepted_if_pending: bool = False,
-    ) -> None:
-        """Raise typed errors; with ``accepted_if_pending`` also refuse a 202."""
-        if accepted_if_pending and status_code == 202:
-            raise error_from_response(status_code, body)
-        if status_code < 400:
-            return
-        raise error_from_response(status_code, body)
-
-    def _check(self, response: httpx.Response) -> None:
-        """Raise typed errors for a response with no body to return."""
-        self._raise_for_status(response.status_code, json_body(response))
-
-    def _finish(
-        self,
-        response: httpx.Response,
-        model: type[_ModelT],
-        *,
-        accepted_if_pending: bool = False,
-    ) -> _ModelT:
-        """Validate one response body against ``model`` after status checking."""
-        body = json_body(response)
-        self._raise_for_status(response.status_code, body, accepted_if_pending=accepted_if_pending)
-        return model.model_validate(body)
-
-    def _transport_error(self, error: httpx.HTTPError) -> CrawlutronTransportError:
-        return CrawlutronTransportError(str(error), status_code=None)
-
-    def _transport_failure(self, error: httpx.HTTPError) -> Never:
-        raise self._transport_error(error) from error
-
-    def _make_timeout(self, request_id: str, max_wait: float | None = None) -> CrawlutronTransportError:
-        bound = f" within {max_wait}s" if max_wait is not None else ""
-        return CrawlutronTransportError(
-            f"crawl {request_id} did not reach a terminal state{bound}", status_code=None
-        )
-
-    def _make_wait_deadline(self, max_wait: float | None) -> float | None:
-        if max_wait is not None:
-            return time.monotonic() + max_wait
-        return None
+        except TimeoutError:
+            raise timeout_factory(request_id) from None
+        except CrawlutronTransportError:
+            if not budget.exhausted():
+                raise
+            raise timeout_factory(request_id) from None
+        await async_sleep(budget.cap(poll_interval))
 
 
 class CrawlutronClient(_ClientBase):
@@ -186,19 +113,26 @@ class CrawlutronClient(_ClientBase):
         json: dict[str, object] | None = None,
     ) -> httpx.Response:
         client = await self._get_client()
-        max_retries = 3
-        for attempt in range(max_retries + 1):
+
+        async def send() -> httpx.Response:
             try:
-                response = await client.request(method, path, json=json)
+                return await client.request(method, path, json=json)
             except httpx.HTTPError as error:
                 raise self._transport_error(error) from error
-            if response.status_code in (429, 503):
-                if attempt < max_retries:
-                    await asyncio.sleep(retry_wait(response))
-                    continue
-                break
-            break
-        return response
+
+        return await self._retry_async(send)
+
+    async def _request_within(self, path: str, remaining: float) -> httpx.Response:
+        """One GET bounded by the budget time still unspent."""
+        client = await self._get_client()
+
+        async def send() -> httpx.Response:
+            try:
+                return await client.get(path, timeout=remaining)
+            except httpx.HTTPError as error:
+                raise self._transport_error(error) from error
+
+        return await self._retry_async(send)
 
     async def crawl(self, payload: CrawlRequest) -> CrawlResponse:
         """Synchronous crawl door: returns the unified crawl response."""
@@ -213,7 +147,16 @@ class CrawlutronClient(_ClientBase):
 
     async def get_crawl_result(self, request_id: str) -> CrawlResponse:
         """Retrieve a completed crawl; raises if still accepted (202) or gone (404)."""
-        response = await self._request("GET", f"/v1/crawl/{quote(request_id, safe='')}")
+        return await self._result_within(request_id, None)
+
+    async def _result_within(self, request_id: str, remaining: float | None) -> CrawlResponse:
+        """Fetch one crawl result, bounded by the budget when one is bound."""
+        path = f"/v1/crawl/{quote(request_id, safe='')}"
+        response = (
+            await self._request("GET", path)
+            if remaining is None
+            else await self._request_within(path, remaining)
+        )
         return self._finish(response, CrawlResponse, accepted_if_pending=True)
 
     async def wait_for(
@@ -222,10 +165,11 @@ class CrawlutronClient(_ClientBase):
         """Poll ``get_crawl_result`` until the crawl reaches a terminal state."""
         return await _poll_result(
             request_id,
-            lambda: self.get_crawl_result(request_id),
-            self._make_wait_deadline(max_wait),
+            lambda remaining: self._result_within(request_id, remaining),
+            self._budget(max_wait),
             poll_interval,
             lambda rid: self._make_timeout(rid, max_wait),
+            self._timing.async_sleep,
         )
 
     async def crawl_and_wait(self, payload: CrawlRequest) -> CrawlResponse:
@@ -371,19 +315,26 @@ class CrawlutronClientSync(_ClientBase):
 
     def _request(self, method: str, path: str, *, json: dict[str, object] | None = None) -> httpx.Response:
         client = self._get_client()
-        max_retries = 3
-        for attempt in range(max_retries + 1):
+
+        def send() -> httpx.Response:
             try:
-                response = client.request(method, path, json=json)
+                return client.request(method, path, json=json, timeout=self._timeout)
             except httpx.HTTPError as error:
                 self._transport_failure(error)
-            if response.status_code in (429, 503):
-                if attempt < max_retries:
-                    time.sleep(retry_wait(response))
-                    continue
-                break
-            break
-        return response
+
+        return self._retry(send, self._timing.sleep)
+
+    def _request_within(self, path: str, remaining: float) -> httpx.Response:
+        """One GET bounded by the budget time still unspent."""
+        client = self._get_client()
+
+        def send() -> httpx.Response:
+            try:
+                return client.get(path, timeout=remaining)
+            except httpx.HTTPError as error:
+                self._transport_failure(error)
+
+        return self._retry(send, self._timing.sleep)
 
     def crawl(self, payload: CrawlRequest) -> CrawlResponse:
         response = self._request("POST", "/v1/crawl", json=payload_dict(payload))
@@ -396,22 +347,32 @@ class CrawlutronClientSync(_ClientBase):
 
     def get_crawl_result(self, request_id: str) -> CrawlResponse:
         """Retrieve a completed crawl; raises if still accepted (202) or gone (404)."""
-        response = self._request("GET", f"/v1/crawl/{quote(request_id, safe='')}")
+        return self._result_within(request_id, None)
+
+    def _result_within(self, request_id: str, remaining: float | None) -> CrawlResponse:
+        """Fetch one crawl result, bounded by the budget when one is bound."""
+        path = f"/v1/crawl/{quote(request_id, safe='')}"
+        response = self._request("GET", path) if remaining is None else self._request_within(path, remaining)
         return self._finish(response, CrawlResponse, accepted_if_pending=True)
 
     def wait_for(
         self, request_id: str, *, max_wait: float | None = 60.0, poll_interval: float = 1.0
     ) -> CrawlResponse:
         """Poll ``get_crawl_result`` until the crawl reaches a terminal state."""
-        deadline = self._make_wait_deadline(max_wait)
+        budget = self._budget(max_wait)
         while True:
+            if budget.exhausted():
+                raise self._make_timeout(request_id, max_wait)
+            remaining = budget.remaining()
             try:
-                return self.get_crawl_result(request_id)
+                return self._result_within(request_id, remaining)
             except CrawlutronAcceptedError:
                 pass
-            if deadline is not None and time.monotonic() >= deadline:
-                raise self._make_timeout(request_id, max_wait)
-            time.sleep(poll_interval)
+            except CrawlutronTransportError:
+                if not budget.exhausted():
+                    raise
+                raise self._make_timeout(request_id, max_wait) from None
+            self._timing.sleep(budget.cap(poll_interval))
 
     def admit(self, payload: AdmitRequest) -> AdmitResponse:
         response = self._request("POST", "/v1/admit", json=payload_dict(payload))
