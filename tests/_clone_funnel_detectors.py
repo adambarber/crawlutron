@@ -163,13 +163,27 @@ def _job_store(node):
     )
 
 
+def _constant(node: ast.AST) -> int | float | str | None:
+    if not isinstance(node, ast.Constant):
+        return None
+    value = node.value
+    return value if isinstance(value, (int, float, str)) else None
+
+
+def _factors(node: ast.AST) -> list[ast.AST]:
+    """The operands of a `*` chain, flattened left to right; anything else is one factor."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        return [*_factors(node.left), *_factors(node.right)]
+    return [node]
+
+
 def _is_50_mib_ceiling(node) -> bool:
     """Whether a default value is production's ``50 * 1024 * 1024`` byte ceiling.
 
-    Matched on the arithmetic, not a single literal, so the detector survives a
-    reformat and still fires on a re-derived constant."""
-    dumped = ast.dump(node)
-    return "50" in dumped and "1024" in dumped
+    Matched on the arithmetic structure, so a decoy carrying those numerals in
+    another shape (``1024 + 50``, ``50 * 1024``, ``1024 * 50``) no longer fires."""
+    values = [_constant(factor) for factor in _factors(node)]
+    return values == [50, 1024, 1024]
 
 
 def _scripted_fetcher(node):

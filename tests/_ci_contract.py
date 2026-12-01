@@ -208,10 +208,21 @@ GATE_ENTRY_PROLOGUE = (
 )
 
 
+def _hook_surface() -> tuple[str, ...]:
+    """The paths the hooks must see: every declared enforcement input, at the repository
+    root and under each image root (the two layouts ``scripts/gate`` resolves)."""
+    paths: list[str] = []
+    for name in ENFORCEMENT_INPUTS:
+        paths.append(name)
+        paths.extend(f"{image}/{name}" for image in DOCKER_IMAGES)
+    return tuple(paths)
+
+
 def _assert_no_config_exclude(config: str) -> None:
-    """`exclude: .*` disables every hook -- all files excluded, all hooks Skipped,
-    exit 0 -- so the contract runs the real binary against a synthetic config that
-    replaces the real hooks with `exit 1`, proving a bypass would vanish.
+    """Refuse a config-level ``exclude`` that hides the surface its hooks must judge.
+
+    A denylist only catches the spellings someone thought of, so the test is DERIVED: the
+    compiled pattern runs over the declared enforcement surface and any hit is a defect.
     """
     document = yaml.safe_load(config)
     assert isinstance(document, dict), "the pre-commit config must be a mapping"
@@ -219,20 +230,38 @@ def _assert_no_config_exclude(config: str) -> None:
     if exclude is None:
         return
     assert isinstance(exclude, str), "the pre-commit config exclude must be a string pattern"
-    # `.*` matches every file — total disable. `*.py` matches every Python file — disables every Python-scoped
-    # hook.
-    if exclude in (".*", "*.py", ".*.py$"):
-        raise ValueError(
-            f"config exclude={exclude!r} disables every hook; "
-            "only safe repo dirs (venv, cache, git) may be excluded"
-        )
+    assert exclude.strip(), "the pre-commit config exclude must not be blank"
+    pattern = re.compile(exclude)
+    surface = _hook_surface()
+    assert surface, "the enforcement surface is empty: the exclusion check would pass vacuously"
+    hidden = [path for path in surface if pattern.search(path)]
+    assert not hidden, (
+        f"config exclude={exclude!r} hides {len(hidden)} of {len(surface)} declared enforcement inputs "
+        f"(first: {hidden[0]!r}). A commit weakening a gate would then run no hook for it; "
+        "a config-level exclude may match only paths outside the gate surface"
+    )
+
+
+def _required_location(workflow: str) -> str:
+    """The aggregate as ``file:line``, so a malformed entry names where it sits."""
+    for number, line in enumerate(workflow.splitlines(), 1):
+        if line.strip() == "required:":
+            return f"{WORKFLOW_PATH.name}:{number}"
+    return WORKFLOW_PATH.name
 
 
 def _required_needs(workflow: str) -> set[str]:
+    """The aggregate's needs as strings. A non-string entry is refused by name: the
+    old `str(...)` coercion turned a mapping into a needs edge nothing can satisfy."""
     required = _required_job(workflow)
     needs = required.get("needs")
     assert isinstance(needs, list) and needs, "the required aggregate must declare needs"
-    return {str(job) for job in needs}
+    names = [job for job in needs if isinstance(job, str)]
+    assert len(names) == len(needs), (
+        f"{_required_location(workflow)}: the required aggregate's needs carry a non-string entry: "
+        f"{next(job for job in needs if not isinstance(job, str))!r}"
+    )
+    return set(names)
 
 
 def _required_job(workflow: str) -> dict[str, object]:
@@ -254,10 +283,16 @@ def _required_gate_step(workflow: str) -> dict[str, object]:
 
 
 def _required_steps(workflow: str) -> list[dict[str, object]]:
-    """The required aggregate's steps, as the records their checks read."""
+    """The aggregate's steps, each narrowed to a mapping so a malformed step names the
+    contract instead of raising AttributeError inside the gate-step reader."""
     steps = _required_job(workflow).get("steps")
     assert isinstance(steps, list) and steps, "the required aggregate must declare steps"
-    return steps
+    records = [step for step in steps if isinstance(step, dict)]
+    assert len(records) == len(steps), (
+        f"{_required_location(workflow)}: the required aggregate's steps carry a non-mapping entry: "
+        f"{next(step for step in steps if not isinstance(step, dict))!r}"
+    )
+    return [{str(key): value for key, value in step.items()} for step in records]
 
 
 def job_steps(workflow: str, name: str) -> list[dict[str, object]]:
@@ -415,18 +450,6 @@ def _require_exactly_one_jscpd_gate(config: str) -> tuple[str, dict[str, object]
     return jscpd_id, jscpd
 
 
-def _jobs(workflow: str) -> dict[str, dict[str, object]]:
-    document = yaml.safe_load(workflow)
-    assert isinstance(document, dict), "the workflow must be a mapping"
-    jobs = document.get("jobs")
-    assert isinstance(jobs, dict) and jobs, "the workflow must declare jobs"
-    typed: dict[str, dict[str, object]] = {}
-    for name, job in jobs.items():
-        assert isinstance(job, dict), f"job {name} is not a mapping"
-        typed[str(name)] = job
-    return typed
-
-
 # A syntactically valid pre-commit config carrying a second, QUOTED jscpd hook
 # that would pass a lax threshold; only the quotes tell it from the real config.
 _FIXTURE_FILES = r"^(docker/browser-crawler/)?.*\.py$"
@@ -467,28 +490,13 @@ QUOTED_SECOND_JSCPD_HOOK = (
 _HOOK_MODULE = re.compile(r"\.venv/bin/python -m ([\w.]+)")
 
 
-# Shared workflow-document parsing helpers used by CI enforcement test modules.
-def workflow_document(path: Path) -> dict[object, object]:
-    """One workflow file, parsed. The single reader, so every check sees one shape."""
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert isinstance(document, dict), f"{path.name} is not a workflow"
-    return document
-
-
-def mapping(value: object, what: str) -> dict[str, object]:
-    """A workflow block narrowed to a string-keyed mapping, or a named refusal."""
-    assert isinstance(value, dict), f"the workflow must declare {what}"
-    return {str(key): item for key, item in value.items()}
-
-
-def steps(job: object) -> list[dict[str, object]]:
-    """One job's step records, each narrowed to a string-keyed mapping."""
-    steps = mapping(job, "a job").get("steps")
-    assert isinstance(steps, list)
-    return [mapping(step, "a step") for step in steps]
-
-
-def triggers(document: dict[object, object]) -> dict[str, object]:
-    """The ``on`` block, whichever spelling the YAML parser used for the key."""
-    raw = document.get("on")
-    return mapping(raw if isinstance(raw, dict) else document.get(True), "an 'on' trigger")
+def _jobs(workflow: str) -> dict[str, dict[str, object]]:
+    document = yaml.safe_load(workflow)
+    assert isinstance(document, dict), "the workflow must be a mapping"
+    jobs = document.get("jobs")
+    assert isinstance(jobs, dict) and jobs, "the workflow must declare jobs"
+    typed: dict[str, dict[str, object]] = {}
+    for name, job in jobs.items():
+        assert isinstance(job, dict), f"job {name} is not a mapping"
+        typed[str(name)] = job
+    return typed

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from tests._ci_contract import SERVICE_ROOT, mapping, workflow_document, workflow_files
+from tests._ci_contract import SERVICE_ROOT, workflow_files
+from tests._workflow_documents import mapping, workflow_document
 
 
 def test_every_job_condition_is_one_well_formed_expression() -> None:
