@@ -86,4 +86,4 @@ class TestShutdownRunsEveryStep:
         async with app.router.lifespan_context(app):
             pass
 
-        assert ran == ["cffi", "browser", "gate"]
+        assert ran == ["browser", "cffi", "gate"]
