@@ -30,11 +30,6 @@ dependencies = [
     "uvicorn[standard]==0.54.0",
 ]
 
-[project.scripts]
-# The crawler CLI ships with the REST surface it talks to (a thin HTTP client
-# forwarding to the service). It moved here with the api/main surface in #902.
-crawl = "crawlutron_rest.cli.__main__:main"
-
 [tool.uv.sources]
 # Resolve the sibling wheel from the workspace, not PyPI: core and mcp are
 # members of this workspace and their versions are git-derived at build time.

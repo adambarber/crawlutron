@@ -724,6 +724,16 @@ source = { editable = "packages/crawlutron-admit" }
 name = "crawlutron-cli-app"
 version = "0.1.0"
 source = { editable = "apps/cli" }
+dependencies = [
+    { name = "crawlutron-core" },
+    { name = "httpx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "crawlutron-core", editable = "packages/core" },
+    { name = "httpx", specifier = "==0.28.1" },
+]
 
 [[package]]
 name = "crawlutron-core"

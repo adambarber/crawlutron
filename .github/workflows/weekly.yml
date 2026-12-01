@@ -52,6 +52,7 @@ jobs:
           packages = [
               'crawlutron-admit',
               'crawlutron',
+              'crawlutron_cli',
               'crawlutron_extract',
               'crawlutron_mcp',
               'crawlutron_rest',

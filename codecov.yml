@@ -30,6 +30,9 @@ component_management:
     - component_id: crawlutron_admit
       paths:
         - packages/crawlutron-admit/src/crawlutron_admit/**
+    - component_id: crawlutron_cli
+      paths:
+        - apps/cli/src/crawlutron_cli/**
     - component_id: crawlutron_extract
       paths:
         - packages/extract/src/crawlutron_extract/**

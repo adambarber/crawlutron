@@ -12,12 +12,12 @@ import tomllib
 import pytest
 
 from crawlutron.deployment import DockerStartError, run_up
-from crawlutron_rest.cli.__main__ import (
+from crawlutron_cli.__main__ import (
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SUCCESS,
     EXIT_USAGE,
 )
-from crawlutron_rest.cli.__main__ import (
+from crawlutron_cli.__main__ import (
     run_up as cli_run_up,
 )
 from tests.chokepoint_paths import REPO_ROOT
@@ -265,20 +265,20 @@ def test_mcp_console_script_targets_deployment_helper():
 
 
 def test_cli_console_script_declares_main():
-    """The REST wheel ships ``crawl`` -> crawlutron_rest.cli.__main__:main."""
+    """The CLI app wheel ships ``crawl`` -> crawlutron_cli.__main__:main."""
     texts = discovered_files(
-        REPO_ROOT / "packages" / "rest",
+        REPO_ROOT / "apps" / "cli",
         "pyproject.toml",
         include_content=True,
     )
-    data = tomllib.loads(texts[REPO_ROOT / "packages" / "rest" / "pyproject.toml"])
+    data = tomllib.loads(texts[REPO_ROOT / "apps" / "cli" / "pyproject.toml"])
     scripts = data["project"]["scripts"]
-    assert scripts["crawl"] == "crawlutron_rest.cli.__main__:main"
+    assert scripts["crawl"] == "crawlutron_cli.__main__:main"
 
 
 def test_cli_does_not_redeclare_default_base_url():
     """http://127.0.0.1:8765 is declared once (deployment.py); the CLI imports it."""
-    path = REPO_ROOT / "packages" / "rest" / "src" / "crawlutron_rest" / "cli" / "__main__.py"
+    path = REPO_ROOT / "apps" / "cli" / "src" / "crawlutron_cli" / "__main__.py"
     sources = discovered_files(path.parent, path.name, include_content=True)
     source = sources[path]
     assert "DEFAULT_BASE_URL = " not in source, "__main__.py must not redeclare DEFAULT_BASE_URL"

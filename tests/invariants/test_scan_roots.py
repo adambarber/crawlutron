@@ -24,6 +24,7 @@ def test_scan_roots_equal_every_python_bearing_tree() -> None:
     (test_scan_scope_completeness) exempts this one file by name.
     """
     assert SCAN_ROOTS == (
+        "apps/cli",
         "packages/core",
         "packages/crawlutron-admit",
         "packages/extract",
@@ -97,7 +98,7 @@ def test_scan_roots_never_names_the_member_container(tmp_path: pathlib.Path) -> 
         '[tool.uv.workspace]\nmembers = ["packages/*"]\n',
         encoding="utf-8",
     )
-    assert PACKAGE_ROOTS == package_roots(tmp_path)
+    assert PACKAGE_ROOTS == package_roots()
     assert "packages" not in scan_roots(tmp_path)
     assert set(scan_roots(tmp_path)) == set(package_roots(tmp_path))
 

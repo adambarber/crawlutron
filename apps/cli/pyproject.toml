@@ -9,9 +9,20 @@ description = "The Crawlutron CLI app: owns the crawl console script"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+dependencies = [
+    # The CLI is a thin HTTP client for the service; it imports httpx directly
+    # rather than borrowing the SDK's copy, so the pin is declared here.
+    "httpx==0.28.1",
+    # The `crawl up` door and DEFAULT_BASE_URL live in core's deployment module.
+    "crawlutron-core>=0.4.0.dev0",
+]
+
+[project.scripts]
+# The `crawl` command line: a thin client forwarding to the running service.
+crawl = "crawlutron_cli.__main__:main"
+
+[tool.uv.sources]
+crawlutron-core = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
-# Stage 1 declares identity only: an empty wheel until Stage 2 moves code in.
-# An empty `packages` list is not enough -- hatchling's name heuristic refuses
-# it, so file selection is bypassed outright (the root project's own pattern).
-bypass-selection = true
+packages = ["src/crawlutron_cli"]

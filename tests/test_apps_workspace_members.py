@@ -1,7 +1,4 @@
-"""The uv workspace declares the apps/* members (Stage 1: declare and govern).
-
-Zero code moves: the apps are declaration-only stubs, and these red on main.
-"""
+"""The uv workspace declares the apps/* members and classifies each one honestly."""
 
 from __future__ import annotations
 
@@ -15,9 +12,17 @@ from tests._walk_primitives import (
     workspace_package_dirs,
     workspace_project,
 )
-from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_paths import APP_ROOTS, REPO_ROOT
 
 _APPS = ("apps/service", "apps/cli", "apps/mcp")
+
+#: Each app member and the import root its wheel ships; ``None`` is a declared
+#: stub that ships no python until its own wave fills it.
+_APP_IMPORT_ROOT: dict[str, str | None] = {
+    "apps/cli": "crawlutron_cli",
+    "apps/service": None,
+    "apps/mcp": None,
+}
 
 
 def test_the_workspace_manifest_declares_the_apps_split() -> None:
@@ -30,8 +35,8 @@ def test_the_workspace_manifest_declares_the_apps_split() -> None:
         assert app in expanded, f"the members glob must expand to {app!r}, got {sorted(expanded)}"
 
 
-def test_every_app_member_is_a_declaration_only_stub() -> None:
-    """Stage 1 declares identity without code: name, version, and no python."""
+def test_every_app_member_is_named_and_versioned() -> None:
+    """Every app member is a manifest with a static name and version."""
     for app in _APPS:
         directory = REPO_ROOT / app
         assert (directory / "pyproject.toml").is_file(), f"{app}/pyproject.toml is missing"
@@ -39,7 +44,24 @@ def test_every_app_member_is_a_declaration_only_stub() -> None:
         leaf = app.split("/")[-1]
         assert project.get("name") == f"crawlutron-{leaf}-app", f"{app} must be named crawlutron-{leaf}-app"
         assert isinstance(project.get("version"), str), f"{app} declares no version"
-        assert not _holds_python(directory), f"{app} holds python; Stage 1 declares only"
+
+
+def test_every_app_member_is_classified_by_its_own_manifest() -> None:
+    """An app's manifest states which stage it is in: a stub ships no python and no
+    wheel packages, a real app ships exactly its declared import root. The two halves
+    are checked against the live tree, so an app cannot be in between."""
+    for app, expected in _APP_IMPORT_ROOT.items():
+        directory = REPO_ROOT / app
+        holds_python = _holds_python(directory)
+        shipped = [root for root in import_roots() if root.startswith(f"{app}/")]
+        if expected is None:
+            assert not holds_python, f"{app} holds python but is declared a stub"
+            assert not shipped, f"stub app {app} ships import roots {shipped}"
+        else:
+            assert holds_python, f"{app} ships {expected} but holds no python"
+            assert shipped == [f"{app}/src/{expected}"], (
+                f"{app} must ship exactly {app}/src/{expected}, got {shipped}"
+            )
 
 
 def test_every_workspace_member_is_classified_by_the_packaging_derivation() -> None:
@@ -61,8 +83,45 @@ def test_every_workspace_member_is_classified_by_the_packaging_derivation() -> N
             assert not shipped, f"codeless member {path!r} ships import roots {shipped}"
 
 
+def test_a_python_bearing_app_without_a_wheel_package_reds_the_derivation(tmp_path: pathlib.Path) -> None:
+    """The classification bites: an app holding python but no wheel ``packages`` list
+    derives as a package root shipping no import root, which the member check refuses."""
+    (tmp_path / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["apps/*"]\n')
+    app = tmp_path / "apps" / "cli"
+    (app / "src" / "crawlutron_cli").mkdir(parents=True)
+    (app / "src" / "crawlutron_cli" / "__init__.py").write_text("")
+    (app / "pyproject.toml").write_text(
+        '[project]\nname = "crawlutron-cli-app"\nversion = "0.1.0"\n'
+        "[tool.hatch.build.targets.wheel]\nbypass-selection = true\n"
+    )
+    sibling = tmp_path / "apps" / "svc"
+    (sibling / "src" / "crawlutron_svc").mkdir(parents=True)
+    (sibling / "src" / "crawlutron_svc" / "__init__.py").write_text("")
+    (sibling / "pyproject.toml").write_text(
+        '[project]\nname = "crawlutron-svc-app"\nversion = "0.1.0"\n'
+        '[tool.hatch.build.targets.wheel]\npackages = ["src/crawlutron_svc"]\n'
+    )
+    assert package_roots(tmp_path) == ("apps/cli", "apps/svc")
+    assert import_roots(tmp_path) == ("apps/svc/src/crawlutron_svc",), (
+        "a wheel-less app must ship no import root: the import-name gates would skip it"
+    )
+
+
 def _holds_python(directory: pathlib.Path) -> bool:
     return bool(discovered_files(directory, "*.py"))
+
+
+def test_every_python_bearing_app_is_inside_the_governed_app_surface() -> None:
+    """An app's code must sit inside APP_ROOTS: the behaviour gates (egress, dial,
+    env, redaction) walk only those roots, so an app outside them is scanned by
+    nothing and greens by absence."""
+    governed = set(APP_ROOTS)
+    ungoverned = [
+        root
+        for root in import_roots()
+        if root.startswith("apps/") and (REPO_ROOT / root).is_dir() and REPO_ROOT / root not in governed
+    ]
+    assert not ungoverned, f"python-bearing app roots outside APP_ROOTS: {ungoverned}"
 
 
 def test_every_app_stub_declares_a_readme_that_exists() -> None:

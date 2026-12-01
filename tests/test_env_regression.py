@@ -177,7 +177,7 @@ _ENV_READ_ALLOWANCES: dict[str, int] = {
     # Test-only reset interlock: read at call time, deliberately outside the cache.
     "packages/core/src/crawlutron/config/settings_cache.py": 1,
     # CLI boundary: caller-side auth/endpoint env, not server settings fields.
-    "packages/rest/src/crawlutron_rest/cli/__main__.py": 2,
+    "apps/cli/src/crawlutron_cli/__main__.py": 2,
     # safe_url is standalone (no core dependency); its SSRF escape hatch stays local.
     "packages/safe-url/src/safe_url/host_policy.py": 1,
 }
@@ -230,7 +230,7 @@ def test_direct_env_read_outside_settings_home_is_refused():
 
 def test_env_read_allowance_is_exact_both_ways():
     """An allowance is exact: adding OR deleting a read must move its row."""
-    path = REPO_ROOT / "packages/rest/src/crawlutron_rest/cli/__main__.py"
+    path = REPO_ROOT / "apps/cli/src/crawlutron_cli/__main__.py"
     tree = ast.parse('import os\n\nx = os.getenv("CRAWLUTRON_API_KEY")\n')
     offenders = _env_read_offenders(((path, tree),))
     assert any("allowance is 1, ratchet says 2" in o for o in offenders)

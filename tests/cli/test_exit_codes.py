@@ -10,13 +10,13 @@ import json
 
 import httpx
 
-from crawlutron_rest.cli.__main__ import (
+from crawlutron_cli.__main__ import (
     EXIT_PARTIAL,
     EXIT_PROTOCOL,
     EXIT_SUCCESS,
     run_crawl,
 )
-from crawlutron_rest.cli.client import CrawlClient
+from crawlutron_cli.client import CrawlClient
 
 DEFAULT_URL = "http://127.0.0.1/page"
 

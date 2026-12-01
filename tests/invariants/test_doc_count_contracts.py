@@ -140,7 +140,7 @@ _LIVE_DELETED_METHOD_SOURCES = (
     "packages/core/src/crawlutron/transport/http_classify.py",
     "packages/rest/src/crawlutron_rest/main.py",
     "packages/rest/src/crawlutron_rest/api/crawl_router.py",
-    "packages/rest/src/crawlutron_rest/cli/__main__.py",
+    "apps/cli/src/crawlutron_cli/__main__.py",
     "packages/rest/src/crawlutron_rest/discovery/agent_hints.py",
     "packages/rest/src/crawlutron_rest/discovery/capabilities.py",
     "packages/mcp/src/crawlutron_mcp/registry.py",

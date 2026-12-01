@@ -227,13 +227,22 @@ def report(modules: dict[str, set[str]], importers: dict[str, set[str]]) -> None
 
 
 def mermaid(modules: dict[str, set[str]]) -> str:
-    def node(name: str) -> str:
+    def label(name: str) -> str:
         shortened = name
         for prefix in sorted(_IMPORT_NAMES, key=len, reverse=True):
             if shortened == prefix or shortened.startswith(prefix + "."):
                 shortened = shortened[len(prefix) :].lstrip(".")
                 break
         return (shortened or name).replace(".", "_").replace("-", "_")
+
+    # A shortened label shared by two modules merges their edges into one node, so
+    # every name in a collision keeps its full dotted label instead.
+    seen: dict[str, int] = {}
+    for name in modules:
+        seen[label(name)] = seen.get(label(name), 0) + 1
+
+    def node(name: str) -> str:
+        return name.replace(".", "_").replace("-", "_") if seen.get(label(name), 0) > 1 else label(name)
 
     lines = ["graph LR"]
     for name in sorted(modules):
