@@ -74,9 +74,12 @@ def create_app(settings: CrawlerSettings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        await _startup_services(app, settings, database_path)
-        yield
-        await _shutdown_services(app)
+        startup_steps: list[tuple[str, Callable[[], Awaitable[None]]]] = []
+        try:
+            await _startup_services(app, settings, database_path, startup_steps)
+            yield
+        finally:
+            await _shutdown_services(app, startup_steps)
 
     app = _build_app(
         settings,
@@ -113,11 +116,9 @@ def warn_if_bound_off_loopback(host: str) -> None:
     if is_loopback_bind(host):
         return
     logging.getLogger(SERVICE_ID).warning(
-        "Binding to %s exposes the crawl API on the network; callers without a "
-        "key crawl anonymously (shared bucket, default policy limits), and "
-        "issuance/revocation require CRAWLUTRON_KEY_ADMIN_TOKEN. Anonymous "
-        "callers have no caller authentication. Bind 127.0.0.1, or keep this "
-        "address and publish only to loopback as docker-compose.yml does.",
+        "Binding to %s exposes the crawl API on the network; anonymous callers "
+        "share the default bucket and issuance/revocation need CRAWLUTRON_KEY_ADMIN_TOKEN. "
+        "Bind 127.0.0.1, or publish only to loopback as docker-compose.yml does.",
         (host or "").strip(),
     )
 
@@ -139,15 +140,12 @@ def _build_app(
         lifespan=lifespan,
         description=(
             "Localhost-only policy-driven crawler execution service for automated script callers. "
-            "GET /health is lightweight liveness for Docker healthchecks; GET /ready reports active crawl "
-            "saturation without implying process death. "
-            "Blocking direct HTTP, document extraction, and synchronous browser work run off the FastAPI "
-            "event loop so liveness stays responsive during crawls. "
-            "Clients submit resolved crawl policies, inspect per-URL provenance, and use attempt history "
-            "to make reviewable policy suggestions rather than mutating host policy automatically. "
-            "The service classifies challenge/login/paywall "
-            "outcomes but does not bypass, solve, "
-            "outsource, rotate identities, rotate proxies, or inject credentials."
+            "GET /health is liveness; GET /ready reports crawl saturation without implying process death. "
+            "Blocking HTTP, document extraction, and synchronous browser work run off the FastAPI event "
+            "loop so liveness stays responsive during crawls. Clients submit resolved crawl policies and "
+            "inspect per-URL provenance rather than mutating host policy automatically. The service "
+            "classifies challenge/login/paywall outcomes but does not bypass, solve, outsource, rotate "
+            "identities, rotate proxies, or inject credentials."
         ),
         version=SERVICE_VERSION,
         contact={"name": SERVICE_ID},
@@ -244,13 +242,11 @@ def install_error_surface(app) -> None:
 
     app.middleware("http")(reject_hostile_origin)
     app.middleware("http")(limit_request_body)
-    # LAST registered = OUTERMOST (#668 HIGH-2): the anonymous meter must see
-    # every request, including 413/403-rejected ones, or they escape the budget.
+    # Last registered = outermost: the meter sees all requests; 413/403 rejections never escape the budget.
     app.middleware("http")(throttle_anonymous_surfaces)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(DomainError, domain_error_handler)
-    # 404/405 raise Starlette's base HTTPException; register on the base +
-    # Exception for the last-resort 500.
+    # 404/405 raise Starlette's base HTTPException; register base + Exception for the last-resort 500.
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(Exception, http_exception_handler)
 
@@ -272,8 +268,7 @@ def _include_routers(app) -> None:
 
 
 if FastAPI is not None:
-    # Declared once so both branches agree on the type: the module-level app is
-    # ``FastAPI | None`` by construction, not FastAPI that happens to be None.
+    # Declared once so both branches agree: the module-level app is ``FastAPI | None`` by construction.
     app: FastAPI | None
 
     _module_app: FastAPI | None = None
@@ -291,93 +286,116 @@ if FastAPI is not None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 else:
-    # ``FastAPI`` is None here (the optional import failed): no app to build,
-    # and the module-level ``app`` is None on this path -- readers must handle that.
+    # FastAPI is None here (optional import failed): no app to build; module-level ``app`` is None.
     app = None
 
 
 def install_default_executor(loop: asyncio.AbstractEventLoop) -> None:
-    """Size the loop's shared asyncio.to_thread executor once.
-
-    Python's implicit default is min(32, cpu+4) with an unbounded queue; the
-    explicit install makes the bound derived, named and operator-tunable.
-    """
+    """Size the shared asyncio.to_thread executor once; installs a derived, named bound."""
     from concurrent.futures import ThreadPoolExecutor
 
     try:
         executor = ThreadPoolExecutor(max_workers=default_executor_workers(), thread_name_prefix="asyncio")
         loop.set_default_executor(executor)
     except Exception:
-        # Sizing must never take down startup: the loop falls back to its own
-        # implicit default, the exact behavior this install exists to improve.
+        # Sizing never takes down startup: the loop keeps its implicit default.
         logging.getLogger(__name__).warning("default_executor_install_failed", exc_info=True)
 
 
-async def _startup_services(_app: FastAPI, settings: CrawlerSettings, database_path: str) -> None:
-    """Start the readiness sampler, pools, cookies, metrics, jobs and watches.
-
-    Startup order is load-bearing: the pool initializes before cookies load,
-    cookies load before job recovery (a clear-then-populate load drops them).
-    """
+async def _startup_services(
+    _app: FastAPI,
+    settings: CrawlerSettings,
+    database_path: str,
+    startup_steps: list[tuple[str, Callable[[], Awaitable[None]]]],
+) -> None:
+    """Start sampler, pools, cookies, metrics, jobs, watches; steps record for symmetric unwinding."""
     install_default_executor(asyncio.get_running_loop())
     from crawlutron.orchestration.engine import resource_gate
     from crawlutron.runtime.readiness_state import READINESS_STATE
 
-    # Readiness saturation comes from the live resource gate, not the
-    # metrics gauges (which only recursive crawls refresh).
+    # Readiness saturation comes from the live gate, not metrics gauges.
     READINESS_STATE.set_utilization_sampler(
         lambda: (resource_gate().memory_ratio(), resource_gate().cpu_ratio())
     )
-    # The module-level gate is built at import time with no running
-    # loop, so its lag probe must start here.
+
+    async def _clear_readiness_sampler() -> None:
+        READINESS_STATE.set_utilization_sampler(None)
+
+    startup_steps.append(("readiness_sampler", _clear_readiness_sampler))
+    # Gate has no loop at import; start its lag probe here; standard shutdown step closes it.
     resource_gate().start_lag_probe()
 
-    # Before anything is listening: the exposure is a property of the bind,
-    # true from the first moment, so stated before the first request.
+    # Bind exposure is a property of the bind, true before the first request.
     warn_if_bound_off_loopback(settings.host)
 
-    # One browser pool only: initialized here, reached via get_browser_pool(),
-    # with no second pool global.
+    # One browser pool only; no second pool global.
     await initialize_browser_pool(settings)
+    from crawlutron.transport.browser_pool import close_browser_pool
+
+    startup_steps.append(("browser_pool", close_browser_pool))
     _load_cookie_jar(settings, _app, database_path)
     await _bind_metrics(database_path)
+    from crawlutron.runtime.metrics import unbind_metric_counters
+
+    async def _unbind_metrics() -> None:
+        unbind_metric_counters()
+
+    startup_steps.append(("metric_counters", _unbind_metrics))
     from crawlutron_rest.api.throttle import shared_throttle
 
     shared_throttle().bind_shared_db(database_path)
-    await _recover_jobs_and_start_sweep(_app, settings)
+
+    async def _unbind_throttle() -> None:
+        shared_throttle().unbind_shared_db()
+
+    startup_steps.append(("shared_throttle", _unbind_throttle))
+    await _recover_jobs_and_start_sweep(_app, settings, startup_steps)
 
 
 async def _bind_metrics(database_path: str) -> None:
-    """Bind the shared-store counters; gauges stay process-local.
-
-    /metrics reports the service, not this worker: counters go to the shared
-    store (a shared cgroup summed reports nothing real).
-    """
+    """Bind shared-store counters to the coordination DB; /metrics reports the service."""
     from crawlutron.runtime.metrics import get_metrics
     from crawlutron.storage.coordination_counters import CoordinationCounters
 
     await get_metrics().bind_counters(CoordinationCounters(database_path))
 
 
-async def _recover_jobs_and_start_sweep(_app: FastAPI, settings: CrawlerSettings) -> None:
-    """Rewind crash orphans, resume PENDING jobs, start the sweep tasks; the
-    shutdown event is minted here, not at import (an import-time event is set
-    by the first teardown and cancels every later run's crawls).
-    """
+async def _recover_jobs_and_start_sweep(
+    _app: FastAPI,
+    settings: CrawlerSettings,
+    startup_steps: list[tuple[str, Callable[[], Awaitable[None]]]],
+) -> None:
+    """Rewind crash orphans, resume PENDING jobs, start sweeps; the shutdown
+    event is minted here, not at import."""
     from crawlutron.service.job_recovery import recover_and_start_pending_jobs
     from crawlutron.service.job_runner import start_job
 
     shutdown_event = asyncio.Event()
     _app.state.shutdown_event = shutdown_event
+
+    async def _set_shutdown_event() -> None:
+        shutdown_event.set()
+
+    startup_steps.append(("shutdown_event", _set_shutdown_event))
     await recover_and_start_pending_jobs(_app.state.job_store, settings, shutdown_event, start_job)
     await start_sweeps(_app, settings, shutdown_event)
+    from crawlutron.service.job_runner import shutdown_job_runner
+
+    startup_steps.append(("job_runner", shutdown_job_runner))
+    from crawlutron_rest.sweep_lifecycle import stop_sweeps
+
+    sweep_scope = getattr(_app.state, "sweep_scope", None)
+    if sweep_scope is not None:
+
+        async def _stop_sweeps_scope() -> None:
+            await stop_sweeps(sweep_scope)
+
+        startup_steps.append(("sweep_scope", _stop_sweeps_scope))
 
 
 def _load_cookie_jar(settings: CrawlerSettings, _app: FastAPI, database_path: str) -> None:
-    """Load the shared cookie jar when cookie persistence is on.
-
-    Cookies load before job recovery (a clear-then-populate load drops them);
-    the jar is backed by the shared coordination store, not a JSON rewrite.
+    """Load the shared cookie jar when persistence is on; backed by the
+    shared coordination store, not a JSON rewrite.
     """
     if not settings.cookie_persistence_enabled:
         return
@@ -400,20 +418,49 @@ def module_app() -> FastAPI | None:
 set_module_app_provider(module_app)
 
 
-async def _shutdown_services(_app: FastAPI) -> None:
-    """Stop the world FIRST: no webhooks against cleared deps; jar needs no step."""
-    from crawlutron.orchestration.engine import resource_gate
+async def _shutdown_services(
+    _app: FastAPI,
+    startup_steps: list[tuple[str, Callable[[], Awaitable[None]]]],
+) -> None:
+    """Stop the world FIRST: teardown runs in reverse of startup.
+    Tolerates partially-initialized state (missing shutdown_event, etc.).
+    """
     from crawlutron.runtime.readiness_state import READINESS_STATE
 
-    shutdown_event = _app.state.shutdown_event
-    shutdown_event.set()
+    # First, run the tracked startup steps in reverse (symmetric unwinding)
+    for name, step in reversed(startup_steps):
+        try:
+            result = step()
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception:
+            # Log but continue unwinding; one failure must not block others
+            logging.getLogger(__name__).warning("startup step unwind failed: %s", name, exc_info=True)
+
+    # Teardown steps for resources created lazily or not tracked in startup_steps.
     sweep_scope = getattr(_app.state, "sweep_scope", None)
     if sweep_scope is not None:
-        await stop_sweeps(sweep_scope)
+        try:
+            await stop_sweeps(sweep_scope)
+        except Exception:
+            logging.getLogger(__name__).warning("stop_sweeps failed", exc_info=True)
+
     from crawlutron.service.job_runner import shutdown_job_runner
 
-    await shutdown_job_runner()
+    try:
+        await shutdown_job_runner()
+    except Exception:
+        logging.getLogger(__name__).warning("shutdown_job_runner failed", exc_info=True)
 
+    await _standard_shutdown_steps(_app)
+
+    # Symmetry with set_utilization_sampler(...): release the closed gate's sampler.
+    READINESS_STATE.set_utilization_sampler(None)
+
+
+async def _standard_shutdown_steps(_app: FastAPI) -> None:
+    """Close pools and stores; one failing step never skips the next close."""
+    from crawlutron.orchestration.engine import resource_gate
     from crawlutron.transport.http_client_pool import close_async_http_client, close_cffi_session
 
     async def _close_gate() -> None:
@@ -434,20 +481,16 @@ async def _shutdown_services(_app: FastAPI) -> None:
 
         shared_throttle().unbind_shared_db()
 
-    # Every step is attempted and failures surface only after the last: a
-    # close() that raises partway leaks every pool below it (and its subprocesses).
+    # Every step is attempted; a close() that raises partway leaks every pool below it.
     await _run_shutdown_steps(
         (
             ("close_async_http_client", close_async_http_client),
             ("close_cffi_session", close_cffi_session),
             ("close_browser_pool", close_browser_pool),
             ("resource_gate.close", _close_gate),
-            # The stores create_app built hold long-lived connections; shutdown
-            # closes them so nothing relies on GC finalization (#838).
+            # Stores create_app built hold long-lived connections; shutdown closes them (no GC reliance #838).
             ("close_app_stores", _close_app_stores_step),
             ("unbind_metric_counters", _unbind_metric_counters),
             ("unbind_shared_throttles", _unbind_shared_throttles),
         )
     )
-    # Symmetry with set_utilization_sampler(...): release the closed gate's sampler.
-    READINESS_STATE.set_utilization_sampler(None)
