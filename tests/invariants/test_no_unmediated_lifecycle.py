@@ -31,7 +31,13 @@ _DOOR_PATHS = frozenset(
     }
 )
 # The door's conformance suite constructs raw tasks to prove stop cancels them.
-_DOOR_TEST_FILES = frozenset({"tests/admission/test_task_scope.py"})
+# Browser pool cancel-acquire tests construct raw tasks to verify requeue behavior.
+_DOOR_TEST_FILES = frozenset(
+    {
+        "tests/admission/test_task_scope.py",
+        "tests/transport/test_browser_pool_cancel_acquire.py",
+    }
+)
 _BAN_RECEIVERS = ("task", "runner", "handler", "probe", "fetch", "forward", "closing_task")
 _NARROW_RECEIVERS = ("timer", "future", "concurrent_future")
 _MONKEY_LEAVES = frozenset({"setattr", "setitem"})
@@ -256,9 +262,9 @@ def _measured() -> dict[str, int]:
 # import aliases, folded status, path doors); all rows >= prior. Migration moves DOWN.
 _RATCHET = {
     "spawn.load_bearing": 10,
-    "spawn.removable": 68,
+    "spawn.removable": 67,
     "retire.load_bearing": 8,
-    "retire.removable": 57,
+    "retire.removable": 56,
     "substitution.load_bearing": 0,
     # #1404: five blanket closer no-ops became recording, resource-releasing doubles.
     "substitution.removable": 1,
@@ -352,6 +358,21 @@ def test_door_test_admission_is_by_relative_path_not_basename() -> None:
     admitted = REPO_ROOT / "tests" / "admission" / "test_task_scope.py"
     assert _spawn_offenders(parsed_source(source, filename=str(admitted)), admitted) == []
     assert _retire_offenders(parsed_source(cancel_source, filename=str(admitted)), admitted) == []
+
+    # Browser pool cancel-acquire test file is also admitted by full relative path.
+    browser_decoy = REPO_ROOT / "tests" / "decoys" / "test_browser_pool_cancel_acquire.py"
+    assert _spawn_offenders(parsed_source(source, filename=str(browser_decoy)), browser_decoy) == [
+        "tests/decoys/test_browser_pool_cancel_acquire.py:2 unmediated task spawn"
+    ]
+    assert _retire_offenders(parsed_source(cancel_source, filename=str(browser_decoy)), browser_decoy) == [
+        "tests/decoys/test_browser_pool_cancel_acquire.py:2 bare lifecycle cancel"
+    ]
+    browser_admitted = REPO_ROOT / "tests" / "transport" / "test_browser_pool_cancel_acquire.py"
+    assert _spawn_offenders(parsed_source(source, filename=str(browser_admitted)), browser_admitted) == []
+    assert (
+        _retire_offenders(parsed_source(cancel_source, filename=str(browser_admitted)), browser_admitted)
+        == []
+    )
 
 
 def test_framework_narrowings_and_the_door_do_not_fire() -> None:

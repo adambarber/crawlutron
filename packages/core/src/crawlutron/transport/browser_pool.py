@@ -149,16 +149,37 @@ class BrowserPool:
 
     async def _wait_available(self) -> BrowserRenderer:
         """One wait on the queue, raced against the closing flag: close() sets the
-        flag and a suspended waiter wakes refused, never holding a swept renderer."""
+        flag and a suspended waiter wakes refused, never holding a swept renderer.
+        If the wait is cancelled after the queue delivers, the renderer is requeued."""
         get_task = asyncio.ensure_future(self._available.get())
         closing_task = asyncio.ensure_future(self._closing.wait())
+        renderer = None
         try:
             await asyncio.wait({get_task, closing_task}, return_when=asyncio.FIRST_COMPLETED)
+        except BaseException:
+            # Exceptional exit (including cancellation): if get_task completed
+            # normally with a renderer, requeue it before propagating.
+            if get_task.done() and not get_task.cancelled():
+                renderer = get_task.result()
+                self._available.put_nowait(renderer)
+            raise
         finally:
+            # Await cancelled helpers to avoid ghost waiters; suppress only
+            # CancelledError.
             closing_task.cancel()
+            try:
+                await closing_task
+            except asyncio.CancelledError:
+                pass
             if not get_task.done():
                 get_task.cancel()
-        if self._closing.is_set() and not get_task.done():
+                try:
+                    await get_task
+                except asyncio.CancelledError:
+                    pass
+        # If the pool is closing and get_task didn't complete normally,
+        # refuse cleanly.
+        if self._closing.is_set() and (not get_task.done() or get_task.cancelled()):
             raise BrowserPoolExhaustedError("The pool is closing; no renderer was handed out.")
         return get_task.result()
 
