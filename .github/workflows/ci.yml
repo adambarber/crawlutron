@@ -367,7 +367,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          # Full history: this job runs the suite through the shared door, and the
+          # policy-schema gate in tests/test_policy_schema_invariant.py walks `git log`
+          # and refuses a shallow clone rather than passing over zero commits.
+          fetch-depth: 0
           fetch-tags: false
           persist-credentials: false
       - uses: $/.github/actions/prepare
@@ -406,7 +409,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          # Full history: the marker below selects ONLY `browser` on a pull request,
+          # but every other trigger runs the whole suite, whose policy-schema gate
+          # walks `git log` and refuses a shallow clone rather than passing over nothing.
+          fetch-depth: 0
           fetch-tags: false
           persist-credentials: false
       - uses: $/.github/actions/prepare

@@ -15,7 +15,9 @@ from tests.chokepoint_paths import REPO_ROOT
 CI_PATH = REPO_ROOT / ".github/workflows/ci.yml"
 RELEASE_PATH = REPO_ROOT / ".github/workflows/release.yml"
 RELEASED_PATH = REPO_ROOT / ".github/workflows/released.yml"
-REHEARSAL_PATH = REPO_ROOT / ".github/workflows/rehearsal.yml"
+
+# The one door every test job runs the suite through; its history requirement is derived.
+BATTERY_DOOR = "$/.github/actions/run-tests"
 
 
 def _document(path) -> dict[object, object]:
@@ -106,24 +108,50 @@ def test_a_stale_release_tag_pattern_is_named() -> None:
     assert _release_tags.unexpected_tag_patterns(declared) == ["crawlutron-ghost-v*"]
 
 
-def test_the_checkout_depth_matches_whether_a_job_reads_history() -> None:
-    """tags-at-HEAD needs one commit; the battery's history gate needs the log."""
-    for path, stem in ((RELEASED_PATH, "released"), (REHEARSAL_PATH, "rehearsal")):
-        for job in _jobs(path).values():
-            job_steps = _runner_steps(job)
-            for step in job_steps:
-                uses = str(step.get("uses") or "")
-                if not uses.startswith("actions/checkout@"):
-                    continue
+def _checkouts(job: object) -> list[dict[str, object]]:
+    """One job's checkout steps: the only steps the history rule reads."""
+    return [
+        step for step in _runner_steps(job) if str(step.get("uses") or "").startswith("actions/checkout@")
+    ]
+
+
+def _runs_the_battery(job: object) -> bool:
+    """Whether a job runs the suite through the shared door, which is what reads history."""
+    return any(BATTERY_DOOR in str(step.get("uses") or "") for step in _runner_steps(job))
+
+
+def test_a_job_that_runs_the_door_fetches_the_history_its_gate_reads() -> None:
+    """The history requirement is derived from the door, never kept in a job table.
+
+    Door implies full history; the converse is not universal, so a shallow job that
+    runs no tests is that job's own business."""
+    door_jobs: list[str] = []
+    for path in workflow_files(REPO_ROOT / ".github/workflows"):
+        for name, job in _jobs(path).items():
+            if not _runs_the_battery(job):
+                continue
+            door_jobs.append(f"{path.name}:{name}")
+            for step in _checkouts(job):
                 with_ = step.get("with") or {}
                 assert isinstance(with_, dict)
-                runs_the_battery = any("run-tests" in str(s.get("uses") or "") for s in job_steps)
-                expected = 0 if runs_the_battery else 1
-                assert with_.get("fetch-depth") == expected, (
-                    f"{stem}.yml: a checkout in a job that "
-                    f"{'runs' if runs_the_battery else 'does not run'} the battery "
-                    f"uses fetch-depth={with_.get('fetch-depth')!r}, expected {expected}"
+                assert with_.get("fetch-depth") == 0, (
+                    f"{path.name} job {name} runs {BATTERY_DOOR} but checks out "
+                    f"fetch-depth={with_.get('fetch-depth')!r}; the policy-schema history gate "
+                    "refuses a shallow clone rather than passing over zero commits"
                 )
+    assert door_jobs, f"no workflow job runs {BATTERY_DOOR}: the rule would pass vacuously"
+
+
+def test_no_ci_job_fetches_tags() -> None:
+    """ci.yml judges no tag: tags-at-HEAD belongs to released.yml, not to a CI gate."""
+    for name, job in _jobs(CI_PATH).items():
+        for step in _checkouts(job):
+            with_ = step.get("with") or {}
+            assert isinstance(with_, dict)
+            assert with_.get("fetch-tags") is False, (
+                f"ci.yml job {name} checks out fetch-tags={with_.get('fetch-tags')!r}; "
+                "no CI gate reads a tag, and the extra refs cost every job the fetch"
+            )
 
 
 def test_the_battery_checkout_carries_the_history_its_gate_reads() -> None:
