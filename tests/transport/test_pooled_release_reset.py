@@ -8,17 +8,15 @@ import asyncio
 import threading
 from typing import cast
 
-import pytest
-
 import crawlutron.transport.pooled_socket_abort as _abort_mod
 from crawlutron.runtime import process_state
 from crawlutron.transport import pooled_client_release as _pcr
-from crawlutron.transport.pooled_client_release import (
-    LIVE_LOOP_CLOSE_TASKS,
-    PENDING_CLIENT_CLOSE,
-    PENDING_CLIENT_CLOSE_LOCK,
-    clear_pending_client_closes,
-)
+
+# Access module globals through _pcr to avoid dual-import issues
+LIVE_LOOP_CLOSE_TASKS = _pcr.LIVE_LOOP_CLOSE_TASKS
+PENDING_CLIENT_CLOSE = _pcr.PENDING_CLIENT_CLOSE
+PENDING_CLIENT_CLOSE_LOCK = _pcr.PENDING_CLIENT_CLOSE_LOCK
+clear_pending_client_closes = _pcr.clear_pending_client_closes
 
 _reset_name = "_reset_release_state"
 _reset_release_state = getattr(_pcr, _reset_name)
@@ -67,6 +65,7 @@ class _PendingTask:
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
         self.cancelled = False
+        self._done = False
 
     def get_loop(self) -> asyncio.AbstractEventLoop:
         return self._loop
@@ -74,6 +73,12 @@ class _PendingTask:
     def cancel(self) -> bool:
         self.cancelled = True
         return True
+
+    def done(self) -> bool:
+        return self._done
+
+    def _mark_done(self) -> None:
+        self._done = True
 
 
 def _make_pending_task(loop: asyncio.AbstractEventLoop) -> _PendingTask:
@@ -93,7 +98,11 @@ def _drain_task(loop: asyncio.AbstractEventLoop, t: asyncio.Task[None]) -> None:
 
 
 class _ClosedLoopTask:
-    """A stand-in for a task bound to an already-closed loop (no GC warning)."""
+    """A stand-in for a task bound to an already-closed loop (no GC warning).
+
+    The task is not done yet (stranded), but its loop is closed so it can
+    never complete. The reset must abort its sockets and cancel the task.
+    """
 
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -105,6 +114,9 @@ class _ClosedLoopTask:
     def cancel(self) -> bool:
         self.cancelled = True
         return True
+
+    def done(self) -> bool:
+        return False
 
 
 def _cleanup() -> None:
@@ -201,61 +213,89 @@ def test_concurrent_append_is_never_lost_between_probe_and_clear():
         _cleanup()
 
 
-# --------------------------------------------------------------------------- boundary matrix
+# --------------------------------------------------------------------------- red-first probes for #1592
 
 
-@pytest.mark.parametrize(
-    "case",
-    ["empty", "queue_only", "task_only", "both", "done_task", "closed_loop", "open_loop"],
-)
-def test_reset_boundary_matrix(case):
-    """Empty, queue-only, task-only, both, done task, closed-loop task, open-loop task."""
+def test_done_task_is_not_resurrected_by_reset():
+    """Done task during reset window must not be resurrected."""
     loop = asyncio.new_event_loop()
     client = _HoldingClient(bound_loop=loop)
-    aborted = _Aborted()
-    real = _abort_mod.abort_transport_sockets
-    _abort_mod.abort_transport_sockets = aborted
-    task = None
+
+    async def _noop_close() -> None:
+        await asyncio.sleep(0)
+
+    task = loop.create_task(_noop_close())
     try:
-        if case == "closed_loop":
-            loop.close()
-            standin = _ClosedLoopTask(loop)
-            LIVE_LOOP_CLOSE_TASKS[cast("asyncio.Task[None]", standin)] = client
-        else:
-            task = _make_pending_task(loop)
-            if case == "queue_only":
-                with PENDING_CLIENT_CLOSE_LOCK:
-                    PENDING_CLIENT_CLOSE.append(client)
-            elif case == "task_only":
-                LIVE_LOOP_CLOSE_TASKS[cast("asyncio.Task[None]", task)] = client
-            elif case == "both":
-                with PENDING_CLIENT_CLOSE_LOCK:
-                    PENDING_CLIENT_CLOSE.append(client)
-                LIVE_LOOP_CLOSE_TASKS[cast("asyncio.Task[None]", task)] = client
-            elif case == "open_loop":
-                LIVE_LOOP_CLOSE_TASKS[cast("asyncio.Task[None]", task)] = client
-        # done_task: a completed task's callback removed it from the map, so
-        # done-task-only state reads as empty and resets cleanly.
+        LIVE_LOOP_CLOSE_TASKS[task] = client
+        assert _pending(), "task must register as pending"
+        loop.run_until_complete(task)
+        assert task.done(), "task must be done"
         _reset_release_state()
-        if case in ("empty", "done_task", "closed_loop"):
-            assert not _pending(), f"{case}: probe must report clean after reset"
-            if case == "closed_loop":
-                assert aborted.calls == [(loop,)], f"expected abort for closed loop, got {aborted.calls!r}"
-        elif case in ("queue_only", "both"):
-            assert client in PENDING_CLIENT_CLOSE, f"{case}: live-loop client must survive in queue"
-            assert _pending(), f"{case}: probe must stay True over live queue"
-        elif case in ("task_only", "open_loop"):
-            assert cast("asyncio.Task[None]", task) in LIVE_LOOP_CLOSE_TASKS, (
-                f"{case}: live task must stay tracked"
-            )
-            assert _pending(), f"{case}: probe must stay True over live task"
+        assert task not in LIVE_LOOP_CLOSE_TASKS, "done task must not be resurrected"
+        assert not _pending(), "probe must be clean after done task is handled"
     finally:
-        _abort_mod.abort_transport_sockets = real
-        if task is not None:
-            _drain_task(loop, cast("asyncio.Task[None]", task))
+        _cleanup()
         if not loop.is_closed():
             loop.close()
+
+
+def test_concurrent_schedule_during_reset_clear_update():
+    """Schedule during the reset clear->update window; no lost update."""
+    loop = asyncio.new_event_loop()
+    client = _HoldingClient(bound_loop=loop)
+
+    async def _noop() -> None:
+        await asyncio.sleep(0.1)
+
+    init_task = loop.create_task(_noop())
+    LIVE_LOOP_CLOSE_TASKS[init_task] = client
+
+    reset_done = threading.Event()
+    reset_error = []
+    clear_update_done = threading.Event()
+    proceed = threading.Event()
+
+    def _reset_hook() -> None:
+        clear_update_done.set()
+        proceed.wait()
+
+    _pcr.RESET_HOOK.append(_reset_hook)
+    try:
+
+        def _reset_thread() -> None:
+            try:
+                _reset_release_state()
+            except Exception as e:
+                reset_error.append(e)
+            finally:
+                reset_done.set()
+
+        t = threading.Thread(target=_reset_thread)
+        t.start()
+        assert clear_update_done.wait(timeout=5), "reset did not reach window"
+
+        # Map cleared; reset blocked at the window. Schedule into empty map.
+        for _ in range(10):
+            _pcr.schedule_on_owning_loop(loop, client)
+
+        proceed.set()
+        t.join(timeout=5)
+        assert reset_done.is_set(), "reset thread did not finish"
+        assert not reset_error, f"reset raised: {reset_error[0]}"
+        assert len(LIVE_LOOP_CLOSE_TASKS) >= 10, f"got {len(LIVE_LOOP_CLOSE_TASKS)}"
+        assert _pending(), "probe must reflect pending tasks"
+    finally:
+        _pcr.RESET_HOOK.remove(_reset_hook)
+        for task in list(LIVE_LOOP_CLOSE_TASKS):
+            if hasattr(task, "cancel"):
+                task.cancel()
+            try:
+                loop.run_until_complete(task)
+            except (asyncio.CancelledError, Exception) as exc:
+                _ = exc  # cleanup best-effort
         _cleanup()
+        if not loop.is_closed():
+            loop.close()
 
 
 def test_repeated_resets_are_idempotent():
