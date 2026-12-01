@@ -40,7 +40,7 @@ from crawlutron_rest.discovery.agent_hints import create_agent_hints_router
 from crawlutron_rest.discovery.capabilities import create_capabilities_router
 from crawlutron_rest.discovery.health import create_health_router
 from crawlutron_rest.discovery.well_known import create_well_known_router
-from crawlutron_rest.sweep_lifecycle import start_sweeps, stop_sweeps
+from crawlutron_rest.sweep_lifecycle import start_sweeps
 
 _TeardownStep = tuple[str, Callable[[], Awaitable[None]]]
 
@@ -330,7 +330,6 @@ async def _startup_services(
 
     # One browser pool only; no second pool global.
     await initialize_browser_pool(settings)
-    from crawlutron.transport.browser_pool import close_browser_pool
 
     startup_steps.append(("browser_pool", close_browser_pool))
     _load_cookie_jar(settings, _app, database_path)
@@ -425,8 +424,6 @@ async def _shutdown_services(
     """Stop the world FIRST: teardown runs in reverse of startup.
     Tolerates partially-initialized state (missing shutdown_event, etc.).
     """
-    from crawlutron.runtime.readiness_state import READINESS_STATE
-
     # First, run the tracked startup steps in reverse (symmetric unwinding)
     for name, step in reversed(startup_steps):
         try:
@@ -437,29 +434,13 @@ async def _shutdown_services(
             # Log but continue unwinding; one failure must not block others
             logging.getLogger(__name__).warning("startup step unwind failed: %s", name, exc_info=True)
 
-    # Teardown steps for resources created lazily or not tracked in startup_steps.
-    sweep_scope = getattr(_app.state, "sweep_scope", None)
-    if sweep_scope is not None:
-        try:
-            await stop_sweeps(sweep_scope)
-        except Exception:
-            logging.getLogger(__name__).warning("stop_sweeps failed", exc_info=True)
-
-    from crawlutron.service.job_runner import shutdown_job_runner
-
-    try:
-        await shutdown_job_runner()
-    except Exception:
-        logging.getLogger(__name__).warning("shutdown_job_runner failed", exc_info=True)
-
+    # Then close resources not tracked in startup_steps; one failing step
+    # never skips the next close.
     await _standard_shutdown_steps(_app)
-
-    # Symmetry with set_utilization_sampler(...): release the closed gate's sampler.
-    READINESS_STATE.set_utilization_sampler(None)
 
 
 async def _standard_shutdown_steps(_app: FastAPI) -> None:
-    """Close pools and stores; one failing step never skips the next close."""
+    """Close resources not tracked in startup_steps; one failing step never skips the next close."""
     from crawlutron.orchestration.engine import resource_gate
     from crawlutron.transport.http_client_pool import close_async_http_client, close_cffi_session
 
@@ -471,26 +452,13 @@ async def _standard_shutdown_steps(_app: FastAPI) -> None:
     async def _close_app_stores_step() -> None:
         await close_app_stores(_app)
 
-    async def _unbind_metric_counters() -> None:
-        from crawlutron.runtime.metrics import unbind_metric_counters
-
-        unbind_metric_counters()
-
-    async def _unbind_shared_throttles() -> None:
-        from crawlutron_rest.api.throttle import shared_throttle
-
-        shared_throttle().unbind_shared_db()
-
     # Every step is attempted; a close() that raises partway leaks every pool below it.
     await _run_shutdown_steps(
         (
             ("close_async_http_client", close_async_http_client),
             ("close_cffi_session", close_cffi_session),
-            ("close_browser_pool", close_browser_pool),
             ("resource_gate.close", _close_gate),
             # Stores create_app built hold long-lived connections; shutdown closes them (no GC reliance #838).
             ("close_app_stores", _close_app_stores_step),
-            ("unbind_metric_counters", _unbind_metric_counters),
-            ("unbind_shared_throttles", _unbind_shared_throttles),
         )
     )

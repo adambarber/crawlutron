@@ -21,6 +21,15 @@ def _install_teardown_tracking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     from crawlutron_rest import main as main_mod
     from tests._lifespan_doubles import stub_heavy_teardown
 
+    # Capture real close functions before stub_heavy_teardown replaces them; its
+    # close_app_stores stub records only and never closes, leaking stores.
+    real_browser = main_mod.close_browser_pool
+    real_cffi = http_mod.close_cffi_session
+    real_http = http_mod.close_async_http_client
+    real_gate = engine_mod.resource_gate().close
+    real_stores = store_shutdown_mod.close_app_stores
+    real_runner = job_runner_mod.shutdown_job_runner
+
     stub_heavy_teardown(monkeypatch)
 
     closed: list[str] = []
@@ -38,13 +47,6 @@ def _install_teardown_tracking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             real(*args, **kwargs)
 
         return _close
-
-    real_browser = main_mod.close_browser_pool
-    real_cffi = http_mod.close_cffi_session
-    real_http = http_mod.close_async_http_client
-    real_gate = engine_mod.resource_gate().close
-    real_stores = store_shutdown_mod.close_app_stores
-    real_runner = job_runner_mod.shutdown_job_runner
 
     monkeypatch.setattr(main_mod, "close_browser_pool", _wrap("browser_pool", real_browser))
     monkeypatch.setattr(http_mod, "close_cffi_session", _wrap("cffi", real_cffi))
@@ -95,7 +97,8 @@ class TestLifespanUnwindOnStartupFailure:
         assert "http_client" in closed
         assert "gate" in closed
         assert "stores" in closed
-        assert "job_runner" in closed
+        # job_runner was never started (failure precedes job recovery), so not closed.
+        assert "job_runner" not in closed
 
 
 class TestLifespanUnwindOnExceptionIntoBody:
@@ -145,10 +148,61 @@ class TestLifespanPartialStartupShutdown:
             async with app.router.lifespan_context(app):
                 pass
 
-        # Zero startup steps completed; shutdown still runs and closes everything.
-        assert "browser_pool" in closed
+        # Shutdown still closes everything create_app built (non-tracked).
+        # Browser pool and job runner were never started; not closed here.
+        assert "browser_pool" not in closed
         assert "cffi" in closed
         assert "http_client" in closed
         assert "gate" in closed
         assert "stores" in closed
-        assert "job_runner" in closed
+        assert "job_runner" not in closed
+
+
+class TestLifespanTeardownOnce:
+    """Each tracked resource is closed exactly once, on normal and failure paths."""
+
+    async def test_each_resource_closed_exactly_once_normal(self, monkeypatch):
+        """Normal shutdown: every initialized resource closed exactly once."""
+        closed = _install_teardown_tracking(monkeypatch)
+
+        app = fresh_app()
+        async with app.router.lifespan_context(app):
+            pass
+
+        for name in ("browser_pool", "cffi", "http_client", "gate", "stores", "job_runner"):
+            assert closed.count(name) == 1, f"{name} closed {closed.count(name)} times, expected 1"
+
+    async def test_each_resource_closed_exactly_once_failure(self, monkeypatch):
+        """Failure after pool init: every initialized resource closed exactly once."""
+        from crawlutron.runtime import metrics as metrics_mod
+        from crawlutron.transport import browser_pool as browser_mod
+        from crawlutron_rest import main as main_mod
+
+        closed = _install_teardown_tracking(monkeypatch)
+
+        async def _tracking_init_browser(settings):
+            await browser_mod.initialize_browser_pool(settings)
+
+        monkeypatch.setattr(main_mod, "initialize_browser_pool", _tracking_init_browser)
+
+        class _FailingMetrics:
+            async def bind_counters(self, _counters) -> None:
+                raise RuntimeError("injected failure after pool init")
+
+        def _raise_get_metrics():
+            return _FailingMetrics()
+
+        monkeypatch.setattr(metrics_mod, "get_metrics", _raise_get_metrics)
+
+        app = fresh_app()
+
+        with pytest.raises(RuntimeError, match="injected failure after pool init"):
+            async with app.router.lifespan_context(app):
+                pass
+
+        # browser_pool started before failure: closed once. job_runner never started: not closed.
+        # Non-tracked resources (cffi/http_client/gate/stores) always closed once.
+        assert closed.count("browser_pool") == 1
+        assert closed.count("job_runner") == 0
+        for name in ("cffi", "http_client", "gate", "stores"):
+            assert closed.count(name) == 1, f"{name} closed {closed.count(name)} times, expected 1"
