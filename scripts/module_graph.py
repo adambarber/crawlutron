@@ -59,6 +59,15 @@ def _module_name(path: pathlib.Path, import_dir: pathlib.Path) -> str:
 
 
 @cache
+def _directory_names(directory: pathlib.Path) -> frozenset[str]:
+    """The entry names of ``directory``, listed once and memoized."""
+    try:
+        return frozenset(entry.name for entry in directory.iterdir())
+    except OSError:
+        return frozenset()
+
+
+@cache
 def _exact_path(path: pathlib.Path) -> bool:
     """True only if each component keeps this exact spelling.
 
@@ -67,11 +76,7 @@ def _exact_path(path: pathlib.Path) -> bool:
     for part in path.parts:
         if part == path.anchor:
             continue
-        try:
-            names = {entry.name for entry in current.iterdir()}
-        except OSError:
-            return False
-        if part not in names:
+        if part not in _directory_names(current):
             return False
         current = current / part
     return True

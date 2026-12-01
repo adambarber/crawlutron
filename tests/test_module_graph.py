@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import pathlib
 
 import pytest
 
@@ -154,3 +155,24 @@ def test_every_generated_edge_names_both_endpoints() -> None:
     edges = [line.strip() for line in module_graph.mermaid(graph).splitlines()[1:]]
     malformed = [edge for edge in edges if len(edge.split(" --> ")) != 2 or not all(edge.split(" --> "))]
     assert not malformed, f"dangling module graph edges: {malformed[:3]}"
+
+
+def test_building_the_graph_reads_each_directory_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Directory-read counter: each directory is listed once per graph build.
+
+    Without the cache on ``_directory_names``, every sibling file re-lists
+    their shared ancestors, so ``iterdir`` runs multiple times for one dir.
+    """
+    calls: list[pathlib.Path] = []
+    real = pathlib.Path.iterdir
+
+    def counting(self: pathlib.Path):
+        calls.append(self)
+        return real(self)
+
+    monkeypatch.setattr(pathlib.Path, "iterdir", counting)
+    module_graph.build_graph()
+    assert len(calls) == len(set(calls)), (
+        "directories re-enumerated within one build: "
+        f"{len(calls)} iterdir calls for {len(set(calls))} distinct directories"
+    )

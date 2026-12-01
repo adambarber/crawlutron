@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import pathlib
 from collections.abc import Callable
+from functools import cache
 
 from scripts.module_graph import IMPORT_ROOTS, _runtime_imports, build_graph
 from tests._walk_primitives import offender_at
@@ -11,8 +12,15 @@ from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
 from tests.chokepoint_walks import trees_under
 from tests.rules import Bites, Registry, Rule
 
+
+@cache
+def _layer_gate_graph() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Build the layer-gate graph once, in the derived-once scope."""
+    return build_graph()
+
+
 #: Enforce the vacuity kill-switch: build_graph raises when it walks nothing.
-build_graph()
+_layer_gate_graph()
 
 #: Every walked module as (path, tree): the mechanical scope, never hand-typed.
 _WALKED: tuple[tuple[pathlib.Path, ast.Module], ...] = tuple(
