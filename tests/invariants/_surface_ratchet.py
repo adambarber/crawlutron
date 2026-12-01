@@ -295,7 +295,6 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/job_store_read.py": (7, 4),
     "packages/core/src/crawlutron/storage/job_store_state.py": (2, 1),
     "packages/core/src/crawlutron/runtime/resource_lifecycle.py": (5, 5),
-    # (5,5) #643 decline; mapped_value_errors mapping removed (safe_url statelessness)
     "packages/core/src/crawlutron/storage/migrations/runner.py": (5, 4),
     "packages/core/src/crawlutron/storage/migrations/ddl.py": (2, 2),
     "packages/core/src/crawlutron/storage/watch_store.py": (1, 1),
