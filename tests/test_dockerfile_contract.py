@@ -12,6 +12,7 @@ import yaml
 from tests._ci_contract import service_dockerfile
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
+from tests.release._script_loader import load_script
 
 SERVICE_ROOT = REPO_ROOT
 
@@ -60,6 +61,16 @@ def test_two_members_declaring_the_service_script_are_refused(tmp_path: pathlib.
         _write_member(tmp_path, name, scripts='[project.scripts]\ncrawlutron-service = "app:main"\n')
     with pytest.raises(AssertionError, match="impostor"):
         service_dockerfile(tmp_path)
+
+
+def test_the_release_builder_and_the_suite_select_the_same_image() -> None:
+    """The release script and this suite derive the image separately; one row pins them equal.
+
+    Two hand-kept copies of one criterion drift the day either side is edited alone, and a
+    release that builds a different file than the contract gates is the silent failure.
+    """
+    image = load_script("image")
+    assert image._dockerfile_path() == service_dockerfile().as_posix()
 
 
 def _read(path: pathlib.Path) -> str:

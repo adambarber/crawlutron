@@ -151,4 +151,7 @@ def _image_dockerfiles(root: pathlib.Path = REPO_ROOT) -> tuple[pathlib.Path, ..
     """Every tracked image definition under ``root``, at any depth: a root-level image and an
     app-owned one are both consumed by the deployment the same way.
     """
-    return discovered_files(root, "*Dockerfile")
+    files = discovered_files(root, "*Dockerfile")
+    if not files:
+        raise AssertionError(f"no tracked image definition under {root}: the walk found nothing")
+    return files
