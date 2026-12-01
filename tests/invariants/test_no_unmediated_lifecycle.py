@@ -30,12 +30,12 @@ _DOOR_PATHS = frozenset(
         "packages/core/src/crawlutron/service/job_lifecycle.py",
     }
 )
-# The door's conformance suite constructs raw tasks to prove stop cancels them.
-# Browser pool cancel-acquire tests construct raw tasks to verify requeue behavior.
+# Door conformance suites construct raw tasks to prove their doors' lifecycle behavior.
 _DOOR_TEST_FILES = frozenset(
     {
         "tests/admission/test_task_scope.py",
         "tests/transport/test_browser_pool_cancel_acquire.py",
+        "tests/transport/test_pooled_release_reset.py",
     }
 )
 _BAN_RECEIVERS = ("task", "runner", "handler", "probe", "fetch", "forward", "closing_task")
@@ -358,6 +358,18 @@ def test_door_test_admission_is_by_relative_path_not_basename() -> None:
     admitted = REPO_ROOT / "tests" / "admission" / "test_task_scope.py"
     assert _spawn_offenders(parsed_source(source, filename=str(admitted)), admitted) == []
     assert _retire_offenders(parsed_source(cancel_source, filename=str(admitted)), admitted) == []
+    # Reset door's own conformance suite: path-exact admission; basename alone
+    # must not admit a same-named decoy in a non-door directory.
+    reset_decoy = REPO_ROOT / "tests" / "decoys" / "test_pooled_release_reset.py"
+    assert _spawn_offenders(parsed_source(source, filename=str(reset_decoy)), reset_decoy) == [
+        "tests/decoys/test_pooled_release_reset.py:2 unmediated task spawn"
+    ]
+    assert _retire_offenders(parsed_source(cancel_source, filename=str(reset_decoy)), reset_decoy) == [
+        "tests/decoys/test_pooled_release_reset.py:2 bare lifecycle cancel"
+    ]
+    reset_admitted = REPO_ROOT / "tests" / "transport" / "test_pooled_release_reset.py"
+    assert _spawn_offenders(parsed_source(source, filename=str(reset_admitted)), reset_admitted) == []
+    assert _retire_offenders(parsed_source(cancel_source, filename=str(reset_admitted)), reset_admitted) == []
 
     # Browser pool cancel-acquire test file is also admitted by full relative path.
     browser_decoy = REPO_ROOT / "tests" / "decoys" / "test_browser_pool_cancel_acquire.py"

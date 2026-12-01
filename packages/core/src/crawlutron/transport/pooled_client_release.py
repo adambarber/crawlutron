@@ -45,6 +45,10 @@ PENDING_CLIENT_CLOSE_LOCK = threading.Lock()
 # the loop closes, and a reset aborts each client's sockets loop-free.
 LIVE_LOOP_CLOSE_TASKS: dict[asyncio.Task[None], PooledClient] = {}
 
+# Hooks invoked at the reset's clear→update window, after the map is cleared
+# and before live tasks are re-added; hooks run outside the lock.
+_RESET_HOOK: list[Callable[[], None]] = []
+
 
 async def safe_aclose(client: PooledClient) -> None:
     """Await a pooled client's async close, recording any failure in the #643
@@ -129,7 +133,8 @@ def _schedule_on_owning_loop(bound: asyncio.AbstractEventLoop, client: PooledCli
     Blocking would deadlock that loop (stranding the socket for GC), so the
     close is a tracked task the teardown drains before the loop closes."""
     task: asyncio.Task[None] = bound.create_task(_close_captured_and_queue(client))
-    LIVE_LOOP_CLOSE_TASKS[task] = client
+    with PENDING_CLIENT_CLOSE_LOCK:
+        LIVE_LOOP_CLOSE_TASKS[task] = client
     task.add_done_callback(_remove_live_loop_close_task)
 
 
@@ -137,7 +142,8 @@ def _remove_live_loop_close_task(task: asyncio.Task[None]) -> None:
     """Drop a finished close task from the tracking map.
 
     The done callback only removes bookkeeping; it never closes the client."""
-    LIVE_LOOP_CLOSE_TASKS.pop(task, None)
+    with PENDING_CLIENT_CLOSE_LOCK:
+        LIVE_LOOP_CLOSE_TASKS.pop(task, None)
 
 
 def _close_on_owning_loop(bound: asyncio.AbstractEventLoop, close: Callable[[], Awaitable[object]]) -> None:
@@ -271,20 +277,27 @@ def _reset_release_state() -> None:
     if closed_loops:
         abort_transport_sockets(tuple(closed_loops))
 
-    live_tasks: dict[asyncio.Task[None], PooledClient] = {}
+    # Handle closed-loop tasks: abort sockets and cancel (outside lock)
     for t, client in tasks_snapshot.items():
         loop = t.get_loop()
-        if loop is not None and not loop.is_closed():
-            live_tasks[t] = client
-        else:
+        if loop is None or loop.is_closed():
             bound = _bound_loop_of(client)
             if bound is not None:
                 abort_transport_sockets((bound,))
-            t.cancel()
+            if not t.done():
+                t.cancel()
 
+    # clear→update window: run hooks while the map is cleared, before re-add.
+    for hook in list(_RESET_HOOK):
+        hook()
+
+    # Re-add live-loop tasks under lock, checking done at re-add time
     with PENDING_CLIENT_CLOSE_LOCK:
         PENDING_CLIENT_CLOSE.extend(live_queued)
-        LIVE_LOOP_CLOSE_TASKS.update(live_tasks)
+        for t, client in tasks_snapshot.items():
+            loop = t.get_loop()
+            if loop is not None and not loop.is_closed() and not t.done():
+                LIVE_LOOP_CLOSE_TASKS[t] = client
 
 
 def clear_pending_client_closes() -> None:
