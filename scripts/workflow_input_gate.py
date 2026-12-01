@@ -31,16 +31,20 @@ def _read_text(path: Path) -> str:
         return handle.read()
 
 
-def _iter_steps(document: dict[str, object]):
+def _iter_call_sites(document: dict[str, object]):
+    """Every mapping that may carry a ``uses`` call, job-level and step-level."""
     jobs = document.get("jobs")
     if isinstance(jobs, dict):
         for job in jobs.values():
-            if isinstance(job, dict):
-                steps = job.get("steps")
-                if isinstance(steps, list):
-                    for step in steps:
-                        if isinstance(step, dict):
-                            yield step
+            if not isinstance(job, dict):
+                continue
+            if isinstance(job.get("uses"), str):
+                yield job
+            steps = job.get("steps")
+            if isinstance(steps, list):
+                for step in steps:
+                    if isinstance(step, dict):
+                        yield step
     runs = document.get("runs")
     if isinstance(runs, dict):
         steps = runs.get("steps")
@@ -94,7 +98,9 @@ def _load_reusable_workflow_inputs(action: str, root: Path = DEFAULT_ROOT) -> di
     document = yaml.safe_load(_read_text(manifest)) or {}
     if not isinstance(document, dict):
         return {}
-    on = document.get("on")
+    # YAML 1.1 reads a bare `on:` key as boolean True, so the trigger block is under
+    # either spelling; a loader that reads only "on" finds no schema and admits any key.
+    on = document.get("on", document.get(True))
     if not isinstance(on, dict):
         return {}
     workflow_call = on.get("workflow_call")
@@ -105,10 +111,13 @@ def _load_reusable_workflow_inputs(action: str, root: Path = DEFAULT_ROOT) -> di
 
 
 def _find_key_line(text: str, uses_ref: str, key: str, fallback: int) -> int:
-    """Source line of a `with:` key inside the step that uses ``uses_ref``."""
-    prefix = f"- uses: {uses_ref}"
+    """Source line of a `with:` key inside the call site that uses ``uses_ref``."""
+    prefixes = (f"- uses: {uses_ref}", f"uses: {uses_ref}")
     lines = text.splitlines()
-    step_idx = next((i for i, line in enumerate(lines) if line.strip().startswith(prefix)), None)
+    step_idx = next(
+        (i for i, line in enumerate(lines) if line.strip().startswith(prefixes)),
+        None,
+    )
     if step_idx is None:
         return fallback
     with_idx = next(
@@ -211,10 +220,10 @@ def check_workflow(path: Path, root: Path = DEFAULT_ROOT) -> list[str]:
     if not isinstance(document, dict):
         return [f"{path.name}:1: workflow is not a mapping"]
     errors: list[str] = []
-    for step in _iter_steps(document):
-        if not isinstance(step, dict) or not isinstance(step.get("uses"), str):
+    for site in _iter_call_sites(document):
+        if not isinstance(site.get("uses"), str):
             continue
-        errors.extend(_check_step(step, path, root))
+        errors.extend(_check_step(site, path, root))
     return errors
 
 
