@@ -6,6 +6,7 @@ Supports type, class, id, attribute, combinator and pseudo selectors.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Iterator
 from typing import cast
 
 from crawlutron_extract._select_common import (
@@ -288,8 +289,50 @@ def validate_css(selector: str) -> None:
 # Matcher
 
 
-def _matches_simple(node: DOMNode, parts: list[tuple[str, ...]]) -> bool:
-    """Check if node matches all parts of a simple selector."""
+class _MatchContext:
+    """Per-search child ranks: a child-position pseudo reads one index per parent.
+
+    Every rank depends only on the parent's child list, so one pass per parent
+    replaces the per-node sibling rescan that made those pseudos quadratic.
+    """
+
+    def __init__(self) -> None:
+        self._ranks: dict[int, dict[int, int]] = {}
+        self._last_tagged: dict[int, int | None] = {}
+
+    def preceding_elements(self, node: DOMNode) -> int:
+        """How many tag-bearing siblings precede ``node``; -1 when it has no parent."""
+        parent = node.parent
+        if parent is None:
+            return -1
+        return self._index(parent).get(id(node), 0)
+
+    def is_last_element(self, node: DOMNode) -> bool:
+        """Whether ``node`` is the last tag-bearing child of its parent."""
+        parent = node.parent
+        if parent is None:
+            return False
+        self._index(parent)
+        return self._last_tagged.get(id(parent)) == id(node)
+
+    def _index(self, parent: DOMNode) -> dict[int, int]:
+        """Each child of ``parent`` against its preceding-element count, built once."""
+        ranks = self._ranks.get(id(parent))
+        if ranks is None:
+            ranks = {}
+            preceding = 0
+            last_tagged: int | None = None
+            for child in parent.children:
+                ranks[id(child)] = preceding
+                if child.tag:
+                    preceding += 1
+                    last_tagged = id(child)
+            self._ranks[id(parent)] = ranks
+            self._last_tagged[id(parent)] = last_tagged
+        return ranks
+
+
+def _matches_simple(node: DOMNode, parts: list[tuple[str, ...]], ctx: _MatchContext) -> bool:
     for part in parts:
         kind = part[0]
         if kind == "TYPE":
@@ -310,16 +353,16 @@ def _matches_simple(node: DOMNode, parts: list[tuple[str, ...]]) -> bool:
             if not _matches_attr(node, part):
                 return False
         elif kind == "PSEUDO_FIRST_CHILD":
-            if not _matches_pseudo_first_child(node):
+            if ctx.preceding_elements(node) != 0:
                 return False
         elif kind == "PSEUDO_LAST_CHILD":
-            if not _matches_pseudo_last_child(node):
+            if not ctx.is_last_element(node):
                 return False
         elif kind == "PSEUDO_NTH_CHILD":
-            if not _matches_pseudo_nth_child(node, part):
+            if not _matches_pseudo_nth_child(node, part, ctx):
                 return False
         elif kind == "PSEUDO_NOT":
-            if not _matches_pseudo_not(node, part):
+            if _matches_simple(node, cast(list[tuple[str, ...]], part[1]), ctx):
                 return False
     return True
 
@@ -357,124 +400,100 @@ def _matches_attr(node: DOMNode, part: tuple[str, ...]) -> bool:
     return False
 
 
-def _matches_pseudo_first_child(node: DOMNode) -> bool:
-    if not node.parent:
-        return False
-    return _element_index_before(node) == 0
-
-
-def _matches_pseudo_last_child(node: DOMNode) -> bool:
-    if not node.parent:
-        return False
-    siblings = node.parent.children
-    for sib in reversed(siblings):
-        if sib.tag:
-            return sib is node
-    return False
-
-
-def _matches_pseudo_nth_child(node: DOMNode, part: tuple[str, ...]) -> bool:
+def _matches_pseudo_nth_child(node: DOMNode, part: tuple[str, ...], ctx: _MatchContext) -> bool:
     a, b = cast(int, part[1]), cast(int, part[2])
-    if not node.parent:
+    preceding = ctx.preceding_elements(node)
+    if preceding < 0:
         return False
-    index = _element_index_before(node) + 1
+    index = preceding + 1
     if a == 0:
         return index == b
     diff = index - b
-    if diff % a != 0:
-        return False
-    return (diff // a) >= 0
+    return diff % a == 0 and (diff // a) >= 0
 
 
-def _element_index_before(node: DOMNode) -> int:
-    """Count element siblings before ``node`` in its parent's children."""
+def _ancestors(node: DOMNode) -> Iterator[DOMNode]:
+    """Every ancestor of ``node``, nearest first."""
     parent = node.parent
-    if parent is None:
-        return 0
-    index = 0
-    for sib in parent.children:
-        if sib is node:
-            break
-        if sib.tag:
-            index += 1
-    return index
+    while parent is not None:
+        yield parent
+        parent = parent.parent
 
 
-def _matches_pseudo_not(node: DOMNode, part: tuple[str, ...]) -> bool:
-    return not _matches_simple(node, cast(list[tuple[str, ...]], part[1]))
+def _match_candidates(node: DOMNode, combinator: str | None) -> Iterable[DOMNode]:
+    """The nodes the chain's next-left simple selector may match, nearest first."""
+    if combinator == "descendant":
+        return _ancestors(node)
+    if combinator == "child":
+        return (node.parent,) if node.parent is not None else ()
+    siblings: list[DOMNode] = node.parent.children if node.parent is not None else []
+    index = next((i for i, child in enumerate(siblings) if child is node), -1)
+    return (siblings[index - 1],) if combinator == "adjacent" and index > 0 else ()
+
+
+def _chain_matches(
+    node: DOMNode,
+    chain: list[tuple[list[tuple[str, ...]], str | None]],
+    ctx: _MatchContext,
+) -> bool:
+    """Right-to-left match that backtracks through EVERY candidate ancestor.
+
+    A pending stack replaces recursion, so depth cannot overflow the interpreter
+    stack: an unsatisfiable chain is a False, never a RecursionError.
+    """
+    top = len(chain) - 1
+    if not _matches_simple(node, chain[top][0], ctx):
+        return False
+    pending: list[tuple[int, DOMNode]] = [(top, node)]
+    seen: set[tuple[int, int]] = {(top, id(node))}
+    while pending:
+        index, current = pending.pop()
+        if index == 0:
+            return True
+        combinator = chain[index - 1][1]
+        for candidate in _match_candidates(current, combinator):
+            state = (index - 1, id(candidate))
+            if state in seen:
+                continue
+            seen.add(state)
+            if _matches_simple(candidate, chain[index - 1][0], ctx):
+                pending.append((index - 1, candidate))
+    return False
 
 
 def matches_chain(node: DOMNode, chain: list[tuple[list[tuple[str, ...]], str | None]]) -> bool:
-    """Check if node matches a selector chain (right-to-left evaluation)."""
-    current = node
-    for i in range(len(chain) - 1, -1, -1):
-        simple, _ = chain[i]
-        if not _matches_simple(current, simple):
-            return False
-        if i == 0:
-            return True
-        # Move to parent according to combinator between chain[i-1] and chain[i]
-        combinator = chain[i - 1][1]
-        if combinator == "descendant":
-            found = False
-            anc = current.parent
-            while anc:
-                if _matches_simple(anc, chain[i - 1][0]):
-                    found = True
-                    current = anc
-                    break
-                anc = anc.parent
-            if not found:
-                return False
-        elif combinator == "child":
-            if not current.parent or not _matches_simple(current.parent, chain[i - 1][0]):
-                return False
-            current = current.parent
-        elif combinator == "adjacent":
-            if not current.parent:
-                return False
-            siblings = current.parent.children
-            try:
-                idx = siblings.index(current)
-            except ValueError:
-                return False
-            if idx == 0:
-                return False
-            prev = siblings[idx - 1]
-            if not _matches_simple(prev, chain[i - 1][0]):
-                return False
-            current = prev
-    return True
+    """Check whether node matches a selector chain (right-to-left, backtracking)."""
+    return _chain_matches(node, chain, _MatchContext())
+
+
+def _walk(root: DOMNode) -> Iterator[DOMNode]:
+    """Descendant-or-self pre-order walk."""
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(reversed(node.children))
+
+
+def _matching_descendants(
+    root: DOMNode, chains: Iterable[list[tuple[list[tuple[str, ...]], str | None]]]
+) -> list[DOMNode]:
+    """Every descendant-or-self node matching any chain, in document order."""
+    ctx = _MatchContext()
+    return [node for node in _walk(root) if any(_chain_matches(node, c, ctx) for c in chains)]
 
 
 def find_all(root: DOMNode, selector_chain: list) -> list[DOMNode]:
     """Find all descendant-or-self nodes matching the selector chain."""
-    results: list[DOMNode] = []
-
-    def walk(node: DOMNode) -> None:
-        if matches_chain(node, selector_chain):
-            results.append(node)
-        for child in node.children:
-            walk(child)
-
-    walk(root)
-    return results
+    return _matching_descendants(root, (selector_chain,))
 
 
 def matches_any(node: DOMNode, selector_list: list) -> bool:
     """Check if node matches any selector in a comma-separated list."""
-    return any(matches_chain(node, chain) for chain in selector_list)
+    ctx = _MatchContext()
+    return any(_chain_matches(node, chain, ctx) for chain in selector_list)
 
 
 def find_all_any(root: DOMNode, selector_list: list) -> list[DOMNode]:
     """Find all descendant-or-self nodes matching any selector in the list."""
-    results: list[DOMNode] = []
-
-    def walk(node: DOMNode) -> None:
-        if matches_any(node, selector_list):
-            results.append(node)
-        for child in node.children:
-            walk(child)
-
-    walk(root)
-    return results
+    return _matching_descendants(root, selector_list)

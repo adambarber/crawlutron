@@ -5,6 +5,7 @@ Refused inputs name the offending token; the cursor advances each iteration.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -157,3 +158,154 @@ def test_nth_child_refused(selector: str) -> None:
     """Malformed :nth-child() arguments are refused as SelectorError."""
     with pytest.raises(SelectorError):
         validate_css(selector)
+
+
+def _bounded[T](match: Callable[[], T], timeout: float = 5.0) -> T:
+    """Run ``match`` in a worker thread so a hang or stack overflow is a bounded failure."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(match).result(timeout=timeout)
+
+
+class _CountingChildren(list[DOMNode]):
+    """A children list that counts the element reads it serves.
+
+    Child-position matching must index a parent's children once; counting reads
+    turns that claim into an observable number instead of a wall-clock guess.
+    """
+
+    def __init__(self, items: list[DOMNode]) -> None:
+        super().__init__(items)
+        self.reads = 0
+
+    def __iter__(self) -> Iterator[DOMNode]:
+        for item in super().__iter__():
+            self.reads += 1
+            yield item
+
+
+def _nested_b_dom() -> DOMNode:
+    """.a > .b (outer) > .b (inner) > .c: only the OUTER .b satisfies the chain."""
+    root = DOMNode("div", {"class": "a"}, None)
+    outer_b = DOMNode("div", {"class": "b"}, root)
+    root.add_child(outer_b)
+    inner_b = DOMNode("div", {"class": "b"}, outer_b)
+    outer_b.add_child(inner_b)
+    inner_b.add_child(DOMNode("span", {"class": "c"}, inner_b))
+    return root
+
+
+def test_mixed_child_descendant_backtracks_past_the_nearest_ancestor() -> None:
+    """``.a > .b .c`` over nested ``.b`` matches through the outer ``.b``: 1 result.
+
+    Kills the greedy-nearest-ancestor mutant: it stops at the inner ``.b``, whose
+    parent is not ``.a``, and reports zero."""
+    matches = find_all(_nested_b_dom(), _chain(".a > .b .c"))
+    assert len(matches) == 1
+    assert matches[0].get_attribute("class") == "c"
+
+
+def test_farthest_matching_ancestor_satisfies_the_chain() -> None:
+    """Only the outermost ``.x`` reaches a ``.a`` parent: the walk must backtrack to it."""
+    root = DOMNode("div", {"class": "a"}, None)
+    outer_x = DOMNode("div", {"class": "x"}, root)
+    root.add_child(outer_x)
+    inner_x = DOMNode("div", {"class": "x"}, outer_x)
+    outer_x.add_child(inner_x)
+    b = DOMNode("div", {"class": "b"}, inner_x)
+    inner_x.add_child(b)
+    b.add_child(DOMNode("span", {"class": "c"}, b))
+    matches = find_all(root, _chain(".a > .x .b .c"))
+    assert len(matches) == 1
+    assert matches[0].get_attribute("class") == "c"
+
+
+def test_no_matching_ancestor_yields_nothing() -> None:
+    """No ancestor satisfies the chain: an empty result, not a backtrack into failure."""
+    root = DOMNode("div", {"class": "a"}, None)
+    only_b = DOMNode("div", {"class": "b"}, root)
+    root.add_child(only_b)
+    assert find_all(root, _chain(".a > .b .c")) == []
+
+
+@pytest.mark.parametrize(
+    "selector,matched_classes",
+    [
+        ("div > .b", {"b"}),
+        (".a .c", {"c"}),
+        (".b + .b", set()),
+        (".a > .b .c + .c", set()),
+    ],
+)
+def test_combinator_semantics_survive_backtracking(selector: str, matched_classes: set[str]) -> None:
+    """``>``, descendant and ``+`` still agree with the chain they were given."""
+    matched = {node.get_attribute("class") or "" for node in find_all(_nested_b_dom(), _chain(selector))}
+    assert matched == matched_classes
+
+
+def test_sibling_chain_uses_the_immediately_previous_sibling() -> None:
+    """``.x + .y`` matches a ``.y`` directly after a ``.x``, never a farther ``.x``."""
+    root = DOMNode("div", {}, None)
+    for classes in ("x", "y", "z", "x", "q", "y"):
+        root.add_child(DOMNode("span", {"class": classes}, root))
+    adjacent = find_all(root, _chain(".x + .y"))
+    assert [child.get_attribute("class") for child in adjacent] == ["y"]
+    assert adjacent[0] is root.children[1]
+
+
+def _flat_siblings(count: int) -> tuple[DOMNode, _CountingChildren]:
+    """A root holding ``count`` ``li`` children, with their reads counted."""
+    root = DOMNode("ul", {}, None)
+    for _ in range(count):
+        root.add_child(DOMNode("li", {"class": "item"}, root))
+    tracked = _CountingChildren(root.children)
+    root.children = tracked
+    return root, tracked
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 8000])
+def test_nth_child_indexes_siblings_once_per_parent(count: int) -> None:
+    """A sibling index is built once per parent, so reads stay linear in child count.
+
+    Kills the per-node preceding-sibling rescan: that shape reads ~count**2/2 slots."""
+    root, tracked = _flat_siblings(count)
+    matches = find_all(root, _chain("li:nth-child(2)"))
+    assert len(matches) == (1 if count >= 2 else 0)
+    assert tracked.reads <= 4 * count
+
+
+def test_child_position_pseudos_keep_their_meaning() -> None:
+    """``:first-child``/``:last-child`` agree with real sibling position, tags skipped."""
+    root = DOMNode("ul", {}, None)
+    for tag in ("li", "li", "li"):
+        root.add_child(DOMNode(tag, {"class": "item"}, root))
+    text_only = DOMNode("", {}, root)
+    root.add_child(text_only)
+    assert len(find_all(root, _chain("li:first-child"))) == 1
+    assert len(find_all(root, _chain("li:last-child"))) == 1
+    assert len(find_all(root, _chain("li:nth-child(3)"))) == 1
+    assert len(find_all(root, _chain("li:nth-child(4)"))) == 0
+
+
+def test_chain_deeper_than_the_recursion_limit_still_matches() -> None:
+    """A 2000-link chain matches without RecursionError: matching is iterative, not recursive."""
+    depth = 2000
+    root = DOMNode("div", {"class": "a"}, None)
+    current = root
+    for _ in range(depth):
+        child = DOMNode("div", {"class": "x"}, current)
+        current.add_child(child)
+        current = child
+    current.add_child(DOMNode("span", {"class": "c"}, current))
+    chain = _chain(" > ".join([".a"] + [".x"] * depth) + " .c")
+    assert len(_bounded(lambda: find_all(root, chain))) == 1
+
+
+def test_unsatisfiable_chain_over_a_deep_dom_terminates() -> None:
+    """A deep DOM whose chain cannot match returns empty, bounded, with no stack overflow."""
+    root = DOMNode("div", {}, None)
+    current = root
+    for _ in range(1500):
+        child = DOMNode("div", {"class": "x"}, current)
+        current.add_child(child)
+        current = child
+    assert _bounded(lambda: find_all(root, _chain(".absent .absent .absent"))) == []
