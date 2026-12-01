@@ -434,7 +434,7 @@ def test_cross_list_duplicate_keeps_shallowest_depth():
 def test_read_row_normalizes_outside_the_store_lock():
     """``_read_row`` must not deserialize or normalize under ``self._lock``:
     ``row_to_state``/``normalize_job_state`` re-derive the whole job's identity per load, and holding the
-    store lock across that work blocks every writer behind one reader's CPU.
+    store lock across that work blocks every writer behind one reader's CPU work.
     """
     offenders = calls_inside_self_lock(
         "packages/core/src/crawlutron/storage/job_store.py",

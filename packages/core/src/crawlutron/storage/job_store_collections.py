@@ -156,9 +156,7 @@ def normalize_frontier(
     Returns the dropped records' raw urls too, so rows can be deleted."""
     if not isinstance(values, list):
         return [], []
-    canonical_root = (
-        root_url if isinstance(root_url, NormalizedUrl) else admit_or_none(root_url, policy=host_policy)
-    )
+    canonical_root = admit_or_none(root_url, policy=host_policy)
     legacy_depth = policy.limits.max_depth
     entries: dict[NormalizedUrl, FrontierEntry] = {}
     order: list[NormalizedUrl] = []
