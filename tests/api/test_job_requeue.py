@@ -71,18 +71,15 @@ async def _start_and_pause_job(job_store, execute_crawl):
             break
         await asyncio.sleep(0.01)
     else:
-        print("DEBUG: Timeout waiting for hang_waited")
+        pass
 
     from crawlutron.service.job_lifecycle import tracked_task
 
     wedged = tracked_task(job.job_id)
-    hw = getattr(execute_crawl, "hang_waited", False)
-    print(f"DEBUG: After start - tracked_task: {wedged}, hang_waited: {hw}")
     assert wedged is not None, "runner must be wedged before pausing"
     await job_runner.pause_job(job.job_id, job_store)
     await _wait_status(job_store, job.job_id, {"paused"})
     wedged = tracked_task(job.job_id)
-    print(f"DEBUG: After pause - tracked_task: {wedged}")
     return job, settings, wedged
 
 
@@ -354,19 +351,15 @@ class TestRunnerLifecycle:
         await _wait_status(job_store, job.job_id, {"running"})
         await asyncio.sleep(0.05)
         wedged = tracked_task(job.job_id)
-        hw = getattr(scripted, "_hang_waited", False)
-        print(f"DEBUG: After start - tracked_task: {wedged}, hang_waited: {hw}")
         assert wedged is not None, "runner must be wedged on the hang before pausing"
         await job_runner.pause_job(job.job_id, job_store)
         await _wait_status(job_store, job.job_id, {"paused"})
 
         wedged = tracked_task(job.job_id)
-        print(f"DEBUG EXISTING: After pause - tracked_task: {wedged}")
 
         await job_runner.resume_job(
             job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05
         )
-        print(f"DEBUG EXISTING: After resume - tracked_task: {tracked_task(job.job_id)}")
         assert (await job_store.aload(job.job_id)).status is JobStatus.RUNNING
         live = tracked_task(job.job_id)
         assert live is not None, "resume left a RUNNING row with no runner task"
@@ -387,9 +380,7 @@ class TestRunnerLifecycle:
         outcome = await job_runner.resume_job(
             job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05
         )
-        print(f"DEBUG: resume_job outcome: {outcome}")
         wedged = tracked_task(job.job_id)
-        print(f"DEBUG: After resume - tracked_task: {wedged}")
         assert outcome == "busy", f"expected 'busy', got {outcome!r}"
         # No duplicate runner should be spawned
         live = tracked_task(job.job_id)
