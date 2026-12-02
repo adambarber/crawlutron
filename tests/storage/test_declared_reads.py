@@ -39,6 +39,7 @@ async def test_a_non_integer_stats_column_reads_as_its_declared_zeros(tmp_path):
         "total_crawled": 0,
         "total_failed": 0,
         "cap_truncated": 0,
+        "cap_frontier": 0,
         "cap_overcommitted": 0,
         "total_discovered": 7,
     }, "an undeclared stats read served a non-int value the view declares int"

@@ -17,6 +17,7 @@ from crawlutron.service import job_runner
 from crawlutron.storage.job_store import CrawlJobState, JobStatus, JobStore
 from crawlutron.transport.robots import RobotsRules
 from crawlutron.transport.robots_parse import parse_robots_rules
+from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from crawlutron.vocabulary.robots import RobotsSource
 from tests._job_harnesses import (
     ScriptedExecute,
@@ -397,6 +398,43 @@ class TestWholeSiteAdmissionContract:
         assert job.stats["total_discovered"] == 3  # #520: the slash variant is distinct path text
         assert job.visited == {canonical(root), canonical(child), canonical(f"{child}/"), canonical(other)}
         assert len(job.results) == 4
+
+
+class TestFrontierCeiling:
+    """The frontier ceiling binds only when max_pages is unbounded (0 stated).
+    A caller tells "we stopped discovering" (cap_frontier) from "the site ended"
+    (cap_truncated / page cap)."""
+
+    _policy = staticmethod(_contract_policy)
+
+    async def test_frontier_ceiling_exceeds_reports_cap_frontier(self, client, job_store):
+        """max_pages=0 stated (kept unbounded by read_policy) with more discovered links
+        than MAX_FRONTIER_ENTRIES: the frontier ceiling stops discovery and reports
+        cap_frontier to the caller via the job stats."""
+        root = "https://example.test/root"
+        links = [f"https://example.test/link-{index}" for index in range(MAX_FRONTIER_ENTRIES + 5)]
+        job = await run_seeded_scripted_job(
+            job_store,
+            root,
+            self._policy(1, 0),
+            ScriptedExecute(results=[engine_result(root, "rendered", links=links)]),
+        )
+        response = await client.get(f"/v1/jobs/{job.job_id}")
+        assert response.status_code == 200
+        assert response.json()["stats"]["cap_frontier"] == 1
+
+    async def test_frontier_ceiling_small_site_absent(self, client, job_store):
+        """A small site under the ceiling reports no frontier-ceiling indicator."""
+        root = "https://example.test/root"
+        job = await run_seeded_scripted_job(
+            job_store,
+            root,
+            self._policy(1, 0),
+            ScriptedExecute(results=[engine_result(root, "rendered", links=["https://example.test/child"])]),
+        )
+        response = await client.get(f"/v1/jobs/{job.job_id}")
+        assert response.status_code == 200
+        assert response.json()["stats"].get("cap_frontier", 0) == 0
 
 
 class TestWholeSiteAliasIdentity:

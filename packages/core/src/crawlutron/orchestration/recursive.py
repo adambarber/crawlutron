@@ -256,6 +256,7 @@ class CrawlState:
     known: set[NormalizedUrl]
     page_count: int = 0
     transient_requeues: dict[NormalizedUrl, int] = field(default_factory=dict)
+    cap_truncated: bool = False
 
     def make_admitted_task(self, link: AdmittedLink) -> tuple[int, CrawlTask]:
         task = CrawlTask(
@@ -347,6 +348,8 @@ async def _expand_recursive_result(
     # The delta is the primary path: unioning it copies nothing whole.
     # The max-depth early return yields an empty delta, a no-op here.
     state.known |= outcome.known_delta
+    if outcome.cap_truncated:
+        state.cap_truncated = True
 
 
 async def commit_recursive_results(

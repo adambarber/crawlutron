@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
     from .job_store import JobStore
 
-_STATS_KEYS = ("total_crawled", "total_failed", "cap_truncated", "cap_overcommitted")
+_STATS_KEYS = ("total_crawled", "total_failed", "cap_truncated", "cap_frontier", "cap_overcommitted")
 
 
 def _default_stats() -> dict[str, int]:
