@@ -100,7 +100,6 @@ def default_executor_workers() -> int:
 
 
 # --- Admission sizing: the resource-derived widths live in resource_budget (#1649) ---
-# --- Admission sizing: the resource-derived widths live in resource_budget (#1649) ---
 
 
 def derived_global_concurrency(*, limit_bytes: int | None = None) -> int:
