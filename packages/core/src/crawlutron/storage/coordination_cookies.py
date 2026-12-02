@@ -40,12 +40,13 @@ class SharedCookieStore(CoordinationStore):
         super().__init__(db_path)
         self._max_hosts = max(1, int(max_hosts))
         self._max_slot_bytes = max(2, int(max_slot_bytes))
+        self.last_load_bounded = False
 
     def load(self, namespace: str, host: str) -> dict[str, str]:
         """Return the cookies for one slot under self._lock.
 
-        Serializes all access to the shared connection so a concurrent
-        writer cannot corrupt the transaction state.
+        The returned slot is bounded to ``self._max_slot_bytes`` like every write;
+        if bounding dropped entries, ``last_load_bounded`` is set.
         """
         with self._lock:
             with txn_read(self._conn, owner="coordination_cookies.load"):
@@ -54,8 +55,12 @@ class SharedCookieStore(CoordinationStore):
                     (namespace or "", host),
                 ).fetchone()
         if row is None:
+            self.last_load_bounded = False
             return {}
-        return self._decode(row[0])
+        decoded = self._decode(row[0])
+        bounded = bound_slot(decoded, self._max_slot_bytes)
+        self.last_load_bounded = len(bounded) != len(decoded)
+        return bounded
 
     def merge(self, namespace: str, host: str, cookies: Mapping[str, str]) -> None:
         """Union ``cookies`` into the slot, then evict past the per-namespace cap.

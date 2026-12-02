@@ -16,14 +16,14 @@ DEFAULT_MAX_SLOT_BYTES = 64 * 1024
 def bound_slot(cookies: Mapping[str, str], max_bytes: int) -> dict[str, str]:
     """The newest entries whose encoded JSON fits ``max_bytes``.
 
-    Scanning newest-first gives the fresh write the budget; an entry too large
-    to fit at all is refused rather than allowed to wipe the live slot.
+    Sum of each entry's json.dumps({k: v}) equals the true serialized size;
+    json.dumps already includes braces and separators.
     """
     budget = max(2, int(max_bytes))
     kept: list[tuple[str, str]] = []
-    used = 2  # the enclosing braces
+    used = 0
     for key, value in reversed(list(cookies.items())):
-        cost = len(json.dumps({key: value}).encode("utf-8")) + (2 if kept else 0)
+        cost = len(json.dumps({key: value}).encode("utf-8"))
         if used + cost > budget:
             continue
         kept.append((key, value))
@@ -62,11 +62,12 @@ class CookieStore(Protocol):
 class InMemoryCookieStore:
     """The process-local cookie medium: per-namespace LRU, thread-safe."""
 
-    __slots__ = ("_data", "_lock", "_max", "_max_slot_bytes")
+    __slots__ = ("_data", "_lock", "_max", "_max_slot_bytes", "last_load_bounded")
 
     def __init__(self, *, max_hosts_per_namespace: int, max_slot_bytes: int = DEFAULT_MAX_SLOT_BYTES) -> None:
         self._max = max(1, int(max_hosts_per_namespace))
         self._max_slot_bytes = max(2, int(max_slot_bytes))
+        self.last_load_bounded = False
         self._data: OrderedDict[tuple[str, str], dict[str, str]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -76,7 +77,9 @@ class InMemoryCookieStore:
             cookies = dict(self._data.get(key, {}))
             if key in self._data:
                 self._data.move_to_end(key)
-            return cookies
+        bounded = bound_slot(cookies, self._max_slot_bytes)
+        self.last_load_bounded = len(bounded) != len(cookies)
+        return bounded
 
     def merge(self, namespace: str, host: str, cookies: Mapping[str, str]) -> None:
         key = (namespace or "", host)

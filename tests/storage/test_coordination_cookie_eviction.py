@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -66,3 +67,35 @@ def test_merge_refuses_a_cookie_larger_than_the_slot_cap(tmp_path: Path) -> None
         store.merge("", "example.com", {"huge": "z" * 1024})
 
         assert store.load("", "example.com") == {"ok": "1"}
+
+
+def test_load_bounds_an_oversized_directly_inserted_slot_and_reports_it(tmp_path: Path) -> None:
+    """A row planted directly in SQLite (bypassing merge/put) is bounded on load (#1026 P2-2).
+
+    load() must never return more than the slot byte cap, and it must surface
+    that bounding happened rather than silently truncating.
+    """
+    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=100)) as store:
+        conn = sqlite3.connect(tmp_path / "cookies.db")
+        conn.execute(
+            "INSERT INTO coordination_cookies (namespace, host, payload, touched_at) VALUES (?, ?, ?, ?)",
+            ("", "example.com", json.dumps({"huge": "z" * 1000}), 1000.0),
+        )
+        conn.commit()
+        conn.close()
+
+        result = store.load("", "example.com")
+
+        assert len(json.dumps(result).encode("utf-8")) <= 100
+        assert store.last_load_bounded is True
+
+
+def test_load_within_budget_does_not_set_bounded_flag(tmp_path: Path) -> None:
+    """A slot that fits the budget is returned unchanged, flag unset."""
+    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=1000)) as store:
+        store.merge("", "example.com", {"small": "v"})
+
+        result = store.load("", "example.com")
+
+        assert result == {"small": "v"}
+        assert store.last_load_bounded is False
