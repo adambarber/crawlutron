@@ -20,6 +20,7 @@ __all__ = [
     "dotted_name",
     "from_imports",
     "from_time_imports",
+    "module_roots",
     "single_target_assigns",
     "suite_trees",
     "wall_names",
@@ -71,6 +72,17 @@ def from_imports(
 def from_time_imports(tree: ast.Module, members: frozenset[str]) -> set[str]:
     """Local names bound via ``from time import <member> [as x]`` at any scope."""
     return from_imports(tree, frozenset({"time"}), members)
+
+
+def module_roots(tree: ast.Module, module: str) -> set[str]:
+    """Local names bound to ``module`` itself (``import <module> [as alias]``) at any scope."""
+    return {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == module
+    }
 
 
 def wall_read(node: ast.expr, wall: set[str]) -> bool:

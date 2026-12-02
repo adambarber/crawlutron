@@ -43,6 +43,7 @@ results.sarif
 
 # Dispatch workspace briefs -- never committed.
 BRIEF*.md
+FIX*.md
 
 # Local operating doctrine; AGENTS.md.example is the public template (#1196).
 AGENTS.md
