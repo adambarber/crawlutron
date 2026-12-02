@@ -308,13 +308,14 @@ class RampMixin(SensingMixin):
             last_advance=Instant.of(max(now, self._progress.last_advance.value)),
             last_decision=Instant.of(max(now, self._progress.last_decision.value)),
         )
-        if cold or scale.value < 1.0:
+        if cold or scale.value < 1.0 - self._pacing.eps.value:
             self._scale_full_streak = 0
             return
         self._scale_full_streak += 1
         if self._scale_full_streak >= self._pacing.ramp_growth_window.value:
             self._scale_full_streak = 0
             grown = int(self._ramp * self._pacing.ramp_multiplier.value)
+            grown = max(grown, self._ramp + 1)
             self._ramp = min(self._ramp_max, grown)
 
     def _decay_ramp(self, scale: Scale) -> None:
