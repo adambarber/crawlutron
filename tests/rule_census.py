@@ -74,6 +74,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_parity_gate_reach.py",
         "tests/invariants/test_path_chokepoint.py",
         "tests/invariants/test_pin_registry_single_source.py",
+        "tests/invariants/test_project_layout_doc.py",
         "tests/invariants/test_public_surface.py",
         "tests/invariants/test_registry.py",
         "tests/invariants/test_registry_bool_env.py",
@@ -92,7 +93,9 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_service_error_codes.py",
         "tests/invariants/test_service_framework_seal.py",
         "tests/invariants/test_spill_single_pass.py",
+        "tests/invariants/test_ssrf_doc_symbols.py",
         "tests/invariants/test_subprocess_call_site_ratchet.py",
+        "tests/invariants/test_suppressions_must_suppress.py",
         "tests/invariants/test_syntax_floor_parse.py",
         "tests/invariants/test_taxonomy_construction.py",
         "tests/invariants/test_url_assertions_use_host_helper.py",
@@ -105,7 +108,7 @@ PLAIN_ASSERTION_SET = frozenset(
 
 #: Measured class-B census at #1474: down only, except a new module's named row
 #: (#1263 added the extract README gate, #741 the forwarded-header door), counting in that commit.
-PLAIN_ASSERTION_CEILING = 83
+PLAIN_ASSERTION_CEILING = 86
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

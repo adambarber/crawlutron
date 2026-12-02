@@ -585,46 +585,25 @@ with `422`.
 
 ```
 .  # repository root (clone of crawlutron)
-├── docker-compose.yml    # Standalone local stack (loopback-only)
-├── pyproject.toml        # Package metadata + deps (single source; uv.lock pins every pin)
-├── uv.lock               # Frozen transitive dependency graph + hashes
-├── Makefile              # Gates + convenience targets mirroring scripts/run-tests.sh
-├── packages/             # uv workspace member packages, src layout under packages/*/src/
-│   ├── core/
-│   │   └── src/crawlutron/   # core engine: admission kernel, models, transport, storage, service, …
-│   │       ├── api/          # door-plane handler bodies (crawl_endpoint, render_endpoint, map_endpoint)
-│   │       ├── config/       # env.py + settings.py (CRAWLUTRON_* environment surface)
-│   │       ├── discovery/    # /v1/capabilities, /v1/agent-hints, /.well-known
-│   │       ├── extraction/   # bounded shaping over crawlutron-extract (packages/extract)
-│   │       ├── health/       # /health, /ready (READINESS_STATE singleton)
-│   │       ├── mcp/          # MCP protocol support shared with crawlutron_mcp
-│   │       ├── models/       # Pydantic/dataclass wire + domain models
-│   │       ├── orchestration/# engine.py — orchestration + fallback-chain scheduling
-│   │       ├── runtime/      # metrics, memory pressure, worker dispatch, resource lifecycle
-│   │       ├── safety/       # validation, bounded I/O, safe regex, SSRF helpers
-│   │       ├── search/       # /v1/search provider abstraction (Tavily/Brave/Serper/DuckDuckGo)
-│   │       ├── service/      # store_bootstrap, watch_cores, job lifecycle, …
-│   │       ├── storage/      # job_store, result_store, watch_store, sqlite_store, migrations/
-│   │       ├── transport/    # http.py, browser.py, document.py, content_cache.py, scheduler.py, robots.py
-│   │       └── vocabulary/   # taxonomy.py (classification enum), strategy names
-│   ├── rest/
-│   │   └── src/crawlutron_rest/   # REST facade: FastAPI app + routers
-│   │       ├── main.py        # FastAPI factory (lifespan, app.state, router wiring)
-│   │       └── api/           # one router per concern (crawl, jobs, watches, keys, metrics, policy-suggestions, …)
-│   ├── mcp/
-│   │   └── src/crawlutron_mcp/  # MCP 2026-07-28 endpoint (protocol, tools, server)
-│   └── sdk/
-│       └── src/crawlutron_sdk/  # client SDK mirroring the REST wire surface
-├── apps/                 # runnable app members (they consume packages, never the reverse)
-│   ├── cli/
-│   │   └── src/crawlutron_cli/  # the `crawl` console script: thin HTTP client for the service
-│   └── service/
-│       ├── Dockerfile           # Multi-stage build; isolated camoufox-binary stage (context: .)
-│       └── src/crawlutron_service/  # the `crawlutron-service` entrypoint: how the service runs
-├── tests/                # Behavior tests (no mocks; real HTTP + real Camoufox)
-├── docs/                 # Reviews, testing guide, agent contract (docs/references/)
-├── scripts/run-tests.sh  # Full battery entrypoint (mirrored by make targets)
-└── .github/workflows/ci.yml  # ruff + pytest (fast)
+├── apps/cli/src/crawlutron_cli/  # the crawl console script: thin HTTP client for the service
+├── apps/mcp/src/crawlutron_mcp_app/  # the MCP app wheel: stdio server, client of the service
+├── apps/service/src/crawlutron_service/  # the crawlutron-service entrypoint: how the service runs
+├── packages/core/src/crawlutron/  # core engine: admission kernel, models, transport, storage, service
+├── packages/crawlutron-admit/src/crawlutron_admit/  # resource-admission sensing (cgroup/RAM pressure)
+├── packages/extract/src/crawlutron_extract/  # bounded text shaping (no network, no storage)
+├── packages/mcp/src/crawlutron_mcp/  # MCP protocol endpoint library
+├── packages/rest/src/crawlutron_rest/  # REST facade: FastAPI app + routers
+├── packages/safe-url/src/safe_url/  # URL admission, host policy, SSRF classification
+├── packages/sdk/src/crawlutron_sdk/  # client SDK mirroring the REST wire surface
+├── docker-compose.yml  # standalone local stack (loopback-only)
+├── pyproject.toml  # workspace manifest: members, shared deps, uv.lock pins every pin
+├── uv.lock  # frozen transitive dependency graph + hashes
+├── Makefile  # gates and convenience targets mirroring scripts/run-tests.sh
+├── .pre-commit-config.yaml  # the gate chain every commit runs through scripts/gate_fanout
+├── tests/  # behavior tests (real HTTP + real Camoufox, no mocks)
+├── docs/  # architecture reviews and reference material (docs/references/)
+├── scripts/  # gate implementations and release helpers
+└── .github/workflows/  # CI, CodeQL and the repo's own workflow gates
 ```
 
 ---
