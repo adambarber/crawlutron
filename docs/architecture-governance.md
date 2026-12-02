@@ -12,14 +12,14 @@ Every rule is declared as a `Rule` whose detector body keys on names the app
 tree defines, plus a proof thunk that must fire. The suite derives every
 declared rule from the tree itself (not a hand-maintained module list), so a
 left-out module is a rule nothing audits
-(`tests/invariants/test_rule_arming.py:62-78`, `declared_rules`). Hand-rolled
+`declared_rules` (`tests/invariants/test_rule_arming.py:62-78`). Hand-rolled
 detectors registered outside any `Rule(...)` are audited too
-(`test_rule_arming.py:112-126`, `hand_rolled_armings`).
+`hand_rolled_armings` (`test_rule_arming.py:112-126`).
 
 ## Bite-proof discipline
 
 A rule that matches nothing reports green forever, so every rule must prove
-it bites: `test_every_rule_bites` (`test_rule_arming.py:248-259`) executes
+it bites: `test_every_rule_bites` (`test_rule_arming.py:247`) executes
 every rule's `check_bites()` proof thunk and requires it to fire, naming its
 marker; the sweep found at least 80 rules (`test_rule_arming.py:254`). The
 arm audit (`test_rule_arming.py:262-269`,
@@ -32,14 +32,14 @@ Factored spellings are audited by value, not variable name: a rule holding a
 module constant is armed on the constant's value
 (`test_rule_arming.py:190-199`). Private (underscore) spellings the detector
 compares against are collected and checked against `app_names()`
-(`test_rule_arming.py:85-96`, `_private_keys`; `:129-145`, `missing_armings`).
+`_private_keys` (`test_rule_arming.py:85-96`); `missing_armings` (`test_rule_arming.py:128-145`).
 
 ## Pre-commit hook chain (.pre-commit-config.yaml)
 
 All gates run whole-tree through `scripts/gate_fanout`, which starts every
 gate child at once and lets each wait only on its own child, so wall time is
 the slowest gate, not the sum; each child is hard-killed after 60 s
-(`scripts/gate_fanout.py:21`). The declared hooks
+(`scripts/gate_fanout.py:30`). The declared hooks
 (hooks: `ruff`, `ruff-format`, `basedpyright`, `jscpd`, `mypy`, `vulture`,
 `commit-citation`, `coverage`, `battery`):
 

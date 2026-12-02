@@ -314,14 +314,11 @@ def test_gate_document_set_is_derived_from_live_documents() -> None:
 
 
 def test_all_citation_documents_that_parse_are_clean() -> None:
-    """Narrow-but-total: clean citation docs are enforced; out-of-scope docs
-    carry pre-existing dead citations and are reported, not fixed."""
+    """Every citation document must be clean: no per-document special case and
+    no document is required to stay defective."""
     for doc in citation_documents():
         off = defects(read_file_text(REPO_ROOT / doc))
-        if doc == "docs/architecture-ssrf.md":
-            assert not off, f"the gated SSRF doc must be clean: {off}"
-        else:
-            assert off, f"out-of-scope citation doc {doc} must carry a reported defect: {off}"
+        assert not off, f"citation doc {doc} must be clean: {off}"
 
 
 def test_a_nonexistent_symbol_citation_in_a_live_document_reds(
