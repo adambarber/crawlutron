@@ -163,3 +163,47 @@ def test_undersized_pdf_text_passes_uncapped():
     result = extract(_make_pdf("(" + "q" * 50 + ") Tj"), "application/pdf", limits=limits)
     assert result.text == "q" * 50
     assert "text_capped" not in result.flags
+
+
+def _page_capped(result) -> bool:
+    """The page ceiling was consumed: flagged and reported as truncated."""
+    return result.truncated and "pdf_pages_capped" in result.flags
+
+
+def test_pdf_over_page_cap_keeps_only_the_ceiling_pages():
+    """Streams past max_pdf_pages are dropped by name: the cap is consumed, not ignored."""
+    limits = ExtractLimits(max_pdf_pages=2)
+    pdf = _make_pdf("(Pageone) Tj", "(Pagetwo) Tj", "(Pagethree) Tj")
+    result = extract(pdf, "application/pdf", limits=limits)
+    assert _page_capped(result)
+    assert "Pageone" in result.text
+    assert "Pagetwo" in result.text
+    assert "Pagethree" not in result.text
+
+
+def test_pdf_at_page_cap_is_not_truncated_or_flagged():
+    """A document exactly at max_pdf_pages passes whole: no off-by-one at the boundary."""
+    limits = ExtractLimits(max_pdf_pages=2)
+    result = extract(_make_pdf("(Pageone) Tj", "(Pagetwo) Tj"), "application/pdf", limits=limits)
+    assert result.truncated is False
+    assert "pdf_pages_capped" not in result.flags
+    assert "Pagetwo" in result.text
+
+
+def test_pdf_one_page_over_cap_is_truncated_and_flagged():
+    """One page past the ceiling is enough: the cap refuses the surplus page."""
+    limits = ExtractLimits(max_pdf_pages=2)
+    result = extract(
+        _make_pdf("(Pageone) Tj", "(Pagetwo) Tj", "(Pagethree) Tj"), "application/pdf", limits=limits
+    )
+    assert _page_capped(result)
+    assert "Pagethree" not in result.text
+
+
+def test_pdf_capped_document_cannot_claim_high_quality():
+    """Truncation caps quality at medium: a capped parse is a quality signal, not a silent trim."""
+    rich = "z" * RICH_TEXT_FLOOR
+    limits = ExtractLimits(max_pdf_pages=1)
+    result = extract(_make_pdf(f"({rich}) Tj", f"({rich}) Tj"), "application/pdf", limits=limits)
+    assert _page_capped(result)
+    assert result.quality == Quality.MEDIUM

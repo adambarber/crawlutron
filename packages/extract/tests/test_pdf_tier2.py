@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import crawlutron_extract.pdf_pass as pdf_pass
 from crawlutron_extract import ExtractLimits, Quality, extract
 
 LIMITS = ExtractLimits()
@@ -18,6 +19,16 @@ def _assert_below_floor(result) -> None:
     assert result.text == ""
     assert "pdf_encoding_partial" in result.flags
     assert "pdf_tier2" not in result.flags
+
+
+def test_pdf_tier2_capped_rescue_reports_truncation(monkeypatch):
+    """A capped tier-2 rescue with text keeps the page verdict, not just the flag."""
+    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object(), object()]))
+    monkeypatch.setattr(pdf_pass, "_tier2_page", lambda page: ("readable page text", [], False))
+    result = extract(_pdf("jo.pdf"), "application/pdf", limits=ExtractLimits(max_pdf_pages=1))
+    assert result.truncated is True
+    assert "pdf_pages_capped" in result.flags
+    assert result.quality != Quality.LOW
 
 
 def test_pdf_tier2_rescues_subset_font():
@@ -65,3 +76,110 @@ def test_pdf_table_degraded_sets_flag_without_garbled_output():
     assert "pdf_tier2" in result.flags
     assert "|" not in result.text
     assert result.quality != Quality.LOW
+
+
+def _blank_pdf(page_count: int) -> bytes:
+    """A structurally valid PDF whose pages carry no content: tier 1 finds no streams."""
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
+    kids: list[int] = []
+    for _ in range(page_count):
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>")
+        kids.append(len(objects))
+    refs = b" ".join(b"%d 0 R" % kid for kid in kids)
+    objects[1] = b"<< /Type /Pages /Kids [" + refs + b"] /Count %d >>" % page_count
+    body = b"%PDF-1.4\n" + b"".join(
+        b"%d 0 obj\n" % index + obj + b"\nendobj\n" for index, obj in enumerate(objects, start=1)
+    )
+    return body + b"trailer\n<< /Root 1 0 R /Size %d >>\nstartxref\n0\n%%%%EOF\n" % (len(objects) + 1)
+
+
+def test_pdf_tier2_analyses_at_most_the_page_cap(monkeypatch):
+    """Tier 2 analyses exactly max_pdf_pages pages: the ceiling bounds layout work."""
+    analysed: list = []
+    real = pdf_pass._tier2_page
+
+    def counting(page):
+        analysed.append(page)
+        return real(page)
+
+    monkeypatch.setattr(pdf_pass, "_tier2_page", counting)
+    limits = ExtractLimits(max_pdf_pages=3)
+    result = extract(_blank_pdf(7), "application/pdf", limits=limits)
+    assert len(analysed) == 3
+    assert result.truncated is True
+    assert "pdf_pages_capped" in result.flags
+
+
+def test_pdf_tier2_rescue_owns_the_page_verdict_over_tier1_streams():
+    """jo.pdf is one page: tier-1 stream surplus is not page truncation.
+
+    Tier 1 caps streams, so its flag counts streams; tier 2 read the whole
+    one-page document, so its verdict wins and quality may honestly be high.
+    """
+    result = extract(_pdf("jo.pdf"), "application/pdf", limits=ExtractLimits(max_pdf_pages=1))
+    assert "pdf_tier2" in result.flags
+    assert result.truncated is False
+    assert "pdf_pages_capped" not in result.flags
+    assert result.quality == Quality.HIGH
+    assert "み" in result.text
+
+
+def test_pdf_tier2_at_page_cap_is_not_flagged():
+    """A document exactly at the ceiling keeps every page: no off-by-one on tier 2."""
+    limits = ExtractLimits(max_pdf_pages=2)
+    result = extract(_blank_pdf(2), "application/pdf", limits=limits)
+    assert result.truncated is False
+    assert "pdf_pages_capped" not in result.flags
+
+
+def _reference_rows(chars: list) -> dict[float, list]:
+    """The first-match scan over every row that the linear grouping must reproduce."""
+    rows: dict[float, list] = {}
+    for x, y, ch in chars:
+        for key in rows:
+            if abs(key - y) <= pdf_pass._ROW_Y_TOLERANCE:
+                rows[key].append((x, ch))
+                break
+        else:
+            rows[y] = [(x, ch)]
+    return rows
+
+
+def test_row_grouping_matches_first_match_row_semantics():
+    """Grouping is identical to a scan over every row, tolerance ties included."""
+    chars = [
+        (0.0, 100.0, "a"),
+        (1.0, 99.0, "b"),  # joins the 100.0 row, 1pt away
+        (2.0, 97.0, "c"),  # joins the 100.0 row at exactly the tolerance
+        (3.0, 96.9, "d"),  # new row: 3.1pt from the 100.0 key
+        (4.0, 200.0, "e"),
+        (5.0, 203.0, "f"),  # joins the 200.0 row at exactly the tolerance
+        (6.0, 106.0, "g"),  # new row, 6pt from 100.0
+        (7.0, 103.0, "h"),  # 3pt from both rows: the earlier 100.0 row wins
+        (8.0, -10.0, "i"),
+        (9.0, -10.0, "j"),  # repeats a key exactly
+    ]
+    assert pdf_pass._group_chars_into_rows(chars) == _reference_rows(chars)
+
+
+def test_row_grouping_reads_a_bounded_number_of_rows_per_char(monkeypatch):
+    """Three 6pt y-bins hold at most two keys each: six reads per char.
+
+    The fixture crowds every bin, so the linear door is what bounds the count.
+    """
+    probes = 0
+    real = pdf_pass._row_matches
+
+    def counting(y: float, key: float) -> bool:
+        nonlocal probes
+        probes += 1
+        return real(y, key)
+
+    monkeypatch.setattr(pdf_pass, "_row_matches", counting)
+    # 37 distinct y values 3.5pt apart: two keys per 6pt bin, every bin crowded.
+    chars = [(float(index % 8), round(3.5 * (index % 37), 1), "x") for index in range(400)]
+    rows = pdf_pass._group_chars_into_rows(chars)
+    keys_per_bin = int(pdf_pass._ROW_BIN // pdf_pass._ROW_Y_TOLERANCE)
+    assert len(rows) == 37
+    assert probes <= 3 * keys_per_bin * len(chars)
+    assert probes > 3 * len(chars)

@@ -50,7 +50,8 @@ All public symbols live in `crawlutron_extract` (see `__all__`).
 * `tables: list[list[list[str]]]` — tables as row/cell grids, capped at `max_tables`
 * `quality: Quality` — `HIGH` / `MEDIUM` / `LOW` / `FAILED`
 * `flags: list[str]` — degradation signals, never data loss
-* `truncated: bool` — any output list was capped
+* `truncated: bool` — a cap bit: an output list was capped, pages or frames were
+  dropped, or input/container was refused
 * `links_refused: int` — link count refused by the URL policy
 * `records: tuple[Mapping[str, object], ...]` — schema records (schema path only)
 
@@ -134,25 +135,32 @@ the bounded evaluator cannot execute.
 ## Limits and defaults
 
 `ExtractLimits` (frozen dataclass), defaults shown. `max_input_bytes` refuses oversized
-input before any decode; every list output is capped and sets `truncated`.
+input before any decode; every output list is capped and sets `truncated`, and so do the
+PDF page ceiling, refused frames, and refused containers. A limit that does not apply to
+a given path is inert on that path.
 
 | Limit | Default | Meaning |
 |---|---|---|
-| `max_input_bytes` | 50,000,000 | refuse input larger than this (50 MB) |
 | `max_text_chars` | 100,000 | cap on extracted `text` |
 | `max_markdown_chars` | 200,000 | cap on extracted `markdown` |
 | `max_links` | 1,000 | cap on admitted links |
+| `max_frames` | 100 | cap on frames |
+| `max_forms` | 100 | cap on forms |
 | `max_tables` | 50 | cap on tables |
 | `max_table_rows` | 1,000 | rows per table |
 | `max_table_cols` | 100 | columns per table |
-| `max_frames` | 100 | cap on frames |
-| `max_forms` | 100 | cap on forms |
+| `max_input_bytes` | 50,000,000 | refuse input larger than this (50 MB) |
 | `max_dom_nodes` | 50,000 | DOM node cap (HTML/schema path) |
 | `max_dom_depth` | 50 | DOM depth cap |
+| `max_attr_chars` | 1,000 | characters kept per attribute value |
 | `max_records` | 10,000 | schema records cap |
 | `max_fields_per_record` | 100 | fields per schema record cap |
 | `max_zip_entries` | 10,000 | office container entry cap |
 | `max_zip_ratio` | 1,000 | office container compression-bomb ratio cap |
+| `max_zip_member_bytes` | 1,000,000 | inflated bytes per office container member |
+| `max_zip_inflated_bytes` | 10,000,000 | cumulative inflated bytes, all members |
+| `max_pdf_pages` | 1,000 | pages analysed per PDF, on both tiers |
+| `max_pdf_inflated_bytes` | 10,000,000 | cumulative inflated bytes, PDF streams |
 
 `RICH_TEXT_FLOOR = 200` is the minimum body-text length for `quality="high"` (requires a
 main-content element and a non-lossy decode).
@@ -173,19 +181,53 @@ result is never above `LOW`.
 
 ## Flags vocabulary (degradation, not failure)
 
-Flags describe degradation, never data loss. `extract` never returns partial data silently:
-every flag is paired with the result it qualifies, and `truncated` is set whenever a cap
-bit. Representative flags:
+Flags describe degradation, never silent data loss. `extract` never returns partial data
+without saying so: `truncated` is true whenever output was cut or refused, and a flag
+names what qualified the result. The table below is the complete vocabulary; it is
+derived from the package's own declarations and checked row for row.
 
-* `charset_lossy` — text had to be lossily re-encoded
-* `links_refused` — one or more links refused by the URL policy
-* `input_refused` — input exceeded `max_input_bytes`
-* `format_refused` — content type not supported
-* `selector_invalid` / `schema_required_missing` — schema selector or required field issue
-* `records_truncated` / `fields_truncated` — a schema cap was hit
-* `schema_dom_cap` — the DOM cap prevented schema extraction
-* `pdf_encoding_partial` — PDF text sweep could not recover the full encoding
-* `table_grid_degraded` / `nested_table_flattened` — a table was normalized, not dropped
+| Flag | Meaning |
+|---|---|
+| `<container>_unsupported` | the container subtype has no extraction path; result is empty |
+| `charset_lossy` | text had to be lossily re-encoded |
+| `corrupt_container` | the container could not be opened as a zip package |
+| `csv_input_capped` | CSV text exceeded `max_input_bytes` before parsing |
+| `csv_parse_error` | the CSV dialect could not be parsed |
+| `fields_truncated` | a record hit `max_fields_per_record` |
+| `format_refused` | the content type has no extraction path |
+| `input_refused` | input exceeded `max_input_bytes` |
+| `json_depth_capped` | nesting beyond the JSON depth bound was flattened |
+| `json_depth_refused` | JSON nesting exceeded the parse bound; result is empty |
+| `json_dict_capped` | an object exceeded `max_table_rows` entries |
+| `json_input_capped` | JSON text exceeded `max_input_bytes` |
+| `json_list_capped` | a list exceeded `max_table_rows` items |
+| `json_parse_error` | neither JSON nor JSONL could be parsed |
+| `jsonl_format` | input was accepted as one-JSON-per-line |
+| `jsonl_parse_error` | a JSONL line could not be parsed |
+| `links_refused` | one or more links were refused by the URL policy |
+| `nested_table_flattened` | a nested table was flattened into the enclosing cell |
+| `pdf_encoding_partial` | the tier-1 sweep could not recover the full encoding |
+| `pdf_inflated_exceeds_cumulative_cap` | a PDF stream would pass `max_pdf_inflated_bytes` |
+| `pdf_pages_capped` | pages past `max_pdf_pages` were not analysed |
+| `pdf_table_degraded` | tier-2 columns did not align into a grid |
+| `pdf_tier2` | the pdfminer tier-2 re-read produced the returned text |
+| `records_truncated` | the record list hit `max_records` |
+| `schema_dom_cap` | the DOM caps prevented schema extraction |
+| `schema_required_missing` | a required schema field was absent |
+| `selector_invalid` | a schema selector was outside the supported subset |
+| `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
+| `table_grid_degraded` | rows were kept as text instead of a rectangular grid |
+| `table_rows_capped` | rows past `max_table_rows` were dropped |
+| `text_capped` | `text` hit `max_text_chars` |
+| `xml_dtd_refused` | DOCTYPE or entity markup was refused |
+| `xml_input_capped` | XML text exceeded `max_input_bytes` |
+| `xml_parse_error` | markup failed the strict XML parse |
+| `zip_bomb_refused` | entry count or size ratio tripped the zip-bomb guard |
+| `zip_duplicate_entry` | the archive repeated a member name |
+| `zip_inflated_exceeds_cumulative_cap` | inflated members exceeded `max_zip_inflated_bytes` |
+| `zip_member_exceeds_member_cap` | a member exceeded `max_zip_member_bytes` |
+| `zip_ratio_unknown` | the compression ratio could not be computed |
+| `zip_traversal_refused` | a member name tried to escape the archive |
 
 Text is never discarded because markdown cannot express a shape: nested tables flatten into
 the enclosing cell (pipes escaped, `nested_table_flattened` set), `colspan` repeats content

@@ -150,7 +150,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         elif srcdoc:
             self._truncated = True
             self._srcdoc_refused = True
-        self._forms_frames.add_frame(frame_entry)
+        if not self._forms_frames.add_frame(frame_entry):
+            self._truncated = True
 
     def handle_endtag(self, tag) -> None:
         if not self._stack:
@@ -188,7 +189,9 @@ class _HTMLExtractor(html_parser.HTMLParser):
         forms, frames, _ = self._forms_frames.result()
         links, links_refused = self._links.result()
         metadata = self._meta.result()
-        truncated = self._srcdoc_refused or tables_truncated or self._links._links_truncated
+        truncated = (
+            self._truncated or self._srcdoc_refused or tables_truncated or self._links._links_truncated
+        )
         table_md = self._tables.markdown()
         markdown = markdown + table_md
         flags: list[str] = []

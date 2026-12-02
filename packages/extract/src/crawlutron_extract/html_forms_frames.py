@@ -88,15 +88,14 @@ class FormFrameCollector:
             self._textarea_field = field
 
     def _handle_frame_start(self, attrs: dict[str, str]) -> None:
-        if len(self._frames) >= self._limits.max_frames:
-            return
-        frame_entry: dict = {
-            "src": attrs.get("src", ""),
-            "srcdoc": attrs.get("srcdoc", ""),
-            "name": attrs.get("name", ""),
-            "sandbox": attrs.get("sandbox", ""),
-        }
-        self._frames.append(frame_entry)
+        self.add_frame(
+            {
+                "src": attrs.get("src", ""),
+                "srcdoc": attrs.get("srcdoc", ""),
+                "name": attrs.get("name", ""),
+                "sandbox": attrs.get("sandbox", ""),
+            }
+        )
 
     def result(self) -> tuple[list[dict], list[dict], int]:
         flags: int = 0
@@ -104,8 +103,19 @@ class FormFrameCollector:
             flags |= 2
         return self._forms, self._frames, flags
 
-    def add_frame(self, frame: dict) -> None:
+    def add_frame(self, frame: dict) -> bool:
+        """Admit one frame through the max_frames ceiling; False when full.
+
+        Every path that adds a frame -- the main parse, a collector start tag,
+        and srcdoc's nested frames -- enters here, so the ceiling holds once.
+        """
+        if len(self._frames) >= self._limits.max_frames:
+            return False
         self._frames.append(frame)
+        return True
 
     def add_frames(self, frames: list[dict]) -> None:
-        self._frames.extend(frames)
+        """Admit nested frames through the same ceiling, stopping at the first refusal."""
+        for frame in frames:
+            if not self.add_frame(frame):
+                return
