@@ -135,15 +135,22 @@ class AdmissionGate(CapacityMixin, RampMixin):
             granted = await self._park_until_grant(want)
             yield granted
         finally:
+            self._clear_lease_marker(_token)
             if granted is not None:
                 completed = sys.exc_info()[0] is None
                 granted.lease.release(work_completed=completed)
-            try:
-                self._lease_ctx.reset(_token)
-            except ValueError:
-                # An async generator closed from a foreign context cannot reset the
-                # token; clear the lease marker so it never leaks across tasks.
-                self._lease_ctx.set(False)
+
+    def _clear_lease_marker(self, token: contextvars.Token[bool]) -> None:
+        """Clear the lease marker BEFORE the release can raise.
+
+        A release that raises (a corrupted counter) would otherwise strand the
+        marker set, locking the caller out of the very next acquire."""
+        try:
+            self._lease_ctx.reset(token)
+        except ValueError:
+            # An async generator closed from a foreign context cannot reset the
+            # token; clear the lease marker so it never leaks across tasks.
+            self._lease_ctx.set(False)
 
     async def _park_until_grant(self, want: Want) -> Granted:
         """Decide-and-commit as one atomic lock hold; a live grant returns within it."""
