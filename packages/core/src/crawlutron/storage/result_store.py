@@ -14,7 +14,7 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.models.serialization import from_wire, to_dict
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.migrations import StoreSchema
-from crawlutron.storage.safe_db import txn_read, txn_write
+from crawlutron.storage.safe_db import StorageError, txn_read, txn_write
 from crawlutron.transport.freshness import default_clock
 from safe_url.host_policy import HostPolicy
 
@@ -25,6 +25,10 @@ _MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
 
 class PayloadTooLargeError(ValueError):
     """A serialized payload past the store's byte cap, refused before persistence."""
+
+
+class ResultOwnerCollisionError(StorageError):
+    """A different owner already claims the same request_id."""
 
 
 class _PayloadStoreGuardrails(CoordinationStore):
@@ -94,11 +98,25 @@ class CrawlResultStore(_PayloadStoreGuardrails):
                         "DELETE FROM results WHERE stored_at < ?",
                         (stored_at - self._ttl_seconds,),
                     )
-                self._conn.execute(
-                    "INSERT OR REPLACE INTO results (request_id, stored_at, payload, owner) "
-                    "VALUES (?, ?, ?, ?)",
-                    (request_id, stored_at, blob, owner),
-                )
+                row = self._conn.execute(
+                    "SELECT owner FROM results WHERE request_id = ?",
+                    (request_id,),
+                ).fetchone()
+                if row is not None and row[0] != owner:
+                    raise ResultOwnerCollisionError(
+                        f"request_id {request_id!r} already stored by owner {row[0]!r}; "
+                        f"request from {owner!r} refused"
+                    )
+                if row is not None:
+                    self._conn.execute(
+                        "UPDATE results SET stored_at = ?, payload = ? WHERE request_id = ?",
+                        (stored_at, blob, request_id),
+                    )
+                else:
+                    self._conn.execute(
+                        "INSERT INTO results (request_id, stored_at, payload, owner) VALUES (?, ?, ?, ?)",
+                        (request_id, stored_at, blob, owner),
+                    )
                 # Enforce entry cap after insert (drop oldest beyond the cap).
                 self._conn.execute(
                     """

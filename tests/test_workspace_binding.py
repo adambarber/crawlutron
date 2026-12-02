@@ -75,6 +75,18 @@ def test_shell_action_sees_the_workspace_pythonpath() -> None:
     assert {"PATH", "PYTHONPATH"} <= set(shell["env"])
 
 
+def test_declared_pythonpath_is_the_manifest_member_src_set() -> None:
+    """The workspace env's PYTHONPATH equals the manifest-derived member src roots.
+
+    A hand-kept list drifts from the manifest; one equality pins both directions.
+    """
+    env = _hardstand_config()["env"]
+    assert isinstance(env, dict)
+    declared = str(env["PYTHONPATH"]).split(":")
+    derived = [root.relative_to(REPO_ROOT).as_posix() for root in member_src_roots(REPO_ROOT)]
+    assert sorted(declared) == sorted(derived)
+
+
 def _package_roots() -> tuple[str, ...]:
     from tests._walk_primitives import package_roots
 

@@ -73,8 +73,11 @@ async def crawl_tail(
     if result_store is not None:
         try:
             await result_store.aput(result["request_id"], response_model.model_dump(), owner=owner)
-        except Exception:
-            logger.warning("crawl_result_store_failed", extra={"request_id": result["request_id"]})
+        except Exception as exc:
+            logger.warning(
+                "crawl_result_store_failed",
+                extra={"request_id": result["request_id"], "error_type": type(exc).__name__},
+            )
     return response_model
 
 
