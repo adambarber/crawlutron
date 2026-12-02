@@ -14,7 +14,7 @@ import coverage
 
 from scripts.git_files import tracked_paths
 from tests.invariants._coverage_floors import OVERALL_FLOOR
-from utils.paths import REPO_ROOT
+from utils.paths import REPO_ROOT, member_src_roots
 
 DATA_FILE = ".coverage"
 
@@ -45,6 +45,17 @@ def measured_total(cov: coverage.Coverage) -> float:
     return cov.report(file=io.StringIO(), ignore_errors=True)
 
 
+def incomplete_members(cov: coverage.Coverage) -> list[str]:
+    """Members with no measured file: the data cannot speak for the whole surface."""
+    measured = tuple(cov.get_data().measured_files())
+    missing: list[str] = []
+    for root in member_src_roots():
+        prefix = str(root)
+        if not any(str(path).startswith(prefix) for path in measured):
+            missing.append(root.parent.name)
+    return missing
+
+
 def main() -> int:
     """Refuse missing or stale data, then evaluate the overall floor."""
     data = REPO_ROOT / DATA_FILE
@@ -63,6 +74,14 @@ def main() -> int:
         return 1
     cov = coverage.Coverage(config_file=True)
     cov.load()
+    incomplete = incomplete_members(cov)
+    if incomplete:
+        print(
+            "coverage gate: measurement incomplete "
+            f"(no data for {', '.join(incomplete)}); re-run the commit battery",
+            file=sys.stderr,
+        )
+        return 1
     total = measured_total(cov)
     if total < OVERALL_FLOOR:
         print(f"coverage gate: total {total:.2f}% is below the {OVERALL_FLOOR:g}% floor", file=sys.stderr)

@@ -31,13 +31,23 @@ class _StubCoverage:
         assert kwargs.get("ignore_errors") is True, "the door must tolerate unreadable files"
         return self.total
 
+    def get_data(self) -> SimpleNamespace:
+        return SimpleNamespace(measured_files=lambda: ())
 
-def _door(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, total: float, newest_tracked: float | None) -> int:
+
+def _door(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    total: float,
+    newest_tracked: float | None,
+    roots: tuple[Path, ...] = (),
+) -> int:
     """Run the door against a stub measurement and a declared newest tracked file."""
     (tmp_path / coverage_gate.DATA_FILE).write_text("stub", encoding="utf-8")
     monkeypatch.setattr(coverage_gate, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(coverage_gate, "newest_tracked_mtime", lambda: newest_tracked)
     monkeypatch.setattr(coverage_gate, "coverage", SimpleNamespace(Coverage=lambda **_: _StubCoverage(total)))
+    monkeypatch.setattr(coverage_gate, "member_src_roots", lambda: roots)
     return coverage_gate.main()
 
 
@@ -60,6 +70,15 @@ def test_a_total_on_the_floor_clears_the_push(monkeypatch: pytest.MonkeyPatch, t
 def test_data_older_than_a_tracked_file_is_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Kills the stale-data mutant: a measurement predating an edit cannot speak for it."""
     assert _door(monkeypatch, tmp_path, 99.0, _FAR_FUTURE) == 1
+
+
+def test_a_partial_measurement_is_refused_as_incomplete(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills the partial-data mutant: a battery killed mid-run cannot read as a coverage drop."""
+    root = tmp_path / "core" / "src"
+    root.mkdir(parents=True)
+    assert _door(monkeypatch, tmp_path, 99.0, None, (root,)) == 1
 
 
 def test_data_newer_than_every_tracked_file_is_current(

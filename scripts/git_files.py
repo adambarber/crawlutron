@@ -22,6 +22,8 @@ def run_git(*args: str, root: Path | None = None) -> bytes | None:
     if git is None:
         return None
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    environment["GIT_CONFIG_GLOBAL"] = os.devnull
+    environment["GIT_CONFIG_NOSYSTEM"] = "1"
     try:
         completed = subprocess.run(
             [git, *args],

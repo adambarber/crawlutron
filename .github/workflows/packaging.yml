@@ -44,7 +44,9 @@ jobs:
   packaging-image:
     name: Build the container image
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The first cold-cache export of the 1.3 GiB browser stage can exceed ten minutes;
+    # warm runs finish in about three. The budget covers the cold export, not the build.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
