@@ -20,6 +20,7 @@ __all__ = [
     "dotted_name",
     "from_imports",
     "from_time_imports",
+    "module_roots",
     "single_target_assigns",
     "suite_trees",
     "wall_names",
@@ -53,16 +54,23 @@ def wall_names(tree: ast.Module) -> set[str]:
     return from_time_imports(tree, WALL_MEMBERS)
 
 
+def _under(dotted: str, module: str) -> bool:
+    """Whether ``dotted`` names ``module`` itself or a submodule of it."""
+    return dotted == module or dotted.startswith(module + ".")
+
+
 def from_imports(
     tree: ast.Module, modules: frozenset[str], members: frozenset[str] | None = None
 ) -> set[str]:
-    """Local names bound via ``from <module> import <member> [as x]`` at any scope.
+    """Local names bound via ``from <module>[.<sub>] import <member> [as x]`` at any scope.
 
-    ``members`` None means every member of the module binds (re-export walks)."""
+    A dotted submodule is the same owner; ``members`` None binds every member."""
     return {
         alias.asname or alias.name
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module in modules
+        if isinstance(node, ast.ImportFrom)
+        and node.module is not None
+        and any(_under(node.module, module) for module in modules)
         for alias in node.names
         if members is None or alias.name in members
     }
@@ -71,6 +79,19 @@ def from_imports(
 def from_time_imports(tree: ast.Module, members: frozenset[str]) -> set[str]:
     """Local names bound via ``from time import <member> [as x]`` at any scope."""
     return from_imports(tree, frozenset({"time"}), members)
+
+
+def module_roots(tree: ast.Module, module: str) -> set[str]:
+    """Local names that reach ``module``: ``import <module> [as alias]`` at any scope.
+
+    ``import <module>.<sub>`` binds the root name, so the match is a dotted prefix."""
+    return {
+        alias.asname or alias.name.split(".", 1)[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if _under(alias.name, module)
+    }
 
 
 def wall_read(node: ast.expr, wall: set[str]) -> bool:

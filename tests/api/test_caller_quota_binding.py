@@ -17,6 +17,7 @@ from tests._api_harnesses import keyed_quota_client as _keyedquota_client
 from tests._api_harnesses import mount_tracker as _mount_tracker
 from tests._api_harnesses import stored_request as _stored_request
 from tests._async_harnesses import expect_quota_refused
+from tests._clocks import await_until
 from tests._policy_factories import job_store as make_store
 from tests.factories.client import keyed_quota_crawl, post_crawl, quota_client
 
@@ -167,8 +168,8 @@ async def test_anonymous_sync_concurrency_is_bounded_at_four(tmp_path, monkeypat
         ]
         # The fifth request 429s at admission and returns while the other four stay parked
         # in the blocker; wait for that first completion, then release the parked four.
-        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        refused = next(iter(done)).result()
+        await await_until(lambda: any(t.done() for t in tasks), "an admission refusal")
+        refused = next(t for t in tasks if t.done()).result()
         expect_quota_refused(refused)
         assert entered == 4, f"expected 4 anonymous sync crawls admitted, saw {entered}"
         released.set()

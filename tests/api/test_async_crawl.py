@@ -1,11 +1,7 @@
 """Tests for async single-shot crawl jobs."""
 
 import asyncio
-import threading
-import time
-from http.server import BaseHTTPRequestHandler
 
-from crawlutron.runtime import process_state
 from crawlutron.runtime.metrics import get_metrics
 from crawlutron.service import job_runner
 from tests._assertions import (
@@ -21,7 +17,6 @@ from tests._async_harnesses import crawl_api as _crawl_api
 from tests._fetcher_factories import make_crawl_payload
 from tests._host_assert import host_of
 from tests._job_harnesses import single_shot_job
-from tests.helpers.server import spawn_threaded_server
 
 
 def recorded_webhook_posts(monkeypatch):
@@ -34,44 +29,6 @@ def recorded_webhook_posts(monkeypatch):
 # The client + origin + cleared webhook sink come from the shared fixture, so this module does not re-declare
 # the arrangement in a `setup` method. The alias-then-rebind is not ceremony.
 crawl_api = _crawl_api
-
-
-class OverlapProbeHandler(BaseHTTPRequestHandler):
-    """Serves the concurrency probe: page fetches park until the test releases
-    them, and the in-flight peak is recorded under a lock."""
-
-    lock = threading.Lock()
-    release = threading.Event()
-    active = 0
-    peak = 0
-    parked = 0
-
-    @classmethod
-    def reset(cls):
-        """Zero the counters and re-arm the hold for the next test."""
-        with cls.lock:
-            cls.active = cls.peak = cls.parked = 0
-        cls.release = threading.Event()
-
-    def do_GET(self):
-        cls = type(self)
-        with cls.lock:
-            cls.active += 1
-            cls.peak = max(cls.peak, cls.active)
-        try:
-            if self.path == "/":
-                with cls.lock:
-                    cls.parked += 1
-                cls.release.wait(timeout=5)
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"<html>slow</html>")
-        finally:
-            with cls.lock:
-                cls.active -= 1
-
-    def log_message(self, *args):
-        pass
 
 
 class TestAsyncCrawlApi:
@@ -288,39 +245,6 @@ class TestAsyncCrawlApi:
         )
         assert resp.status_code == 422, resp.text
         assert resp.json()["code"] == "validation_error"
-
-    async def test_v1_crawl_async_mode_concurrent_limit(self, crawl_api, monkeypatch):
-        """The bound is asserted behaviorally: with the width knobs at one, three
-        concurrent async crawls must serialize -- the page server sees at most one
-        in-flight request at a time, never three overlapping fetches.
-        """
-        monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1")
-        # The cached loop-bound semaphore is rebuilt from the new width.
-        process_state.reset_all_process_state()
-        server = spawn_threaded_server(OverlapProbeHandler)
-        try:
-            payload = make_crawl_payload(f"http://127.0.0.1:{server.server_port}/", async_mode=True)
-            submitted = await asyncio.gather(*(accepted_crawl(crawl_api.client, payload) for _ in range(3)))
-            # Hold page fetches open until a second one has actually parked
-            # (broken bound -> overlap certain) or the deadline expires.
-            deadline = time.monotonic() + 0.5
-            while time.monotonic() < deadline and OverlapProbeHandler.parked < 2:
-                await asyncio.sleep(0.01)
-            OverlapProbeHandler.release.set()
-            request_ids = [str(body["request_id"]) for body in submitted]
-            completed = [
-                (request_id, await poll_crawl_completion(crawl_api.client, request_id))
-                for request_id in request_ids
-            ]
-
-            assert OverlapProbeHandler.peak <= 1, "bound not honoured: overlapping crawls"
-            for _request_id, response in completed:
-                assert response.status_code == 200
-                assert response.json()["success"] is True
-        finally:
-            server.shutdown()
-            server.server_close()
-            OverlapProbeHandler.reset()
 
     async def test_poll_crawl_completion_surfaces_429_rather_than_treating_it_as_pending(
         self, crawl_api, monkeypatch

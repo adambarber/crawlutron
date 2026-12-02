@@ -52,7 +52,7 @@ pytest_plugins = (
     "tests.fixtures.time_test_helpers",
 )
 
-# The real asyncio.sleep, kept so the fast dispatcher can still yield through it.
+# The real asyncio.sleep, captured before any test module or fixture patch binds it.
 _ORIGINAL_ASYNCIO_SLEEP = asyncio.sleep
 _REAL_TIME_SLEEP = time.sleep
 
@@ -62,8 +62,7 @@ _SLEEP_MODE = {"fast": False}
 
 
 async def _dispatched_asyncio_sleep(delay, *args, **kwargs):
-    """Fast mode waits for nothing but still yields once (a never-suspending
-    patch turns yield-point sleeps into hot spins); real mode passes through."""
+    """Fast mode yields once (zeroed waits must still suspend); real mode passes through."""
     if _SLEEP_MODE["fast"]:
         del args, kwargs
         await _ORIGINAL_ASYNCIO_SLEEP(0)
@@ -262,9 +261,10 @@ def real_pbkdf2_iterations() -> int:
 
 @pytest.fixture(autouse=True)
 def fast_sleeps(request):
-    """Zero ``time.sleep`` and ``asyncio.sleep`` unless the test opts out; timing-true
-    tests carry the ``real_sleeps`` marker instead. The patch is a stable module-level
-    dispatcher, never a ``mock.patch`` whose restore a sibling monkeypatch can capture."""
+    """Zero ``time.sleep``/``asyncio.sleep`` unless the test opts out; timing-true tests
+    carry ``real_sleeps``. Zeroing a wait is a speed choice, never a synchronization one:
+    a happens-before edge is stated with the ``tests/_clocks`` hand-offs.
+    """
     _SLEEP_MODE["fast"] = not request.node.get_closest_marker("real_sleeps")
     yield
     _SLEEP_MODE["fast"] = False

@@ -10,6 +10,7 @@ import pytest
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service import job_runner
 from tests._api_harnesses import spy_on_history_reads
+from tests._clocks import bounded_join
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import ScriptedExecute
 from tests._result_builders import engine_result
@@ -52,7 +53,7 @@ async def test_batch_loop_never_reads_full_accumulators(job_store, monkeypatch):
     task = asyncio.ensure_future(
         job_runner.run_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event())
     )
-    await asyncio.wait({task})
+    await bounded_join(asyncio.Event(), task)
 
     finished = await job_store.aload(job.job_id)
     assert finished is not None and finished.status.value == "completed"
