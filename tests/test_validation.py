@@ -5,6 +5,7 @@ from functools import partial
 
 import pytest
 
+import safe_url.process_state as process_state
 from crawlutron.safety.egress_context import configure_app
 from crawlutron.safety.validation import filter_js_endpoints as _filter_js_endpoints
 from safe_url.host_policy import HostPolicy, allow_private_targets, reset_private_target_memo
@@ -50,14 +51,24 @@ class TestNormalizationGuardMemoization:
     def _spy(self, monkeypatch):
         import crawlutron.config.env as config_env
         import safe_url.host_policy as host_policy
-        import safe_url.process_state as process_state
+        from crawlutron.config.env import EnvDecisionMemo
+        from crawlutron.safety.egress_context import APP_PRIVATE_HOSTS, APP_PRIVATE_TARGET_ENV
+        from safe_url import EgressContext
 
         counts = {"parse": 0, "ip": 0}
 
-        # Cold start on BOTH memos: the host verdict, and the env decision that
-        # lives in the installed context and survives a host-memo reset alone.
-        process_state.reset_all_process_state()
-        configure_app()
+        # host_egress_reason reads the policy's context, and a context captured at
+        # import time elsewhere may answer from a value it already decided.
+        context = EgressContext(
+            private_hosts=APP_PRIVATE_HOSTS,
+            private_target_env=APP_PRIVATE_TARGET_ENV,
+            private_target_decision=EnvDecisionMemo(
+                APP_PRIVATE_TARGET_ENV,
+                default=False,
+                logger_name="crawlutron.safety.egress_context",
+                warning="SSRF private-target guard DISABLED: %s",
+            ).decide,
+        )
         host_policy.reset_private_target_memo()
         real_parse = config_env.parse_bool_value
         real_classify = host_policy.classify
@@ -73,11 +84,11 @@ class TestNormalizationGuardMemoization:
         monkeypatch.setattr(config_env, "parse_bool_value", counting_parse)
         # Spy on the classification primitive rather than on ``ipaddress``.
         monkeypatch.setattr(host_policy, "classify", counting_classify)
-        return counts
+        return counts, partial(NormalizedUrl, policy=HostPolicy.unrestricted(context=context))
 
     def test_repeat_call_reuses_env_decision_and_host_verdict(self, monkeypatch):
         monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
-        counts = self._spy(monkeypatch)
+        counts, admit = self._spy(monkeypatch)
         first = admit(self.URL)
         parse_after_first = counts["parse"]
         ip_after_first = counts["ip"]
@@ -91,6 +102,17 @@ class TestNormalizationGuardMemoization:
         # memoized.
         assert counts["parse"] == parse_after_first
         assert counts["ip"] == ip_after_first
+
+    def test_reset_host_verdict_memo_rearms_the_classify_counter(self, monkeypatch):
+        """A warm verdict entry outlives a monkeypatched classifier; the reset door clears it."""
+        monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
+        counts, admit = self._spy(monkeypatch)
+        admit("https://verdict-reset.test/x")
+        assert counts["ip"] >= 1
+        process_state.reset_all_process_state()
+        configure_app()
+        admit("https://verdict-reset.test/x")
+        assert counts["ip"] >= 2
 
     def test_env_flip_between_calls_still_visible(self, monkeypatch):
         monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "false")

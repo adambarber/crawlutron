@@ -45,13 +45,9 @@ Deploy it as a Linux container or run it directly on Linux/macOS.
 
 ## Security residuals and environment escape hatches
 
-Three residual weaknesses are known and accepted, with the assumption that
+Two residual weaknesses are known and accepted, with the assumption that
 guards them stated:
 
-- **S1 — HTTPS DNS rebind window.** HTTP targets are IP-pinned end to end.
-  HTTPS browser navigation does two fresh DNS resolves but lets the browser
-  connect by hostname, so a hostile DNS server can rebind between check and
-  connect.
 - **S4 — credential origins ride the egress guard.** Credential origins pass
   the same SSRF egress check as crawl targets: a private/loopback credential
   origin requires `CRAWLUTRON_ALLOW_PRIVATE_TARGETS=1`.
@@ -200,9 +196,11 @@ What the SSRF defenses cover:
   rebind cannot redirect the request mid-flight.
 - **Manual redirect handling** — redirects are followed one hop at a
   time; each hop re-runs the IP-pinning and private-IP check.
-- **Browser-side SSRF** — the Camoufox/Playwright navigation is pinned
-  to a freshly-validated IP via `Host:` header rewriting; post-redirect
-  URLs are re-validated before being used as document fetch targets.
+- **Browser-side SSRF** — browser egress is routed through the loopback
+  egress proxy, which resolves fresh, validates every answer public, and
+  dials that exact IP; the browser keeps the hostname only for `Host`/SNI.
+  Post-redirect URLs are re-validated before being used as document fetch
+  targets.
 - **Body-size guard** — request bodies are capped at 16 MiB before
   pydantic validation runs.
 - **HTML/DOM size guards** — classification and metadata extraction
@@ -587,46 +585,25 @@ with `422`.
 
 ```
 .  # repository root (clone of crawlutron)
-├── docker-compose.yml    # Standalone local stack (loopback-only)
-├── pyproject.toml        # Package metadata + deps (single source; uv.lock pins every pin)
-├── uv.lock               # Frozen transitive dependency graph + hashes
-├── Makefile              # Gates + convenience targets mirroring scripts/run-tests.sh
-├── packages/             # uv workspace member packages, src layout under packages/*/src/
-│   ├── core/
-│   │   └── src/crawlutron/   # core engine: admission kernel, models, transport, storage, service, …
-│   │       ├── api/          # door-plane handler bodies (crawl_endpoint, render_endpoint, map_endpoint)
-│   │       ├── config/       # env.py + settings.py (CRAWLUTRON_* environment surface)
-│   │       ├── discovery/    # /v1/capabilities, /v1/agent-hints, /.well-known
-│   │       ├── extraction/   # bounded shaping over crawlutron-extract (packages/extract)
-│   │       ├── health/       # /health, /ready (READINESS_STATE singleton)
-│   │       ├── mcp/          # MCP protocol support shared with crawlutron_mcp
-│   │       ├── models/       # Pydantic/dataclass wire + domain models
-│   │       ├── orchestration/# engine.py — orchestration + fallback-chain scheduling
-│   │       ├── runtime/      # metrics, memory pressure, worker dispatch, resource lifecycle
-│   │       ├── safety/       # validation, bounded I/O, safe regex, SSRF helpers
-│   │       ├── search/       # /v1/search provider abstraction (Tavily/Brave/Serper/DuckDuckGo)
-│   │       ├── service/      # store_bootstrap, watch_cores, job lifecycle, …
-│   │       ├── storage/      # job_store, result_store, watch_store, sqlite_store, migrations/
-│   │       ├── transport/    # http.py, browser.py, document.py, content_cache.py, scheduler.py, robots.py
-│   │       └── vocabulary/   # taxonomy.py (classification enum), strategy names
-│   ├── rest/
-│   │   └── src/crawlutron_rest/   # REST facade: FastAPI app + routers
-│   │       ├── main.py        # FastAPI factory (lifespan, app.state, router wiring)
-│   │       └── api/           # one router per concern (crawl, jobs, watches, keys, metrics, policy-suggestions, …)
-│   ├── mcp/
-│   │   └── src/crawlutron_mcp/  # MCP 2026-07-28 endpoint (protocol, tools, server)
-│   └── sdk/
-│       └── src/crawlutron_sdk/  # client SDK mirroring the REST wire surface
-├── apps/                 # runnable app members (they consume packages, never the reverse)
-│   ├── cli/
-│   │   └── src/crawlutron_cli/  # the `crawl` console script: thin HTTP client for the service
-│   └── service/
-│       ├── Dockerfile           # Multi-stage build; isolated camoufox-binary stage (context: .)
-│       └── src/crawlutron_service/  # the `crawlutron-service` entrypoint: how the service runs
-├── tests/                # Behavior tests (no mocks; real HTTP + real Camoufox)
-├── docs/                 # Reviews, testing guide, agent contract (docs/references/)
-├── scripts/run-tests.sh  # Full battery entrypoint (mirrored by make targets)
-└── .github/workflows/ci.yml  # ruff + pytest (fast)
+├── apps/cli/src/crawlutron_cli/  # the crawl console script: thin HTTP client for the service
+├── apps/mcp/src/crawlutron_mcp_app/  # the MCP app wheel: stdio server, client of the service
+├── apps/service/src/crawlutron_service/  # the crawlutron-service entrypoint: how the service runs
+├── packages/core/src/crawlutron/  # core engine: admission kernel, models, transport, storage, service
+├── packages/crawlutron-admit/src/crawlutron_admit/  # resource-admission sensing (cgroup/RAM pressure)
+├── packages/extract/src/crawlutron_extract/  # bounded text shaping (no network, no storage)
+├── packages/mcp/src/crawlutron_mcp/  # MCP protocol endpoint library
+├── packages/rest/src/crawlutron_rest/  # REST facade: FastAPI app + routers
+├── packages/safe-url/src/safe_url/  # URL admission, host policy, SSRF classification
+├── packages/sdk/src/crawlutron_sdk/  # client SDK mirroring the REST wire surface
+├── docker-compose.yml  # standalone local stack (loopback-only)
+├── pyproject.toml  # workspace manifest: members, shared deps, uv.lock pins every pin
+├── uv.lock  # frozen transitive dependency graph + hashes
+├── Makefile  # gates and convenience targets mirroring scripts/run-tests.sh
+├── .pre-commit-config.yaml  # the gate chain every commit runs through scripts/gate_fanout
+├── tests/  # behavior tests (real HTTP + real Camoufox, no mocks)
+├── docs/  # architecture reviews and reference material (docs/references/)
+├── scripts/  # gate implementations and release helpers
+└── .github/workflows/  # CI, CodeQL and the repo's own workflow gates
 ```
 
 ---

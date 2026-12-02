@@ -15,6 +15,7 @@ from tests.chokepoint_walks import (
     offender_at,
     parent_map,
 )
+from tests.invariants._layer_skips import SKIP_FRONTIER_ADMISSION
 from tests.invariants._shared import _SCOPE_COMPILER_NAMES, _SCOPE_PATTERN_LENGTH_BOUND
 from tests.rules import Bites, Registry, Rule
 
@@ -205,7 +206,7 @@ JOB_FRONTIER_GROWTH_ONLY_USES_FUNNEL = Rule(
         "replacement, alias or slice mutation elsewhere re-opens the funnel every "
         "other entry point is collapsed through"
     ),
-    skip=frozenset({"packages/core/src/crawlutron/admission/admission.py"}),  # admit_job_links lives here
+    skip=SKIP_FRONTIER_ADMISSION,  # admit_job_links lives here
     kwargs_for=lambda relative: (
         {"allowed_functions": frozenset({"normalize_job_state"})}
         if relative

@@ -26,6 +26,9 @@ def test_invoked_tree_is_prepended_ahead_of_a_stale_entry(tmp_path: pathlib.Path
     (tmp_path / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["packages/*"]\n')
     own = tmp_path / "packages" / "core" / "src"
     own.mkdir(parents=True)
+    (tmp_path / "packages" / "core" / "pyproject.toml").write_text(
+        '[project]\nname = "core"\nversion = "0.1.0"\n'
+    )
     foreign = str(tmp_path / "foreign")
     search_path = [foreign]
     prepend_member_roots(tmp_path, search_path)
