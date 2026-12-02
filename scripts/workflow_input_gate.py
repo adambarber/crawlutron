@@ -11,11 +11,10 @@ from pathlib import Path
 
 import yaml
 
-from scripts.pin_verify import discover_sources
+from scripts.pin_verify import discover_sources, snapshot_path
 from utils.paths import REPO_ROOT
 
 DEFAULT_ROOT = REPO_ROOT
-SNAPSHOT_SUBDIR = Path(".github") / "action-snapshots"
 LOCAL_ACTION_PREFIX = "$/.github/actions/"
 REUSABLE_WORKFLOW_PREFIX = "$/.github/workflows/"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -61,13 +60,9 @@ def _parse_ref(ref: str) -> tuple[str, str, str]:
 
 
 def _load_snapshot(action: str, sha: str, root: Path = DEFAULT_ROOT) -> dict[str, object] | None:
-    parts = action.split("/")
-    if len(parts) < 2:
+    if len(action.split("/")) < 2:
         return None
-    owner, repo = parts[0], parts[1]
-    sub = "/".join(parts[2:])
-    tag = f"{sub}@{sha}".replace("/", "__") if sub else f"@{sha}"
-    path = root / SNAPSHOT_SUBDIR / owner / repo / f"{tag}.json"
+    path = snapshot_path(action, sha, root)
     if not path.is_file():
         return None
     import json

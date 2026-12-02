@@ -348,6 +348,13 @@ def path_components(expr: ast.expr) -> list[ast.expr]:
     return [expr]
 
 
+def json_files_under(root: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    """Every ``*.json`` under ``root``, sorted; the one walk the snapshot gates share."""
+    if not root.is_dir():
+        return ()
+    return tuple(sorted(path for path in root.rglob("*.json") if "__pycache__" not in path.parts))
+
+
 def relative_posix(path: pathlib.Path) -> str:
     """The repo-relative path label a detector names a finding by."""
     return path.relative_to(REPO_ROOT).as_posix()

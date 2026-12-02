@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 import scripts.pin_verify as pv
+import scripts.vendor_action_snapshots as vendor
 from tests._ci_contract import REPORTING_JOBS, WORKFLOW_PATH
 
 _SHA_A = "a" * 40
@@ -108,6 +109,11 @@ def bump_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     current = f"      - uses: owner/current@{_SHA_B} # v2.0.0\n"
     (workflows / "ci.yml").write_text("steps:\n" + stale + current, encoding="utf-8")
     (workflows / "nightly.yml").write_text("steps:\n" + stale, encoding="utf-8")
+    for name, sha in (("owner/stale", _SHA_A), ("owner/current", _SHA_B)):
+        snapshot = pv.snapshot_path(name, sha, tmp_path)
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        snapshot.write_text('{"inputs": {}}\n', encoding="utf-8")
+    monkeypatch.setattr(vendor, "_manifest_at", lambda _action, _sha: ("action.yml", "inputs: {}\n"))
     monkeypatch.setattr(pv, "REGISTRY_PATH", registry)
     monkeypatch.setattr(pv, "ROOT", tmp_path)
     return tmp_path
