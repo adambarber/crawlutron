@@ -14,18 +14,18 @@ if TYPE_CHECKING:
     import pytest
     from fastapi import FastAPI
 
-#: Every app a lifespan test booted through `create_app`. The stores it opened are
-#: kept alive for sibling tests and closed together by the session-end sweep (#838).
+#: Every app a lifespan test booted through `create_app`. Its own lifespan closes its
+#: stores at exit; the session-end sweep is the fallback for apps whose lifespan never ran.
 _BOOTED_APPS: list[FastAPI] = []
 
 
 def track_booted_app(app: FastAPI) -> None:
-    """Register an app whose stores the session-end sweep must close."""
+    """Register an app for the session-end sweep's fallback close."""
     _BOOTED_APPS.append(app)
 
 
 def take_booted_apps() -> list[FastAPI]:
-    """Hand the registered apps to the session-end sweep, once."""
+    """Hand the registered apps to the session-end sweep's fallback close, once."""
     apps = list(_BOOTED_APPS)
     _BOOTED_APPS.clear()
     return apps
@@ -39,11 +39,11 @@ class _ObservedReadiness(ReadinessState):
         self.closed_steps: list[str] = []
 
 
-def stub_heavy_teardown(monkeypatch: pytest.MonkeyPatch, *, close_stores: bool = False) -> _ObservedReadiness:
+def stub_heavy_teardown(monkeypatch: pytest.MonkeyPatch, *, close_stores: bool = True) -> _ObservedReadiness:
     """Install a fresh readiness state and recording, releasing teardown steps.
 
-    Shared singleton stores are recorded but not closed; ``close_stores=True``
-    runs the real closer for the fresh stores a self-built app owns.
+    Every closer records and then really closes, fresh-app stores included;
+    pass ``close_stores=False`` to leave shared-singleton stores alone.
     """
     import crawlutron_rest.main as main_mod
     from crawlutron.runtime import readiness_state as readiness_mod

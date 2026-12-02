@@ -218,7 +218,7 @@ class TestLifespanContextManager:
 
         # The lifespan runs on the app the module holds; its teardown is the
         # heavy one, so it is neutralised here (#923), not destroying stores.
-        stub_heavy_teardown(monkeypatch)
+        stub_heavy_teardown(monkeypatch, close_stores=False)
         # The lifespan runs on the app the module holds; assert its presence so
         # the union-narrowing is explicit about which arm the test needs.
         assert app is not None, "the lifespan-set app is absent"
@@ -233,7 +233,7 @@ class TestShutdownEventBelongsToOneLifespanRun:
     after the first run, so later crawls started cancelled."""
 
     async def test_a_second_lifespan_run_gets_a_live_shutdown_event(self, monkeypatch):
-        stub_heavy_teardown(monkeypatch)
+        stub_heavy_teardown(monkeypatch, close_stores=False)
         app = service_app()
 
         async with app.router.lifespan_context(app):

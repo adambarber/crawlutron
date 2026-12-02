@@ -10,20 +10,36 @@ import pytest
 from fastapi import FastAPI
 
 from crawlutron.config.settings import CrawlerSettings
+from tests._app_factory import close_fresh_app
+
+
+def _app_connections(app: FastAPI) -> list[sqlite3.Connection]:
+    """Every sqlite connection the app's state holds, the tracker's included."""
+    connections: list[sqlite3.Connection] = []
+    for value in vars(app.state)["_state"].values():
+        for owner in (value, getattr(getattr(value, "_coord", None), "_store", None)):
+            conn = getattr(owner, "_conn", None)
+            if isinstance(conn, sqlite3.Connection) and conn not in connections:
+                connections.append(conn)
+    assert connections, "the app's state held no sqlite connection to measure"
+    return connections
 
 
 def test_create_app_returns_a_wired_app():
     from crawlutron_rest.main import create_app
 
     app = create_app()
-    assert isinstance(app, FastAPI)
-    assert app.state.crawler_settings is not None
-    assert app.state.job_store is not None
-    assert app.state.result_store is not None
-    assert app.state.watch_store is not None
-    assert app.state.caller_key_store is not None
-    assert not hasattr(app.state, "key_admin_token"), "ONE home: the settings object (#666)"
-    assert app.router.lifespan_context is not None
+    try:
+        assert isinstance(app, FastAPI)
+        assert app.state.crawler_settings is not None
+        assert app.state.job_store is not None
+        assert app.state.result_store is not None
+        assert app.state.watch_store is not None
+        assert app.state.caller_key_store is not None
+        assert not hasattr(app.state, "key_admin_token"), "ONE home: the settings object (#666)"
+        assert app.router.lifespan_context is not None
+    finally:
+        close_fresh_app(app)
 
 
 async def test_served_fresh_app_closes_every_store_it_opened():
@@ -46,6 +62,18 @@ async def test_served_fresh_app_closes_every_store_it_opened():
             connection.execute("SELECT 1")
 
 
+def test_close_fresh_app_closes_every_connection_a_build_opened():
+    """The sync door closes every connection create_app opened, tracker included."""
+    from tests._app_factory import fresh_app
+
+    app = fresh_app()
+    connections = _app_connections(app)
+    close_fresh_app(app)
+    for connection in connections:
+        with pytest.raises(sqlite3.ProgrammingError):
+            connection.execute("SELECT 1")
+
+
 def test_create_app_accepts_settings():
     from crawlutron_rest.main import create_app
 
@@ -56,11 +84,14 @@ def test_create_app_accepts_settings():
         }
     )
     app = create_app(settings)
-    assert app.state.crawler_settings is settings
-    assert app.state.crawler_settings.key_admin_token == "secret"
-    db_path = app.state.job_store.db_path.resolve()
-    scratch = Path(os.environ["CRAWLUTRON_CACHE_DIR"]).resolve()
-    assert db_path.is_relative_to(scratch), f"{db_path} must live under {scratch}"
+    try:
+        assert app.state.crawler_settings is settings
+        assert app.state.crawler_settings.key_admin_token == "secret"
+        db_path = app.state.job_store.db_path.resolve()
+        scratch = Path(os.environ["CRAWLUTRON_CACHE_DIR"]).resolve()
+        assert db_path.is_relative_to(scratch), f"{db_path} must live under {scratch}"
+    finally:
+        close_fresh_app(app)
 
 
 def test_import_configures_nothing(tmp_path):

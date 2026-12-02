@@ -10,27 +10,31 @@ import pathlib
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.service.store_shutdown import close_app_stores
 from crawlutron_rest.main import create_app
 from crawlutron_sdk import CrawlutronClient, CrawlutronUnauthorizedError
 from crawlutron_sdk.models import AdmitRequest
 
 
-def _new_client(tmp_path: pathlib.Path) -> CrawlutronClient:
+def _new_client(tmp_path: pathlib.Path) -> tuple[FastAPI, CrawlutronClient]:
+    """A fresh app and its SDK client; the caller closes both."""
     settings = CrawlerSettings(cache_dir=str(tmp_path / "cache"))
     app = create_app(settings)
     transport = httpx.ASGITransport(app=app)
-    return CrawlutronClient(transport=transport, base_url="http://test")
+    return app, CrawlutronClient(transport=transport, base_url="http://test")
 
 
 @pytest.fixture
 async def app_client(tmp_path):
-    client = _new_client(tmp_path)
+    app, client = _new_client(tmp_path)
     try:
         yield client
     finally:
         await client.aclose()
+        await close_app_stores(app)
 
 
 @pytest.mark.asyncio
@@ -81,10 +85,13 @@ async def test_ready(app_client: CrawlutronClient):
 
 @pytest.mark.asyncio
 async def test_client_context_manager_closes(tmp_path: pathlib.Path):
-    client = _new_client(tmp_path)
-    async with client:
-        health = await client.health()
-    assert health.status == "ok"
+    app, client = _new_client(tmp_path)
+    try:
+        async with client:
+            health = await client.health()
+        assert health.status == "ok"
+    finally:
+        await close_app_stores(app)
 
 
 @pytest.mark.asyncio
