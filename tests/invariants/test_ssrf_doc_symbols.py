@@ -124,6 +124,35 @@ def test_the_render_mode_writes_the_document(tmp_path: pathlib.Path, monkeypatch
     assert main([]) == 0
 
 
+@pytest.mark.parametrize(
+    ("symbol", "location"),
+    (
+        ("RedirectWalker", "packages/core/src/crawlutron/transport/redirect_walker.py"),
+        ("classify", "packages/safe-url/src/safe_url/address_class.py"),
+    ),
+)
+def test_an_unbackticked_identifier_with_a_line_is_a_defect(symbol: str, location: str) -> None:
+    """An unbackticked symbol with a line is an attribution, including no-underscore names."""
+    assert any("citation form" in offender for offender in defects(f"{symbol} (`{location}:54`)\n"))
+
+
+def test_line_less_prose_is_not_an_attribution() -> None:
+    """A bare identifier beside a path without a line is prose, not an attribution."""
+    assert defects(f"Python (`{_MIDDLEWARE}`)\n") == []
+
+
+def test_render_refuses_to_drop_a_cited_row(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--render must not turn a dropped index row into a green repaired document."""
+    target = tmp_path / "architecture-ssrf.md"
+    target.write_text(_document(), encoding="utf-8")
+    monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
+    monkeypatch.setattr(
+        "scripts.gen_ssrf_symbol_index.render_index", lambda document: "| symbol | file |\n| --- | --- |\n"
+    )
+    assert main(["--render"]) == 1
+    assert read_file_text(target) == _document()
+
+
 def test_render_refuses_to_repair_a_document_with_defects(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

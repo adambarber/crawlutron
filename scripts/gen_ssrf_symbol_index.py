@@ -1,7 +1,7 @@
-"""Render and validate docs/architecture-ssrf.md's symbol index from its citations.
+"""Render and validate the SSRF doc's symbol index from its citations.
 
-One attribution form is accepted -- ``symbol`` (``path:line``) -- and the gate reds
-on any other shape, any path that is not exactly one tracked file, any dead line.
+Only ``symbol`` (``path:line``) is accepted; malformed shapes, ambiguous paths,
+and dead lines are defects.
 """
 
 from __future__ import annotations
@@ -33,11 +33,12 @@ _OTHER_SHAPES = (
     re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\s*\(`[A-Za-z0-9_./-]+\.py`\)"),
     re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\(`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`\)"),
     re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\s+\(`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`\):\d+(?:-\d+)?"),
-    re.compile(r"(?<!`)[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]*\s+\(`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`\)"),
 )
+_UNBACKTICKED = re.compile(r"(?<!`)([A-Za-z_][A-Za-z0-9_]*)\s+\(`([A-Za-z0-9_./-]+\.py):(\d+(?:-\d+)?)`\)")
 
 #: One attribution as the document writes it: ``(symbol, location, span)``.
 Citation = tuple[str, str, tuple[int, ...]]
+_INDEX_SYMBOL = re.compile(r"\| `([^`]+)` \|")
 
 
 @cache
@@ -182,6 +183,14 @@ def defects(document: str) -> list[str]:
         for hit in shape.finditer(body)
     ]
     offenders.extend(_mention_defects(body))
+    for hit in _UNBACKTICKED.finditer(body):
+        symbol, location = hit.group(1), hit.group(2)
+        matches = _tracked(location)
+        if len(matches) == 1 and (
+            _defined_lines(matches[0], symbol)
+            or (HEADER in document and f"| `{symbol}` |" in index_block(document))
+        ):
+            offenders.append(f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)")
     for citation in citations(document):
         offenders.extend(_citation_defects(citation))
     return offenders
@@ -219,6 +228,13 @@ def main(argv: list[str]) -> int:
         if offenders:
             for offender in offenders:
                 print(offender)
+            return 1
+        before = set(_INDEX_SYMBOL.findall(index_block(text)))
+        after = set(_INDEX_SYMBOL.findall(render_index(text)))
+        cited = {symbol for symbol, _location, _span in citations(text)}
+        dropped = (before & cited) - after
+        if dropped:
+            print(f"render would drop cited index rows: {sorted(dropped)}")
             return 1
         pathlib.Path(DOC).write_text(render_into(text), encoding="utf-8")
         print(f"rewrote {DOC}")
