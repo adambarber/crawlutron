@@ -46,6 +46,9 @@ SKIP_EGRESS = frozenset(
         "packages/core/src/crawlutron/transport/pooled_clients.py",
         "packages/core/src/crawlutron/transport/pooled_cffi.py",
         "packages/sdk/src/crawlutron_sdk/client.py",
+        # The SDK's one client-construction door: the clients and the relay apps all
+        # dial the service from here, never the crawl egress path.
+        "packages/sdk/src/crawlutron_sdk/wire.py",
     }
 )
 

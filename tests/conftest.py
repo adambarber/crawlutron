@@ -360,10 +360,8 @@ def _clear_global_http_state() -> None:
     import asyncio
 
     from crawlutron.runtime import process_state
-    from safe_url import process_state as safe_url_process_state
     from tests._app_factory import service_app
 
-    safe_url_process_state.reset_all_process_state()
     process_state.reset_all_process_state()
     from crawlutron.safety.egress_context import configure_app
 

@@ -454,7 +454,7 @@ async def test_policy_suggestions_gets_rollup():
 @pytest.mark.asyncio
 async def test_default_timeout_is_finite():
     client = CrawlutronClient()
-    assert client._timeout == 300.0
+    assert client._endpoint.timeout == 300.0
 
 
 @pytest.mark.asyncio

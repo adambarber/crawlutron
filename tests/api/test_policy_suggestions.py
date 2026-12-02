@@ -408,9 +408,9 @@ async def _assert_suggestions_admin_pacing(tmp_path, *, make_guesses, keys_statu
     """Drive the #826 scenario: reset the admin bucket, flood /v1/policy-suggestions
     with the guesses ``make_guesses(client, keys)`` builds, then assert /v1/keys
     answers (keys_status, keys_code) -- the admin-bucket pacing discriminator."""
-    from crawlutron.runtime.process_state import reset_all_process_state
+    from crawlutron.runtime import process_state
 
-    reset_all_process_state()
+    process_state.reset_all_process_state()
     async with _real_door_client(tmp_path) as (client, keys, _results):
         guesses = make_guesses(client, keys)
         if hasattr(guesses, "__await__"):

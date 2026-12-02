@@ -15,6 +15,7 @@ import httpx
 from crawlutron.models.json_value import JsonValue
 from crawlutron_mcp.constants import MCP_PROTOCOL_VERSION
 from crawlutron_mcp.transport import ServiceRefusal
+from crawlutron_sdk.wire import Endpoint
 
 __all__ = ["HttpServiceTransport"]
 
@@ -29,15 +30,6 @@ _REQUEST_ID = 1
 _METHOD_DISCOVER = "server/discover"
 _METHOD_TOOLS_LIST = "tools/list"
 _METHOD_TOOLS_CALL = "tools/call"
-
-#: The relay deadline. The service may legitimately take minutes on a deep crawl,
-#: so this is the app's own ceiling, not a per-request tuning knob.
-_TIMEOUT_SECONDS = 300.0
-
-
-def _auth(api_key: str | None) -> dict[str, str]:
-    """The wire client's one auth default; an unkeyed service admits anonymous callers."""
-    return {} if api_key is None else {"X-API-Key": api_key}
 
 
 def _meta() -> dict[str, JsonValue]:
@@ -67,21 +59,9 @@ def _headers(method: str, name: str | None = None) -> dict[str, str]:
 class HttpServiceTransport:
     """``ServiceTransport`` over HTTP: one ``tools/call`` per invocation."""
 
-    def __init__(
-        self,
-        base_url: str,
-        api_key: str | None = None,
-        *,
-        timeout: float = _TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        self._base_url = base_url.rstrip("/")
-        self._client = httpx.AsyncClient(
-            base_url=self._base_url,
-            timeout=timeout,
-            headers=_auth(api_key),
-            transport=transport,
-        )
+    def __init__(self, endpoint: Endpoint) -> None:
+        self._endpoint = endpoint
+        self._client = endpoint.async_client()
 
     async def aclose(self) -> None:
         """Release the wire client, so a short-lived relay does not leak connections."""
@@ -90,7 +70,7 @@ class HttpServiceTransport:
     @property
     def base_url(self) -> str:
         """The address a refusal names."""
-        return self._base_url
+        return self._endpoint.base_url
 
     async def health(self) -> None:
         """Prove the service is reachable AND answers JSON, or raise the refusal.
@@ -106,9 +86,9 @@ class HttpServiceTransport:
         try:
             response = await send()
         except httpx.HTTPError as error:
-            raise ServiceRefusal(self._base_url, str(error)) from error
+            raise ServiceRefusal(self._endpoint.base_url, str(error)) from error
         if response.status_code != httpx.codes.OK:
-            raise ServiceRefusal(self._base_url, f"{label} answered {response.status_code}")
+            raise ServiceRefusal(self._endpoint.base_url, f"{label} answered {response.status_code}")
         return self._answer(label, response)
 
     def _answer(self, label: str, response: httpx.Response) -> dict[str, JsonValue]:
@@ -119,9 +99,9 @@ class HttpServiceTransport:
         try:
             payload = response.json()
         except ValueError as error:
-            raise ServiceRefusal(self._base_url, f"{label} answered a non-JSON body") from error
+            raise ServiceRefusal(self._endpoint.base_url, f"{label} answered a non-JSON body") from error
         if not isinstance(payload, dict):
-            raise ServiceRefusal(self._base_url, f"{label} answered no result: not a JSON object")
+            raise ServiceRefusal(self._endpoint.base_url, f"{label} answered no result: not a JSON object")
         return payload
 
     async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
@@ -150,5 +130,7 @@ class HttpServiceTransport:
         payload = await self._send(f"POST /mcp {method}", post)
         result = payload.get("result")
         if not isinstance(result, dict):
-            raise ServiceRefusal(self._base_url, f"{method} answered no result: {payload.get('error')}")
+            raise ServiceRefusal(
+                self._endpoint.base_url, f"{method} answered no result: {payload.get('error')}"
+            )
         return result

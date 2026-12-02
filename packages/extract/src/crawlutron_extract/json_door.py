@@ -16,21 +16,29 @@ MAX_JSON_INPUT_BYTES = 1_000_000
 #: convention), so ``{}`` and ``[]`` are refused at max_depth=0.
 MAX_JSON_DEPTH = 50
 
+#: The one refusal reason the caller maps to a quality flag: a payload deeper than
+#: the bound. Everything else is a shape/byte/malformed refusal.
+DEPTH_REFUSED = "depth"
+
 
 class JsonRefused(ValueError):
     """A refused JSON parse; the message names the refusal class only."""
 
+    def __init__(self, message: str, *, reason: str = "refused") -> None:
+        super().__init__(message)
+        self.reason = reason
 
-def _json_depth(obj: object) -> int:
+
+def json_depth(obj: object) -> int:
     """Nesting depth of a parsed JSON value; the root container counts as 1.
 
     Recursive; the byte cap above bounds admitted size, so recursion depth stays
     within the admitted nesting bound and cannot blow the stack.
     """
     if isinstance(obj, dict):
-        return 1 + max((_json_depth(value) for value in obj.values()), default=0)
+        return 1 + max((json_depth(value) for value in obj.values()), default=0)
     if isinstance(obj, list):
-        return 1 + max((_json_depth(value) for value in obj), default=0)
+        return 1 + max((json_depth(value) for value in obj), default=0)
     return 0
 
 
@@ -41,10 +49,10 @@ def parse_json(
     max_depth: int = MAX_JSON_DEPTH,
     expected: type | tuple[type, ...] | None = None,
 ) -> object:
-    """Admit a JSON value, bounded by bytes and depth.
+    """Admit a JSON value bounded by bytes and depth; refuse with JsonRefused.
 
-    Refuses non-str, oversized, malformed, wrong-shape, or over-deep JSON with
-    JsonRefused.
+    A depth refusal carries ``reason=DEPTH_REFUSED``, so the caller reports it without
+    re-deriving depth from the same text.
     """
     if not isinstance(text, str):
         raise JsonRefused(f"json input must be str, got {type(text).__name__}")
@@ -52,10 +60,17 @@ def parse_json(
         raise JsonRefused("json input exceeds byte cap")
     try:
         data = json.loads(text)
-    except (json.JSONDecodeError, ValueError, RecursionError) as error:
+    except RecursionError as error:
+        # Too deep for the parser itself: the depth bound is what refused it.
+        raise JsonRefused(f"json depth exceeds max_depth={max_depth}", reason=DEPTH_REFUSED) from error
+    except (json.JSONDecodeError, ValueError) as error:
         raise JsonRefused("malformed json") from error
     if expected is not None and not isinstance(data, expected):
         raise JsonRefused(f"json root must be {expected}, got {type(data).__name__}")
-    if _json_depth(data) > max_depth:
-        raise JsonRefused(f"json depth exceeds max_depth={max_depth}")
+    try:
+        depth = json_depth(data)
+    except RecursionError as error:
+        raise JsonRefused(f"json depth exceeds max_depth={max_depth}", reason=DEPTH_REFUSED) from error
+    if depth > max_depth:
+        raise JsonRefused(f"json depth exceeds max_depth={max_depth}", reason=DEPTH_REFUSED)
     return data

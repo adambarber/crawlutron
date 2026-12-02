@@ -15,9 +15,8 @@ from dataclasses import dataclass
 from typing import cast
 from urllib.parse import urlsplit
 
-from crawlutron.runtime import process_state
 from crawlutron.transport.pinned_dns import bounded_thread_resolve, resolve_and_pin_host
-from safe_url import HostPolicy, NormalizedUrl, is_loopback_bind
+from safe_url import HostPolicy, NormalizedUrl, is_loopback_bind, process_state
 
 __all__ = [
     "ProxyBindRefused",

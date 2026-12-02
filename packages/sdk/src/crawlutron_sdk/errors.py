@@ -106,6 +106,13 @@ class CrawlutronInternalServerError(CrawlutronServerError):
     code = "internal_server_error"
 
 
+class CrawlutronGatewayTimeoutError(CrawlutronServerError):
+    """504: the service's ``effect_timeout`` -- a timeout, not a server bug."""
+
+    status_code = 504
+    code = "effect_timeout"
+
+
 class CrawlutronTransportError(CrawlutronError):
     """Network/transport failure; no service HTTP status applies."""
 
@@ -130,6 +137,7 @@ _SERVER_ERRORS: dict[int, type[CrawlutronServerError]] = {
     500: CrawlutronInternalServerError,
     502: CrawlutronBadGatewayError,
     503: CrawlutronServiceUnavailableError,
+    504: CrawlutronGatewayTimeoutError,
 }
 
 
@@ -156,6 +164,7 @@ __all__ = [
     "CrawlutronConflictError",
     "CrawlutronError",
     "CrawlutronForbiddenError",
+    "CrawlutronGatewayTimeoutError",
     "CrawlutronInternalServerError",
     "CrawlutronNotFoundError",
     "CrawlutronRequestTooLargeError",

@@ -6,13 +6,14 @@ bounded by --max-time so a hung connect cannot outlive --health-timeout.
 
 from __future__ import annotations
 
-import argparse
 import shutil
 import subprocess
 import sys
 import time
 from collections.abc import Callable
 from urllib.parse import urlparse
+
+from crawlutron.console import Flag, console_parser
 
 __all__ = [
     "DEFAULT_IMAGE",
@@ -38,6 +39,22 @@ EXIT_SERVER_OR_TRANSPORT = 3
 
 #: Max seconds one curl /health attempt may spend; bounded by remaining time.
 _CURL_MAX_TIME = 2.0
+
+#: ``crawl up``'s flags: the one console door, so this is data, not a second builder.
+_UP_FLAGS: tuple[Flag, ...] = (
+    Flag("--image", help="Image name (default %(default)s).", default=DEFAULT_IMAGE),
+    Flag("--tag", help="Image tag (required; never 'latest' by default).", required=True),
+    Flag("--yes", help="Skip pull confirmation (non-interactive).", switch=True),
+    Flag("--pull", help="Pull before start (implies --yes).", switch=True),
+    Flag("--base-url", help="Health-check base URL.", default=DEFAULT_BASE_URL),
+    Flag("--no-wait-for-health", help="Start detached and return without waiting for /health.", switch=True),
+    Flag(
+        "--health-timeout",
+        help="Seconds to wait for /health (default %(default)s).",
+        default=DEFAULT_HEALTH_TIMEOUT,
+        value_type=float,
+    ),
+)
 
 
 class ImageMissing(Exception):
@@ -144,24 +161,7 @@ def run_up(
     run: Callable[[list[str]], subprocess.CompletedProcess[str]] = _default_run,
 ) -> int:
     """Start the crawl service in Docker and wait for /health."""
-    parser = argparse.ArgumentParser(prog="crawl up")
-    parser.add_argument("--image", default=DEFAULT_IMAGE, help="Image name (default %(default)s).")
-    parser.add_argument("--tag", required=True, help="Image tag (required; never 'latest' by default).")
-    parser.add_argument("--yes", action="store_true", help="Skip pull confirmation (non-interactive).")
-    parser.add_argument("--pull", action="store_true", help="Pull before start (implies --yes).")
-    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="Health-check base URL.")
-    parser.add_argument(
-        "--no-wait-for-health",
-        action="store_true",
-        help="Start detached and return without waiting for /health.",
-    )
-    parser.add_argument(
-        "--health-timeout",
-        type=float,
-        default=DEFAULT_HEALTH_TIMEOUT,
-        help="Seconds to wait for /health (default %(default)s).",
-    )
-    args = parser.parse_args(argv)
+    args = console_parser("crawl up", _UP_FLAGS).parse_args(argv)
 
     if args.tag == "latest":
         sys.stderr.write("refusing to auto-deploy 'latest'; pass an explicit --tag\n")

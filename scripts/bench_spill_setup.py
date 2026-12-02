@@ -13,9 +13,9 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-import crawlutron.runtime.process_state as process_state
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.orchestration.engine import crawl_request
+from crawlutron.runtime import process_state
 from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport.cache import HttpCache
 from tests._fetch_doubles import FetcherDouble, make_fetch

@@ -128,3 +128,33 @@ def test_expected_root_shape_enforced():
     assert parse_json('{"a": 1}', expected=dict) == {"a": 1}
     with pytest.raises(JsonRefused):
         parse_json('{"a": 1}', expected=list)
+
+
+def test_depth_bound_refusal_names_its_reason():
+    """The door reports WHY it refused a deep payload: callers map the reason instead
+    of scanning the text again with a second depth implementation (#1003)."""
+    payload = "[" * (MAX_JSON_DEPTH + 1) + "0" + "]" * (MAX_JSON_DEPTH + 1)
+    with pytest.raises(JsonRefused) as refusal:
+        parse_json(payload)
+    assert refusal.value.reason == "depth"
+
+
+def test_recursion_deep_payload_is_a_depth_refusal():
+    """A payload deep enough to exhaust the parser's own recursion is still the depth
+    bound refusing it -- the reason is what makes that distinguishable."""
+    payload = "[" * 2000 + "0" + "]" * 2000
+    with pytest.raises(JsonRefused) as refusal:
+        parse_json(payload)
+    assert refusal.value.reason == "depth"
+
+
+def test_malformed_refusal_is_not_a_depth_refusal():
+    with pytest.raises(JsonRefused) as refusal:
+        parse_json("{not json")
+    assert refusal.value.reason != "depth"
+
+
+def test_oversize_refusal_is_not_a_depth_refusal():
+    with pytest.raises(JsonRefused) as refusal:
+        parse_json(" " * (MAX_JSON_INPUT_BYTES + 1))
+    assert refusal.value.reason != "depth"

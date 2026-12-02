@@ -12,22 +12,26 @@ from collections.abc import Sequence
 import uvicorn
 
 from crawlutron.config.settings_cache import get_cached_settings
+from crawlutron.console import Flag, console_parser
 
 from .runtime import DEFAULT_LOG_LEVEL, SERVICE_PORT, runtime_from
 
 __all__ = ["main"]
 
+#: The service's runtime knobs; the builder and the flag dataclass are the one console door.
+_SERVICE_FLAGS: tuple[Flag, ...] = (
+    Flag("--host", help="Bind interface (default: settings host)."),
+    Flag("--port", help="Bind port.", default=SERVICE_PORT, value_type=int),
+    Flag("--workers", help="Worker processes.", value_type=int),
+    Flag("--log-config", help="uvicorn log configuration file."),
+    Flag("--log-level", help=f"Log level (default: {DEFAULT_LOG_LEVEL})."),
+    Flag("--reload", help="Hot reload (single worker only).", switch=True),
+)
+
 
 def _parser() -> argparse.ArgumentParser:
     """The console script's flags: the service's runtime, nothing more."""
-    parser = argparse.ArgumentParser(prog="crawlutron-service")
-    parser.add_argument("--host", default=None, help="Bind interface (default: settings host).")
-    parser.add_argument("--port", type=int, default=SERVICE_PORT, help="Bind port.")
-    parser.add_argument("--workers", type=int, default=None, help="Worker processes.")
-    parser.add_argument("--log-config", default=None, help="uvicorn log configuration file.")
-    parser.add_argument("--log-level", default=None, help=f"Log level (default: {DEFAULT_LOG_LEVEL}).")
-    parser.add_argument("--reload", action="store_true", help="Hot reload (single worker only).")
-    return parser
+    return console_parser("crawlutron-service", _SERVICE_FLAGS)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

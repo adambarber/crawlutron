@@ -11,12 +11,19 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from crawlutron_sdk.generated_taxonomies import WatchOutcome
 
+#: Wire bounds mirrored from the service models. The SDK must not import the service,
+#: so the numbers are restated here and held in lockstep by the constraint-parity gate.
+_MAX_URLS_PER_REQUEST = 500
+_MAX_VALIDATORS_PER_REQUEST = 64
+_MAX_WEBHOOK_URL_CHARS = 2048
+_MAX_SEARCH_QUERY_CHARS = 500
+
 
 class _UrlSource(BaseModel):
     """Shared exactly-one-of url/urls base for request models."""
 
     url: str | None = None
-    urls: list[str] | None = None
+    urls: Annotated[list[str] | None, Field(max_length=_MAX_URLS_PER_REQUEST)] = None
 
     @model_validator(mode="after")
     def _require_exactly_one_url_source(self) -> _UrlSource:
@@ -41,6 +48,7 @@ class CrawlRequest(_UrlSource):
     validators: dict[str, object] = Field(
         default_factory=dict,
         description="Optional map of submitted URL -> cached validators.",
+        max_length=_MAX_VALIDATORS_PER_REQUEST,
     )
     async_mode: bool = Field(
         default=False,
@@ -48,7 +56,7 @@ class CrawlRequest(_UrlSource):
     )
     webhook_url: Annotated[
         str | None,
-        Field(description="Optional callback URL (https:// required)."),
+        Field(max_length=_MAX_WEBHOOK_URL_CHARS, description="Optional callback URL (https:// required)."),
     ] = None
     output_format: Annotated[
         Literal["json", "jsonl", "ndjson", "markdown", "csv"] | None,
@@ -246,7 +254,7 @@ class SearchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(..., min_length=1, description="Web search query.")
+    query: str = Field(..., min_length=1, max_length=_MAX_SEARCH_QUERY_CHARS, description="Web search query.")
     limit: Annotated[
         int | None,
         Field(
@@ -288,7 +296,10 @@ class WatchCreateRequest(BaseModel):
 
     url: str = Field(..., description="Public HTTP(S) URL to revalidate.")
     interval_seconds: int = Field(..., gt=0, description="Seconds between revalidation checks.")
-    webhook_url: Annotated[str | None, Field(default=None)] = None
+    webhook_url: Annotated[
+        str | None,
+        Field(default=None, max_length=_MAX_WEBHOOK_URL_CHARS),
+    ] = None
 
 
 class WatchState(BaseModel):
@@ -300,14 +311,14 @@ class WatchState(BaseModel):
     owner: str = ""
     url: str
     webhook_url: Annotated[str | None, Field(default=None)] = None
-    interval_seconds: int
+    interval_seconds: int = Field(..., gt=0)
     status: Literal["active", "deactivated"] = "active"
     validators: dict[str, object] = Field(default_factory=dict)
     next_check_at: float
     last_checked_at: Annotated[float | None, Field(default=None)] = None
     last_outcome: Annotated[WatchOutcome | None, Field(default=None)] = None
     last_changed_at: Annotated[float | None, Field(default=None)] = None
-    consecutive_failures: int = 0
+    consecutive_failures: int = Field(default=0, ge=0)
     created_at: float
     updated_at: float
 
