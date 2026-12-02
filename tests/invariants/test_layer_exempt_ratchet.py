@@ -11,9 +11,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
+import crawlutron_rest.api.exempt_route_boot as _boot_module
 import crawlutron_rest.api.route_layer as _route_layer_module
+from crawlutron.service.store_shutdown import close_app_stores
 from crawlutron_rest.api.route_layer import ANONYMOUS_METERED, LAYER_EXEMPT_RATCHET, ExemptRow
 from crawlutron_rest.api.router_registry import ROUTER_MODULES
 from tests._app_factory import fresh_app, serve_fresh_app
@@ -88,15 +91,25 @@ def _walk_served(visit: Callable[[object], None], *, include_foreign: bool = Fal
     walk(app.router.routes)
 
 
-def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: ExemptRow) -> RuntimeError:
-    """Boot with `row` added to the ratchet; return the RuntimeError the guard raises."""
+async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: ExemptRow) -> RuntimeError:
+    """Boot with `row` added to the ratchet and close the stores the refusal opened."""
     monkeypatch.setattr(
         _route_layer_module,
         "LAYER_EXEMPT_RATCHET",
         LAYER_EXEMPT_RATCHET + (row,),
     )
+    built: list[FastAPI] = []
+    validate = _boot_module.validate_exempt_routes
+
+    def _capture(app: FastAPI) -> None:
+        built.append(app)
+        validate(app)
+
+    monkeypatch.setattr(_boot_module, "validate_exempt_routes", _capture)
     with pytest.raises(RuntimeError) as exc_info:
         fresh_app()
+    for app in built:
+        await close_app_stores(app)
     return exc_info.value
 
 
@@ -197,7 +210,7 @@ async def test_boot_refuses_a_declared_exempt_route_without_a_mounted_door(monke
         "/v1/no-such-exempt-route",
         "a route nothing mounts, used to prove the boot guard",
     )
-    exc = _declare_exempt_row_and_boot(monkeypatch, bogus)
+    exc = await _declare_exempt_row_and_boot(monkeypatch, bogus)
     assert "GET /v1/no-such-exempt-route" in str(exc)
     assert "no mounted route" in str(exc)
 
@@ -205,7 +218,7 @@ async def test_boot_refuses_a_declared_exempt_route_without_a_mounted_door(monke
 async def test_boot_refuses_exempt_row_behind_credential_refusing_guard(monkeypatch):
     """A row on a guard_admin_request-mounted path refuses boot naming the row and the refusing arm."""
     row = ExemptRow("get", "/v1/keys", "pinned by the guarded arm")
-    exc = _declare_exempt_row_and_boot(monkeypatch, row)
+    exc = await _declare_exempt_row_and_boot(monkeypatch, row)
     text = str(exc)
     assert "GET /v1/keys" in text
     assert "credential-refusing guard" in text
@@ -215,7 +228,7 @@ async def test_boot_detects_renamed_guard_by_function_identity(monkeypatch):
     """A renamed guard (wrong __name__) evades name-match but is caught by identity comparison."""
     monkeypatch.setattr(_route_layer_module.guard_admin_request, "__name__", "renamed_admin_guard")
     row = ExemptRow("get", "/v1/keys", "pinned by identity comparison")
-    exc = _declare_exempt_row_and_boot(monkeypatch, row)
+    exc = await _declare_exempt_row_and_boot(monkeypatch, row)
     assert re.search(r"GET /v1/keys.*credential-refusing guard", str(exc))
 
 

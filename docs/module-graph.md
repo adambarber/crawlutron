@@ -45,6 +45,7 @@ graph LR
     config_settings --> config_settings_shapes
     config_settings --> models_crawl_policy_limits
     config_settings --> runtime_pressure_sizing
+    config_settings --> runtime_resource_budget
     config_settings --> vocabulary_limits
     config_settings --> sensing_pressure_memory
     config_settings_cache --> config_settings
@@ -351,6 +352,7 @@ graph LR
     orchestration_request_pipeline --> orchestration_resource_governor
     orchestration_request_pipeline --> orchestration_strategy_chain
     orchestration_request_pipeline --> runtime_pressure_sizing
+    orchestration_request_pipeline --> runtime_resource_budget
     orchestration_request_pipeline --> storage_ids
     orchestration_request_pipeline --> storage_result_store
     orchestration_request_pipeline --> transport_cache
@@ -367,6 +369,7 @@ graph LR
     orchestration_request_pipeline --> safe_regex
     orchestration_resource_governor --> runtime_pressure_sizing
     orchestration_resource_governor --> runtime_process_state
+    orchestration_resource_governor --> runtime_resource_budget
     orchestration_resource_governor --> vocabulary_limits
     orchestration_resource_governor --> sensing_pressure_gates
     orchestration_resource_governor --> sensing_pressure_memory
@@ -385,12 +388,18 @@ graph LR
     orchestration_strategy_chain --> vocabulary_taxonomy
     runtime_admit_sensing --> runtime_process_state
     runtime_admit_sensing --> sensing_cgroup_sense
+    runtime_cap_inventory --> runtime_cap_inventory_model
+    runtime_cap_inventory --> runtime_cap_inventory_resource_rows
+    runtime_cap_inventory --> runtime_cap_inventory_safety_rows
+    runtime_cap_inventory_resource_rows --> runtime_cap_inventory_model
+    runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
     runtime_logging_config --> safety_json_safe
     runtime_metrics --> models_crawl_result
     runtime_metrics --> runtime_process_state
     runtime_metrics --> storage_safe_db
     runtime_pressure_sizing --> config_env
     runtime_pressure_sizing --> runtime_admit_sensing
+    runtime_pressure_sizing --> runtime_resource_budget
     runtime_pressure_sizing --> gauge
     runtime_pressure_sizing --> sensing_pressure_gates
     runtime_pressure_sizing --> sensing_pressure_memory
@@ -398,6 +407,9 @@ graph LR
     runtime_process_state --> process_state
     runtime_readiness_state --> config_env
     runtime_readiness_state --> runtime_metrics
+    runtime_resource_budget --> config_env
+    runtime_resource_budget --> sensing_pressure_memory
+    runtime_resource_budget --> sensing_pressure_probes
     runtime_resource_lifecycle --> runtime_process_state
     runtime_worker_dispatch --> models_crawl_job
     runtime_worker_dispatch --> models_crawl_result
@@ -445,11 +457,13 @@ graph LR
     service_admit_endpoint --> normalized_url
     service_async_crawl_runner --> config_env
     service_async_crawl_runner --> config_settings
+    service_async_crawl_runner --> config_settings_cache
     service_async_crawl_runner --> delta
     service_async_crawl_runner --> models_crawl_request
     service_async_crawl_runner --> models_unified_crawl_response
     service_async_crawl_runner --> models_webhook_target
     service_async_crawl_runner --> runtime_process_state
+    service_async_crawl_runner --> runtime_resource_budget
     service_async_crawl_runner --> service_crawl_executor
     service_async_crawl_runner --> service_effects
     service_async_crawl_runner --> service_job_lifecycle
@@ -745,6 +759,7 @@ graph LR
     storage_coordination_counters --> storage_coordination_store
     storage_coordination_counters --> storage_migrations_manifest
     storage_coordination_counters --> storage_safe_db
+    storage_coordination_store --> runtime_resource_budget
     storage_coordination_store --> storage_migrations_manifest
     storage_coordination_store --> storage_sqlite_store
     storage_coordination_sync_slots --> storage_coordination_store
@@ -902,6 +917,7 @@ graph LR
     transport_browser_pool --> models_taxonomy
     transport_browser_pool --> runtime_pool
     transport_browser_pool --> runtime_pressure_sizing
+    transport_browser_pool --> runtime_resource_budget
     transport_browser_pool --> runtime_resource_lifecycle
     transport_browser_pool --> transport_browser
     transport_browser_pool --> transport_results
@@ -974,7 +990,7 @@ graph LR
     transport_content_cache_key --> config_env
     transport_content_cache_key --> config_settings_cache
     transport_content_cache_key --> models_crawl_policy_limits
-    transport_content_cache_key --> runtime_pressure_sizing
+    transport_content_cache_key --> runtime_resource_budget
     transport_content_cache_key --> transport_content_cache
     transport_content_cache_key --> vocabulary_limits
     transport_content_cache_key --> normalized_url
@@ -995,6 +1011,7 @@ graph LR
     transport_cookie_jar --> normalized_url
     transport_cookie_jar --> registrable_domain
     transport_decompression --> brotli
+    transport_document --> runtime_resource_budget
     transport_document --> transport_httpx_transport
     transport_document --> transport_pooled_clients
     transport_document --> transport_redirect_walker
@@ -1125,6 +1142,7 @@ graph LR
     transport_httpx_transport --> transport_timeouts
     transport_httpx_transport --> transport_transport
     transport_pinned_dns --> runtime_process_state
+    transport_pinned_dns --> runtime_resource_budget
     transport_pinned_dns --> safety_bounded_ttl
     transport_pinned_dns --> safety_validation
     transport_pinned_dns --> host_policy

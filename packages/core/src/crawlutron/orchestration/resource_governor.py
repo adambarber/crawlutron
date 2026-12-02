@@ -11,8 +11,8 @@ from crawlutron.runtime.pressure_sizing import (
     build_admission_gate,
     build_admission_policy,
     derive_browser_pool_size,
-    doc_worker_count,
 )
+from crawlutron.runtime.resource_budget import doc_worker_count
 from crawlutron.vocabulary.limits import DEFAULT_MAX_CONCURRENT_PAGES
 from crawlutron_admit import Granted, Want
 from crawlutron_admit.sensing.pressure_gates import ResourceGate

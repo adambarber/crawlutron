@@ -160,6 +160,11 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/admission/policy.py": (10, 5),
     "packages/rest/src/crawlutron_rest/api/_depends_singletons.py": (2, 0),
     "packages/core/src/crawlutron/service/async_crawl_runner.py": (3, 2),
+    # #1649: the cap ledger and its row model are the two declared homes of the
+    # derivation gate; surface is data (rows) plus the frozen literal ratchet.
+    "packages/core/src/crawlutron/runtime/cap_inventory.py": (2, 0),
+    # #1649: the row type and the three decisions a cap can carry.
+    "packages/core/src/crawlutron/runtime/cap_inventory_model.py": (4, 0),
     # #664 raised 18,15 -> 19,16 (verify_admin_secret); #822 raised 21,18 -> 22,19
     # (operator_caller: the shared operator identity the keys door and resolver read).
     "packages/core/src/crawlutron/service/cache_sweep.py": (3, 2),
@@ -282,7 +287,10 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/orchestration/strategy_chain.py": (4, 2),
     "packages/core/src/crawlutron/runtime/worker_dispatch.py": (1, 1),
     "packages/core/src/crawlutron/runtime/logging_config.py": (1, 1),
-    "packages/core/src/crawlutron/runtime/pressure_sizing.py": (13, 9),
+    # #1649: admission sizing stopped re-exporting the derivation; the widths moved
+    # to resource_budget, so this owner's declared surface shrank.
+    "packages/core/src/crawlutron/runtime/pressure_sizing.py": (10, 8),
+    "packages/core/src/crawlutron/runtime/resource_budget.py": (15, 8),
     "packages/core/src/crawlutron/search/endpoint.py": (2, 1),
     "packages/core/src/crawlutron/search/providers.py": (21, 9),
     "packages/core/src/crawlutron/search/providers_api.py": (5, 5),

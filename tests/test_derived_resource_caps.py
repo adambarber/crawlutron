@@ -1,0 +1,162 @@
+"""Caps that must follow the host: browser pool, webhook width, worker pools.
+
+A cap fixed in source promises a machine it will not run on; these prove the
+width comes from the host, and that an out-of-range value is refused at the edge.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import types
+from dataclasses import dataclass
+
+import pytest
+
+import crawlutron.runtime.pressure_sizing as rp
+import crawlutron.runtime.resource_budget as rb
+from crawlutron.config.settings import CrawlerSettings
+
+_GIB = 1024**3
+
+
+@dataclass
+class _FakeStats:
+    """The two-field memory reading the sizing seam needs."""
+
+    total_bytes: int
+
+
+def _host(monkeypatch: pytest.MonkeyPatch, *, cpus: float, ram: int) -> None:
+    """Pin the two senses the sizing reads: the CPU allowance and the RAM limit."""
+    for module in (rp, rb):
+        monkeypatch.setattr(module, "read_cpu_quota", lambda: cpus)
+        monkeypatch.setattr(module, "read_memory_stats", lambda: _FakeStats(ram))
+
+
+def _single_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "")
+    monkeypatch.setenv("CRAWLUTRON_WORKERS", "1")
+
+
+def test_a_big_host_grows_the_browser_pool_past_four(monkeypatch: pytest.MonkeyPatch) -> None:
+    """64 GiB and 32 CPUs afford ~46 renderers; the old `min(size, 4)` refused them."""
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    _single_worker(monkeypatch)
+    assert rp.derive_browser_pool_size(64 * _GIB) == 46
+
+
+def test_cpu_is_a_ceiling_not_only_ram(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two cores cannot drive 46 renderers however much RAM is installed."""
+    _host(monkeypatch, cpus=2.0, ram=64 * _GIB)
+    _single_worker(monkeypatch)
+    assert rp.derive_browser_pool_size(64 * _GIB) == 4
+
+
+def test_a_constrained_cgroup_shrinks_the_pool_to_the_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Half a CPU on a 3 GiB limit drives one renderer: the floor, never zero."""
+    _host(monkeypatch, cpus=0.5, ram=3 * _GIB)
+    _single_worker(monkeypatch)
+    assert rp.derive_browser_pool_size(3 * _GIB) == 1
+
+
+def test_an_undiscoverable_limit_still_yields_the_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No cgroup limit is not a reason to refuse every render."""
+    _host(monkeypatch, cpus=8.0, ram=0)
+    _single_worker(monkeypatch)
+    assert rp.derive_browser_pool_size(0) == 1
+
+
+def test_webhook_width_follows_the_concurrency_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A budget of 8 background crawls on 32 cores runs 8, not the old fixed 4."""
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    assert rb.derived_webhook_concurrency(8) == 8
+
+
+def test_webhook_width_is_bounded_by_the_cpu_allowance(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 64-crawl budget on 4 cores parses 4 at a time."""
+    _host(monkeypatch, cpus=4.0, ram=64 * _GIB)
+    assert rb.derived_webhook_concurrency(64) == 4
+
+
+def test_webhook_width_never_falls_below_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A constrained cgroup still drains every accepted 202, one at a time."""
+    _host(monkeypatch, cpus=0.5, ram=512 * 1024**2)
+    assert rb.derived_webhook_concurrency(4) == 1
+
+
+def _semaphore_width(runner: types.ModuleType) -> int:
+    """The width the live semaphore was built at, read through public acquire/locked."""
+
+    async def _read() -> int:
+        semaphore = runner.async_crawl_semaphore()
+        taken = 0
+        while not semaphore.locked():
+            await semaphore.acquire()
+            taken += 1
+        return taken
+
+    return asyncio.run(_read())
+
+
+def test_the_async_crawl_semaphore_uses_the_derived_width(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The width must reach the live semaphore, not only the helper."""
+    from crawlutron.service import async_crawl_runner as runner
+
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+    monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=8))
+    assert _semaphore_width(runner) == rb.derived_webhook_concurrency(8) == 8
+
+
+def test_an_explicit_webhook_width_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The escape hatch overrides the derivation, as documented."""
+    from crawlutron.service import async_crawl_runner as runner
+
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "2")
+    assert _semaphore_width(runner) == 2
+
+
+def test_the_default_concurrency_budget_is_derived(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The primitive itself cannot stay a fixed 4; its default is the RAM capacity."""
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    settings = CrawlerSettings.from_mapping({})
+    assert settings.global_concurrency == rp.derived_global_concurrency()
+    assert settings.global_concurrency > 4
+
+
+def test_an_out_of_range_concurrency_is_refused_with_a_named_reason(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An absurd budget falls back to the derived one and says why, never clamps silently."""
+    with caplog.at_level("WARNING"):
+        settings = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1000000"})
+    assert settings.global_concurrency == rp.derived_global_concurrency()
+    assert "operator_global_concurrency_out_of_range" in caplog.text
+
+
+def test_an_out_of_range_webhook_width_falls_back_to_the_derivation(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The same refusal at the other edge: derive, warn, never queue at 10^6."""
+    from crawlutron.service import async_crawl_runner as runner
+
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=8))
+    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1000000")
+    with caplog.at_level("WARNING"):
+        width = _semaphore_width(runner)
+    assert width == rb.derived_webhook_concurrency(8)
+    assert "operator_webhook_concurrency_out_of_range" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("cpus", "doc", "dns", "store"),
+    [(32.0, 8, 32, 8), (4.0, 8, 16, 4), (0.5, 2, 4, 2)],
+    ids=["big-host", "four-cores", "half-a-core"],
+)
+def test_worker_pools_follow_the_cpu_allowance(cpus: float, doc: int, dns: int, store: int) -> None:
+    """One CPU allowance, three pools, each with its documented floor and ceiling."""
+    assert rb.document_extraction_concurrency(cpus=cpus) == doc
+    assert rb.dns_worker_count(cpus=cpus) == dns
+    assert rb.store_worker_count(cpus=cpus) == store

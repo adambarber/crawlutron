@@ -20,10 +20,10 @@ from crawlutron.models.crawl_result import CrawlResult
 from crawlutron.models.taxonomy import CrawlStrategyName
 from crawlutron.runtime.pool import AsyncPool
 from crawlutron.runtime.pressure_sizing import (
-    BROWSER_RAM_FRACTION,
-)
-from crawlutron.runtime.pressure_sizing import (
     derive_browser_pool_size as derive_browser_pool_size,
+)
+from crawlutron.runtime.resource_budget import (
+    BROWSER_RAM_FRACTION,
 )
 from crawlutron.runtime.resource_lifecycle import DeferredClose
 from crawlutron.transport.browser import BrowserRenderer

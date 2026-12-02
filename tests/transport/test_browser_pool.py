@@ -7,6 +7,7 @@ import pytest
 
 import crawlutron.transport.browser_pool as bp
 from crawlutron.runtime import pressure_sizing as rp
+from crawlutron.runtime import resource_budget as rb
 from crawlutron.transport.browser_driver import BrowserDriver
 from crawlutron.transport.browser_pool import (
     BROWSER_POOL_ACQUIRE_TIMEOUT_SECONDS,
@@ -144,10 +145,11 @@ def test_budget_derivation_3g_defaults(monkeypatch):
     assert bp.derive_browser_pool_size() == 2
 
 
-def test_budget_derivation_capped(monkeypatch):
+def test_budget_derivation_on_a_big_host_uses_the_ram_budget(monkeypatch):
     monkeypatch.setattr(rp, "read_memory_stats", lambda: _Mem(64 * 1024**3))
-    # huge host -> capped at the per-worker fleet ceiling
-    assert bp.derive_browser_pool_size() == rp.MAX_DERIVED_POOL_SIZE
+    monkeypatch.setattr(rb, "available_cpus", lambda: 64.0)
+    # 0.5 * 64GiB / 700MiB ~= 46: RAM and CPU both afford it, so the pool is 46.
+    assert bp.derive_browser_pool_size() == 46
 
 
 def test_no_limit_falls_back_to_one(monkeypatch):

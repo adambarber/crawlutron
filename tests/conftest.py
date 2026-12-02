@@ -452,12 +452,20 @@ def close_module_app_stores() -> None:
 
     from crawlutron.service.store_shutdown import close_app_stores
     from tests._app_factory import service_app
+    from tests._lifespan_doubles import take_booted_apps
 
+    apps = take_booted_apps()
     try:
-        app = service_app()
+        apps.append(service_app())
     except (AssertionError, ImportError):
         return
-    asyncio.run(close_app_stores(app))
+
+    async def _close_all() -> None:
+        for app in apps:
+            if app is not None:
+                await close_app_stores(app)
+
+    asyncio.run(_close_all())
 
 
 def assert_no_live_session_connections() -> None:

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 
 from crawlutron.config.env import get_env_int
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
-from crawlutron.runtime.pressure_sizing import worker_count
+from crawlutron.runtime.resource_budget import worker_count
 from crawlutron.transport.content_cache import ContentCache
 from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES
 from safe_url.normalized_url import NormalizedUrl
