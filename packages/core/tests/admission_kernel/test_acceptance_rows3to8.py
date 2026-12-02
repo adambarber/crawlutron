@@ -22,6 +22,7 @@ from crawlutron_admit import (
     Want,
     WrongGateError,
 )
+from tests._clocks import await_until
 from tests._support._doors import _GENERAL_ONE, _auto, _finish, _hold_one, _live
 from tests._support._gate_factory import FakeGauge, GateSpec, build_gate
 
@@ -142,9 +143,9 @@ async def test_concurrent_admits_never_exceed_ceiling() -> None:
         active -= 1
 
     tasks = [asyncio.create_task(worker()) for _ in range(8)]
-    # Give everyone a chance to be carved into ceiling-sized grants; the 4 that
-    # cannot fit remain parked (RETRY_PRESSURE) until we release.
-    await asyncio.sleep(0.1)
+    # The eight workers are carved into the four ceiling-sized grants; the rest park
+    # (RETRY_PRESSURE) until we release. Wait for the grants, not for a duration.
+    await await_until(lambda: len(held) >= 4, "four workers took the ceiling of four")
     assert peak <= 4  # Mutant: an oversubscribing grant would redden this.
     assert len(held) <= 4
     done.set()
@@ -211,7 +212,7 @@ async def _assert_parker_wakes(gate) -> None:
     """A parked admit (ceiling 1, held) must grant once the holder releases."""
     cm, first = await _hold_in_task(gate, _GENERAL_ONE)
     parker = asyncio.create_task(_live(gate, _GENERAL_ONE))
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0)
     assert not parker.done()
     first.lease.release()  # sets the signal before the parker's re-check
     await _finish(cm)

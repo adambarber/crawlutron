@@ -20,7 +20,7 @@ async def test_delivery_set_is_bounded_under_more_deliveries_than_the_cap(monkey
     record_webhook_delivery(monkeypatch)
 
     async def _stall(*_a, **_k):
-        await asyncio.sleep(3600)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(webhooks, "post_webhook", _stall)
     target = WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted())

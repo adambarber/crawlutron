@@ -17,7 +17,7 @@ def test_chunks_overlap_in_flight():
 
     async def slow_check(url: NormalizedUrl) -> bool:
         events.append(f"start:{url.raw}")
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         events.append(f"end:{url.raw}")
         return True
 

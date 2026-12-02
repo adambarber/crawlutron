@@ -69,14 +69,17 @@ def test_a_store_write_waits_for_the_lock_it_names(family: _Family) -> None:
     """
     store, write = family()
     done = threading.Event()
+    attempting = threading.Event()
 
     def run() -> None:
+        attempting.set()
         write()
         done.set()
 
     with process_lock(store.lock_key):
         worker = threading.Thread(target=run)
         worker.start()
-        assert not done.wait(0.2)
+        assert attempting.wait(5), "the writer never started while the lock was held"
+        assert not done.is_set(), "the write finished although another holder owns the lock"
     worker.join(timeout=5)
     assert done.is_set()

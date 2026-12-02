@@ -37,7 +37,7 @@ async def _release_all(held: list[tuple[object, Granted]]) -> None:
 async def _parks(gate, want=_GENERAL_ONE) -> bool:
     """True when an admit of ``want`` parks (does not grant within the bound)."""
     probe = asyncio.create_task(_live(gate, want))
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0)
     parked = not probe.done()
     if parked:
         probe.cancel()

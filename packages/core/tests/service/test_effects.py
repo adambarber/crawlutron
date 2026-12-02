@@ -29,7 +29,7 @@ def _bounds(caller: float) -> EffectBounds:
 
 
 async def _sleep_forever() -> None:
-    await asyncio.sleep(10.0)
+    await asyncio.Event().wait()
 
 
 def test_derive_timeout_caller_zero_min_wins() -> None:
@@ -97,7 +97,7 @@ async def test_run_success_path() -> None:
     container = EffectContainer(concurrency_per_kind={EffectKind.FETCH: 1})
 
     async def _work() -> int:
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         return 7
 
     result = await container.run(
@@ -206,7 +206,7 @@ async def _assert_db_write_permit_outlives_thread(container: EffectContainer, *,
             assert isinstance(next(iter(done)).exception(), asyncio.TimeoutError)
 
         second = scope.spawn_now(lambda: container.db_write(second_txn, timeout_seconds=2.0))
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         assert not second_entered.is_set()
         release.set()
         done, pending = await asyncio.wait({second.task}, timeout=2.0)

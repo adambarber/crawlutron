@@ -123,8 +123,8 @@ def test_stop_now_pending_task_keeps_active_count():
         scope = _process(limit=1)
         try:
             handle = await scope.spawn(_completes_on_cancel)
-            # Give the task a moment to start waiting
-            await asyncio.sleep(0.01)
+            # One scheduling turn, so the task reaches its wait; a duration would be a guess.
+            await asyncio.sleep(0)
             # stop_now should cancel but NOT release the slot
             scope.stop_now(handle)
             # Active count should still be 1 (slot held until task completes)

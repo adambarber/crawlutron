@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import sys
 import threading
-import time
 from collections.abc import Generator, Mapping
 from pathlib import Path
 
@@ -113,6 +112,18 @@ class _ParkedFlush(CoordinationCounters):
         super().__init__(*args, **kwargs)
         self._gate = gate
         self.parked = threading.Event()
+        self.snapshot_entered = threading.Event()
+        self.reset_entered = threading.Event()
+
+    def snapshot(self):
+        """Mark that a snapshot is in progress; the flush window holds the lock it needs."""
+        self.snapshot_entered.set()
+        return super().snapshot()
+
+    def reset(self) -> None:
+        """Mark that a reset is in progress, so a test can prove it blocked."""
+        self.reset_entered.set()
+        return super().reset()
 
     def add_many(self, deltas: Mapping[str, float]) -> None:
         if self._gate is not None:
@@ -150,11 +161,10 @@ def test_snapshot_never_observes_the_flush_neither_state(shared_db):
     flusher = _start_parked_flush(counters)
     reader = threading.Thread(target=read)
     reader.start()
-    # Mid-handoff probe: with the handoff parked, the fixed code holds the
-    # write lock, so a snapshot here is the neither-state gap the mutant exposes.
-    assert not snapshot_taken.wait(timeout=0.05), (
-        "snapshot observed the batch in neither pending nor the rows"
-    )
+    # Mid-handoff probe: the reader is inside ``snapshot()`` while the parked flush
+    # still holds the lock, so it cannot have returned -- a state proof, not a wait.
+    assert counters.snapshot_entered.wait(timeout=5), "the reader never entered snapshot()"
+    assert not snapshot_taken.is_set(), "snapshot observed the batch in neither pending nor the rows"
     gate.set()
     assert snapshot_taken.wait(timeout=5), "reader never snapshotted the post-handoff state"
     assert seen == {"caller:bee": 1.0}, "snapshot observed the batch in neither pending nor the rows"
@@ -180,7 +190,8 @@ def test_reset_during_flush_ends_in_one_clean_state(shared_db):
     flusher = _start_parked_flush(counters)
     resetter = threading.Thread(target=reset)
     resetter.start()
-    assert not reset_finished.wait(timeout=0.05), "reset returned while the flush held the handoff"
+    assert counters.reset_entered.wait(timeout=5), "reset never reached the handoff"
+    assert not reset_finished.is_set(), "reset returned while the flush held the handoff"
     gate.set()
     assert reset_finished.wait(timeout=5), "reset never finished after the handoff released"
     flusher.join(timeout=5)
@@ -216,10 +227,9 @@ def test_series_cap_holds_under_forced_flush_window(shared_db):
     threads = [threading.Thread(target=register_new, args=(index,)) for index in range(THREADS)]
     for thread in threads:
         thread.start()
-    # Hold the window: every racing snapshot lands while batches are in
-    # flight; then release -- every wait is bounded so this cannot hang.
+    # The window is open (a flush is parked mid-handoff); release it at once. The cap
+    # is proven by the outcome below, not by holding a race window open for a while.
     assert counters.parked.wait(timeout=5), "no registration reached the handoff window"
-    time.sleep(0.25)
     gate.set()
     for thread in threads:
         thread.join(timeout=30)

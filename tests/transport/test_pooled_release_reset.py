@@ -245,7 +245,7 @@ def test_concurrent_schedule_during_reset_clear_update():
     client = _HoldingClient(bound_loop=loop)
 
     async def _noop() -> None:
-        await asyncio.sleep(0.1)
+        await asyncio.Event().wait()
 
     init_task = loop.create_task(_noop())
     LIVE_LOOP_CLOSE_TASKS[init_task] = client

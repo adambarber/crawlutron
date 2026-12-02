@@ -16,10 +16,14 @@ from tests.chokepoint_paths import REPO_ROOT
 
 __all__ = [
     "CLOCK_HOME",
+    "DURATION_INSTRUMENTS",
+    "ELAPSED_MEMBERS",
     "WALL_MEMBERS",
+    "clock_read",
     "dotted_name",
     "from_imports",
     "from_time_imports",
+    "marker_spelled",
     "module_roots",
     "single_target_assigns",
     "suite_trees",
@@ -30,6 +34,29 @@ __all__ = [
 CLOCK_HOME = REPO_ROOT / "tests" / "_clocks.py"
 
 WALL_MEMBERS = frozenset({"perf_counter", "perf_counter_ns", "time", "time_ns"})
+
+#: Every ``time`` member that reads a clock, including the ones a duration delta is
+#: built from. ``wall_names`` stays the narrower wall-clock set it always was.
+ELAPSED_MEMBERS = frozenset(
+    {
+        "clock_gettime",
+        "clock_gettime_ns",
+        "monotonic",
+        "monotonic_ns",
+        "perf_counter",
+        "perf_counter_ns",
+        "process_time",
+        "process_time_ns",
+        "thread_time",
+        "thread_time_ns",
+        "time",
+        "time_ns",
+    }
+)
+
+#: Suite instruments whose RESULT is a duration; an assert over one is the same claim
+#: as an inline delta, so the detector reads them as clock reads too.
+DURATION_INSTRUMENTS = frozenset({"cpu_seconds"})
 
 
 def dotted_name(node: ast.expr | None) -> str | None:
@@ -92,6 +119,43 @@ def module_roots(tree: ast.Module, module: str) -> set[str]:
         for alias in node.names
         if _under(alias.name, module)
     }
+
+
+def clock_read(node: ast.expr, members: frozenset[str], roots: set[str], names: set[str]) -> bool:
+    """Whether ``node`` reads a clock member through a local module name or a bound alias.
+
+    ``roots`` is ``module_roots(tree, "time")``, so ``import time as _t`` reads
+    ``_t.perf_counter()`` and an aliased module is governed like the literal one."""
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            return func.value.id in roots and func.attr in members
+        return isinstance(func, ast.Name) and (func.id in names or func.id in DURATION_INSTRUMENTS)
+    return (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id in roots
+        and node.attr in members
+    )
+
+
+def marker_spelled(node: ast.AST, marker: str, parent_class: ast.AST | None = None) -> bool:
+    """``@pytest.mark.<marker>`` on the def or its class, bare or called."""
+    scopes = (node,) if parent_class is None else (node, parent_class)
+    return any(_decorator_names(decorator, marker) for scope in scopes for decorator in _decorators(scope))
+
+
+def _decorators(scope: ast.AST) -> list[ast.expr]:
+    """The decorator expressions of a def/class, empty for anything else."""
+    found = getattr(scope, "decorator_list", None)
+    return list(found) if isinstance(found, list) else []
+
+
+def _decorator_names(decorator: ast.expr, marker: str) -> bool:
+    """One decorator naming ``marker``: attribute access or a call over one."""
+    if isinstance(decorator, ast.Call):
+        decorator = decorator.func
+    return getattr(decorator, "attr", None) == marker
 
 
 def wall_read(node: ast.expr, wall: set[str]) -> bool:

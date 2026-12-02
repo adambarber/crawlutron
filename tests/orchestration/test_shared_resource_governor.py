@@ -35,7 +35,7 @@ async def test_concurrent_crawls_divide_one_ram_derived_pool(monkeypatch):
         active += 1
         peak = max(peak, active)
         try:
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0)
             return simple_page_route(url, headers, timeout, cap)
         finally:
             active -= 1
@@ -94,7 +94,7 @@ async def test_every_crawl_uses_the_injected_governor(monkeypatch):
     install_resource_governor(governor)
 
     async def answer(url, headers, timeout, cap):
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         return simple_page_route(url, headers, timeout, cap)
 
     fetcher = FetcherDouble(answer)

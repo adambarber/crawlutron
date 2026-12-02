@@ -219,7 +219,7 @@ async def test_admit_parks_while_capacity_consumed_and_releases():
     gate, _ = build_gate(GateSpec(general_ceiling=1, memory_usage=0.2, cpu_usage=0.2))
     cm, first = await _hold_in_task(gate)
     parked = asyncio.create_task(_live(gate, _GENERAL_ONE))
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0)
     assert parked.done() is False, "a saturated want returned without parking"
     first.lease.release()  # a release wakes the parked admit to re-decide
     await _finish(cm)

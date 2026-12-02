@@ -8,6 +8,7 @@ import pathlib
 
 from tests.chokepoint_paths import TESTS_DIR
 from tests.chokepoint_walks import attribute_call_on, offender_at, trees_under
+from tests.invariants._clock_family import marker_spelled
 from tests.rules import Bites, Registry, Rule
 
 _TIME_LIMIT_NOTE = (
@@ -19,9 +20,7 @@ _TIME_LIMIT_NOTE = (
 
 def _marked_real_sleeps(node, parent_class=None) -> bool:
     """real_sleeps via get_closest_marker semantics: the test or its class."""
-    from tests.invariants.test_wall_assertion import _marker_spelled
-
-    return _marker_spelled(node, "real_sleeps", parent_class)
+    return marker_spelled(node, "real_sleeps", parent_class)
 
 
 def _nested_defs(fn) -> tuple[ast.AST, ...]:

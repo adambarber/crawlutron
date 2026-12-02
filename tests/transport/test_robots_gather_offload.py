@@ -242,7 +242,7 @@ async def test_cold_robots_gate_coalesces_same_origin_fetches(monkeypatch):
     async def fetch_robots(fetcher, url, headers, timeout_seconds):
         nonlocal calls
         calls += 1
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         return "User-agent: *\nDisallow:\n", 200
 
     gate = RobotsGate(CrawlPolicy(), UNRESTRICTED_HOST_POLICY, fetch_robots)

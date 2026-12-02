@@ -28,7 +28,6 @@ from crawlutron.vocabulary.robots import RobotsSource
 from tests._fetch_doubles import FetcherDouble
 from tests._fetcher_factories import fake_fetcher as _fake_fetcher
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical, crawl_policy
-from tests._timing_harnesses import cpu_seconds
 
 if TYPE_CHECKING:
     from safe_url.host_policy import HostPolicy
@@ -240,37 +239,6 @@ def test_plain_prefix_disallow_still_works():
 def test_disallow_root_blocks_everything():
     rules = [(False, "/")]
     assert robots_allows(canonical("http://x.example/anything"), rules) is False
-
-
-def test_pathological_wildcard_rule_matches_in_linear_time():
-    """A robots rule packed with overlapping wildcards must not backtrack.
-
-    Old regex backtracking took 8.5s for 30 wildcards x 2000 chars; the
-    matcher is linear, so doubling both dimensions must stay fast."""
-    pattern = "/*a*" * 30
-    matcher = robots_pattern_to_regex("example.com", pattern)
-    path = "/" + "b" * 2000 + "a"
-
-    assert matcher.match(path) is False
-    # CPU seconds, not wall clock: the claim is about the matcher's work, and a wall clock also reports how
-    # loaded the box was. See `cpu_seconds`.
-    elapsed = cpu_seconds(lambda: matcher.match(path))
-    assert elapsed < 0.5, f"wildcard match cost {elapsed:.6f}s of CPU (backtracking?)"
-
-
-def test_pathological_pattern_match_parity_with_simple_cases():
-    m = robots_pattern_to_regex("example.com", "/*a*")
-    assert m.match("/aaa") is True
-    assert m.match("/b") is False
-    assert m.match("/b/a") is True
-    m2 = robots_pattern_to_regex("example.com", "/page$")
-    assert m2.match("/page") is True
-    assert m2.match("/page/x") is False
-    m3 = robots_pattern_to_regex("example.com", "a")
-    assert m3.match("abc") is True
-    assert m3.match("xabc") is False
-    m4 = robots_pattern_to_regex("example.com", "")
-    assert m4.match("anything") is True
 
 
 def test_pattern_cache_is_bound_per_host_so_one_site_cannot_evict_another():

@@ -86,7 +86,7 @@ async def _drain_running_crawls(*, guard: float = 10.0) -> None:
         return [row["job_id"] for row in await job_store.alist_jobs() if row["status"] not in terminal_codes]
 
     async def drained() -> bool:
-        await asyncio.sleep(0.005)
+        await asyncio.sleep(0)
         return not await acting()
 
     try:

@@ -86,7 +86,7 @@ async def _start_and_pause_job(job_store, execute_crawl):
 async def _cleanup_ignored_cancellation(job, execute_crawl):
     """Clean up a HangThenIgnoreCancels task that ignores cancellation."""
     execute_crawl.hang.set()
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0)
     # The predecessor ignores cancellation; it needs two post-release cancels to exit.
     # shutdown_job_runner only sends one, so we send a second via the mediated door.
     job_runner.cancel_job_task(job.job_id)
@@ -349,7 +349,7 @@ class TestRunnerLifecycle:
 
         job, hang, settings, scripted = _started_hung_job(job_store)
         await _wait_status(job_store, job.job_id, {"running"})
-        await asyncio.sleep(0.05)
+        await await_until(lambda: tracked_task(job.job_id) is not None, "the runner registered its task")
         wedged = tracked_task(job.job_id)
         assert wedged is not None, "runner must be wedged on the hang before pausing"
         await job_runner.pause_job(job.job_id, job_store)
@@ -407,8 +407,8 @@ class TestRunnerLifecycle:
         await job_runner.recover_and_start_pending_jobs(
             job_store, settings, asyncio.Event(), job_runner.start_job
         )
-        # Give spawned runners their registration turn.
-        await asyncio.sleep(0.05)
+        # One scheduling turn: the runners register before they first await.
+        await asyncio.sleep(0)
         spawned = sum(1 for job_id in job_ids if job_lifecycle.is_running(job_id))
         assert spawned <= 2, f"{spawned} runners spawned at boot for a bounded slot count"
         await job_runner.shutdown_job_runner()

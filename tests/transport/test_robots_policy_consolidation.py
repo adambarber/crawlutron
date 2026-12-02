@@ -90,7 +90,7 @@ async def test_engine_and_job_single_flight_each_collapse_same_origin_misses():
     async def decode(*args):
         nonlocal calls
         calls += 1
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         return "User-agent: *\nDisallow:\n", 200
 
     await asyncio.gather(

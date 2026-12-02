@@ -58,7 +58,7 @@ async def test_undeclared_slow_but_complete_within_budget_succeeds(monkeypatch):
         nonlocal delivered
         if delivered < 3:
             delivered += 1
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
             return {"type": "http.request", "body": b"x", "more_body": True}
         return {"type": "http.request", "body": b"", "more_body": False}
 
