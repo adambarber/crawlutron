@@ -9,8 +9,9 @@ import ast
 import pathlib
 
 from tests._walk_primitives import offender
-from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
+from tests.chokepoint_paths import REPO_ROOT, relative_posix
 from tests.chokepoint_walks import nodes_of
+from tests.invariants._reset_helpers import _hand_copied_pair_offenders
 from tests.invariants._shared import function_defs, module_level_bindings
 from tests.rules import Bites, Registry, Rule, Silent
 
@@ -121,25 +122,6 @@ def _mutated_without_reset_door_offenders(tree: ast.Module, path: pathlib.Path) 
         )
         for name in sorted(mutated.keys() - emptied)
     ]
-
-
-def _hand_copied_pair_offenders() -> list[str]:
-    """App modules defining reset_process_state/has_process_state at module level.
-
-    The pair lives once, in ``safe_url.process_state``; every owner
-    registers private closures with the registry instead of exporting a copy.
-    """
-
-    offenders: list[str] = []
-    for path in sorted(APP_ROOT.rglob("*.py")):
-        if path.name == "process_state.py":
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-        hit = names & {"reset_process_state", "has_process_state"}
-        if hit:
-            offenders.append(f"{path.relative_to(REPO_ROOT)}: {sorted(hit)}")
-    return offenders
 
 
 MUTATED_STATE_HAS_A_RESET_DOOR = Rule(

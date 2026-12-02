@@ -8,12 +8,46 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests.chokepoint_paths import relative_posix
+from tests.chokepoint_paths import TESTS_DIR, relative_posix
 from tests.chokepoint_walks import trees_under
 from tests.invariants._shared import _private_from_import_names
 from tests.rules import Registry, Rule
 
-_TESTS_DIR = pathlib.Path(__file__).resolve().parents[1] / "tests"
+_TESTS_DIR = TESTS_DIR
+
+#: Admitted cross-test-private reaches: module-private to its sibling; moving
+#: would split an entangled pair. Reasons per site live in ADMITTED values.
+ADMITTED: dict[str, str] = {
+    "tests/api/test_caller_quota_port.py": (
+        "_META/_body/_headers are MCP wire helpers entangled in test_mcp.py; "
+        "sibling consumer, moving splits the pair."
+    ),
+    "tests/conftest.py": (
+        "_LEDGER/_LEDGER_LOCK/_tracking_connect are the ledger module's own "
+        "session state; conftest is its session-fixture consumer and sibling."
+    ),
+    "tests/invariants/test_doc_drift_contract.py": (
+        "_live_documents depends on _markdown_documents and "
+        "_DOC_REFERENCE_EXCLUSIONS in the same module; moving splits the derivation."
+    ),
+    "tests/invariants/test_ssrf_doc_symbols.py": (
+        "_live_documents depends on _markdown_documents and "
+        "_DOC_REFERENCE_EXCLUSIONS in test_doc_contracts.py; moving splits the derivation."
+    ),
+    "tests/mcp/test_mcp_caller_auth.py": (
+        "_META/_body/_error_of/_mcp are MCP wire helpers entangled in test_mcp.py; sibling-only use."
+    ),
+    "tests/mcp/test_mcp_crawl_reads.py": (
+        "_META/_body/_assert_complete_tool are MCP wire helpers entangled in test_mcp.py; sibling-only use."
+    ),
+    "tests/mcp/test_mcp_error_id.py": (
+        "_PROTOCOL_VERSION/_body/_mcp/_member/_payload_dict are MCP wire helpers "
+        "entangled in test_mcp.py; sibling-only use."
+    ),
+    "tests/mcp/test_mcp_failure_log_safety.py": (
+        "_META/_PROTOCOL_VERSION are MCP wire helpers entangled in test_mcp.py; sibling-only use."
+    ),
+}
 
 
 def _cross_test_private_names(tree: ast.Module, path: pathlib.Path) -> dict[str, int]:
@@ -63,6 +97,8 @@ SUPPORT_SURFACE_LEDGER = Rule(
         # A module-level test-module import without a private name is not a helper reach.
         "from tests import membership_gate\n",
     ),
+    #: Skip set: admitted sites above; reasons live in ADMITTED values.
+    skip=frozenset(ADMITTED),
 )
 
 SURFACE_RULES = Registry((SUPPORT_SURFACE_LEDGER,))

@@ -8,18 +8,13 @@ import re
 
 import pytest
 
-from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.transport.scheduler import DomainScheduler
+from tests._breaker_park_helpers import _task
 from tests._clocks import Timeline, parking_clock
 from tests._host_assert import host_in
-from tests._policy_factories import canonical
 from tests._recursive_harnesses import drive_recursive_crawl, make_crawl_task
 from tests._result_builders import engine_result
 from tests._scheduler_doubles import engine_envelope, make_scheduler, ok_worker, trip_circuit
-
-
-def _task(index: int, url: str) -> CrawlTask:
-    return CrawlTask(index=index, original_url=url, normalized_url=canonical(url))
 
 
 async def _allows(url):

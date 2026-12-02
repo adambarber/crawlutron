@@ -15,21 +15,13 @@ from crawlutron_rest.api.route_layer import (
     LAYER_EXEMPT_RATCHET,
     OPERATOR_GUARD_NAME,
 )
+from tests.invariants._route_layer_helpers import _offender_module
 
 _LAYER_GUARDS = frozenset({GUARD_NAME, ADMIN_GUARD_NAME, OPERATOR_GUARD_NAME})
 _IDENTITY_DOOR = "get_caller_identity"
 
 #: Declared-exempt (method, path) doors, ratified by the boot validator.
 _EXEMPT_DOORS = frozenset((row.method, row.path.split(":")[0]) for row in LAYER_EXEMPT_RATCHET)
-
-
-def _offender_module(route: APIRoute) -> str:
-    """The source file the route's endpoint lives in, relative to the repo root.
-
-    Reads the endpoint's own code object: the file+line the defect is at.
-    """
-    filename = route.endpoint.__code__.co_filename
-    return filename.split("crawlutron/")[-1] if "crawlutron/" in filename else filename
 
 
 def _guard_names(route: APIRoute) -> set[str]:

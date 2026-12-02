@@ -14,6 +14,7 @@ from crawlutron.orchestration import engine
 from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import assignment_targets, canonical_tree
+from tests.invariants._public_surface_helpers import _owned_public_symbols
 from tests.invariants._shared import _declared_public_symbols
 from tests.invariants._surface_ratchet import (
     DECLARED_SURFACE_RATCHET as _DECLARED_SURFACE_RATCHET,
@@ -36,27 +37,6 @@ _PUBLIC_SURFACE_PROPERTY = Property(
 # Dynamic-pattern re.* calls: a non-literal first arg is a pattern built from attacker-influenced text (the
 # ReDoS shape). `re.search(LITERAL, text)` is safe -- only a dynamic PATTERN is the hazard.
 _RE_DYNAMIC_METHODS = frozenset({"compile", "search", "match", "fullmatch", "sub", "findall", "split"})
-
-
-def _owned_public_symbols(tree: ast.Module) -> set[str]:
-    public: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if not node.name.startswith("_"):
-                public.add(node.name)
-        elif isinstance(node, ast.TypeAlias):
-            # ``type X = ...`` (PEP 695) is a declaration of X at module level, and is what replaced ``X:
-            # TypeAlias = ...``
-            if not node.name.id.startswith("_"):
-                public.add(node.name.id)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = assignment_targets(node)
-            public.update(
-                target.id
-                for target in targets
-                if isinstance(target, ast.Name) and not target.id.startswith("_")
-            )
-    return public
 
 
 def _entry_point_symbols(tree: ast.Module) -> set[str]:

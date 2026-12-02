@@ -7,7 +7,7 @@ runs; an accepted request resolves through the real resolver with no overrides.
 from __future__ import annotations
 
 from tests._async_harnesses import issue_key
-from tests.api.test_map_render_quota import _map_render_client
+from tests._map_render_helpers import _map_render_client
 
 
 async def _post(client, secret: str, options: dict[str, object]):

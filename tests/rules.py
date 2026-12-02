@@ -109,6 +109,9 @@ class Rule:
     clean: Callable[[], Sequence[str | Silent]] | None = None
     premise: Callable[[], None] | None = None
     skip: frozenset[str] = frozenset()
+    #: Empty walks are failures unless declared with allow_empty + empty_reason.
+    allow_empty: bool = False
+    empty_reason: str = ""
     kwargs_for: Callable[[str], dict[str, object]] | None = None
     proof_path: pathlib.Path = _SYNTHETIC
     #: What a detector may legitimately inspect is passed as ``(*, exclude)``, so the ``...`` is load-bearing:
@@ -117,6 +120,11 @@ class Rule:
 
     def __post_init__(self) -> None:
         self._require_a_path_halved_proof()
+        if self.allow_empty and not self.empty_reason:
+            raise ValueError(
+                f"{self.name}: allow_empty=True requires a non-empty empty_reason "
+                "(an empty walk must be declared with a reason)."
+            )
 
     def _require_a_path_halved_proof(self) -> None:
         """A rule proved at a path it does not own must also be proved elsewhere.
@@ -143,7 +151,15 @@ class Rule:
 
         One definition rather than calls at each site; built here as a tuple so a
         caller re-reads the same trees even if the files move underneath."""
-        return tuple((self.scope or app_trees)(exclude=self.excludes))
+        trees = tuple((self.scope or app_trees)(exclude=self.excludes))
+        if not trees and not self.allow_empty:
+            raise AssertionError(
+                f"{self.name}: Rule.trees() is empty -- the rule's walk yields nothing. "
+                f"A rule that scans zero files passes vacuously; scope it to a real "
+                f"surface, or declare allow_empty=True with an empty_reason if empty "
+                f"is intentional."
+            )
+        return trees
 
     def _run(self, tree: ast.Module, path: pathlib.Path) -> list[str]:
         """Apply the rule's per-module parameters, then the detector."""

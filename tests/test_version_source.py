@@ -9,7 +9,7 @@ import crawlutron
 from tests._ci_contract import _jobs, job_steps
 from tests._walk_primitives import workspace_package_dirs, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
-from tests.invariants.test_mypy_scope import _jsonc_load_source
+from tests.invariants._mypy_scope_helpers import _jsonc_load_source
 
 SERVICE_ROOT = REPO_ROOT
 

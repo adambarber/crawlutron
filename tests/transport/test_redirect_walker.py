@@ -5,7 +5,7 @@ Every hop carries the logical URL; the proxy owns target DNS and the dial.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import TypeGuard
 
 import httpx
@@ -19,6 +19,7 @@ from safe_url.normalized_url import NormalizedUrl
 from tests._fetch_doubles import make_fetch
 from tests._fetcher_factories import ScriptedTransport
 from tests._policy_factories import canonical
+from tests._redirect_walker_helpers import _CookieStore
 
 ORIGINAL = canonical("http://a.com/x")
 TARGET = canonical("http://a.com/y")
@@ -55,16 +56,6 @@ def _terminal(
 
 def _redirect(location: str = "/y", url: NormalizedUrl = ORIGINAL) -> HttpFetchResult:
     return _result(302, url=url, final_url=url, headers={"set-cookie": "hop=1"}, location=location)
-
-
-class _CookieStore:
-    """The injected ``store_cookies`` seam; records each (url, headers) planting."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[NormalizedUrl, dict[str, str]]] = []
-
-    async def __call__(self, url: NormalizedUrl, headers: Mapping[str, str]) -> None:
-        self.calls.append((url, dict(headers)))
 
 
 async def _walk(

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree
-from tests.invariants.test_public_surface import _owned_public_symbols
+from tests.invariants._public_surface_helpers import _owned_public_symbols
 
 _HANDLERS = REPO_ROOT / "packages/mcp/src/crawlutron_mcp/handlers.py"
 
