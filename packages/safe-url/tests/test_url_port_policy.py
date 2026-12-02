@@ -64,7 +64,7 @@ def test_an_operator_allow_list_is_exclusive_except_the_web_ports():
 
 
 def test_an_operator_deny_list_is_additive_to_the_default_deny_set():
-    policy = _policy(denied_ports="8080")
+    policy = _policy(allowed_ports="8443", denied_ports="8080")
     with pytest.raises(ValueError, match="port_denied"):
         NormalizedUrl("https://public.example:8080/", policy=policy)
     with pytest.raises(ValueError, match="port_denied"):

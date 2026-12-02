@@ -69,11 +69,7 @@ def admit_proxy_target(authority: str, *, policy: HostPolicy, scheme: str = "htt
     """The one admit-or-refuse door: safe_url verdict (host, egress, port) plus a fresh public pin."""
     url = NormalizedUrl(f"{scheme}://{authority}/", policy=policy)
     port = url.port or (443 if scheme == "https" else 80)
-    # The dial port is part of the destination: the constructor's verdict already ran
-    # this, and re-reading the same policy keeps the dialed port provably admitted.
-    port_reason = policy.ports.reason(port)
-    if port_reason:
-        raise ValueError(port_reason)
+    # The constructor is the one port-policy door: its verdict already ran.
     _, pinned = resolve_and_pin_host(url)
     return ProxyTarget(url=url, pinned_ip=pinned, port=port)
 

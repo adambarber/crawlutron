@@ -100,8 +100,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/safe-url/src/safe_url/host_canonical.py": (2, 2),
     "packages/safe-url/src/safe_url/host_policy.py": (5, 5),
     "packages/safe-url/src/safe_url/normalized_url.py": (6, 4),
-    # The one process-state registry home (#621, #1003); core's duplicate module
-    # is deleted and every caller imports safe_url.process_state.
+    # The one process-state registry home (#621, #1003); core's duplicate is deleted.
     # #1646: destination-port policy; 80/443 + the default deny set, operator lists on top.
     "packages/safe-url/src/safe_url/port_policy.py": (4, 1),
     # #1646: the two startup bind guards, split off main.py at the 500-line ceiling.

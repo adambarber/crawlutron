@@ -1596,6 +1596,9 @@ graph LR
     api_watch_router --> api_route_layer
     api_watch_router --> fastapi
     api_watch_router --> host_policy
+    bind_posture --> vocabulary_identity
+    bind_posture --> address_class
+    bind_posture --> host_policy
     discovery_agent_hints --> models_agent_hints_payload
     discovery_agent_hints --> models_agent_hints_response
     discovery_agent_hints --> models_crawl_strategy
@@ -1666,6 +1669,7 @@ graph LR
     main --> api_middleware
     main --> api_router_registry
     main --> api_throttle
+    main --> bind_posture
     main --> discovery_agent_hints
     main --> discovery_capabilities
     main --> discovery_health
@@ -1673,7 +1677,6 @@ graph LR
     main --> crawlutron_rest_policy
     main --> sweep_lifecycle
     main --> fastapi
-    main --> address_class
     main --> starlette
     crawlutron_rest_policy --> config_policy
     crawlutron_rest_policy --> config_settings
@@ -1693,6 +1696,7 @@ graph LR
     wire --> httpx
     crawlutron_service___main__ --> config_settings_cache
     crawlutron_service___main__ --> console
+    crawlutron_service___main__ --> bind_posture
     crawlutron_service___main__ --> uvicorn
     crawlutron_service_runtime --> config_env
     crawlutron_service_runtime --> config_settings
@@ -1708,10 +1712,12 @@ graph LR
     host_policy --> address_class
     host_policy --> egress_context
     host_policy --> host_canonical
+    host_policy --> port_policy
     host_policy --> process_state
     normalized_url --> pydantic_core
     normalized_url --> host_canonical
     normalized_url --> host_policy
+    normalized_url --> port_policy
     normalized_url --> registrable_domain
     normalized_url --> url_redaction
     registrable_domain --> address_class
