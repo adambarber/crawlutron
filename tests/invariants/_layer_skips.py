@@ -96,3 +96,7 @@ SKIP_MUTABLE = frozenset(
         "packages/crawlutron-admit/src/crawlutron_admit/sensing/cgroup_sense.py",
     }
 )
+
+#: The module that defines ``admit_job_links``: the frontier-growth detector's own door,
+#: so the rule that bans direct growth must not re-flag the funnel it protects.
+SKIP_FRONTIER_ADMISSION = frozenset({"packages/core/src/crawlutron/admission/admission.py"})

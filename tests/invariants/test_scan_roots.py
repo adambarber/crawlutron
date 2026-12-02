@@ -89,6 +89,7 @@ def test_scan_roots_never_names_the_member_container(tmp_path: pathlib.Path) -> 
         "packages/safe-url/src/safe_url",
     ):
         (tmp_path / member).mkdir(parents=True)
+        (tmp_path / member / "pyproject.toml").write_text('[project]\nname = "stub"\nversion = "0.1.0"\n')
     (tmp_path / "packages/crawlutron-admit/src/crawlutron_admit/mod.py").write_text("x = 1\n")
     (tmp_path / "packages/core/crawlutron/mod.py").write_text("x = 1\n")
     (tmp_path / "packages/extract/src/crawlutron_extract/mod.py").write_text("x = 1\n")
@@ -106,9 +107,10 @@ def test_scan_roots_never_names_the_member_container(tmp_path: pathlib.Path) -> 
 
 
 def _write_workspace(tmp_path: pathlib.Path, members: tuple[str, ...], py_members: tuple[str, ...]) -> None:
-    """Create each member dir; python-bearing members hold a module."""
+    """Create each member dir with its manifest; python-bearing members hold a module."""
     for member in members:
         (tmp_path / member).mkdir(parents=True)
+        (tmp_path / member / "pyproject.toml").write_text('[project]\nname = "stub"\nversion = "0.1.0"\n')
     for py in py_members:
         (tmp_path / py / "mod.py").write_text("x = 1\n")
     (tmp_path / "pyproject.toml").write_text(

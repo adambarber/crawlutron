@@ -1,7 +1,7 @@
-"""Every symbol architecture-ssrf.md attributes to a file must exist there.
+"""Every symbol architecture-ssrf.md attributes to a file must exist there at its cited line.
 
 The doc cited `build_pinned_request`, `RedirectChain` and `_CREDENTIAL_HEADERS`
-long after they were deleted.
+long after they were deleted, and cited live symbols at dead line numbers.
 """
 
 from __future__ import annotations
@@ -10,11 +10,12 @@ import pathlib
 
 import pytest
 
-from scripts.gen_ssrf_symbol_index import DOC, defects, index_block, render_index
+from scripts.gen_ssrf_symbol_index import DOC, defects, index_block, main, render_index, render_into
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 _SYMBOLS = ("build_pinned_request", "RedirectChain", "_CREDENTIAL_HEADERS")
+_MIDDLEWARE = "packages/rest/src/crawlutron_rest/api/middleware.py"
 
 
 def _document() -> str:
@@ -23,7 +24,8 @@ def _document() -> str:
 
 
 def test_every_cited_symbol_exists_in_the_file_it_names() -> None:
-    """The gate reds on a citation of a symbol the named module no longer defines."""
+    """The gate reds on a citation of a symbol the named module no longer defines,
+    on an attribution it cannot resolve, and on a cited line the symbol is not at."""
     offenders = defects(_document())
     assert not offenders, "architecture-ssrf.md cites symbols that no longer exist:\n" + "\n".join(offenders)
 
@@ -32,7 +34,7 @@ def test_the_symbol_index_block_matches_the_citations() -> None:
     """The index is regenerated from the doc's own attributions, never hand-kept."""
     assert index_block(_document()) == render_index(_document()), (
         "the symbol index drifted from the doc's citations; run "
-        "`.venv/bin/python -m scripts.gen_ssrf_symbol_index` style regeneration"
+        "`.venv/bin/python -m scripts.gen_ssrf_symbol_index --render` to repair it"
     )
 
 
@@ -42,7 +44,73 @@ def test_the_index_is_not_empty() -> None:
     assert len(rows) > 10, f"the symbol index has {len(rows)} row(s); re-ground it in the doc"
 
 
-def test_a_stale_citation_is_flagged(tmp_path: pathlib.Path) -> None:
+def test_an_ambiguous_basename_is_a_defect() -> None:
+    """Two files share `credentials.py`; a bare basename must name both, never be skipped."""
+    offenders = defects("`apply_credentials` (`credentials.py:49`)\n")
+    assert any("ambiguous" in offender and "credentials.py" in offender for offender in offenders), offenders
+
+
+def test_a_missing_file_citation_is_a_defect() -> None:
+    """A path no tracked file carries cannot be silently dropped from the index."""
+    offenders = defects("`classify` (`no_such_module.py:134`)\n")
+    assert any("no_such_module.py" in offender for offender in offenders), offenders
+
+
+def test_a_dead_line_number_is_a_defect() -> None:
+    """The reviewer's evidence: middleware.py cites :22-41 while the def is at :54."""
+    offenders = defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:22-41`)\n")
+    assert any("reject_hostile_origin" in offender and "54" in offender for offender in offenders), offenders
+
+
+def test_a_correct_line_number_is_spared() -> None:
+    """The clean half: a symbol cited at its def line must not fire."""
+    assert defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:54-73`)\n") == []
+
+
+def test_a_prose_span_past_the_file_end_is_a_defect() -> None:
+    """An unpaired path citation is gated too: a line span beyond the file reds."""
+    offenders = defects(f"The guard (`{_MIDDLEWARE}:9000-9010`) refuses.\n")
+    assert any("9010" in offender for offender in offenders), offenders
+
+
+def test_a_prose_connector_citation_is_a_defect() -> None:
+    """The one accepted form is `symbol` (`path:line`); a prose connector must red."""
+    offenders = defects(f"`reject_hostile_origin` in `{_MIDDLEWARE}:54`\n")
+    assert any("citation form" in offender for offender in offenders), offenders
+
+
+def test_a_path_first_citation_is_a_defect() -> None:
+    """The reversed order is the drift shape this gate exists to delete, not to read."""
+    offenders = defects(f"(`{_MIDDLEWARE}:54` `reject_hostile_origin`)\n")
+    assert any("citation form" in offender for offender in offenders), offenders
+
+
+@pytest.mark.parametrize("symbol", ("apply_credentials", "origin_allowed", "origin_of"))
+def test_each_formerly_skipped_attribution_is_in_the_index(symbol: str) -> None:
+    """The three attributions the basename map dropped (two ambiguous, one misformed)
+    are index rows, so no attribution can vanish without a defect."""
+    assert f"| `{symbol}` |" in index_block(_document()), symbol
+
+
+def test_render_into_rewrites_a_stale_index() -> None:
+    """The advertised repair path repairs: a mangled row is regenerated, not kept."""
+    stale = _document().replace("| `classify` |", "| `classifx` |")
+    repaired = render_into(stale)
+    assert index_block(repaired) == render_index(stale)
+    assert "| `classify` |" in index_block(repaired)
+
+
+def test_the_render_mode_writes_the_document(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``--render`` rewrites the doc in place, so the gate's repair hint is honest."""
+    target = tmp_path / "architecture-ssrf.md"
+    target.write_text(_document().replace("| `classify` |", "| `classifx` |"), encoding="utf-8")
+    monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
+    assert main(["--render"]) == 0
+    assert index_block(read_file_text(target)) == index_block(_document())
+    assert main([]) == 0
+
+
+def test_a_stale_citation_is_flagged() -> None:
     """The bite: a symbol the named file does not define is reported by name."""
     document = "`build_pinned_request` (`pinned_transport.py:54`)\n"
     offenders = defects(document)
@@ -50,8 +118,8 @@ def test_a_stale_citation_is_flagged(tmp_path: pathlib.Path) -> None:
 
 
 def test_a_current_citation_is_spared() -> None:
-    """The clean half: a real symbol at its real file must not fire."""
-    document = "`resolve_and_pin_host` (`pinned_dns.py:186`)\n"
+    """A real symbol at its real file must not fire."""
+    document = "`resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:187`)\n"
     assert defects(document) == []
 
 

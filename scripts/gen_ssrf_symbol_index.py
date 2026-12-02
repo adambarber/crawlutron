@@ -1,7 +1,7 @@
 """Render and validate docs/architecture-ssrf.md's symbol index from its citations.
 
-Every ``symbol`` the document attributes to a ``file.py`` must exist in that file;
-the rendered table is the doc's provenance, and the gate reds when it drifts.
+One attribution form is accepted -- ``symbol`` (``path:line``) -- and the gate reds
+on any other shape, any path that is not exactly one tracked file, any dead line.
 """
 
 from __future__ import annotations
@@ -9,80 +9,189 @@ from __future__ import annotations
 import ast
 import pathlib
 import re
+import sys
 from functools import cache
 
-from scripts.doc_blocks import fenced_body
+from scripts.doc_blocks import fenced_body, replace_fenced_body
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 DOC = REPO_ROOT / "docs" / "architecture-ssrf.md"
 HEADER = "## Symbol index"
 FENCE = "```"
+_SOURCES = ("packages", "apps", "scripts", "tests")
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
-#: ``symbol`` (``file.py:line``) -- the doc's attribution form.
-_CITATION = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)`\s*\(`?([A-Za-z0-9_./-]+\.py)(?::\d+(?:-\d+)?)?`?\)")
-#: ``file.py:line`` ``symbol`` -- the same attribution written path-first.
-_REVERSED = re.compile(r"`([A-Za-z0-9_./-]+\.py)(?::\d+(?:-\d+)?)?`\s*\(?`([A-Za-z_][A-Za-z0-9_.]*)`")
+#: The one accepted form: ``symbol`` immediately before ``(path:line)``.
+_CITATION = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+\(`([A-Za-z0-9_./-]+\.py)(?::(\d+)(?:-(\d+))?)?`\)")
+#: Every ``*.py`` mention, backticked or not, gated for resolution and span bounds.
+_MENTION = re.compile(r"`?([A-Za-z0-9_][A-Za-z0-9_./-]*\.py)(?::(\d+)(?:-(\d+))?)?`?")
+#: Other attribution shapes: path-first, and the prose ``in`` connector.
+_OTHER_SHAPES = (
+    re.compile(r"`([A-Za-z0-9_./-]+\.py)(?::\d+(?:-\d+)?)?`\s*\(?`([A-Za-z_][A-Za-z0-9_]*)`"),
+    re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+in\s+`([A-Za-z0-9_./-]+\.py)(?::\d+(?:-\d+)?)?`"),
+)
+
+#: One attribution as the document writes it: ``(symbol, location, span)``.
+Citation = tuple[str, str, tuple[int, ...]]
 
 
 @cache
-def _python_files() -> dict[str, pathlib.Path]:
-    """Every tracked python file by basename (a basename must be unambiguous)."""
-    by_name: dict[str, list[pathlib.Path]] = {}
-    for root in ("packages", "apps", "scripts", "tests"):
-        for path in discovered_files(REPO_ROOT / root, "*.py"):
-            by_name.setdefault(path.name, []).append(path)
-    return {name: paths[0] for name, paths in by_name.items() if len(paths) == 1}
+def _python_files() -> tuple[str, ...]:
+    """Every tracked python file, repo-relative and sorted."""
+    paths = [path for root in _SOURCES for path in discovered_files(REPO_ROOT / root, "*.py")]
+    return tuple(sorted(path.relative_to(REPO_ROOT).as_posix() for path in paths))
 
 
-def _defined(path: pathlib.Path) -> set[str]:
-    """Every name defined anywhere in the file: module, class or function body."""
-    names: set[str] = set()
-    for node in ast.walk(ast.parse(read_file_text(path))):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names.add(node.name)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            names.add(node.id)
-        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
-            names.add(node.attr)
-    return names
+def _tracked(location: str) -> tuple[str, ...]:
+    """Every tracked file ``location`` names: an exact path, a path suffix, or a basename."""
+    suffix = "/" + location.lstrip("/")
+    return tuple(
+        relative for relative in _python_files() if relative == location or relative.endswith(suffix)
+    )
 
 
-def citations(document: str) -> list[tuple[str, str]]:
-    """``(symbol, repo-relative file)`` for each attribution the document makes."""
-    files = _python_files()
-    found: list[tuple[str, str]] = []
-    for match, symbol_at, file_at in (
-        (_CITATION, 1, 2),
-        (_REVERSED, 2, 1),
-    ):
-        for hit in match.finditer(document):
-            relative = _attribute(files, hit.group(file_at))
-            if relative is not None:
-                found.append((hit.group(symbol_at), relative))
+def _single_file(location: str) -> str | None:
+    """The one tracked file a path names, or the defect sentence when it names none or many."""
+    matches = _tracked(location)
+    if len(matches) == 1:
+        return None
+    if not matches:
+        return f"{location!r} names no tracked python file"
+    return f"{location!r} is ambiguous ({', '.join(matches)}); cite the full path"
+
+
+@cache
+def _defined_lines(relative: str, symbol: str) -> tuple[int, ...]:
+    """The line numbers ``symbol`` is defined or assigned at in one tracked module."""
+    path = REPO_ROOT / relative
+    if not path.is_file():
+        return ()
+    tree = ast.parse(read_file_text(path), filename=relative)
+    lines = [node.lineno for node in ast.walk(tree) if isinstance(node, _DEFINITIONS) and node.name == symbol]
+    lines.extend(_scoped_assignments(tree, symbol))
+    return tuple(sorted(lines))
+
+
+def _scoped_assignments(tree: ast.Module, symbol: str) -> list[int]:
+    """Line numbers of every module- or class-level assignment to ``symbol``."""
+    found: list[int] = []
+    scopes: list[ast.Module | ast.ClassDef] = [
+        tree,
+        *(node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)),
+    ]
+    for scope in scopes:
+        for node in scope.body:
+            if isinstance(node, ast.Assign) and _assigns(node, symbol):
+                found.append(node.lineno)
+            elif isinstance(node, ast.AnnAssign) and _declares(node, symbol):
+                found.append(node.lineno)
     return found
 
 
-def _attribute(files: dict[str, pathlib.Path], location: str) -> str | None:
-    """Resolve one cited path to the repo-relative module that defines it."""
-    path = files.get(pathlib.PurePosixPath(location).name)
-    return None if path is None else path.relative_to(REPO_ROOT).as_posix()
+def _declares(node: ast.AnnAssign, symbol: str) -> bool:
+    """True when a module- or class-level annotated assignment binds ``symbol``."""
+    return isinstance(node.target, ast.Name) and node.target.id == symbol
+
+
+def _assigns(node: ast.Assign, symbol: str) -> bool:
+    """True when a module-level assignment binds ``symbol`` as a plain name."""
+    return any(isinstance(target, ast.Name) and target.id == symbol for target in node.targets)
+
+
+def _body(document: str) -> str:
+    """The document without its rendered symbol-index block."""
+    marker = document.find(HEADER)
+    if marker < 0:
+        return document
+    opening = document.index(FENCE, marker) + len(FENCE)
+    closing = document.index(FENCE, opening) + len(FENCE)
+    return document[:marker] + document[closing:]
+
+
+def _span(start: str, end: str) -> tuple[int, ...]:
+    """The cited line span as one or two ints; empty when the citation carries no line."""
+    if not start:
+        return ()
+    return (int(start),) if not end else (int(start), int(end))
+
+
+def _span_text(span: tuple[int, ...]) -> str:
+    """The span as the doc writes it: ``54`` or ``22-41``."""
+    return "-".join(str(line) for line in span)
+
+
+def citations(document: str) -> list[Citation]:
+    """Every attribution the document makes, in doc order."""
+    return [
+        (symbol, location, _span(start, end))
+        for symbol, location, start, end in _CITATION.findall(_body(document))
+    ]
+
+
+def _citation_defects(citation: Citation) -> list[str]:
+    """Why one attribution is wrong: unresolvable, undefined symbol, or a dead line."""
+    symbol, location, span = citation
+    problem = _single_file(location)
+    if problem is not None:
+        return [f"{symbol}: {problem}"]
+    relative = _tracked(location)[0]
+    lines = _defined_lines(relative, symbol)
+    if not lines:
+        return [f"{relative} does not define {symbol!r}"]
+    if span and not any(span[0] <= line <= span[-1] for line in lines):
+        return [
+            f"{relative} defines {symbol!r} at {', '.join(map(str, lines))}, not the cited {_span_text(span)}"
+        ]
+    return []
+
+
+@cache
+def _line_count(relative: str) -> int:
+    """The number of lines in one tracked module."""
+    return len(read_file_text(REPO_ROOT / relative).splitlines())
+
+
+def _mention_defects(body: str) -> list[str]:
+    """Every ``*.py`` mention that names no single tracked file or cites past its end."""
+    out: list[str] = []
+    mentions = {(path, end or start) for path, start, end in _MENTION.findall(body)}
+    for location, last_line in sorted(mentions):
+        problem = _single_file(location)
+        if problem is not None:
+            out.append(f"{location!r} names no single tracked file: {problem}")
+            continue
+        if last_line and int(last_line) > _line_count(_tracked(location)[0]):
+            out.append(
+                f"{location!r} is cited to line {last_line}, past its "
+                f"{_line_count(_tracked(location)[0])} lines"
+            )
+    return out
 
 
 def defects(document: str) -> list[str]:
-    """Citations whose symbol no longer exists in the file they are attributed to."""
-    offenders: list[str] = []
-    for symbol, relative in citations(document):
-        defined = _defined(REPO_ROOT / relative)
-        if symbol not in defined:
-            offenders.append(f"{relative} has no {symbol!r} (cited by {DOC.name})")
+    """Every reason the doc's attributions cannot resolve to one file at the cited line."""
+    body = _body(document)
+    offenders = [
+        f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)"
+        for shape in _OTHER_SHAPES
+        for hit in shape.finditer(body)
+    ]
+    offenders.extend(_mention_defects(body))
+    for citation in citations(document):
+        offenders.extend(_citation_defects(citation))
     return offenders
 
 
 def render_index(document: str) -> str:
     """The rendered symbol-index table body for the citations the doc makes."""
     rows = ["| symbol | file |", "| --- | --- |"]
-    rows.extend(f"| `{symbol}` | `{relative}` |" for symbol, relative in sorted(set(citations(document))))
+    pairs: set[tuple[str, str]] = set()
+    for symbol, location, _span_value in citations(document):
+        matches = _tracked(location)
+        if len(matches) == 1:
+            pairs.add((symbol, matches[0]))
+    rows.extend(f"| `{symbol}` | `{relative}` |" for symbol, relative in sorted(pairs))
     return "\n".join(rows)
 
 
@@ -91,7 +200,24 @@ def index_block(document: str) -> str:
     return fenced_body(document, HEADER, FENCE)
 
 
-if __name__ == "__main__":
+def render_into(document: str) -> str:
+    """The document with its symbol-index block replaced by the rendered table."""
+    return replace_fenced_body(document, HEADER, FENCE, render_index(document))
+
+
+def main(argv: list[str]) -> int:
+    """Print the rendered index and the defects, or rewrite the doc with ``--render``."""
     text = read_file_text(DOC)
-    for offender in defects(text):
+    if "--render" in argv:
+        pathlib.Path(DOC).write_text(render_into(text), encoding="utf-8")
+        print(f"rewrote {DOC}")
+        return 0
+    print(render_index(text))
+    offenders = defects(text)
+    for offender in offenders:
         print(offender)
+    return 1 if offenders else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

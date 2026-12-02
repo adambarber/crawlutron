@@ -11,7 +11,13 @@ import pathlib
 import pytest
 
 from scripts.gen_project_layout import layout_block, render_layout
-from tests._walk_primitives import read_file_text, workspace_package_dirs
+from tests._walk_primitives import (
+    discovered_files,
+    import_roots,
+    member_src_roots,
+    read_file_text,
+    workspace_package_dirs,
+)
 from tests.chokepoint_paths import REPO_ROOT
 
 _README = REPO_ROOT / "README.md"
@@ -64,9 +70,11 @@ def test_a_planted_member_reds_by_missing_row(
 ) -> None:
     """The bite: a manifest member absent from the block is reported by name."""
     planted = tmp_path / "planted"
-    planted.mkdir()
-    planted_src = planted / "src" / "planted"
-    planted_src.mkdir(parents=True)
+    (planted / "src" / "planted").mkdir(parents=True)
+    (planted / "pyproject.toml").write_text(
+        '[project]\nname = "planted"\nversion = "0.1.0"\n'
+        '[tool.hatch.build.targets.wheel]\npackages = ["src/planted"]\n'
+    )
     monkeypatch.setattr("scripts.gen_project_layout.workspace_package_dirs", lambda: {"planted": planted})
     monkeypatch.setattr("scripts.gen_project_layout.import_roots", lambda: ("planted/src/planted",))
     rendered = render_layout()
@@ -78,3 +86,36 @@ def test_a_path_naming_no_file_is_flagged() -> None:
     phantom = ["packages/core/src/crawlutron/api/"]
     missing = [token for token in phantom if not (REPO_ROOT / token.rstrip("/")).exists()]
     assert missing == phantom
+
+
+def test_a_multi_package_member_renders_every_shipped_root(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A member shipping two import roots gets a row per root, derived from its own
+    wheel manifest instead of an assumed flat ``src/<name>``."""
+    member = tmp_path / "dual"
+    for name in ("one", "two"):
+        (member / "src" / name).mkdir(parents=True)
+    (member / "pyproject.toml").write_text(
+        '[project]\nname = "dual"\nversion = "0.1.0"\n'
+        '[tool.hatch.build.targets.wheel]\npackages = ["src/one", "src/two"]\n'
+    )
+    monkeypatch.setattr("scripts.gen_project_layout.workspace_package_dirs", lambda: {"dual": member})
+    monkeypatch.setattr("scripts.gen_project_layout.import_roots", lambda: ("dual/src/one", "dual/src/two"))
+    rendered = render_layout()
+    assert "dual/src/one/" in rendered and "dual/src/two/" in rendered, rendered
+
+
+def test_the_manifest_roots_are_the_walked_import_roots() -> None:
+    """Two derivations of one fact agree: the members' declared wheel packages are
+    exactly the import roots that exist on disk under each member's src dir."""
+    walked = {
+        f"{src.relative_to(REPO_ROOT).as_posix()}/{child.parent.name}"
+        for src in member_src_roots()
+        for child in discovered_files(src, "__init__.py")
+        if child.parent.parent == src
+    }
+    assert walked == set(import_roots()), (
+        "member wheel manifests disagree with the import roots on disk: "
+        f"declared {sorted(import_roots())}, walked {sorted(walked)}"
+    )

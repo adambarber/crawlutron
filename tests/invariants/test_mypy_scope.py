@@ -210,8 +210,16 @@ def test_pyright_include_covers_every_derived_import_root() -> None:
 
 
 def _covered_by(include: set[str], root: str) -> bool:
-    """Whether a member-src glob covers ``root`` (a module root one level below src)."""
-    return any(fnmatch.fnmatch(root.rsplit("/", 1)[0], term) for term in include)
+    """Whether a member-src glob covers ``root``: some ancestor dir of it matches a term.
+
+    The include glob names the member's src directory, so every module nested below it
+    is covered whatever its depth -- no per-member literal path is needed."""
+    parts = root.split("/")
+    return any(
+        fnmatch.fnmatch("/".join(parts[:depth]), term)
+        for term in include
+        for depth in range(1, len(parts) + 1)
+    )
 
 
 def test_pyright_include_is_the_member_glob_not_a_literal_list() -> None:
@@ -232,6 +240,12 @@ def test_a_member_outside_the_globs_is_uncovered() -> None:
         "a member outside the package/apps globs must be uncovered"
     )
     assert _covered_by({"packages/*/src", "apps/*/src"}, "packages/core/src/crawlutron")
+
+
+def test_a_nested_import_root_under_a_glob_is_covered() -> None:
+    """Coverage is about the src dir the glob names, not the module's depth: a nested
+    import root under ``packages/*/src`` is covered without a literal path."""
+    assert _covered_by({"packages/*/src"}, "packages/core/src/crawlutron/deep")
 
 
 def test_exhaustiveness_stays_compile_enforced() -> None:

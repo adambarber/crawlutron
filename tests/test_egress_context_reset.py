@@ -10,7 +10,7 @@ import safe_url.process_state as process_state
 from crawlutron.config.env import parse_bool_value
 from crawlutron.safety.egress_context import APP_PRIVATE_HOSTS, configure_app
 from safe_url.egress_context import default_egress_context
-from safe_url.host_policy import HostPolicy, classify
+from safe_url.host_policy import HostPolicy, classify, reset_private_target_memo
 from safe_url.normalized_url import NormalizedUrl
 
 

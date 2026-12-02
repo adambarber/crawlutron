@@ -7,8 +7,9 @@ member appears without a hand-edit, and the gate reds when README drifts.
 from __future__ import annotations
 
 from scripts.doc_blocks import fenced_body
-from tests._walk_primitives import import_roots, workspace_package_dirs
+from tests._walk_primitives import workspace_package_dirs
 from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import import_roots
 
 HEADER = "## Project layout"
 FENCE = "```"
@@ -41,21 +42,21 @@ _ROLES: dict[str, str] = {
 }
 
 
-def _src_root(member: str) -> str:
-    """The member's import root, as the one ``<member>/src/<name>`` path it ships."""
-    roots = [root for root in import_roots() if root.startswith(f"{member}/src/")]
-    if len(roots) != 1:
-        raise ValueError(f"{member} ships {roots!r}; a member owns exactly one import root")
-    return roots[0]
+def _src_roots(member: str) -> tuple[str, ...]:
+    """The member's shipped import roots, from the one manifest derivation in utils.paths."""
+    roots = tuple(root for root in import_roots() if root.startswith(f"{member}/"))
+    if not roots:
+        raise AssertionError(f"{member} ships no ``src/`` import root in its wheel packages")
+    return roots
 
 
 def render_layout() -> str:
-    """The layout block's text: every member's import root, then the root entries."""
+    """The layout block's text: every member's import roots, then the root entries."""
     rows: list[str] = [".  # repository root (clone of crawlutron)"]
-    members = sorted(path for path in workspace_package_dirs() if path != ".")
-    for member in members:
+    directories = workspace_package_dirs()
+    for member in sorted(path for path in directories if path != "."):
         role = _ROLES.get(member, member.rsplit("/", 1)[-1])
-        rows.append(f"├── {_src_root(member)}/  # {role}")
+        rows.extend(f"├── {root}/  # {role}" for root in _src_roots(member))
     for name, note in _ROOT_ENTRIES:
         if (REPO_ROOT / name).exists():
             glyph = "└──" if (name, note) == _ROOT_ENTRIES[-1] else "├──"

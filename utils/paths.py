@@ -84,14 +84,16 @@ def uv_workspace_members(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...] | No
 
 
 def _expanded_members(base: pathlib.Path, pattern: str) -> tuple[str, ...]:
-    """A member pattern as concrete existing dirs, named repo-relatively.
+    """A member pattern as concrete member dirs, named repo-relatively.
 
-    UV workspace members are gitignore-style globs (``packages/*``); a literal
-    member path is its own match, while a glob resolves to every matching dir."""
+    UV members are gitignore-style globs (``packages/*``); a literal path is its own
+    match, and a dir is a member only when it carries uv's ``pyproject.toml``."""
     literal = base / pattern
-    if literal.is_dir():
+    if (literal / "pyproject.toml").is_file():
         return (pattern,)
-    return tuple(sorted(p.relative_to(base).as_posix() for p in base.glob(pattern) if p.is_dir()))
+    return tuple(
+        sorted(p.relative_to(base).as_posix() for p in base.glob(pattern) if (p / "pyproject.toml").is_file())
+    )
 
 
 def workspace_package_dirs(base: pathlib.Path = REPO_ROOT) -> Mapping[str, pathlib.Path]:

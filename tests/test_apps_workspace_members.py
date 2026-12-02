@@ -111,6 +111,17 @@ def _holds_python(directory: pathlib.Path) -> bool:
     return bool(discovered_files(directory, "*.py"))
 
 
+def test_a_directory_without_a_manifest_is_not_a_member(tmp_path: pathlib.Path) -> None:
+    """uv's own rule: a member dir carries a ``pyproject.toml``. A stray directory
+    under the members glob must not enter the packaging surface."""
+    (tmp_path / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["packages/*"]\n')
+    real = tmp_path / "packages" / "real"
+    real.mkdir(parents=True)
+    (real / "pyproject.toml").write_text('[project]\nname = "real"\nversion = "0.1.0"\n')
+    (tmp_path / "packages" / "stray").mkdir()
+    assert set(workspace_package_dirs(tmp_path)) == {".", "packages/real"}
+
+
 def test_every_python_bearing_app_is_inside_the_governed_app_surface() -> None:
     """An app's code must sit inside APP_ROOTS: the behaviour gates (egress, dial,
     env, redaction) walk only those roots, so an app outside them is scanned by
