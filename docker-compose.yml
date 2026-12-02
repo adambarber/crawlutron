@@ -10,6 +10,8 @@
 x-sidecar-policy: &sidecar-policy
   CRAWLUTRON_ALLOWED_HOSTS: "${CRAWLUTRON_ALLOWED_HOSTS:-}"
   CRAWLUTRON_DENIED_HOSTS: "${CRAWLUTRON_DENIED_HOSTS:-}"
+  CRAWLUTRON_ALLOWED_PORTS: "${CRAWLUTRON_ALLOWED_PORTS:-}"
+  CRAWLUTRON_DENIED_PORTS: "${CRAWLUTRON_DENIED_PORTS:-}"
 
 services:
   # The application container: on internal network for proxy communication,

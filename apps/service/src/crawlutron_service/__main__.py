@@ -50,6 +50,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_config=arguments.log_config,
         port=arguments.port,
     )
+    # Refuse before serving: the hatch is inherited by anonymous callers, so it
+    # may never ride a reachable bind. Loopback stays the operator's dev posture.
+    from crawlutron_rest.bind_posture import refuse_private_targets_on_exposed_bind
+
+    refuse_private_targets_on_exposed_bind(runtime.host)
     uvicorn.run(
         runtime.app,
         host=runtime.host,

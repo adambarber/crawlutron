@@ -542,6 +542,8 @@ defaults shown):
 | `CRAWLUTRON_RESPECT_ROBOTS` | `true` | Respect robots.txt by default. |
 | `CRAWLUTRON_ALLOWED_HOSTS` | `""` | Optional host allowlist (comma-separated suffix match; case, IDNA, and port normalized). |
 | `CRAWLUTRON_DENIED_HOSTS` | `""` | Optional host denylist (comma-separated suffix match; deny wins over allow). |
+| `CRAWLUTRON_ALLOWED_PORTS` | `""` | Optional destination-port allowlist (comma-separated). Empty keeps 80/443 plus any port outside the default deny set; non-empty admits only 80/443 and the listed ports. |
+| `CRAWLUTRON_DENIED_PORTS` | `""` | Optional extra destination-port denylist (comma-separated). Adds to the default deny set (21-25, 445, 1433, 3306, 5432, 6379, 9200, 11211, 27017); a denied port is refused as `port_denied` at admission and at the proxy door. |
 | `CRAWLUTRON_LOG_LEVEL` | `info` | Log verbosity. |
 | `CRAWLUTRON_LOG_FILE` | `./logs/crawlutron.jsonl` (repo-relative; the container image overrides it to `/app/logs/crawlutron.jsonl`) | Structured JSONL log path. |
 | `CRAWLUTRON_LOG_MAX_BYTES` | `10485760` | Log rotation size. |

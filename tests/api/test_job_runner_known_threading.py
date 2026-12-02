@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.result_record import ProducerEnvelope
@@ -177,7 +178,7 @@ async def test_known_is_threaded_not_rebuilt_per_batch(tmp_path, monkeypatch):
         await job_runner.run_job(
             job_id="test-job",
             job_store=store,
-            settings=MagicMock(),
+            settings=CrawlerSettings(),
             shutdown_event=asyncio.Event(),
         )
     finally:

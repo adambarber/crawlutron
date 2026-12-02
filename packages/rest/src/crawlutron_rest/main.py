@@ -19,8 +19,11 @@ from crawlutron.transport.browser_pool import (
     initialize_browser_pool,
 )
 from crawlutron.vocabulary.identity import SERVICE_ID, SERVICE_VERSION
+from crawlutron_rest.bind_posture import (
+    refuse_private_targets_on_exposed_bind,
+    warn_if_bound_off_loopback,
+)
 from crawlutron_rest.policy import build_runtime_policy
-from safe_url.address_class import is_loopback_bind
 
 if TYPE_CHECKING:
     # Imported for annotations under type checking; the runtime import carries the real classes.
@@ -109,18 +112,6 @@ def _configure_logging(settings: CrawlerSettings) -> logging.Logger:
         log_file_backup_count=settings.log_file_backup_count,
     )
     return logger
-
-
-def warn_if_bound_off_loopback(host: str) -> None:
-    """Warn at startup when the API is reachable from off the machine."""
-    if is_loopback_bind(host):
-        return
-    logging.getLogger(SERVICE_ID).warning(
-        "Binding to %s exposes the crawl API on the network; anonymous callers "
-        "share the default bucket and issuance/revocation need CRAWLUTRON_KEY_ADMIN_TOKEN. "
-        "Bind 127.0.0.1, or publish only to loopback as docker-compose.yml does.",
-        (host or "").strip(),
-    )
 
 
 def _build_app(
@@ -327,6 +318,7 @@ async def _startup_services(
 
     # Bind exposure is a property of the bind, true before the first request.
     warn_if_bound_off_loopback(settings.host)
+    refuse_private_targets_on_exposed_bind(settings.host)
 
     # One browser pool only; no second pool global.
     await initialize_browser_pool(settings)

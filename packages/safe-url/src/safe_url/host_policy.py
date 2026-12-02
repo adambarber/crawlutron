@@ -12,6 +12,7 @@ import safe_url.process_state as process_state
 from safe_url.address_class import AddressClass, classify
 from safe_url.egress_context import EgressContext, default_egress_context
 from safe_url.host_canonical import punycode_host
+from safe_url.port_policy import PortPolicy
 
 
 def _normalize_policy_host(host: str) -> str:
@@ -51,6 +52,8 @@ class HostPolicy:
     allowed_hosts: tuple[str, ...]
     denied_hosts: tuple[str, ...]
     context: EgressContext = field(default_factory=default_egress_context)
+    #: The destination-port policy; address class and host policy answer *where*.
+    ports: PortPolicy = field(default_factory=PortPolicy)
 
     @classmethod
     def unrestricted(cls, *, context: EgressContext | None = None) -> HostPolicy:
@@ -58,12 +61,19 @@ class HostPolicy:
 
     @classmethod
     def from_strings(
-        cls, allowed_hosts: str, denied_hosts: str, *, context: EgressContext | None = None
+        cls,
+        allowed_hosts: str,
+        denied_hosts: str,
+        *,
+        context: EgressContext | None = None,
+        allowed_ports: str = "",
+        denied_ports: str = "",
     ) -> HostPolicy:
         return cls(
             _policy_hosts(allowed_hosts),
             _policy_hosts(denied_hosts),
             context=context or default_egress_context(),
+            ports=PortPolicy.from_strings(allowed_ports, denied_ports),
         )
 
     @classmethod
@@ -72,6 +82,8 @@ class HostPolicy:
             str(getattr(settings, "allowed_hosts", "") or ""),
             str(getattr(settings, "denied_hosts", "") or ""),
             context=context,
+            allowed_ports=str(getattr(settings, "allowed_ports", "") or ""),
+            denied_ports=str(getattr(settings, "denied_ports", "") or ""),
         )
 
     def __post_init__(self) -> None:

@@ -95,6 +95,10 @@ class CrawlerSettings:
     respect_robots: bool = True
     allowed_hosts: str = ""
     denied_hosts: str = ""
+    # Destination ports: 80/443 stay reachable and the default deny set is the
+    # database/cache/admin services, so a public host on 6379 cannot be dialled.
+    allowed_ports: str = ""
+    denied_ports: str = ""
     log_level: str = "info"
     log_file_path: str = "./logs/crawlutron.jsonl"
     log_file_max_bytes: int = 10 * 1024 * 1024
@@ -248,6 +252,8 @@ def _policy_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Pol
         ),
         "allowed_hosts": source.get("CRAWLUTRON_ALLOWED_HOSTS", cls.allowed_hosts),
         "denied_hosts": source.get("CRAWLUTRON_DENIED_HOSTS", cls.denied_hosts),
+        "allowed_ports": source.get("CRAWLUTRON_ALLOWED_PORTS", cls.allowed_ports),
+        "denied_ports": source.get("CRAWLUTRON_DENIED_PORTS", cls.denied_ports),
         "log_level": source.get("CRAWLUTRON_LOG_LEVEL", cls.log_level),
         "log_file_path": source.get(ENVIRONMENT_FIELD_ALIASES["log_file_path"], cls.log_file_path),
         "log_file_max_bytes": get_mapping_int(

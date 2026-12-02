@@ -205,12 +205,47 @@ def test_an_explicit_host_flag_overrides_the_settings_host(monkeypatch: pytest.M
     import uvicorn
 
     from crawlutron_service import __main__ as service_main
+    from safe_url.host_policy import default_egress_context, reset_private_target_memo
 
+    # The suite enables the hatch for loopback crawling; this test binds a public IP.
+    monkeypatch.setenv(default_egress_context().private_target_env, "0")
+    reset_private_target_memo()
     recorded: dict[str, object] = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: recorded.update(kwargs, app=app))
     assert service_main.main(["--host", "0.0.0.0", "--port", "9999"]) == 0
     assert recorded["host"] == "0.0.0.0"
     assert recorded["port"] == 9999
+
+
+def test_the_entry_point_refuses_the_hatch_on_a_public_bind(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--host 0.0.0.0` with the global hatch on must refuse to start, never serve anonymously."""
+    import uvicorn
+
+    from crawlutron_service import __main__ as service_main
+    from safe_url.host_policy import default_egress_context, reset_private_target_memo
+
+    monkeypatch.setenv(default_egress_context().private_target_env, "1")
+    reset_private_target_memo()
+    started: list[str] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: started.append(app))
+    with pytest.raises(RuntimeError, match="private-target"):
+        service_main.main(["--host", "0.0.0.0"])
+    assert started == []
+
+
+def test_the_entry_point_serves_loopback_with_the_hatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The operator's own loopback bind keeps the hatch working."""
+    import uvicorn
+
+    from crawlutron_service import __main__ as service_main
+    from safe_url.host_policy import default_egress_context, reset_private_target_memo
+
+    monkeypatch.setenv(default_egress_context().private_target_env, "1")
+    reset_private_target_memo()
+    recorded: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: recorded.update(kwargs, app=app))
+    assert service_main.main([]) == 0
+    assert recorded["host"] == "127.0.0.1"
 
 
 def test_the_module_runs_as_a_script(monkeypatch: pytest.MonkeyPatch) -> None:
