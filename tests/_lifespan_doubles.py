@@ -22,11 +22,11 @@ class _ObservedReadiness(ReadinessState):
         self.closed_steps: list[str] = []
 
 
-def stub_heavy_teardown(monkeypatch: pytest.MonkeyPatch) -> _ObservedReadiness:
+def stub_heavy_teardown(monkeypatch: pytest.MonkeyPatch, *, close_stores: bool = False) -> _ObservedReadiness:
     """Install a fresh readiness state and recording, releasing teardown steps.
 
-    The singleton's stores are session-shared; their close is recorded but not
-    run, so a sibling test keeps its connections. A test reads ``closed_steps``.
+    Shared singleton stores are recorded but not closed; ``close_stores=True``
+    runs the real closer for the fresh stores a self-built app owns.
     """
     import crawlutron_rest.main as main_mod
     from crawlutron.runtime import readiness_state as readiness_mod
@@ -35,6 +35,7 @@ def stub_heavy_teardown(monkeypatch: pytest.MonkeyPatch) -> _ObservedReadiness:
     from crawlutron.transport import http_client_pool as http_mod
 
     fresh = _ObservedReadiness()
+    real_stores_close = store_shutdown_mod.close_app_stores
 
     def _releasing(name: str, real):
         async def _close(*args, **kwargs) -> None:
@@ -55,5 +56,6 @@ def stub_heavy_teardown(monkeypatch: pytest.MonkeyPatch) -> _ObservedReadiness:
     )
     monkeypatch.setattr(http_mod, "close_cffi_session", _releasing("cffi", http_mod.close_cffi_session))
     monkeypatch.setattr(main_mod, "close_browser_pool", _releasing("browser", main_mod.close_browser_pool))
-    monkeypatch.setattr(store_shutdown_mod, "close_app_stores", _stores_close)
+    stores_step = _releasing("stores", real_stores_close) if close_stores else _stores_close
+    monkeypatch.setattr(store_shutdown_mod, "close_app_stores", stores_step)
     return fresh

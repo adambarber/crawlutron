@@ -36,6 +36,7 @@ _DOOR_TEST_FILES = frozenset(
     {
         "tests/admission/test_task_scope.py",
         "tests/admission/test_task_scope_idempotent_release.py",
+        "tests/admission/test_task_scope_exit_bound.py",
         "tests/api/test_async_crawl_cancel_double_landing.py",
         "tests/service/test_resume_wedge_liveness.py",
         "tests/transport/test_browser_pool_cancel_acquire.py",
@@ -375,6 +376,7 @@ def _assert_door_test_admission(admitted_path: str) -> None:
     [
         "tests/admission/test_task_scope.py",
         "tests/admission/test_task_scope_idempotent_release.py",
+        "tests/admission/test_task_scope_exit_bound.py",
         "tests/api/test_async_crawl_cancel_double_landing.py",
         "tests/service/test_resume_wedge_liveness.py",
         "tests/transport/test_browser_pool_cancel_acquire.py",
