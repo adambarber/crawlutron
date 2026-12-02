@@ -12,13 +12,15 @@ import logging
 import time
 from dataclasses import dataclass
 
-from crawlutron.config.env import get_env_int
+from crawlutron.config.env import get_env_int, in_range
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.delta import DeltaContext
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.runtime import process_state
+from crawlutron.runtime.resource_budget import MAX_OPERATOR_CONCURRENCY, derived_webhook_concurrency
 from crawlutron.service.crawl_executor import execute_crawl
 from crawlutron.service.effects import EffectBounds, EffectContainer
 from crawlutron.service.job_lifecycle import shielded_with_naming
@@ -56,13 +58,26 @@ class _SemaphoreHolder:
 _SEMAPHORE_HOLDER: _SemaphoreHolder | None = None
 
 
+def _webhook_crawl_width() -> int:
+    """Background crawl width: the concurrency budget bounded by CPU, or the explicit knob."""
+    explicit = get_env_int(
+        "CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY",
+        0,
+        lo=0,
+        hi=MAX_OPERATOR_CONCURRENCY,
+        validate=in_range(0, MAX_OPERATOR_CONCURRENCY),
+        validate_event="operator_webhook_concurrency_out_of_range",
+    )
+    return explicit or derived_webhook_concurrency(get_cached_settings().global_concurrency)
+
+
 def _build_async_crawl_semaphore() -> asyncio.Semaphore:
-    """Construct the webhook-crawl semaphore at the configured width.
+    """Construct the webhook-crawl semaphore at the configured or derived width.
 
     The width is read on every build (not cached at import) so a reset re-reads
     ``CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY``; mirrors the pooled clients' late-bound ``build``.
     """
-    return asyncio.Semaphore(get_env_int("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", 4, lo=1))
+    return asyncio.Semaphore(_webhook_crawl_width())
 
 
 def async_crawl_semaphore() -> asyncio.Semaphore:

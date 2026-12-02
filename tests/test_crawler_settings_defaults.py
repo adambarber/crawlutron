@@ -52,7 +52,9 @@ class TestFromMappingHardening:
             }
         )
         assert not hasattr(settings, "host_port")
-        assert settings.global_concurrency == 4
+        # Garbage falls back to the default, which is now this box's derived budget.
+        assert settings.global_concurrency == CrawlerSettings.from_mapping().global_concurrency
+        assert settings.global_concurrency >= 1
         assert settings.adaptive_min_delay == 0.5
 
     def test_typo_respect_robots_fails_closed_with_warning(self, caplog):

@@ -7,6 +7,7 @@ so the division belongs where the budget is DERIVED (hence ``doc_worker_count``)
 import pytest
 
 from crawlutron.runtime import pressure_sizing as rp
+from crawlutron.runtime import resource_budget as rb
 
 
 @pytest.fixture(autouse=True)
@@ -47,9 +48,10 @@ def test_every_worker_derives_a_pool_that_fits_the_whole_fleet(monkeypatch):
     limit = 16 * 1024 * 1024 * 1024
     monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "")
     monkeypatch.setenv("CRAWLUTRON_WORKERS", "4")
+    monkeypatch.setattr(rb, "available_cpus", lambda: 8.0)
     per_worker = rp.derive_browser_pool_size(limit)
 
-    assert per_worker * 4 <= rp.MAX_DERIVED_POOL_SIZE
+    assert per_worker * 4 <= rp.derived_browser_pool_ceiling(limit)
     assert per_worker >= 1
 
     # Un-divided, 4 workers on this limit would each take the full cap.
@@ -184,11 +186,10 @@ def _policy(limit: int) -> rp.AdmissionPolicy:
     )
 
 
-def test_the_admission_gate_grants_the_fleet_no_more_than_one_worker_would(monkeypatch):
+def test_the_admission_gate_fleet_stays_inside_the_ram_budget(monkeypatch):
     """The defect, and why no distributed semaphore is needed.
 
-    N uncoordinated controllers reading shared pressure admit N times it; a
-    way static SPLIT of a slow budget cannot leak or over-admit.
+    N controllers reading shared pressure admit N times it; the static split keeps the fleet inside RAM.
     """
     limit = 16 * 1024 * 1024 * 1024
     monkeypatch.setenv("CRAWLUTRON_WORKERS", "1")
@@ -197,8 +198,14 @@ def test_the_admission_gate_grants_the_fleet_no_more_than_one_worker_would(monke
     for workers in (2, 4, 8):
         monkeypatch.setenv("CRAWLUTRON_WORKERS", str(workers))
         each = _policy(limit)
-        assert each.max_http_concurrency * workers <= single.max_http_concurrency, (
-            f"http fleet at {workers} workers"
+        assert each.max_http_concurrency <= single.max_http_concurrency, (
+            f"a worker at {workers} workers admits more than a lone worker"
+        )
+        fleet_http = each.max_http_concurrency * workers * each.http_task_bytes
+        fleet_browser = each.browser_pool_reserve_bytes * workers
+        fleet_doc = each.doc_pool_reserve_bytes * workers
+        assert fleet_http + fleet_browser + fleet_doc <= limit, (
+            f"the RAM reserved at {workers} workers exceeds the container limit"
         )
 
 

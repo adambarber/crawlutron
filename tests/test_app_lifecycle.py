@@ -12,7 +12,7 @@ from crawlutron.config.settings import CrawlerSettings
 from tests._app_factory import service_app
 from tests._assertions import assert_pool_unavailable
 from tests._job_harnesses import post_render_with_pool
-from tests._lifespan_doubles import stub_heavy_teardown
+from tests._lifespan_doubles import stub_heavy_teardown, track_booted_app
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +34,7 @@ def _booted_app(monkeypatch, *, workers: str | None = None):
     settings = dataclasses.replace(CrawlerSettings.from_mapping(), cookie_persistence_enabled=True)
     stub_heavy_teardown(monkeypatch)
     app = main_mod.create_app(settings)
+    track_booted_app(app)
     return app
 
 
@@ -67,11 +68,15 @@ class TestMultiWorkerInvariants:
         A correct `derive_browser_pool_size` that production never calls is an
         unused function and an over-subscribed fleet.
         """
-        from crawlutron.runtime.pressure_sizing import derive_browser_pool_size
+        from crawlutron.runtime.pressure_sizing import derive_browser_pool_size, derived_browser_pool_ceiling
 
         monkeypatch.setenv("CRAWLUTRON_WORKERS", "4")
         monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "")
-        assert derive_browser_pool_size(16 * 1024**3) == 1
+        monkeypatch.setattr("crawlutron.runtime.resource_budget.available_cpus", lambda: 8.0)
+        fleet = derived_browser_pool_ceiling(16 * 1024**3)
+        per_worker = derive_browser_pool_size(16 * 1024**3)
+        assert per_worker == fleet // 4
+        assert per_worker * 4 <= fleet
 
     async def test_every_store_shares_the_one_database_path(self, monkeypatch):
         """The stores must share one file, or the sharing is only nominal.

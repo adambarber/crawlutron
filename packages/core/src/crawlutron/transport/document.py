@@ -10,14 +10,15 @@ import asyncio
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 
+from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.transport.httpx_transport import HttpxTransport
 from crawlutron.transport.redirect_walker import RedirectWalker
 from crawlutron.transport.timeouts import Timeouts
 from crawlutron_extract import extract as _package_extract
 from safe_url.normalized_url import NormalizedUrl
 
-#: Explicit concurrency cap for document extraction off the event loop.
-_DOC_EXTRACTION_CONCURRENCY = 4
+#: Explicit concurrency for document extraction off the event loop (CPU-derived).
+_DOC_EXTRACTION_CONCURRENCY = document_extraction_concurrency()
 _DOC_EXTRACTION_SEMAPHORE = asyncio.Semaphore(_DOC_EXTRACTION_CONCURRENCY)
 
 #: Ceiling on document input bytes fed to the package extractor.

@@ -335,8 +335,15 @@ class TestEngineChainEdges:
 
         # Explicit value always wins.
         assert effective_max_content_length(CrawlPolicyLimits(max_content_length_bytes=123)) == 123
-        # Default concurrency (4) -> unchanged 10 MiB default.
-        assert effective_max_content_length(CrawlPolicyLimits()) == DEFAULT_MAX_CONTENT_LENGTH_BYTES
+        # One in-flight request affords the full 10 MiB ceiling.
+        assert (
+            effective_max_content_length(CrawlPolicyLimits(), global_concurrency=1)
+            == DEFAULT_MAX_CONTENT_LENGTH_BYTES
+        )
+        # The default concurrency is derived from resources, so the default cap
+        # scales with it inside the floor and the ceiling.
+        default_cap = effective_max_content_length(CrawlPolicyLimits())
+        assert 256 * 1024 <= default_cap <= DEFAULT_MAX_CONTENT_LENGTH_BYTES
         # High concurrency shrinks the cap.
         small = effective_max_content_length(CrawlPolicyLimits(), global_concurrency=400)
         assert small < DEFAULT_MAX_CONTENT_LENGTH_BYTES

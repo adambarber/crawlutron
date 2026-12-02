@@ -20,9 +20,10 @@ from crawlutron.config.settings_shapes import (
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.runtime.pressure_sizing import (
     derive_browser_pool_size,
-    doc_worker_count,
+    derived_global_concurrency,
     max_http_concurrency_for,
 )
+from crawlutron.runtime.resource_budget import MAX_OPERATOR_CONCURRENCY, doc_worker_count
 from crawlutron.vocabulary.limits import (
     DEFAULT_CHALLENGE_WAIT_SECONDS,
     DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS,
@@ -83,7 +84,9 @@ class CrawlerSettings:
     # Loopback by default: the service has no caller authentication, and a
     # container deployment must set 0.0.0.0 explicitly (compose does, gated).
     host: str = "127.0.0.1"
-    global_concurrency: int = 4
+    # default_factory, not 4: the per-crawl budget is the box's RAM capacity, so a
+    # big host is not throttled to a small one's concurrency.
+    global_concurrency: int = field(default_factory=derived_global_concurrency)
     per_domain_concurrency: int = 2
     per_domain_delay_ms: int = 500
     max_batch_size: int = 50
@@ -193,7 +196,15 @@ def _core_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> CoreF
     return {
         "host": source.get("CRAWLUTRON_HOST", cls.host),
         "global_concurrency": get_mapping_int(
-            source, "CRAWLUTRON_GLOBAL_CONCURRENCY", cls.global_concurrency
+            source,
+            "CRAWLUTRON_GLOBAL_CONCURRENCY",
+            # A default_factory field has no class attribute to fall back to, so
+            # the derived budget is named here — the same call the factory makes.
+            derived_global_concurrency(),
+            lo=1,
+            hi=MAX_OPERATOR_CONCURRENCY,
+            validate=in_range(1, MAX_OPERATOR_CONCURRENCY),
+            validate_event="operator_global_concurrency_out_of_range",
         ),
         "per_domain_concurrency": get_mapping_int(
             source, "CRAWLUTRON_PER_DOMAIN_CONCURRENCY", cls.per_domain_concurrency

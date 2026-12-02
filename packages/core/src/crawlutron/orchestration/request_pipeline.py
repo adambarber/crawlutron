@@ -25,10 +25,10 @@ from crawlutron.orchestration.resource_governor import ResourceGovernor
 from crawlutron.orchestration.strategy_chain import execute_crawl_chain
 from crawlutron.runtime.pressure_sizing import (
     derive_browser_pool_size,
-    doc_worker_count,
     kernel_admit,
     max_http_concurrency_for,
 )
+from crawlutron.runtime.resource_budget import doc_worker_count
 from crawlutron.storage.ids import new_request_id
 from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport import robots as robots_policy

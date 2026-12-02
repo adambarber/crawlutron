@@ -12,6 +12,7 @@ import socket
 from collections.abc import Callable
 
 from crawlutron.runtime import process_state
+from crawlutron.runtime.resource_budget import dns_worker_count
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
 from crawlutron.safety.validation import is_public_ip_value
 from safe_url.host_policy import allow_private_targets
@@ -71,9 +72,9 @@ _DNS_CACHE: BoundedTTLCache[str, list[str]] = BoundedTTLCache(max_entries=_DNS_C
 _DnsFuture = concurrent.futures.Future | asyncio.Future
 _dns_futures: set[_DnsFuture] = set()
 
-# Dedicated thread pool for blocking DNS: concurrent fetches never stall the
-# event loop or contend with the default executor used for extraction.
-DNS_WORKERS = 32
+# Dedicated thread pool for blocking DNS: width follows the CPU allowance (four per
+# core within [4, 32]) so a big host resolves more and a container does not spawn 32.
+DNS_WORKERS = dns_worker_count()
 _DNS_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
     max_workers=DNS_WORKERS, thread_name_prefix="dns-resolve"
 )

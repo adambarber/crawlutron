@@ -10,7 +10,17 @@ from tests._fetcher_factories import invoke_http_strategy
 from tests._policy_factories import http_strategy_policy
 
 EXPECTED_SCALED = (1024**3) // 512  # RAM budget (1 GiB) / concurrency
-DEFAULT_CAP = 10 * 1024 * 1024
+
+
+def _default_body_cap() -> int:
+    """The cap an omitted concurrency yields: the settings default, stated explicitly."""
+    from crawlutron.config.settings_cache import get_cached_settings
+    from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
+    from crawlutron.transport.content_cache_key import effective_max_content_length
+
+    return effective_max_content_length(
+        CrawlPolicyLimits(), global_concurrency=get_cached_settings().global_concurrency
+    )
 
 
 def _page_resp(url):
@@ -28,11 +38,13 @@ def _page_resp(url):
     ("global_concurrency", "expected_cap"),
     [
         (512, EXPECTED_SCALED),
-        (None, DEFAULT_CAP),
+        (None, None),
     ],
 )
 async def test_http_strategy_result_cap_follows_concurrency(monkeypatch, global_concurrency, expected_cap):
-    """Explicit concurrency scales the cap; omitted keeps the settings floor."""
+    """Explicit concurrency scales the cap; omitted keeps the settings default."""
+    if expected_cap is None:
+        expected_cap = _default_body_cap()
     seen: list[int] = []
     result = await invoke_http_strategy(
         monkeypatch,

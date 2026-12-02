@@ -10,8 +10,17 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from crawlutron.config.env import get_env_float, get_env_int
+from crawlutron.config.env import get_env_int
 from crawlutron.runtime.admit_sensing import register as register_admission_sensing
+from crawlutron.runtime.resource_budget import (
+    BROWSER_RAM_FRACTION,
+    BROWSER_RSS_BYTES,
+    MAX_HTTP_CONCURRENCY,
+    available_cpus,
+    derived_browser_pool_ceiling,
+    doc_worker_count,
+    worker_count,
+)
 from crawlutron_admit import (
     AdmissionGate,
     AdmissionRefused,
@@ -50,6 +59,7 @@ __all__ = [
     "ResourceGate",
     "build_admission_gate",
     "default_executor_workers",
+    "derived_global_concurrency",
     "kernel_admit",
     "kernel_lane_specs",
     "read_cpu_quota",
@@ -72,11 +82,6 @@ _BROWSER_TASK_RAM_BYTES = get_env_int("CRAWLUTRON_BROWSER_TASK_RAM_BYTES", 700 *
 _DOC_TASK_RAM_BYTES = get_env_int("CRAWLUTRON_DOC_TASK_RAM_BYTES", 300 * 1024 * 1024, lo=0)
 
 
-# Default persistent markitdown worker count; mirrors the 3 GiB container
-# ceiling the compose pins. Overridable via CRAWLUTRON_EXTRACTION_DOC_WORKERS.
-_DEFAULT_DOC_WORKERS = 2
-
-
 # The shared asyncio.to_thread pool: the interpreter's implicit default is
 # min(32, cpu+4) queued unboundedly; the floor keeps small boxes responsive.
 _DEFAULT_EXECUTOR_FLOOR = 8
@@ -85,11 +90,7 @@ _DEFAULT_EXECUTOR_CAP = 32
 
 def default_executor_workers() -> int:
     """Thread count for the loop's shared default executor, env-overridable."""
-    cpus = read_cpu_quota()
-    if cpus is None:
-        import os
-
-        cpus = os.cpu_count() or 4
+    cpus = available_cpus()
     derived = min(_DEFAULT_EXECUTOR_CAP, int(cpus) + 4)
     try:
         configured = get_env_int("CRAWLUTRON_DEFAULT_EXECUTOR_WORKERS", derived, lo=1)
@@ -98,37 +99,19 @@ def default_executor_workers() -> int:
     return max(_DEFAULT_EXECUTOR_FLOOR, min(_DEFAULT_EXECUTOR_CAP, configured))
 
 
-_MAX_HTTP_CONCURRENCY = get_env_int("CRAWLUTRON_MAX_HTTP_CONCURRENCY", 512, lo=1)
+# --- Admission sizing: the resource-derived widths live in resource_budget (#1649) ---
+# --- Admission sizing: the resource-derived widths live in resource_budget (#1649) ---
 
 
-# --- Shared RAM-budget sizing (browser pool + httpx pool derive from this) ---
-# One source for both pools so the connection ceiling tracks admission's ceiling.
-_BROWSER_RAM_BYTES = get_env_int("CRAWLUTRON_BROWSER_RAM_BYTES", 700 * 1024 * 1024)
+def derived_global_concurrency(*, limit_bytes: int | None = None) -> int:
+    """Per-crawl in-flight budget: the RAM-derived HTTP capacity of this box.
 
-
-BROWSER_RAM_FRACTION = get_env_float("CRAWLUTRON_BROWSER_RAM_FRACTION", 0.5, lo=0.0, hi=1.0)
-
-
-MAX_DERIVED_POOL_SIZE = get_env_int("CRAWLUTRON_MAX_DERIVED_POOL_SIZE", 4)
-
-
-def worker_count() -> int:
-    """How many uvicorn worker processes this deployment runs -- the single home for
-    the value (a pool sized from a cgroup limit must know how many processes spend it).
-    Reads through the never-raise env chokepoint, so a bad value falls back to one worker.
+    The same figure weighted admission enforces, so the scheduler's default
+    budget cannot promise more connections than the machine can sustain.
     """
-    return get_env_int("CRAWLUTRON_WORKERS", 1, lo=1)
-
-
-def doc_worker_count() -> int:
-    """Persistent markitdown worker count *for this process* -- the single home,
-    so the spawned pool and the RAM reservation can't drift. The knob is per
-    process (a fleet total is configured x worker_count(), exactly).
-    """
-    try:
-        return get_env_int("CRAWLUTRON_EXTRACTION_DOC_WORKERS", _DEFAULT_DOC_WORKERS, lo=1)
-    except ValueError:
-        return _DEFAULT_DOC_WORKERS
+    limit = limit_bytes if limit_bytes is not None else (read_memory_stats().total_bytes or 0)
+    pool = derive_browser_pool_size(limit if limit > 0 else None)
+    return max(1, max_http_concurrency_for(limit, pool, doc_workers=doc_worker_count()))
 
 
 def derive_browser_pool_size(limit_bytes: int | None = None, *, worker_index: int | None = None) -> int:
@@ -150,9 +133,9 @@ def derive_browser_pool_size(limit_bytes: int | None = None, *, worker_index: in
     if limit and limit > 0:
         # A fleet ceiling, not per-process: undivided, N workers each take
         # the full cap, which is N times the number it names.
-        cap = max(1, MAX_DERIVED_POOL_SIZE // workers)
+        cap = max(1, derived_browser_pool_ceiling(limit) // workers)
         budget = int(limit * BROWSER_RAM_FRACTION) // workers
-        size = max(1, budget // _BROWSER_RAM_BYTES)
+        size = max(1, budget // BROWSER_RSS_BYTES)
         return min(size, cap)
     return 1
 
@@ -174,7 +157,7 @@ def max_http_concurrency_for(
     limit = max(limit_bytes, 256 * 1024 * 1024)
     per_worker_reserve = pool_size * browser_task_bytes + doc_workers * doc_task_bytes
     free = max(0, limit - workers * per_worker_reserve) // workers
-    return max(1, min(_MAX_HTTP_CONCURRENCY, free // max(1, http_task_bytes)))
+    return max(1, min(MAX_HTTP_CONCURRENCY, free // max(1, http_task_bytes)))
 
 
 @dataclass(frozen=True)

@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import ClassVar, Concatenate, ParamSpec, TypeVar
 
+from crawlutron.runtime.resource_budget import store_worker_count
 from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.sqlite_store import bind_conn_lifecycle, connect_store, process_lock, store_lock_key
 
@@ -24,7 +25,7 @@ R = TypeVar("R")
 
 # Bounded dedicated pool for blocking SQLite store calls: the store lock already
 # serializes in-process access; this keeps saturation from starving other work.
-_STORE_WORKERS = 8
+_STORE_WORKERS = store_worker_count()
 _STORE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
     max_workers=_STORE_WORKERS, thread_name_prefix="coordination-store"
 )
