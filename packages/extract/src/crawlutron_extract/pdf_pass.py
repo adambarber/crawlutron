@@ -6,8 +6,11 @@ Never returns garbled text as good; below the floor returns empty + low.
 from __future__ import annotations
 
 import io
+import math
 import re
 import zlib
+from collections.abc import Iterable
+from itertools import islice
 
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar
@@ -37,6 +40,9 @@ _TIER2_FLAG = "pdf_tier2"
 #: Flag emitted when table reconstruction could not form a rectangular grid.
 _TABLE_DEGRADED_FLAG = "pdf_table_degraded"
 
+#: Flag emitted when a document holds more pages than max_pdf_pages can carry.
+_PAGE_CAP_FLAG = "pdf_pages_capped"
+
 
 #: Raised internally when a PDF stream breaches the cumulative inflated cap;
 #: extract_pdf converts it to a refused result with a named flag.
@@ -54,6 +60,9 @@ _CELL_X_GAP = 20.0
 #: A row needs at least this many cells to be treated as a table row.
 _MIN_TABLE_CELLS = 2
 
+#: Vertical bin (in points) the row index keys on: one tolerance window plus the tolerance.
+_ROW_BIN = _ROW_Y_TOLERANCE * 2
+
 
 def extract_pdf(content: bytes, limits) -> dict:
     """Extract text from a PDF: tier-1 sweep, then pdfminer.six tier 2 below floor.
@@ -63,12 +72,15 @@ def extract_pdf(content: bytes, limits) -> dict:
     """
     flags: list[str] = []
     tier2_used = False
+    tier_truncated = False
     pages: list[str] = []
     budget: dict[str, int] = {"used": 0}
+    truncated = False
     try:
-        for count, m in enumerate(_STREAM_RE.finditer(content)):
-            if count >= limits.max_pdf_pages:
-                break
+        streams, truncated = _take_pages(_STREAM_RE.finditer(content), limits.max_pdf_pages)
+        if truncated:
+            flags.append(_PAGE_CAP_FLAG)
+        for m in streams:
             body = m.group(1)
             decompressed = _inflate(body, limits, budget)
             if decompressed is None:
@@ -87,11 +99,13 @@ def extract_pdf(content: bytes, limits) -> dict:
         )
         return result
 
-    text, quality = _assemble(pages, limits, flags)
+    text, quality = _assemble(pages, limits, flags, truncated=truncated)
 
     # Tier 2: pdfminer.six when tier 1 is below the floor (empty or partial).
     if quality == "low" and not text:
-        tier_text, tier_quality, tier_flags, tier_tables, tier_degraded = _tier2_extract(content, limits)
+        tier_text, tier_quality, tier_flags, tier_tables, tier_degraded, tier_truncated = _tier2_extract(
+            content, limits
+        )
         if tier_quality in ("high", "medium") or tier_text:
             text = tier_text
             quality = tier_quality
@@ -101,6 +115,10 @@ def extract_pdf(content: bytes, limits) -> dict:
                 flags.append(_TABLE_DEGRADED_FLAG)
             if tier_tables:
                 text = text.rstrip("\n") + "\n\n" + _tables_to_markdown(tier_tables)
+        if tier_truncated:
+            truncated = True
+            if _PAGE_CAP_FLAG not in flags:
+                flags.append(_PAGE_CAP_FLAG)
 
     if tier2_used:
         flags.append(_TIER2_FLAG)
@@ -113,6 +131,7 @@ def extract_pdf(content: bytes, limits) -> dict:
             "metadata": {},
             "quality_flags": flags,
             "_quality": quality,
+            "truncated": truncated,
         }
     )
     return result
@@ -146,8 +165,22 @@ def _strip_controls(text: str) -> str:
     return "".join(ch for ch in text if ch.isprintable() or ch == "\n")
 
 
-def _assemble(pages: list[str], limits, flags: list[str]) -> tuple[str, str]:
-    """Join good pages; below the floor returns empty + partial flag."""
+def _take_pages[PageT](pages: Iterable[PageT], cap: int) -> tuple[list[PageT], bool]:
+    """Consume at most ``cap`` pages; the flag says the source had more.
+
+    Reading ``cap + 1`` is what distinguishes "exactly at the ceiling" from "over
+    it", so the cap is exact on both sides and the layout work stays bounded.
+    """
+    kept = list(islice(pages, cap + 1))
+    return kept[:cap], len(kept) > cap
+
+
+def _assemble(pages: list[str], limits, flags: list[str], *, truncated: bool = False) -> tuple[str, str]:
+    """Join good pages; below the floor returns empty + partial flag.
+
+    A capped parse never reaches ``high``: truncation is a quality signal, not a
+    silent trim of a document that looked complete.
+    """
     good: list[str] = []
     for page in pages:
         chars = len(page)
@@ -161,7 +194,7 @@ def _assemble(pages: list[str], limits, flags: list[str]) -> tuple[str, str]:
         return "", "low"
     text = _strip_controls("\n".join(good))
     text, _ = _apply_caps(text, limits)
-    quality = "high" if len(text) >= RICH_TEXT_FLOOR else "medium"
+    quality = "high" if len(text) >= RICH_TEXT_FLOOR and not truncated else "medium"
     return text, quality
 
 
@@ -251,12 +284,18 @@ def _text_from_stream(decompressed: str) -> str:
     return "".join(parts)
 
 
-def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, bool]:
-    """pdfminer.six tier 2: layout-aware text + table reconstruction. Never raises."""
+def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, bool, bool]:
+    """pdfminer.six tier 2: layout-aware text + table reconstruction. Never raises.
+
+    The page ceiling bounds the layout walk exactly as it bounds tier 1, and an
+    oversized document says so through the same flag.
+    """
     try:
-        pages = list(extract_pages(io.BytesIO(content), laparams=LAParams()))
+        pages, pages_truncated = _take_pages(
+            extract_pages(io.BytesIO(content), laparams=LAParams()), limits.max_pdf_pages
+        )
     except Exception:
-        return "", "low", [], [], False
+        return "", "low", [], [], False, False
     page_texts: list[str] = []
     tables: list = []
     degraded = False
@@ -265,10 +304,11 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
         page_texts.append(text)
         tables.extend(page_tables)
         degraded = degraded or page_degraded
-    text, quality = _assemble(page_texts, limits, [])
+    text, quality = _assemble(page_texts, limits, [], truncated=pages_truncated)
     if not text:
         quality = "low"
-    return text, quality, [], tables, degraded
+    flags = [_PAGE_CAP_FLAG] if pages_truncated else []
+    return text, quality, flags, tables, degraded, pages_truncated
 
 
 def _tier2_page(page) -> tuple[str, list, bool]:
@@ -302,22 +342,49 @@ def _chars_to_text(chars: list) -> str:
     return "\n".join(out)
 
 
+def _row_bin(key: float) -> int:
+    """The y-bin a row key indexes (one tolerance window plus the tolerance)."""
+    return math.floor(key / _ROW_BIN)
+
+
+def _row_matches(y: float, key: float) -> bool:
+    """True when ``y`` falls inside ``key``'s vertical tolerance window."""
+    return abs(key - y) <= _ROW_Y_TOLERANCE
+
+
+def _group_chars_into_rows(chars: list) -> dict[float, list]:
+    """Group (x, y, ch) into rows, first match over the rows that can match.
+
+    Only the char's y-bin and its neighbours hold rows within tolerance, so per
+    char the scan is a handful of rows, never every row: quadratic work dies here.
+    """
+    rows: dict[float, list] = {}
+    index: dict[int, list[float]] = {}
+    first_seen: dict[float, int] = {}
+    for x, y, ch in chars:
+        bin_of = _row_bin(y)
+        candidates: list[float] = []
+        for offset in (-1, 0, 1):
+            for key in index.get(bin_of + offset, ()):
+                if key not in candidates:
+                    candidates.append(key)
+        hits = [key for key in candidates if _row_matches(y, key)]
+        if hits:
+            rows[min(hits, key=lambda hit: first_seen[hit])].append((x, ch))
+            continue
+        rows[y] = [(x, ch)]
+        index.setdefault(bin_of, []).append(y)
+        first_seen[y] = len(first_seen)
+    return rows
+
+
 def _reconstruct_tables(chars: list) -> tuple[list, bool]:
     """Group chars into rows/cells by y/x proximity; return (grids, degraded).
 
     degraded is True only when a column-aligned table region cannot form a
     rectangular grid; ordinary prose never trips it.
     """
-    rows: dict[float, list] = {}
-    for x, y, ch in chars:
-        placed = False
-        for ry in rows:
-            if abs(ry - y) <= _ROW_Y_TOLERANCE:
-                rows[ry].append((x, ch))
-                placed = True
-                break
-        if not placed:
-            rows[y] = [(x, ch)]
+    rows = _group_chars_into_rows(chars)
     cell_rows: list[tuple[list[float], list[str]]] = []
     for y in sorted(rows, reverse=True):
         row_chars = sorted(rows[y], key=lambda t: t[0])
