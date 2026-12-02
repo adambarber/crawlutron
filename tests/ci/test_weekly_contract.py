@@ -104,21 +104,26 @@ def test_mutmut_in_dev_dependencies() -> None:
     assert mutmut_found, f"{manifest_pin} not found in dev dependencies: {dev_deps}"
 
 
-def _mutmut_cli_surface() -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+def _mutmut_cli_surface(scratch: Path) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
     """Derive commands and flags from the PINNED mutmut CLI, not ambient install.
 
-    Invokes .venv/bin/mutmut --help via subprocess; a manually installed mutmut bump
-    cannot red the guard without a repository change. Authority: manifest -> workflow -> guard.
+    mutmut 3.x loads config at import time and refuses a repo without a [mutmut]
+    section: the probe runs in a scratch project so the guard sees the real CLI.
     """
     from tests._subprocess_helpers import run_cmd
 
     mutmut_bin = SERVICE_ROOT / ".venv" / "bin" / "mutmut"
+    scratch_project = scratch / "mutmut-cli-probe"
+    scratch_project.mkdir()
+    (scratch_project / "setup.cfg").write_text("[mutmut]\nsource_paths=src\n", encoding="utf-8")
 
     def run_help(*args: str) -> str:
-        completed = run_cmd([str(mutmut_bin), *args, "--help"], capture=True, check=True)
+        completed = run_cmd([str(mutmut_bin), *args, "--help"], capture=True, check=True, cwd=scratch_project)
         return completed.stdout
 
     commands = frozenset(_click_commands(run_help()))
+    assert commands, "could not parse any mutmut command from the pinned CLI help"
+    assert "run" in commands, "pinned mutmut CLI lost its run command"
 
     flags: dict[str, frozenset[str]] = {}
     for command in commands:
@@ -190,26 +195,54 @@ def _mutmut_argument_lists(document: object) -> Iterator[list[str]]:
                         yield tokens[position + 1 :]
 
 
-def test_weekly_invokes_only_flags_from_the_pinned_mutmut_cli() -> None:
-    """No mutmut call in weekly.yml may use a flag or command the pin lacks."""
-    commands, flags = _mutmut_cli_surface()
-    argument_lists = list(_mutmut_argument_lists(workflow_document()))
-    assert argument_lists, "weekly.yml must invoke mutmut (non-empty argument set)"
-    for args in argument_lists:
+def _mutmut_flag_offenders(
+    document: object, commands: frozenset[str], flags: dict[str, frozenset[str]]
+) -> list[str]:
+    """Every workflow mutmut call the pinned CLI cannot satisfy, named by refusal."""
+    offenders: list[str] = []
+    for args in _mutmut_argument_lists(document):
         command = next((arg for arg in args if not arg.startswith("-")), None)
-        assert command in commands, f"unknown mutmut command {command!r}; supported: {sorted(commands)}"
+        if command not in commands:
+            offenders.append(f"unknown mutmut command {command!r}; supported: {sorted(commands)}")
+            continue
         unsupported = [arg for arg in args if arg.startswith("-") and arg.split("=")[0] not in flags[command]]
-        assert not unsupported, f"flags absent from pinned mutmut {command}: {unsupported}"
+        if unsupported:
+            offenders.append(f"flags absent from pinned mutmut {command}: {unsupported}")
+    return offenders
 
 
-def test_mutmut_flag_guard_names_a_reintroduced_two_x_flag() -> None:
-    """Bite: a planted 2.x flag fails the pinned-CLI guard."""
-    planted = {
+def test_weekly_invokes_only_flags_from_the_pinned_mutmut_cli(tmp_path: Path) -> None:
+    """No mutmut call in weekly.yml may use a flag or command the pin lacks."""
+    commands, flags = _mutmut_cli_surface(tmp_path)
+    document = workflow_document()
+    assert list(_mutmut_argument_lists(document)), "weekly.yml must invoke mutmut (non-empty set)"
+    offenders = _mutmut_flag_offenders(document, commands, flags)
+    assert not offenders, offenders
+
+
+def test_mutmut_guard_names_a_reintroduced_two_x_flag_and_command(tmp_path: Path) -> None:
+    """Bite: planted 2.x flags AND commands are refused by name against the pin."""
+    planted_flag = {
         "jobs": {"weekly": {"steps": [{"run": ".venv/bin/mutmut run --paths-to-mutate tests/invariants"}]}}
     }
-    commands, flags = _mutmut_cli_surface()
-    assert list(_mutmut_argument_lists(planted)) == [["run", "--paths-to-mutate", "tests/invariants"]]
+    commands, flags = _mutmut_cli_surface(tmp_path)
+    assert list(_mutmut_argument_lists(planted_flag)) == [["run", "--paths-to-mutate", "tests/invariants"]]
     assert "run" in commands and "--paths-to-mutate" not in flags["run"]
+    offenders = _mutmut_flag_offenders(planted_flag, commands, flags)
+    assert len(offenders) == 1, offenders
+    assert "--paths-to-mutate" in offenders[0], offenders
+
+    planted_command = {
+        "jobs": {"weekly": {"steps": [{"run": ".venv/bin/mutmut junitxml --mutation-path tests/invariants"}]}}
+    }
+    assert list(_mutmut_argument_lists(planted_command)) == [
+        ["junitxml", "--mutation-path", "tests/invariants"]
+    ]
+    assert "junitxml" not in commands
+    offenders = _mutmut_flag_offenders(planted_command, commands, flags)
+    assert len(offenders) == 1, offenders
+    assert "unknown mutmut command" in offenders[0], offenders
+    assert "junitxml" in offenders[0], offenders
 
 
 def test_weekly_has_no_broken_mutation_job() -> None:
