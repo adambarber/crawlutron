@@ -23,7 +23,6 @@ from crawlutron_rest.bind_posture import (
     refuse_private_targets_on_exposed_bind,
     warn_if_bound_off_loopback,
 )
-from crawlutron_rest.policy import build_runtime_policy
 
 if TYPE_CHECKING:
     # Imported for annotations under type checking; the runtime import carries the real classes.
@@ -94,7 +93,6 @@ def create_app(settings: CrawlerSettings | None = None) -> FastAPI:
         audit_store=audit_store,
         lifespan=lifespan,
     )
-    app.state.runtime_policy = build_runtime_policy(settings)
     from crawlutron_rest.api.exempt_route_boot import validate_exempt_routes
 
     validate_exempt_routes(app)

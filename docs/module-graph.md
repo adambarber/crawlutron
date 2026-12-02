@@ -1236,21 +1236,21 @@ graph LR
     crawlutron_admit --> crawlutron_admit_errors
     crawlutron_admit --> gate
     crawlutron_admit --> gauge
-    crawlutron_admit --> crawlutron_admit_policy
+    crawlutron_admit --> policy
     crawlutron_admit --> seams
     crawlutron_admit --> task_scope
     crawlutron_admit --> values
     crawlutron_admit_errors --> values
     gate --> crawlutron_admit_errors
     gate --> gate_decisions
-    gate --> crawlutron_admit_policy
+    gate --> policy
     gate --> seams
     gate --> values
-    gate_decisions --> crawlutron_admit_policy
+    gate_decisions --> policy
     gate_decisions --> seams
     gate_decisions --> values
     gauge --> values
-    crawlutron_admit_policy --> values
+    policy --> values
     seams --> values
     sensing --> sensing_pressure_gates
     sensing --> sensing_pressure_memory
@@ -1706,12 +1706,9 @@ graph LR
     main --> discovery_capabilities
     main --> discovery_health
     main --> discovery_well_known
-    main --> crawlutron_rest_policy
     main --> sweep_lifecycle
     main --> fastapi
     main --> starlette
-    crawlutron_rest_policy --> config_policy
-    crawlutron_rest_policy --> config_settings
     sweep_lifecycle --> service_cache_sweep
     sweep_lifecycle --> service_retention_sweep
     sweep_lifecycle --> service_spill_sweep

@@ -207,7 +207,6 @@ def test_the_permitted_surfaces_are_exactly_what_the_app_imports() -> None:
         ("import crawlutron.storage.job_store\n", {"crawlutron.storage.job_store"}),
         ("from crawlutron.service.job_cores import claim\n", {"crawlutron.service.job_cores"}),
         ("from crawlutron.config.settings import Settings\n", {"crawlutron.config.settings"}),
-        ("from crawlutron.config.policy import Policy\n", {"crawlutron.config.policy"}),
         ("from crawlutron import config\n", {"crawlutron"}),
         ("from crawlutron_mcp.handlers import dispatch\n", {"crawlutron_mcp.handlers"}),
         ("from crawlutron_mcp import handlers\n", {"crawlutron_mcp.handlers"}),
