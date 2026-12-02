@@ -51,6 +51,7 @@ graph LR
     delta --> _time
     delta --> models_crawl_result
     delta --> models_unified_crawl_result
+    deployment --> console
     extraction_classify --> models_classification_evidence
     extraction_classify --> models_taxonomy
     extraction_classify --> safety_bounded_io
@@ -394,6 +395,7 @@ graph LR
     runtime_pressure_sizing --> sensing_pressure_gates
     runtime_pressure_sizing --> sensing_pressure_memory
     runtime_pressure_sizing --> sensing_pressure_probes
+    runtime_process_state --> process_state
     runtime_readiness_state --> config_env
     runtime_readiness_state --> runtime_metrics
     runtime_resource_lifecycle --> runtime_process_state
@@ -1007,8 +1009,8 @@ graph LR
     transport_driver_pages --> transport_driver_config
     transport_driver_pages --> transport_render_page
     transport_driver_pages --> transport_timeouts
-    transport_egress_proxy --> runtime_process_state
     transport_egress_proxy --> transport_pinned_dns
+    transport_egress_proxy --> process_state
     transport_egress_proxy_runtime --> config_settings_cache
     transport_egress_proxy_runtime --> runtime_process_state
     transport_egress_proxy_runtime --> transport_egress_proxy
@@ -1224,6 +1226,7 @@ graph LR
     sensing_pressure_memory --> sensing_cgroup_sense
     sensing_pressure_probes --> sensing_cgroup_sense
     task_scope --> values
+    crawlutron_cli___main__ --> console
     crawlutron_cli___main__ --> deployment
     crawlutron_cli___main__ --> models_crawl_extraction_method
     crawlutron_cli___main__ --> httpx
@@ -1254,6 +1257,7 @@ graph LR
     html_diagnostics --> html_links
     html_diagnostics --> limits
     html_forms_frames --> limits
+    html_links --> _html_common
     html_links --> limits
     html_meta --> json_door
     html_pass --> html_forms_frames
@@ -1368,14 +1372,17 @@ graph LR
     tool_results --> pydantic
     crawlutron_mcp_transport --> models_json_value
     crawlutron_mcp_app --> http_transport
+    crawlutron_mcp_app___main__ --> console
     crawlutron_mcp_app___main__ --> deployment
     crawlutron_mcp_app___main__ --> models_json_value
     crawlutron_mcp_app___main__ --> constants
     crawlutron_mcp_app___main__ --> registry
     crawlutron_mcp_app___main__ --> crawlutron_mcp_transport
+    crawlutron_mcp_app___main__ --> wire
     http_transport --> models_json_value
     http_transport --> constants
     http_transport --> crawlutron_mcp_transport
+    http_transport --> wire
     http_transport --> httpx
     crawlutron_mcp_app_server --> models_json_value
     crawlutron_mcp_app_server --> safety_json_safe
@@ -1384,7 +1391,6 @@ graph LR
     crawlutron_mcp_app_server --> registry
     crawlutron_mcp_app_server --> crawlutron_mcp_server
     crawlutron_mcp_app_server --> crawlutron_mcp_transport
-    service_url --> deployment
     api__depends_singletons --> api_dependencies
     api__depends_singletons --> fastapi
     api_admit_router --> models_admit_request
@@ -1666,7 +1672,9 @@ graph LR
     client_base --> pydantic
     crawlutron_sdk_models --> generated_taxonomies
     crawlutron_sdk_models --> pydantic
+    wire --> httpx
     crawlutron_service___main__ --> config_settings_cache
+    crawlutron_service___main__ --> console
     crawlutron_service___main__ --> uvicorn
     crawlutron_service_runtime --> config_env
     crawlutron_service_runtime --> config_settings
@@ -1679,7 +1687,6 @@ graph LR
     safe_url --> safe_regex
     safe_url --> scope_match
     safe_url --> url_redaction
-    egress_context --> process_state
     host_policy --> address_class
     host_policy --> egress_context
     host_policy --> host_canonical

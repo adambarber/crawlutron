@@ -1,4 +1,4 @@
-"""Runner-lease SQL operations for ``crawl_jobs``.
+"""Runner-lease SQL operations for ``crawl_jobs``: a mixin ``JobStore`` inherits.
 
 Extracted from ``JobStore`` to keep the store class and file within budgets.
 """
@@ -28,135 +28,118 @@ def _execute(
     return cur
 
 
-def claim_running(
-    conn: sqlite3.Connection,
-    lock: threading.RLock,
-    job_id: str,
-    token: str,
-    *,
-    now: float,
-    claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
-) -> bool:
-    """Claim a RUNNING row for ``token`` when unclaimed/stale/self-owned."""
-    stale_before = now - claim_seconds
-    statement = """
-        UPDATE crawl_jobs
-           SET claimed_by = ?, claimed_at = ?, updated_at = ?
-         WHERE job_id = ? AND deleted_at IS NULL AND status = ?
-           AND (claimed_by IS NULL OR claimed_at IS NULL
-                OR claimed_at < ? OR claimed_by = ?)
+class JobLease:
+    """The runner-lease contract over a store's connection and lock.
+
+    A mixin, not a separate facade: every lease method reads ``self._conn`` and
+    ``self._lock``, so the store exposes one definition and no forwarding copy.
     """
-    params = (token, now, now, job_id, JobStatus.RUNNING.value, stale_before, token)
-    return _execute(conn, lock, statement, params).rowcount == 1
 
+    _conn: sqlite3.Connection
+    _lock: threading.RLock
 
-def renew_job_claim(
-    conn: sqlite3.Connection,
-    lock: threading.RLock,
-    job_id: str,
-    token: str,
-    *,
-    now: float,
-) -> bool:
-    """Refresh ``claimed_at`` while ``token`` still owns the RUNNING row."""
-    statement = """
-        UPDATE crawl_jobs
-           SET claimed_at = ?, updated_at = ?
-         WHERE job_id = ? AND deleted_at IS NULL AND status = ?
-           AND claimed_by = ?
-    """
-    params = (now, now, job_id, JobStatus.RUNNING.value, token)
-    return _execute(conn, lock, statement, params).rowcount == 1
+    def claim_running(
+        self,
+        job_id: str,
+        token: str,
+        *,
+        now: float,
+        claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
+    ) -> bool:
+        """Claim a RUNNING row for ``token`` when unclaimed/stale/self-owned."""
+        stale_before = now - claim_seconds
+        statement = """
+            UPDATE crawl_jobs
+               SET claimed_by = ?, claimed_at = ?, updated_at = ?
+             WHERE job_id = ? AND deleted_at IS NULL AND status = ?
+               AND (claimed_by IS NULL OR claimed_at IS NULL
+                    OR claimed_at < ? OR claimed_by = ?)
+        """
+        params = (token, now, now, job_id, JobStatus.RUNNING.value, stale_before, token)
+        return _execute(self._conn, self._lock, statement, params).rowcount == 1
 
+    def renew_job_claim(self, job_id: str, token: str, *, now: float) -> bool:
+        """Refresh ``claimed_at`` while ``token`` still owns the RUNNING row."""
+        statement = """
+            UPDATE crawl_jobs
+               SET claimed_at = ?, updated_at = ?
+             WHERE job_id = ? AND deleted_at IS NULL AND status = ?
+               AND claimed_by = ?
+        """
+        params = (now, now, job_id, JobStatus.RUNNING.value, token)
+        return _execute(self._conn, self._lock, statement, params).rowcount == 1
 
-def release_job_claim(
-    conn: sqlite3.Connection,
-    lock: threading.RLock,
-    job_id: str,
-    token: str,
-) -> bool:
-    """Release the lease when ``token`` still owns it."""
-    statement = """
-        UPDATE crawl_jobs
-           SET claimed_by = NULL, claimed_at = NULL, updated_at = ?
-         WHERE job_id = ? AND deleted_at IS NULL AND claimed_by = ?
-    """
-    params = (time.time(), job_id, token)
-    return _execute(conn, lock, statement, params).rowcount == 1
+    def release_job_claim(self, job_id: str, token: str) -> bool:
+        """Release the lease when ``token`` still owns it."""
+        statement = """
+            UPDATE crawl_jobs
+               SET claimed_by = NULL, claimed_at = NULL, updated_at = ?
+             WHERE job_id = ? AND deleted_at IS NULL AND claimed_by = ?
+        """
+        params = (time.time(), job_id, token)
+        return _execute(self._conn, self._lock, statement, params).rowcount == 1
 
+    def clear_job_claim(self, job_id: str) -> bool:
+        """Drop any lease on the row regardless of owner."""
+        statement = """
+            UPDATE crawl_jobs
+               SET claimed_by = NULL, claimed_at = NULL, updated_at = ?
+             WHERE job_id = ? AND deleted_at IS NULL
+        """
+        params = (time.time(), job_id)
+        return _execute(self._conn, self._lock, statement, params).rowcount == 1
 
-def clear_job_claim(
-    conn: sqlite3.Connection,
-    lock: threading.RLock,
-    job_id: str,
-) -> bool:
-    """Drop any lease on the row regardless of owner."""
-    statement = """
-        UPDATE crawl_jobs
-           SET claimed_by = NULL, claimed_at = NULL, updated_at = ?
-         WHERE job_id = ? AND deleted_at IS NULL
-    """
-    params = (time.time(), job_id)
-    return _execute(conn, lock, statement, params).rowcount == 1
+    def running_claim(self, job_id: str) -> tuple[str | None, float | None, str | None] | None:
+        """Return ``(claimed_by, claimed_at, status)`` for the row."""
+        statement = "SELECT claimed_by, claimed_at, status FROM crawl_jobs WHERE job_id = ?"
+        with self._lock:
+            with txn_read(self._conn, owner="job_store_lease.running_claim"):
+                row = self._conn.execute(statement, (job_id,)).fetchone()
+        if row is None:
+            return None
+        claimed_by = row[0] if isinstance(row[0], str) and row[0] else None
+        claimed_at = (
+            float(row[1]) if isinstance(row[1], (int, float)) and not isinstance(row[1], bool) else None
+        )
+        status = row[2] if isinstance(row[2], str) else None
+        return claimed_by, claimed_at, status
 
+    def is_job_claim_fresh(
+        self,
+        job_id: str,
+        *,
+        now: float,
+        claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
+    ) -> bool:
+        """True when the row is RUNNING with a non-stale lease."""
+        claim = self.running_claim(job_id)
+        if claim is None:
+            return False
+        claimed_by, claimed_at, status = claim
+        if status != JobStatus.RUNNING.value or claimed_by is None or claimed_at is None:
+            return False
+        return claimed_at >= now - claim_seconds
 
-def running_claim(
-    conn: sqlite3.Connection,
-    lock: threading.RLock,
-    job_id: str,
-) -> tuple[str | None, float | None, str | None] | None:
-    """Return ``(claimed_by, claimed_at, status)`` for the row."""
-    statement = "SELECT claimed_by, claimed_at, status FROM crawl_jobs WHERE job_id = ?"
-    with lock:
-        with txn_read(conn, owner="job_store_lease.running_claim"):
-            row = conn.execute(statement, (job_id,)).fetchone()
-    if row is None:
-        return None
-    claimed_by = row[0] if isinstance(row[0], str) and row[0] else None
-    claimed_at = float(row[1]) if isinstance(row[1], (int, float)) and not isinstance(row[1], bool) else None
-    status = row[2] if isinstance(row[2], str) else None
-    return claimed_by, claimed_at, status
-
-
-def is_job_claim_fresh(
-    conn: sqlite3.Connection,
-    lock: threading.RLock,
-    job_id: str,
-    *,
-    now: float,
-    claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
-) -> bool:
-    """True when the row is RUNNING with a non-stale lease."""
-    claim = running_claim(conn, lock, job_id)
-    if claim is None:
-        return False
-    claimed_by, claimed_at, status = claim
-    if status != JobStatus.RUNNING.value or claimed_by is None or claimed_at is None:
-        return False
-    return claimed_at >= now - claim_seconds
-
-
-def retire_orphan_running(
-    conn: sqlite3.Connection,
-    lock: threading.RLock,
-    job_id: str,
-    new: JobStatus,
-    *,
-    now: float,
-    claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
-    error: str | None = None,
-) -> bool:
-    """CAS RUNNING→terminal only when unclaimed or stale at ``now``."""
-    stale_before = now - claim_seconds
-    statement = """
-        UPDATE crawl_jobs
-           SET status = ?, updated_at = ?, error = COALESCE(?, error),
-               generation = generation + 1, claimed_by = NULL, claimed_at = NULL
-         WHERE job_id = ? AND deleted_at IS NULL AND status = ?
-           AND (claimed_by IS NULL OR claimed_at IS NULL OR claimed_at < ?)
-    """
-    params = (new.value, now, error, job_id, JobStatus.RUNNING.value, stale_before)
-    return _execute(conn, lock, statement, params).rowcount == 1
+    def retire_orphan_running(
+        self,
+        job_id: str,
+        new: JobStatus,
+        *,
+        now: float,
+        claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
+        error: str | None = None,
+    ) -> bool:
+        """CAS RUNNING→terminal only when unclaimed or stale at ``now``."""
+        stale_before = now - claim_seconds
+        statement = """
+            UPDATE crawl_jobs
+               SET status = ?, updated_at = ?, error = COALESCE(?, error),
+                   generation = generation + 1, claimed_by = NULL, claimed_at = NULL
+             WHERE job_id = ? AND deleted_at IS NULL AND status = ?
+               AND (claimed_by IS NULL OR claimed_at IS NULL OR claimed_at < ?)
+        """
+        params = (new.value, now, error, job_id, JobStatus.RUNNING.value, stale_before)
+        return _execute(self._conn, self._lock, statement, params).rowcount == 1
 
 
 def _status_with_claim(

@@ -18,6 +18,7 @@ from crawlutron_mcp.registry import TOOL_SPECS
 from crawlutron_mcp.transport import ServiceRefusal
 from crawlutron_mcp_app.http_transport import HttpServiceTransport
 from crawlutron_mcp_app.server import dispatch
+from crawlutron_sdk.wire import Endpoint
 from tests._quota_harness import service_client
 from tests.mcp._tool_calls import META, issue_key, tool_call
 
@@ -123,9 +124,11 @@ async def test_the_http_transport_relays_over_the_real_wire(tmp_path: Path) -> N
     ) as (client, _job_store, _keys):
         key = await issue_key(client)
         relay = HttpServiceTransport(
-            "http://service",
-            key,
-            transport=httpx.ASGITransport(app=served_apps[0]),
+            Endpoint(
+                "http://service",
+                key,
+                transport=httpx.ASGITransport(app=served_apps[0]),
+            )
         )
         try:
             relayed = await relay.call_tool("list_jobs", {})
@@ -138,7 +141,7 @@ async def test_the_http_transport_relays_over_the_real_wire(tmp_path: Path) -> N
 
 async def test_an_unreachable_service_is_a_typed_refusal_naming_it() -> None:
     """No in-process substitute: a dead address raises the refusal that names it."""
-    transport = HttpServiceTransport("http://127.0.0.1:1", timeout=2.0)
+    transport = HttpServiceTransport(Endpoint("http://127.0.0.1:1", timeout=2.0))
     try:
         with pytest.raises(ServiceRefusal) as refusal:
             await transport.call_tool("admit", {"url": "https://example.com/"})
@@ -150,7 +153,7 @@ async def test_an_unreachable_service_is_a_typed_refusal_naming_it() -> None:
 
 async def test_the_refusal_is_what_the_loop_renders() -> None:
     """An unreachable service reaches the caller as the JSON-RPC internal error, loudly."""
-    transport = HttpServiceTransport("http://127.0.0.1:1", timeout=2.0)
+    transport = HttpServiceTransport(Endpoint("http://127.0.0.1:1", timeout=2.0))
     try:
         relayed = await dispatch(_request("admit", {"url": "https://example.com/"}), transport)
     finally:

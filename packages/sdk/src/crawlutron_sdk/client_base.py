@@ -11,9 +11,8 @@ from pydantic import BaseModel
 from ._client_support import json_body, retry_wait
 from ._deadline import Budget, Timing
 from .errors import CrawlutronTransportError, error_from_response
+from .wire import DEFAULT_BASE_URL, DEFAULT_TIMEOUT_SECONDS, Endpoint
 
-_DEFAULT_BASE_URL = "http://127.0.0.1:8765"
-_DEFAULT_TIMEOUT = 300.0
 _MAX_RETRIES = 3
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
@@ -29,29 +28,24 @@ class _ClientBase:
     def __init__(
         self,
         *,
-        base_url: str = _DEFAULT_BASE_URL,
+        base_url: str = DEFAULT_BASE_URL,
         api_key: str | None = None,
-        timeout: float | None = _DEFAULT_TIMEOUT,
+        timeout: float | None = DEFAULT_TIMEOUT_SECONDS,
         transport: httpx.BaseTransport | httpx.AsyncBaseTransport | None = None,
         timing: Timing | None = None,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
-        self._api_key = api_key
-        self._timeout = timeout
+        self._endpoint = Endpoint(base_url, api_key, timeout=timeout)
         self._transport = transport
         self._timing = timing if timing is not None else Timing()
         self._client: httpx.Client | httpx.AsyncClient | None = None
 
     def _headers(self) -> dict[str, str]:
-        headers: dict[str, str] = {}
-        if self._api_key is not None:
-            headers["X-API-Key"] = self._api_key
-        return headers
+        return self._endpoint.headers()
 
     def _client_kwargs(self) -> _ClientKwargs:
         return {
-            "base_url": self._base_url,
-            "timeout": self._timeout,
+            "base_url": self._endpoint.base_url,
+            "timeout": self._endpoint.timeout,
             "headers": self._headers(),
         }
 
@@ -105,7 +99,7 @@ class _ClientBase:
         """The per-request timeout: the remaining budget, else the client default."""
         if remaining is not None:
             return remaining
-        return self._timeout
+        return self._endpoint.timeout
 
     def _retry(self, send: Callable[[], httpx.Response], sleep: Callable[[float], None]) -> httpx.Response:
         """Send once, retrying a 429/503 answer within the Retry-After window."""

@@ -103,15 +103,6 @@ def extract_js_endpoints(
     return endpoints
 
 
-def detect_pagination(
-    html: str | None, final_url: NormalizedUrl | None, *, tree: object = None
-) -> NormalizedUrl | None:
-    """First rel=next href resolved against final_url; None when absent or non-http."""
-    if html is None:
-        return None
-    return _package_detect_pagination(html, final_url, tree=tree)
-
-
 def extract_post_fetch_discovery(
     html: str | None,
     final_url: NormalizedUrl | None,
@@ -157,5 +148,7 @@ def extract_post_fetch_discovery(
         envelope["js_endpoints"] = extract_js_endpoints(
             html, js_base_url if js_base_url is not None else final_url, host_policy=host_policy
         )
-    envelope["next_page_url"] = detect_pagination(html, final_url, tree=_links_tree)
+    envelope["next_page_url"] = (
+        _package_detect_pagination(html, final_url, tree=_links_tree) if html else None
+    )
     return envelope

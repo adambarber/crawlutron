@@ -15,6 +15,8 @@ from typing import cast
 import httpx
 import pytest
 
+from crawlutron.console import resolve_api_key, resolve_base_url
+from crawlutron.deployment import DEFAULT_BASE_URL
 from crawlutron.models.json_value import JsonValue
 from crawlutron_mcp.constants import INVALID_REQUEST, MCP_PROTOCOL_VERSION, METHOD_NOT_FOUND
 from crawlutron_mcp.registry import TOOLS_BY_NAME
@@ -22,7 +24,7 @@ from crawlutron_mcp.transport import ServiceRefusal
 from crawlutron_mcp_app import __main__ as entry
 from crawlutron_mcp_app.http_transport import HttpServiceTransport
 from crawlutron_mcp_app.server import dispatch, serve
-from crawlutron_mcp_app.service_url import resolve_api_key, resolve_base_url
+from crawlutron_sdk.wire import Endpoint
 
 
 class _EchoTransport:
@@ -136,24 +138,26 @@ def test_the_knobs_resolve_flag_then_env_then_default(monkeypatch) -> None:
     """Resolution is total: the flag wins, env fills the gap, absence falls back."""
     monkeypatch.setenv("CRAWLUTRON_BASE_URL", "  http://env-service  ")
     monkeypatch.setenv("CRAWLUTRON_API_KEY", "  env-key  ")
-    assert resolve_base_url("http://flag-service") == "http://flag-service"
-    assert resolve_base_url() == "http://env-service"
-    assert resolve_base_url("   ") == "http://env-service"
+    assert resolve_base_url(DEFAULT_BASE_URL, "http://flag-service") == "http://flag-service"
+    assert resolve_base_url(DEFAULT_BASE_URL) == "http://env-service"
+    assert resolve_base_url(DEFAULT_BASE_URL, "   ") == "http://env-service"
     assert resolve_api_key() == "env-key"
-    assert resolve_api_key(" flag-key ") == "flag-key"
+    assert resolve_api_key(" flag-key ") == " flag-key "
 
 
 def test_the_knobs_treat_an_empty_env_as_unset(monkeypatch) -> None:
     """An empty or whitespace-only knob is the shell's ``:-``: it falls back."""
     monkeypatch.setenv("CRAWLUTRON_BASE_URL", "   ")
     monkeypatch.setenv("CRAWLUTRON_API_KEY", "")
-    assert resolve_base_url() == resolve_base_url(None)
+    assert resolve_base_url(DEFAULT_BASE_URL) == resolve_base_url(DEFAULT_BASE_URL, None)
     assert resolve_api_key() is None
 
 
 async def test_a_service_error_status_is_a_typed_refusal() -> None:
     """A 500 is unreachable-by-contract: the refusal names the address."""
-    transport = HttpServiceTransport("http://service", transport=httpx.ASGITransport(app=_BrokenApp()))
+    transport = HttpServiceTransport(
+        Endpoint("http://service", transport=httpx.ASGITransport(app=_BrokenApp()))
+    )
     try:
         with pytest.raises(ServiceRefusal) as refusal:
             await transport.call_tool("list_jobs", {})
@@ -165,7 +169,7 @@ async def test_a_service_error_status_is_a_typed_refusal() -> None:
 async def test_an_answer_without_a_result_is_a_typed_refusal() -> None:
     """A body that is not a JSON-RPC result cannot be relayed: it is refused, not reshaped."""
     transport = HttpServiceTransport(
-        "http://service", transport=httpx.ASGITransport(app=_BrokenApp(body=True))
+        Endpoint("http://service", transport=httpx.ASGITransport(app=_BrokenApp(body=True)))
     )
     try:
         with pytest.raises(ServiceRefusal) as refusal:
@@ -178,13 +182,13 @@ async def test_an_answer_without_a_result_is_a_typed_refusal() -> None:
 async def test_health_passes_on_200_and_refuses_anything_else() -> None:
     """Health is the same door the relay uses: 200 passes silently, else the refusal."""
     healthy = HttpServiceTransport(
-        "http://service", transport=httpx.ASGITransport(app=_BrokenApp(health=True))
+        Endpoint("http://service", transport=httpx.ASGITransport(app=_BrokenApp(health=True)))
     )
     try:
         await healthy.health()
     finally:
         await healthy.aclose()
-    broken = HttpServiceTransport("http://service", transport=httpx.ASGITransport(app=_BrokenApp()))
+    broken = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=_BrokenApp())))
     try:
         with pytest.raises(ServiceRefusal) as refusal:
             await broken.health()
@@ -198,14 +202,12 @@ class _ReachableTransport:
 
     def __init__(
         self,
-        base_url: str,
-        api_key: str | None = None,
+        endpoint: Endpoint,
         *,
         versions: object = None,
         tools: object = None,
     ) -> None:
-        self.base_url = base_url
-        self.api_key = api_key
+        self.base_url = endpoint.base_url
         self._versions = [MCP_PROTOCOL_VERSION] if versions is None else versions
         self._tools = [{"name": name} for name in sorted(TOOLS_BY_NAME)] if tools is None else tools
 

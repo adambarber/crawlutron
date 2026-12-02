@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 
 import httpx
 
+from crawlutron.console import resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 
@@ -311,8 +311,8 @@ def run_crawl(
         return parsed
     args = parsed
 
-    api_key = args.key or os.environ.get("CRAWLUTRON_API_KEY")
-    base_url = args.base_url or os.environ.get("CRAWLUTRON_BASE_URL") or DEFAULT_BASE_URL
+    api_key = resolve_api_key(args.key)
+    base_url = resolve_base_url(DEFAULT_BASE_URL, args.base_url)
     payload = _build_payload(args)
 
     own_client = False

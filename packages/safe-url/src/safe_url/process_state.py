@@ -1,6 +1,7 @@
-"""Process-state registry: modules register a reset/probe pair.
+"""Process-state registry: the one seam every package's stateful module registers with.
 
-A behaviourally equivalent mirror of ``crawlutron.runtime.process_state``; safe_url owns its own reset seam.
+It lives here because ``safe_url`` is the leaf every package builds on -- core imports
+this, so this module cannot import core. One registry, one reset family (#621).
 """
 
 from __future__ import annotations

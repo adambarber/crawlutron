@@ -100,6 +100,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/safe-url/src/safe_url/host_canonical.py": (2, 2),
     "packages/safe-url/src/safe_url/host_policy.py": (5, 5),
     "packages/safe-url/src/safe_url/normalized_url.py": (6, 4),
+    # The one process-state registry home (#621, #1003); core's duplicate module
+    # is deleted and every caller imports safe_url.process_state.
     "packages/safe-url/src/safe_url/process_state.py": (6, 6),
     # LOWERED to (2, 2): the PSL heuristic, TWO_PART_PUBLIC_SUFFIXES and
     # _psl_available were deleted -- hard deps now, no absent state (#1140).
@@ -134,9 +136,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
 # Former #215 exemptions: their __all__ deliberately does not enumerate every public
 # symbol, so these are counts-only rows pinned at measured counts; only-down from here.
 DECLARED_SURFACE_RATCHET = {
-    # #643: unregister joins the registry's public door set so test probes can
-    # drop their fake owners (registered_owners exhaustiveness must stay true).
-    "packages/core/src/crawlutron/runtime/process_state.py": (6, 6),
+    # #643: the registry's public door set; core's module re-binds safe_url's
+    # contract, so it defines no entry point of its own -- counts are 0/0.
+    "packages/core/src/crawlutron/runtime/process_state.py": (0, 0),
     # #1137: pre-existing __all__ modules now covered by the derived scan roots
     # (workspace members instead of core-only APP_ROOT).
     "packages/core/src/crawlutron/_time.py": (2, 2),
@@ -151,7 +153,9 @@ DECLARED_SURFACE_RATCHET = {
     "packages/crawlutron-admit/src/crawlutron_admit/task_scope.py": (6, 4),
     "packages/crawlutron-admit/src/crawlutron_admit/values.py": (24, 17),
     "packages/sdk/src/crawlutron_sdk/client.py": (2, 2),
-    "packages/sdk/src/crawlutron_sdk/errors.py": (18, 2),
+    # #879: 18 -> 19 for CrawlutronGatewayTimeoutError, the class the SDK lacked for
+    # the service's 504 effect_timeout (service/effects.py) and reported as a 500.
+    "packages/sdk/src/crawlutron_sdk/errors.py": (19, 2),
     "packages/sdk/src/crawlutron_sdk/models.py": (27, 0),
     "packages/core/src/crawlutron/admission/policy.py": (10, 5),
     "packages/rest/src/crawlutron_rest/api/_depends_singletons.py": (2, 0),
@@ -319,5 +323,7 @@ DECLARED_SURFACE_RATCHET = {
     "apps/mcp/src/crawlutron_mcp_app/__main__.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/http_transport.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/server.py": (2, 2),
-    "apps/mcp/src/crawlutron_mcp_app/service_url.py": (2, 2),
+    # #1003: the one console door -- the parser builder, the flag dataclass, and the
+    # caller-side endpoint/key ladder every app resolves through (service_url.py deleted).
+    "packages/core/src/crawlutron/console.py": (5, 4),
 }

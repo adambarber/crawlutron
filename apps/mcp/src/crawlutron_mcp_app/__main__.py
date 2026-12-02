@@ -11,29 +11,23 @@ import asyncio
 import sys
 from collections.abc import Sequence
 
+from crawlutron.console import CLIENT_FLAGS, console_parser, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL
 from crawlutron.models.json_value import JsonValue
 from crawlutron_mcp.constants import MCP_PROTOCOL_VERSION
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from crawlutron_mcp.transport import ServiceRefusal
+from crawlutron_sdk.wire import Endpoint
 
 from .http_transport import HttpServiceTransport
 from .server import serve
-from .service_url import resolve_api_key, resolve_base_url
 
 __all__ = ["main"]
 
 
 def _parser() -> argparse.ArgumentParser:
     """The console script's flags: where the service is, and nothing more."""
-    parser = argparse.ArgumentParser(prog="crawlutron-mcp")
-    parser.add_argument(
-        "--base-url",
-        default=None,
-        help=f"Running service base URL (env CRAWLUTRON_BASE_URL, default {DEFAULT_BASE_URL}).",
-    )
-    parser.add_argument("--api-key", default=None, metavar="KEY", help="API key (env CRAWLUTRON_API_KEY).")
-    return parser
+    return console_parser("crawlutron-mcp", CLIENT_FLAGS)
 
 
 def _advertised_names(listing: dict[str, JsonValue]) -> set[str]:
@@ -69,7 +63,9 @@ async def _prove_contract(transport: HttpServiceTransport) -> None:
 
 async def _start(arguments: argparse.Namespace) -> int:
     """Build the transport, prove the service reachable and compatible, then serve stdio."""
-    transport = HttpServiceTransport(resolve_base_url(arguments.base_url), resolve_api_key(arguments.api_key))
+    transport = HttpServiceTransport(
+        Endpoint(resolve_base_url(DEFAULT_BASE_URL, arguments.base_url), resolve_api_key(arguments.api_key))
+    )
     try:
         await transport.health()
         await _prove_contract(transport)

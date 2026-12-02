@@ -1,6 +1,6 @@
 """One registry owns every module holding state that outlives a call: no module exports a hand-copied
-``reset_process_state`` pair; each registers a private reset/probe with
-``crawlutron.runtime.process_state``, and the harness drives the one seam.
+``reset_process_state`` pair; each registers a private reset/probe with the leaf's
+``safe_url.process_state``, and the harness drives the one seam.
 """
 
 from __future__ import annotations
@@ -11,10 +11,9 @@ import importlib
 import pytest
 
 from crawlutron.runtime import process_state
-from safe_url import process_state as safe_url_process_state
 
 # Registered owners the registry tests reach into directly (these pin the names).
-# safe_url owns a separate seam (no crawlutron import); its owners use safe_url's registry, not core's.
+# One registry serves both packages: core's modules and safe_url's own both register here.
 KNOWN = (
     "crawlutron.runtime.admit_sensing",
     "crawlutron.orchestration.engine",
@@ -38,26 +37,6 @@ KNOWN = (
 )
 
 
-def _registry_for(module_path: str):
-    """The process-state seam a module registers with: its own package's.
-
-    core modules register with crawlutron.runtime.process_state; safe_url modules
-    register with safe_url's standalone mirror. The two registries are independent.
-    """
-    if module_path.startswith("safe_url."):
-        return safe_url_process_state
-    return process_state
-
-
-def _all_registered() -> tuple[str, ...]:
-    """Every owner registered in either seam, de-duplicated, registration order."""
-    return tuple(
-        dict.fromkeys(
-            list(process_state.registered_owners()) + list(safe_url_process_state.registered_owners())
-        )
-    )
-
-
 def _module_level_state(module: ast.Module) -> set[str]:
     """Names bound once at module level and therefore shared by every caller."""
     bound: set[str] = set()
@@ -71,16 +50,15 @@ def _module_level_state(module: ast.Module) -> set[str]:
 @pytest.mark.parametrize("module_path", KNOWN)
 def test_owner_registered_its_pair(module_path: str) -> None:
     importlib.import_module(module_path)
-    _registry_for(module_path).owner_has_state(module_path)  # raises KeyError when unregistered
+    process_state.owner_has_state(module_path)  # raises KeyError when unregistered
 
 
 @pytest.mark.parametrize("module_path", KNOWN)
 def test_reset_is_idempotent(module_path: str) -> None:
     importlib.import_module(module_path)
-    registry = _registry_for(module_path)
-    registry.reset_all_process_state()
-    registry.reset_all_process_state()
-    assert not registry.owner_has_state(module_path), (
+    process_state.reset_all_process_state()
+    process_state.reset_all_process_state()
+    assert not process_state.owner_has_state(module_path), (
         f"{module_path} still holds process state right after the registry reset -- "
         f"a probe that cannot say False certifies nothing"
     )
@@ -95,7 +73,7 @@ def test_every_owner_registers_and_none_exports_the_pair() -> None:
     offenders = _hand_copied_pair_offenders()
     assert not offenders, (
         f"modules hand-copying reset_process_state/has_process_state: {offenders} -- "
-        f"register with crawlutron.runtime.process_state instead"
+        f"register with safe_url.process_state instead"
     )
 
 
@@ -105,8 +83,8 @@ def test_conformers_register() -> None:
     be silently missed -- the registry's membership is checked against this list."""
     for module_path in KNOWN:
         importlib.import_module(module_path)
-    registered = _all_registered()
-    assert registered, "the registries are empty: every owner went unregistered"
+    registered = process_state.registered_owners()
+    assert registered, "the registry is empty: every owner went unregistered"
     missing = set(KNOWN) - set(registered)
     assert not missing, f"known owners never registered: {sorted(missing)}"
 
@@ -211,9 +189,23 @@ def test_unregister_drops_only_its_owner() -> None:
     assert "test-fake-gone" not in registered and "test-fake-stays" in registered
 
 
+def test_one_sweep_clears_a_core_owner_and_a_leaf_owner() -> None:
+    """One registry serves both packages: a sweep clears a core-named and a leaf-named owner."""
+    core_holder = {"k": 1}
+    leaf_holder = {"k": 2}
+    process_state.register("crawlutron.test-core-owner", core_holder.clear, lambda: bool(core_holder))
+    process_state.register("safe_url.test-leaf-owner", leaf_holder.clear, lambda: bool(leaf_holder))
+    try:
+        assert process_state.owner_has_state("crawlutron.test-core-owner")
+        process_state.reset_all_process_state()
+    finally:
+        process_state.unregister("crawlutron.test-core-owner")
+        process_state.unregister("safe_url.test-leaf-owner")
+    assert not core_holder, "a core-registered reset survived the one sweep"
+    assert not leaf_holder, "a leaf-registered reset survived the one sweep"
+
+
 def test_no_straggler_defines_the_pair() -> None:
-    """No app module may define reset_process_state/has_process_state at module level:
-    the pair lives once, in the registry module."""
     from tests.invariants.test_reset_family import _hand_copied_pair_offenders
 
     offenders = _hand_copied_pair_offenders()

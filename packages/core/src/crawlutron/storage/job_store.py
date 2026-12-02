@@ -40,7 +40,7 @@ from .job_store_collections import (
     OrderedUrlSet,
     job_max_pages,
 )
-from .job_store_lease import DEFAULT_JOB_CLAIM_SECONDS
+from .job_store_lease import DEFAULT_JOB_CLAIM_SECONDS, JobLease
 from .job_store_list import read_job_list
 from .job_store_read import (
     JOB_STATUS_PROJECTION,
@@ -123,7 +123,7 @@ __all__ = [
 ]
 
 
-class JobStore:
+class JobStore(JobLease):
     def __init__(
         self,
         db_path: str | Path,
@@ -386,49 +386,6 @@ class JobStore:
             row = _fetch_owner_row(self._conn, statement, (job_id, *params))
         return row is not None
 
-    def claim_running(
-        self, job_id: str, token: str, *, now: float, claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS
-    ) -> bool:
-        return _lease.claim_running(
-            self._conn, self._lock, job_id, token, now=now, claim_seconds=claim_seconds
-        )
-
-    def renew_job_claim(self, job_id: str, token: str, *, now: float) -> bool:
-        return _lease.renew_job_claim(self._conn, self._lock, job_id, token, now=now)
-
-    def release_job_claim(self, job_id: str, token: str) -> bool:
-        return _lease.release_job_claim(self._conn, self._lock, job_id, token)
-
-    def clear_job_claim(self, job_id: str) -> bool:
-        return _lease.clear_job_claim(self._conn, self._lock, job_id)
-
-    def running_claim(self, job_id: str) -> tuple[str | None, float | None, str | None] | None:
-        return _lease.running_claim(self._conn, self._lock, job_id)
-
-    def is_job_claim_fresh(
-        self, job_id: str, *, now: float, claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS
-    ) -> bool:
-        return _lease.is_job_claim_fresh(self._conn, self._lock, job_id, now=now, claim_seconds=claim_seconds)
-
-    def retire_orphan_running(
-        self,
-        job_id: str,
-        new: JobStatus,
-        *,
-        now: float,
-        error: str | None = None,
-        claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
-    ) -> bool:
-        return _lease.retire_orphan_running(
-            self._conn,
-            self._lock,
-            job_id,
-            new,
-            now=now,
-            claim_seconds=claim_seconds,
-            error=error,
-        )
-
     def close(self) -> None:
         with self._lock:
             self._conn.close()
@@ -455,10 +412,10 @@ class JobStore:
     aexists = atwin(exists)
     aexists_for_caller = atwin(exists_for_caller)
     aactive_count_for_caller = atwin(active_count_for_caller)
-    aclaim_running = atwin(claim_running)
-    arenew_job_claim = atwin(renew_job_claim)
-    arelease_job_claim = atwin(release_job_claim)
-    aclear_job_claim = atwin(clear_job_claim)
-    arunning_claim = atwin(running_claim)
-    ais_job_claim_fresh = atwin(is_job_claim_fresh)
-    aretire_orphan_running = atwin(retire_orphan_running)
+    aclaim_running = atwin(JobLease.claim_running)
+    arenew_job_claim = atwin(JobLease.renew_job_claim)
+    arelease_job_claim = atwin(JobLease.release_job_claim)
+    aclear_job_claim = atwin(JobLease.clear_job_claim)
+    arunning_claim = atwin(JobLease.running_claim)
+    ais_job_claim_fresh = atwin(JobLease.is_job_claim_fresh)
+    aretire_orphan_running = atwin(JobLease.retire_orphan_running)

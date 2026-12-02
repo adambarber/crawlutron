@@ -1,0 +1,145 @@
+"""One console door: the parser builder and the caller-side connection resolution.
+
+The apps used to hand-roll the same parser and the same ``flag or env`` ladder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import pathlib
+
+import pytest
+
+from crawlutron.console import CLIENT_FLAGS, Flag, console_parser, resolve_api_key, resolve_base_url
+from crawlutron.deployment import DEFAULT_BASE_URL
+from tests._walk_primitives import discovered_files
+from tests.chokepoint_paths import REPO_ROOT
+
+#: The connection knobs, and the one module that may read their env values.
+_CONNECTION_ENV = ("CRAWLUTRON_BASE_URL", "CRAWLUTRON_API_KEY")
+_CONNECTION_HOME = "packages/core/src/crawlutron/console.py"
+
+
+def test_console_parser_installs_every_declared_flag() -> None:
+    """A flag is data: its default, metavar, type, and switch shape all install."""
+    flags = (
+        Flag("--base-url", help="where", metavar="URL"),
+        Flag("--port", help="port", default=8765, value_type=int),
+        Flag("--reload", help="hot reload", switch=True),
+    )
+    parsed = console_parser("demo", flags).parse_args(["--port", "9000", "--reload"])
+    assert parsed.base_url is None
+    assert parsed.port == 9000
+    assert parsed.reload is True
+
+
+def test_declared_client_flags_are_the_connection_pair() -> None:
+    """The shared client parser offers exactly the base URL and the API key."""
+    assert [flag.name for flag in CLIENT_FLAGS] == ["--base-url", "--api-key"]
+
+
+def test_resolution_prefers_the_flag_then_the_env_then_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Flag beats env beats the documented default, for both connection knobs."""
+    monkeypatch.setenv("CRAWLUTRON_BASE_URL", "http://env-service")
+    monkeypatch.setenv("CRAWLUTRON_API_KEY", "env-key")
+    assert resolve_base_url(DEFAULT_BASE_URL, "http://flag-service") == "http://flag-service"
+    assert resolve_base_url(DEFAULT_BASE_URL, None) == "http://env-service"
+    assert resolve_api_key("flag-key") == "flag-key"
+    assert resolve_api_key(None) == "env-key"
+
+
+def test_a_key_flag_is_verbatim_but_an_address_is_normalised(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A key is an opaque secret (never rewritten); an address of spaces is unset."""
+    monkeypatch.delenv("CRAWLUTRON_BASE_URL", raising=False)
+    monkeypatch.delenv("CRAWLUTRON_API_KEY", raising=False)
+    assert resolve_api_key("  ") == "  "
+    assert resolve_base_url(DEFAULT_BASE_URL, "  ") == DEFAULT_BASE_URL
+
+
+def test_a_blank_env_knob_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An exported-but-blank knob is the shell's ``:-``: it falls back."""
+    monkeypatch.setenv("CRAWLUTRON_BASE_URL", "   ")
+    monkeypatch.setenv("CRAWLUTRON_API_KEY", "")
+    assert resolve_base_url(DEFAULT_BASE_URL, None) == DEFAULT_BASE_URL
+    assert resolve_api_key(None) is None
+
+
+def test_the_mcp_app_parses_through_the_shared_client_flags() -> None:
+    """Drift pin: the app's parser is the shared flags, never a re-typed copy."""
+    source = pathlib.Path("apps/mcp/src/crawlutron_mcp_app/__main__.py").read_text(encoding="utf-8")
+    calls = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "console_parser"
+    ]
+    assert calls, "the app builds its parser through crawlutron.console"
+    shared = any(
+        isinstance(argument, ast.Name) and argument.id == "CLIENT_FLAGS"
+        for call in calls
+        for argument in call.args
+    )
+    assert shared, "the app's parser declares the shared CLIENT_FLAGS"
+
+
+def test_every_single_command_app_builds_its_parser_through_the_door() -> None:
+    """No console app may construct a bare ``argparse.ArgumentParser(prog=...)``.
+
+    The command-tree CLI is excluded: its subparsers are its own vocabulary, while
+    every single-command entry point is the one shared builder plus declared flags.
+    """
+    offenders: list[str] = []
+    for path in discovered_files(REPO_ROOT / "apps", "*.py"):
+        if "__pycache__" in path.parts or path.parent.name == "crawlutron_cli":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "ArgumentParser"
+                and any(kw.arg == "prog" for kw in node.keywords)
+            ):
+                offenders.append(f"{path}:{node.lineno}")
+    assert not offenders, f"hand-built console parsers: {offenders} -- use crawlutron.console"
+
+
+def _connection_env_reads(path: pathlib.Path) -> list[str]:
+    """The ``os.environ.get``/``os.getenv`` reads of a connection knob, by line."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        callee = node.func
+        literal = node.args[0]
+        if not isinstance(literal, ast.Constant) or literal.value not in _CONNECTION_ENV:
+            continue
+        if (isinstance(callee, ast.Attribute) and callee.attr in {"get", "getenv"}) or (
+            isinstance(callee, ast.Name) and callee.id == "getenv"
+        ):
+            found.append(f"{path}:{node.lineno}")
+    return found
+
+
+def test_the_connection_env_is_read_in_exactly_one_home() -> None:
+    """The URL/key ladder has one home; an app re-reading its env is the old duplicate."""
+    offenders: list[str] = []
+    roots = [REPO_ROOT / "apps", REPO_ROOT / "packages/core/src/crawlutron"]
+    for root in roots:
+        for path in discovered_files(root, "*.py"):
+            if "__pycache__" in path.parts or path.as_posix().endswith(_CONNECTION_HOME):
+                continue
+            offenders.extend(_connection_env_reads(path))
+    assert not offenders, (
+        f"the connection env is read outside {_CONNECTION_HOME}: {offenders} -- "
+        f"call resolve_base_url/resolve_api_key instead"
+    )
+    assert _connection_env_reads(pathlib.Path(_CONNECTION_HOME)), "the connection home reads no env at all"
+
+
+def test_the_shared_parser_is_the_one_argparse_door() -> None:
+    """A parser built by the door keeps its program name."""
+    parser = console_parser("crawlutron-service", (Flag("--port", help="port", value_type=int),))
+    assert isinstance(parser, argparse.ArgumentParser)
+    assert parser.prog == "crawlutron-service"

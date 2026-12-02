@@ -39,9 +39,6 @@ from .models import (
     WatchState,
 )
 
-_DEFAULT_BASE_URL = "http://127.0.0.1:8765"
-_DEFAULT_TIMEOUT = 300.0
-
 
 async def _poll_result(
     request_id: str,
@@ -275,9 +272,9 @@ class CrawlutronClient(_ClientBase):
     def sync(self) -> CrawlutronClientSync:
         """A sync client sharing this client's configuration."""
         return CrawlutronClientSync(
-            base_url=self._base_url,
-            api_key=self._api_key,
-            timeout=self._timeout,
+            base_url=self._endpoint.base_url,
+            api_key=self._endpoint.api_key,
+            timeout=self._endpoint.timeout,
             transport=self._transport,
         )
 
@@ -318,7 +315,7 @@ class CrawlutronClientSync(_ClientBase):
 
         def send() -> httpx.Response:
             try:
-                return client.request(method, path, json=json, timeout=self._timeout)
+                return client.request(method, path, json=json, timeout=self._endpoint.timeout)
             except httpx.HTTPError as error:
                 self._transport_failure(error)
 

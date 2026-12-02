@@ -28,6 +28,9 @@ _IMPLEMENTATION_PREFIXES = (
 #: address it dials. A positive allow-list, because a prefix list admits every unnamed module.
 _PERMITTED_CRAWLUTRON_MODULES = frozenset(
     {
+        # The one caller-side console door (#1003): the parser builder and the
+        # endpoint/key ladder -- values, not service implementation.
+        "crawlutron.console",
         "crawlutron.deployment",
         "crawlutron.models.json_value",
         "crawlutron.safety.json_safe",
@@ -159,7 +162,7 @@ def test_the_app_scope_is_the_whole_app_and_nothing_else() -> None:
     """A near-empty scope would green over everything, so the walk is pinned as total."""
     modules = _app_modules()
     names = {path.name for path in modules}
-    assert {"__main__.py", "http_transport.py", "server.py", "service_url.py"} <= names, sorted(names)
+    assert {"__main__.py", "http_transport.py", "server.py"} <= names, sorted(names)
     assert all(relative_posix(path).startswith(f"apps/mcp/src/{_APP_PACKAGE}/") for path in modules), modules
 
 

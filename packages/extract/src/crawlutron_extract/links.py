@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from crawlutron_extract._html_common import _HtmlParser, _prepare, resolve_or_admit, tag_attrs
+from crawlutron_extract._html_common import _AnchorScanner, _HtmlParser, _prepare, resolve_or_admit, tag_attrs
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import NormalizedUrl
 
@@ -100,44 +100,28 @@ def extract_discovered_links(
         visit(tree, current_base)
         return links, refused
 
-    in_link = False
-    link_url = ""
-    link_rel: tuple[str, ...] = ()
-    link_text_parts: list[str] = []
+    class _Scanner(_AnchorScanner):
+        def on_anchor(self, href: str, text: str, rel: tuple[str, ...]) -> None:
+            admit(href, text, rel, current_base)
 
     class _P(_HtmlParser):
         def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-            nonlocal current_base, in_link, link_url, link_rel, link_text_parts
+            nonlocal current_base
             attr_dict = tag_attrs(attrs)
             if tag == "base":
                 href = attr_dict.get("href", "").strip()
                 if href:
                     current_base = adopt_base(href, current_base)
                 return
-            if tag != "a":
-                return
-            in_link = True
-            link_url = attr_dict.get("href", "").strip()
-            link_rel = tuple(attr_dict.get("rel", "").split())
-            link_text_parts = []
+            scanner.handle_starttag(tag, attr_dict)
 
         def handle_endtag(self, tag: str) -> None:
-            nonlocal in_link, link_url, link_rel, link_text_parts
-            if tag != "a" or not in_link:
-                return
-            in_link = False
-            href = link_url
-            link_url = ""
-            rel = link_rel
-            link_rel = ()
-            body = " ".join("".join(link_text_parts).split())
-            link_text_parts = []
-            admit(href, body, rel, current_base)
+            scanner.handle_endtag(tag)
 
         def handle_data(self, data: str) -> None:
-            if in_link:
-                link_text_parts.append(data)
+            scanner.handle_data(data)
 
+    scanner = _Scanner()
     parser = _P()
     parser.feed(text)
     parser.close()

@@ -46,3 +46,68 @@ def _prepare(
 def tag_attrs(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
     """html.parser's (name, value) pairs as a string dict, values normalised."""
     return {name: (value or "") for name, value in attrs}
+
+
+class _AnchorScanner:
+    """The ``<a>`` text/rel state machine every link collector drives.
+
+    One home for start/data/end tracking: a collector subclasses this and turns the
+    closed anchor into whatever record it owns, instead of re-writing the nonlocals.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._in_link = False
+        self._link_url = ""
+        self._link_rel: tuple[str, ...] = ()
+        self._link_text_parts: list[str] = []
+
+    @property
+    def in_link(self) -> bool:
+        """Whether the parser is inside an ``<a>``."""
+        return self._in_link
+
+    def scan_starttag(self, tag: str, attrs: dict[str, str]) -> None:
+        """Open an anchor on ``<a>``; every other tag is the caller's business."""
+        if tag != "a":
+            return
+        self._in_link = True
+        self._link_url = attrs.get("href", "").strip()
+        self._link_rel = tuple(attrs.get("rel", "").split())
+        self._link_text_parts = []
+
+    def scan_data(self, data: str) -> None:
+        """Collect anchor text while inside one."""
+        if self._in_link:
+            self._link_text_parts.append(data)
+
+    def scan_endtag(self, tag: str) -> tuple[str, str, tuple[str, ...]] | None:
+        """Close the anchor on ``</a>``: ``(href, collapsed text, rel)``, else None."""
+        if tag != "a" or not self._in_link:
+            return None
+        self._in_link = False
+        href = self._link_url
+        rel = self._link_rel
+        text = " ".join("".join(self._link_text_parts).split())
+        self._link_url = ""
+        self._link_rel = ()
+        self._link_text_parts = []
+        return href, text, rel
+
+    def handle_starttag(self, tag: str, attrs: dict[str, str]) -> None:
+        """``html.parser``-shaped door: the parser hands the scanner its start tags."""
+        self.scan_starttag(tag, attrs)
+
+    def handle_data(self, data: str) -> None:
+        """``html.parser``-shaped door: anchor text accumulates inside a link."""
+        self.scan_data(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        """``html.parser``-shaped door: a closed anchor reaches :meth:`on_anchor`."""
+        closed = self.scan_endtag(tag)
+        if closed is not None:
+            self.on_anchor(*closed)
+
+    def on_anchor(self, href: str, text: str, rel: tuple[str, ...]) -> None:
+        """What one closed anchor becomes: the one thing a collector must decide."""
+        raise NotImplementedError
