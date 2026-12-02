@@ -88,6 +88,45 @@ def test_jsonl_deep_line_refused():
     payload = '{"id": 1}\n' + "[" * 2000 + "0" + "]" * 2000
     result = extract_text_format(payload, "application/jsonl", ExtractLimits())
     assert result.get("_quality", "failed") == "failed"
+    assert "json_depth_refused" in cast(list[str], result["quality_flags"])
+
+
+def test_the_text_layer_keeps_no_second_depth_or_cap_implementation():
+    """One funnel per fact: the nesting bound lives in the JSON door and the text cap
+    in ``limits._apply_caps``, so the text layer cannot restate either (the clone pairs)."""
+    from crawlutron_extract import text_format
+
+    for retired in ("_json_depth", "_json_text_depth", "_cap_text", "_MAX_JSON_DEPTH"):
+        assert not hasattr(text_format, retired), (
+            f"text_format still carries {retired}: the nesting bound belongs to json_door and "
+            f"the text cap to limits._apply_caps (#1003)"
+        )
+
+
+def test_text_cap_routes_through_the_limits_funnel(monkeypatch):
+    """The text layer's cap IS the limits funnel, proven by the call, not by a copy."""
+    from crawlutron_extract import text_format
+
+    seen: list[int] = []
+    real = text_format._apply_caps
+
+    def spy(text, limits, flags=None):
+        seen.append(limits.max_text_chars)
+        return real(text, limits, flags)
+
+    monkeypatch.setattr(text_format, "_apply_caps", spy)
+    result = extract_text_format("a,b", "text/csv", ExtractLimits(max_text_chars=3))
+    assert seen == [3]
+    assert result["truncated"] is True
+    assert "text_capped" in cast(list[str], result["quality_flags"])
+
+
+def test_json_quality_is_medium_for_any_admitted_payload():
+    """Admitted JSON has no main-content element, so it caps at medium -- empty and
+    full payloads alike (the retired always-medium expression pinned as behavior)."""
+    for payload in ("{}", "[]", '{"a": 1}', "[1, 2]"):
+        result = extract_text_format(payload, "application/json", ExtractLimits())
+        assert result.get("_quality") == "medium", payload
 
 
 def test_jsonl():

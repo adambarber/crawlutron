@@ -13,16 +13,19 @@ from typing import cast
 
 from lxml import etree
 
-from crawlutron_extract.json_door import parse_json
-from crawlutron_extract.limits import _empty_result
+from crawlutron_extract.json_door import (
+    DEPTH_REFUSED,
+    MAX_JSON_DEPTH,
+    JsonRefused,
+    json_depth,
+    parse_json,
+)
+from crawlutron_extract.limits import _apply_caps, _empty_result
 
 __all__ = ["extract_text_format"]
 
 #: DOCTYPE must be refused: never expand external entities (XML bomb).
 _DOCTYPE_RE = re.compile(r"<!DOCTYPE\s", re.IGNORECASE)
-
-#: JSON nesting depth limit to reject deeply nested payloads.
-_MAX_JSON_DEPTH = 50
 
 
 def extract_text_format(
@@ -70,7 +73,8 @@ def _extract_csv(content: str, limits) -> dict[str, object]:
     text = "\n".join(" | ".join(r) for r in rows)
     markdown = _csv_to_markdown(rows, limits, flags)
     metadata = {"rows": str(len(rows))}
-    text, truncated = _cap_text(text, limits, flags, truncated)
+    text, capped = _apply_caps(text, limits, flags)
+    truncated = truncated or capped
 
     quality = _csv_quality(rows, truncated, flags)
     return _text_format_result(
@@ -111,137 +115,70 @@ def _csv_quality(rows: list[list[str]], truncated: bool, flags: list[str]) -> st
     return "medium"
 
 
-def _cap_text(
-    text: str,
-    limits,
-    flags: list[str],
-    truncated: bool = False,
-) -> tuple[str, bool]:
-    """Cap text to max_text_chars, setting truncated flag if exceeded."""
-    if len(text) > limits.max_text_chars:
-        text = text[: limits.max_text_chars]
-        flags.append("text_capped")
-        return text, True
-    return text, truncated
+def _admit_json_body(content: str, limits, flags: list[str]) -> tuple[object | None, str]:
+    """The whole body, else its lines: ``(value, refusal)``.
 
-
-def _json_text_depth(content: str) -> int:
-    """Max bracket/brace nesting depth in raw text, ignoring quoted strings.
-
-    O(n), non-recursive; brackets inside JSON strings do not count as nesting.
+    ``refusal`` names the empty-result reason when neither shape admits; a depth
+    refusal is reported as such, so no caller re-scans the text for nesting.
     """
-    depth = 0
-    max_depth = 0
-    i = 0
-    n = len(content)
-    in_string = False
-    quote = ""
-    while i < n:
-        c = content[i]
-        if in_string:
-            if c == "\\" and i + 1 < n:
-                i += 2
-                continue
-            if c == quote:
-                in_string = False
-            i += 1
+    try:
+        return parse_json(content, max_bytes=limits.max_input_bytes, max_depth=MAX_JSON_DEPTH), ""
+    except JsonRefused as refusal:
+        if refusal.reason == DEPTH_REFUSED:
+            return None, "json_depth_refused"
+    parsed: list[object] = []
+    for raw in content.splitlines():
+        line = raw.strip()
+        if not line:
             continue
-        if c in "'\"":
-            in_string = True
-            quote = c
-            i += 1
-            continue
-        if c in "{[":
-            depth += 1
-            if depth > max_depth:
-                max_depth = depth
-        elif c in "}]":
-            if depth > 0:
-                depth -= 1
-        i += 1
-    return max_depth
+        try:
+            parsed.append(parse_json(line, max_bytes=limits.max_input_bytes))
+        except JsonRefused as refusal:
+            if refusal.reason == DEPTH_REFUSED:
+                return None, "json_depth_refused"
+            flags.append("jsonl_parse_error")
+            break
+    if not parsed:
+        return None, "json_parse_error"
+    flags.append("jsonl_format")
+    return parsed, ""
 
 
 def _extract_json(content: str, limits) -> dict[str, object]:
     """Parse JSON/JSONL with bounded nesting depth. Never raises."""
     flags: list[str] = []
-    truncated = False
 
     # Refuse oversized input before any parse or JSONL re-split attempt, so a
     # body above the byte cap cannot be admitted line-by-line as JSONL.
     if len(content.encode("utf-8")) > limits.max_input_bytes:
         return _empty_result("json_input_capped", ["json_input_capped"])
 
-    if _json_text_depth(content) > _MAX_JSON_DEPTH:
-        return _empty_result("json_depth_refused", ["json_depth_refused"])
+    data, refusal = _admit_json_body(content, limits, flags)
+    if data is None:
+        return _empty_result(refusal, [refusal])
 
-    try:
-        data = parse_json(content, max_bytes=limits.max_input_bytes, max_depth=_MAX_JSON_DEPTH)
-    except ValueError:
-        # Try JSONL line-by-line.
-        lines = content.splitlines()
-        parsed: list[object] = []
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            if _json_text_depth(line) > _MAX_JSON_DEPTH:
-                flags.append("jsonl_parse_error")
-                break
-            try:
-                parsed.append(parse_json(line, max_bytes=limits.max_input_bytes))
-            except ValueError:
-                flags.append("jsonl_parse_error")
-                break
-        if not parsed:
-            return _empty_result("json_parse_error", ["json_parse_error"])
-        data = parsed
-        flags.append("jsonl_format")
-
-    depth = _json_depth(data)
-    if depth > _MAX_JSON_DEPTH:
+    depth = json_depth(data)
+    truncated = False
+    if depth > MAX_JSON_DEPTH:
         flags.append("json_depth_capped")
         truncated = True
 
     text = _json_to_text(data, limits, flags)
-    markdown = text  # JSON has no markdown structure; use text
     metadata = {"depth": str(depth)}
-    text, truncated = _cap_text(text, limits, flags, truncated)
+    text, capped = _apply_caps(text, limits, flags)
+    truncated = truncated or capped
 
-    quality = "medium" if truncated or "json_depth_capped" in flags else "medium"
-    if isinstance(data, (list, dict)) and len(str(data)) == 0:
-        quality = "low"
-
+    # A text format carries no main-content element, so an admitted payload caps
+    # at medium: there is no higher band and no empty-payload band below it.
     return _text_format_result(
         text=text,
-        markdown=markdown,
+        markdown=text,
         metadata=metadata,
         tables=[],
         truncated=truncated,
-        quality=quality,
+        quality="medium",
         flags=flags,
     )
-
-
-def _json_depth(obj: object) -> int:
-    """Compute JSON nesting depth iteratively; never recurses.
-
-    Root container counts as 1 (core convention, matches json_door); ``{}`` and
-    ``[]`` are depth 1, a scalar is depth 0.
-    """
-    max_depth = 0
-    stack: list[tuple[object, int]] = [(obj, 1)]
-    while stack:
-        node, depth = stack.pop()
-        if depth > max_depth:
-            max_depth = depth
-        if isinstance(node, dict):
-            for value in node.values():
-                stack.append((value, depth + 1))
-        elif isinstance(node, list):
-            for value in node:
-                stack.append((value, depth + 1))
-    return max_depth
 
 
 def _json_to_text(obj: object, limits, flags: list[str]) -> str:
@@ -268,8 +205,8 @@ def _extract_xml(content: str, limits) -> dict[str, object]:
     if len(content.encode("utf-8")) > limits.max_input_bytes:
         return _empty_result("xml_input_capped", ["xml_input_capped"])
     flags: list[str] = []
-    truncated = False
 
+    truncated = False
     if _DOCTYPE_RE.search(content):
         flags.append("xml_dtd_refused")
         return _empty_result("xml_dtd_refused", ["xml_dtd_refused"])
@@ -295,7 +232,7 @@ def _extract_xml(content: str, limits) -> dict[str, object]:
 
     root_name = etree.QName(root).localname if isinstance(root.tag, str) else ""
     text = " ".join(" ".join(root.itertext()).split())
-    text, truncated = _cap_text(text, limits, flags, truncated)
+    text, truncated = _apply_caps(text, limits, flags)
 
     quality = "low" if truncated or flags else "medium"
     return _text_format_result(
