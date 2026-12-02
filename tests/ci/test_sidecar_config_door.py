@@ -13,7 +13,12 @@ from crawlutron.config.settings import CrawlerSettings
 from tests.chokepoint_paths import REPO_ROOT
 
 _ANY = ipaddress.IPv4Address(socket.INADDR_ANY)
-_POLICY_KEYS = ("CRAWLUTRON_ALLOWED_HOSTS", "CRAWLUTRON_DENIED_HOSTS")
+_POLICY_KEYS = (
+    "CRAWLUTRON_ALLOWED_HOSTS",
+    "CRAWLUTRON_DENIED_HOSTS",
+    "CRAWLUTRON_ALLOWED_PORTS",
+    "CRAWLUTRON_DENIED_PORTS",
+)
 _SERVICES = ("crawlutron", "egress-proxy")
 
 
@@ -174,7 +179,7 @@ def _policy_line_numbers(text: str, service: str) -> dict[str, list[int]]:
     )
     found: dict[str, list[int]] = {}
     for index in range(start, end):
-        match = re.match(r"^\s{6,}(CRAWLUTRON_(?:ALLOWED|DENIED)_HOSTS):", lines[index])
+        match = re.match(r"^\s{6,}(CRAWLUTRON_(?:ALLOWED|DENIED)_(?:HOSTS|PORTS)):", lines[index])
         if match:
             found.setdefault(match.group(1), []).append(index + 1)
     return found

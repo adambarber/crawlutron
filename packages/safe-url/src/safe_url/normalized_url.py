@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from safe_url.host_canonical import idna_host
 from safe_url.host_policy import HostPolicy, host_egress_reason, host_policy_reason
+from safe_url.port_policy import PORT_SPACE
 from safe_url.registrable_domain import registrable_domain
 from safe_url.url_redaction import redact_url
 
@@ -90,11 +91,12 @@ _REFUSAL_LITERALS = frozenset(
         "ipvfuture_refused",
         "invalid_port",
         "invalid_idn_host",
-        # Variable-held verdicts the policy/egress arms raise through the
+        # Variable-held verdicts the policy/egress/port arms raise through the
         # constructor (``raise ValueError(reason)`` at _canonical_parts:101).
         "host_denied",
         "host_not_allowed",
         "private_network_target",
+        "port_denied",
     }
 )
 
@@ -190,6 +192,14 @@ def _canonical_parts(url: str, *, policy: HostPolicy) -> tuple[str, str, str, st
         # urllib's message is attacker-influenced text; the wire carries the
         # classification, never str(error).
         raise ValueError("invalid_port") from error
+    if port is not None and port not in PORT_SPACE:
+        # Port 0 is not a dialable identity; refusing it beats canonically admitting it.
+        raise ValueError("invalid_port")
+    # The destination service is part of the admitted identity: a public host on
+    # 6379 is still an open relay, so the port policy runs at this one chokepoint.
+    port_reason = policy.ports.reason(default_port if port is None else port)
+    if port_reason:
+        raise ValueError(port_reason)
     if port == default_port:
         port = None
     netloc = _bracketed_netloc(host, port)

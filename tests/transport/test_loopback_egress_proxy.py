@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from crawlutron.transport.egress_proxy import ProxyBindRefused, admit_proxy_target, serve_proxy
+from safe_url.host_policy import HostPolicy
 from tests._assertions import resolves_in_sequence
 from tests._fetcher_factories import ParkedResolver
 from tests._host_assert import host_of
@@ -143,6 +144,37 @@ def test_door_refuses_a_denied_host() -> None:
     """HostPolicy denial rides the safe_url door, not a proxy-local list."""
     with pytest.raises(ValueError):
         admit_proxy_target("example.com:443", policy=host_policy_for("", "example.com"))
+
+
+def test_door_refuses_a_denied_port_before_resolving(monkeypatch) -> None:
+    """A sensitive destination port is refused at the door before any resolver lookup."""
+
+    def explode(*args, **kwargs):
+        _ = (args, kwargs)
+        raise AssertionError("a denied port must be refused before DNS")
+
+    monkeypatch.setattr("socket.getaddrinfo", explode)
+    with pytest.raises(ValueError, match="port_denied"):
+        admit_proxy_target("example.com:6379", policy=UNRESTRICTED_HOST_POLICY)
+
+
+def test_door_admits_an_allowed_port(monkeypatch) -> None:
+    """The port policy is a destination constraint, not a blanket port ban."""
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    target = admit_proxy_target("example.com:8443", policy=UNRESTRICTED_HOST_POLICY)
+    assert target.port == 8443
+
+
+def test_door_refuses_port_zero() -> None:
+    with pytest.raises(ValueError, match="invalid_port"):
+        admit_proxy_target("example.com:0", policy=UNRESTRICTED_HOST_POLICY)
+
+
+def test_door_refuses_an_operator_denied_port(monkeypatch) -> None:
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    policy = HostPolicy.from_strings("", "", denied_ports="8443")
+    with pytest.raises(ValueError, match="port_denied"):
+        admit_proxy_target("example.com:8443", policy=policy)
 
 
 def test_door_refuses_a_resolver_that_answers_nothing(monkeypatch) -> None:

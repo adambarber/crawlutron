@@ -66,10 +66,11 @@ class ProxyTarget:
 
 
 def admit_proxy_target(authority: str, *, policy: HostPolicy, scheme: str = "https") -> ProxyTarget:
-    """The one admit-or-refuse door: safe_url verdict plus a fresh public pin."""
+    """The one admit-or-refuse door: safe_url verdict (host, egress, port) plus a fresh public pin."""
     url = NormalizedUrl(f"{scheme}://{authority}/", policy=policy)
-    _, pinned = resolve_and_pin_host(url)
     port = url.port or (443 if scheme == "https" else 80)
+    # The constructor is the one port-policy door: its verdict already ran.
+    _, pinned = resolve_and_pin_host(url)
     return ProxyTarget(url=url, pinned_ip=pinned, port=port)
 
 

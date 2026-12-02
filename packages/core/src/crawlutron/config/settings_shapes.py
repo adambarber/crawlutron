@@ -22,11 +22,13 @@ class CoreFields(TypedDict):
 
 
 class PolicyFields(TypedDict):
-    """The keys `_policy_fields` reads: robots, hosts, and the log sink."""
+    """The keys `_policy_fields` reads: robots, hosts, ports, and the log sink."""
 
     respect_robots: bool
     allowed_hosts: str
     denied_hosts: str
+    allowed_ports: str
+    denied_ports: str
     log_level: str
     log_file_path: str
     log_file_max_bytes: int

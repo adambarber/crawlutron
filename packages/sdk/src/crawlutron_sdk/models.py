@@ -139,6 +139,7 @@ class AdmitResponse(BaseModel):
             "host_denied",
             "host_not_allowed",
             "private_network_target",
+            "port_denied",
             "robots_disallowed",
         ]
         | None,

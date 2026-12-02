@@ -428,3 +428,27 @@ class TestHostileInputSweep:
         body = json.loads(response.text)
         if response.status_code == 200:
             assert body["classification"] is not None or body["admitted"] is True
+
+
+class TestDestinationPortAdmission:
+    """A public host on a sensitive port is still an open relay; the verdict names the port."""
+
+    @pytest.mark.parametrize("port", [22, 3306, 6379, 9200])
+    async def test_a_denied_port_is_refused_with_a_named_reason(self, admit_settings, port):
+        async with serve_admit(_admit_app(admit_settings)) as client:
+            body = await _post_admit(client, {"url": f"https://public.example:{port}/"})
+        assert body["admitted"] is False
+        assert body["classification"] == "port_denied"
+        assert _check(body, "egress") == "port_denied"
+
+    async def test_an_allowed_port_still_admits(self, admit_settings):
+        async with serve_admit(_admit_app(admit_settings)) as client:
+            body = await _post_admit(client, {"url": "https://public.example:8443/"})
+        assert body["admitted"] is True
+        assert body["canonical_url"] == "https://public.example:8443/"
+
+    async def test_port_zero_is_refused_as_invalid_port(self, admit_settings):
+        async with serve_admit(_admit_app(admit_settings)) as client:
+            body = await _post_admit(client, {"url": "https://public.example:0/"})
+        assert body["classification"] == "invalid_port"
+        assert _check(body, "url") == "invalid_port"
