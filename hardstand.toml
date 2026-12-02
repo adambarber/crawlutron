@@ -16,7 +16,7 @@ base_branch = "main"
 PATH = ".venv/bin:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
 # Workspace source packages first so hardstand exec/run resolves the workspace
 # tree, not the shared venv's editable install pointing at the main checkout.
-PYTHONPATH = "packages/core/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src"
+PYTHONPATH = "packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src"
 
 [[resource]]
 kind          = "worktree"
@@ -71,7 +71,7 @@ run = ".venv/bin/python -m pytest"
 name = "pytest-fast"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-
+timeout = "120s"
 run = ".venv/bin/python -m pytest -q"
 
 [[actions]]
