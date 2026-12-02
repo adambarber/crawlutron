@@ -1,7 +1,7 @@
 """scope_regex anchors to the host and ignores the query unless the caller
 anchors explicitly: a natural host pattern must not over-admit egress."""
 
-from crawlutron.admission.admission_links import compile_scope_pattern
+from crawlutron.admission.admission_scope import compile_scope_pattern
 from safe_url.scope_match import scope_allows
 
 

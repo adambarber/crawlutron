@@ -9,11 +9,10 @@ from typing import TYPE_CHECKING
 
 from crawlutron.admission.admission_links import (
     AdmissionOutcome,
-    LinkCandidate,
     admit_discovered_links,
-    compile_scope_pattern,
     remaining_page_capacity,
 )
+from crawlutron.admission.admission_scope import LinkCandidate, compile_scope_pattern
 from crawlutron.admission.policy import PolicyLike, PolicyTier, discovery_flags, read_policy
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod

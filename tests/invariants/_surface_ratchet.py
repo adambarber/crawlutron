@@ -12,7 +12,8 @@ __all__ = ["OWNER_PUBLIC_SURFACE_RATCHET", "DECLARED_SURFACE_RATCHET"]
 OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/admission/admission.py": (9, 9),
     # gather_deadline_bounded is public (#323): render admission reuses the crawl-path gather.
-    "packages/core/src/crawlutron/admission/admission_links.py": (13, 6),
+    # LOWERED (13,6) -> (4,2): scope/robots utilities moved to admission_scope.py (#788).
+    "packages/core/src/crawlutron/admission/admission_links.py": (4, 2),
     # RAISED to (14, 11) then LOWERED to (7, 6), (5, 5), (4, 4), then (2, 2): HostPolicy and
     # registrable_domain moved to safe_url (#998).
     "packages/core/src/crawlutron/safety/validation.py": (2, 2),

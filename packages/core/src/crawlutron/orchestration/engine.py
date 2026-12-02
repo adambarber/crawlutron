@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
 from crawlutron._time import utc_timestamp
-from crawlutron.admission.admission_links import compile_scope_pattern
+from crawlutron.admission.admission_scope import compile_scope_pattern
 from crawlutron.admission.payload_helpers import checked_payload_urls, payload_policy
 from crawlutron.admission.policy import PolicyTier
 from crawlutron.config.env import get_env_int

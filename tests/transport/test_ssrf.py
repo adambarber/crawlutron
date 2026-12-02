@@ -214,7 +214,7 @@ class TestFrontierIdentityRefusesRejectedTargets:
     @pytest.mark.parametrize("target", REJECTED)
     def test_private_target_is_not_given_an_identity(self, monkeypatch, target):
         block_private_targets(monkeypatch)
-        from crawlutron.admission.admission_links import frontier_identity
+        from crawlutron.admission.admission_scope import frontier_identity
 
         assert frontier_identity(target, host_policy=HostPolicy.unrestricted()) is None
 
@@ -224,7 +224,7 @@ class TestFrontierIdentityRefusesRejectedTargets:
         Bare string, dict or ``normalized_url``-bearing object -- a guard for
         one shape leaves the others open; ``FrontierEntry`` is safe by construction."""
         block_private_targets(monkeypatch)
-        from crawlutron.admission.admission_links import frontier_identity
+        from crawlutron.admission.admission_scope import frontier_identity
 
         target = "http://169.254.169.254/latest/meta-data/"
         policy = HostPolicy.unrestricted()
@@ -242,7 +242,7 @@ class TestFrontierIdentityRefusesRejectedTargets:
         owner refuses. If only the first is honoured the guard is half a guard.
         """
         block_private_targets(monkeypatch)
-        from crawlutron.admission.admission_links import frontier_identity
+        from crawlutron.admission.admission_scope import frontier_identity
 
         policy = HostPolicy.from_strings("example.com", "")
         assert frontier_identity("http://evil.test/x", host_policy=policy) is None
@@ -253,7 +253,7 @@ class TestFrontierIdentityRefusesRejectedTargets:
         The guard must admit the allowed too; this stops the fix from being
         ``return None`` on line 114."""
         block_private_targets(monkeypatch)
-        from crawlutron.admission.admission_links import frontier_identity
+        from crawlutron.admission.admission_scope import frontier_identity
 
         got = frontier_identity("https://example.gov/page/", host_policy=HostPolicy.unrestricted())
         # The identity is the admitted value, and its text is the page's durable identity

@@ -125,8 +125,8 @@ def test_scope_regex_compiler_has_exactly_one_definition():
     bounds = [label for label in found if "length bound" in label]
     assert len(compilers) == 1, f"scope-regex compiler duplicated again: {compilers}"
     assert len(bounds) == 1, f"scope-regex length bound duplicated again: {bounds}"
-    assert "packages/core/src/crawlutron/admission/admission_links.py" in compilers[0], compilers
-    assert "packages/core/src/crawlutron/admission/admission_links.py" in bounds[0], bounds
+    assert "packages/core/src/crawlutron/admission/admission_scope.py" in compilers[0], compilers
+    assert "packages/core/src/crawlutron/admission/admission_scope.py" in bounds[0], bounds
 
 
 def _frontier_expression(node: ast.AST) -> bool:
