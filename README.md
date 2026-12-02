@@ -45,13 +45,9 @@ Deploy it as a Linux container or run it directly on Linux/macOS.
 
 ## Security residuals and environment escape hatches
 
-Three residual weaknesses are known and accepted, with the assumption that
+Two residual weaknesses are known and accepted, with the assumption that
 guards them stated:
 
-- **S1 — HTTPS DNS rebind window.** HTTP targets are IP-pinned end to end.
-  HTTPS browser navigation does two fresh DNS resolves but lets the browser
-  connect by hostname, so a hostile DNS server can rebind between check and
-  connect.
 - **S4 — credential origins ride the egress guard.** Credential origins pass
   the same SSRF egress check as crawl targets: a private/loopback credential
   origin requires `CRAWLUTRON_ALLOW_PRIVATE_TARGETS=1`.
@@ -200,9 +196,11 @@ What the SSRF defenses cover:
   rebind cannot redirect the request mid-flight.
 - **Manual redirect handling** — redirects are followed one hop at a
   time; each hop re-runs the IP-pinning and private-IP check.
-- **Browser-side SSRF** — the Camoufox/Playwright navigation is pinned
-  to a freshly-validated IP via `Host:` header rewriting; post-redirect
-  URLs are re-validated before being used as document fetch targets.
+- **Browser-side SSRF** — browser egress is routed through the loopback
+  egress proxy, which resolves fresh, validates every answer public, and
+  dials that exact IP; the browser keeps the hostname only for `Host`/SNI.
+  Post-redirect URLs are re-validated before being used as document fetch
+  targets.
 - **Body-size guard** — request bodies are capped at 16 MiB before
   pydantic validation runs.
 - **HTML/DOM size guards** — classification and metadata extraction

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tests._ci_contract import workflow_files
 from tests.chokepoint_paths import REPO_ROOT
+from tests.invariants.test_doc_contracts import _live_documents
 
 _MANIFEST = REPO_ROOT / ".release-please-manifest.json"
 _PROJECT = REPO_ROOT / "pyproject.toml"
@@ -34,6 +35,10 @@ _BANNED_CLAIMS = (
 )
 _CODEOWNERS_403 = re.compile(r"rulesets?\s+return\s+403", re.I)
 _STALE_CHANGELOG_CLAIMS = ("Fully machine-generated", "do not hand-edit")
+_STALE_EGRESS_CLAIMS = (
+    re.compile(r"connect(?:s|ed)? by hostname", re.I),
+    re.compile(r"\brebind(?:ing)? (?:window|residual)\b", re.I),
+)
 
 
 def _read(path: Path) -> str:
@@ -303,6 +308,39 @@ def test_changelog_gate_bites_a_dead_workflow_citation():
     assert any("does not name the live release workflow" in hit for hit in _changelog_offenders(stale)), (
         _changelog_offenders(stale)
     )
+
+
+def _stale_egress_claim_offenders(text: str, document: str) -> list[str]:
+    """Every line claiming a hostname connect or an accepted rebind window."""
+    offenders: list[str] = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        for pattern in _STALE_EGRESS_CLAIMS:
+            if pattern.search(raw):
+                offenders.append(f"{document}:{number}: stale egress claim {raw.strip()!r}")
+                break
+    return offenders
+
+
+def test_live_documents_claim_no_https_hostname_connect_or_rebind_window() -> None:
+    """The egress proxy dials the validated IP; no current doc may say otherwise."""
+    documents = _live_documents()
+    assert documents, "the live-document roster resolved to nothing"
+    failures = [
+        hit
+        for relative in documents
+        for hit in _stale_egress_claim_offenders(_read(REPO_ROOT / relative), relative)
+    ]
+    assert not failures, "; ".join(failures)
+
+
+def test_egress_claim_gate_bites_a_reintroduced_rebind_residual() -> None:
+    """Restoring the retired S1 wording reds, naming the document and line."""
+    planted = (
+        "- **S1 — HTTPS DNS rebind window.** Browser navigation\n"
+        "  lets the browser connect by hostname between check and connect.\n"
+    )
+    offenders = _stale_egress_claim_offenders(planted, "README.md")
+    assert any(hit.startswith("README.md:1:") for hit in offenders), offenders
 
 
 def _scratch_ownership(root: Path, owner: str, claim_owner: str) -> None:

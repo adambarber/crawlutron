@@ -12,7 +12,7 @@ import re
 import sys
 from functools import cache
 
-from scripts.doc_blocks import fenced_body, replace_fenced_body
+from scripts.doc_blocks import bounds_or_problem, fenced_body, replace_fenced_body
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -100,16 +100,14 @@ def _assigns(node: ast.Assign, symbol: str) -> bool:
 
 
 def _fenced_body_safe(document: str) -> tuple[str | None, str | None]:
-    """The document without its fenced index block and None, or (None, problem) when fence is missing."""
+    """The document without its fenced index block and None, or (None, problem)."""
     marker = document.find(HEADER)
     if marker < 0:
         return document, None
-    try:
-        opening = document.index(FENCE, marker) + len(FENCE)
-        closing = document.index(FENCE, opening) + len(FENCE)
-    except ValueError:
-        return None, "fence is missing"
-    return document[:marker] + document[closing:], None
+    bounds, problem = bounds_or_problem(document, HEADER, FENCE)
+    if bounds is None:
+        return None, problem
+    return document[:marker] + document[bounds[1] + len(FENCE) :], None
 
 
 def _span(start: str, end: str) -> tuple[int, ...]:
@@ -180,7 +178,7 @@ def _symbol_like(name: str, backticked: bool, relative: str, document: str) -> b
         or (name[0].isupper() and any(char.isupper() for char in name[1:]))
         or "_" in name
         or bool(_defined_lines(relative, name))
-        or (HEADER in document and f"| `{name}` |" in index_block(document))
+        or (HEADER in document and f"| `{name}` |" in (index_block(document) or ""))
     )
 
 
@@ -238,12 +236,12 @@ def render_index(document: str) -> str:
     return "\n".join(rows)
 
 
-def index_block(document: str) -> str:
+def index_block(document: str) -> str | None:
     """The index block already present in the document (its fenced body)."""
     return fenced_body(document, HEADER, FENCE)
 
 
-def render_into(document: str) -> str:
+def render_into(document: str) -> str | None:
     """The document with its symbol-index block replaced by the rendered table."""
     return replace_fenced_body(document, HEADER, FENCE, render_index(document))
 
@@ -257,14 +255,18 @@ def main(argv: list[str]) -> int:
             for offender in offenders:
                 print(offender)
             return 1
-        before = set(_INDEX_SYMBOL.findall(index_block(text))) if HEADER in text else set()
+        rendered = render_into(text)
+        if rendered is None:
+            print(f"{DOC.name}: {HEADER!r} block is missing")
+            return 1
+        before = set(_INDEX_SYMBOL.findall(index_block(text) or "")) if HEADER in text else set()
         after = set(_INDEX_SYMBOL.findall(render_index(text)))
         body, _ = _fenced_body_safe(text)
-        dropped = {symbol for symbol in before - after if symbol in body} if body else set()
+        dropped = {symbol for symbol in before - after if symbol in (body or "")} if body else set()
         if dropped:
             print(f"render would drop cited index rows: {sorted(dropped)}")
             return 1
-        pathlib.Path(DOC).write_text(render_into(text), encoding="utf-8")
+        pathlib.Path(DOC).write_text(rendered, encoding="utf-8")
         print(f"rewrote {DOC}")
         return 0
     print(render_index(text))

@@ -6,10 +6,13 @@ long after they were deleted, and cited live symbols at dead line numbers.
 
 from __future__ import annotations
 
+import io
 import pathlib
+import sys
 
 import pytest
 
+from scripts.doc_blocks import bounds_or_problem, fenced_body, replace_fenced_body
 from scripts.gen_ssrf_symbol_index import DOC, defects, index_block, main, render_index, render_into
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
@@ -40,7 +43,9 @@ def test_the_symbol_index_block_matches_the_citations() -> None:
 
 def test_the_index_is_not_empty() -> None:
     """A doc with no attributions would pass vacuously; the index must carry rows."""
-    rows = index_block(_document()).splitlines()
+    block = index_block(_document())
+    assert block is not None
+    rows = block.splitlines()
     assert len(rows) > 10, f"the symbol index has {len(rows)} row(s); re-ground it in the doc"
 
 
@@ -103,15 +108,20 @@ def test_an_escape_shaped_attribution_is_a_defect(document: str) -> None:
 def test_each_formerly_skipped_attribution_is_in_the_index(symbol: str) -> None:
     """The three attributions the basename map dropped (two ambiguous, one misformed)
     are index rows, so no attribution can vanish without a defect."""
-    assert f"| `{symbol}` |" in index_block(_document()), symbol
+    block = index_block(_document())
+    assert block is not None
+    assert f"| `{symbol}` |" in block, symbol
 
 
 def test_render_into_rewrites_a_stale_index() -> None:
     """The advertised repair path repairs: a mangled row is regenerated, not kept."""
     stale = _document().replace("| `classify` |", "| `classifx` |")
     repaired = render_into(stale)
-    assert index_block(repaired) == render_index(stale)
-    assert "| `classify` |" in index_block(repaired)
+    assert repaired is not None
+    block = index_block(repaired)
+    assert block is not None
+    assert block == render_index(stale)
+    assert "| `classify` |" in block
 
 
 def test_the_render_mode_writes_the_document(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,12 +201,35 @@ def test_a_missing_index_fence_is_a_defect_not_a_crash(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A header without its fence is reported as a document defect, main([]) returns 1."""
-    assert defects("## Symbol index\n"), "defects must report the missing fence"
+    offenders = defects("## Symbol index\n")
+    assert offenders, "defects must report the missing fence"
+    assert any(DOC.name in offender for offender in offenders), (
+        f"defects must name {DOC.name}; got {offenders}"
+    )
     target = tmp_path / "architecture-ssrf.md"
     target.write_text("## Symbol index\n", encoding="utf-8")
     monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
     rc = main([])
     assert rc == 1, f"main([]) must return 1 when fence is missing, got {rc}"
+
+
+def test_main_render_refuses_headerless_valid_doc(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``main(["--render"])`` on a headerless-but-valid doc returns a named defect, not a traceback."""
+    target = tmp_path / "architecture-ssrf.md"
+    target.write_text("some valid doc with no symbol index header\n", encoding="utf-8")
+    monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
+    captured = io.StringIO()
+    old, sys.stdout = captured, captured
+    try:
+        rc = main(["--render"])
+        output = captured.getvalue()
+    finally:
+        sys.stdout = old
+    assert rc == 1, f"main(['--render']) must return 1 when header is missing, got {rc}"
+    assert "Traceback" not in output
+    assert any(DOC.name in offender for offender in output.splitlines())
 
 
 def test_line_less_prose_is_not_an_attribution() -> None:
@@ -269,3 +302,45 @@ def test_the_retired_symbols_are_gone_from_the_tree(symbol: str) -> None:
         if symbol in text
     ]
     assert not hits, f"{symbol} reappeared in {hits}"
+
+
+_HEADER = "## Symbol index"
+_FENCE = "```"
+_BLOCK = f"{_HEADER}\n\n{_FENCE}\n| row |\n{_FENCE}\n\ntrailing prose\n"
+_BROKEN = (
+    "no header at all\n",
+    f"{_HEADER}\n\n{_FENCE}\n| row |\n",
+    f"{_FENCE}\n| row |\n{_FENCE}\n{_HEADER}\n",
+)
+
+
+def test_the_bounds_door_returns_the_block_span_and_no_problem() -> None:
+    """The one bounds computation both scripts share names the body span."""
+    opening = _BLOCK.index(_FENCE) + len(_FENCE)
+    closing = _BLOCK.index(_FENCE, opening)
+    assert bounds_or_problem(_BLOCK, _HEADER, _FENCE) == ((opening, closing), None)
+
+
+@pytest.mark.parametrize("document", _BROKEN)
+def test_every_broken_document_returns_a_named_problem(document: str) -> None:
+    """The bounds door never raises, and names the fault it found."""
+    bounds, problem = bounds_or_problem(document, _HEADER, _FENCE)
+    assert bounds is None and problem, (bounds, problem)
+
+
+@pytest.mark.parametrize("document", _BROKEN)
+def test_the_body_and_replace_doors_return_none_on_a_broken_document(document: str) -> None:
+    """A caller with no block to edit gets ``None``; it never sees a ``ValueError``."""
+    assert fenced_body(document, _HEADER, _FENCE) is None
+    assert replace_fenced_body(document, _HEADER, _FENCE, "| new |") is None
+
+
+def test_the_body_door_excludes_the_fence_lines() -> None:
+    """The extracted body is the block's content, not the fence delimiters."""
+    assert fenced_body(_BLOCK, _HEADER, _FENCE) == "| row |"
+
+
+def test_the_replace_door_keeps_every_line_outside_the_block() -> None:
+    """Replacement touches the block's body only; the header and prose survive."""
+    replaced = replace_fenced_body(_BLOCK, _HEADER, _FENCE, "| new |")
+    assert replaced == f"{_HEADER}\n\n{_FENCE}\n| new |\n{_FENCE}\n\ntrailing prose\n"

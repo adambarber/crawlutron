@@ -42,22 +42,23 @@ route-level interception and hostname pinning.
 
 ## Per-fetch resolve + pin (pinned_dns.py, egress_proxy.py)
 
-`resolve_and_pin_host` (`pinned_dns.py:187`) resolves the host **once**, pins the
-resulting IP, and connects to that exact IP to defeat DNS-rebinding TOCTOU. It
-fails closed on every OS resolver fault (`pinned_dns.py:200-203`) and refuses a
-mixed public/private answer set (`pinned_dns.py:204-210`), matching the browser
+`resolve_and_pin_host` (`pinned_dns.py:187`) resolves the host **fresh on every
+call** and returns the exact IP the connection must dial. It fails closed on
+every OS resolver fault (`pinned_dns.py:200-203`) and refuses a mixed
+public/private answer set (`pinned_dns.py:204-210`), matching the browser
 ruling. Its only caller is the egress proxy, `admit_proxy_target`
 (`egress_proxy.py:68`), which dials the pinned IP through `_open_target`
-(`egress_proxy.py:459`) and keeps the logical hostname as `Host` and TLS SNI in
-`_with_logical_host` (`egress_proxy.py:205`), so identity travels with the pin
-(#574).
+(`egress_proxy.py:459`) and keeps the logical hostname only for the `Host`
+header and TLS SNI, rewritten by `_with_logical_host` (`egress_proxy.py:205`),
+so identity travels with the pin (#574). There is no second resolution at
+connect time: the dialed address is the one that was validated.
 
 The validation path reuses a short-TTL cache, `_DNS_TTL` (`pinned_dns.py:66`) =
 60.0, read and filled inside `_resolve_ips` (`pinned_dns.py:123-137`) when
 `use_cache=True`; the pinning path deliberately does **not**: `_resolve_ips`
 (`pinned_dns.py:123`) is called with `use_cache=False` (`pinned_dns.py:199`), so
-a rebind inside the TTL cannot bypass SSRF — a cached IP never bypasses the
-guard through a TOCTOU (`pinned_dns.py:126`).
+every pinned connection is validated against the answer the resolver returns at
+that moment, and a cached answer never reaches the pin (`pinned_dns.py:126`).
 
 Proof: `tests/transport/test_dns_cache.py:25-35` shows the pin path resolves
 fresh each call (`calls["n"] == 2`), and
@@ -95,9 +96,11 @@ stripping) and `:90-100` (same-origin credentials kept).
 
 S4 (#1364) routes browser egress through the loopback CONNECT egress proxy at
 launch: `browser_kwargs` (`driver_config.py:149`) sets launch-level `proxy`, so
-the browser never resolves target hostnames. The proxy resolves, applies HostPolicy/SSRF
-checks, pins the IP, and dials — closing the browser DNS-rebind residual
-(#991) by construction.
+the browser never resolves target hostnames. The proxy admits the authority,
+resolves fresh, validates every answer public, and dials that exact IP; the
+hostname survives only as `Host` and TLS SNI. The browser performs no
+connect-time lookup of its own, so its connection can never diverge from the
+validated address (#991).
 
 `make_ssrf_route_handler` (`browser_targets.py:48`) remains a fail-closed
 per-request NormalizedUrl admission complement: it aborts non-network,

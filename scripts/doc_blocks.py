@@ -3,30 +3,40 @@
 from __future__ import annotations
 
 
-def _bounds(document: str, header: str, fence: str) -> tuple[int, int]:
-    """The first fenced block's body bounds after ``header``: ``(opening, closing)``."""
-    start = document.index(header)
-    opening = document.index(fence, start) + len(fence)
-    closing = document.index(fence, opening)
-    return opening, closing
-
-
-def fenced_body(document: str, header: str, fence: str) -> str:
-    """The body of the first fenced block after ``header``, fence lines excluded."""
-    opening, closing = _bounds(document, header, fence)
-    return document[opening:closing].strip("\n")
-
-
-def fenced_body_or_problem(document: str, header: str, fence: str) -> tuple[str | None, str | None]:
-    """The fenced block body and None on success, or (None, problem) on failure."""
+def bounds_or_problem(
+    document: str, header: str, fence: str
+) -> tuple[tuple[int, int], None] | tuple[None, str]:
+    """The first fenced block's bounds, or a problem string on failure."""
     try:
-        opening, closing = _bounds(document, header, fence)
-        return document[opening:closing].strip("\n"), None
+        start = document.index(header)
+    except ValueError:
+        return None, f"missing {header!r}"
+    try:
+        opening = document.index(fence, start) + len(fence)
     except ValueError:
         return None, "fence is missing"
+    try:
+        closing = document.index(fence, opening)
+    except ValueError:
+        return None, "fence is missing"
+    return (opening, closing), None
 
 
-def replace_fenced_body(document: str, header: str, fence: str, body: str) -> str:
-    """``document`` with the first fenced block after ``header`` replaced by ``body``."""
-    opening, closing = _bounds(document, header, fence)
-    return document[:opening] + "\n" + body.strip("\n") + "\n" + document[closing:]
+def fenced_body(document: str, header: str, fence: str) -> str | None:
+    """The body of the first fenced block after ``header``, fence lines excluded.
+
+    Returns ``None`` when the header or fence is not found.
+    """
+    bounds, _problem = bounds_or_problem(document, header, fence)
+    return None if bounds is None else document[bounds[0] : bounds[1]].strip("\n")
+
+
+def replace_fenced_body(document: str, header: str, fence: str, body: str) -> str | None:
+    """``document`` with the first fenced block after ``header`` replaced by ``body``.
+
+    Returns ``None`` when the header or fence is not found.
+    """
+    bounds, _problem = bounds_or_problem(document, header, fence)
+    if bounds is None:
+        return None
+    return document[: bounds[0]] + "\n" + body.strip("\n") + "\n" + document[bounds[1] :]

@@ -64,8 +64,8 @@ def render_layout() -> str:
     return "\n".join(rows)
 
 
-def layout_block(document: str) -> str:
-    """README's fenced layout block body (without the fence lines)."""
+def layout_block(document: str) -> str | None:
+    """README's fenced layout block body (without the fence lines), or None when absent."""
     return fenced_body(document, HEADER, FENCE)
 
 

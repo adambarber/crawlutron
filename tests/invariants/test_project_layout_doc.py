@@ -24,8 +24,10 @@ _README = REPO_ROOT / "README.md"
 
 
 def _block() -> str:
-    """The live README layout block."""
-    return layout_block(read_file_text(_README))
+    """The live README layout block; a missing block is a named failure."""
+    block = layout_block(read_file_text(_README))
+    assert block is not None, "README has no project-layout block"
+    return block
 
 
 def _tokens(block: str) -> list[str]:
