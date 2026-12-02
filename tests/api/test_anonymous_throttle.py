@@ -9,6 +9,7 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -23,8 +24,6 @@ from crawlutron_rest.api.throttle import (
     throttle_anonymous_surfaces,
 )
 from tests._clocks import ClockState, arrange_clock
-
-_ANON_CAP = 1024
 
 
 def _burst(throttle: Throttle, remote: str | None, count: int) -> int:
@@ -71,21 +70,6 @@ def test_no_client_ip_shares_one_fixed_bucket():
     _state, throttle = _throttle_on_arranged_time()
     assert _burst(throttle, None, ANON_MAX_REQUESTS) == 0
     assert _burst(throttle, None, 1) == 1
-
-
-def test_lru_eviction_is_bounded_and_never_resets_an_active_ip():
-    """Attacker IP rotation beyond capacity evicts the QUIESCENT victim: memory is bounded at capacity, and
-    an ip touched DURING the flood (MRU on every touch) keeps its accumulated ledger -- its next touch
-    still refuses past budget, where a reset ledger would admit it.
-    """
-    _state, throttle = _throttle_on_arranged_time()
-    assert _burst(throttle, "10.0.0.1", ANON_MAX_REQUESTS) == 0
-    for i in range(_ANON_CAP):
-        throttle.check_anon(f"10.1.{i // 256}.{i % 256}")
-        with pytest.raises(Throttled) as raised:
-            throttle.check_anon("10.0.0.1")
-        assert raised.value.refusal_status == 429
-    assert throttle.residence() <= _ANON_CAP
 
 
 def test_residence_is_the_probe_door():
@@ -483,6 +467,9 @@ async def test_garbage_key_still_burns_anonymous_ip_bucket():
     """
     process_state_reset()
     request = _built_request("/v1/jobs", {"x-api-key": "garbage-key"})
+    # An unwired app would make _verified short-circuit to False, hiding the mutant
+    # where a stored caller is waved through; the store must actually be consulted.
+    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(caller_key_store=_UnprovenStore()))
 
     async def call_next(_request: Request) -> str:
         return "passed"
@@ -492,3 +479,10 @@ async def test_garbage_key_still_burns_anonymous_ip_bucket():
         assert result == "passed"
     refused = await throttle_anonymous_surfaces(request, call_next)
     assert refused.status_code == 429
+
+
+class _UnprovenStore:
+    """A caller-key store that proves no presented body: the invalid-key path."""
+
+    async def akey_body_proven(self, key: str) -> bool:
+        return False

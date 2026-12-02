@@ -75,6 +75,7 @@ live settings/env code — `packages/safe-url/src/safe_url/host_policy.py`,
 | Variable | Default | Weakened when | Effect |
 | -------- | ------- | ------------- | ------ |
 | `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | unset | `1` | Disables the SSRF private-target guard: caller URLs may reach private, loopback, and link-local addresses including cloud metadata endpoints. Logs a `SSRF private-target guard DISABLED` WARNING. |
+| `CRAWLUTRON_TRUSTED_PROXY_HOPS` | `0` | `N` > 0 | Trusts the rightmost `X-Forwarded-For` entry N hops back as the anonymous meter's client identity. Correct only when exactly N reverse proxies front the service; at `0` the direct peer is used and no forwarded header is read. Logs a `trusted proxy hops ENABLED` WARNING. |
 
 ### Ordinary operational knobs
 
@@ -540,6 +541,7 @@ defaults shown):
 | `CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS` | `30` | Default per-request timeout. |
 | `CRAWLUTRON_DEFAULT_MAX_RETRIES` | `5` | Default retry count. |
 | `CRAWLUTRON_RESPECT_ROBOTS` | `true` | Respect robots.txt by default. |
+| `CRAWLUTRON_TRUSTED_PROXY_HOPS` | `0` | Reverse-proxy hops the anonymous per-IP meter trusts. `0` keys on the direct peer and reads no forwarded header; `N` keys on the rightmost `X-Forwarded-For` entry N hops back. Set it only when exactly N proxies front the service. |
 | `CRAWLUTRON_ALLOWED_HOSTS` | `""` | Optional host allowlist (comma-separated suffix match; case, IDNA, and port normalized). |
 | `CRAWLUTRON_DENIED_HOSTS` | `""` | Optional host denylist (comma-separated suffix match; deny wins over allow). |
 | `CRAWLUTRON_ALLOWED_PORTS` | `""` | Optional destination-port allowlist (comma-separated). Empty keeps 80/443 plus any port outside the default deny set; non-empty admits only 80/443 and the listed ports. |

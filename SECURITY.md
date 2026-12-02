@@ -99,6 +99,24 @@ It is a powerful SSRF-enabled service that:
   door. Related residual: a webhook announcement whose in-flight delivery set
   is at `DELIVERIES_CAP` is dropped (logged `webhook_delivery_refused_at_cap`)
   and not retried until the watch's state changes again.
+- **S5b — the anonymous meter keys on the direct peer unless a proxy hop is
+  declared (#981, #741).** `packages/rest/src/crawlutron_rest/api/throttle.py`
+  meters anonymous traffic per client address, and the bucket ledger fails
+  CLOSED at 1024 live buckets: churn refuses the new caller rather than
+  evicting an active bucket, so a flood cannot reset a spent budget. With
+  `CRAWLUTRON_TRUSTED_PROXY_HOPS=0` (default) the key is the direct peer and no
+  forwarded header is read. Setting N>0 trusts the rightmost `X-Forwarded-For`
+  entry N hops back -- correct only when exactly N proxies front the service.
+  Residuals: a proxy that FORWARDS a client-supplied `X-Forwarded-For`
+  (instead of replacing it) collapses callers into one bucket or lets a caller
+  forge one, and IPv6 rotation inside one /64 defeats a per-address bucket. Both
+  are deployment responsibilities: keep N exact, strip client forwarded headers
+  at the edge, and rate-limit IPv6 at the proxy. One residual is out of the
+  meter's reach: the key-verify ladders (`get_caller_identity`,
+  `get_keys_caller`, and the operator guard in `route_layer.py`) key their
+  failure buckets on the direct peer, so at N>0 five wrong key bodies from one
+  client put the whole proxy's address into a 60-second cooldown and lock out
+  every client behind it.
 - **S5 — caller key secrets are verified with salted PBKDF2-SHA256.** Issued
   secrets embed their key id (`ck_<key_id>.<body>`, 256-bit-entropy body via
   `secrets.token_urlsafe(32)`). At rest the key row stores a salted

@@ -1,7 +1,7 @@
-"""Unified throttle chokepoint (#941): anonymous + key-verify metering.
+"""Unified throttle chokepoint (#941): one metering plane for every externally-reachable surface.
 
-Single class, single singleton, shared store — one metering plane for every
-externally-reachable surface and every pre-auth key-verify path.
+The anonymous key is the direct peer, or the X-Forwarded-For entry the declared hop count names;
+the ledger fails closed at its cap. Residuals: proxy collapse and IPv6 /64 rotation (#741).
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 from fastapi.responses import JSONResponse
 
@@ -18,7 +19,8 @@ from crawlutron.service.errors import DomainError, KeyVerifyThrottled
 from crawlutron.service.meter_ledger import MeterLedger, register_shared_meter
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.coordination_throttle_store import CoordinationThrottleStore
-from crawlutron_rest.api.credentials import is_operator, presented_key, remote_host
+from crawlutron_rest.api.client_identity import metered_peer
+from crawlutron_rest.api.credentials import is_operator, presented_key
 from crawlutron_rest.api.throttle_store_ownership import admit_bound, drop_bound
 
 __all__ = [
@@ -154,22 +156,34 @@ class Throttle(MeterLedger):
         with self._lock:
             now = self._clock()
             bucket = self._anon_buckets.get(key)
-            if bucket is not None:
+            if bucket is None:
+                bucket = self._anon_admit_new(key, now)
+            else:
                 self._anon_buckets.move_to_end(key)
                 if now - bucket.window_started > _ANON_WINDOW:
                     bucket.count = 0
                     bucket.window_started = now
-            else:
-                bucket = self._anon_evict_or_mint(now)
-                self._anon_buckets[key] = bucket
             bucket.count += 1
             if bucket.count > ANON_MAX_REQUESTS:
                 self._refuse_anon()
 
-    def _anon_evict_or_mint(self, now: float) -> _AnonBucket:
+    def _anon_admit_new(self, key: str, now: float) -> _AnonBucket:
+        """Admit and register a fresh bucket for ``key``, or refuse when all windows are live.
+
+        At the cap only expired windows are reclaimed; an active bucket is never
+        evicted, so IP churn cannot reset a peer's spent budget into a fresh one.
+        """
         while len(self._anon_buckets) >= _ANON_CAP:
-            self._anon_buckets.popitem(last=False)
-        return _AnonBucket(count=0, window_started=now)
+            expired = next(
+                (k for k, b in self._anon_buckets.items() if now - b.window_started > _ANON_WINDOW),
+                None,
+            )
+            if expired is None:
+                self._refuse_anon()
+            del self._anon_buckets[expired]
+        bucket = _AnonBucket(count=0, window_started=now)
+        self._anon_buckets[key] = bucket
+        return bucket
 
     def _consume_res(self, key: str, now: float) -> bool | None:
         with self._lock:
@@ -200,7 +214,7 @@ class Throttle(MeterLedger):
         if not granted:
             self._refuse_anon()
 
-    def _refuse_anon(self) -> None:
+    def _refuse_anon(self) -> NoReturn:
         from crawlutron.runtime.metrics import get_metrics
 
         get_metrics().record_anonymous_throttle_refusal()
@@ -412,7 +426,7 @@ async def throttle_anonymous_surfaces(request, call_next):
     if path in _OPERATOR_METERED_EXACT and is_operator(request):
         return await call_next(request)
     try:
-        await shared_throttle().acheck_anon(remote_host(request))
+        await shared_throttle().acheck_anon(metered_peer(request))
     except Throttled as t:
         return _refuse(path, t)
     return await call_next(request)
