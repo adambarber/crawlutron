@@ -38,7 +38,7 @@ exposed via the API contract.
 | Variable | Default | Effect |
 |---|---|---|
 | `CRAWLUTRON_WORKERS` | 1 | uvicorn workers (the service app resolves it) |
-| `CRAWLUTRON_GLOBAL_CONCURRENCY` | _(internal default `4`; env-overridable floor)_ | Concurrency floor for the recursive dispatcher; self-managed by the resource guard |
+| `CRAWLUTRON_GLOBAL_CONCURRENCY` | _(RAM-derived; floor 1, bounded by the derived HTTP concurrency)_ | Concurrency floor for the recursive dispatcher; self-managed by the resource guard |
 | `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | `2` | Per-host parallel crawls |
 | `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | `500` | Delay between same-domain jobs |
 | `CRAWLUTRON_MAX_BATCH_SIZE` | `50` | Max URLs per request |

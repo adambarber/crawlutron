@@ -40,7 +40,8 @@ It is a powerful SSRF-enabled service that:
 - Pins the browser navigation IP and re-validates post-redirect URLs.
 - Caps request bodies (16 MiB), decompressed responses (derived from the
   RAM budget divided by derived concurrency and workers, with a 256 KiB
-  floor and a caller-tunable ceiling up to 1 GiB), CSS/XPath
+  floor and a 10 MiB default ceiling, and a caller-tunable hard ceiling
+  up to 1 GiB), CSS/XPath
   selector runtime (2 s default, `CRAWLUTRON_EXTRACTION_SELECTOR_TIMEOUT`),
   and HTML-size-to-lxml input (4 MiB) so a malicious
   input cannot exhaust memory or pin a worker.

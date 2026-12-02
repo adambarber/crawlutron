@@ -327,7 +327,7 @@ class TestEngineChainEdges:
         )
         assert any(d == "example.com" and abs(s - 2.0) < 1e-6 for d, s in calls), calls
 
-    def test_effective_max_content_length_scales(self):
+    def test_effective_max_content_length_scales(self, monkeypatch):
         """Per-page cap shrinks as concurrency rises, floor
         respected, explicit policy value wins."""
         from crawlutron.transport.content_cache_key import effective_max_content_length
@@ -354,6 +354,14 @@ class TestEngineChainEdges:
             ),
         )
         assert effective_max_content_length(CrawlPolicyLimits()) == expected
+        # The worker factor is load-bearing: with 2 workers the cap is smaller,
+        # so a mutant deleting * worker_count() cannot survive on the default 1.
+        monkeypatch.setenv("CRAWLUTRON_WORKERS", "2")
+        two_workers = effective_max_content_length(CrawlPolicyLimits())
+        monkeypatch.setenv("CRAWLUTRON_WORKERS", "1")
+        assert two_workers < effective_max_content_length(CrawlPolicyLimits()), (
+            "deleting * worker_count() survives when workers=1"
+        )
         # High concurrency shrinks the cap.
         small = effective_max_content_length(CrawlPolicyLimits(), global_concurrency=400)
         assert small < DEFAULT_MAX_CONTENT_LENGTH_BYTES
