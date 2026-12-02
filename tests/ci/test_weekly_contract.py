@@ -220,17 +220,29 @@ def test_weekly_invokes_only_flags_from_the_pinned_mutmut_cli(tmp_path: Path) ->
     assert not offenders, offenders
 
 
-def test_mutmut_flag_guard_names_a_reintroduced_two_x_flag(tmp_path: Path) -> None:
-    """Bite: a planted 2.x flag is refused by name against the pinned CLI."""
-    planted = {
+def test_mutmut_guard_names_a_reintroduced_two_x_flag_and_command(tmp_path: Path) -> None:
+    """Bite: planted 2.x flags AND commands are refused by name against the pin."""
+    planted_flag = {
         "jobs": {"weekly": {"steps": [{"run": ".venv/bin/mutmut run --paths-to-mutate tests/invariants"}]}}
     }
     commands, flags = _mutmut_cli_surface(tmp_path)
-    assert list(_mutmut_argument_lists(planted)) == [["run", "--paths-to-mutate", "tests/invariants"]]
+    assert list(_mutmut_argument_lists(planted_flag)) == [["run", "--paths-to-mutate", "tests/invariants"]]
     assert "run" in commands and "--paths-to-mutate" not in flags["run"]
-    offenders = _mutmut_flag_offenders(planted, commands, flags)
+    offenders = _mutmut_flag_offenders(planted_flag, commands, flags)
     assert len(offenders) == 1, offenders
     assert "--paths-to-mutate" in offenders[0], offenders
+
+    planted_command = {
+        "jobs": {"weekly": {"steps": [{"run": ".venv/bin/mutmut junitxml --mutation-path tests/invariants"}]}}
+    }
+    assert list(_mutmut_argument_lists(planted_command)) == [
+        ["junitxml", "--mutation-path", "tests/invariants"]
+    ]
+    assert "junitxml" not in commands
+    offenders = _mutmut_flag_offenders(planted_command, commands, flags)
+    assert len(offenders) == 1, offenders
+    assert "unknown mutmut command" in offenders[0], offenders
+    assert "junitxml" in offenders[0], offenders
 
 
 def test_weekly_has_no_broken_mutation_job() -> None:
