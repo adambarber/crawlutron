@@ -5,8 +5,9 @@ edge handing a name or value to a transport refuses all C0 controls plus DEL.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
+
+from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 
 __all__ = [
     "reject_injectable_header_name",
@@ -16,12 +17,12 @@ __all__ = [
 
 #: The RFC 7230 CTL set: every C0 control plus DEL. Any can corrupt HTTP
 #: framing in some lenient parser; multibyte text stays a legal header value.
-_INJECTABLE = re.compile(r"[\x00-\x1f\x7f]")
+_INJECTABLE = compile_bounded(r"[\x00-\x1f\x7f]")
 
 
 def reject_injectable_header_name(name: str) -> None:
     """Raise ValueError when the header NAME could smuggle bytes onto the wire."""
-    if _INJECTABLE.search(name):
+    if match_bounded(_INJECTABLE, name):
         raise ValueError(
             f"header name '{name}' is not permitted: control bytes can smuggle extra headers onto the wire"
         )
@@ -32,7 +33,7 @@ def reject_injectable_header_value(name: str, value: str) -> None:
     header ``name`` rides the refusal so a caller with many headers can
     bisect the offender.
     """
-    if _INJECTABLE.search(value):
+    if match_bounded(_INJECTABLE, value):
         raise ValueError(
             f"header '{name}' value is not permitted: control bytes can smuggle extra headers onto the wire"
         )

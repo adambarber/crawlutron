@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import csv
 import io
-import re
 from typing import cast
 
 from lxml import etree
@@ -21,11 +20,16 @@ from crawlutron_extract.json_door import (
     parse_json,
 )
 from crawlutron_extract.limits import _apply_caps, _empty_result
+from safe_url.safe_regex import (
+    DEFAULT_MATCH_TIMEOUT_SECONDS,
+    compile_bounded,
+    match_bounded,
+)
 
 __all__ = ["extract_text_format"]
 
 #: DOCTYPE must be refused: never expand external entities (XML bomb).
-_DOCTYPE_RE = re.compile(r"<!DOCTYPE\s", re.IGNORECASE)
+_DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
 _JSON_DEPTH_REFUSED_FLAG = "json_depth_refused"
 _JSON_PARSE_ERROR_FLAG = "json_parse_error"
 
@@ -209,7 +213,7 @@ def _extract_xml(content: str, limits) -> dict[str, object]:
     flags: list[str] = []
 
     truncated = False
-    if _DOCTYPE_RE.search(content):
+    if match_bounded(_DOCTYPE_RE, content):
         flags.append("xml_dtd_refused")
         return _empty_result("xml_dtd_refused", ["xml_dtd_refused"])
 
@@ -225,7 +229,14 @@ def _extract_xml(content: str, limits) -> dict[str, object]:
     )
     # The caller already decoded bytes; drop a stale encoding declaration so
     # lxml cannot mis-decode the re-encoded text.
-    body = re.sub(r"^\s*<\?xml[^>]*\?>", "", content, count=1)
+    body = match_bounded(
+        compile_bounded(r"(?i)^\s*<\?xml[^>]*\?>"),
+        "",
+        content,
+        op="sub",
+        count=1,
+        timeout=DEFAULT_MATCH_TIMEOUT_SECONDS,
+    )
     try:
         root = etree.fromstring(body.encode("utf-8"), parser)
     except (etree.XMLSyntaxError, ValueError):

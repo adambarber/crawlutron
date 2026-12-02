@@ -56,6 +56,7 @@ graph LR
     config_settings --> vocabulary_limits
     config_settings --> sensing_pressure_memory
     config_settings_cache --> config_settings
+    config_sidecar --> safety_safe_regex
     delta --> _time
     delta --> models_crawl_result
     delta --> models_unified_crawl_result
@@ -425,6 +426,7 @@ graph LR
     runtime_worker_dispatch --> models_crawl_worker
     safety_egress_context --> config_env
     safety_header_authority --> vocabulary_identity
+    safety_header_values --> safety_safe_regex
     safety_json_safe --> models_json_value
     safety_json_safe --> url_redaction
     safety_safe_regex --> safe_regex
@@ -879,6 +881,7 @@ graph LR
     storage_watch_store --> normalized_url
     transport_body_decode --> charset_normalizer
     transport_body_decode --> models_content_metrics
+    transport_body_decode --> safety_safe_regex
     transport_browser --> config_env
     transport_browser --> config_settings
     transport_browser --> config_settings_cache
@@ -1046,6 +1049,7 @@ graph LR
     transport_fetch_helpers --> models_http_fetcher
     transport_fetch_helpers --> runtime_process_state
     transport_fetch_helpers --> safety_bounded_ttl
+    transport_fetch_helpers --> safety_safe_regex
     transport_fetch_helpers --> transport_body_decode
     transport_fetch_helpers --> transport_decompression
     transport_fetch_helpers --> vocabulary_limits
@@ -1060,6 +1064,7 @@ graph LR
     transport_fetch_policy --> models_http_fetch_result
     transport_fetch_policy --> models_http_fetcher
     transport_fetch_policy --> models_robots_diagnostics
+    transport_fetch_policy --> safety_safe_regex
     transport_fetch_policy --> transport_body_decode
     transport_fetch_policy --> transport_classification
     transport_fetch_policy --> transport_decompression
@@ -1278,13 +1283,16 @@ graph LR
     _extract --> pdf_pass
     _extract --> text_format
     _html_common --> limits
+    charset --> safe_regex
     css_match --> css_select
     css_match --> html_dom
     css_select --> _select_common
+    css_select --> safe_regex
     html_diagnostics --> _html_common
     html_diagnostics --> html_forms_frames
     html_diagnostics --> html_links
     html_diagnostics --> limits
+    html_diagnostics --> safe_regex
     html_forms_frames --> limits
     html_links --> _html_common
     html_links --> limits
@@ -1299,12 +1307,15 @@ graph LR
     html_text --> html_dom
     js_endpoints --> _html_common
     js_endpoints --> limits
+    js_endpoints --> safe_regex
     links --> _html_common
     links --> limits
     office --> limits
+    office --> safe_regex
     pagination --> _html_common
     pdf_pass --> limits
     pdf_pass --> pdfminer
+    pdf_pass --> safe_regex
     schema --> css_match
     schema --> css_select
     schema --> html_dom
@@ -1314,9 +1325,11 @@ graph LR
     sitemap --> _html_common
     sitemap --> limits
     sitemap --> text_format
+    sitemap --> safe_regex
     text_format --> json_door
     text_format --> limits
     text_format --> lxml
+    text_format --> safe_regex
     xpath_eval --> html_dom
     xpath_eval --> xpath_select
     xpath_select --> _select_common
@@ -1735,6 +1748,7 @@ graph LR
     normalized_url --> host_policy
     normalized_url --> port_policy
     normalized_url --> registrable_domain
+    normalized_url --> safe_regex
     normalized_url --> url_redaction
     registrable_domain --> address_class
     registrable_domain --> host_canonical

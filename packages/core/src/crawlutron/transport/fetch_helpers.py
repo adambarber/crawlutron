@@ -11,7 +11,6 @@ import contextlib
 import functools
 import html
 import inspect
-import re as _re
 from bisect import bisect_right as _bisect_right
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -21,6 +20,7 @@ from crawlutron.models.http_fetch_result import HttpFetchResult as HttpFetchResu
 from crawlutron.models.http_fetcher import HttpFetcher as HttpFetcher
 from crawlutron.runtime import process_state
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
+from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 from crawlutron.transport.body_decode import decode_body
 from crawlutron.transport.decompression import decompress_body as _decompress_body
 from crawlutron.vocabulary.limits import (
@@ -201,8 +201,8 @@ SITEMAP_CACHE: BoundedTTLCache[tuple[str, HostPolicy], tuple[list, str | None, s
 )
 
 
-_LOC_PATTERN = _re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", _re.IGNORECASE)
-_LASTMOD_PATTERN = _re.compile(r"<lastmod>\s*([^<]+)\s*</lastmod>", _re.IGNORECASE)
+_LOC_PATTERN = compile_bounded(r"(?i)<loc>\s*([^<\s]+)\s*</loc>")
+_LASTMOD_PATTERN = compile_bounded(r"(?i)<lastmod>\s*([^<]+)\s*</lastmod>")
 
 # Body size past which the lastmod association runs in a worker thread.
 _COLLECT_OFFLOAD_MIN_BYTES = 262_144
@@ -217,8 +217,12 @@ def _collect_page_entries(
 
     Matched by byte offsets so wrapped and bare entry shapes both parse; the
     ascending lastmod offsets bisect in, keeping large sitemaps linear."""
-    loc_items = [(m.start(), html.unescape(m.group(1))) for m in _LOC_PATTERN.finditer(text)]
-    lastmod_items = [(m.start(), m.group(1).strip()) for m in _LASTMOD_PATTERN.finditer(text)]
+    loc_items = [
+        (m.start(), html.unescape(m.group(1))) for m in match_bounded(_LOC_PATTERN, text, op="finditer")
+    ]
+    lastmod_items = [
+        (m.start(), m.group(1).strip()) for m in match_bounded(_LASTMOD_PATTERN, text, op="finditer")
+    ]
     # finditer yields ascending offsets, so these positions are already sorted.
     lastmod_positions = [pos for pos, _ in lastmod_items]
     text_end = len(text)
@@ -321,7 +325,7 @@ _INFLIGHT_SITEMAP: dict[tuple[str, HostPolicy], asyncio.Task[set]] = {}
 def _scan_sitemap_text(text: str) -> tuple[list[str], str]:
     """(locs, lowered) for one sitemap body -- the loop-blocking scan that
     large bodies offload."""
-    return [html.unescape(loc) for loc in _LOC_PATTERN.findall(text)], text.lower()
+    return [html.unescape(loc) for loc in match_bounded(_LOC_PATTERN, text, op="findall")], text.lower()
 
 
 def _cache_walk_result(

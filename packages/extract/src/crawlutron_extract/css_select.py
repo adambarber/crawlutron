@@ -6,8 +6,6 @@ pseudo selectors) into ``SelectorChain`` parts; matching lives in ``css_match``.
 
 from __future__ import annotations
 
-import re
-
 from crawlutron_extract._select_common import (
     SelectorError,
     _consume,
@@ -16,6 +14,7 @@ from crawlutron_extract._select_common import (
     _scan_ident,
     _skip_ws,
 )
+from safe_url.safe_regex import compile_bounded, match_bounded
 
 #: One parsed selector chain: simple selectors paired with the following combinator.
 #: A chain's last pair carries ``None``; a declaration may hold several chains.
@@ -198,8 +197,8 @@ def _parse_simple_selector(tokens: list[tuple[str, str]], pos: int) -> tuple[lis
     return parts, pos
 
 
-_AN_PLUS_B_RE = re.compile(r"^\s*([+-]?\d*)n(?:\s*([+-])\s*(\d+))?\s*$")
-_INTEGER_RE = re.compile(r"^\s*([+-]?\d+)\s*$")
+_AN_PLUS_B_RE = compile_bounded(r"^\s*([+-]?\d*)n(?:\s*([+-])\s*(\d+))?\s*$")
+_INTEGER_RE = compile_bounded(r"^\s*([+-]?\d+)\s*$")
 
 
 def _parse_an_plus_b(inner: str) -> tuple[int, int]:
@@ -209,10 +208,10 @@ def _parse_an_plus_b(inner: str) -> tuple[int, int]:
         return (2, 1)
     if text == "even":
         return (2, 2)
-    integer = _INTEGER_RE.fullmatch(text)
+    integer = match_bounded(_INTEGER_RE, text, op="fullmatch")
     if integer:
         return (0, int(integer.group(1)))
-    match = _AN_PLUS_B_RE.fullmatch(text)
+    match = match_bounded(_AN_PLUS_B_RE, text, op="fullmatch")
     if match:
         a_text = match.group(1)
         if a_text in ("", "+"):

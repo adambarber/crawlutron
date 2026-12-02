@@ -6,13 +6,13 @@ other way to build it. Host and site ride the value; ``raw`` is the text form.
 from __future__ import annotations
 
 import ipaddress
-import re
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from safe_url.host_canonical import idna_host
 from safe_url.host_policy import HostPolicy, host_egress_reason, host_policy_reason
 from safe_url.port_policy import PORT_SPACE
 from safe_url.registrable_domain import registrable_domain
+from safe_url.safe_regex import compile_bounded, match_bounded
 from safe_url.url_redaction import redact_url
 
 #: Tracking/ad/social-feed infrastructure: recorded as links, never enqueued; apex
@@ -109,12 +109,12 @@ def _bracketed_netloc(host: str, port: int | None) -> str:
 
 #: One C-level prefilter pass rejects raw C0 controls / DEL in a wire segment;
 #: the per-char walk it replaces keeps identical verdicts.
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CONTROL_CHAR_RE = compile_bounded(r"[\x00-\x1f\x7f]")
 
 
 def _reject_control_chars(text: str) -> None:
     """Refuse raw C0 controls and DEL in a wire segment (one C-level pass)."""
-    if _CONTROL_CHAR_RE.search(text) is not None:
+    if match_bounded(_CONTROL_CHAR_RE, text) is not None:
         raise ValueError("invalid_url")
 
 

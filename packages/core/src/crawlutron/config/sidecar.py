@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
-import re
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 from safe_url import HostPolicy
 
 if TYPE_CHECKING:
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 # Sidecar binds all interfaces (internal network) unless the operator names one.
 # INADDR_ANY is the deployment default; the ingress relay narrows it further.
 _ANY = ipaddress.IPv4Address(socket.INADDR_ANY)
-_HOST_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?\Z")
+_HOST_RE = compile_bounded(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?\Z")
 _EGRESS_PORT = 8888
 _INGRESS_PORT = 8765
 
@@ -72,7 +72,7 @@ class SidecarConfig:
         if bind_host != _ANY:
             raise ValueError("API_INGRESS_BIND_HOST must be 0.0.0.0")
         upstream_host = env.get("API_INGRESS_UPSTREAM_HOST", "crawlutron")
-        if not (len(upstream_host) <= 253 and _HOST_RE.fullmatch(upstream_host)):
+        if not (len(upstream_host) <= 253 and match_bounded(_HOST_RE, upstream_host, op="fullmatch")):
             raise ValueError(f"bad API_INGRESS_UPSTREAM_HOST {upstream_host!r}")
         return cls(
             bind_host=bind_host,

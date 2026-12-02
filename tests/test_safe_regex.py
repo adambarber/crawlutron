@@ -37,13 +37,12 @@ class TestCompileUntrusted:
 class TestMatchBounded:
     def test_benign_match_completes(self):
         compiled = compile_untrusted(r"https://(\w+)\.test/")
+        assert compiled is not None
         assert match_bounded(compiled, "https://foo.test/x")
-
-    def test_none_pattern_returns_none(self):
-        assert match_bounded(None, "anything") is None
 
     def test_fullmatch_and_match_ops(self):
         compiled = compile_untrusted(r"\d+")
+        assert compiled is not None
         assert match_bounded(compiled, "123", op="fullmatch")
         assert match_bounded(compiled, "a123b", op="search")
 
@@ -53,6 +52,7 @@ class TestMatchBounded:
         thread-abandoning engine leaves a worker -- so pin both, for every shape.
         """
         compiled = compile_untrusted(pattern)
+        assert compiled is not None
         threads_before = threading.active_count()
         with pytest.raises(RegexTimeout):
             match_bounded(compiled, text, timeout=0.05)
@@ -73,4 +73,5 @@ class TestMatchBounded:
     def test_matching_input_unaffected_by_timeout(self):
         # Same pattern, matching input: completes immediately (the bound must not degrade legitimate matches).
         compiled = compile_untrusted(r"(a|aa)+b")
+        assert compiled is not None
         assert match_bounded(compiled, "a" * 80 + "b", timeout=0.05)

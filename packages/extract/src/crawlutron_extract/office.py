@@ -6,42 +6,64 @@ Regex-based XML parsing; DTD/DOCTYPE refused; outputs bounded by limits.
 from __future__ import annotations
 
 import io
-import re
 import zipfile
 from collections.abc import Callable
 
 from crawlutron_extract.limits import ExtractLimits, _apply_caps, _empty_result
+from safe_url.safe_regex import (
+    DEFAULT_MATCH_TIMEOUT_SECONDS,
+    compile_bounded,
+    match_bounded,
+)
 
 __all__ = ["extract_office"]
 
 #: DOCTYPE must be refused: never expand external entities (XML bomb).
-_DOCTYPE_RE = re.compile(r"<!DOCTYPE\s", re.IGNORECASE)
+_DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
 
 #: XML entity declarations must be refused.
-_ENTITY_DECL_RE = re.compile(r"<!ENTITY\s", re.IGNORECASE)
+_ENTITY_DECL_RE = compile_bounded(r"(?i)<!ENTITY\s")
 
 #: WordprocessingML text elements.
-_WT_TEXT_RE = re.compile(r"<w:t[^>]*>([^<]*)</w:t>")
-_WT_PARA_RE = re.compile(r"<w:p[^>]*>.*?</w:p>", re.DOTALL)
-_WT_PSTYLE_RE = re.compile(r'<w:pStyle w:val="([^"]+)"')
-_WT_TBL_RE = re.compile(r"<w:tbl[^>]*>.*?</w:tbl>", re.DOTALL)
-_WT_TR_RE = re.compile(r"<w:tr[^>]*>.*?</w:tr>", re.DOTALL)
-_WT_TC_RE = re.compile(r"<w:tc[^>]*>.*?</w:tc>", re.DOTALL)
+_WT_TEXT_RE = compile_bounded(r"<w:t[^>]*>([^<]*)</w:t>")
+_WT_PARA_RE = compile_bounded(r"(?s)<w:p[^>]*>.*?</w:p>")
+_WT_PSTYLE_RE = compile_bounded(r'<w:pStyle w:val="([^"]+)"')
+_WT_TBL_RE = compile_bounded(r"(?s)<w:tbl[^>]*>.*?</w:tbl>")
+_WT_TR_RE = compile_bounded(r"(?s)<w:tr[^>]*>.*?</w:tr>")
+_WT_TC_RE = compile_bounded(r"(?s)<w:tc[^>]*>.*?</w:tc>")
 
 #: DrawingML text elements.
-_DRAWING_TEXT_RE = re.compile(r"<a:t[^>]*>([^<]*)</a:t>")
+_DRAWING_TEXT_RE = compile_bounded(r"<a:t[^>]*>([^<]*)</a:t>")
 
 #: SpreadsheetML inline strings and shared strings.
-_SST_TEXT_RE = re.compile(r"<t[^>]*>([^<]*)</t>")
-_SI_TEXT_RE = re.compile(r"<si[^>]*>(.*?)</si>", re.DOTALL)
+_SST_TEXT_RE = compile_bounded(r"<t[^>]*>([^<]*)</t>")
+_SI_TEXT_RE = compile_bounded(r"(?s)<si[^>]*>(.*?)</si>")
 
 #: SpreadsheetML cells: the t attribute decides what <v> means.
-_CELL_RE = re.compile(r"<c\b([^>]*)>(.*?)</c>", re.DOTALL)
-_CELL_TYPE_RE = re.compile(r'\bt="([^"]*)"')
-_CELL_TEXT_RE = re.compile(r"<t[^>]*>([^<]*)</t>")
+_CELL_RE = compile_bounded(r"(?s)<c\b([^>]*)>(.*?)</c>")
+_CELL_TYPE_RE = compile_bounded(r'\bt="([^"]*)"')
+_CELL_TEXT_RE = compile_bounded(r"<t[^>]*>([^<]*)</t>")
 
 #: XHTML text extraction (for EPUB).
-_XHTML_TEXT_RE = re.compile(r">([^<]*)<")
+_XHTML_TEXT_RE = compile_bounded(r">([^<]*)<")
+
+#: EPUB container OPF rootfile path.
+_OPF_ROOTFILE_RE = compile_bounded(r'rootfile[^>]+full-path="([^"]+)"')
+#: EPUB spine itemref idrefs.
+_SPINE_ITEMREF_RE = compile_bounded(r'<itemref[^>]+idref="([^"]+)"')
+#: EPUB manifest item tags.
+_MANIFEST_ITEM_RE = compile_bounded(r"<item\b[^>]*/?>")
+#: Manifest id and href attributes.
+_ID_ATTR_RE = compile_bounded(r'id="([^"]+)"')
+_HREF_ATTR_RE = compile_bounded(r'href="([^"]+)"')
+#: XLSX cell <v> values.
+_XLSX_V_RE = compile_bounded(r"<v>([^<]*)</v>")
+
+#: XML declaration / PI / comment / tag stripping patterns.
+_XML_DECL_RE = compile_bounded(r"<\?xml[^>]*\?>")
+_PI_RE = compile_bounded(r"<\?[^>]*\?>")
+_COMMENT_RE = compile_bounded(r"<!--[^>]*-->")
+_TAG_RE = compile_bounded(r"<[^>]*>")
 
 
 def _open_zip(content: bytes) -> zipfile.ZipFile | None:
@@ -93,10 +115,10 @@ def _check_no_dtd_or_entities(content: bytes, flags: list[str]) -> bool:
 def _strip_tags(xml_content: bytes) -> str:
     """Strip XML declaration, processing instructions, comments, tags; collapse whitespace."""
     text = xml_content.decode("utf-8", errors="replace")
-    text = re.sub(r"<\?xml[^>]*\?>", " ", text)
-    text = re.sub(r"<\?[^>]*\?>", " ", text)
-    text = re.sub(r"<!--[^>]*-->", " ", text)
-    text = re.sub(r"<[^>]*>", " ", text)
+    text = _XML_DECL_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+    text = _PI_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+    text = _COMMENT_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+    text = _TAG_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
     return " ".join(text.split())
 
 
@@ -158,17 +180,19 @@ def _docx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
     xml_str = xml.decode("utf-8", errors="replace")
     # The table sweep owns every paragraph inside a w:tbl: a cell's w:p is table
     # content, so the body sweep below must skip the spans the table sweep reads.
-    table_spans = [(match.start(), match.end()) for match in _WT_TBL_RE.finditer(xml_str)]
+    table_spans = [
+        (match.start(), match.end()) for match in match_bounded(_WT_TBL_RE, xml_str, op="finditer")
+    ]
     parts: list[str] = []
-    for para_match in _WT_PARA_RE.finditer(xml_str):
+    for para_match in match_bounded(_WT_PARA_RE, xml_str, op="finditer"):
         if any(start <= para_match.start() < end for start, end in table_spans):
             continue
         para_xml = para_match.group(0)
-        texts = _WT_TEXT_RE.findall(para_xml)
+        texts = match_bounded(_WT_TEXT_RE, para_xml, op="findall")
         if not texts:
             continue
         para_text = " ".join(texts)
-        pstyle_match = _WT_PSTYLE_RE.search(para_xml)
+        pstyle_match = match_bounded(_WT_PSTYLE_RE, para_xml)
         if pstyle_match:
             style = pstyle_match.group(1)
             if style == "Heading1":
@@ -182,15 +206,15 @@ def _docx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
         else:
             parts.append(para_text)
     # Extract tables
-    for tbl_match in _WT_TBL_RE.finditer(xml_str):
+    for tbl_match in match_bounded(_WT_TBL_RE, xml_str, op="finditer"):
         tbl_xml = tbl_match.group(0)
         table_rows: list[str] = []
-        for tr_match in _WT_TR_RE.finditer(tbl_xml):
+        for tr_match in match_bounded(_WT_TR_RE, tbl_xml, op="finditer"):
             tr_xml = tr_match.group(0)
             cell_texts: list[str] = []
-            for tc_match in _WT_TC_RE.finditer(tr_xml):
+            for tc_match in match_bounded(_WT_TC_RE, tr_xml, op="finditer"):
                 tc_xml = tc_match.group(0)
-                tc_texts = _WT_TEXT_RE.findall(tc_xml)
+                tc_texts = match_bounded(_WT_TEXT_RE, tc_xml, op="findall")
                 cell_texts.append(" ".join(tc_texts))
             if cell_texts:
                 table_rows.append(" | ".join(cell_texts))
@@ -211,7 +235,7 @@ def _pptx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
             if not _check_no_dtd_or_entities(slide_xml, flags):
                 return None
             slide_text = slide_xml.decode("utf-8", errors="replace")
-            parts = _DRAWING_TEXT_RE.findall(slide_text)
+            parts = match_bounded(_DRAWING_TEXT_RE, slide_text, op="findall")
             slide_text_content = " ".join(parts)
             if slide_text_content:
                 slide_num += 1
@@ -231,9 +255,9 @@ def _pptx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
 
 def _cell_values(body: str, cell_type: str, shared_strings: list[str]) -> list[str]:
     """One cell's text; only t="s" resolves <v> against the shared table."""
-    raw_values = re.findall(r"<v>([^<]*)</v>", body)
+    raw_values = match_bounded(_XLSX_V_RE, body, op="findall")
     if cell_type != "s":
-        inline = _CELL_TEXT_RE.findall(body)
+        inline = match_bounded(_CELL_TEXT_RE, body, op="findall")
         return inline if inline else raw_values
     values: list[str] = []
     for raw in raw_values:
@@ -257,7 +281,7 @@ def _xlsx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
         if not _check_no_dtd_or_entities(sst_xml, flags):
             return None
         sst_text = sst_xml.decode("utf-8", errors="replace")
-        shared_strings = _SST_TEXT_RE.findall(sst_text)
+        shared_strings = match_bounded(_SST_TEXT_RE, sst_text, op="findall")
 
     for name in zf.namelist():
         if name.startswith("xl/worksheets/sheet") and name.endswith(".xml"):
@@ -268,8 +292,8 @@ def _xlsx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
                 return None
             sheet_text = sheet_xml.decode("utf-8", errors="replace")
             cell_values: list[str] = []
-            for attrs, body in _CELL_RE.findall(sheet_text):
-                match = _CELL_TYPE_RE.search(attrs)
+            for attrs, body in match_bounded(_CELL_RE, sheet_text, op="findall"):
+                match = match_bounded(_CELL_TYPE_RE, attrs)
                 cell_type = match.group(1) if match else ""
                 cell_values.extend(_cell_values(body, cell_type, shared_strings))
             if cell_values:
@@ -284,9 +308,7 @@ def _epub_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
         return ""
     if not _check_no_dtd_or_entities(container_xml, flags):
         return None
-    opf_match = re.search(
-        r'rootfile[^>]+full-path="([^"]+)"', container_xml.decode("utf-8", errors="replace")
-    )
+    opf_match = match_bounded(_OPF_ROOTFILE_RE, container_xml.decode("utf-8", errors="replace"))
     if not opf_match:
         return ""
     opf_path = opf_match.group(1)
@@ -299,15 +321,15 @@ def _epub_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
     opf_text = opf_content.decode("utf-8", errors="replace")
 
     # Parse spine order
-    spine_items = re.findall(r'<itemref[^>]+idref="([^"]+)"', opf_text)
+    spine_items = match_bounded(_SPINE_ITEMREF_RE, opf_text, op="findall")
 
     # Parse manifest to get href for each id, flagging nav documents to skip.
     manifest: dict[str, str] = {}
     nav_ids: set[str] = set()
-    for m in re.finditer(r"<item\b[^>]*/?>", opf_text):
+    for m in match_bounded(_MANIFEST_ITEM_RE, opf_text, op="finditer"):
         tag = m.group(0)
-        id_match = re.search(r'id="([^"]+)"', tag)
-        href_match = re.search(r'href="([^"]+)"', tag)
+        id_match = match_bounded(_ID_ATTR_RE, tag)
+        href_match = match_bounded(_HREF_ATTR_RE, tag)
         if not id_match or not href_match:
             continue
         manifest[id_match.group(1)] = href_match.group(1)

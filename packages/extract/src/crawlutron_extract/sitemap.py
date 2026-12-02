@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-import re
-
 from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.text_format import _DOCTYPE_RE
 from safe_url import NormalizedUrl
+from safe_url.safe_regex import DEFAULT_MATCH_TIMEOUT_SECONDS, compile_bounded, match_bounded
 
 __all__ = ["extract_sitemap_locs"]
 
 #: Entity declarations share the DTD refusal of the existing XML path.
-_ENTITY_RE = re.compile(r"<!ENTITY\s", re.IGNORECASE)
-_LOC_RE = re.compile(r"<loc\b[^>]*>(.*?)</loc>", re.IGNORECASE | re.DOTALL)
-_SITEMAP_OPEN_RE = re.compile(r"<sitemap\b[^>]*>", re.IGNORECASE)
-_SITEMAP_CLOSE_RE = re.compile(r"</sitemap\s*>", re.IGNORECASE)
-_WHITESPACE_RE = re.compile(r"\s+")
+_ENTITY_RE = compile_bounded(r"(?i)<!ENTITY\s")
+_LOC_RE = compile_bounded(r"(?is)<loc\b[^>]*>(.*?)</loc>")
+_SITEMAP_OPEN_RE = compile_bounded(r"(?i)<sitemap\b[^>]*>")
+_SITEMAP_CLOSE_RE = compile_bounded(r"(?i)</sitemap\s*>")
+_WHITESPACE_RE = compile_bounded(r"\s+")
 
 
 def extract_sitemap_locs(
@@ -39,7 +38,7 @@ def extract_sitemap_locs(
         if len(xml.encode("utf-8")) > limits.max_input_bytes:
             return [], []
         text = xml
-    if _DOCTYPE_RE.search(text) or _ENTITY_RE.search(text):
+    if match_bounded(_DOCTYPE_RE, text) or match_bounded(_ENTITY_RE, text):
         return [], []
     page_locs: list[NormalizedUrl] = []
     sitemap_locs: list[NormalizedUrl] = []
@@ -48,12 +47,12 @@ def extract_sitemap_locs(
     # Walk sitemap open/close tags and <loc> matches in document order, tracking
     # sitemap nesting depth as one counter so each byte is examined once.
     events: list[tuple[int, str]] = []
-    loc_matches: list[re.Match[str]] = []
-    for m in _SITEMAP_OPEN_RE.finditer(text):
+    loc_matches: list = []
+    for m in match_bounded(_SITEMAP_OPEN_RE, text, op="finditer"):
         events.append((m.start(), "open"))
-    for m in _SITEMAP_CLOSE_RE.finditer(text):
+    for m in match_bounded(_SITEMAP_CLOSE_RE, text, op="finditer"):
         events.append((m.start(), "close"))
-    for m in _LOC_RE.finditer(text):
+    for m in match_bounded(_LOC_RE, text, op="finditer"):
         events.append((m.start(), "loc"))
         loc_matches.append(m)
     events.sort(key=lambda e: e[0])
@@ -67,7 +66,7 @@ def extract_sitemap_locs(
         else:
             m = loc_matches[loc_idx]
             loc_idx += 1
-            raw = _WHITESPACE_RE.sub(" ", m.group(1)).strip()
+            raw = _WHITESPACE_RE.sub(" ", m.group(1), timeout=DEFAULT_MATCH_TIMEOUT_SECONDS).strip()
             if not raw:
                 continue
             admitted = resolve_or_admit(raw, None)

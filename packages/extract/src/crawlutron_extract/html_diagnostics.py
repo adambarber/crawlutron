@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
-import re
-
 from crawlutron_extract._html_common import _HtmlParser, tag_attrs
 from crawlutron_extract.html_forms_frames import FormFrameCollector
 from crawlutron_extract.html_links import LinkCollector
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import HostPolicy
+from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["html_diagnostics"]
 
 #: html.parser delivers iframe/frame content as raw text, so nested frames and
 #: iframes arrive as markup in handle_data; scan data to count nesting.
-_FRAME_TAG_RE = re.compile(r"<(?:iframe|frame)\b", re.IGNORECASE)
-_FRAME_SRC_RE = re.compile(r"<(?:iframe|frame)\b[^>]*?src=[\"']([^\"']*)[\"']", re.IGNORECASE)
+_FRAME_TAG_RE = compile_bounded(r"(?i)<(?:iframe|frame)\b")
+_FRAME_SRC_RE = compile_bounded(r"(?i)<(?:iframe|frame)\b[^>]*?src=[\"']([^\"']*)[\"']")
 
 
 def html_diagnostics(html: bytes | str) -> dict:
@@ -51,7 +50,7 @@ def html_diagnostics(html: bytes | str) -> dict:
         def handle_data(self, data):
             links.handle_data(data)
             collector.handle_data(data)
-            for match in _FRAME_SRC_RE.finditer(data):
+            for match in match_bounded(_FRAME_SRC_RE, data, op="finditer"):
                 collector._handle_frame_start(
                     {"src": match.group(1), "srcdoc": "", "name": "", "sandbox": ""}
                 )

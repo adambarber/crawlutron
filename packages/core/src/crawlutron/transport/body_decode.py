@@ -6,12 +6,12 @@ It must not fetch, classify pages, or assemble crawl results.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 
 from charset_normalizer.models import CharsetMatches
 
 from crawlutron.models.content_metrics import ContentMetrics
+from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 
 # Declared before the import so the ImportError fallback below is the same type
 # as the symbol it stands in for; an unannotated None assignment is a type error.
@@ -21,6 +21,8 @@ try:
     from charset_normalizer import from_bytes as _charset_from_bytes
 except ImportError:
     _charset_from_bytes = None
+
+_CHARSET_RE = compile_bounded(r"(?i)charset=([^;]+)")
 
 
 def decode_body(body: bytes | bytearray | memoryview, content_type: str | None) -> str:
@@ -33,7 +35,7 @@ def decode_body(body: bytes | bytearray | memoryview, content_type: str | None) 
 
     charset = "utf-8"
     if content_type:
-        match = re.search(r"charset=([^;]+)", content_type, flags=re.IGNORECASE)
+        match = match_bounded(_CHARSET_RE, content_type)
         if match:
             charset = match.group(1).strip()
 
@@ -99,13 +101,13 @@ def quality_score(
 
 # One compiled pattern so content_metrics counts every tag of interest in a
 # single linear scan instead of four separate passes.
-_CONTENT_TAG_RE = re.compile(r"<(a|iframe|frame|frameset|form)\b", re.IGNORECASE)
+_CONTENT_TAG_RE = compile_bounded(r"(?i)<(a|iframe|frame|frameset|form)\b")
 
 
 def content_metrics(text: str | None, html: str | None) -> ContentMetrics:
     text_length, html_length, _ = _measured_lengths(text, html)
     counts = {"a": 0, "iframe": 0, "frame": 0, "frameset": 0, "form": 0}
-    for match in _CONTENT_TAG_RE.finditer(html or ""):
+    for match in match_bounded(_CONTENT_TAG_RE, html or "", op="finditer"):
         counts[match.group(1).lower()] += 1
     return {
         "visible_text_length": text_length,

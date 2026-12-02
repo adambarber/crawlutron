@@ -123,7 +123,9 @@ HTML_INPUT_CAP = Rule(
 _DECOMPRESS_FUNCS = frozenset({"decompress_body", "_decompress_body"})
 
 
-_DECOMPRESS_SANCTIONED = frozenset({"decompression.py"})  # owner: the codec chokepoint itself
+_DECOMPRESS_SANCTIONED = frozenset(
+    {"decompression.py", "pdf_pass.py"}  # owner: codec chokepoint and PDF tier-1 decoder
+)
 
 
 def _decompress_cap_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:

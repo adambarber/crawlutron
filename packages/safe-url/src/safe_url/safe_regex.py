@@ -23,6 +23,22 @@ class UnsafePattern(ValueError):
 MAX_PATTERN_LENGTH = 256
 
 
+def _compile_validated(
+    pattern: str | bytes,
+    *,
+    max_len: int = MAX_PATTERN_LENGTH,
+) -> regex.Pattern:
+    """Shared compile body: validate length/parse, raise ``UnsafePattern``
+    otherwise. One definition, no duplication. ``pattern`` must be non-None;
+    callers guard None (only ``compile_untrusted`` admits None input)."""
+    if not pattern or len(pattern) > max_len:
+        raise UnsafePattern(f"pattern rejected: length {len(pattern)} > {max_len}")
+    try:
+        return regex.compile(pattern)
+    except regex.error as error:
+        raise UnsafePattern(f"pattern rejected: {error}") from error
+
+
 def compile_untrusted(
     pattern: str | None,
     *,
@@ -34,30 +50,33 @@ def compile_untrusted(
     """
     if pattern is None:
         return None
-    if not pattern or len(pattern) > max_len:
-        raise UnsafePattern(f"pattern rejected: length {len(pattern)} > {max_len}")
-    try:
-        return regex.compile(pattern)
-    except regex.error as error:
-        raise UnsafePattern(f"pattern rejected: {error}") from error
+    return _compile_validated(pattern, max_len=max_len)
+
+
+def compile_bounded(
+    pattern: str | bytes,
+    *,
+    max_len: int = MAX_PATTERN_LENGTH,
+) -> regex.Pattern:
+    """Compile a literal ``pattern`` into a BoundedPattern whose match carries a
+    timeout via ``match_bounded``. Raises ``UnsafePattern`` for empty, over-long,
+    or unparseable input.
+    """
+    return _compile_validated(pattern, max_len=max_len)
 
 
 def match_bounded(
-    compiled,
-    text: str,
-    *,
+    compiled: regex.Pattern,
+    *args,
     op: str = "search",
     timeout: float = DEFAULT_MATCH_TIMEOUT_SECONDS,
+    **kwargs,
 ):
-    """Bounded match or raise ``RegexTimeout`` instead of hanging. Every consumer
-    treats the timeout as a fail-closed no-match (exclusion / disallowed / empty),
-    so no unbounded hang escapes.
-    """
-    if compiled is None:
-        return None
+    """Bounded match; raise ``RegexTimeout`` instead of hanging. Fail-closed
+    (no-match), never hanging. Extra args pass through to the regex method."""
     fn = getattr(compiled, op)
     try:
-        return fn(text, timeout=timeout)
+        return fn(*args, timeout=timeout, **kwargs)
     except TimeoutError as error:
         raise RegexTimeout(str(error)) from error
 
@@ -68,6 +87,7 @@ __all__ = [
     "BoundedPattern",
     "RegexTimeout",
     "UnsafePattern",
+    "compile_bounded",
     "compile_untrusted",
     "match_bounded",
 ]

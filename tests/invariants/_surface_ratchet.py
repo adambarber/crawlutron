@@ -110,7 +110,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # LOWERED to (2, 2): the PSL heuristic, TWO_PART_PUBLIC_SUFFIXES and
     # _psl_available were deleted -- hard deps now, no absent state (#1140).
     "packages/safe-url/src/safe_url/registrable_domain.py": (2, 2),
-    "packages/safe-url/src/safe_url/safe_regex.py": (7, 2),
+    # #1676: compile_bounded joins compile_untrusted/match_bounded as the third
+    # bounded-regex door entry point; surface grows by one symbol.
+    "packages/safe-url/src/safe_url/safe_regex.py": (8, 3),
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     "packages/safe-url/src/safe_url/url_redaction.py": (4, 4),
     # #1137: crawlutron-extract leaf package, stdlib-only, __all__-declared.

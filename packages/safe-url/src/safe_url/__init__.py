@@ -25,6 +25,7 @@ from safe_url.safe_regex import (
     BoundedPattern,
     RegexTimeout,
     UnsafePattern,
+    compile_bounded,
     compile_untrusted,
     match_bounded,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "admit_with_reason",
     "allow_private_targets",
     "classify",
+    "compile_bounded",
     "compile_untrusted",
     "configure_egress_context",
     "default_egress_context",
