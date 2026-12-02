@@ -6,6 +6,7 @@ call, so no test (and no production path) depends on wall time.
 
 import pytest
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.watch_status import WatchStatus
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.vocabulary.taxonomy import CrawlClassification
@@ -363,3 +364,12 @@ def test_claim_due_caps_at_one_sweep_tick(watch_store):
     # Nothing left to claim.
     third = watch_store.claim_due(due_now, "sweeper-c", claim_seconds=300.0)
     assert third == []
+
+
+def test_sweep_batch_size_is_independent_of_max_batch_size(watch_store, monkeypatch):
+    """The sweep batch is its own operator knob, not a derivative of the crawl
+    batch: moving max_batch_size must not move sweep_batch_size (#1087)."""
+    monkeypatch.delenv("CRAWLUTRON_WATCH_SWEEP_BATCH_SIZE", raising=False)
+    assert watch_store.sweep_batch_size() == 50
+    monkeypatch.setattr(CrawlerSettings, "max_batch_size", 999)
+    assert watch_store.sweep_batch_size() == 50
