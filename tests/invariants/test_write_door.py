@@ -1,6 +1,7 @@
 """Write-door invariant: every storage write funnels through txn_write/in_txn.
 
-Decidable SQL: literal, f-string literal prefix, module-constant name; parameter/attribute SQL skipped.
+Decidable SQL: literal, f-string literal prefix, module-constant name; an undecidable
+operand outside a door is reported, not skipped.
 """
 
 from __future__ import annotations
@@ -11,17 +12,17 @@ import pathlib
 from tests._walk_doors import conn_callee, inside_door, sql_operand
 from tests._walk_primitives import enclosing_function, offender_at, parent_map
 from tests._walk_readers import attribute_calls
-from tests.chokepoint_paths import APP_ROOT
+from tests.chokepoint_paths import APP_ROOTS
 from tests.chokepoint_walks import trees_under
 from tests.rules import Registry, Rule
 
-_STORAGE_DIR = APP_ROOT / "storage"
+#: sqlite_store.py PRAGMAs precede any door; safe_db.py `_exec` runs caller SQL.
+#: Named exclusions with written reasons, never a widened skip.
+_SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
 
 _WRITE_METHODS = frozenset({"execute", "executemany", "commit", "rollback", "executescript"})
 _WRITE_KEYWORDS = frozenset({"insert", "update", "delete", "begin"})
-_WRITE_DOOR = frozenset({"txn_write", "in_txn"})
-
-_SCOPE_EXCLUDE = frozenset({"sqlite_store.py"})
+_WRITE_DOOR = frozenset({"txn_read", "txn_write", "in_txn"})
 
 
 def _inside_configure_store_connection(call: ast.Call, parents: dict[int, ast.AST]) -> bool:
@@ -29,33 +30,35 @@ def _inside_configure_store_connection(call: ast.Call, parents: dict[int, ast.AS
     return owner is not None and owner.name == "configure_store_connection"
 
 
-def _bare_outside(call: ast.Call, tree: ast.Module, parents: dict[int, ast.AST]) -> bool:
-    """True when the call is outside every write door and not in configure_store_connection."""
-    return not inside_door(call, tree, parents, _WRITE_DOOR) and not _inside_configure_store_connection(
-        call, parents
-    )
-
-
 def _bare_write_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    """Bare storage writes outside the write door, file and line named."""
+    """Bare storage writes outside the write door, file and line named.
+
+    Door check runs first: an opaque operand inside a door is spared, only an
+    opaque operand outside a door is reported.
+    """
     out: list[str] = []
     parents = parent_map(tree)
     for call, _callee in attribute_calls(tree):
         func = conn_callee(call, _WRITE_METHODS)
         if func is None:
             continue
+        if inside_door(call, tree, parents, _WRITE_DOOR):
+            continue
+        if _inside_configure_store_connection(call, parents):
+            continue
         if func.attr in {"commit", "rollback", "executescript"}:
-            if _bare_outside(call, tree, parents):
-                out.append(offender_at(path, call, f"direct {func.attr}() outside the write door"))
+            out.append(offender_at(path, call, f"direct {func.attr}() outside the write door"))
             continue
         sql = sql_operand(call, tree)
         if sql is None:
+            out.append(
+                offender_at(path, call, "bare write with an opaque SQL operand outside the write door")
+            )
             continue
         head = sql.lstrip().split()
         if not head or head[0].lower() not in _WRITE_KEYWORDS:
             continue
-        if _bare_outside(call, tree, parents):
-            out.append(offender_at(path, call, "bare write statement outside the write door"))
+        out.append(offender_at(path, call, "bare write statement outside the write door"))
     return out
 
 
@@ -64,13 +67,15 @@ WRITE_DOOR_RULE = Rule(
     find=_bare_write_offenders,
     summary=(
         "executes an INSERT/UPDATE/DELETE/BEGIN, or a direct commit/rollback/"
-        "executescript, outside txn_write/in_txn/configure_store_connection; "
+        "executescript, outside txn_read/txn_write/in_txn; "
         "decidable SQL: literal, f-string literal prefix, module-constant name; "
-        "parameter/attribute SQL operand skipped, not decided"
+        "an undecidable operand outside any door is reported, not skipped; "
+        "mirrors the read door's door set so reads inside txn_read are governed there"
     ),
     scope=lambda *, exclude: (
         (path, tree)
-        for path, tree in trees_under(_STORAGE_DIR)
+        for root in APP_ROOTS
+        for path, tree in trees_under(root)
         if "migrations" not in path.parts and path.name not in _SCOPE_EXCLUDE
     ),
     bite=lambda: (
@@ -79,6 +84,7 @@ WRITE_DOOR_RULE = Rule(
         'SQL = "UPDATE t SET x = 1"\nconn.execute(SQL)\n',
         'store._conn.execute("BEGIN")\n',
         'conn.execute(f"UPDATE t SET {col} = 1")\n',
+        "conn.execute(stmt)\n",
         'with txn_write(conn):\n    def helper():\n        conn.execute("UPDATE t SET x = 1")\n',
     ),
     clean=lambda: (
@@ -90,6 +96,8 @@ WRITE_DOOR_RULE = Rule(
         'self._conn.execute("PRAGMA busy_timeout=5000")\n',
         'something._rows.execute("UPDATE t SET x = 1")\n',
         'conn.execute(f"SELECT * FROM {table}")\n',
+        "with txn_write(conn):\n    conn.execute(stmt)\n",
+        "def configure_store_connection(conn):\n    conn.execute(stmt)\n",
     ),
 )
 
