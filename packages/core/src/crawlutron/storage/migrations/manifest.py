@@ -75,6 +75,13 @@ CRAWL_JOBS_SCHEMA = TableSchema(
         ColumnSchema("claimed_at", "REAL", False, None),
         ColumnSchema("generation", "INTEGER", True, "0"),
     ),
+    indexes=(
+        # Listing leg: ORDER BY created_at DESC, job_id DESC walks this index
+        # backwards with no temp B-tree; deleted_at IS NULL is the seek.
+        IndexSchema("crawl_jobs_listing", ("deleted_at", "created_at", "job_id")),
+        # Per-caller leg: active_count_for_caller seeks (owner, status, deleted_at).
+        IndexSchema("crawl_jobs_owner", ("owner", "status", "deleted_at")),
+    ),
 )
 
 # The two accumulators, split from the job row: `seq` is the page's position and
@@ -315,6 +322,7 @@ MIGRATION_SEQUENCES = {
         "0006_crawl_jobs_split_frontier",
         "0007_crawl_jobs_add_runner_claim",
         "0008_crawl_jobs_add_generation",
+        "0009_crawl_jobs_add_indexes",
     ),
     StoreSchema.RESULTS: ("0001_results_initial", "0002_results_add_owner"),
     StoreSchema.COORDINATION_COUNTERS: ("0001_coordination_counters_initial",),
@@ -415,6 +423,7 @@ def _column_drift(
     schema: TableSchema,
     *,
     allowed: dict[str, ColumnSchema],
+    check_indexes: bool = True,
 ) -> tuple[str, ...]:
     """Compare a live table against the declared manifest BY COLUMN NAME.
 
@@ -434,7 +443,8 @@ def _column_drift(
     for name in sorted(actual.keys() & allowed.keys()):
         if actual[name] != allowed[name]:
             drift.append(f"legacy column {name}: expected={allowed[name]!r} actual={actual[name]!r}")
-    drift.extend(_index_drift(conn, schema))
+    if check_indexes:
+        drift.extend(_index_drift(conn, schema))
     return tuple(drift)
 
 
@@ -479,8 +489,11 @@ def legacy_stamp_drift(
     schema: TableSchema,
     store_schema: StoreSchema,
 ) -> tuple[str, ...]:
+    # Indexes are created by migrations applied after the stamp, so a stamped
+    # legacy table must not be required to carry them yet.
     return _column_drift(
         conn,
         schema,
         allowed={column.name: column for column in LEGACY_COLUMNS[store_schema]},
+        check_indexes=False,
     )

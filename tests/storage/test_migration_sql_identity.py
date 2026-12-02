@@ -89,6 +89,12 @@ _EXPECTED_SQL: dict[str, list[tuple[str, str]]] = {
     "0001_key_admin_events_initial": [
         (create_table_sql(KEY_ADMIN_EVENTS_SCHEMA), 'DROP TABLE "key_admin_events"'),
     ],
+    "0009_crawl_jobs_add_indexes": [
+        *(
+            (create_index_sql(CRAWL_JOBS_SCHEMA, index), f'DROP INDEX "{index.name}"')
+            for index in CRAWL_JOBS_SCHEMA.indexes
+        ),
+    ],
 }
 
 # The add-column migrations emit callables; their identity is every column
