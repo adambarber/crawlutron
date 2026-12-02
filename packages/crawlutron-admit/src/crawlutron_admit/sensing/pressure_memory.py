@@ -5,6 +5,7 @@ rides near a target (~92%), scaling down smoothly below the hard ceiling and pau
 
 from __future__ import annotations
 
+import ctypes
 import os
 import resource
 import sys
@@ -38,23 +39,92 @@ def _total_system_ram() -> int:
         return 0
 
 
-def _own_rss_bytes() -> int:
-    """The process's own resident set: the usage source that survives when neither
-    cgroup layer is mounted. Units are platform-dependent (macOS BYTES, Linux KiB).
+def _own_rss_bytes(current_rss: Callable[[], int | None] | None = None) -> int:
+    """Own usage in bytes from the CURRENT resident set, never the lifetime peak.
+
+    The reader is a parameter so a test can drive the drop-after-release path.
     """
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return rss * 1024 if sys.platform != "darwin" else rss
+    return _bounded_current_rss(_current_rss_bytes if current_rss is None else current_rss)
+
+
+def _peak_rss_bytes() -> int:
+    """The lifetime peak resident set in bytes (macOS BYTES, Linux KiB)."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak if sys.platform == "darwin" else peak * 1024
+
+
+def _current_rss_bytes() -> int | None:
+    """The process's current resident set in bytes, or None when the read fails.
+    On macOS, resident_size may stay high under allocator caching until munmap.
+    """
+    return _darwin_resident_bytes() if sys.platform == "darwin" else _linux_resident_bytes()
+
+
+def _linux_resident_bytes() -> int | None:
+    """Resident pages from /proc/self/statm, in bytes."""
+    try:
+        with open("/proc/self/statm") as fh:
+            resident_pages = int(fh.read().split()[1])
+        return resident_pages * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+class _MachTaskBasicInfo(ctypes.Structure):
+    """The macOS ``mach_task_basic_info_data_t`` prefix carrying ``resident_size``."""
+
+    _fields_ = [
+        ("virtual_size", ctypes.c_uint64),
+        ("resident_size", ctypes.c_uint64),
+        ("resident_size_max", ctypes.c_uint64),
+        ("user_time", ctypes.c_int32 * 2),
+        ("system_time", ctypes.c_int32 * 2),
+        ("policy", ctypes.c_int32),
+        ("suspend_count", ctypes.c_int32),
+    ]
+
+
+def _darwin_resident_bytes() -> int | None:
+    """``resident_size`` from mach task basic info, via ctypes (no new dependency)."""
+    try:
+        libc = ctypes.CDLL(None)
+        libc.mach_task_self.restype = ctypes.c_uint32
+        info = _MachTaskBasicInfo()
+        count = ctypes.c_uint32(ctypes.sizeof(info) // ctypes.sizeof(ctypes.c_int))
+        status = libc.task_info(
+            libc.mach_task_self(),
+            ctypes.c_int(20),  # MACH_TASK_BASIC_INFO
+            ctypes.byref(info),
+            ctypes.byref(count),
+        )
+        return int(info.resident_size) if status == 0 else None
+    except Exception:
+        return None
+
+
+def _bounded_current_rss(current_rss: Callable[[], int | None]) -> int:
+    """Current bytes clamped by the lifetime peak, which stands in on a failed read."""
+    peak = _peak_rss_bytes()
+    try:
+        current = current_rss()
+    except Exception:
+        return peak
+    if current is None or current <= 0:
+        return peak
+    return min(current, peak) if peak > 0 else current
 
 
 def read_memory_stats(
     cgroup_root: str = "/sys/fs/cgroup",
     *,
     total_ram: int | None = None,
+    current_rss: Callable[[], int | None] | None = None,
 ) -> MemoryStats:
     """Current (limit, usage) in bytes; cgroup v2 -> v1 -> host-RAM fallbacks.
 
-    ``total_ram`` overrides the auto-detected host figure when a caller knows
-    the ceiling ahead of time; it also bounds the v1 cgroup-limit check."""
+    ``total_ram`` overrides the detected host figure; ``current_rss`` is the
+    host-fallback usage seam a test supplies.
+    """
     total_ram = _total_system_ram() if total_ram is None else total_ram
 
     # cgroup v2
@@ -74,7 +144,7 @@ def read_memory_stats(
     total_bytes = total_ram or _CONSERVATIVE_CEILING_BYTES
     # Usage never exceeds the ceiling it is measured against: an honest fraction
     # of total_bytes, even when RSS rides above the conservative constant under load.
-    return MemoryStats(total_bytes=total_bytes, used_bytes=min(_own_rss_bytes(), total_bytes))
+    return MemoryStats(total_bytes=total_bytes, used_bytes=min(_own_rss_bytes(current_rss), total_bytes))
 
 
 def batch_scale(used: float, total: float, target: float, hard: float | None = None) -> float:

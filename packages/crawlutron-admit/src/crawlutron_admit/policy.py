@@ -32,8 +32,24 @@ class LaneSpec:
     scale_source: ScaleSource
 
 
+class _RefusesZeroColdProbe:
+    """A build-time refusal: ``0 >= 0`` would park every cold decision forever.
+
+    Kept a private base so the policy module stays a pair of data declarations.
+    """
+
+    __slots__ = ()
+    cold_probe: Count
+
+    def __post_init__(self) -> None:
+        if self.cold_probe.value < 1:
+            raise ValueError(
+                f"cold_probe must be >= 1, got {self.cold_probe.value}: zero permanently parks cold admission"
+            )
+
+
 @dataclass(frozen=True)
-class PacingPolicy:
+class PacingPolicy(_RefusesZeroColdProbe):
     """The ramp/park posture of an :class:`~crawlutron_admit.gate.AdmissionGate`.
 
     ``floor_fraction`` is a positive integer denominator (the retype of the legacy

@@ -58,6 +58,8 @@ class AdmissionGate(CapacityMixin, RampMixin):
     ) -> None:
         if set(lanes) != {LaneId.GENERAL, LaneId.HEAVY}:
             raise ValueError("gate requires a lane spec for every LaneId")
+        if pacing.cold_probe.value < 1:
+            raise ValueError("cold_probe must be >= 1: zero permanently parks cold admission")
         self._pacing = pacing
         self._lanes = lanes
         self._sensing = sensing
@@ -157,12 +159,13 @@ class AdmissionGate(CapacityMixin, RampMixin):
         while True:
             now = self._clock.now().value
             readings = self._snapshot_readings(now)
+            scale_map = self._scales_for_lanes(readings)
             with self._lock:
-                decision = self._decide(want, readings, now)
+                decision = self._decide(want, readings, now, scale_map)
                 if decision.kind is DecisionKind.GRANT:
                     # Decide and commit under one lock hold (B1): a released lock
                     # between them let two admits over-commit the ceiling.
-                    return self._commit_grant_locked(decision)
+                    return self._commit_grant_locked(decision, now)
             if decision.kind is DecisionKind.OVERSIZE:
                 raise AdmissionRefused(IdleReason.OVERSIZE)
             if decision.kind is DecisionKind.STALE:
@@ -182,7 +185,7 @@ class AdmissionGate(CapacityMixin, RampMixin):
         except TimeoutError:
             pass
 
-    def _commit_grant_locked(self, decision: Decision) -> Granted:
+    def _commit_grant_locked(self, decision: Decision, now: float) -> Granted:
         """Commit an already-decided GRANT; the caller holds the state lock."""
         if decision.per_lane is None:
             raise RuntimeError("commit requires a GRANT decision with per-lane amounts")
@@ -199,7 +202,6 @@ class AdmissionGate(CapacityMixin, RampMixin):
         if decision.cold:
             self._cold_in_flight += 1
         granted_alloc = Allocation(allocation_entries)
-        now = self._clock.now().value
         decision_scale = decision.scale or Scale(1.0)
         lease = Lease._of(self, per_lane, cold=decision.cold, scale=decision_scale)
         self._record_decision(now, granted_alloc, cold=decision.cold, scale=decision_scale)
@@ -210,9 +212,15 @@ class AdmissionGate(CapacityMixin, RampMixin):
         )
 
     def _release_lease(self, lease: Lease, *, work_completed: bool) -> None:
-        """Release a committed lease; checks gate identity and idempotence."""
+        """Release a committed lease; checks gate identity and idempotence.
+
+        The decay scale and clock read happen BEFORE the lock, the state mutates
+        inside it, and the park wake fires after it: no external call spans it.
+        """
         if lease.gate is not self:
             raise WrongGateError(lease_owner=lease.gate, gate=self)
+        now = self._clock.now().value
+        decay_scale = self._release_decay_scale(lease._grant_scale, now)
         with self._lock:
             per_lane = lease._per_lane
             # Validate every lane before decrementing ANY (B2): a silent mid-loop
@@ -232,17 +240,14 @@ class AdmissionGate(CapacityMixin, RampMixin):
             if lease._cold:
                 self._cold_in_flight = max(0, self._cold_in_flight - 1)
             self._version += 1
-            now = self._clock.now().value
             if work_completed:
                 self._progress = Progress(
                     last_advance=Instant.of(max(now, self._progress.last_advance.value)),
                     last_decision=self._progress.last_decision,
                 )
-            self._signal.set()
-            # A grant that ran at full scale did not decay the ramp during its
-            # lease, so the release skips the (re-reading) decay pass (M2).
-            if lease._grant_scale.value < 1.0:
-                self._decay_ramp()
+            if decay_scale is not None:
+                self._decay_ramp(decay_scale)
+        self._signal.set()
 
 
 class StallGuard:
