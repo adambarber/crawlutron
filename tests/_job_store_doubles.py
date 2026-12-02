@@ -436,6 +436,10 @@ class LoopGuardSharedCookieStore(SharedCookieStore):
         _refuse_on_loop("SharedCookieStore.clear")
         return super().clear(namespace)
 
+    def clear_all(self) -> None:
+        _refuse_on_loop("SharedCookieStore.clear_all")
+        return super().clear_all()
+
 
 async def _off_loop(func, *args, **kwargs):
     """Call a store method the way production must: off the loop."""

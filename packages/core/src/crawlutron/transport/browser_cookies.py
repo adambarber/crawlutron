@@ -28,7 +28,7 @@ __all__ = [
 
 def _reset() -> None:
     """Drop every cookie the renderer has accumulated, in every namespace."""
-    BROWSER_COOKIES_BY_DOMAIN.clear()
+    BROWSER_COOKIES_BY_DOMAIN.clear_all()
 
 
 def _has() -> bool:
@@ -101,8 +101,9 @@ class _LockedDomainCookieStore:
         header, _ = sendable_cookie_header(records, url)
         return header or None
 
-    def clear(self) -> None:
-        self._store.clear()
+    def clear_all(self) -> None:
+        """Drop every namespace: the process-reset path, never a per-tenant clear."""
+        self._store.clear_all()
 
     def __len__(self) -> int:
         return len(self._store)

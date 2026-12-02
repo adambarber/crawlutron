@@ -58,9 +58,21 @@ def test_clear_with_namespace_only_clears_that_namespace():
     _assert_namespace_view(jar, TENANT_B, "b=2")
 
 
-def test_clear_without_namespace_clears_everything():
+def test_clear_defaults_to_the_anonymous_namespace_only():
+    """``""`` is the anonymous key, so the default clear spares keyed tenants (#1026)."""
     jar = two_tenant_jar()
+    jar.add_cookie_header(canonical("http://x.example/"), "anon=1", namespace="")
+
     jar.clear()
+
+    assert jar.cookie_header_for(canonical("http://x.example/")) == ""
+    _assert_namespace_view(jar, TENANT_A, "a=1")
+    _assert_namespace_view(jar, TENANT_B, "b=2")
+
+
+def test_clear_all_clears_every_namespace():
+    jar = two_tenant_jar()
+    jar.clear_all()
     _assert_namespace_view(jar, TENANT_A, "")
     _assert_namespace_view(jar, TENANT_B, "")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 from contextlib import closing
 from pathlib import Path
 
@@ -36,3 +37,32 @@ def test_merge_evicts_the_least_recently_used_host(tmp_path: Path, monkeypatch: 
         store.merge("", "c.example", {"sid": "c"})
 
         assert set(store.slots_for_namespace("")) == {"a.example", "c.example"}
+
+
+def _slot_bytes(store: SharedCookieStore, namespace: str, host: str) -> int:
+    """One slot's stored JSON size in bytes, read back through the store."""
+    return len(json.dumps(store.load(namespace, host)).encode("utf-8"))
+
+
+def test_merge_bounds_one_slot_to_the_byte_cap(tmp_path: Path) -> None:
+    """Hostile Set-Cookie output cannot grow a slot past its byte cap (#1026).
+
+    The newest cookie wins the budget: the older oversized slot is evicted.
+    """
+    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=400)) as store:
+        store.merge("", "example.com", {"old": "x" * 200})
+
+        store.merge("", "example.com", {"new": "y" * 200})
+
+        assert _slot_bytes(store, "", "example.com") <= 400
+        assert "new" in store.load("", "example.com")
+
+
+def test_merge_refuses_a_cookie_larger_than_the_slot_cap(tmp_path: Path) -> None:
+    """An oversized single cookie is refused; the live slot is not wiped for it."""
+    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=64)) as store:
+        store.merge("", "example.com", {"ok": "1"})
+
+        store.merge("", "example.com", {"huge": "z" * 1024})
+
+        assert store.load("", "example.com") == {"ok": "1"}

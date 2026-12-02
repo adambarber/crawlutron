@@ -1,5 +1,7 @@
 """The three cookie paths round-trip through one per-namespace cookie-store concept (#123)."""
 
+import json
+
 from crawlutron.storage.coordination_cookies import SharedCookieStore
 from crawlutron.transport.cookie_jar import CookieJar
 from crawlutron.transport.cookie_store import CookieStore, InMemoryCookieStore
@@ -9,7 +11,7 @@ from tests._policy_factories import canonical
 def test_cookie_store_protocol_is_declared():
     """The one concept is a real, named protocol (not a comment)."""
     assert CookieStore.__name__ == "CookieStore"
-    for verb in ("slots_for_namespace", "load", "merge", "touch", "put", "clear"):
+    for verb in ("slots_for_namespace", "load", "merge", "touch", "put", "clear", "clear_all"):
         assert hasattr(CookieStore, verb)
 
 
@@ -106,3 +108,39 @@ def test_both_media_answer_the_namespace_scoped_read(tmp_path):
     store.merge("tenant-a", "a.example", {"k": "1"})
     store.merge("tenant-b", "b.example", {"k": "2"})
     assert store.slots_for_namespace("tenant-a") == {"a.example": {"k": "1"}}
+
+
+def test_inmemory_clear_spares_other_namespaces():
+    """The in-memory medium reads ``""`` as the anonymous key too (#1026)."""
+    store = InMemoryCookieStore(max_hosts_per_namespace=8)
+    store.merge("", "anon.example", {"sid": "anon"})
+    store.merge("tenant-a", "shared.example", {"sid": "a"})
+
+    store.clear("")
+
+    assert store.load("", "anon.example") == {}
+    assert store.load("tenant-a", "shared.example") == {"sid": "a"}
+
+
+def test_inmemory_clear_all_removes_every_namespace():
+    """The delete-everything verb is distinct in both media."""
+    store = InMemoryCookieStore(max_hosts_per_namespace=8)
+    store.merge("", "anon.example", {"sid": "anon"})
+    store.merge("tenant-a", "shared.example", {"sid": "a"})
+
+    store.clear_all()
+
+    assert store.load("", "anon.example") == {}
+    assert store.load("tenant-a", "shared.example") == {}
+
+
+def test_inmemory_merge_bounds_one_slot_to_the_byte_cap():
+    """The in-memory medium bounds a slot exactly as the shared store does (#1026)."""
+    store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=400)
+    store.merge("", "example.com", {"old": "x" * 200})
+
+    store.merge("", "example.com", {"new": "y" * 200})
+
+    slot = store.load("", "example.com")
+    assert len(json.dumps(slot).encode("utf-8")) <= 400
+    assert "new" in slot

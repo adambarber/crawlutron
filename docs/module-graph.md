@@ -757,6 +757,7 @@ graph LR
     storage_coordination_cookies --> storage_coordination_store
     storage_coordination_cookies --> storage_migrations_manifest
     storage_coordination_cookies --> storage_safe_db
+    storage_coordination_cookies --> transport_cookie_store
     storage_coordination_counters --> storage_coordination_store
     storage_coordination_counters --> storage_migrations_manifest
     storage_coordination_counters --> storage_safe_db

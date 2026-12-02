@@ -87,6 +87,34 @@ def test_clear_in_one_worker_is_seen_by_another(store_path):
     assert second.cookie_header_for(canonical("http://example.com/")) == ""
 
 
+def test_clearing_the_anonymous_namespace_spares_keyed_namespaces(tmp_path):
+    """``""`` is the anonymous namespace key, never "every namespace" (#1026).
+
+    Every unauthenticated caller shares the ``""`` slot, so treating it as the
+    delete-everything sentinel would wipe a keyed tenant's cookies too.
+    """
+    store = SharedCookieStore(tmp_path / "coordination.db")
+    store.merge("", "anon.example", {"sid": "anon"})
+    store.merge("tenant-a", "shared.example", {"sid": "a"})
+
+    store.clear("")
+
+    assert store.load("", "anon.example") == {}
+    assert store.load("tenant-a", "shared.example") == {"sid": "a"}
+
+
+def test_clear_all_removes_every_namespace(tmp_path):
+    """The delete-everything path is a distinct verb, not an empty default."""
+    store = SharedCookieStore(tmp_path / "coordination.db")
+    store.merge("", "anon.example", {"sid": "anon"})
+    store.merge("tenant-a", "shared.example", {"sid": "a"})
+
+    store.clear_all()
+
+    assert store.load("", "anon.example") == {}
+    assert store.load("tenant-a", "shared.example") == {}
+
+
 def test_export_captures_what_a_sibling_wrote(store_path, tmp_path):
     """Shutdown export must not discard a sibling's cookies.
 

@@ -14,6 +14,7 @@ from pathlib import Path
 from crawlutron.storage.coordination_store import CoordinationStore
 from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
+from crawlutron.transport.cookie_store import DEFAULT_MAX_SLOT_BYTES, bound_slot
 
 __all__ = ["DEFAULT_MAX_HOSTS_PER_NAMESPACE", "SharedCookieStore"]
 
@@ -29,9 +30,16 @@ class SharedCookieStore(CoordinationStore):
 
     schema = StoreSchema.COORDINATION_COOKIES
 
-    def __init__(self, db_path: str | Path, *, max_hosts: int = DEFAULT_MAX_HOSTS_PER_NAMESPACE) -> None:
+    def __init__(
+        self,
+        db_path: str | Path,
+        *,
+        max_hosts: int = DEFAULT_MAX_HOSTS_PER_NAMESPACE,
+        max_slot_bytes: int = DEFAULT_MAX_SLOT_BYTES,
+    ) -> None:
         super().__init__(db_path)
         self._max_hosts = max(1, int(max_hosts))
+        self._max_slot_bytes = max(2, int(max_slot_bytes))
 
     def load(self, namespace: str, host: str) -> dict[str, str]:
         """Return the cookies for one slot under self._lock.
@@ -62,8 +70,12 @@ class SharedCookieStore(CoordinationStore):
                     "SELECT payload FROM coordination_cookies WHERE namespace = ? AND host = ?",
                     key,
                 ).fetchone()
-                merged = {**self._decode(row[0]), **cookies} if row else dict(cookies)
-                self._upsert_slot(key[0], key[1], json.dumps(merged), time.time())
+                existing = self._decode(row[0]) if row else {}
+                # Updated names move to the tail: the newest write wins the byte budget.
+                merged = {name: value for name, value in existing.items() if name not in cookies}
+                merged.update(cookies)
+                payload = json.dumps(bound_slot(merged, self._max_slot_bytes))
+                self._upsert_slot(key[0], key[1], payload, time.time())
                 self._conn.execute(
                     "DELETE FROM coordination_cookies WHERE (namespace, host) IN ("
                     "SELECT namespace, host FROM coordination_cookies WHERE namespace = ? "
@@ -72,13 +84,16 @@ class SharedCookieStore(CoordinationStore):
                 )
 
     def clear(self, namespace: str = "") -> None:
-        """Clear one namespace, or every slot when ``namespace`` is empty."""
+        """Clear exactly one namespace; ``""`` is the anonymous key, never "all"."""
         with self._lock:
             with txn_write(self._conn, owner="coordination_cookies.clear"):
-                if namespace:
-                    self._conn.execute("DELETE FROM coordination_cookies WHERE namespace = ?", (namespace,))
-                else:
-                    self._conn.execute("DELETE FROM coordination_cookies")
+                self._conn.execute("DELETE FROM coordination_cookies WHERE namespace = ?", (namespace or "",))
+
+    def clear_all(self) -> None:
+        """Clear every namespace; the only door to the delete-everything path."""
+        with self._lock:
+            with txn_write(self._conn, owner="coordination_cookies.clear_all"):
+                self._conn.execute("DELETE FROM coordination_cookies")
 
     def touch(self, namespace: str, host: str) -> None:
         """Mark one slot recently used (the read path)."""
@@ -108,7 +123,8 @@ class SharedCookieStore(CoordinationStore):
         """
         with self._lock:
             with txn_write(self._conn, owner="coordination_cookies.put"):
-                self._upsert_slot(namespace or "", host, json.dumps(dict(value)), time.time())
+                payload = json.dumps(bound_slot(dict(value), self._max_slot_bytes))
+                self._upsert_slot(namespace or "", host, payload, time.time())
 
     @staticmethod
     def _decode(payload: str) -> dict[str, str]:
