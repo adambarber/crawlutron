@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import scripts.action_snapshots as snapshots
 import scripts.pin_verify as pv
 import scripts.vendor_action_snapshots as vendor
 from tests._walk_primitives import discovered_files
@@ -46,6 +47,11 @@ def _pin_tree(
     return tmp_path
 
 
+def _vendor_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in for the gh manifest fetch so vendoring stays offline and deterministic."""
+    monkeypatch.setattr(vendor, "_manifest_at", lambda _action, _sha: ("action.yml", "inputs: {}\n"))
+
+
 def _latest(version: str) -> Callable[[str], str | None]:
     return lambda _dependency: version
 
@@ -60,33 +66,58 @@ def _contents(root: Path) -> dict[str, str]:
     return {path.relative_to(root).as_posix(): text for path, text in walked.items()}
 
 
-def test_a_filename_changing_bump_prunes_the_retired_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_the_default_bump_leaves_the_snapshot_set_equal_to_the_pin_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The bump path itself deletes the old snapshot, before any vendoring step."""
+    """With no injected vendor the invariant still holds: the set moves with the pins."""
     _pin_tree(tmp_path, monkeypatch)
+    _vendor_manifest(monkeypatch)
     retired = pv.snapshot_path(_DEPENDENCY, _SHA_A)
     assert retired.is_file(), "the fixture's pinned snapshot is missing"
     assert pv.bump(_latest("1.1.0"), _peel(_SHA_B)) == []
-    assert not retired.exists(), "the retired snapshot survived its pin bump"
-    assert "pruned" in capsys.readouterr().out
-    errors = pv.verify_snapshots()
-    assert len(errors) == 1, errors
-    assert "missing" in errors[0]
-
-
-def test_one_atomic_bump_leaves_the_snapshot_set_equal_to_the_pin_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Registry, sites and snapshots move together: no orphan and nothing missing."""
-    _pin_tree(tmp_path, monkeypatch)
-    monkeypatch.setattr(vendor, "_manifest_at", lambda _action, _sha: ("action.yml", "inputs: {}\n"))
-    retired = pv.snapshot_path(_DEPENDENCY, _SHA_A)
-    assert pv.bump(_latest("1.1.0"), _peel(_SHA_B), vendor=pv._vendor_snapshots) == []
+    assert pv.verify_snapshots() == [], "the default bump reported success on an unequal set"
     assert not retired.exists(), "the retired snapshot survived its pin bump"
     assert pv.snapshot_path(_DEPENDENCY, _SHA_B).is_file(), "the new pin was never vendored"
+
+
+def test_a_version_only_bump_keeps_the_live_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A peel returning the current SHA rewrites versions only; the live file stays."""
+    _pin_tree(tmp_path, monkeypatch)
+    _vendor_manifest(monkeypatch)
+    live = pv.snapshot_path(_DEPENDENCY, _SHA_A)
+    assert pv.bump(_latest("1.1.0"), _peel(_SHA_A)) == []
+    assert live.is_file(), "a version-only bump deleted the live snapshot"
     assert pv.verify_snapshots() == []
-    assert "pruned" in capsys.readouterr().out
+
+
+def test_a_failing_vendor_keeps_every_snapshot_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A vendor failure is reported and never leaves the tree with no snapshot at all."""
+    _pin_tree(tmp_path, monkeypatch)
+    previous = pv.snapshot_path(_DEPENDENCY, _SHA_A)
+
+    def failing() -> list[str]:
+        return ["bump: vendoring the new snapshots failed"]
+
+    errors = pv.bump(_latest("1.1.0"), _peel(_SHA_B), vendor=failing)
+    assert errors, "the failing vendor was reported as success"
+    assert errors[0] == "bump: vendoring the new snapshots failed", errors
+    assert previous.is_file(), "a failing vendor deleted the only snapshot on disk"
+
+
+def test_one_atomic_bump_moves_registry_sites_and_snapshots_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One command moves the registry, every workflow site, and the snapshot set."""
+    root = _pin_tree(tmp_path, monkeypatch)
+    _vendor_manifest(monkeypatch)
+    assert pv.bump(_latest("1.1.0"), _peel(_SHA_B)) == []
+    assert pv.load_registry()[_DEPENDENCY] == ("1.1.0", _SHA_B)
+    nightly = (root / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
+    assert f"{_DEPENDENCY}@{_SHA_B} # v1.1.0" in nightly
+    assert snapshots.committed_set(root) == pv.pinned_snapshot_set()
+    assert "pruned orphan snapshot" in capsys.readouterr().out
 
 
 def test_a_planted_orphan_snapshot_is_refused_by_name(
@@ -132,6 +163,7 @@ def test_a_failed_vendoring_step_fails_the_atomic_bump(
 def test_bumping_twice_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The prune path is idempotent: a settled tree is byte-identical on rerun."""
     root = _pin_tree(tmp_path, monkeypatch)
+    _vendor_manifest(monkeypatch)
     assert pv.bump(_latest("1.1.0"), _peel(_SHA_B)) == []
     settled = _contents(root)
     assert pv.bump(_latest("1.1.0"), _peel(_SHA_B)) == []
@@ -143,7 +175,7 @@ def test_the_vendorer_prunes_a_snapshot_no_pin_references(
 ) -> None:
     """Regenerating through the vendor door leaves exactly the pinned set."""
     _pin_tree(tmp_path, monkeypatch, snapshot_shas=(_SHA_A, _SHA_B))
-    monkeypatch.setattr(vendor, "_manifest_at", lambda _action, _sha: ("action.yml", "inputs: {}\n"))
+    _vendor_manifest(monkeypatch)
     assert vendor.main() == 0
     assert not pv.snapshot_path(_DEPENDENCY, _SHA_B).exists()
     assert pv.snapshot_path(_DEPENDENCY, _SHA_A).is_file()

@@ -24,13 +24,13 @@ def snapshot_path(action: str, sha: str, root: Path | None = None) -> Path:
 
 
 def committed_set(root: Path) -> set[str]:
-    """Every vendored snapshot on disk under ``root``, as root-relative POSIX paths."""
+    """Every vendored ``*.json`` snapshot on disk under ``root``, root-relative POSIX."""
     snapshot_root = root / SNAPSHOT_SUBDIR
     return {path.relative_to(root).as_posix() for path in json_files_under(snapshot_root)}
 
 
 def verify_set(pinned: set[str], committed: set[str]) -> list[str]:
-    """The committed snapshot set EQUALS the live pin set: no orphan, no missing."""
+    """The committed ``*.json`` snapshot set EQUALS the live pin set: no orphan, no missing."""
     errors = [
         f"{path}: missing vendored snapshot for a live pin; run scripts.vendor_action_snapshots"
         for path in sorted(pinned - committed)
@@ -51,12 +51,3 @@ def prune(root: Path, retired: list[str]) -> list[str]:
 def prune_orphans(root: Path, pinned: set[str]) -> list[str]:
     """Delete every vendored snapshot no live pin references; return their paths."""
     return prune(root, sorted(committed_set(root) - pinned))
-
-
-def prune_retired(root: Path, changes: dict[str, tuple[str, str, str, str]]) -> list[str]:
-    """Delete the snapshots whose pin moved; the vendorer writes the replacements."""
-    retired = [
-        snapshot_path(name, old_sha, root).relative_to(root).as_posix()
-        for name, (_v, old_sha, _new_v, _new_sha) in changes.items()
-    ]
-    return prune(root, retired)

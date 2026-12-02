@@ -197,7 +197,7 @@ def pinned_snapshot_set() -> set[str]:
 
 
 def verify_snapshots() -> list[str]:
-    """The vendored snapshot set EQUALS the live pin set: no orphan, no missing."""
+    """The vendored ``*.json`` set EQUALS the live pin set: no orphan, no missing."""
     return snapshots.verify_set(pinned_snapshot_set(), snapshots.committed_set(ROOT))
 
 
@@ -363,11 +363,6 @@ def _rewrite_sites(changes: dict[str, tuple[str, str, str, str]]) -> None:
             source.write_text("".join(lines), encoding="utf-8")
 
 
-def _prune_snapshots(changes: dict[str, tuple[str, str, str, str]]) -> list[str]:
-    """Delete snapshots whose pin moved; the vendorer writes their replacements."""
-    return snapshots.prune_retired(ROOT, changes)
-
-
 def _vendor_snapshots() -> list[str]:
     """Regenerate every snapshot through the vendorer; late import avoids a cycle."""
     from scripts import vendor_action_snapshots
@@ -379,12 +374,12 @@ def bump(
     latest_of: Callable[[str], str | None],
     peel: Callable[[str, str], str | None],
     dry_run: bool = False,
-    vendor: Callable[[], list[str]] | None = None,
+    vendor: Callable[[], list[str]] = _vendor_snapshots,
 ) -> list[str]:
     """Auto-bump every non-waived outdated pin to its authentic latest commit.
 
-    ``vendor`` makes one command atomic: registry, workflow sites, and the
-    snapshot set all move together, so no retired snapshot survives.
+    Vendoring, then pruning against the landed pin set, then the set check all run
+    here, so no caller can opt out of the snapshot invariant.
     """
     errors: list[str] = []
     resolved = _resolved_pins(errors, latest_of)
@@ -403,16 +398,15 @@ def bump(
         return errors
     for name, (old_v, old_sha, new_v, new_sha) in changes.items():
         print(f"{name}: v{old_v}@{old_sha} -> v{new_v}@{new_sha}")
-    if not dry_run:
-        _rewrite_registry(changes)
-        _rewrite_sites(changes)
-        pruned = _prune_snapshots(changes)
-        for relative in pruned:
-            print(f"pruned retired snapshot {relative}")
-        errors = verify_pins() + outdated_pins(latest_of)
-        if not errors and vendor is not None:
-            errors = vendor() + verify_snapshots()
-    return errors
+    if dry_run:
+        return errors
+    _rewrite_registry(changes)
+    _rewrite_sites(changes)
+    vendor_errors = vendor()
+    if not vendor_errors:
+        for relative in prune_orphan_snapshots():
+            print(f"pruned orphan snapshot {relative}")
+    return vendor_errors + verify_pins() + outdated_pins(latest_of) + verify_snapshots()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -428,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
     elif command == "outdated":
         errors = outdated_pins(latest_version)
     else:
-        errors = bump(latest_version, peel_to_commit, dry_run=args.dry_run, vendor=_vendor_snapshots)
+        errors = bump(latest_version, peel_to_commit, dry_run=args.dry_run)
     if errors:
         for error in errors:
             print(error)
