@@ -4,6 +4,7 @@ The factory builds the six bound stores and wires the audit sink in one call;
 create_app routes through it, so a second assembly site cannot appear.
 """
 
+import asyncio
 import dataclasses
 import pathlib
 
@@ -11,6 +12,7 @@ import pytest
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.store_bootstrap import Stores, build_stores
+from crawlutron.service.store_shutdown import close_app_stores
 
 _SIX_ATTRS = (
     "job_store",
@@ -143,4 +145,6 @@ class TestCreateAppConsumesBuildStores:
             derived = pathlib.Path(app.state.job_store.db_path).resolve()
             assert derived == pathlib.Path(tmp_path, "crawler.db").resolve()
         finally:
-            _close_stores(app.state)
+            # The production teardown door: it also closes the tracker's coordination
+            # connection, which the six-attr roster above cannot see.
+            asyncio.run(close_app_stores(app))

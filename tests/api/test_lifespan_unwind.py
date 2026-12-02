@@ -21,8 +21,8 @@ def _install_teardown_tracking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     from crawlutron_rest import main as main_mod
     from tests._lifespan_doubles import stub_heavy_teardown
 
-    # Capture real close functions before stub_heavy_teardown replaces them; its
-    # close_app_stores stub records only and never closes, leaking stores.
+    # Capture real closers before stub_heavy_teardown replaces them;
+    # service_app tests pass close_stores=False to keep the singleton alive.
     real_browser = main_mod.close_browser_pool
     real_cffi = http_mod.close_cffi_session
     real_http = http_mod.close_async_http_client
@@ -30,7 +30,7 @@ def _install_teardown_tracking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     real_stores = store_shutdown_mod.close_app_stores
     real_runner = job_runner_mod.shutdown_job_runner
 
-    stub_heavy_teardown(monkeypatch)
+    stub_heavy_teardown(monkeypatch, close_stores=False)
 
     closed: list[str] = []
 

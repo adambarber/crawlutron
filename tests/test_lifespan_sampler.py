@@ -29,7 +29,7 @@ def _spy_on_every_teardown(monkeypatch, http_closer) -> list[str]:
 
     # Start from the neutraliser: production's closer set, minus the deleted "doc"
     # step (extraction now runs through crawlutron_extract).
-    stub_heavy_teardown(monkeypatch)
+    stub_heavy_teardown(monkeypatch, close_stores=False)
     monkeypatch.setattr(http_mod, "close_async_http_client", http_closer)
     monkeypatch.setattr(http_mod, "close_cffi_session", _record("cffi", real_cffi))
     monkeypatch.setattr(main_mod, "close_browser_pool", _record("browser", real_browser))
@@ -40,7 +40,7 @@ def _spy_on_every_teardown(monkeypatch, http_closer) -> list[str]:
 class TestLifespanSamplerSymmetry:
     async def test_shutdown_uninstalls_utilization_sampler(self, monkeypatch):
 
-        fresh = stub_heavy_teardown(monkeypatch)
+        fresh = stub_heavy_teardown(monkeypatch, close_stores=False)
         app = service_app()
 
         async with app.router.lifespan_context(app):

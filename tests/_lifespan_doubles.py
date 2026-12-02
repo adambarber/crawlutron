@@ -39,11 +39,11 @@ class _ObservedReadiness(ReadinessState):
         self.closed_steps: list[str] = []
 
 
-def stub_heavy_teardown(monkeypatch: pytest.MonkeyPatch, *, close_stores: bool = False) -> _ObservedReadiness:
+def stub_heavy_teardown(monkeypatch: pytest.MonkeyPatch, *, close_stores: bool = True) -> _ObservedReadiness:
     """Install a fresh readiness state and recording, releasing teardown steps.
 
-    Shared singleton stores are recorded but not closed; ``close_stores=True``
-    runs the real closer for the fresh stores a self-built app owns.
+    Every closer records and then really closes, fresh-app stores included;
+    pass ``close_stores=False`` to leave shared-singleton stores alone.
     """
     import crawlutron_rest.main as main_mod
     from crawlutron.runtime import readiness_state as readiness_mod

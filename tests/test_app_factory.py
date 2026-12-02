@@ -1,5 +1,6 @@
 """The create_app factory owns store construction, logging and lifespan (#A1)."""
 
+import asyncio
 import os
 import sqlite3
 import subprocess
@@ -12,18 +13,28 @@ from fastapi import FastAPI
 from crawlutron.config.settings import CrawlerSettings
 
 
+def _close_app(app: FastAPI) -> None:
+    """Close every store a ``create_app`` build opened, tracker included."""
+    from crawlutron.service.store_shutdown import close_app_stores
+
+    asyncio.run(close_app_stores(app))
+
+
 def test_create_app_returns_a_wired_app():
     from crawlutron_rest.main import create_app
 
     app = create_app()
-    assert isinstance(app, FastAPI)
-    assert app.state.crawler_settings is not None
-    assert app.state.job_store is not None
-    assert app.state.result_store is not None
-    assert app.state.watch_store is not None
-    assert app.state.caller_key_store is not None
-    assert not hasattr(app.state, "key_admin_token"), "ONE home: the settings object (#666)"
-    assert app.router.lifespan_context is not None
+    try:
+        assert isinstance(app, FastAPI)
+        assert app.state.crawler_settings is not None
+        assert app.state.job_store is not None
+        assert app.state.result_store is not None
+        assert app.state.watch_store is not None
+        assert app.state.caller_key_store is not None
+        assert not hasattr(app.state, "key_admin_token"), "ONE home: the settings object (#666)"
+        assert app.router.lifespan_context is not None
+    finally:
+        _close_app(app)
 
 
 async def test_served_fresh_app_closes_every_store_it_opened():
@@ -56,11 +67,14 @@ def test_create_app_accepts_settings():
         }
     )
     app = create_app(settings)
-    assert app.state.crawler_settings is settings
-    assert app.state.crawler_settings.key_admin_token == "secret"
-    db_path = app.state.job_store.db_path.resolve()
-    scratch = Path(os.environ["CRAWLUTRON_CACHE_DIR"]).resolve()
-    assert db_path.is_relative_to(scratch), f"{db_path} must live under {scratch}"
+    try:
+        assert app.state.crawler_settings is settings
+        assert app.state.crawler_settings.key_admin_token == "secret"
+        db_path = app.state.job_store.db_path.resolve()
+        scratch = Path(os.environ["CRAWLUTRON_CACHE_DIR"]).resolve()
+        assert db_path.is_relative_to(scratch), f"{db_path} must live under {scratch}"
+    finally:
+        _close_app(app)
 
 
 def test_import_configures_nothing(tmp_path):

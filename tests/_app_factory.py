@@ -58,5 +58,5 @@ def wired_app(monkeypatch, tmp_path) -> FastAPI:
     from tests._lifespan_doubles import stub_heavy_teardown
 
     monkeypatch.setenv("CRAWLUTRON_CACHE_DIR", str(tmp_path))
-    stub_heavy_teardown(monkeypatch, close_stores=True)
+    stub_heavy_teardown(monkeypatch)
     return create_app()
