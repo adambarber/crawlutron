@@ -5,100 +5,38 @@ nondeterministic moment, so a different invariant test reds each run.
 
 from __future__ import annotations
 
+import asyncio
 import gc
 import sqlite3
-import threading
-import traceback
+from collections.abc import Generator
+from contextlib import contextmanager
 
 import pytest
 
-_LEDGER_LOCK = threading.Lock()
-_LEDGER: dict[int, sqlite3.Connection] = {}  # per-test: strong refs, anti-finalize
-_SESSION_LEDGER: dict[int, sqlite3.Connection] = {}  # whole session: the sweep's input
-_SITES: dict[int, str] = {}  # connection id -> open site (attribution)
-_CURRENT_TEST: str = "?"  # the running test's nodeid, set by the conftest fixture
-_REAL_CONNECT = sqlite3.connect
-
-
-def _open_site() -> str:
-    stack = traceback.extract_stack()[:-1]
-    prod = [
-        f"{f.filename.split('/crawlutron/')[-1]}:{f.lineno}"
-        for f in reversed(stack)
-        if "/crawlutron/" in f.filename and "test_no_leaked_store_connections" not in f.filename
-    ]
-    caller = next(
-        (
-            f"{f.filename.split('/tests/')[-1]}:{f.lineno} {f.name}"
-            for f in reversed(stack)
-            if "/tests/" in f.filename and "test_no_leaked_store_connections" not in f.filename
-        ),
-        "?",
-    )
-    return f"{prod[0] if prod else '?'} <- {caller} [{_CURRENT_TEST}]"
-
-
-def _tracking_connect(*args, **kwargs):
-    conn = _REAL_CONNECT(*args, **kwargs)
-    site = _open_site()
-    with _LEDGER_LOCK:
-        _LEDGER[id(conn)] = conn
-        _SESSION_LEDGER[id(conn)] = conn
-        _SITES[id(conn)] = site
-    return conn
-
-
-def live_ledgered_sites() -> list[str]:
-    """Open-site attribution of every session-tracked connection still executing.
-
-    ``gc.collect()`` first: finalize-registered stores close exactly here, so
-    what remains live after collection is a real leak, not pending cleanup."""
-    gc.collect()
-    with _LEDGER_LOCK:
-        tracked = dict(_SESSION_LEDGER)
-    alive: list[str] = []
-    wanted = set(tracked)
-    for obj in gc.get_objects():
-        if id(obj) in wanted and isinstance(obj, sqlite3.Connection):
-            try:
-                obj.execute("SELECT 1")
-            except sqlite3.ProgrammingError:
-                continue
-            alive.append(_SITES.get(id(obj), "?"))
-    return alive
+from tests._store_leak_ledger import (
+    _LEDGER,
+    _LEDGER_LOCK,
+    _REAL_CONNECT,
+    _SESSION_LEDGER,
+    _SITES,
+    _tracking_connect,
+    live_ledgered_sites,
+)
 
 
 @pytest.fixture(autouse=True)
 def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
     """Track every sqlite3.connect this test module performs (self-coverage only)."""
-    global _CURRENT_TEST
+    import tests._store_leak_ledger as ledger_mod
 
     with _LEDGER_LOCK:
         _LEDGER.clear()
     monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
-    _CURRENT_TEST = request.node.nodeid
+    ledger_mod._CURRENT_TEST = request.node.nodeid
     yield
-    _CURRENT_TEST = "?"
+    ledger_mod._CURRENT_TEST = "?"
     with _LEDGER_LOCK:
         _LEDGER.clear()
-
-
-def test_the_ledger_catches_a_leaked_connection(tmp_path):
-    """A connection opened and never closed is named by the session sweep."""
-    conn = _REAL_CONNECT(tmp_path / "leak.db")
-    try:
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER[id(conn)] = conn
-            _SITES[id(conn)] = "the_leak_test"
-        with pytest.raises(AssertionError, match="the_leak_test"):
-            from tests.conftest import assert_no_live_session_connections
-
-            assert_no_live_session_connections()
-    finally:
-        conn.close()
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER.pop(id(conn), None)
-            _SITES.pop(id(conn), None)
 
 
 def _open_sites_for(nodeid: str) -> set[int]:
@@ -122,6 +60,100 @@ def _sites_still_alive(cids: set[int]) -> set[int]:
                 continue
             alive.add(oid)
     return alive
+
+
+def test_the_ledger_records_its_owner_as_module_and_function() -> None:
+    """The recorded owner is structured data, not the display string."""
+    from crawlutron.service.store_shutdown import close_app_stores
+    from tests._app_factory import fresh_app
+    from tests._store_leak_ledger import _LEDGER, _NO_OWNER, _OWNERS, _Owner
+
+    with _LEDGER_LOCK:
+        before = set(_LEDGER)
+    app = fresh_app()
+    try:
+        with _LEDGER_LOCK:
+            owners = {_OWNERS.get(cid, _NO_OWNER) for cid in set(_LEDGER) - before}
+        assert _Owner(fresh_app.__module__, fresh_app.__name__) in owners
+    finally:
+        asyncio.run(close_app_stores(app))
+
+
+def test_the_sweep_matches_the_real_app_factory_opener() -> None:
+    """One equivalence: the declared owner is the real opener's identity."""
+    from tests._app_factory import service_app as app_factory
+    from tests._store_leak_ledger import _APP_FACTORY_OWNER, _Owner
+
+    assert _APP_FACTORY_OWNER == _Owner(app_factory.__module__, app_factory.__name__)
+
+
+def _seed_ledger(conn: sqlite3.Connection, owner) -> None:
+    """Track ``conn`` for the session with ``owner`` recorded, as a real open would."""
+    from tests._store_leak_ledger import _OWNERS, _SESSION_LEDGER, _SITES
+
+    with _LEDGER_LOCK:
+        _SESSION_LEDGER[id(conn)] = conn
+        _SITES[id(conn)] = "planted leftover"
+        _OWNERS[id(conn)] = owner
+
+
+@contextmanager
+def _isolated_session_ledger() -> Generator[None, None, None]:
+    """Run one sweep against its own ledger window; the session's entries return after."""
+    from tests._store_leak_ledger import _OWNERS, _SESSION_LEDGER, _SITES
+
+    with _LEDGER_LOCK:
+        saved_connections = dict(_SESSION_LEDGER)
+        saved_sites = dict(_SITES)
+        saved_owners = dict(_OWNERS)
+        _SESSION_LEDGER.clear()
+        _SITES.clear()
+        _OWNERS.clear()
+    try:
+        yield
+    finally:
+        with _LEDGER_LOCK:
+            _SESSION_LEDGER.update(saved_connections)
+            _SITES.update(saved_sites)
+            _OWNERS.update(saved_owners)
+
+
+def test_the_sweep_closes_a_connection_its_owner_left_open() -> None:
+    from tests._app_factory import service_app as app_factory
+    from tests._store_leak_ledger import _REAL_CONNECT, _Owner, close_app_factory_connections
+
+    conn = _REAL_CONNECT(":memory:")
+    with _isolated_session_ledger():
+        _seed_ledger(conn, _Owner(app_factory.__module__, app_factory.__name__))
+        close_app_factory_connections()
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
+
+
+def test_the_sweep_leaves_another_openers_connection_alone() -> None:
+    from tests._store_leak_ledger import _REAL_CONNECT, _Owner, close_app_factory_connections
+
+    def another_opener() -> sqlite3.Connection:
+        return sqlite3.connect(":memory:")
+
+    conn = _REAL_CONNECT(":memory:")
+    try:
+        with _isolated_session_ledger():
+            _seed_ledger(conn, _Owner(another_opener.__module__, another_opener.__name__))
+            close_app_factory_connections()
+        conn.execute("SELECT 1")
+    finally:
+        conn.close()
+
+
+def test_the_sweep_tolerates_an_owned_connection_closed_first() -> None:
+    from tests._store_leak_ledger import _APP_FACTORY_OWNER, _REAL_CONNECT, close_app_factory_connections
+
+    conn = _REAL_CONNECT(":memory:")
+    conn.close()
+    with _isolated_session_ledger():
+        _seed_ledger(conn, _APP_FACTORY_OWNER)
+        close_app_factory_connections()
 
 
 async def test_service_app_teardown_closes_every_connection():
@@ -148,8 +180,6 @@ async def test_service_app_teardown_closes_every_connection():
 def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
     """#1698 refuted: with the double installed, close_app_stores leaves zero live
     connections."""
-    import asyncio
-
     from crawlutron.service.store_shutdown import close_app_stores
     from tests._app_factory import fresh_app
     from tests._lifespan_doubles import stub_heavy_teardown, track_booted_app
@@ -167,6 +197,24 @@ def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
     assert not _sites_still_alive(mine), (
         f"leaked after close: {[_SITES.get(c, '?') for c in _sites_still_alive(mine)]}"
     )
+
+
+def test_the_ledger_catches_a_leaked_connection(tmp_path):
+    """A connection opened and never closed is named by the session sweep."""
+    conn = _REAL_CONNECT(tmp_path / "leak.db")
+    try:
+        with _LEDGER_LOCK:
+            _SESSION_LEDGER[id(conn)] = conn
+            _SITES[id(conn)] = "the_leak_test"
+        with pytest.raises(AssertionError, match="the_leak_test"):
+            from tests.conftest import assert_no_live_session_connections
+
+            assert_no_live_session_connections()
+    finally:
+        conn.close()
+        with _LEDGER_LOCK:
+            _SESSION_LEDGER.pop(id(conn), None)
+            _SITES.pop(id(conn), None)
 
 
 __all__ = ["live_ledgered_sites", "test_the_ledger_catches_a_leaked_connection"]

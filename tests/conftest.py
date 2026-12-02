@@ -223,9 +223,14 @@ def pytest_sessionfinish(session, exitstatus):  # args unused; hook signature
         sys.stderr.flush()
     except (ValueError, OSError):
         logging.getLogger(__name__).debug("final flush unavailable")
-    close_module_app_stores()
-    from tests.conftest import assert_no_live_session_connections
 
+
+@pytest.fixture(scope="session", autouse=True)
+def _per_worker_leak_sweep():
+    """Per-worker leak sweep: xdist asserts only on the master whose per-process
+    ledger is empty, so each worker verifies its own ledger at teardown (#1110)."""
+    yield
+    close_module_app_stores()
     assert_no_live_session_connections()
 
 
@@ -424,8 +429,8 @@ def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
     GC-chosen moment under Python 3.14, raising ResourceWarning inside whichever test is running. The
     ledger holds STRONG references so nothing finalizes mid-run; the session-finish sweep is exact.
     """
-    import tests.invariants.test_no_leaked_store_connections as ledger_mod
-    from tests.invariants.test_no_leaked_store_connections import (
+    import tests._store_leak_ledger as ledger_mod
+    from tests._store_leak_ledger import (
         _LEDGER,
         _LEDGER_LOCK,
         _tracking_connect,
@@ -442,30 +447,31 @@ def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
 
 
 def close_module_app_stores() -> None:
-    """Close the long-lived app-owned connections before a leak sweep (#838)."""
+    """Close app-owned connections before the leak sweep (#1110).
+
+    Anything _module_app opened through a second door is closed from the ledger,
+    matched on its recorded owner function -- never a line number or path prefix."""
     import asyncio
 
     from crawlutron.service.store_shutdown import close_app_stores
     from tests._app_factory import service_app
     from tests._lifespan_doubles import take_booted_apps
+    from tests._store_leak_ledger import close_app_factory_connections
 
     apps = take_booted_apps()
     try:
         apps.append(service_app())
     except (AssertionError, ImportError):
         return
-
-    async def _close_all() -> None:
-        for app in apps:
-            if app is not None:
-                await close_app_stores(app)
-
-    asyncio.run(_close_all())
+    for app in apps:
+        if app is not None:
+            asyncio.run(close_app_stores(app))
+    close_app_factory_connections()
 
 
 def assert_no_live_session_connections() -> None:
     """The session's own gate (#838): every connection the suite opened is closed."""
-    from tests.invariants.test_no_leaked_store_connections import live_ledgered_sites
+    from tests._store_leak_ledger import live_ledgered_sites
 
     leaked = live_ledgered_sites()
     assert not leaked, (
