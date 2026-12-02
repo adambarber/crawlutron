@@ -9,7 +9,6 @@ from tests._clocks import (
     SleepRecorder,
     await_signalled,
     await_until,
-    cpu_seconds,
     recorder,
 )
 
@@ -18,6 +17,5 @@ __all__ = [
     "SleepRecorder",
     "await_signalled",
     "await_until",
-    "cpu_seconds",
     "recorder",
 ]

@@ -1,7 +1,7 @@
 """No test may wait out a fixed sleep, and no marker may outlive its sleeps (#1608).
 
-``fast_sleeps`` neuters an unmarked sleep, so a sleep cannot be the hold it looks like;
-the sole sanctioned real duration is a ``real_sleeps``-marked test whose subject IS time.
+``fast_sleeps`` neuters an unmarked sleep, so it is no hold; a real duration belongs to a
+``real_sleeps`` test, or a helper it drives, whose subject IS time.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at
 from tests.invariants._clock_family import from_imports, marker_spelled, module_roots
 from tests.invariants._timing_surface import HARNESS, Clocks, assignments, scope
-from tests.rules import Bites, Registry, Rule, Silent
+from tests.rules import Bites, Registry, Rule, Silent, Trips
 
 _SLEEP = " waits out a fixed sleep: await a real signal or yield with sleep(0) (#1608)"
 _DEAD = " marks real_sleeps but contains no sleep: a marker with no referent is a dead exemption (#1608)"
@@ -102,15 +102,61 @@ def _marked_defs(tree: ast.Module) -> Iterator[tuple[ast.AST, ast.AST | None]]:
             yield node, None
 
 
-def _marked_ids(tree: ast.Module) -> set[int]:
-    """Ids of every node in a module that opts out of ``fast_sleeps`` wholesale.
+def _defs_by_name(tree: ast.Module) -> dict[str, list[ast.AST]]:
+    """Every module-level def and class method, keyed by its own name and its class name."""
+    defs: dict[str, list[ast.AST]] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defs.setdefault(node.name, []).append(node)
+        elif isinstance(node, ast.ClassDef):
+            for child in node.body:
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    defs.setdefault(child.name, []).append(child)
+                    defs.setdefault(node.name, []).append(child)
+    return defs
 
-    The marker is a property of the module's mechanism: one decorated test declares
-    that this file's durations are real, and the furniture those tests drive sleeps in.
+
+def _referenced_names(node: ast.AST) -> set[str]:
+    """Bare names, attribute tails and parameter names a def uses or hands on."""
+    names: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name):
+            names.add(child.id)
+        elif isinstance(child, ast.Attribute):
+            names.add(child.attr)
+        elif isinstance(child, ast.arg):
+            names.add(child.arg)
+    return names
+
+
+def _sanctioned_defs(tree: ast.Module) -> dict[int, ast.AST]:
+    """The marked defs plus every helper they reach: only those sleeps run real."""
+    defs = _defs_by_name(tree)
+    reached: dict[int, ast.AST] = {}
+    pending: list[ast.AST] = []
+    for node, _parent in _marked_defs(tree):
+        if isinstance(node, ast.ClassDef):
+            pending.extend(
+                child for child in node.body if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+            )
+        else:
+            pending.append(node)
+    while pending:
+        node = pending.pop()
+        if id(node) in reached:
+            continue
+        reached[id(node)] = node
+        pending.extend(candidate for name in _referenced_names(node) for candidate in defs.get(name, ()))
+    return reached
+
+
+def _sanctioned_ids(tree: ast.Module) -> set[int]:
+    """Ids of every node inside a sanctioned def: sleeps the marker keeps real.
+
+    The exemption follows the marker to the helpers a marked test actually drives;
+    an unrelated sleep in the same module still runs under ``fast_sleeps``.
     """
-    if not any(True for _ in _marked_defs(tree)):
-        return set()
-    return {id(child) for child in ast.walk(tree)}
+    return {id(child) for node in _sanctioned_defs(tree).values() for child in ast.walk(node)}
 
 
 def harness_still_sleeps() -> None:
@@ -137,7 +183,7 @@ def sleep_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """
     if path == REPO_ROOT / "tests" / HARNESS:
         return []
-    loops, marked = _loop_ids(tree), _marked_ids(tree)
+    loops, marked = _loop_ids(tree), _sanctioned_ids(tree)
     found = {
         id(call): offender_at(path, call, _SLEEP)
         for call in _positive_sleeps(tree)
@@ -193,6 +239,14 @@ RULES = Registry(
                     "    await asyncio.sleep(DELAY)\n    assert state\n",
                     "waits out a fixed sleep",
                 ),
+                # The marker is per test (conftest fast_sleeps is per node): a sleep in
+                # an unmarked sibling of the same module still runs neutered.
+                Trips(
+                    "import asyncio\nimport pytest\n@pytest.mark.real_sleeps\nasync def test_x():\n"
+                    "    await asyncio.sleep(0.05)\n    assert state\n\nasync def test_y():\n"
+                    "    await asyncio.sleep(0.05)\n    assert state\n",
+                    1,
+                ),
             ),
             clean=lambda: (
                 Silent(
@@ -208,9 +262,10 @@ RULES = Registry(
                 "    await asyncio.sleep(0.05)\n    assert overlap <= 2\n",
                 # A double's delay is a parameter, not a fixed hand-off.
                 "import asyncio\nasync def _slow(delay: float) -> None:\n    await asyncio.sleep(delay)\n",
-                # A module that opts out of fast_sleeps owns its furniture's durations.
+                # A module's marked test keeps its own helper's duration real.
                 "import asyncio\nimport pytest\n@pytest.mark.real_sleeps\nasync def test_x():\n"
-                "    assert await run() == 1\n\nasync def _stub():\n    await asyncio.sleep(0.05)\n",
+                "    await _stub()\n    assert state\n\nasync def _stub():\n"
+                "    await asyncio.sleep(0.05)\n",
             ),
         ),
         Rule(

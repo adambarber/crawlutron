@@ -12,7 +12,13 @@ from collections.abc import Iterator
 
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at
-from tests.invariants._clock_family import ELAPSED_MEMBERS, clock_read, from_imports, module_roots
+from tests.invariants._clock_family import (
+    DURATION_INSTRUMENTS,
+    ELAPSED_MEMBERS,
+    clock_read,
+    from_imports,
+    module_roots,
+)
 from tests.invariants._timing_surface import Clocks, assignments, scope
 from tests.rules import Bites, Registry, Rule
 
@@ -44,10 +50,21 @@ def _durations(value: ast.AST) -> Iterator[ast.BinOp]:
             yield node
 
 
+def _instrument(node: ast.AST) -> bool:
+    """A call to a duration instrument: its own result is an elapsed time, not a state."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in DURATION_INSTRUMENTS
+    )
+
+
 def _duration_expr(value: ast.expr | None, clocks: Clocks) -> bool:
-    """Whether ``value`` is an elapsed duration: a clock difference, or a name holding one."""
+    """Whether ``value`` is an elapsed duration: an instrument call, a difference, or a name."""
     if value is None:
         return False
+    if _instrument(value):
+        return True
     if isinstance(value, ast.Name) and value.id in clocks.elapsed:
         return True
     return any(_clockish(node.left, clocks) or _clockish(node.right, clocks) for node in _durations(value))
@@ -70,6 +87,8 @@ def _is_approx(call: ast.Call) -> bool:
 
 def _claim(test: ast.expr, clocks: Clocks) -> str | None:
     """The duration claim ``test`` makes, or None when it asserts on state only."""
+    if any(_instrument(node) for node in ast.walk(test)):
+        return _ELAPSED
     if any(
         isinstance(node, ast.Call) and _is_approx(node) and any(_clockish(arg, clocks) for arg in node.args)
         for node in ast.walk(test)
@@ -193,6 +212,18 @@ _NO_ELAPSED_BITES = (
         "    spent = time.perf_counter() - start\n    assert spent < 1\n",
         "asserts on elapsed time",
     ),
+    # A duration instrument inline is the same elapsed-time claim as a delta (#1608).
+    Bites(
+        "from tests._clocks import cpu_seconds\ndef test_x():\n"
+        "    assert cpu_seconds(lambda: work()) < 0.5\n",
+        "asserts on elapsed time",
+    ),
+    # Bound to a name, the instrument's duration must seed the elapsed set (#1608).
+    Bites(
+        "from tests._clocks import cpu_seconds\ndef test_x():\n"
+        "    elapsed = cpu_seconds(lambda: work())\n    assert elapsed < 0.5\n",
+        "asserts on elapsed time",
+    ),
 )
 
 _NO_ELAPSED_CLEAN = (
@@ -219,6 +250,9 @@ _NO_ELAPSED_CLEAN = (
     # A duration quoted in a failure MESSAGE is not the claim.
     "import time\ndef test_x():\n    start = time.monotonic()\n"
     "    assert job.done, f'{time.monotonic() - start}s'\n",
+    # Measuring a duration without asserting on it is arrangement, not an oracle.
+    "from tests._clocks import cpu_seconds\ndef test_x():\n"
+    "    cost = cpu_seconds(lambda: work())\n    log(cost)\n    assert state == 'done'\n",
 )
 
 _TIMED_BITES = (
