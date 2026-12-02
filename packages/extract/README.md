@@ -154,7 +154,7 @@ a given path is inert on that path.
 | `max_dom_depth` | 50 | DOM depth cap |
 | `max_attr_chars` | 1,000 | characters kept per attribute value |
 | `max_records` | 10,000 | schema records cap |
-| `max_fields_per_record` | 100 | fields per schema record cap |
+| `max_fields_per_record` | 100 | fields per schema record or form cap |
 | `max_zip_entries` | 10,000 | office container entry cap |
 | `max_zip_ratio` | 1,000 | office container compression-bomb ratio cap |
 | `max_zip_member_bytes` | 1,000,000 | inflated bytes per office container member |
@@ -193,8 +193,10 @@ derived from the package's own declarations and checked row for row.
 | `corrupt_container` | the container could not be opened as a zip package |
 | `csv_input_capped` | CSV text exceeded `max_input_bytes` before parsing |
 | `csv_parse_error` | the CSV dialect could not be parsed |
-| `fields_truncated` | a record hit `max_fields_per_record` |
+| `fields_capped` | a form hit `max_fields_per_record` |
+| `fields_truncated` | a schema record hit `max_fields_per_record` |
 | `format_refused` | the content type has no extraction path |
+| `forms_capped` | forms past `max_forms` were dropped |
 | `input_refused` | input exceeded `max_input_bytes` |
 | `json_depth_capped` | nesting beyond the JSON depth bound was flattened |
 | `json_depth_refused` | JSON nesting exceeded the parse bound; result is empty |

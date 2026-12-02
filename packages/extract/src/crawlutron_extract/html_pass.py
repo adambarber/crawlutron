@@ -186,17 +186,28 @@ class _HTMLExtractor(html_parser.HTMLParser):
         if title:
             self._meta.set_title(title)
         tables, _, table_flags, tables_truncated = self._tables.result()
-        forms, frames, _ = self._forms_frames.result()
+        forms, frames = self._forms_frames.result()
         links, links_refused = self._links.result()
         metadata = self._meta.result()
+        forms_capped = self._forms_frames.forms_capped
+        fields_capped = self._forms_frames.fields_capped
         truncated = (
-            self._truncated or self._srcdoc_refused or tables_truncated or self._links._links_truncated
+            self._truncated
+            or self._srcdoc_refused
+            or tables_truncated
+            or self._links._links_truncated
+            or forms_capped
+            or fields_capped
         )
         table_md = self._tables.markdown()
         markdown = markdown + table_md
         flags: list[str] = []
         if self._srcdoc_refused:
             flags.append("srcdoc_depth_refused")
+        if forms_capped:
+            flags.append("forms_capped")
+        if fields_capped:
+            flags.append("fields_capped")
         if table_flags & 1:
             flags.append("nested_table_flattened")
         if table_flags & 2:

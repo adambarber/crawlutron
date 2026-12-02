@@ -60,7 +60,7 @@ def html_diagnostics(html: bytes | str) -> dict:
     parser.feed(text)
     parser.close()
     link_list, _links_refused = links.result()
-    forms, frames, _flags = collector.result()
+    forms, frames = collector.result()
     return {
         "frame_count": len(frames),
         "form_count": len(forms),

@@ -1,5 +1,6 @@
-"""Forms and frames collection: required, textarea, select options, frameset,
-sandbox attributes. srcdoc recursion is delegated to the traversal core.
+"""Forms and frames collection: required, textarea, select options, frameset, sandbox.
+
+srcdoc recursion is delegated to the traversal core, which calls back in here.
 """
 
 from __future__ import annotations
@@ -18,17 +19,27 @@ class FormFrameCollector:
         self._limits = limits
         self._forms: list[dict] = []
         self._frames: list[dict] = []
-        self._srcdoc_refused = False
+        self._forms_capped = False
+        self._fields_capped = False
         self._in_select = False
         self._select_name = ""
         self._textarea_field: dict | None = None
-        self._srcdoc_depth = 0
-        self._srcdoc_cap = 5
+
+    @property
+    def forms_capped(self) -> bool:
+        """True when a form arrived at a full max_forms ceiling."""
+        return self._forms_capped
+
+    @property
+    def fields_capped(self) -> bool:
+        """True when a field arrived at a full max_fields_per_record ceiling."""
+        return self._fields_capped
 
     def _ensure_form(self) -> bool:
+        """Start the implicit form that controls outside a <form> land in."""
         if not self._forms:
-            self._forms.append({"action": "", "method": "GET", "fields": []})
-        return len(self._forms[-1]["fields"]) < self._limits.max_links
+            return self.add_form({"action": "", "method": "GET", "fields": []})
+        return True
 
     def handle_starttag(self, tag: str, attrs: dict[str, str]) -> None:
         if tag == "form":
@@ -37,9 +48,7 @@ class FormFrameCollector:
             self._in_select = True
             self._select_name = attrs.get("name", "")
         elif tag == "option" and self._in_select:
-            if not self._ensure_form():
-                return
-            self._forms[-1]["fields"].append(
+            self.add_field(
                 {
                     "type": "option",
                     "name": self._select_name,
@@ -64,9 +73,7 @@ class FormFrameCollector:
             self._textarea_field["value"] += data
 
     def _handle_form_start(self, attrs: dict[str, str]) -> None:
-        if len(self._forms) >= self._limits.max_forms:
-            return
-        self._forms.append(
+        self.add_form(
             {
                 "action": attrs.get("action", ""),
                 "method": attrs.get("method", "GET").upper(),
@@ -75,15 +82,14 @@ class FormFrameCollector:
         )
 
     def _handle_form_field(self, tag: str, attrs: dict[str, str]) -> None:
-        if not self._ensure_form():
-            return
         field: dict = {
             "type": attrs.get("type", ""),
             "name": attrs.get("name", ""),
             "value": attrs.get("value", ""),
             "required": "true" if attrs.get("required") is not None else "false",
         }
-        self._forms[-1]["fields"].append(field)
+        if not self.add_field(field):
+            return
         if tag == "textarea":
             self._textarea_field = field
 
@@ -97,11 +103,35 @@ class FormFrameCollector:
             }
         )
 
-    def result(self) -> tuple[list[dict], list[dict], int]:
-        flags: int = 0
-        if self._srcdoc_refused:
-            flags |= 2
-        return self._forms, self._frames, flags
+    def result(self) -> tuple[list[dict], list[dict]]:
+        """The collected forms and frames; the capped properties report refusals."""
+        return self._forms, self._frames
+
+    def add_form(self, form: dict) -> bool:
+        """Admit one form through the max_forms ceiling; False when full.
+
+        The main parse, a collector start tag, and the implicit form for controls
+        outside one all enter here, so the ceiling holds once.
+        """
+        if len(self._forms) >= self._limits.max_forms:
+            self._forms_capped = True
+            return False
+        self._forms.append(form)
+        return True
+
+    def add_field(self, field: dict) -> bool:
+        """Admit one field through the host form's max_fields_per_record ceiling.
+
+        Every field path -- input, button, textarea and select option -- enters
+        here, so one form cannot overflow by routing around the ceiling.
+        """
+        if not self._ensure_form():
+            return False
+        if len(self._forms[-1]["fields"]) >= self._limits.max_fields_per_record:
+            self._fields_capped = True
+            return False
+        self._forms[-1]["fields"].append(field)
+        return True
 
     def add_frame(self, frame: dict) -> bool:
         """Admit one frame through the max_frames ceiling; False when full.
