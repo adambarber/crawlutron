@@ -1,13 +1,15 @@
 """Document extraction: fetch a document URL, extract Markdown via crawlutron_extract.
 
-The package extractor runs off the loop through asyncio.to_thread under an
-explicit concurrency cap; failures degrade to empty text.
+Admission is taken before the fetch, so a queued extraction pins no body bytes; a
+refused or failed extraction degrades to empty text.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+import contextlib
+import threading
+from collections.abc import AsyncGenerator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
@@ -17,12 +19,33 @@ from crawlutron.transport.timeouts import Timeouts
 from crawlutron_extract import extract as _package_extract
 from safe_url.normalized_url import NormalizedUrl
 
-#: Explicit concurrency for document extraction off the event loop (CPU-derived).
+#: How many document extractions may hold a body at once (CPU-derived).
 _DOC_EXTRACTION_CONCURRENCY = document_extraction_concurrency()
-_DOC_EXTRACTION_SEMAPHORE = asyncio.Semaphore(_DOC_EXTRACTION_CONCURRENCY)
+
+#: One admission slot per concurrent extraction, held from fetch to text; a
+#: ``threading`` semaphore because each extraction runs on its own loop.
+_DOC_EXTRACTION_ADMISSION = threading.BoundedSemaphore(_DOC_EXTRACTION_CONCURRENCY)
+
+#: Admission waits park on these threads, never on a parse thread: a parked
+#: submission holds no body bytes and cannot starve the extraction it waits for.
+_DOC_EXTRACTION_WAITERS = ThreadPoolExecutor(
+    max_workers=_DOC_EXTRACTION_CONCURRENCY, thread_name_prefix="document-admission"
+)
 
 #: Ceiling on document input bytes fed to the package extractor.
 _DOC_EXTRACTION_MAX_BYTES = 20 * 1024 * 1024
+
+
+@contextlib.asynccontextmanager
+async def _admitted_document_slot() -> AsyncGenerator[None, None]:
+    """Hold one document slot, waiting off the loop, and release it on every exit."""
+    await asyncio.get_running_loop().run_in_executor(
+        _DOC_EXTRACTION_WAITERS, _DOC_EXTRACTION_ADMISSION.acquire
+    )
+    try:
+        yield
+    finally:
+        _DOC_EXTRACTION_ADMISSION.release()
 
 
 async def _afetch_document_bytes(
@@ -51,15 +74,16 @@ async def _afetch_document_bytes(
     return result.body
 
 
-async def _capped_extract_pdf(pdf_bytes: bytes, content_type: str | None, url: NormalizedUrl | None) -> str:
-    """Extract Markdown text from document bytes via the package, under the cap."""
-    async with _DOC_EXTRACTION_SEMAPHORE:
-        result = await asyncio.to_thread(
-            _package_extract,
-            pdf_bytes,
-            content_type or "application/pdf",
-            url=url.raw if url is not None else None,
-        )
+async def _extract_document_body(
+    pdf_bytes: bytes, content_type: str | None, url: NormalizedUrl | None
+) -> str:
+    """Extract Markdown text from an admitted document body via the package."""
+    result = await asyncio.to_thread(
+        _package_extract,
+        pdf_bytes,
+        content_type or "application/pdf",
+        url=url.raw if url is not None else None,
+    )
     return result.markdown or result.text or ""
 
 
@@ -70,16 +94,27 @@ def default_document_text_extractor(url: NormalizedUrl, timeout_seconds: float |
     empty text on failure. Sync signature for the browser strategy.
     """
 
-    async def _full(url: NormalizedUrl) -> str:
-        pdf_bytes = await _afetch_document_bytes(url, timeout_seconds=timeout_seconds)
-        if not pdf_bytes:
-            return ""
-        content_type = "application/pdf" if pdf_bytes.startswith(b"%PDF") else ""
-        return await _capped_extract_pdf(pdf_bytes, content_type, url)
-
     try:
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="document-extract") as pool:
-            text = pool.submit(asyncio.run, _full(url)).result()
-    except Exception:  # fetch failure yields empty text
+            text = pool.submit(asyncio.run, extract_document_text(url, timeout_seconds)).result()
+    except Exception:  # fetch or extract failure yields empty text
         return ""
     return text or ""
+
+
+async def extract_document_text(url: NormalizedUrl, timeout_seconds: float | None = None) -> str:
+    """One document's text, fetched and extracted inside a single admission slot.
+
+    The slot is held from before the fetch, so a waiting extraction has pinned no
+    body bytes; a failure of either half degrades to empty text.
+    """
+
+    try:
+        async with _admitted_document_slot():
+            pdf_bytes = await _afetch_document_bytes(url, timeout_seconds=timeout_seconds)
+            if not pdf_bytes:
+                return ""
+            content_type = "application/pdf" if pdf_bytes.startswith(b"%PDF") else ""
+            return await _extract_document_body(pdf_bytes, content_type, url)
+    except Exception:  # fetch or extract failure yields empty text
+        return ""
