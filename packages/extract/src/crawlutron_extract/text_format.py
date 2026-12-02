@@ -19,17 +19,17 @@ from crawlutron_extract.json_door import (
     json_depth,
     parse_json,
 )
-from crawlutron_extract.limits import apply_caps, empty_result
+from crawlutron_extract.limits import _apply_caps, _empty_result
 from safe_url.safe_regex import (
     DEFAULT_MATCH_TIMEOUT_SECONDS,
     compile_bounded,
     match_bounded,
 )
 
-__all__ = ["DOCTYPE_RE", "extract_text_format"]
+__all__ = ["extract_text_format"]
 
 #: DOCTYPE must be refused: never expand external entities (XML bomb).
-DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
+_DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
 _JSON_DEPTH_REFUSED_FLAG = "json_depth_refused"
 _JSON_PARSE_ERROR_FLAG = "json_parse_error"
 
@@ -47,13 +47,13 @@ def extract_text_format(
         return _extract_json(content, limits)
     if "xml" in ctype:
         return _extract_xml(content, limits)
-    return empty_result("unsupported_content_type")
+    return _empty_result("unsupported_content_type")
 
 
 def _extract_csv(content: str, limits) -> dict[str, object]:
     """Parse CSV with embedded newlines and mixed line endings. Bounded rows."""
     if len(content.encode("utf-8")) > limits.max_input_bytes:
-        return empty_result("csv_input_capped", ["csv_input_capped"])
+        return _empty_result("csv_input_capped", ["csv_input_capped"])
     flags: list[str] = []
     rows: list[list[str]] = []
     truncated = False
@@ -71,15 +71,15 @@ def _extract_csv(content: str, limits) -> dict[str, object]:
             rows.append(row)
     except csv.Error:
         flags.append("csv_parse_error")
-        return empty_result("csv_parse_error", ["csv_parse_error"])
+        return _empty_result("csv_parse_error", ["csv_parse_error"])
 
     if not rows:
-        return empty_result("empty_csv", [])
+        return _empty_result("empty_csv", [])
 
     text = "\n".join(" | ".join(r) for r in rows)
     markdown = _csv_to_markdown(rows, limits, flags)
     metadata = {"rows": str(len(rows))}
-    text, capped = apply_caps(text, limits, flags)
+    text, capped = _apply_caps(text, limits, flags)
     truncated = truncated or capped
 
     quality = _csv_quality(rows, truncated, flags)
@@ -133,7 +133,7 @@ def _admit_json_body(content: str, limits, flags: list[str]) -> tuple[object | N
         if refusal.reason == DEPTH_REFUSED:
             return None, _JSON_DEPTH_REFUSED_FLAG
     parsed: list[object] = []
-    for raw in content.split("\n"):
+    for raw in content.splitlines():
         line = raw.strip()
         if not line:
             continue
@@ -157,11 +157,11 @@ def _extract_json(content: str, limits) -> dict[str, object]:
     # Refuse oversized input before any parse or JSONL re-split attempt, so a
     # body above the byte cap cannot be admitted line-by-line as JSONL.
     if len(content.encode("utf-8")) > limits.max_input_bytes:
-        return empty_result("json_input_capped", ["json_input_capped"])
+        return _empty_result("json_input_capped", ["json_input_capped"])
 
     data, refusal = _admit_json_body(content, limits, flags)
     if data is None:
-        return empty_result(refusal, [refusal])
+        return _empty_result(refusal, [refusal])
 
     depth = json_depth(data)
     truncated = False
@@ -171,7 +171,7 @@ def _extract_json(content: str, limits) -> dict[str, object]:
 
     text = _json_to_text(data, limits, flags)
     metadata = {"depth": str(depth)}
-    text, capped = apply_caps(text, limits, flags)
+    text, capped = _apply_caps(text, limits, flags)
     truncated = truncated or capped
 
     # A text format carries no main-content element, so an admitted payload caps
@@ -209,13 +209,13 @@ def _json_to_text(obj: object, limits, flags: list[str]) -> str:
 def _extract_xml(content: str, limits) -> dict[str, object]:
     """Extract text from XML with a strict lxml parse; refuse DTD and bad markup."""
     if len(content.encode("utf-8")) > limits.max_input_bytes:
-        return empty_result("xml_input_capped", ["xml_input_capped"])
+        return _empty_result("xml_input_capped", ["xml_input_capped"])
     flags: list[str] = []
 
     truncated = False
-    if match_bounded(DOCTYPE_RE, content):
+    if match_bounded(_DOCTYPE_RE, content):
         flags.append("xml_dtd_refused")
-        return empty_result("xml_dtd_refused", ["xml_dtd_refused"])
+        return _empty_result("xml_dtd_refused", ["xml_dtd_refused"])
 
     parser = etree.XMLParser(
         resolve_entities=False,
@@ -229,18 +229,23 @@ def _extract_xml(content: str, limits) -> dict[str, object]:
     )
     # The caller already decoded bytes; drop a stale encoding declaration so
     # lxml cannot mis-decode the re-encoded text.
-    body = compile_bounded(r"(?i)^\s*<\?xml[^>]*\?>").sub(
-        "", content, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS
+    body = match_bounded(
+        compile_bounded(r"(?i)^\s*<\?xml[^>]*\?>"),
+        "",
+        content,
+        op="sub",
+        count=1,
+        timeout=DEFAULT_MATCH_TIMEOUT_SECONDS,
     )
     try:
         root = etree.fromstring(body.encode("utf-8"), parser)
     except (etree.XMLSyntaxError, ValueError):
         flags.append("xml_parse_error")
-        return empty_result("xml_parse_error", ["xml_parse_error"])
+        return _empty_result("xml_parse_error", ["xml_parse_error"])
 
     root_name = etree.QName(root).localname if isinstance(root.tag, str) else ""
     text = " ".join(" ".join(root.itertext()).split())
-    text, truncated = apply_caps(text, limits, flags)
+    text, truncated = _apply_caps(text, limits, flags)
 
     quality = "low" if truncated or flags else "medium"
     return _text_format_result(

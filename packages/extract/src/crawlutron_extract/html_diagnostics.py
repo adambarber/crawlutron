@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from crawlutron_extract._html_common import HtmlParser, tag_attrs
+from crawlutron_extract._html_common import _HtmlParser, tag_attrs
 from crawlutron_extract.html_forms_frames import FormFrameCollector
 from crawlutron_extract.html_links import LinkCollector
 from crawlutron_extract.limits import ExtractLimits
@@ -29,7 +29,7 @@ def html_diagnostics(html: bytes | str) -> dict:
     collector = FormFrameCollector(limits)
     has_frameset = False
 
-    class _P(HtmlParser):
+    class _P(_HtmlParser):
         def handle_starttag(self, tag, attrs):
             nonlocal has_frameset
             attr_dict = tag_attrs(attrs)

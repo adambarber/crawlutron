@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["ExtractLimits", "RICH_TEXT_FLOOR", "apply_caps", "base_result", "empty_result"]
+__all__ = ["ExtractLimits", "RICH_TEXT_FLOOR"]
 
 #: Minimum extracted body text length for quality="high" (main-content
 #: element found, no lossy decode). Below this floor, quality caps at "medium".
 RICH_TEXT_FLOOR: int = 200
 
 
-def base_result() -> dict:
+def _base_result() -> dict:
     """Skeleton of the extraction result dict: every list output starts empty."""
     return {
         "links": [],
@@ -24,9 +24,9 @@ def base_result() -> dict:
     }
 
 
-def empty_result(reason: str, flags: list[str] | None = None) -> dict:
+def _empty_result(reason: str, flags: list[str] | None = None) -> dict:
     """Shared empty extraction result: every field present, quality=failed."""
-    result = base_result()
+    result = _base_result()
     result.update(
         {
             "text": "",
@@ -64,7 +64,7 @@ class ExtractLimits:
     max_pdf_inflated_bytes: int = 10_000_000
 
 
-def apply_caps(
+def _apply_caps(
     text: str,
     limits: ExtractLimits,
     flags: list[str] | None = None,

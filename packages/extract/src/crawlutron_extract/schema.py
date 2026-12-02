@@ -68,15 +68,17 @@ class Schema:
             seen.add(field.name)
 
 
-def _resolve_url(base_url: str | None, href: str, policy: HostPolicy) -> str | None:
+def _resolve_url(base_url: str | None, href: str) -> str | None:
     """Resolve a possibly-relative href against the document base URL."""
     if not href:
         return None
+    if href.startswith(("http://", "https://")):
+        return href
+    if base_url is None:
+        return href
     from urllib.parse import urljoin
 
-    resolved = urljoin(base_url, href) if base_url is not None else href
-    admitted = admit_or_none(resolved, policy=policy)
-    return admitted.raw if admitted is not None else None
+    return urljoin(base_url, href)
 
 
 def _find_base_href(node: DOMNode) -> str | None:
@@ -122,7 +124,7 @@ def _extract_field_value(
         href = node.get_attribute(field.attribute or "href")
         if href is None:
             return None
-        resolved = _resolve_url(base_url, href, policy)
+        resolved = _resolve_url(base_url, href)
         if resolved is None:
             return None
         admitted = admit_or_none(resolved, policy=policy)
@@ -140,112 +142,6 @@ def _selector_chains(selector: str) -> list[_Chain]:
     if not chains:
         raise SelectorError("empty selector declaration", selector)
     return chains
-
-
-def _parse_schema_selectors(schema: Schema) -> tuple[list[_Chain] | None, list[list[_Chain]]]:
-    """Parse and validate every declared selector; raise SelectorError on invalid."""
-    if schema.record is not None:
-        record_selector_chains = _selector_chains(schema.record)
-    else:
-        record_selector_chains = None
-    field_selector_chains = [_selector_chains(field.selector) for field in schema.fields]
-    return record_selector_chains, field_selector_chains
-
-
-def _process_record_fields(
-    record_node,
-    field_selector_chains: list[list[_Chain]],
-    schema: Schema,
-    limits: ExtractLimits,
-    document_base,
-    policy,
-) -> tuple[dict, int, bool, bool]:
-    """Extract one record's fields; return (record, fields_added, fields_truncated, required_missing)."""
-    record: dict[str, object] = {}
-    fields_added = 0
-    fields_truncated = False
-    schema_required_missing = False
-
-    for field_idx, field in enumerate(schema.fields):
-        if fields_added >= limits.max_fields_per_record:
-            fields_truncated = True
-            break
-        matches = find_all_any(record_node, field_selector_chains[field_idx])
-
-        if not matches:
-            if field.required:
-                schema_required_missing = True
-            continue
-
-        target_nodes = matches if field.many else [matches[0]]
-
-        values: list[object] = []
-        if len(target_nodes) > limits.max_fields_per_record:
-            fields_truncated = True
-        for node in target_nodes[: limits.max_fields_per_record]:
-            value = _extract_field_value(node, field, document_base, policy)
-            if value is not None:
-                values.append(value)
-
-        if values:
-            if field.many:
-                record[field.name] = tuple(values)
-            else:
-                record[field.name] = values[0]
-            fields_added += 1
-        elif field.required:
-            schema_required_missing = True
-
-    return record, fields_added, fields_truncated, schema_required_missing
-
-
-def _process_records(
-    record_nodes,
-    field_selector_chains: list[list[_Chain]],
-    schema: Schema,
-    limits: ExtractLimits,
-    document_base,
-    policy,
-) -> tuple[list[dict], bool, bool, bool]:
-    """Process all record nodes; return (records, records_truncated, fields_truncated, required_missing)."""
-    records: list[dict] = []
-    records_truncated = False
-    fields_truncated = False
-    schema_required_missing = False
-
-    for record_node in record_nodes:
-        if len(records) >= limits.max_records:
-            records_truncated = True
-            break
-        record, fields_added, ft, srm = _process_record_fields(
-            record_node, field_selector_chains, schema, limits, document_base, policy
-        )
-        fields_truncated = fields_truncated or ft
-        schema_required_missing = schema_required_missing or srm
-        if fields_added > 0:
-            records.append(record)
-
-    return records, records_truncated, fields_truncated, schema_required_missing
-
-
-def _records_quality_flags(
-    records: list[dict],
-    schema_required_missing: bool,
-    records_truncated: bool,
-    fields_truncated: bool,
-    url: str | None,
-) -> tuple[Quality, list[str], bool, dict[str, str]]:
-    """Compute quality, flags, truncated, and metadata from record extraction results."""
-    quality = Quality.MEDIUM if records else Quality.LOW
-    flags: list[str] = []
-    if schema_required_missing:
-        flags.append("schema_required_missing")
-    if records_truncated:
-        flags.append("records_truncated")
-    if fields_truncated:
-        flags.append("fields_truncated")
-    metadata = {"content_type": "text/html", "url": url} if url else {"content_type": "text/html"}
-    return quality, flags, records_truncated or fields_truncated, metadata
 
 
 def extract_records(
@@ -274,8 +170,15 @@ def extract_records(
             truncated=True,
         )
 
+    # Parse and validate every declared selector first. A selector list is a list of
+    # alternatives, so the WHOLE chain is applied below -- never its first entry.
+    field_selector_chains: list[list[_Chain]] = []
+    record_selector_chains: list[_Chain] | None = None
+
     try:
-        record_selector_chains, field_selector_chains = _parse_schema_selectors(schema)
+        if schema.record is not None:
+            record_selector_chains = _selector_chains(schema.record)
+        field_selector_chains = [_selector_chains(field.selector) for field in schema.fields]
     except SelectorError:
         return Extraction(
             quality=Quality.FAILED,
@@ -283,27 +186,76 @@ def extract_records(
             truncated=False,
         )
 
+    # Find record nodes
     if record_selector_chains is None:
         record_nodes = [dom]
     else:
         record_nodes = find_all_any(dom, record_selector_chains)
 
+    records: list[dict] = []
+    records_truncated = False
+    fields_truncated = False
+    schema_required_missing = False
+
+    # A document <base href> rebases relative URLs, as extract_discovered_links
+    # does; LINK values always admit through safe_url (it refuses unsafe schemes).
     policy = HostPolicy.unrestricted()
     base_href = _find_base_href(dom)
-    document_base = _resolve_url(url, base_href, policy) if base_href else url
+    document_base = _resolve_url(url, base_href) if base_href else url
 
-    records, records_truncated, fields_truncated, schema_required_missing = _process_records(
-        record_nodes, field_selector_chains, schema, limits, document_base, policy
-    )
+    for record_node in record_nodes:
+        if len(records) >= limits.max_records:
+            records_truncated = True
+            break
+        record: dict[str, object] = {}
+        fields_added = 0
+        for field_idx, field in enumerate(schema.fields):
+            if fields_added >= limits.max_fields_per_record:
+                fields_truncated = True
+                break
+            matches = find_all_any(record_node, field_selector_chains[field_idx])
 
-    quality, flags, truncated, metadata = _records_quality_flags(
-        records, schema_required_missing, records_truncated, fields_truncated, url
-    )
+            if not matches:
+                if field.required:
+                    schema_required_missing = True
+                continue
+
+            target_nodes = matches if field.many else [matches[0]]
+
+            values: list[object] = []
+            if len(target_nodes) > limits.max_fields_per_record:
+                fields_truncated = True
+            for node in target_nodes[: limits.max_fields_per_record]:
+                value = _extract_field_value(node, field, document_base, policy)
+                if value is not None:
+                    values.append(value)
+
+            if values:
+                if field.many:
+                    record[field.name] = tuple(values)
+                else:
+                    record[field.name] = values[0]
+                fields_added += 1
+            elif field.required:
+                schema_required_missing = True
+
+        if fields_added > 0:
+            records.append(record)
+
+    quality = Quality.MEDIUM if records else Quality.LOW
+
+    flags: list[str] = []
+    if schema_required_missing:
+        flags.append("schema_required_missing")
+    if records_truncated:
+        flags.append("records_truncated")
+    if fields_truncated:
+        flags.append("fields_truncated")
 
     return Extraction(
         quality=quality,
         flags=flags,
-        truncated=truncated,
+        truncated=records_truncated or fields_truncated,
         records=tuple(records),
-        metadata=metadata,
+        metadata={"content_type": "text/html", "url": url} if url else {"content_type": "text/html"},
     )

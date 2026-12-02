@@ -67,18 +67,16 @@ def compile_bounded(
 
 def match_bounded(
     compiled: regex.Pattern,
-    text: str | bytes,
-    *,
+    *args,
     op: str = "search",
     timeout: float = DEFAULT_MATCH_TIMEOUT_SECONDS,
+    **kwargs,
 ):
-    """Bounded match or raise ``RegexTimeout`` instead of hanging. Every consumer
-    treats the timeout as fail-closed (no-match), never hanging. ``compiled`` is
-    non-None; callers guard None (e.g. ``scope_allows``).
-    """
+    """Bounded match; raise ``RegexTimeout`` instead of hanging. Fail-closed
+    (no-match), never hanging. Extra args pass through to the regex method."""
     fn = getattr(compiled, op)
     try:
-        return fn(text, timeout=timeout)
+        return fn(*args, timeout=timeout, **kwargs)
     except TimeoutError as error:
         raise RegexTimeout(str(error)) from error
 

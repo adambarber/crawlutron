@@ -69,6 +69,6 @@ def test_no_bare_re_compile_on_nonliteral():
     """Non-literal re.compile must go through crawlutron.safety.safe_regex.compile_untrusted."""
     assert_trees_clean(
         _re_any_offenders(frozenset({"compile"})),
-        "Use crawlutron.safety.safe_regex.compile_untrusted for non-literal patterns",
+        "Use crawlutron.safety.safe_regex.compile_bounded/compile_untrusted for re.compile call sites",
         trees=app_trees(),
     )

@@ -19,13 +19,13 @@ class SelectorError(Exception):
         self.token = token
 
 
-def peek(tokens: list[tuple[str, str]], pos: int) -> tuple[str, str] | None:
+def _peek(tokens: list[tuple[str, str]], pos: int) -> tuple[str, str] | None:
     if 0 <= pos < len(tokens):
         return tokens[pos]
     return None
 
 
-def consume(
+def _consume(
     tokens: list[tuple[str, str]], pos: int, expected: str | None = None
 ) -> tuple[tuple[str, str], int]:
     if pos >= len(tokens):
@@ -36,19 +36,19 @@ def consume(
     return tok, pos + 1
 
 
-def skip_ws(tokens: list[tuple[str, str]], pos: int) -> int:
-    tok = peek(tokens, pos)
+def _skip_ws(tokens: list[tuple[str, str]], pos: int) -> int:
+    tok = _peek(tokens, pos)
     while tok and tok[0] == "WS":
-        _, pos = consume(tokens, pos, "WS")
-        tok = peek(tokens, pos)
+        _, pos = _consume(tokens, pos, "WS")
+        tok = _peek(tokens, pos)
     return pos
 
 
-def emit_char(tokens: list[tuple[str, str]], kind: str, char: str) -> None:
+def _emit_char(tokens: list[tuple[str, str]], kind: str, char: str) -> None:
     tokens.append((kind, char))
 
 
-def scan_ident(text: str, i: int, n: int, extra: str = "-_.") -> int:
+def _scan_ident(text: str, i: int, n: int, extra: str = "-_.") -> int:
     j = i
     while j < n and (text[j].isalnum() or text[j] in extra):
         j += 1
@@ -58,27 +58,27 @@ def scan_ident(text: str, i: int, n: int, extra: str = "-_.") -> int:
 FUNC_NAMES = frozenset({"contains", "starts-with", "normalize-space", "concat"})
 
 
-def is_func_call(tok: tuple[str, str] | None) -> bool:
+def _is_func_call(tok: tuple[str, str] | None) -> bool:
     return tok is not None and tok[0] == "NAME" and tok[1] in FUNC_NAMES
 
 
-def consume_parens(tokens: list[tuple[str, str]], pos: int) -> int:
-    _, pos = consume(tokens, pos, "LPAREN")
-    _, pos = consume(tokens, pos, "RPAREN")
+def _consume_parens(tokens: list[tuple[str, str]], pos: int) -> int:
+    _, pos = _consume(tokens, pos, "LPAREN")
+    _, pos = _consume(tokens, pos, "RPAREN")
     return pos
 
 
-def consume_attr(tokens: list[tuple[str, str]], pos: int) -> int:
-    _, pos = consume(tokens, pos, "AT")
+def _consume_attr(tokens: list[tuple[str, str]], pos: int) -> int:
+    _, pos = _consume(tokens, pos, "AT")
     return pos
 
 
-def parse_string_literal(
+def _parse_string_literal(
     tok: tuple[str, str], tokens: list[tuple[str, str]], pos: int
 ) -> tuple[tuple[str, ...], int]:
-    _, pos = consume(tokens, pos, "STRING")
+    _, pos = _consume(tokens, pos, "STRING")
     return ("STRING_LITERAL", tok[1]), pos
 
 
-def unexpected_end(tokens: list[tuple[str, str]], pos: int, message: str, expression: str) -> Never:
+def _unexpected_end(tokens: list[tuple[str, str]], pos: int, message: str, expression: str) -> Never:
     raise SelectorError(message, expression, None)

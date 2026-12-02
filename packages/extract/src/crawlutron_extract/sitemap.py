@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.limits import ExtractLimits
-from crawlutron_extract.text_format import DOCTYPE_RE
-from safe_url import HostPolicy, NormalizedUrl
+from crawlutron_extract.text_format import _DOCTYPE_RE
+from safe_url import NormalizedUrl
 from safe_url.safe_regex import DEFAULT_MATCH_TIMEOUT_SECONDS, compile_bounded, match_bounded
 
 __all__ = ["extract_sitemap_locs"]
@@ -38,7 +38,7 @@ def extract_sitemap_locs(
         if len(xml.encode("utf-8")) > limits.max_input_bytes:
             return [], []
         text = xml
-    if match_bounded(DOCTYPE_RE, text) or match_bounded(_ENTITY_RE, text):
+    if match_bounded(_DOCTYPE_RE, text) or match_bounded(_ENTITY_RE, text):
         return [], []
     page_locs: list[NormalizedUrl] = []
     sitemap_locs: list[NormalizedUrl] = []
@@ -69,7 +69,7 @@ def extract_sitemap_locs(
             raw = _WHITESPACE_RE.sub(" ", m.group(1), timeout=DEFAULT_MATCH_TIMEOUT_SECONDS).strip()
             if not raw:
                 continue
-            admitted = resolve_or_admit(raw, None, HostPolicy.unrestricted())
+            admitted = resolve_or_admit(raw, None)
             if admitted is None or admitted.raw in seen:
                 continue
             seen.add(admitted.raw)

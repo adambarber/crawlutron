@@ -14,7 +14,7 @@ from itertools import islice
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar
 
-from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
+from crawlutron_extract.limits import RICH_TEXT_FLOOR, _apply_caps, _base_result
 from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
@@ -125,7 +125,7 @@ def extract_pdf(content: bytes, limits) -> dict:
     try:
         pages, truncated = _tier1_extract(content, limits, flags)
     except _PdfInflatedRefused as refusal:
-        result = base_result()
+        result = _base_result()
         result.update(
             {
                 "text": "",
@@ -148,7 +148,7 @@ def extract_pdf(content: bytes, limits) -> dict:
     if tier2_used:
         flags.append(_TIER2_FLAG)
 
-    result = base_result()
+    result = _base_result()
     result.update(
         {
             "text": text,
@@ -218,7 +218,7 @@ def _assemble(pages: list[str], limits, flags: list[str], *, truncated: bool = F
         flags.append(_PARTIAL_FLAG)
         return "", "low"
     text = _strip_controls("\n".join(good))
-    text, _ = apply_caps(text, limits)
+    text, _ = _apply_caps(text, limits)
     quality = "high" if len(text) >= RICH_TEXT_FLOOR and not truncated else "medium"
     return text, quality
 
