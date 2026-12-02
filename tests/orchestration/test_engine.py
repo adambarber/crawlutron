@@ -340,10 +340,20 @@ class TestEngineChainEdges:
             effective_max_content_length(CrawlPolicyLimits(), global_concurrency=1)
             == DEFAULT_MAX_CONTENT_LENGTH_BYTES
         )
-        # The default concurrency is derived from resources, so the default cap
-        # scales with it inside the floor and the ceiling.
-        default_cap = effective_max_content_length(CrawlPolicyLimits())
-        assert 256 * 1024 <= default_cap <= DEFAULT_MAX_CONTENT_LENGTH_BYTES
+        # The default cap is the exact derived value, not a range: RAM budget
+        # divided by (derived concurrency x workers), floored and ceilinged.
+        from crawlutron.config.settings_cache import get_cached_settings
+        from crawlutron.transport.content_cache_key import content_ram_budget_bytes, worker_count
+
+        conc = max(1, int(get_cached_settings().global_concurrency))
+        expected = min(
+            DEFAULT_MAX_CONTENT_LENGTH_BYTES,
+            max(
+                256 * 1024,
+                content_ram_budget_bytes() // (conc * worker_count()),
+            ),
+        )
+        assert effective_max_content_length(CrawlPolicyLimits()) == expected
         # High concurrency shrinks the cap.
         small = effective_max_content_length(CrawlPolicyLimits(), global_concurrency=400)
         assert small < DEFAULT_MAX_CONTENT_LENGTH_BYTES

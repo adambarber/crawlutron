@@ -517,7 +517,7 @@ defaults shown):
 
 | Variable | Default | Meaning |
 | -------- | ------- | ------- |
-| `CRAWLUTRON_GLOBAL_CONCURRENCY` | _(RAM-derived; floor 1, ceiling 512)_ | Per-crawl in-flight budget and the primitive the background webhook width derives from. The default is this box's RAM-derived HTTP concurrency, so a large host is not throttled to a small one's width. Out-of-range is refused with a `WARNING` and the derived value is used. |
+| `CRAWLUTRON_GLOBAL_CONCURRENCY` | _(RAM-derived; floor 1, bounded by the derived HTTP concurrency)_ | Per-crawl in-flight budget and the primitive the background webhook width derives from. The default is this box's RAM-derived HTTP concurrency, so a large host is not throttled to a small one's width. Out-of-range is refused with a `WARNING` and the derived value is used. |
 | `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | `2` | Max concurrent tasks per host. |
 | `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | `500` | Delay between requests to the same host. |
 | `CRAWLUTRON_HTTP_MAX_CONNECTIONS` | _(RAM-derived; floor 100, cap 512)_ | Max concurrent HTTP connections. The pool default is the floor of 100; the weighted admission derives the real HTTP concurrency from the cgroup limit as `(limit − browser-pool reserve − doc-pool reserve) / 48 MiB per HTTP task` — ~34 at 3 GiB with the 2-instance browser pool (~700 MiB each), ~22 with the default 2 doc workers (300 MiB each). Bound to the weighted admission's HTTP concurrency so the pool can't starve or over-provision. |
