@@ -35,6 +35,29 @@ _AFTER_PATH = re.compile(r"^.{0,16}?(?P<tick>`?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)
 Citation = tuple[str, str, tuple[int, ...]]
 _INDEX_SYMBOL = re.compile(r"\| `([^`]+)` \|")
 
+#: Gate's own file is path-exact admitted: it is the gate impl, not a live
+#: document; widening over SCAN_ROOTS would red on its own module text.
+_GATE_OWN_FILE = "scripts/gen_ssrf_symbol_index.py"
+
+
+def _live_document_names() -> list[str]:
+    """Every live markdown document: derived, not enumerated (_live_documents)."""
+    from tests.invariants.test_doc_contracts import _live_documents
+
+    return _live_documents()
+
+
+def citation_documents() -> list[str]:
+    """Live documents whose cells parse the ``symbol`` (``path:line``) form.
+
+    Derived, not enumerated; prose-only docs stay outside the mechanical scope."""
+    out: list[str] = []
+    for name in _live_document_names():
+        text = read_file_text(REPO_ROOT / name)
+        if _CITATION.search(text):
+            out.append(name)
+    return sorted(out)
+
 
 @cache
 def _python_files() -> tuple[str, ...]:

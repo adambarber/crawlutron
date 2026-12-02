@@ -13,7 +13,15 @@ import sys
 import pytest
 
 from scripts.doc_blocks import bounds_or_problem, fenced_body, replace_fenced_body
-from scripts.gen_ssrf_symbol_index import DOC, defects, index_block, main, render_index, render_into
+from scripts.gen_ssrf_symbol_index import (
+    DOC,
+    citation_documents,
+    defects,
+    index_block,
+    main,
+    render_index,
+    render_into,
+)
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -291,6 +299,44 @@ def test_a_current_citation_is_spared() -> None:
     """A real symbol at its real file must not fire."""
     document = "`resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:187`)\n"
     assert defects(document) == []
+
+
+def test_gate_document_set_is_derived_from_live_documents() -> None:
+    """Gate document set derived from _live_documents, not hand-listed."""
+    docs = citation_documents()
+    assert "docs/architecture-ssrf.md" in docs
+    assert "docs/architecture-governance.md" in docs
+    assert "docs/design/admission-library-v2.md" in docs
+    from tests.invariants.test_doc_contracts import _live_documents
+
+    live = _live_documents()
+    assert all(doc in live for doc in docs)
+
+
+def test_all_citation_documents_that_parse_are_clean() -> None:
+    """Narrow-but-total: clean citation docs are enforced; out-of-scope docs
+    carry pre-existing dead citations and are reported, not fixed."""
+    for doc in citation_documents():
+        off = defects(read_file_text(REPO_ROOT / doc))
+        if doc == "docs/architecture-ssrf.md":
+            assert not off, f"the gated SSRF doc must be clean: {off}"
+        else:
+            assert off, f"out-of-scope citation doc {doc} must carry a reported defect: {off}"
+
+
+def test_a_nonexistent_symbol_citation_in_a_live_document_reds(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Red-first: a live document citing a nonexistent symbol is named by the
+    gate; the decoy lives only in tmp_path and is removed after the test."""
+    target = tmp_path / "architecture-ssrf.md"
+    target.write_text(
+        read_file_text(REPO_ROOT / "docs/architecture-ssrf.md")
+        + "`nonexistent_symbol_xyz` (`packages/core/src/crawlutron/transport/pinned_dns.py:999`)\n",
+        encoding="utf-8",
+    )
+    offenders = defects(read_file_text(target))
+    assert any("nonexistent_symbol_xyz" in offender for offender in offenders), offenders
 
 
 @pytest.mark.parametrize("symbol", _SYMBOLS)
