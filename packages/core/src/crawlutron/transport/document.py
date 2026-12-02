@@ -1,7 +1,7 @@
 """Document extraction: fetch a document URL, extract Markdown via crawlutron_extract.
 
-Admission is taken before the fetch, so a queued extraction pins no body bytes; a
-refused or failed extraction degrades to empty text.
+Admission is taken before the fetch, so a queued extraction pins no body bytes; it is
+handed back on every exit. A refused or failed extraction degrades to empty text.
 """
 
 from __future__ import annotations
@@ -22,26 +22,47 @@ from safe_url.normalized_url import NormalizedUrl
 #: How many document extractions may hold a body at once (CPU-derived).
 _DOC_EXTRACTION_CONCURRENCY = document_extraction_concurrency()
 
-#: One admission slot per concurrent extraction, held from fetch to text; a
-#: ``threading`` semaphore because each extraction runs on its own loop.
-_DOC_EXTRACTION_ADMISSION = threading.BoundedSemaphore(_DOC_EXTRACTION_CONCURRENCY)
-
-#: Admission waits park on these threads, never on a parse thread: a parked
-#: submission holds no body bytes and cannot starve the extraction it waits for.
-_DOC_EXTRACTION_WAITERS = ThreadPoolExecutor(
-    max_workers=_DOC_EXTRACTION_CONCURRENCY, thread_name_prefix="document-admission"
-)
-
 #: Ceiling on document input bytes fed to the package extractor.
 _DOC_EXTRACTION_MAX_BYTES = 20 * 1024 * 1024
+
+#: How long a parked extraction waits before re-checking a full admission gate.
+_DOCUMENT_ADMISSION_POLL_SECONDS = 0.02
+
+
+class _DocumentAdmission:
+    """Counting admission for document extractions, held from fetch to text.
+
+    Extractions run on different loops, so the gate counts under a thread lock and
+    a parked wait is a plain sleep: it holds no thread, no slot, and no future.
+    """
+
+    def __init__(self, capacity: int) -> None:
+        self._lock = threading.Lock()
+        self._free = capacity
+
+    def try_acquire(self) -> bool:
+        """Take one slot if the gate has one free; ``False`` took nothing."""
+        with self._lock:
+            if self._free == 0:
+                return False
+            self._free -= 1
+            return True
+
+    def release(self) -> None:
+        """Return one slot to the gate."""
+        with self._lock:
+            self._free += 1
+
+
+#: One admission slot per concurrent extraction, held from fetch to text.
+_DOC_EXTRACTION_ADMISSION = _DocumentAdmission(_DOC_EXTRACTION_CONCURRENCY)
 
 
 @contextlib.asynccontextmanager
 async def _admitted_document_slot() -> AsyncGenerator[None, None]:
-    """Hold one document slot, waiting off the loop, and release it on every exit."""
-    await asyncio.get_running_loop().run_in_executor(
-        _DOC_EXTRACTION_WAITERS, _DOC_EXTRACTION_ADMISSION.acquire
-    )
+    """Hold one document slot, re-checking a saturated gate, releasing on every exit."""
+    while not _DOC_EXTRACTION_ADMISSION.try_acquire():
+        await asyncio.sleep(_DOCUMENT_ADMISSION_POLL_SECONDS)
     try:
         yield
     finally:

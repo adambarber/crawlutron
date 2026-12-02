@@ -1,17 +1,21 @@
 """A queued document extraction pins no body, and an oversized one never parses.
 
-Admission (the body bound) is taken before the fetch, so a saturated pool parks the
-next submission with no bytes read; the declared-length cap refuses before the stream.
+Admission is taken before the fetch and handed back on every exit, so a saturated
+pool parks the next submission with no bytes read; the length cap refuses first.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
+from collections.abc import Awaitable
 from unittest.mock import patch
 
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.transport import document as doc_mod
+from crawlutron_extract import Extraction
+from tests._clocks import HANG_GUARD_SECONDS, await_until
 from tests._fetcher_factories import (
     MockResponse,
     dispatching_transport_client,
@@ -63,6 +67,14 @@ async def _spend_turns(until) -> None:
         await asyncio.sleep(0)
 
 
+async def _finish[T](submission: Awaitable[T], what: str) -> T:
+    """Await one submission under the hang guard: a retired slot reds by name, never hangs."""
+    try:
+        return await asyncio.wait_for(submission, HANG_GUARD_SECONDS)
+    except TimeoutError as exc:
+        raise AssertionError(f"{what} never finished within the hang guard") from exc
+
+
 async def test_a_saturated_pool_parks_the_next_submission_before_any_fetch(monkeypatch):
     """Every slot held: the next submission fetches nothing, so no body is pinned."""
     _refuse_app_dns(monkeypatch)
@@ -86,7 +98,9 @@ async def test_a_saturated_pool_parks_the_next_submission_before_any_fetch(monke
         )
         assert not parked.done(), "the queued submission finished while every slot was held"
         release.set()
-        results = list(await admitted) + list(await parked)
+        results = list(await _finish(admitted, "the admitted extractions")) + list(
+            await _finish(parked, "the queued submission")
+        )
     assert entered == list(range(capacity + 1)), "the queued submission fetched before a held one released"
     assert results == [""] * (capacity + 1)
 
@@ -106,6 +120,94 @@ async def test_an_oversized_document_is_refused_before_the_package_extractor(mon
         ),
         patch("crawlutron.transport.document._package_extract", _package_extractor_spy(calls)),
     ):
-        text = await doc_mod.extract_document_text(canonical(_URL))
+        text = await _finish(doc_mod.extract_document_text(canonical(_URL)), "the oversized document")
     assert text == "", "an oversized document degrades to empty text"
     assert calls == [], "the package extractor ran on a body that breached the byte cap"
+
+
+def _pdf_client():
+    """A transport answering every hop with one short PDF body."""
+
+    async def handler(_request):
+        return MockResponse(200, {"content-type": "application/pdf"}, b"%PDF-1.4 body")
+
+    return dispatching_transport_client(handler)
+
+
+async def test_every_failed_extraction_returns_its_admission_slot(monkeypatch):
+    """Slots come back from FAILED extractions: capacity spent on failures frees again."""
+    _refuse_app_dns(monkeypatch)
+    capacity = document_extraction_concurrency()
+    parse_calls: list[bytes] = []
+
+    def extractor(body: bytes, content_type: str, *, url: str | None = None) -> Extraction:
+        parse_calls.append(body)
+        if len(parse_calls) <= capacity:
+            raise RuntimeError("the parser failed this document")
+        return Extraction(markdown="recovered")
+
+    with (
+        patch("crawlutron.transport.http_client_pool.get_async_http_client", return_value=_pdf_client()),
+        patch("crawlutron.transport.document._package_extract", extractor),
+    ):
+        failed = await _finish(
+            asyncio.gather(*[doc_mod.extract_document_text(canonical(_URL)) for _ in range(capacity)]),
+            "the failed extractions",
+        )
+        assert list(failed) == [""] * capacity, "a failed extraction must degrade to empty text"
+        assert len(parse_calls) == capacity, "every failed extraction must have reached the parser"
+        following = asyncio.gather(doc_mod.extract_document_text(canonical(_URL)))
+        assert list(await _finish(following, "the extraction after failed ones")) == ["recovered"], (
+            "the extraction after failed ones must succeed"
+        )
+        assert len(parse_calls) == capacity + 1, (
+            "the extraction after exhausted slots never reached the parser"
+        )
+
+
+def _batch(count: int):
+    """One submission burst, scheduled before the gate ever runs."""
+    return asyncio.gather(*[doc_mod.extract_document_text(canonical(_URL)) for _ in range(count)])
+
+
+async def test_cancelled_admissions_never_retire_a_slot(monkeypatch):
+    """A cancellation, while parked or after the grant, returns exactly its own slot."""
+    _refuse_app_dns(monkeypatch)
+    capacity = document_extraction_concurrency()
+    entered: list[int] = []
+    release = asyncio.Event()
+    with patch(
+        "crawlutron.transport.http_client_pool.get_async_http_client",
+        return_value=_gated_client(entered, release),
+    ):
+        holders = _batch(capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted holders never fetched")
+        parked = _batch(1)
+        await _spend_turns(parked.done)
+        assert not parked.done(), "the queued submission finished while every slot was held"
+        parked.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await parked
+        release.set()
+        assert list(await _finish(holders, "the admitted holders")) == [""] * capacity
+        release.clear()
+        # The withdrawn wait retired no slot: the next full batch all gets in.
+        granted = _batch(capacity)
+        await await_until(
+            lambda: len(entered) == 2 * capacity,
+            "a cancellation while parked retired an admission slot",
+        )
+        granted.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await granted
+        third = _batch(capacity)
+        await await_until(
+            lambda: len(entered) == 3 * capacity,
+            "a cancellation after the grant retired an admission slot",
+        )
+        over = _batch(1)
+        await _spend_turns(over.done)
+        assert not over.done(), "a cancelled slot came back twice: the gate over-admits"
+        release.set()
+        assert list(await _finish(third, "the third batch")) == [""] * capacity
+        await _finish(over, "the over-admitted submission")

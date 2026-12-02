@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from crawlutron_extract._extract import DEFAULT_LIMITS, extract
-from crawlutron_extract.css_select import SelectorError, validate_css
+from crawlutron_extract.css_select import SelectorChain, SelectorError, validate_css
 from crawlutron_extract.html_diagnostics import html_diagnostics
 from crawlutron_extract.js_endpoints import extract_js_endpoints
 from crawlutron_extract.limits import ExtractLimits
@@ -29,6 +29,7 @@ __all__ = [
     "extract_sitemap_locs",
     "html_diagnostics",
     "LinkRecord",
+    "SelectorChain",
     "SelectorError",
     "detect_pagination",
     "validate_css",

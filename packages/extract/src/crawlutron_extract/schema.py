@@ -10,9 +10,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import assert_never
 
+from crawlutron_extract.css_match import find_all_any
 from crawlutron_extract.css_select import (
+    SelectorChain,
     SelectorError,
-    find_all_any,
     parse_selector_list,
 )
 from crawlutron_extract.html_dom import DOMNode, build_dom
@@ -21,8 +22,8 @@ from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.models import Extraction, Quality
 from safe_url import HostPolicy, admit_or_none
 
-#: One parsed selector chain; a declaration may hold several as alternatives.
-_Chain = list[tuple[list[tuple[str, ...]], str | None]]
+#: One parsed selector chain, taken from the parser so the two cannot drift.
+_Chain = SelectorChain
 
 
 class FieldKind(StrEnum):
