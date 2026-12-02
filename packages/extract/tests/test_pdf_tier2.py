@@ -100,6 +100,20 @@ def test_pdf_tier2_analyses_at_most_the_page_cap(monkeypatch):
     assert "pdf_pages_capped" in result.flags
 
 
+def test_pdf_tier2_rescue_owns_the_page_verdict_over_tier1_streams():
+    """jo.pdf is one page: tier-1 stream surplus is not page truncation.
+
+    Tier 1 caps streams, so its flag counts streams; tier 2 read the whole
+    one-page document, so its verdict wins and quality may honestly be high.
+    """
+    result = extract(_pdf("jo.pdf"), "application/pdf", limits=ExtractLimits(max_pdf_pages=1))
+    assert "pdf_tier2" in result.flags
+    assert result.truncated is False
+    assert "pdf_pages_capped" not in result.flags
+    assert result.quality == Quality.HIGH
+    assert "み" in result.text
+
+
 def test_pdf_tier2_at_page_cap_is_not_flagged():
     """A document exactly at the ceiling keeps every page: no off-by-one on tier 2."""
     limits = ExtractLimits(max_pdf_pages=2)
@@ -139,7 +153,10 @@ def test_row_grouping_matches_first_match_row_semantics():
 
 
 def test_row_grouping_reads_a_bounded_number_of_rows_per_char(monkeypatch):
-    """One tolerance probe per 3pt y-bin: restoring the per-char row scan reds here."""
+    """Three 6pt y-bins hold at most two keys each: six reads per char.
+
+    The fixture crowds every bin, so the linear door is what bounds the count.
+    """
     probes = 0
     real = pdf_pass._row_matches
 
@@ -149,7 +166,10 @@ def test_row_grouping_reads_a_bounded_number_of_rows_per_char(monkeypatch):
         return real(y, key)
 
     monkeypatch.setattr(pdf_pass, "_row_matches", counting)
-    chars = [(float(index), index * 10.0, "x") for index in range(300)]
+    # 37 distinct y values 3.5pt apart: two keys per 6pt bin, every bin crowded.
+    chars = [(float(index % 8), round(3.5 * (index % 37), 1), "x") for index in range(400)]
     rows = pdf_pass._group_chars_into_rows(chars)
-    assert len(rows) == 300
-    assert probes <= 3 * len(chars)
+    keys_per_bin = int(pdf_pass._ROW_BIN // pdf_pass._ROW_Y_TOLERANCE)
+    assert len(rows) == 37
+    assert probes <= 3 * keys_per_bin * len(chars)
+    assert probes > 3 * len(chars)

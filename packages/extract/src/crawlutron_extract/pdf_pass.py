@@ -109,13 +109,17 @@ def extract_pdf(content: bytes, limits) -> dict:
         if tier_quality in ("high", "medium") or tier_text:
             text = tier_text
             quality = tier_quality
-            flags = tier_flags
+            # Tier 2 re-reads the whole page walk, so its ceiling owns the
+            # verdict: tier 1 caps streams and cannot claim pages were dropped.
+            truncated, flags = tier_truncated, tier_flags
             tier2_used = True
             if tier_degraded:
                 flags.append(_TABLE_DEGRADED_FLAG)
             if tier_tables:
                 text = text.rstrip("\n") + "\n\n" + _tables_to_markdown(tier_tables)
-        if tier_truncated:
+        elif tier_truncated:
+            # Capped but discarded: tier 1's reading stands, so keep its flags
+            # and merge only the page verdict tier 2's capped walk added.
             truncated = True
             if _PAGE_CAP_FLAG not in flags:
                 flags.append(_PAGE_CAP_FLAG)
