@@ -83,7 +83,7 @@ def jscpd_single_gate(bundle: Bundle) -> Iterator[Finding]:
 
 
 def coverage_at_prepush(bundle: Bundle) -> Iterator[Finding]:
-    """Coverage enforces its floor at pre-push, never at commit time (#1358)."""
+    """The push floor reads the battery's measurement through a read-only door (#1358, #1641)."""
     coverage = [hook for hook in bundle.precommit.hooks if hook.id == "coverage"]
     if len(coverage) != 1:
         yield _finding(
@@ -97,12 +97,19 @@ def coverage_at_prepush(bundle: Bundle) -> Iterator[Finding]:
             coverage[0].line,
             f"coverage stages {list(coverage[0].stages)} must be ['pre-push']",
         )
-    if not any(token.startswith("--cov-fail-under=") for token in coverage[0].entry.split()):
+    if "scripts.coverage_gate" not in coverage[0].entry:
         yield _finding(
             RuleId.COVERAGE_AT_PREPUSH,
             bundle.precommit.path.name,
             coverage[0].line,
-            "the pre-push coverage hook lost its --cov-fail-under floor",
+            "the pre-push coverage hook lost the coverage_gate door",
+        )
+    if "-m pytest" in coverage[0].entry:
+        yield _finding(
+            RuleId.COVERAGE_AT_PREPUSH,
+            bundle.precommit.path.name,
+            coverage[0].line,
+            "the pre-push coverage hook re-runs the suite the commit battery already measured",
         )
 
 

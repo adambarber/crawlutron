@@ -30,7 +30,7 @@ def test_floors_cover_every_derived_package_root() -> None:
 
 
 def test_overall_floor_is_the_owner_ruled_value() -> None:
-    """The hook's --cov-fail-under literal is pinned to this value by the identity test."""
+    """The artifact's floor is the owner-ruled 90%, and the push door reads this object."""
     assert OVERALL_FLOOR == 90.0
 
 

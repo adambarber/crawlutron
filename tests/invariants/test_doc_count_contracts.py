@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 from functools import lru_cache
@@ -145,7 +146,6 @@ _LIVE_DELETED_METHOD_SOURCES = (
     "packages/rest/src/crawlutron_rest/discovery/capabilities.py",
     "packages/mcp/src/crawlutron_mcp/registry.py",
 )
-_FAIL_UNDER = re.compile(r"--cov-fail-under=(\d+)")
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
 
 
@@ -187,17 +187,21 @@ def _production_offenders() -> list[str]:
     ]
 
 
+def _enforced_overall_floor() -> int:
+    """The one declared overall floor: the JSON artifact the push door reads."""
+    floors = json.loads(_read("coverage-floors.json"))
+    return int(floors["overall_floor"])
+
+
 def _coverage_offenders(text: str, document: str) -> list[str]:
-    match = _FAIL_UNDER.search(_read(".pre-commit-config.yaml"))
-    if match is None:
-        return [".pre-commit-config.yaml: no --cov-fail-under floor to document"]
+    floor = _enforced_overall_floor()
     if "[![codecov]" not in _read("README.md"):
         return []
     offenders: list[str] = []
     if re.search(r"no coverage badge", text, re.I):
         offenders.append(f"{document}: denies the live codecov badge")
-    if f"{match.group(1)}%" not in text:
-        offenders.append(f"{document}: does not state the enforced {match.group(1)}% floor")
+    if f"{floor}%" not in text:
+        offenders.append(f"{document}: does not state the enforced {floor}% floor")
     if "coverage-floors.json" not in text:
         offenders.append(f"{document}: does not name coverage-floors.json")
     return offenders

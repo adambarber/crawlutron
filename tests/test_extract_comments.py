@@ -80,28 +80,29 @@ def test_touched_renders_each_file_as_a_language_tagged_fence(tmp_path: Path, mo
 
 def test_touched_derives_files_from_the_rev_range(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("scripts.extract_comments.REPO_ROOT", tmp_path)
-    monkeypatch.setattr("scripts.extract_comments.shutil.which", lambda name: "/usr/bin/git")
+    monkeypatch.setattr("scripts.git_files.shutil.which", lambda name: "/usr/bin/git")
     seen = []
 
     def fake_run(argv, **kwargs):
         seen.append((argv, kwargs))
         return SimpleNamespace(stdout=b"first.py\nsecond.py\n")
 
-    monkeypatch.setattr("scripts.extract_comments.subprocess.run", fake_run)
+    monkeypatch.setattr("scripts.git_files.subprocess.run", fake_run)
     assert _touched_files("BASE") == [tmp_path / "first.py", tmp_path / "second.py"]
     assert seen[0][0] == ["/usr/bin/git", "diff", "--name-only", "BASE..HEAD"]
+    assert seen[0][1]["cwd"] == tmp_path, "the door must run git where the caller says"
 
 
 def test_touched_accepts_an_explicit_rev_range(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("scripts.extract_comments.REPO_ROOT", tmp_path)
-    monkeypatch.setattr("scripts.extract_comments.shutil.which", lambda name: "/usr/bin/git")
+    monkeypatch.setattr("scripts.git_files.shutil.which", lambda name: "/usr/bin/git")
     seen = []
 
     def fake_run(argv, **kwargs):
         seen.append(argv)
         return SimpleNamespace(stdout=b"first.py\n")
 
-    monkeypatch.setattr("scripts.extract_comments.subprocess.run", fake_run)
+    monkeypatch.setattr("scripts.git_files.subprocess.run", fake_run)
     assert _touched_files("BASE..OTHER") == [tmp_path / "first.py"]
     assert seen == [["/usr/bin/git", "diff", "--name-only", "BASE..OTHER"]]
 

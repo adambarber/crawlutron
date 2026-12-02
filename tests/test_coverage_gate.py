@@ -1,0 +1,86 @@
+"""Behavioral tests for scripts/coverage_gate.py: the push gate reads, never re-runs.
+
+Each test names the mutant it kills. The door's whole value is that the number it
+refuses on is the one the commit battery measured.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import coverage_gate
+from tests.chokepoint_paths import REPO_ROOT
+from tests.invariants._coverage_floors import OVERALL_FLOOR
+
+_FAR_FUTURE = 10**12
+
+
+class _StubCoverage:
+    """The one measurement the battery left: a total, with no pytest in sight."""
+
+    def __init__(self, total: float) -> None:
+        self.total = total
+
+    def load(self) -> None:
+        return None
+
+    def report(self, **kwargs: object) -> float:
+        assert kwargs.get("ignore_errors") is True, "the door must tolerate unreadable files"
+        return self.total
+
+
+def _door(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, total: float, newest_tracked: float | None) -> int:
+    """Run the door against a stub measurement and a declared newest tracked file."""
+    (tmp_path / coverage_gate.DATA_FILE).write_text("stub", encoding="utf-8")
+    monkeypatch.setattr(coverage_gate, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(coverage_gate, "newest_tracked_mtime", lambda: newest_tracked)
+    monkeypatch.setattr(coverage_gate, "coverage", SimpleNamespace(Coverage=lambda **_: _StubCoverage(total)))
+    return coverage_gate.main()
+
+
+def test_a_missing_measurement_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills the no-data-passes mutant: an absent .coverage must fail, not exit 0."""
+    monkeypatch.setattr(coverage_gate, "REPO_ROOT", tmp_path)
+    assert coverage_gate.main() == 1
+
+
+def test_a_total_below_the_floor_blocks_the_push(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills the lowered-floor mutant: one point under the artifact's floor reds."""
+    assert _door(monkeypatch, tmp_path, OVERALL_FLOOR - 1.0, None) == 1
+
+
+def test_a_total_on_the_floor_clears_the_push(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The boundary in the other direction: the floor itself is a pass."""
+    assert _door(monkeypatch, tmp_path, OVERALL_FLOOR, None) == 0
+
+
+def test_data_older_than_a_tracked_file_is_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills the stale-data mutant: a measurement predating an edit cannot speak for it."""
+    assert _door(monkeypatch, tmp_path, 99.0, _FAR_FUTURE) == 1
+
+
+def test_data_newer_than_every_tracked_file_is_current(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills the always-refuse mutant: fresh data must pass."""
+    assert _door(monkeypatch, tmp_path, 99.0, 0.0) == 0
+
+
+def test_the_door_reads_its_floor_from_the_json_artifact() -> None:
+    """Kills the hardcoded-floor mutant: the number is the artifact's, declared once."""
+    source = (REPO_ROOT / "scripts" / "coverage_gate.py").read_text(encoding="utf-8")
+    assert "OVERALL_FLOOR" in source
+    assert f"--cov-fail-under={OVERALL_FLOOR:g}" not in source, "the door must not restate the floor"
+
+
+def test_staleness_reason_names_the_measurement(tmp_path: Path) -> None:
+    """A stale measurement names what invalidated it, so the fix is obvious."""
+    data = tmp_path / coverage_gate.DATA_FILE
+    data.write_text("stub", encoding="utf-8")
+    reason = coverage_gate.staleness_reason(data, data.stat().st_mtime + 1.0)
+    assert reason is not None
+    assert "measurement" in reason
+    assert coverage_gate.staleness_reason(data, None) is None

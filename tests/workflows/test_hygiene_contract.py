@@ -315,9 +315,13 @@ def test_a_make_target_that_reaches_no_pytest_hook_is_left_alone(tmp_path: Path)
 
 def test_a_make_target_that_delegates_to_a_pytest_hook_is_judged(tmp_path: Path) -> None:
     """A pytest hook reached through `make` is the same suite run, not a spellable escape."""
+    pytest_hooks = reach.pytest_hooks()
+    assert pytest_hooks, "no hook runs pytest, so the derived reach would be vacuous"
+    assert "ruff" not in pytest_hooks
+    hook_id = sorted(pytest_hooks)[0]
     makefile = tmp_path / "Makefile"
     makefile.write_text(
-        "hook-target:\n\t$(PRE_COMMIT) run coverage --all-files\n"
+        f"hook-target:\n\t$(PRE_COMMIT) run {hook_id} --all-files\n"
         "bare-target:\n\t$(PRE_COMMIT) run --all-files\n"
         "lint-target:\n\t$(PRE_COMMIT) run ruff\n",
         encoding="utf-8",

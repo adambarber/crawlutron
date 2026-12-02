@@ -11,12 +11,11 @@ import ast
 import io
 import pathlib
 import re
-import shutil
-import subprocess
 import sys
 import tokenize
 from collections.abc import Iterator
 
+from scripts.git_files import run_git, tracked_paths
 from utils.paths import REPO_ROOT
 
 # Extensions whose comments are whole-line '#' prefixed. Extensions rather
@@ -55,33 +54,15 @@ FALLBACK_SKIP = frozenset(
 )
 
 
-def _git_output(args: list[str]) -> bytes | None:
-    """The one git invocation site behind both derived file lists."""
-    git = shutil.which("git")
-    if git is None:
-        return None
-    try:
-        completed = subprocess.run(
-            [git, *args],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return completed.stdout
-
-
 def _tracked_files() -> list[pathlib.Path]:
     """Every tracked file, or a rglob fallback when git cannot answer.
 
     Honouring git rather than a hand-maintained skip list keeps scratch dirs out
     of the report; git is optional, so a missing git takes the fallback, not raise.
     """
-    output = _git_output(["ls-files", "-z"])
-    if output is not None:
-        return [REPO_ROOT / name for name in output.decode().split("\0") if name]
+    tracked = tracked_paths(REPO_ROOT)
+    if tracked:
+        return [REPO_ROOT / name for name in tracked]
     return sorted(
         path
         for path in REPO_ROOT.rglob("*")
@@ -92,7 +73,7 @@ def _tracked_files() -> list[pathlib.Path]:
 def _touched_files(rev: str) -> list[pathlib.Path]:
     """Files changed between ``rev`` and HEAD; empty when git cannot answer."""
     range_spec = rev if ".." in rev else f"{rev}..HEAD"
-    output = _git_output(["diff", "--name-only", range_spec])
+    output = run_git("diff", "--name-only", range_spec, root=REPO_ROOT)
     if output is None:
         return []
     return [REPO_ROOT / name for name in output.decode().splitlines() if name]

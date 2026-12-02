@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import sys
-from collections.abc import Callable
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import ModuleType
+from typing import TextIO, cast
 
 import pytest
 
@@ -24,15 +23,33 @@ def _load() -> ModuleType:
     return module
 
 
-def _recorder(commands: list[list[str]]) -> Callable[[list[str]], None]:
-    def record(cmd: list[str]) -> None:
-        commands.append(cmd)
+class _OneProcessSpy:
+    """Stands in for the single coverage object every report is written from."""
 
-    return record
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
 
+    def xml_report(self, **kwargs: object) -> float:
+        self.calls.append(("xml", kwargs))
+        outfile = kwargs["outfile"]
+        assert isinstance(outfile, str)
+        Path(outfile).write_text("<coverage/>\n", encoding="utf-8")
+        return 100.0
 
-def _noop(*args: object, **kwargs: object) -> None:
-    return None
+    def html_report(self, **kwargs: object) -> float:
+        self.calls.append(("html", kwargs))
+        directory = kwargs["directory"]
+        assert isinstance(directory, str)
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        (Path(directory) / "index.html").write_text("<html></html>\n", encoding="utf-8")
+        return 100.0
+
+    def report(self, **kwargs: object) -> float:
+        self.calls.append(("markdown", kwargs))
+        handle = kwargs["file"]
+        assert isinstance(kwargs["output_format"], str)
+        cast("TextIO", handle).write("| name | stmts |\n")
+        return 100.0
 
 
 def test_missing_coverage_file_is_error(
@@ -45,30 +62,40 @@ def test_missing_coverage_file_is_error(
     assert "Coverage data file not found" in capsys.readouterr().err
 
 
-def test_repo_wide_reports_use_the_interpreter_module(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_one_process_writes_every_format_for_every_surface(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Coverage is invoked through the running interpreter, independent of PATH."""
+    """One coverage object produces XML, HTML and Markdown for root and members."""
     module = _load()
-    commands: list[list[str]] = []
-    monkeypatch.setattr(module, "_run", _recorder(commands))
-    module._repo_wide_reports(tmp_path)
-    assert len(commands) == 3
-    for command in commands:
-        assert command[:3] == [sys.executable, "-m", "coverage"]
-    assert commands[0][3] == "xml"
-    assert commands[1][3] == "html"
-    assert "--format=markdown" in commands[2]
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    (tmp_path / ".coverage").touch()
+    monkeypatch.setattr(module, "_include_patterns", lambda: {"sdk": "packages/sdk/src"})
+    constructed: list[_OneProcessSpy] = []
 
+    def measure() -> _OneProcessSpy:
+        spy = _OneProcessSpy()
+        constructed.append(spy)
+        return spy
 
-def test_per_package_reports_are_isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Each member gets its own directory and include filter."""
-    module = _load()
-    commands: list[list[str]] = []
-    monkeypatch.setattr(module, "_run", _recorder(commands))
-    module._per_package_reports(tmp_path, {"sdk": "packages/sdk/src"})
-    assert (tmp_path / "sdk").is_dir()
-    assert any("packages/sdk/src/*" in command for command in commands)
+    monkeypatch.setattr(module, "_measurement", measure)
+
+    assert module.main() == 0
+    assert len(constructed) == 1, "every format must come from ONE coverage process"
+    calls = constructed[0].calls
+
+    repo_calls = [kwargs for name, kwargs in calls if kwargs.get("include") is None]
+    assert [name for name, kwargs in calls if kwargs.get("include") is None] == ["xml", "html", "markdown"]
+    assert repo_calls[0]["outfile"] == str(tmp_path / "coverage_reports" / "coverage.xml")
+    assert repo_calls[1]["directory"] == str(tmp_path / "coverage_reports" / "html")
+    assert repo_calls[2]["output_format"] == "markdown"
+
+    member_calls = [kwargs for _name, kwargs in calls if kwargs.get("include") is not None]
+    assert [kwargs["include"] for kwargs in member_calls] == [["packages/sdk/src/*"]] * 3
+
+    for surface in (tmp_path / "coverage_reports", tmp_path / "coverage_reports" / "sdk"):
+        assert (surface / "coverage.xml").is_file(), f"missing XML for {surface}"
+        assert (surface / "html" / "index.html").is_file(), f"missing HTML for {surface}"
+        assert (surface / "coverage.md").is_file(), f"missing Markdown for {surface}"
 
 
 def test_include_patterns_derive_from_the_roster(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,15 +113,3 @@ def test_include_patterns_derive_from_the_roster(monkeypatch: pytest.MonkeyPatch
         "crawlutron": "packages/*/src",
         "sdk": "packages/sdk/src",
     }
-
-
-def test_reports_directory_is_created(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """With data present, a successful run produces the reports directory."""
-    module = _load()
-    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    (tmp_path / ".coverage").touch()
-    monkeypatch.setattr(module, "_include_patterns", lambda: {})
-    monkeypatch.setattr(module, "_repo_wide_reports", _noop)
-    monkeypatch.setattr(module, "_per_package_reports", _noop)
-    assert module.main() == 0
-    assert (tmp_path / "coverage_reports").is_dir()
