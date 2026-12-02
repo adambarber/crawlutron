@@ -9,13 +9,15 @@ from __future__ import annotations
 import io
 import runpy
 import sys
+from functools import partial
 from typing import cast
 
 import httpx
 import pytest
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron_mcp.constants import INVALID_REQUEST, METHOD_NOT_FOUND
+from crawlutron_mcp.constants import INVALID_REQUEST, MCP_PROTOCOL_VERSION, METHOD_NOT_FOUND
+from crawlutron_mcp.registry import TOOLS_BY_NAME
 from crawlutron_mcp.transport import ServiceRefusal
 from crawlutron_mcp_app import __main__ as entry
 from crawlutron_mcp_app.http_transport import HttpServiceTransport
@@ -90,11 +92,31 @@ def test_the_console_script_exits_three_on_an_unreachable_service(capsys) -> Non
 
 
 def test_the_entry_point_serves_when_the_service_proves_reachable(monkeypatch) -> None:
-    """A reachable service reaches the loop, and EOF is a clean exit 0."""
+    """A reachable, protocol-correct service reaches the loop, and EOF is a clean exit 0."""
     monkeypatch.setattr(entry, "HttpServiceTransport", _ReachableTransport)
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     monkeypatch.setattr(sys, "stdout", io.StringIO())
     assert entry.main(["--base-url", "http://service"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("versions", "tools", "needle"),
+    [
+        ((), (), "supportedVersions"),
+        (("1999-01-01",), (), "1999-01-01"),
+        ([MCP_PROTOCOL_VERSION], "admit", "control_job"),
+    ],
+)
+def test_the_entry_point_refuses_a_service_that_skews_the_contract(
+    monkeypatch, capsys, versions, tools, needle
+) -> None:
+    """A service speaking another protocol version or roster is a named startup refusal."""
+    skewed = partial(_ReachableTransport, versions=versions, tools=tools)
+    monkeypatch.setattr(entry, "HttpServiceTransport", skewed)
+    assert entry.main(["--base-url", "http://service"]) == 3
+    reported = capsys.readouterr().err
+    assert "http://service" in reported
+    assert needle in reported
 
 
 def test_the_module_entry_point_exits_three_without_a_service(monkeypatch, capsys) -> None:
@@ -172,17 +194,32 @@ async def test_health_passes_on_200_and_refuses_anything_else() -> None:
 
 
 class _ReachableTransport:
-    """The entry point's transport seam: healthy, closes, and serves nothing else."""
+    """The entry point's transport seam: healthy, and answering the startup contract."""
 
-    def __init__(self, base_url: str, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str | None = None,
+        *,
+        versions: object = None,
+        tools: object = None,
+    ) -> None:
         self.base_url = base_url
         self.api_key = api_key
+        self._versions = [MCP_PROTOCOL_VERSION] if versions is None else versions
+        self._tools = [{"name": name} for name in sorted(TOOLS_BY_NAME)] if tools is None else tools
 
     async def health(self) -> None:
         return None
 
     async def aclose(self) -> None:
         return None
+
+    async def discover(self) -> dict[str, JsonValue]:
+        return {"supportedVersions": cast(JsonValue, self._versions)}
+
+    async def list_tools(self) -> dict[str, JsonValue]:
+        return {"tools": cast(JsonValue, self._tools)}
 
     async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
         return {"content": [], "structuredContent": {}, "isError": False}

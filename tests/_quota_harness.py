@@ -19,7 +19,14 @@ from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron.storage.job_store import JobStore
 from crawlutron.storage.result_store import CrawlResultStore
-from crawlutron_rest.api.dependencies import get_job_store, get_result_store, get_settings, get_shutdown_event
+from crawlutron.storage.watch_store import WatchStore
+from crawlutron_rest.api.dependencies import (
+    get_job_store,
+    get_result_store,
+    get_settings,
+    get_shutdown_event,
+    get_watch_store,
+)
 from tests._app_harnesses import harness_app
 from tests._async_harnesses import serve
 from tests._policy_factories import job_store as make_store
@@ -92,19 +99,25 @@ async def service_client(
     *,
     routers: Mapping[str, APIRouter],
     with_results: bool = False,
+    with_watches: bool = False,
     wire: Callable[[FastAPI], None] | None = None,
 ) -> AsyncGenerator[tuple[AsyncClient, JobStore, CallerKeyStore]]:
-    """Serve a keyed HTTP client over one register, one key admin and ``routers``; ``with_results`` also
-    wires a result store and propagates the job store to ``app.state`` for the MCP door. ``wire`` runs
-    once mounted, so a test substitutes wiring at production's injection point.
+    """Serve a keyed HTTP client over one register, one key admin and ``routers``.
+
+    ``with_results``/``with_watches`` wire those stores (and the MCP door reads them off
+    ``app.state``); ``wire`` runs once mounted, so a test substitutes production's wiring.
     """
     job_store, results, keys = stores(tmp_path)
+    watches = WatchStore(tmp_path / "watches.db")
     app = harness_app(*routers.values())
     app.state.job_store = job_store
     overrides = keyed_overrides(app, keys, job_store=job_store)
     if with_results:
         app.state.result_store = results
         overrides[get_result_store] = lambda: results
+    if with_watches:
+        app.state.watch_store = watches
+        overrides[get_watch_store] = lambda: watches
     if wire is not None:
         wire(app)
     async with keyed_client(app, keys=keys, overrides=overrides) as client:
@@ -114,6 +127,7 @@ async def service_client(
             job_store.close()
             results.close()
             keys.close()
+            watches.close()
 
 
 def mcp_crawl_keys_routers() -> dict[str, APIRouter]:

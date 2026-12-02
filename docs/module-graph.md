@@ -1364,6 +1364,10 @@ graph LR
     crawlutron_mcp_transport --> models_json_value
     crawlutron_mcp_app --> http_transport
     crawlutron_mcp_app___main__ --> deployment
+    crawlutron_mcp_app___main__ --> models_json_value
+    crawlutron_mcp_app___main__ --> constants
+    crawlutron_mcp_app___main__ --> registry
+    crawlutron_mcp_app___main__ --> crawlutron_mcp_transport
     http_transport --> models_json_value
     http_transport --> constants
     http_transport --> crawlutron_mcp_transport

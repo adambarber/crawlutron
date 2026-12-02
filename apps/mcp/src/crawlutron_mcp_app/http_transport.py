@@ -25,6 +25,11 @@ _CLIENT_VERSION = importlib.metadata.version(_CLIENT_NAME)
 #: A stateless relay sends one request per body; the id is its own and echoed back.
 _REQUEST_ID = 1
 
+#: The three methods the stateless endpoint serves; the relay speaks all of them.
+_METHOD_DISCOVER = "server/discover"
+_METHOD_TOOLS_LIST = "tools/list"
+_METHOD_TOOLS_CALL = "tools/call"
+
 #: The relay deadline. The service may legitimately take minutes on a deep crawl,
 #: so this is the app's own ceiling, not a per-request tuning knob.
 _TIMEOUT_SECONDS = 300.0
@@ -35,14 +40,28 @@ def _auth(api_key: str | None) -> dict[str, str]:
     return {} if api_key is None else {"X-API-Key": api_key}
 
 
-def _tool_headers(name: str) -> dict[str, str]:
-    """The MCP request metadata a stateless ``tools/call`` must carry."""
+def _meta() -> dict[str, JsonValue]:
+    """The per-request ``_meta`` a stateless MCP request must carry."""
     return {
+        "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+        "io.modelcontextprotocol/clientInfo": {
+            "name": _CLIENT_NAME,
+            "version": _CLIENT_VERSION,
+        },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+
+
+def _headers(method: str, name: str | None = None) -> dict[str, str]:
+    """The MCP request metadata headers; ``Mcp-Name`` only names a tool call."""
+    headers = {
         "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
-        "Mcp-Method": "tools/call",
-        "Mcp-Name": name,
+        "Mcp-Method": method,
         "Accept": "application/json, text/event-stream",
     }
+    if name is not None:
+        headers["Mcp-Name"] = name
+    return headers
 
 
 class HttpServiceTransport:
@@ -68,6 +87,11 @@ class HttpServiceTransport:
         """Release the wire client, so a short-lived relay does not leak connections."""
         await self._client.aclose()
 
+    @property
+    def base_url(self) -> str:
+        """The address a refusal names."""
+        return self._base_url
+
     async def health(self) -> None:
         """Prove the service is reachable, or raise the refusal that names it.
 
@@ -92,28 +116,27 @@ class HttpServiceTransport:
         Nothing is re-shaped here: the result object the service answers with IS
         the contract, so the relay cannot drift from the service's own wire shape.
         """
-        body = {
-            "jsonrpc": "2.0",
-            "id": _REQUEST_ID,
-            "method": "tools/call",
-            "params": {
-                "name": name,
-                "arguments": arguments,
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
-                    "io.modelcontextprotocol/clientInfo": {
-                        "name": _CLIENT_NAME,
-                        "version": _CLIENT_VERSION,
-                    },
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                },
-            },
-        }
-        post = partial(self._client.post, "/mcp", json=body, headers=_tool_headers(name))
-        response = await self._send("POST /mcp", post)
+        params: dict[str, JsonValue] = {"name": name, "arguments": arguments, "_meta": _meta()}
+        return await self._mcp(_METHOD_TOOLS_CALL, params, name=name)
+
+    async def discover(self) -> dict[str, JsonValue]:
+        """The service's own ``server/discover`` answer: its versions and capabilities."""
+        return await self._mcp(_METHOD_DISCOVER, {"_meta": _meta()})
+
+    async def list_tools(self) -> dict[str, JsonValue]:
+        """The service's own ``tools/list`` answer: the roster this relay can reach."""
+        return await self._mcp(_METHOD_TOOLS_LIST, {"_meta": _meta()})
+
+    async def _mcp(
+        self, method: str, params: dict[str, JsonValue], *, name: str | None = None
+    ) -> dict[str, JsonValue]:
+        """One JSON-RPC request over ``POST /mcp``: the result object, or the refusal."""
+        body = {"jsonrpc": "2.0", "id": _REQUEST_ID, "method": method, "params": params}
+        post = partial(self._client.post, "/mcp", json=body, headers=_headers(method, name))
+        response = await self._send(f"POST /mcp {method}", post)
         payload = response.json()
         result = payload.get("result") if isinstance(payload, dict) else None
         if not isinstance(result, dict):
             detail = payload.get("error") if isinstance(payload, dict) else None
-            raise ServiceRefusal(self._base_url, f"tools/call answered no result: {detail}")
+            raise ServiceRefusal(self._base_url, f"{method} answered no result: {detail}")
         return result

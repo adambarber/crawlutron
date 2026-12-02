@@ -12,6 +12,10 @@ import sys
 from collections.abc import Sequence
 
 from crawlutron.deployment import DEFAULT_BASE_URL
+from crawlutron.models.json_value import JsonValue
+from crawlutron_mcp.constants import MCP_PROTOCOL_VERSION
+from crawlutron_mcp.registry import TOOLS_BY_NAME
+from crawlutron_mcp.transport import ServiceRefusal
 
 from .http_transport import HttpServiceTransport
 from .server import serve
@@ -32,11 +36,43 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _advertised_names(listing: dict[str, JsonValue]) -> set[str]:
+    """The tool names a ``tools/list`` answer advertises; anything else names nothing."""
+    tools = listing.get("tools")
+    if not isinstance(tools, list):
+        return set()
+    names: set[str] = set()
+    for tool in tools:
+        name = tool.get("name") if isinstance(tool, dict) else None
+        if isinstance(name, str):
+            names.add(name)
+    return names
+
+
+async def _prove_contract(transport: HttpServiceTransport) -> None:
+    """Refuse a service that speaks another protocol version or lacks a relayed tool.
+
+    The app relays whatever the service answers, so a version or roster skew would
+    surface as a caller-visible failure mid-session; it is a startup refusal instead.
+    """
+    discover = await transport.discover()
+    versions = discover.get("supportedVersions")
+    if not isinstance(versions, list) or MCP_PROTOCOL_VERSION not in versions:
+        raise ServiceRefusal(
+            transport.base_url,
+            f"service does not advertise supportedVersions with {MCP_PROTOCOL_VERSION}: {versions!r}",
+        )
+    missing = sorted(set(TOOLS_BY_NAME) - _advertised_names(await transport.list_tools()))
+    if missing:
+        raise ServiceRefusal(transport.base_url, f"service does not advertise tools: {missing}")
+
+
 async def _start(arguments: argparse.Namespace) -> int:
-    """Build the transport, prove the service reachable, then serve stdio."""
+    """Build the transport, prove the service reachable and compatible, then serve stdio."""
     transport = HttpServiceTransport(resolve_base_url(arguments.base_url), resolve_api_key(arguments.api_key))
     try:
         await transport.health()
+        await _prove_contract(transport)
         return await serve(transport)
     except Exception as error:
         print(f"crawlutron-mcp: {error}", file=sys.stderr)
