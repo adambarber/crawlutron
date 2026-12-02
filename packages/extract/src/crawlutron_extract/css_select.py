@@ -6,16 +6,15 @@ pseudo selectors) into ``SelectorChain`` parts; matching lives in ``css_match``.
 
 from __future__ import annotations
 
-import re
-
 from crawlutron_extract._select_common import (
     SelectorError,
-    _consume,
-    _emit_char,
-    _peek,
-    _scan_ident,
-    _skip_ws,
+    consume,
+    emit_char,
+    peek,
+    scan_ident,
+    skip_ws,
 )
+from safe_url.safe_regex import compile_bounded, match_bounded
 
 #: One parsed selector chain: simple selectors paired with the following combinator.
 #: A chain's last pair carries ``None``; a declaration may hold several chains.
@@ -35,89 +34,105 @@ def _scan_string(selector: str, i: int, n: int) -> int:
     return j + 1
 
 
+def _tokenize_attr_op_star(c: str, selector: str, i: int, n: int, tokens: list) -> int:
+    """Handle ^ $ * attribute operators; return next index."""
+    if i + 1 < n and selector[i + 1] == "=":
+        tokens.append(("ATTR_OP", c + "="))
+        return i + 2
+    if c == "*":
+        tokens.append(("STAR", "*"))
+        return i + 1
+    raise SelectorError("Untokenizable selector syntax", selector, selector[i])
+
+
+def _tokenize_attr_op_eq(c: str, selector: str, i: int, n: int, tokens: list) -> int:
+    """Handle = attribute operator; return next index."""
+    if i + 1 < n and selector[i + 1] in "^$*":
+        tokens.append(("ATTR_OP", selector[i : i + 2]))
+        return i + 2
+    emit_char(tokens, "ATTR_OP", c)
+    return i + 1
+
+
+def _tokenize_pseudo(selector: str, i: int, n: int, tokens: list) -> int:
+    """Handle : pseudo-class selector; return next index."""
+    j = i + 1
+    while j < n and (selector[j].isalnum() or selector[j] in "-_"):
+        j += 1
+    if j < n and selector[j] == "(":
+        depth = 1
+        j += 1
+        while j < n and depth > 0:
+            if selector[j] == "(":
+                depth += 1
+            elif selector[j] == ")":
+                depth -= 1
+            j += 1
+    tokens.append(("PSEUDO", selector[i:j]))
+    return j
+
+
+def _tokenize_char(selector: str, i: int, n: int, tokens: list) -> int:
+    """Handle one selector character at index i; return the next index."""
+    c = selector[i]
+    if c.isspace():
+        emit_char(tokens, "WS", " ")
+        return i + 1
+    if c == ".":
+        emit_char(tokens, "DOT", ".")
+        return i + 1
+    if c == "#":
+        emit_char(tokens, "HASH", "#")
+        return i + 1
+    if c == "[":
+        emit_char(tokens, "LBRACKET", "[")
+        return i + 1
+    if c == "]":
+        emit_char(tokens, "RBRACKET", "]")
+        return i + 1
+    if c == "(":
+        emit_char(tokens, "LPAREN", "(")
+        return i + 1
+    if c == ")":
+        emit_char(tokens, "RPAREN", ")")
+        return i + 1
+    if c == ",":
+        emit_char(tokens, "COMMA", ",")
+        return i + 1
+    if c == ">":
+        emit_char(tokens, "GREATER", ">")
+        return i + 1
+    if c == "+":
+        emit_char(tokens, "PLUS", "+")
+        return i + 1
+    if c in "^$*":
+        return _tokenize_attr_op_star(c, selector, i, n, tokens)
+    if c == "=":
+        return _tokenize_attr_op_eq(c, selector, i, n, tokens)
+    if c in "'\"":
+        j = _scan_string(selector, i, n)
+        tokens.append(("STRING", selector[i:j]))
+        return j
+    if c == "/":
+        tokens.append(("SLASH", "/"))
+        return i + 1
+    if c == ":":
+        return _tokenize_pseudo(selector, i, n, tokens)
+    j = scan_ident(selector, i, n, extra="-_")
+    if j == i:
+        raise SelectorError("Untokenizable selector syntax", selector, selector[i])
+    tokens.append(("IDENT", selector[i:j]))
+    return j
+
+
 def _tokenize(selector: str) -> list[tuple[str, str]]:
+    """Turn a selector string into a token list."""
     tokens: list[tuple[str, str]] = []
     i = 0
     n = len(selector)
     while i < n:
         start = i
-        c = selector[i]
-        if c.isspace():
-            _emit_char(tokens, "WS", " ")
-            i += 1
-        elif c == ".":
-            _emit_char(tokens, "DOT", ".")
-            i += 1
-        elif c == "#":
-            _emit_char(tokens, "HASH", "#")
-            i += 1
-        elif c == "[":
-            _emit_char(tokens, "LBRACKET", "[")
-            i += 1
-        elif c == "]":
-            _emit_char(tokens, "RBRACKET", "]")
-            i += 1
-        elif c == "(":
-            _emit_char(tokens, "LPAREN", "(")
-            i += 1
-        elif c == ")":
-            _emit_char(tokens, "RPAREN", ")")
-            i += 1
-        elif c == ",":
-            _emit_char(tokens, "COMMA", ",")
-            i += 1
-        elif c == ">":
-            _emit_char(tokens, "GREATER", ">")
-            i += 1
-        elif c == "+":
-            _emit_char(tokens, "PLUS", "+")
-            i += 1
-        elif c in "^$*":
-            if i + 1 < n and selector[i + 1] == "=":
-                tokens.append(("ATTR_OP", c + "="))
-                i += 2
-            elif c == "*":
-                tokens.append(("STAR", "*"))
-                i += 1
-            else:
-                raise SelectorError("Untokenizable selector syntax", selector, selector[i])
-        elif c == "=":
-            if i + 1 < n and selector[i + 1] in "^$*":
-                tokens.append(("ATTR_OP", selector[i : i + 2]))
-                i += 2
-            else:
-                _emit_char(tokens, "ATTR_OP", "=")
-                i += 1
-        elif c in "'\"":
-            j = _scan_string(selector, i, n)
-            tokens.append(("STRING", selector[i:j]))
-            i = j
-        elif c == "/":
-            tokens.append(("SLASH", "/"))
-            i += 1
-        elif c == ":":
-            j = i + 1
-            while j < n and (selector[j].isalnum() or selector[j] in "-_"):
-                j += 1
-            if j < n and selector[j] == "(":
-                depth = 1
-                j += 1
-                while j < n and depth > 0:
-                    if selector[j] == "(":
-                        depth += 1
-                    elif selector[j] == ")":
-                        depth -= 1
-                    j += 1
-            tokens.append(("PSEUDO", selector[i:j]))
-            i = j
-        else:
-            j = _scan_ident(selector, i, n, extra="-_")
-            if j == i:
-                raise SelectorError("Untokenizable selector syntax", selector, selector[i])
-            tokens.append(("IDENT", selector[i:j]))
-            i = j
-        # Structural guard: every iteration must consume at least one character,
-        # or the tokenizer spins forever on the character at the cursor.
+        i = _tokenize_char(selector, i, n, tokens)
         if i == start:
             raise SelectorError("Tokenizer stalled on token", selector, selector[start])
     return tokens
@@ -126,80 +141,90 @@ def _tokenize(selector: str) -> list[tuple[str, str]]:
 # Parser
 
 
+def _simple_selector_part(tokens, pos, parts):
+    """Handle one simple-selector part at pos; return (pos, keep_going)."""
+    tok = peek(tokens, pos)
+    if tok is None:
+        return pos, False
+    if tok[0] == "DOT":
+        consume(tokens, pos, "DOT")
+        pos += 1
+        name_tok, pos = consume(tokens, pos, "IDENT")
+        parts.append(("CLASS", name_tok[1]))
+        return pos, True
+    if tok[0] == "HASH":
+        consume(tokens, pos, "HASH")
+        pos += 1
+        name_tok, pos = consume(tokens, pos, "IDENT")
+        parts.append(("ID", name_tok[1]))
+        return pos, True
+    if tok[0] == "LBRACKET":
+        consume(tokens, pos, "LBRACKET")
+        pos += 1
+        attr_name_tok, pos = consume(tokens, pos, "IDENT")
+        attr_name = attr_name_tok[1]
+        op_tok = peek(tokens, pos)
+        if op_tok and op_tok[0] == "ATTR_OP":
+            consume(tokens, pos, "ATTR_OP")
+            pos += 1
+            op = op_tok[1]
+            value_tok, pos = consume(tokens, pos)
+            value = value_tok[1].strip('"').strip("'")
+            consume(tokens, pos, "RBRACKET")
+            pos += 1
+            parts.append(("ATTR", attr_name, op, value))
+        else:
+            consume(tokens, pos, "RBRACKET")
+            pos += 1
+            parts.append(("ATTR_EXISTS", attr_name))
+        return pos, True
+    if tok[0] == "PSEUDO":
+        pseudo_tok, pos = consume(tokens, pos, "PSEUDO")
+        pseudo = pseudo_tok[1]
+        if pseudo == ":first-child":
+            parts.append(("PSEUDO_FIRST_CHILD",))
+        elif pseudo == ":last-child":
+            parts.append(("PSEUDO_LAST_CHILD",))
+        elif pseudo.startswith(":nth-child("):
+            inner = pseudo[len(":nth-child(") : -1]
+            a, b = _parse_an_plus_b(inner)
+            parts.append(("PSEUDO_NTH_CHILD", a, b))
+        elif pseudo.startswith(":not("):
+            inner = pseudo[len(":not(") : -1]
+            inner_tokens = _tokenize(inner)
+            inner_parts, inner_pos = _parse_simple_selector(inner_tokens, 0)
+            if inner_pos < len(inner_tokens):
+                raise SelectorError(f"Invalid :not() selector: {inner}")
+            parts.append(("PSEUDO_NOT", inner_parts))
+        else:
+            raise SelectorError(f"Unknown pseudo-class: {pseudo}")
+        return pos, True
+    return pos, False
+
+
 def _parse_simple_selector(tokens: list[tuple[str, str]], pos: int) -> tuple[list[tuple], int]:
     """Parse a simple selector (type + optional class/id/attr/pseudo parts)."""
     parts: list[tuple] = []
 
-    tok = _peek(tokens, pos)
+    tok = peek(tokens, pos)
     if tok and tok[0] == "IDENT":
-        name_tok, pos = _consume(tokens, pos, "IDENT")
+        name_tok, pos = consume(tokens, pos, "IDENT")
         parts.append(("TYPE", name_tok[1]))
     elif tok and tok[0] == "STAR":
-        _consume(tokens, pos, "STAR")
+        consume(tokens, pos, "STAR")
         pos += 1
         parts.append(("UNIVERSAL",))
 
     while True:
-        tok = _peek(tokens, pos)
-        if tok is None:
-            break
-        if tok[0] == "DOT":
-            _consume(tokens, pos, "DOT")
-            pos += 1
-            name_tok, pos = _consume(tokens, pos, "IDENT")
-            parts.append(("CLASS", name_tok[1]))
-        elif tok[0] == "HASH":
-            _consume(tokens, pos, "HASH")
-            pos += 1
-            name_tok, pos = _consume(tokens, pos, "IDENT")
-            parts.append(("ID", name_tok[1]))
-        elif tok[0] == "LBRACKET":
-            _consume(tokens, pos, "LBRACKET")
-            pos += 1
-            attr_name_tok, pos = _consume(tokens, pos, "IDENT")
-            attr_name = attr_name_tok[1]
-            op_tok = _peek(tokens, pos)
-            if op_tok and op_tok[0] == "ATTR_OP":
-                _consume(tokens, pos, "ATTR_OP")
-                pos += 1
-                op = op_tok[1]
-                value_tok, pos = _consume(tokens, pos)
-                value = value_tok[1].strip('"').strip("'")
-                _consume(tokens, pos, "RBRACKET")
-                pos += 1
-                parts.append(("ATTR", attr_name, op, value))
-            else:
-                _consume(tokens, pos, "RBRACKET")
-                pos += 1
-                parts.append(("ATTR_EXISTS", attr_name))
-        elif tok[0] == "PSEUDO":
-            pseudo_tok, pos = _consume(tokens, pos, "PSEUDO")
-            pseudo = pseudo_tok[1]
-            if pseudo == ":first-child":
-                parts.append(("PSEUDO_FIRST_CHILD",))
-            elif pseudo == ":last-child":
-                parts.append(("PSEUDO_LAST_CHILD",))
-            elif pseudo.startswith(":nth-child("):
-                inner = pseudo[len(":nth-child(") : -1]
-                a, b = _parse_an_plus_b(inner)
-                parts.append(("PSEUDO_NTH_CHILD", a, b))
-            elif pseudo.startswith(":not("):
-                inner = pseudo[len(":not(") : -1]
-                inner_tokens = _tokenize(inner)
-                inner_parts, inner_pos = _parse_simple_selector(inner_tokens, 0)
-                if inner_pos < len(inner_tokens):
-                    raise SelectorError(f"Invalid :not() selector: {inner}")
-                parts.append(("PSEUDO_NOT", inner_parts))
-            else:
-                raise SelectorError(f"Unknown pseudo-class: {pseudo}")
-        else:
+        pos, keep_going = _simple_selector_part(tokens, pos, parts)
+        if not keep_going:
             break
 
     return parts, pos
 
 
-_AN_PLUS_B_RE = re.compile(r"^\s*([+-]?\d*)n(?:\s*([+-])\s*(\d+))?\s*$")
-_INTEGER_RE = re.compile(r"^\s*([+-]?\d+)\s*$")
+_AN_PLUS_B_RE = compile_bounded(r"^\s*([+-]?\d*)n(?:\s*([+-])\s*(\d+))?\s*$")
+_INTEGER_RE = compile_bounded(r"^\s*([+-]?\d+)\s*$")
 
 
 def _parse_an_plus_b(inner: str) -> tuple[int, int]:
@@ -209,10 +234,10 @@ def _parse_an_plus_b(inner: str) -> tuple[int, int]:
         return (2, 1)
     if text == "even":
         return (2, 2)
-    integer = _INTEGER_RE.fullmatch(text)
+    integer = match_bounded(_INTEGER_RE, text, op="fullmatch")
     if integer:
         return (0, int(integer.group(1)))
-    match = _AN_PLUS_B_RE.fullmatch(text)
+    match = match_bounded(_AN_PLUS_B_RE, text, op="fullmatch")
     if match:
         a_text = match.group(1)
         if a_text in ("", "+"):
@@ -231,19 +256,19 @@ def _parse_selector(tokens: list[tuple[str, str]], pos: int) -> tuple[SelectorCh
     """Parse a single selector chain (simple selectors separated by combinators)."""
     chain: SelectorChain = []
     while True:
-        pos = _skip_ws(tokens, pos)
+        pos = skip_ws(tokens, pos)
         simple, pos = _parse_simple_selector(tokens, pos)
         if not simple:
             break
-        pos = _skip_ws(tokens, pos)
+        pos = skip_ws(tokens, pos)
         combinator: str | None = None
-        tok = _peek(tokens, pos)
+        tok = peek(tokens, pos)
         if tok and tok[0] == "GREATER":
-            _consume(tokens, pos, "GREATER")
+            consume(tokens, pos, "GREATER")
             pos += 1
             combinator = "child"
         elif tok and tok[0] == "PLUS":
-            _consume(tokens, pos, "PLUS")
+            consume(tokens, pos, "PLUS")
             pos += 1
             combinator = "adjacent"
         elif tok is not None and tok[0] != "COMMA":
@@ -266,9 +291,9 @@ def parse_selector_list(selector: str) -> list[SelectorChain]:
     while pos < len(tokens):
         chain, pos = _parse_selector(tokens, pos)
         selectors.append(chain)
-        tok = _peek(tokens, pos)
+        tok = peek(tokens, pos)
         if tok and tok[0] == "COMMA":
-            _consume(tokens, pos, "COMMA")
+            consume(tokens, pos, "COMMA")
             pos += 1
         else:
             break

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import io
 import math
-import re
 import zlib
 from collections.abc import Iterable
 from itertools import islice
@@ -15,15 +14,21 @@ from itertools import islice
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar
 
-from crawlutron_extract.limits import RICH_TEXT_FLOOR, _apply_caps, _base_result
+from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
+from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
 
 #: Text-showing operators and their preceding operand (array, paren string or hex).
-_TEXT_OP_RE = re.compile(rb"(\[(?:[^\[\]]|\\.)*\]|\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]{0,2000}>)\s*(Tj|TJ|'|\")")
+_TEXT_OP_RE = compile_bounded(
+    rb"(\[(?:[^\[\]]|\\.)*\]|\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]{0,2000}>)\s*(Tj|TJ|'|\")"
+)
 
 #: stream/endstream pair; capture the (possibly compressed) stream body.
-_STREAM_RE = re.compile(rb"stream\r?\n(.*?)endstream", re.DOTALL)
+_STREAM_RE = compile_bounded(rb"(?s)stream\r?\n(.*?)endstream")
+
+#: TJ array string/hex/number tokens.
+_ARRAY_STRING_RE = compile_bounded(rb"\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]*>|[-+]?[0-9]*\.?[0-9]+")
 
 #: Minimum chars on a page for its text to count as good.
 _MIN_CHARS_PER_PAGE = 3
@@ -64,6 +69,50 @@ _MIN_TABLE_CELLS = 2
 _ROW_BIN = _ROW_Y_TOLERANCE * 2
 
 
+def _tier1_extract(content: bytes, limits, flags: list[str]) -> tuple[list[str], bool]:
+    """Tier-1 PDF text sweep; returns (pages, truncated). May raise _PdfInflatedRefused."""
+    pages: list[str] = []
+    budget: dict[str, int] = {"used": 0}
+    truncated = False
+    streams, truncated = _take_pages(match_bounded(_STREAM_RE, content, op="finditer"), limits.max_pdf_pages)
+    if truncated:
+        flags.append(_PAGE_CAP_FLAG)
+    for m in streams:
+        body = m.group(1)
+        decompressed = _inflate(body, limits, budget)
+        if decompressed is None:
+            continue
+        pages.append(_text_from_stream(decompressed))
+    return pages, truncated
+
+
+def _try_tier2(
+    content: bytes, limits, text: str, quality: str, flags: list[str], truncated: bool
+) -> tuple[str, str, list[str], bool, bool]:
+    """Try pdfminer.six tier-2 when tier 1 is below the floor.
+
+    Returns (text, quality, flags, truncated, tier2_used).
+    """
+    tier_text, tier_quality, tier_flags, tier_tables, tier_degraded, tier_truncated = _tier2_extract(
+        content, limits
+    )
+    tier2_used = False
+    if tier_quality in ("high", "medium") or tier_text:
+        text = tier_text
+        quality = tier_quality
+        truncated, flags = tier_truncated, tier_flags
+        if tier_degraded:
+            flags.append(_TABLE_DEGRADED_FLAG)
+        if tier_tables:
+            text = text.rstrip("\n") + "\n\n" + _tables_to_markdown(tier_tables)
+        tier2_used = True
+    elif tier_truncated:
+        truncated = True
+        if _PAGE_CAP_FLAG not in flags:
+            flags.append(_PAGE_CAP_FLAG)
+    return text, quality, flags, truncated, tier2_used
+
+
 def extract_pdf(content: bytes, limits) -> dict:
     """Extract text from a PDF: tier-1 sweep, then pdfminer.six tier 2 below floor.
 
@@ -72,22 +121,11 @@ def extract_pdf(content: bytes, limits) -> dict:
     """
     flags: list[str] = []
     tier2_used = False
-    tier_truncated = False
-    pages: list[str] = []
-    budget: dict[str, int] = {"used": 0}
     truncated = False
     try:
-        streams, truncated = _take_pages(_STREAM_RE.finditer(content), limits.max_pdf_pages)
-        if truncated:
-            flags.append(_PAGE_CAP_FLAG)
-        for m in streams:
-            body = m.group(1)
-            decompressed = _inflate(body, limits, budget)
-            if decompressed is None:
-                continue
-            pages.append(_text_from_stream(decompressed))
+        pages, truncated = _tier1_extract(content, limits, flags)
     except _PdfInflatedRefused as refusal:
-        result = _base_result()
+        result = base_result()
         result.update(
             {
                 "text": "",
@@ -103,31 +141,14 @@ def extract_pdf(content: bytes, limits) -> dict:
 
     # Tier 2: pdfminer.six when tier 1 is below the floor (empty or partial).
     if quality == "low" and not text:
-        tier_text, tier_quality, tier_flags, tier_tables, tier_degraded, tier_truncated = _tier2_extract(
-            content, limits
+        text, quality, flags, truncated, tier2_used = _try_tier2(
+            content, limits, text, quality, flags, truncated
         )
-        if tier_quality in ("high", "medium") or tier_text:
-            text = tier_text
-            quality = tier_quality
-            # Tier 2 re-reads the whole page walk, so its ceiling owns the
-            # verdict: tier 1 caps streams and cannot claim pages were dropped.
-            truncated, flags = tier_truncated, tier_flags
-            tier2_used = True
-            if tier_degraded:
-                flags.append(_TABLE_DEGRADED_FLAG)
-            if tier_tables:
-                text = text.rstrip("\n") + "\n\n" + _tables_to_markdown(tier_tables)
-        elif tier_truncated:
-            # Capped but discarded: tier 1's reading stands, so keep its flags
-            # and merge only the page verdict tier 2's capped walk added.
-            truncated = True
-            if _PAGE_CAP_FLAG not in flags:
-                flags.append(_PAGE_CAP_FLAG)
 
     if tier2_used:
         flags.append(_TIER2_FLAG)
 
-    result = _base_result()
+    result = base_result()
     result.update(
         {
             "text": text,
@@ -197,7 +218,7 @@ def _assemble(pages: list[str], limits, flags: list[str], *, truncated: bool = F
         flags.append(_PARTIAL_FLAG)
         return "", "low"
     text = _strip_controls("\n".join(good))
-    text, _ = _apply_caps(text, limits)
+    text, _ = apply_caps(text, limits)
     quality = "high" if len(text) >= RICH_TEXT_FLOOR and not truncated else "medium"
     return text, quality
 
@@ -215,7 +236,7 @@ def _array_strings(body: bytes) -> list[str]:
     """Strings from a TJ array; numeric elements and adjacent strings add kerning spacing."""
     out: list[str] = []
     prev_was_string = False
-    for token in re.findall(rb"\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]*>|[-+]?[0-9]*\.?[0-9]+", body):
+    for token in match_bounded(_ARRAY_STRING_RE, body, op="findall"):
         if token.startswith(b"(") or token.startswith(b"<"):
             if prev_was_string:
                 out.append(" ")
@@ -277,7 +298,7 @@ def _hex_to_text(raw: bytes) -> str:
 def _text_from_stream(decompressed: str) -> str:
     """Gather the strings operated on by Tj/TJ/'/" in one stream, with spacing."""
     parts: list[str] = []
-    for m in _TEXT_OP_RE.finditer(decompressed.encode("utf-8", errors="replace")):
+    for m in match_bounded(_TEXT_OP_RE, decompressed.encode("utf-8", errors="replace"), op="finditer"):
         operand, op = m.group(1), m.group(2)
         strings = _extract_strings(operand)
         if op in (b"'", b'"'):

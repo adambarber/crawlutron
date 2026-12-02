@@ -11,13 +11,16 @@ import asyncio
 import contextlib
 import datetime
 import inspect
-import re
 from collections.abc import Iterable, Mapping
 from typing import Final, cast
 
 from crawlutron.admission.policy import DiscoveryFlags, discovery_flags
 from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
 from crawlutron.models.crawl_policy import CrawlPolicy
+from crawlutron.safety.safe_regex import compile_bounded, match_bounded
+
+_FEED_LINK_RE = compile_bounded(r"(?i)<link\b[^>]*rel=['\"][^'\"]*alternate[^'\"]*['\"][^>]*>")
+_FEED_HREF_RE = compile_bounded(r"(?i)href=['\"]([^'\"]+)['\"]")
 from crawlutron.models.discovery_diagnostics import DiscoveryDiagnostics
 from crawlutron.models.fetch_envelope import RetryDiagnostics
 from crawlutron.models.http_fetch_result import HttpFetchResult as _HttpFetchResult
@@ -319,13 +322,11 @@ async def _collect_sitemaps(
 def _collect_feeds(html: str | None, normalized_url: NormalizedUrl) -> list[str]:
     """The alternate rel=feed URLs named in ``html`` that resolve in scope."""
     feeds: list[str] = []
-    for match in re.finditer(
-        r"<link\b[^>]*rel=['\"][^'\"]*alternate[^'\"]*['\"][^>]*>", html or "", flags=re.IGNORECASE
-    ):
+    for match in match_bounded(_FEED_LINK_RE, html or "", op="finditer"):
         tag = match.group(0)
         if "rss" not in tag.lower() and "atom" not in tag.lower():
             continue
-        href_match = re.search(r"href=['\"]([^'\"]+)['\"]", tag, flags=re.IGNORECASE)
+        href_match = match_bounded(_FEED_HREF_RE, tag)
         if href_match:
             feed = normalized_url.resolve(href_match.group(1))
             if feed is not None:

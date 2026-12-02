@@ -94,7 +94,7 @@ def extract_js_endpoints(
     """
     if not html:
         return []
-    urls = _package_extract_js_endpoints(html, source_url, limits=ExtractLimits())
+    urls = _package_extract_js_endpoints(html, source_url, limits=ExtractLimits(), policy=host_policy)
     endpoints: list[dict[str, str]] = []
     for url in urls:
         admitted = admit_or_none(url.raw, policy=host_policy)

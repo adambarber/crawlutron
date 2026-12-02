@@ -5,7 +5,7 @@ BOM -> Content-Type -> <meta charset> -> strict UTF-8 -> lossy. Never raises.
 
 from __future__ import annotations
 
-import re
+from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["decode_content"]
 
@@ -17,14 +17,10 @@ _BOM_CHARS = (
 )
 
 # Bounded meta-charset scan: first 8 KiB only, no full HTML parse.
-_META_CHARSET_RE = re.compile(
-    r'<meta[^>]+charset\s*=\s*["\']?([^\s"\']+)',
-    re.IGNORECASE,
-)
-_META_CONTENT_TYPE_RE = re.compile(
-    r'<meta[^>]+http-equiv\s*=\s*["\']?content-type["\']?'
-    r'[^>]+content\s*=\s*["\']?[^;\s"]*;\s*charset\s*=\s*([^\s"\']+)',
-    re.IGNORECASE,
+_META_CHARSET_RE = compile_bounded(r'(?i)<meta[^>]+charset\s*=\s*["\']?([^\s"\']+)')
+_META_CONTENT_TYPE_RE = compile_bounded(
+    r'(?i)<meta[^>]+http-equiv\s*=\s*["\']?content-type["\']?'
+    r'[^>]+content\s*=\s*["\']?[^;\s"]*;\s*charset\s*=\s*([^\s"\']+)'
 )
 
 _META_SCAN_BYTES = 8192
@@ -38,11 +34,14 @@ def _strip_bom(content: bytes) -> tuple[bytes, str | None]:
     return content, None
 
 
+_CHARSET_CT_RE = compile_bounded(r'(?i);\s*charset\s*=\s*["\']?([^\s";]+)')
+
+
 def _parse_content_type_charset(content_type: str) -> str | None:
     """Extract charset= from Content-Type, with or without quotes."""
     if not content_type:
         return None
-    match = re.search(r";\s*charset\s*=\s*[\"']?([^\s\";]+)", content_type, re.IGNORECASE)
+    match = match_bounded(_CHARSET_CT_RE, content_type)
     return match.group(1).strip().lower() if match else None
 
 
@@ -51,7 +50,7 @@ def _scan_meta_charset(content: bytes) -> str | None:
     head = content[:_META_SCAN_BYTES]
     text = head.decode("utf-8", errors="replace")
     for pattern in (_META_CHARSET_RE, _META_CONTENT_TYPE_RE):
-        match = pattern.search(text)
+        match = match_bounded(pattern, text)
         if match:
             return match.group(1).strip().lower()
     return None

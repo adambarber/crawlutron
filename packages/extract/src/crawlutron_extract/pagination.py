@@ -10,6 +10,26 @@ from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 __all__ = ["detect_pagination"]
 
 
+def _visit_pagination(node, base, found):
+    """Walk DOM tree for rel=next links."""
+    if node.tag in ("a", "link"):
+        rel = (node.get_attribute("rel") or "").lower()
+        href = (node.get_attribute("href") or "").strip()
+        if "next" in rel.split() and href:
+            admitted = base.resolve(href)
+            if admitted is not None:
+                found.append(admitted)
+    for child in node.children:
+        _visit_pagination(child, base, found)
+
+
+def _extract_pagination_tree(tree, base):
+    """Extract rel=next from a pre-built DOM tree."""
+    found: list[NormalizedUrl] = []
+    _visit_pagination(tree, base, found)
+    return found[0] if found else None
+
+
 def detect_pagination(
     html: bytes | str,
     final_url: str | NormalizedUrl | None,
@@ -30,23 +50,9 @@ def detect_pagination(
     )
     if base is None:
         return None
-    found: list[NormalizedUrl] = []
 
     if tree is not None:
-
-        def visit(node) -> None:
-            if node.tag in ("a", "link"):
-                rel = (node.get_attribute("rel") or "").lower()
-                href = (node.get_attribute("href") or "").strip()
-                if "next" in rel.split() and href:
-                    admitted = base.resolve(href)
-                    if admitted is not None:
-                        found.append(admitted)
-            for child in node.children:
-                visit(child)
-
-        visit(tree)
-        return found[0] if found else None
+        return _extract_pagination_tree(tree, base)
 
     text = html.decode("utf-8", "replace") if isinstance(html, bytes) else html
 
@@ -69,6 +75,7 @@ def detect_pagination(
             if admitted is not None:
                 found.append(admitted)
 
+    found: list[NormalizedUrl] = []
     parser = _P(base)
     parser.feed(text)
     parser.close()

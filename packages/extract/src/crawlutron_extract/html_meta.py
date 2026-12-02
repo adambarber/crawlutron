@@ -7,7 +7,7 @@ Mirrors core's ``PageMetadata`` key set (see ``crawlutron.models.page_metadata``
 from __future__ import annotations
 
 from crawlutron_extract.json_door import parse_json
-from safe_url import NormalizedUrl
+from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 
 __all__ = ["MetadataCollector"]
 
@@ -36,8 +36,9 @@ class MetadataCollector:
     ``base_url`` is the document's resolution base, refreshed on ``<base href>``.
     """
 
-    def __init__(self, base_url: NormalizedUrl | None = None) -> None:
+    def __init__(self, base_url: NormalizedUrl | None = None, policy: HostPolicy | None = None) -> None:
         self.base_url = base_url
+        self._policy = policy or HostPolicy.unrestricted()
         self._values: dict[str, str] = {}
         self._html_lang: str | None = None
         self._meta_lang: str | None = None
@@ -90,11 +91,14 @@ class MetadataCollector:
                     self._json_ld.append(block)
             self._json_ld_parts = []
 
-    def _resolve(self, href: str) -> str:
-        if not href or self.base_url is None:
-            return href
+    def _resolve(self, href: str) -> str | None:
+        if not href:
+            return None
+        if self.base_url is None:
+            admitted = admit_or_none(href, policy=self._policy)
+            return admitted.raw if admitted is not None else None
         resolved = self.base_url.resolve(href)
-        return resolved._raw if resolved is not None else href
+        return resolved.raw if resolved is not None else None
 
     def _handle_link(self, attrs: dict[str, str]) -> None:
         href = attrs.get("href") or ""
@@ -144,9 +148,13 @@ class MetadataCollector:
         elif self._meta_lang and "language" not in metadata:
             metadata["language"] = self._meta_lang
         if self._canonical is not None:
-            metadata["canonical_url"] = self._resolve(self._canonical)
+            canonical = self._resolve(self._canonical)
+            if canonical is not None:
+                metadata["canonical_url"] = canonical
         if self._favicon is not None:
-            metadata["favicon"] = self._resolve(self._favicon)
+            favicon = self._resolve(self._favicon)
+            if favicon is not None:
+                metadata["favicon"] = favicon
         if self._hreflang is not None:
             metadata["hreflang"] = self._hreflang
         if len(self._json_ld) == 1:

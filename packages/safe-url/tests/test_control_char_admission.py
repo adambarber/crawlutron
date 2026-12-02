@@ -3,7 +3,6 @@ identical verdicts over the fuzz corpus, same refusals kept."""
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from urllib.parse import urlparse
 
@@ -53,9 +52,11 @@ def _fuzz_corpus() -> list[str]:
 
 def test_prefilter_is_a_compiled_regex():
     """Admission scans with one compiled regex (one C pass), not per-char Python."""
+    import regex
+
     from safe_url.normalized_url import _CONTROL_CHAR_RE
 
-    assert isinstance(_CONTROL_CHAR_RE, re.Pattern)
+    assert isinstance(_CONTROL_CHAR_RE, regex.Pattern)
     assert _CONTROL_CHAR_RE.pattern == r"[\x00-\x1f\x7f]"
 
 

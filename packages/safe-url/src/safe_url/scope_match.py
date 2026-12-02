@@ -26,6 +26,8 @@ def scope_allows(compiled, url: str) -> bool:
     """Bounded scope check against ``scheme://host/path`` (query stripped); a
     RegexTimeout fails CLOSED (link excluded), never hangs the crawl or BFS loop.
     """
+    if compiled is None:
+        return False
     try:
         return match_bounded(compiled, _scope_target(url)) is not None
     except RegexTimeout:

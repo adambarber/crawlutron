@@ -11,4 +11,5 @@ BoundedPattern = _safe_regex.BoundedPattern
 RegexTimeout = _safe_regex.RegexTimeout
 UnsafePattern = _safe_regex.UnsafePattern
 compile_untrusted = _safe_regex.compile_untrusted
+compile_bounded = _safe_regex.compile_bounded
 match_bounded = _safe_regex.match_bounded

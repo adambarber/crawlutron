@@ -110,11 +110,14 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # LOWERED to (2, 2): the PSL heuristic, TWO_PART_PUBLIC_SUFFIXES and
     # _psl_available were deleted -- hard deps now, no absent state (#1140).
     "packages/safe-url/src/safe_url/registrable_domain.py": (2, 2),
-    "packages/safe-url/src/safe_url/safe_regex.py": (7, 2),
+    # #1676: compile_bounded joins compile_untrusted/match_bounded as the third
+    # bounded-regex door entry point; surface grows by one symbol.
+    "packages/safe-url/src/safe_url/safe_regex.py": (8, 3),
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     "packages/safe-url/src/safe_url/url_redaction.py": (4, 4),
     # #1137: crawlutron-extract leaf package, stdlib-only, __all__-declared.
-    "packages/extract/src/crawlutron_extract/limits.py": (2, 0),
+    # #1676: apply_caps, empty_result, base_result made public for cross-module reuse.
+    "packages/extract/src/crawlutron_extract/limits.py": (5, 3),
     "packages/extract/src/crawlutron_extract/models.py": (2, 0),
     "packages/extract/src/crawlutron_extract/office.py": (1, 1),
     "packages/extract/src/crawlutron_extract/_extract.py": (2, 1),
@@ -123,8 +126,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/html_meta.py": (1, 1),
     # #1137: html_diagnostics is the bounded diagnostics door.
     "packages/extract/src/crawlutron_extract/html_diagnostics.py": (1, 1),
-    # #1137: shared attr-dict normaliser and URL resolver used by both discovery parsers.
-    "packages/extract/src/crawlutron_extract/_html_common.py": (2, 2),
+    # #1676: HtmlParser, AnchorScanner, prepare made public for cross-module reuse.
+    "packages/extract/src/crawlutron_extract/_html_common.py": (5, 5),
     # #1137: LinkRecord + extract_discovered_links, the bounded link door.
     "packages/extract/src/crawlutron_extract/links.py": (2, 1),
     # #1137: extract_js_endpoints, the bounded JS-endpoint door.
@@ -133,7 +136,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/sitemap.py": (1, 1),
     # #1137: detect_pagination is the bounded next-page door.
     "packages/extract/src/crawlutron_extract/pagination.py": (1, 1),
-    "packages/extract/src/crawlutron_extract/text_format.py": (1, 1),
+    # #1676: DOCTYPE_RE made public for cross-module reuse.
+    "packages/extract/src/crawlutron_extract/text_format.py": (2, 1),
     "packages/extract/src/crawlutron_extract/pdf_pass.py": (1, 1),
 }
 
