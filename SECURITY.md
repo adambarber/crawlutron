@@ -111,7 +111,12 @@ It is a powerful SSRF-enabled service that:
   (instead of replacing it) collapses callers into one bucket or lets a caller
   forge one, and IPv6 rotation inside one /64 defeats a per-address bucket. Both
   are deployment responsibilities: keep N exact, strip client forwarded headers
-  at the edge, and rate-limit IPv6 at the proxy.
+  at the edge, and rate-limit IPv6 at the proxy. One residual is out of the
+  meter's reach: the key-verify ladders (`get_caller_identity`,
+  `get_keys_caller`, and the operator guard in `route_layer.py`) key their
+  failure buckets on the direct peer, so at N>0 five wrong key bodies from one
+  client put the whole proxy's address into a 60-second cooldown and lock out
+  every client behind it.
 - **S5 — caller key secrets are verified with salted PBKDF2-SHA256.** Issued
   secrets embed their key id (`ck_<key_id>.<body>`, 256-bit-entropy body via
   `secrets.token_urlsafe(32)`). At rest the key row stores a salted

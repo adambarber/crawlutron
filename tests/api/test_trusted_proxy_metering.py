@@ -146,3 +146,14 @@ def test_the_count_door_is_silent_when_disabled_or_malformed(
     with caplog.at_level(logging.WARNING):
         assert get_env_count(probe, 0, logger_name=__name__, warning="hatch %s=%r") == 0
     assert not [record for record in caplog.records if record.getMessage().startswith("hatch")]
+
+
+def test_a_later_callers_default_and_floor_are_honored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The memo keys on the full decision tuple, so a second caller is never stale-cached."""
+    probe = "CRAWLUTRON_TEST_HATCH_COUNT_DIFF"
+    monkeypatch.delenv(probe, raising=False)
+    assert get_env_count(probe, 0, logger_name=__name__, warning="hatch %s=%r") == 0
+    assert get_env_count(probe, 7, logger_name=__name__, warning="hatch %s=%r") == 7
+    monkeypatch.setenv(probe, "-3")
+    assert get_env_count(probe, 0, logger_name=__name__, warning="hatch %s=%r", lo=0) == 0
+    assert get_env_count(probe, 0, logger_name=__name__, warning="hatch %s=%r", lo=-5) == -3

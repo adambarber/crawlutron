@@ -9,6 +9,7 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -466,6 +467,9 @@ async def test_garbage_key_still_burns_anonymous_ip_bucket():
     """
     process_state_reset()
     request = _built_request("/v1/jobs", {"x-api-key": "garbage-key"})
+    # An unwired app would make _verified short-circuit to False, hiding the mutant
+    # where a stored caller is waved through; the store must actually be consulted.
+    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(caller_key_store=_UnprovenStore()))
 
     async def call_next(_request: Request) -> str:
         return "passed"
@@ -475,3 +479,10 @@ async def test_garbage_key_still_burns_anonymous_ip_bucket():
         assert result == "passed"
     refused = await throttle_anonymous_surfaces(request, call_next)
     assert refused.status_code == 429
+
+
+class _UnprovenStore:
+    """A caller-key store that proves no presented body: the invalid-key path."""
+
+    async def akey_body_proven(self, key: str) -> bool:
+        return False

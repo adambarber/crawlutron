@@ -88,9 +88,9 @@ class EnvDecisionMemo:
         self._decision = None
 
 
-#: ``(env name, raw value) -> count``: the raw value is the key, so an unchanged value is re-parsed
-#: never and an enabled count warns once per distinct value, never once per call.
-_HATCH_COUNTS: dict[tuple[str, str | None], int] = {}
+#: ``(env name, raw value, default, lo) -> count``: the full decision tuple is the key,
+#: so two callers with different defaults or bounds get independent results.
+_HATCH_COUNTS: dict[tuple[str, str | None, int, int], int] = {}
 
 
 def _reset_hatch_counts() -> None:
@@ -106,14 +106,21 @@ def _has_hatch_counts() -> bool:
 process_state.register(__name__, _reset_hatch_counts, _has_hatch_counts)
 
 
-def get_env_count(name: str, default: int, *, logger_name: str, warning: str, lo: int = 0) -> int:
-    """Read a numeric hatch knob, memoized on its raw value; warn once when enabled.
+def get_env_count(
+    name: str,
+    default: int,
+    *,
+    logger_name: str,
+    warning: str,
+    lo: int = 0,
+) -> int:
+    """Read a numeric hatch knob, memoized on its full decision tuple; warn once when enabled.
 
-    ``EnvDecisionMemo``'s numeric twin: a hatch declared as a count cannot ride the
-    bool door (``2`` would read as off), so the count rides this face, never raising.
+    ``EnvDecisionMemo``'s numeric twin (a count cannot ride the bool door, where
+    ``2`` reads as off); keyed on ``(name, raw, default, lo)`` so defaults differ.
     """
     raw = os.environ.get(name)
-    key = (name, raw)
+    key = (name, raw, default, lo)
     cached = _HATCH_COUNTS.get(key)
     if cached is not None:
         return cached

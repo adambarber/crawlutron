@@ -109,7 +109,7 @@ class CoordinationThrottleStore(CoordinationStore):
         with in_txn(self._conn):
             victim = self._conn.execute(
                 "SELECT bucket_key FROM coordination_throttle_buckets "
-                "WHERE kind = ? AND window_started <= ? ORDER BY touched_at ASC LIMIT 1",
+                "WHERE kind = ? AND window_started < ? ORDER BY touched_at ASC LIMIT 1",
                 (_ANON_KIND, now - window_seconds),
             ).fetchone()
         if victim is None:
