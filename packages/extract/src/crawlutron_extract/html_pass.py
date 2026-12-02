@@ -224,6 +224,10 @@ class _HTMLExtractor(html_parser.HTMLParser):
         if len(text) > self._limits.max_text_chars:
             text = text[: self._limits.max_text_chars]
             truncated = True
+        if len(markdown) > self._limits.max_markdown_chars:
+            markdown = markdown[: self._limits.max_markdown_chars]
+            truncated = True
+            flags.append("markdown_capped")
         return {
             "text": text,
             "markdown": markdown[: self._limits.max_markdown_chars],

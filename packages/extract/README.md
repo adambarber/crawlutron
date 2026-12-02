@@ -207,6 +207,7 @@ derived from the package's own declarations and checked row for row.
 | `jsonl_format` | input was accepted as one-JSON-per-line |
 | `jsonl_parse_error` | a JSONL line could not be parsed |
 | `links_refused` | one or more links were refused by the URL policy |
+| `markdown_capped` | `markdown` hit `max_markdown_chars` |
 | `nested_table_flattened` | a nested table was flattened into the enclosing cell |
 | `pdf_encoding_partial` | the tier-1 sweep could not recover the full encoding |
 | `pdf_inflated_exceeds_cumulative_cap` | a PDF stream would pass `max_pdf_inflated_bytes` |

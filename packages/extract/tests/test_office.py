@@ -384,6 +384,24 @@ def test_office_text_at_cap_passes_uncapped():
     assert "text_capped" not in result.flags
 
 
+#: A w:body whose table cells carry real w:p paragraphs, the shape Word writes.
+_TABLE_PARAGRAPH_BODY = (
+    b"<w:p><w:r><w:t>Intro line</w:t></w:r></w:p>"
+    b"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell A1</w:t></w:r></w:p></w:tc>"
+    b"<w:tc><w:p><w:r><w:t>Cell B1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+)
+
+
+def test_docx_table_paragraph_text_is_emitted_once():
+    """A w:p inside w:tbl is table content; the body sweep must not repeat it."""
+    result = extract(_make_docx(_TABLE_PARAGRAPH_BODY), DOCX_TYPE)
+    assert result.text.count("Cell A1") == 1
+    assert result.text.count("Cell B1") == 1
+    assert result.text.index("Intro line") < result.text.index("[Table]"), (
+        "non-table paragraphs keep their document order ahead of the table block"
+    )
+
+
 def test_undersized_office_text_passes_uncapped():
     """Short office text passes through uncapped and flag-free."""
     limits = ExtractLimits(max_text_chars=1000)
