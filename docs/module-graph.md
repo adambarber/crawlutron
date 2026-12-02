@@ -1347,20 +1347,39 @@ graph LR
     registry --> service_watch_sweep
     registry --> handlers
     registry --> pydantic
-    server --> models_json_value
-    server --> service_error_rendering
-    server --> service_errors
-    server --> constants
-    server --> handlers
-    server --> protocol
-    server --> registry
-    server --> tool_results
-    server --> pydantic
+    crawlutron_mcp_server --> models_json_value
+    crawlutron_mcp_server --> service_error_rendering
+    crawlutron_mcp_server --> service_errors
+    crawlutron_mcp_server --> constants
+    crawlutron_mcp_server --> handlers
+    crawlutron_mcp_server --> protocol
+    crawlutron_mcp_server --> registry
+    crawlutron_mcp_server --> tool_results
+    crawlutron_mcp_server --> pydantic
     tool_results --> models_json_value
     tool_results --> safety_json_safe
     tool_results --> service_error_rendering
     tool_results --> service_errors
     tool_results --> pydantic
+    crawlutron_mcp_transport --> models_json_value
+    crawlutron_mcp_app --> http_transport
+    crawlutron_mcp_app___main__ --> deployment
+    crawlutron_mcp_app___main__ --> models_json_value
+    crawlutron_mcp_app___main__ --> constants
+    crawlutron_mcp_app___main__ --> registry
+    crawlutron_mcp_app___main__ --> crawlutron_mcp_transport
+    http_transport --> models_json_value
+    http_transport --> constants
+    http_transport --> crawlutron_mcp_transport
+    http_transport --> httpx
+    crawlutron_mcp_app_server --> models_json_value
+    crawlutron_mcp_app_server --> safety_json_safe
+    crawlutron_mcp_app_server --> constants
+    crawlutron_mcp_app_server --> protocol
+    crawlutron_mcp_app_server --> registry
+    crawlutron_mcp_app_server --> crawlutron_mcp_server
+    crawlutron_mcp_app_server --> crawlutron_mcp_transport
+    service_url --> deployment
     api__depends_singletons --> api_dependencies
     api__depends_singletons --> fastapi
     api_admit_router --> models_admit_request
@@ -1493,7 +1512,7 @@ graph LR
     api_mcp_router --> service_errors
     api_mcp_router --> constants
     api_mcp_router --> protocol
-    api_mcp_router --> server
+    api_mcp_router --> crawlutron_mcp_server
     api_mcp_router --> api_caller_auth
     api_mcp_router --> api_dependencies
     api_mcp_router --> fastapi
@@ -1502,7 +1521,7 @@ graph LR
     api_metrics_router --> fastapi
     api_middleware --> constants
     api_middleware --> protocol
-    api_middleware --> server
+    api_middleware --> crawlutron_mcp_server
     api_middleware --> api_exceptions
     api_middleware --> fastapi
     api_middleware --> starlette

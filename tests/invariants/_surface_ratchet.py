@@ -313,4 +313,11 @@ DECLARED_SURFACE_RATCHET = {
     # constants + the resolved runtime + its two doors) and its console script.
     "apps/service/src/crawlutron_service/runtime.py": (7, 2),
     "apps/service/src/crawlutron_service/__main__.py": (1, 1),
+    # #1543 Stage 2 Wave 3: the MCP app's relay surface -- the port, the dispatcher,
+    # the host/script pair, and the service-URL resolution. One door each.
+    "packages/mcp/src/crawlutron_mcp/transport.py": (2, 2),
+    "apps/mcp/src/crawlutron_mcp_app/__main__.py": (1, 1),
+    "apps/mcp/src/crawlutron_mcp_app/http_transport.py": (1, 1),
+    "apps/mcp/src/crawlutron_mcp_app/server.py": (2, 2),
+    "apps/mcp/src/crawlutron_mcp_app/service_url.py": (2, 2),
 }

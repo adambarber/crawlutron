@@ -30,6 +30,9 @@ _ALLOWLISTED_CONSUMERS = frozenset(
     {
         "packages/sdk/src/crawlutron_sdk/client.py",
         "apps/cli/src/crawlutron_cli/client.py",
+        # The MCP app is an inbound-to-service client too: it speaks `POST /mcp`
+        # to the running service, never makes the service's outbound egress.
+        "apps/mcp/src/crawlutron_mcp_app/http_transport.py",
     }
 )
 

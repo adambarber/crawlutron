@@ -267,6 +267,9 @@ def _app_roots() -> tuple[pathlib.Path, ...]:
         _import_root("crawlutron_cli"),
         # The service app is the deployable unit; its runtime contract is governed too.
         _import_root("crawlutron_service"),
+        # The MCP app is a client of the service, never a rest layer: an app surface,
+        # so the behaviour gates keep governing it now that it owns real code.
+        _import_root("crawlutron_mcp_app"),
     )
 
 

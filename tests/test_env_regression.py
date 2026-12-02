@@ -178,6 +178,8 @@ _ENV_READ_ALLOWANCES: dict[str, int] = {
     "packages/core/src/crawlutron/config/settings_cache.py": 1,
     # CLI boundary: caller-side auth/endpoint env, not server settings fields.
     "apps/cli/src/crawlutron_cli/__main__.py": 2,
+    # MCP app boundary: the same caller-side endpoint/key pair, never a server field.
+    "apps/mcp/src/crawlutron_mcp_app/service_url.py": 2,
     # safe_url is standalone (no core dependency); its SSRF escape hatch stays local.
     "packages/safe-url/src/safe_url/host_policy.py": 1,
 }

@@ -17,6 +17,7 @@ LIMIT = 500
 #: Keyed by declared scan root -- a missing root fails loud, not silently empty.
 _BUDGETS = {
     "apps/cli": 0,
+    "apps/mcp": 0,
     "apps/service": 0,
     "packages/core": 0,
     "packages/crawlutron-admit": 0,

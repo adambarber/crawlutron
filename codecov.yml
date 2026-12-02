@@ -39,6 +39,9 @@ component_management:
     - component_id: crawlutron_mcp
       paths:
         - packages/mcp/src/crawlutron_mcp/**
+    - component_id: crawlutron_mcp_app
+      paths:
+        - apps/mcp/src/crawlutron_mcp_app/**
     - component_id: crawlutron_rest
       paths:
         - packages/rest/src/crawlutron_rest/**
