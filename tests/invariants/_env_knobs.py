@@ -26,6 +26,7 @@ _ENV_READER_NAMES = frozenset(
         "get",
         "getenv",
         "get_env_float",
+        "get_env_count",
         "get_env_int",
         "get_mapping_float",
         "get_mapping_int",

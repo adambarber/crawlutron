@@ -41,6 +41,7 @@ graph LR
     admission_render_options --> models_json_value
     admission_render_options --> models_render_options
     admission_render_options --> vocabulary_limits
+    config_env --> runtime_process_state
     config_settings --> config_env
     config_settings --> config_settings_shapes
     config_settings --> models_crawl_policy_limits
@@ -1427,6 +1428,9 @@ graph LR
     api_caller_auth --> api_credentials
     api_caller_auth --> api_throttle
     api_caller_auth --> fastapi
+    api_client_identity --> config_env
+    api_client_identity --> api_credentials
+    api_client_identity --> fastapi
     api_crawl_endpoint --> admission_payload_helpers
     api_crawl_endpoint --> config_settings
     api_crawl_endpoint --> delta
@@ -1577,6 +1581,7 @@ graph LR
     api_throttle --> storage_coordination_throttle_store
     api_throttle --> constants
     api_throttle --> protocol
+    api_throttle --> api_client_identity
     api_throttle --> api_credentials
     api_throttle --> api_exceptions
     api_throttle --> api_throttle_store_ownership

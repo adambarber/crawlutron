@@ -16,9 +16,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # RAISED to (14, 11) then LOWERED to (7, 6), (5, 5), (4, 4), then (2, 2): HostPolicy and
     # registrable_domain moved to safe_url (#998).
     "packages/core/src/crawlutron/safety/validation.py": (2, 2),
-    # RAISED to (8, 6) by #621: EnvDecisionMemo is the one shared env-decision memo
-    # (it replaced two hand-copied lumps; net surface across the memo modules went DOWN).
-    "packages/core/src/crawlutron/config/env.py": (8, 6),
+    # #621 RAISED to (8, 6); #741 RAISED to (9, 7): get_env_count is the numeric twin of
+    # EnvDecisionMemo, the one hatch door reading a declared hop count (2 reads as enabled).
+    "packages/core/src/crawlutron/config/env.py": (9, 7),
     # #1462: the one typed sidecar admission door (SidecarConfig + parse_port).
     "packages/core/src/crawlutron/config/sidecar.py": (2, 2),
     # RAISED to (7, 6): failed_unified_result is the single failure projection.

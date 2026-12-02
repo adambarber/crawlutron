@@ -1,7 +1,7 @@
 """Unified throttle chokepoint (#941): one metering plane for every externally-reachable surface.
 
-The anonymous key is the direct peer; the ledger fails closed at its cap, so churn cannot
-reset an active peer's spent budget into a fresh one (#981).
+The anonymous key is the direct peer, or the X-Forwarded-For entry the declared hop count names;
+the ledger fails closed at its cap. Residuals: proxy collapse and IPv6 /64 rotation (#741).
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from crawlutron.service.errors import DomainError, KeyVerifyThrottled
 from crawlutron.service.meter_ledger import MeterLedger, register_shared_meter
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.coordination_throttle_store import CoordinationThrottleStore
-from crawlutron_rest.api.credentials import is_operator, presented_key, remote_host
+from crawlutron_rest.api.client_identity import metered_peer
+from crawlutron_rest.api.credentials import is_operator, presented_key
 from crawlutron_rest.api.throttle_store_ownership import admit_bound, drop_bound
 
 __all__ = [
@@ -425,7 +426,7 @@ async def throttle_anonymous_surfaces(request, call_next):
     if path in _OPERATOR_METERED_EXACT and is_operator(request):
         return await call_next(request)
     try:
-        await shared_throttle().acheck_anon(remote_host(request))
+        await shared_throttle().acheck_anon(metered_peer(request))
     except Throttled as t:
         return _refuse(path, t)
     return await call_next(request)

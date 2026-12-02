@@ -11,6 +11,8 @@ import os
 from collections.abc import Callable, Mapping
 from functools import partial
 
+from crawlutron.runtime import process_state
+
 
 def parse_bool_value(raw: str | None, default: bool, *, env_name: str) -> bool:
     """Parse a boolean env value; warn, never silently flip, on garbage.
@@ -84,6 +86,42 @@ class EnvDecisionMemo:
     def reset(self) -> None:
         """Drop the memoized decision (tests that count parse calls)."""
         self._decision = None
+
+
+#: ``(env name, raw value) -> count``: the raw value is the key, so an unchanged value is re-parsed
+#: never and an enabled count warns once per distinct value, never once per call.
+_HATCH_COUNTS: dict[tuple[str, str | None], int] = {}
+
+
+def _reset_hatch_counts() -> None:
+    """Drop the memoized hatch counts (the reset family isolates tests)."""
+    _HATCH_COUNTS.clear()
+
+
+def _has_hatch_counts() -> bool:
+    """Whether any hatch count is memoized right now."""
+    return bool(_HATCH_COUNTS)
+
+
+process_state.register(__name__, _reset_hatch_counts, _has_hatch_counts)
+
+
+def get_env_count(name: str, default: int, *, logger_name: str, warning: str, lo: int = 0) -> int:
+    """Read a numeric hatch knob, memoized on its raw value; warn once when enabled.
+
+    ``EnvDecisionMemo``'s numeric twin: a hatch declared as a count cannot ride the
+    bool door (``2`` would read as off), so the count rides this face, never raising.
+    """
+    raw = os.environ.get(name)
+    key = (name, raw)
+    cached = _HATCH_COUNTS.get(key)
+    if cached is not None:
+        return cached
+    count = get_env_int(name, default, lo=lo)
+    _HATCH_COUNTS[key] = count
+    if count > lo:
+        logging.getLogger(logger_name).warning(warning, name, raw, extra={"env_name": name, "env_value": raw})
+    return count
 
 
 def _clamp(value, lo, hi):
@@ -250,6 +288,7 @@ get_env_float = partial(get_mapping_float, os.environ)
 
 __all__ = [
     "EnvDecisionMemo",
+    "get_env_count",
     "get_env_float",
     "get_env_int",
     "get_mapping_float",
