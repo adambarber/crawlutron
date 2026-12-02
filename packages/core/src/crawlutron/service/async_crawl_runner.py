@@ -353,8 +353,11 @@ async def _publish_success(
         return
     try:
         await result_store.aput(request_id, response_payload, owner=owner)
-    except Exception:
-        logger.warning("crawl_result_store_failed", extra={"request_id": request_id})
+    except Exception as exc:
+        logger.warning(
+            "crawl_result_store_failed",
+            extra={"request_id": request_id, "error_type": type(exc).__name__},
+        )
     await _deliver_webhook(webhook_url, response_payload, container)
 
 
