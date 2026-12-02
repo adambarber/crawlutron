@@ -73,7 +73,11 @@ class AdmissionGate(CapacityMixin, RampMixin):
                     lanes[LaneId.HEAVY].cost.memory_bytes.value,
                 )
             )
-        initial = pacing.initial_ramp or Count(max(1, pacing.ramp_floor.value // 4))
+        initial = (
+            pacing.initial_ramp
+            if pacing.initial_ramp is not None
+            else Count(max(1, pacing.ramp_floor.value // 4))
+        )
         self._ramp = initial.value
         self._ramp_floor = pacing.ramp_floor.value
         self._ramp_max = pacing.ramp_max.value
@@ -85,6 +89,12 @@ class AdmissionGate(CapacityMixin, RampMixin):
         self._scale_full_streak = 0
         self._memory_budget = memory_budget
         self._reserved = reserved if reserved is not None else Bytes(0)
+        if self._reserved.value > self._memory_budget.value:
+            raise ValueError(
+                "reserved must be <= memory_budget: "
+                f"reserved={self._reserved.value} budget={self._memory_budget.value}. "
+                "Positive-cost lanes would oversize; zero-cost lanes still grant."
+            )
         now0 = clock.now()
         self._progress = Progress(last_advance=now0, last_decision=now0)
         self._staleness_onset: float | None = None
@@ -121,7 +131,11 @@ class AdmissionGate(CapacityMixin, RampMixin):
         with self._lock:
             if any(self._in_flight.values()):
                 raise RuntimeError("reset_ramp_for_quiescence requires zero in-flight leases")
-            initial = self._pacing.initial_ramp or Count(max(1, self._ramp_floor // 4))
+            initial = (
+                self._pacing.initial_ramp
+                if self._pacing.initial_ramp is not None
+                else Count(max(1, self._ramp_floor // 4))
+            )
             self._ramp = initial.value
 
     # -- the door ---------------------------------------------------------
