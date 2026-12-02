@@ -80,6 +80,11 @@ def _scrubbed(error: str) -> str:
     return redact_urls_in_text(error)
 
 
+def _log_safe(value: str) -> str:
+    """A value safe to place in a log record: control characters are replaced."""
+    return "".join(ch if ch.isprintable() else "?" for ch in value)
+
+
 _execute_crawl: ExecuteCrawl = _real_execute_crawl
 
 
@@ -429,7 +434,10 @@ async def resume_job(
                 except Exception as revert_failure:
                     logger.warning(
                         "resume_paused_revert_failed",
-                        extra={"job_id": job_id, "error": redact_urls_in_text(str(revert_failure))},
+                        extra={
+                            "job_id": _log_safe(job_id),
+                            "error": redact_urls_in_text(str(revert_failure)),
+                        },
                     )
                 raise
         start_job(
