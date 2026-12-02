@@ -178,7 +178,8 @@ def test_a_line_bearing_path_with_a_bare_token_is_a_defect(document: str) -> Non
 )
 def test_a_camel_case_symbol_beside_a_path_is_a_defect(document: str) -> None:
     """A bare CamelCase token is symbol-like, including a retired RedirectChain."""
-    assert any("citation form" in offender for offender in defects(document)), defects(document)
+    offenders = defects(document)
+    assert any("citation form" in offender for offender in offenders), offenders
 
 
 def test_lowercase_prose_is_not_an_attribution() -> None:
@@ -186,9 +187,16 @@ def test_lowercase_prose_is_not_an_attribution() -> None:
     assert defects("resolver fault (`packages/core/src/crawlutron/transport/pinned_dns.py:200-203`)\n") == []
 
 
-def test_a_missing_index_fence_is_a_defect_not_a_crash() -> None:
-    """A header without its fence is reported as a document defect."""
-    assert defects("## Symbol index\n")
+def test_a_missing_index_fence_is_a_defect_not_a_crash(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A header without its fence is reported as a document defect, main([]) returns 1."""
+    assert defects("## Symbol index\n"), "defects must report the missing fence"
+    target = tmp_path / "architecture-ssrf.md"
+    target.write_text("## Symbol index\n", encoding="utf-8")
+    monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
+    rc = main([])
+    assert rc == 1, f"main([]) must return 1 when fence is missing, got {rc}"
 
 
 def test_line_less_prose_is_not_an_attribution() -> None:

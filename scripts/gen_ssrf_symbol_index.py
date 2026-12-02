@@ -99,14 +99,17 @@ def _assigns(node: ast.Assign, symbol: str) -> bool:
     return any(isinstance(target, ast.Name) and target.id == symbol for target in node.targets)
 
 
-def _body(document: str) -> str:
-    """The document without its rendered symbol-index block."""
+def _fenced_body_safe(document: str) -> tuple[str | None, str | None]:
+    """The document without its fenced index block and None, or (None, problem) when fence is missing."""
     marker = document.find(HEADER)
     if marker < 0:
-        return document
-    opening = document.index(FENCE, marker) + len(FENCE)
-    closing = document.index(FENCE, opening) + len(FENCE)
-    return document[:marker] + document[closing:]
+        return document, None
+    try:
+        opening = document.index(FENCE, marker) + len(FENCE)
+        closing = document.index(FENCE, opening) + len(FENCE)
+    except ValueError:
+        return None, "fence is missing"
+    return document[:marker] + document[closing:], None
 
 
 def _span(start: str, end: str) -> tuple[int, ...]:
@@ -123,9 +126,10 @@ def _span_text(span: tuple[int, ...]) -> str:
 
 def citations(document: str) -> list[Citation]:
     """Every attribution the document makes, in doc order."""
+    body, _ = _fenced_body_safe(document)
     return [
         (symbol, location, _span(start, end))
-        for symbol, location, start, end in _CITATION.findall(_body(document))
+        for symbol, location, start, end in _CITATION.findall(body or document)
     ]
 
 
@@ -207,12 +211,11 @@ def _shape_defects(document: str, body: str) -> list[str]:
 
 def defects(document: str) -> list[str]:
     """Every reason the doc's attributions cannot resolve to one file at the cited line."""
-    try:
-        body = _body(document)
-    except ValueError as error:
-        return [str(error)]
-    offenders = _shape_defects(document, body)
-    offenders.extend(_mention_defects(body))
+    body, problem = _fenced_body_safe(document)
+    if problem is not None:
+        return [f"{DOC.name}: {problem}"]
+    offenders = _shape_defects(document, body or document)
+    offenders.extend(_mention_defects(body or document))
     for citation in citations(document):
         offenders.extend(_citation_defects(citation))
     return offenders
@@ -220,6 +223,9 @@ def defects(document: str) -> list[str]:
 
 def render_index(document: str) -> str:
     """The rendered symbol-index table body for the citations the doc makes."""
+    _, problem = _fenced_body_safe(document)
+    if problem is not None:
+        return f"| **{DOC.name}: {problem}** | |"
     rows = ["| symbol | file |", "| --- | --- |"]
     pairs: set[tuple[str, str]] = set()
     for symbol, location, _span_value in citations(document):
@@ -253,8 +259,8 @@ def main(argv: list[str]) -> int:
             return 1
         before = set(_INDEX_SYMBOL.findall(index_block(text))) if HEADER in text else set()
         after = set(_INDEX_SYMBOL.findall(render_index(text)))
-        body = _body(text)
-        dropped = {symbol for symbol in before - after if symbol in body}
+        body, _ = _fenced_body_safe(text)
+        dropped = {symbol for symbol in before - after if symbol in body} if body else set()
         if dropped:
             print(f"render would drop cited index rows: {sorted(dropped)}")
             return 1
