@@ -169,6 +169,23 @@ def test_dockerfile_fetches_the_browser_without_a_seed_mount() -> None:
     assert "from=seed" not in text, "no seed bind mount: the image must build from a bare checkout"
 
 
+def test_the_browser_stage_depends_only_on_the_camoufox_pin() -> None:
+    """Kills the lockfile-copying mutant: any dependency edit rebuilds 1.3 GiB."""
+    stage = _stage("camoufox-binary")
+    copies = [line for line in stage.splitlines() if line.startswith("COPY ")]
+    assert not any("uv.lock" in line for line in copies), (
+        f"the browser stage copies the lock, so every dependency edit re-downloads it: {copies!r}"
+    )
+    assert not any(line.strip().endswith("pyproject.toml uv.lock ./") for line in copies), copies
+    assert any("packages/core/pyproject.toml" in line for line in copies), (
+        f"the browser stage must read the manifest that pins camoufox: {copies!r}"
+    )
+    assert "uv export" not in stage, "the browser stage must not resolve the whole lock graph"
+    assert "camoufox" in stage
+    ignore = _dockerignore()
+    assert "!packages/**" in ignore, "the pinned manifest must be admitted into the build context"
+
+
 def test_every_stage_that_syncs_the_workspace_first_copies_the_members() -> None:
     """`uv sync --locked` resolves every member; a syncing stage must COPY and
     allowlist both packages/ and apps/, or it dies resolving a workspace source.
@@ -284,6 +301,19 @@ def test_image_builds_supply_no_secret() -> None:
             f"packaging.yml must build the app-owned Dockerfile, got {with_.get('file')!r}"
         )
         assert with_.get("context") == ".", "packaging.yml must keep the repository-root build context"
+
+
+def test_the_packaging_build_keeps_the_image_in_the_build_cache() -> None:
+    """Kills the load-the-image mutant: nothing reads a local copy of the image."""
+    builds = _build_steps("packaging.yml")
+    assert builds, "packaging.yml has no image build step"
+    for step in builds:
+        with_ = step.get("with")
+        assert isinstance(with_, dict)
+        assert with_.get("load") is not True, "packaging.yml loads an image nothing consumes"
+        assert with_.get("push") is False, "packaging.yml builds only; it must not push"
+        assert with_.get("cache-from") == "type=gha", "the build must restore BuildKit layers"
+        assert with_.get("cache-to") == "type=gha,mode=max", "the build must persist every stage"
 
 
 def test_the_release_workflow_builds_through_the_script() -> None:

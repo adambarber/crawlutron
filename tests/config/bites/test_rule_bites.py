@@ -31,6 +31,14 @@ def _set_stages(bundle: Bundle, hook_id: str, stages: tuple[str, ...]) -> Bundle
     return bundle.model_copy(update={"precommit": bundle.precommit.model_copy(update={"hooks": hooks})})
 
 
+def _set_entry(bundle: Bundle, hook_id: str, entry: str) -> Bundle:
+    hooks = tuple(
+        hook.model_copy(update={"entry": entry}) if hook.id == hook_id else hook
+        for hook in bundle.precommit.hooks
+    )
+    return bundle.model_copy(update={"precommit": bundle.precommit.model_copy(update={"hooks": hooks})})
+
+
 def _workflow(bundle: Bundle, stem: str) -> Workflow:
     return next(item for item in bundle.workflows if item.stem == stem)
 
@@ -205,6 +213,16 @@ MUTATIONS = (
     (RuleId.PRECOMMIT_HOOK_SURFACE, lambda b: _without_hook(b, "ruff"), "ruff"),
     (RuleId.JSCPD_SINGLE_GATE, _duplicate_jscpd, "jscpd-tests"),
     (RuleId.COVERAGE_AT_PREPUSH, lambda b: _set_stages(b, "coverage", ("pre-commit",)), "pre-push"),
+    (
+        RuleId.COVERAGE_AT_PREPUSH,
+        lambda b: _set_entry(b, "coverage", ".venv/bin/python -m scripts.coverage_floor_gate"),
+        "coverage_gate door",
+    ),
+    (
+        RuleId.COVERAGE_AT_PREPUSH,
+        lambda b: _set_entry(b, "coverage", ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report="),
+        "re-runs the suite",
+    ),
     (RuleId.PREPARE_ACTION_ENV, _downgrade_python, "3.10"),
     (
         RuleId.CONFTEST_BYTECODE_ENABLED,

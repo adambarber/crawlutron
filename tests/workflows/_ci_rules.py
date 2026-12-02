@@ -170,6 +170,42 @@ def ci_browser_fpgen_model(workflow: Workflow, job: Job) -> Iterator[Finding]:
         )
 
 
+def ci_browser_marker_selection(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """The browser job selects ONLY `browser`, on every trigger."""
+    if workflow.stem != "ci" or job.key != "test-browser":
+        return
+    doors = [step for step in job.steps if step.uses and "run-tests" in step.uses]
+    if len(doors) != 1:
+        yield Finding(
+            RuleId.CI_BROWSER_MARKER_SELECTION.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: test-browser must call the run-tests door exactly once, "
+            f"found {len(doors)}",
+        )
+        return
+    door = doors[0]
+    marker = str(door.with_.get("marker", ""))
+    if marker != "browser":
+        yield Finding(
+            RuleId.CI_BROWSER_MARKER_SELECTION.value,
+            workflow.stem,
+            job.key,
+            door.line,
+            f"{workflow.path}:{door.line}: test-browser door must pass marker 'browser', "
+            f"found {marker!r}: a wider expression re-runs the fast suite",
+        )
+    if str(door.with_.get("browser", "")).lower() != "true":
+        yield Finding(
+            RuleId.CI_BROWSER_MARKER_SELECTION.value,
+            workflow.stem,
+            job.key,
+            door.line,
+            f"{workflow.path}:{door.line}: test-browser door must pass browser: true",
+        )
+
+
 def ci_bytecode_compileall(workflow: Workflow, job: Job) -> Iterator[Finding]:
     if workflow.stem != "ci" or job.key != "battery":
         return

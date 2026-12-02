@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from tests.workflows._ci_rules import (
     ci_actionlint_hook,
     ci_browser_fpgen_model,
+    ci_browser_marker_selection,
     ci_bytecode_compileall,
     ci_coverage_distinct_junit_paths,
     ci_coverage_download_artifacts,
@@ -407,6 +408,12 @@ JOB_RULES = (
         Scope.WITH_STEPS,
         "ci test-browser job installs the pinned fpgen model via the door",
         ci_browser_fpgen_model,
+    ),
+    Rule(
+        RuleId.CI_BROWSER_MARKER_SELECTION.value,
+        Scope.WITH_STEPS,
+        "ci test-browser job runs only the browser marker",
+        ci_browser_marker_selection,
     ),
     Rule(
         RuleId.CI_BYTECODE_COMPILEALL.value,

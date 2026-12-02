@@ -50,13 +50,15 @@ the slowest gate, not the sum; each child is hard-killed after 60 s
 - `mypy` — `mypy.ini`'s `files` is the scope (hook: `mypy`).
 - `vulture` dead code, min-confidence 90, zero tolerance, no ignore-names/excludes/whitelist (hook: `vulture`).
 - `commit-citation` (commit-msg) — every commit message cites an issue (hook: `commit-citation`).
-- `coverage` (pre-push) — enforces the 90% overall floor (`--cov-fail-under=90`) plus per-package floors from `coverage-floors.json`; the codecov badge is informational (hook: `coverage`).
-- `battery` — the full randomized test suite as commit admission control; exactly ONE pytest child runs at pre-commit and it covers the whole collected suite (hook: `battery`).
+- `coverage` (pre-push) — enforces the 90% overall floor from `coverage-floors.json` (`overall_floor`) plus per-package floors from the same artifact; it reads the measurement the commit `battery` already took and never re-runs the suite; the codecov badge is informational (hook: `coverage`).
+- `battery` — the full randomized test suite as commit admission control; exactly ONE pytest child runs at pre-commit and it covers the whole collected suite, writing the coverage data the push floors read (hook: `battery`).
 
 ## Coverage: enforced at pre-push
 
-The codecov badge is informational. The pre-push `coverage` and
-`coverage-floor` hooks enforce a 90% overall floor and per-package floors
-seeded from `coverage-floors.json`, which ratchet up only. Coverage is a
+The codecov badge is informational. The pre-commit `battery` measures the whole
+suite once and writes the coverage data; the pre-push `coverage` and
+`coverage-floor` hooks then enforce a 90% overall floor and per-package floors
+seeded from `coverage-floors.json`, which ratchet up only — without running
+pytest a second time. Coverage is a
 gate, not the safety boundary; the boundary stays the invariant suite and
 the fail-closed SSRF/auth guards.

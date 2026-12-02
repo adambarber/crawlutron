@@ -1,20 +1,18 @@
-"""Generate coverage reports from combined coverage data.
+"""Generate coverage reports from combined coverage data in ONE coverage process.
 
-Produces repo-wide and per-package coverage reports (XML, HTML, Markdown).
+XML, HTML and Markdown for the repo and every member come from one loaded data set;
+the old shape spawned an interpreter per format per surface (twenty-four processes).
 """
 
 from __future__ import annotations
 
-# Add scripts directory to path for absolute imports
 import sys
 from pathlib import Path
 
+import coverage
+
+from scripts.release._common import roster
 from utils.paths import REPO_ROOT
-
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-from scripts.release._common import _run, roster
-
-_COVERAGE = [sys.executable, "-m", "coverage"]
 
 
 def _include_patterns() -> dict[str, str]:
@@ -31,57 +29,24 @@ def _include_patterns() -> dict[str, str]:
     return patterns
 
 
-def _run_coverage(cmd: list[str]) -> None:
-    result = _run(cmd)
-    if result.returncode != 0:
-        print(f"Coverage command failed: {result.stderr}", file=sys.stderr)
-        sys.exit(1)
-
-
-def _repo_wide_reports(reports_dir: Path) -> None:
-    xml_path = reports_dir / "coverage.xml"
-    _run([*_COVERAGE, "xml", "-o", str(xml_path), "-i"])
-
-    html_dir = reports_dir / "html"
-    _run([*_COVERAGE, "html", "-d", str(html_dir), "-i"])
-
-    md_path = reports_dir / "coverage.md"
-    _run(
-        [
-            *_COVERAGE,
-            "report",
-            "--format=markdown",
-            "-o",
-            str(md_path),
-            "-i",
-        ]
+def _measurement() -> coverage.Coverage:
+    """Load the combined data once; every format and surface reads this object."""
+    cov = coverage.Coverage(
+        config_file=str(REPO_ROOT / "pyproject.toml"),
+        data_file=str(REPO_ROOT / ".coverage"),
     )
+    cov.load()
+    return cov
 
 
-def _per_package_reports(reports_dir: Path, include_patterns: dict[str, str]) -> None:
-    for package_name, include_pattern in include_patterns.items():
-        pkg_dir = reports_dir / package_name
-        pkg_dir.mkdir(parents=True, exist_ok=True)
-
-        pkg_xml = pkg_dir / "coverage.xml"
-        _run([*_COVERAGE, "xml", "-o", str(pkg_xml), "--include", f"{include_pattern}/*", "-i"])
-
-        pkg_html = pkg_dir / "html"
-        _run([*_COVERAGE, "html", "-d", str(pkg_html), "--include", f"{include_pattern}/*", "-i"])
-
-        pkg_md = pkg_dir / "coverage.md"
-        _run(
-            [
-                *_COVERAGE,
-                "report",
-                "--format=markdown",
-                "--include",
-                f"{include_pattern}/*",
-                "-o",
-                str(pkg_md),
-                "-i",
-            ]
-        )
+def _write_reports(cov: coverage.Coverage, out_dir: Path, include: str | None) -> None:
+    """Write XML, HTML and Markdown for one surface from the loaded data."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    patterns = None if include is None else [f"{include}/*"]
+    cov.xml_report(outfile=str(out_dir / "coverage.xml"), ignore_errors=True, include=patterns)
+    cov.html_report(directory=str(out_dir / "html"), ignore_errors=True, include=patterns)
+    with (out_dir / "coverage.md").open("w", encoding="utf-8") as handle:
+        cov.report(file=handle, ignore_errors=True, include=patterns, output_format="markdown")
 
 
 def main() -> int:
@@ -90,18 +55,16 @@ def main() -> int:
         print(f"ERROR: Coverage data file not found at {coverage_file}", file=sys.stderr)
         return 1
 
-    include_patterns = _include_patterns()
     reports_dir = REPO_ROOT / "coverage_reports"
-    reports_dir.mkdir(parents=True, exist_ok=True)
+    cov = _measurement()
 
-    _repo_wide_reports(reports_dir)
-    _per_package_reports(reports_dir, include_patterns)
+    _write_reports(cov, reports_dir, None)
+    for package_name, include_pattern in _include_patterns().items():
+        _write_reports(cov, reports_dir / package_name, include_pattern)
 
     print(f"Coverage reports written to {reports_dir.relative_to(REPO_ROOT)}")
     return 0
 
 
 if __name__ == "__main__":
-    import sys
-
     sys.exit(main())

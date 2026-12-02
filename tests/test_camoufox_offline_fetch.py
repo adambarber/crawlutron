@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import re
+import tomllib
+
 import camoufox.__main__ as cli
+import yaml
 from camoufox.pkgman import AvailableVersion, RepoConfig
 
 from scripts.camoufox_offline_fetch import PIN_SHA256, PIN_TAG, PIN_URL, pinned_versions
 from tests._host_assert import host_of
+from tests._walk_primitives import read_file_text
+from tests.chokepoint_paths import REPO_ROOT
 
 REPOSITORY = "https://github.com/daijro/camoufox/releases/download/"
+BROWSER_DOOR = REPO_ROOT / ".github" / "actions" / "run-tests" / "action.yml"
 
 
 def test_the_pin_matches_the_camoufox_release_this_venv_expects() -> None:
@@ -32,3 +39,64 @@ def test_pinned_versions_carry_the_digest_without_an_api_call() -> None:
     assert version.url == PIN_URL
     assert version.sha256 == PIN_SHA256
     assert version.version.full_string == "158.0.1-beta.41"
+
+
+def test_the_browser_stage_pin_matches_the_locked_camoufox() -> None:
+    """Kills the lock-only-bump mutant: the stage installs what the app runs."""
+    manifest = tomllib.loads(read_file_text(REPO_ROOT / "packages" / "core" / "pyproject.toml"))
+    specifiers = [item for item in manifest["project"]["dependencies"] if item.lower().startswith("camoufox")]
+    assert len(specifiers) == 1, f"exactly one camoufox pin required, found {specifiers!r}"
+    assert specifiers[0].startswith("camoufox=="), (
+        f"the browser stage installs from this line, so it must be an exact pin: {specifiers[0]!r}"
+    )
+    lock = tomllib.loads(read_file_text(REPO_ROOT / "uv.lock"))
+    locked = [package["version"] for package in lock["package"] if package["name"] == "camoufox"]
+    assert len(locked) == 1, f"exactly one locked camoufox required, found {locked!r}"
+    assert specifiers[0] == f"camoufox=={locked[0]}", (
+        f"the browser stage would install {specifiers[0]!r} while the app runs {locked[0]!r}"
+    )
+
+
+def _door_steps() -> list[dict[str, object]]:
+    """The shared CI door's steps, as the step-level contract reads them."""
+    document = yaml.safe_load(read_file_text(BROWSER_DOOR))
+    assert isinstance(document, dict)
+    runs = document["runs"]
+    assert isinstance(runs, dict)
+    raw = runs["steps"]
+    assert isinstance(raw, list)
+    return [{str(key): value for key, value in step.items()} for step in raw]
+
+
+def _cache_step() -> dict[str, object]:
+    found = [step for step in _door_steps() if "actions/cache@" in str(step.get("uses") or "")]
+    assert len(found) == 1, f"exactly one browser cache step required, found {len(found)}"
+    return found[0]
+
+
+def test_the_browser_cache_key_is_the_asset_digest_not_the_lockfile() -> None:
+    """Kills the hash-the-lockfile mutant: the cache holds the browser asset."""
+    step = _cache_step()
+    with_ = step["with"]
+    assert isinstance(with_, dict)
+    key = str(with_["key"])
+    assert "hashFiles" not in key, f"the browser cache key must not hash a dependency file: {key!r}"
+    assert "uv.lock" not in key and "pyproject.toml" not in key, f"lockfile in the cache key: {key!r}"
+    digest_steps = [item for item in _door_steps() if item.get("id") == "browser-asset"]
+    assert len(digest_steps) == 1, "the door must declare exactly one browser-asset digest step"
+    assert "steps.browser-asset.outputs.digest" in key, (
+        f"the cache key must be the pinned asset digest step output: {key!r}"
+    )
+    assert key.startswith("camoufox-${{ runner.os }}-"), f"cache key lost its platform scope: {key!r}"
+
+
+def test_the_digest_step_emits_the_pinned_asset_digest() -> None:
+    """Kills the hand-typed-digest mutant: the step must read the one pinned constant."""
+    step = next(item for item in _door_steps() if item.get("id") == "browser-asset")
+    script = str(step["run"])
+    assert "from scripts.camoufox_offline_fetch import PIN_SHA256" in script, script
+    assert "print(PIN_SHA256)" in script, script
+    assert "$GITHUB_OUTPUT" in script, "the step must publish the digest as a step output"
+    quoted = re.findall(r"python -c '([^']+)'", script)
+    assert len(quoted) == 1, f"the step must run exactly one python expression: {quoted!r}"
+    assert quoted[0].count("PIN_SHA256") == 2, quoted[0]

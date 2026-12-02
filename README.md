@@ -253,10 +253,11 @@ classes should land alongside a dedicated adversarial test that fails
 without the fix.
 
 **Coverage is enforced at pre-push, not through Codecov.** The Codecov badge
-is informational; the pre-push hook enforces a 90% overall floor
-(`--cov-fail-under=90`) and per-package floors seeded from the measured run in
-`coverage-floors.json`, ratcheting up only. The safety boundary stays the
-invariant suite and the fail-closed SSRF/auth guards. See `docs/architecture-governance.md`.
+is informational; the pre-commit battery measures the suite once, and the
+pre-push hook enforces a 90% overall floor plus per-package floors seeded from
+the measured run in `coverage-floors.json`, ratcheting up only. The safety
+boundary stays the invariant suite and the fail-closed SSRF/auth guards. See
+`docs/architecture-governance.md`.
 
 ---
 
