@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import tomllib
 
 import camoufox.__main__ as cli
 import yaml
@@ -38,6 +39,22 @@ def test_pinned_versions_carry_the_digest_without_an_api_call() -> None:
     assert version.url == PIN_URL
     assert version.sha256 == PIN_SHA256
     assert version.version.full_string == "158.0.1-beta.41"
+
+
+def test_the_browser_stage_pin_matches_the_locked_camoufox() -> None:
+    """Kills the lock-only-bump mutant: the stage installs what the app runs."""
+    manifest = tomllib.loads(read_file_text(REPO_ROOT / "packages" / "core" / "pyproject.toml"))
+    specifiers = [item for item in manifest["project"]["dependencies"] if item.lower().startswith("camoufox")]
+    assert len(specifiers) == 1, f"exactly one camoufox pin required, found {specifiers!r}"
+    assert specifiers[0].startswith("camoufox=="), (
+        f"the browser stage installs from this line, so it must be an exact pin: {specifiers[0]!r}"
+    )
+    lock = tomllib.loads(read_file_text(REPO_ROOT / "uv.lock"))
+    locked = [package["version"] for package in lock["package"] if package["name"] == "camoufox"]
+    assert len(locked) == 1, f"exactly one locked camoufox required, found {locked!r}"
+    assert specifiers[0] == f"camoufox=={locked[0]}", (
+        f"the browser stage would install {specifiers[0]!r} while the app runs {locked[0]!r}"
+    )
 
 
 def _door_steps() -> list[dict[str, object]]:

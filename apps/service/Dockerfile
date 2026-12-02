@@ -47,9 +47,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # 2b. Isolated Camoufox browser-binary stage
 # ==========================================
 # The browser binary download (~1.3 GB) is isolated into its own stage that
-# depends ONLY on the camoufox requirement line. Editing other dependencies
-# (e.g. adding h2) therefore cannot invalidate this download, eliminating the
-# >10 minute rebuilds previously caused by a full layer-cache miss.
+# depends ONLY on the one manifest line that pins camoufox. Editing any other
+# requirement -- or any unrelated lock resolution -- therefore cannot
+# invalidate this download, eliminating >10 minute rebuilds from a dependency
+# change that never touched the browser.
 #
 # NOTE: ``COPY --from`` can only see the stage's committed layer filesystem,
 # NOT BuildKit cache-mount contents (cache mounts are detached when the RUN
@@ -58,22 +59,25 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # runtime stage can pull it out via ``COPY --from=camoufox-binary``.
 FROM ${CRAWLUTRON_BASE_IMAGE} AS camoufox-binary
 
-# The pin-extraction pipeline below greps the frozen lock; force bash+pipefail
-# so a failing ``uv export`` fails the RUN instead of silently producing empty.
+# bash+pipefail so a failing step in a chained RUN fails it instead of
+# silently continuing with an empty result.
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 WORKDIR /app
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
-COPY pyproject.toml uv.lock ./
+# The lock and every other manifest stay out of this stage: `uv.lock` changes
+# on ANY dependency edit, which is exactly what made this download rebuild.
+COPY packages/core/pyproject.toml /tmp/camoufox-pin.toml
 COPY scripts/camoufox_offline_fetch.py scripts/
 
 # Install ONLY the camoufox pin into a dedicated dir so the fetch RUN below has
-# the module on PYTHONPATH. The pin is extracted from the frozen lock (single
-# source of truth); the ``awk`` step drops uv's trailing line-continuation.
+# the module on PYTHONPATH. The specifier is read from that manifest's exact pin
+# (`camoufox==x.y.z`) with tomllib; a manifest that lost its pin fails the RUN
+# rather than installing nothing.
 RUN uv pip install --no-cache-dir --python /usr/local/bin/python \
     --target /camoufox-deps \
-    "$(uv export --frozen | grep -iE '^camoufox' | awk '{print $1}')"
+    "$(python -c 'import tomllib; print(next(d for d in tomllib.load(open("/tmp/camoufox-pin.toml", "rb"))["project"]["dependencies"] if d.lower().startswith("camoufox")))')"
 
 # Fetch the browser binary with a persistent cache mount as a safety net:
 # if the layer cache is pruned but the build cache survives, ``fetch``

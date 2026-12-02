@@ -169,6 +169,23 @@ def test_dockerfile_fetches_the_browser_without_a_seed_mount() -> None:
     assert "from=seed" not in text, "no seed bind mount: the image must build from a bare checkout"
 
 
+def test_the_browser_stage_depends_only_on_the_camoufox_pin() -> None:
+    """Kills the lockfile-copying mutant: any dependency edit rebuilds 1.3 GiB."""
+    stage = _stage("camoufox-binary")
+    copies = [line for line in stage.splitlines() if line.startswith("COPY ")]
+    assert not any("uv.lock" in line for line in copies), (
+        f"the browser stage copies the lock, so every dependency edit re-downloads it: {copies!r}"
+    )
+    assert not any(line.strip().endswith("pyproject.toml uv.lock ./") for line in copies), copies
+    assert any("packages/core/pyproject.toml" in line for line in copies), (
+        f"the browser stage must read the manifest that pins camoufox: {copies!r}"
+    )
+    assert "uv export" not in stage, "the browser stage must not resolve the whole lock graph"
+    assert "camoufox" in stage
+    ignore = _dockerignore()
+    assert "!packages/**" in ignore, "the pinned manifest must be admitted into the build context"
+
+
 def test_every_stage_that_syncs_the_workspace_first_copies_the_members() -> None:
     """`uv sync --locked` resolves every member; a syncing stage must COPY and
     allowlist both packages/ and apps/, or it dies resolving a workspace source.
