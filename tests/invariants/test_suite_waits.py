@@ -56,9 +56,9 @@ def _has_deadline(call: ast.Call) -> bool:
 
 
 def _unbounded_wait_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    """Every ``asyncio.wait`` call in ``tree`` with no deadline, spelled through any of its import
-    aliases: the call blocks until its condition holds, so a task that never finishes hangs the
-    suite rather than failing a named assertion."""
+    """Every ``asyncio.wait`` call in ``tree`` with no deadline, spelled through any import alias:
+    the call blocks until its condition holds, so a task that never finishes hangs the suite
+    rather than failing a named assertion. ``from asyncio import *`` names no alias to bind."""
     roots = module_roots(tree, _ASYNCIO)
     wait_names = _wait_names(tree, roots)
     offenders: list[str] = []
@@ -103,6 +103,15 @@ SUITE_WAITS_ARE_BOUNDED = Rule(
         # The module import may carry an alias: the owner name is not the spelling.
         Bites(
             "import asyncio as aio\n\nasync def test_waits(task):\n    await aio.wait({task})\n",
+            "asyncio.wait with no timeout",
+        ),
+        # A dotted submodule import still binds the ROOT name, so ``asyncio.wait`` stays reachable.
+        Bites(
+            "import asyncio.tasks\n\nasync def test_waits(task):\n    await asyncio.wait({task})\n",
+            "asyncio.wait with no timeout",
+        ),
+        Bites(
+            "from asyncio.tasks import wait\n\nasync def test_waits(task):\n    await wait({task})\n",
             "asyncio.wait with no timeout",
         ),
         Bites(
