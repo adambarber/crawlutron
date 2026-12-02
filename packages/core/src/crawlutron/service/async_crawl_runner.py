@@ -21,6 +21,7 @@ from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.runtime import process_state
 from crawlutron.service.crawl_executor import execute_crawl
 from crawlutron.service.effects import EffectBounds, EffectContainer
+from crawlutron.service.job_lifecycle import shielded_with_naming
 from crawlutron.service.job_runner import arecord_terminal_failure
 from crawlutron.service.main_helpers import record_crawl_completion
 from crawlutron.service.response_shaping import (
@@ -378,18 +379,39 @@ async def _record_shutdown_cancel(
     container: EffectContainer,
 ) -> None:
     """Land the FAILED write through a second cancellation; a lost write is named."""
-    try:
-        await _record_failure(
-            request_id,
-            job_store,
-            "cancelled_shutdown",
-            webhook_url,
-            claim_token,
-            container,
-            shielded=True,
-        )
-    except Exception:
-        logger.warning("async_crawl_terminal_write_lost", extra={"request_id": request_id})
+    logger.error("async_crawl_failed", extra={"request_id": request_id, "error": "cancelled_shutdown"})
+
+    def _name_lost(completed: asyncio.Future) -> None:
+        if completed.cancelled():
+            return
+        failure = completed.exception()
+        if failure is not None:
+            logger.warning(
+                "async_crawl_terminal_write_lost",
+                extra={"request_id": request_id, "error": redact_urls_in_text(str(failure))},
+            )
+
+    recorded = await shielded_with_naming(
+        arecord_terminal_failure(job_store, request_id, "cancelled_shutdown", claimed_by=claim_token),
+        _name_lost,
+    )
+    if recorded and webhook_url is not None:
+        await _deliver_failure_webhook(webhook_url, request_id, container)
+
+
+async def _deliver_failure_webhook(
+    webhook_url: WebhookTarget, request_id: str, container: EffectContainer
+) -> None:
+    """POST the failure envelope, never at the cost of the terminal write."""
+    with contextlib.suppress(Exception):
+        error_payload = (
+            await abuild_unified_crawl_response(
+                [],
+                options=EnvelopeOptions(request_id=request_id, success=False),
+                adapt=build_unified_result,
+            )
+        ).model_dump()
+        await _deliver_webhook(webhook_url, error_payload, container)
 
 
 async def _record_failure(
@@ -417,13 +439,5 @@ async def _record_failure(
         recorded = await asyncio.shield(
             arecord_terminal_failure(job_store, request_id, error, claimed_by=claim_token)
         )
-    if webhook_url is not None and recorded:
-        with contextlib.suppress(Exception):
-            error_payload = (
-                await abuild_unified_crawl_response(
-                    [],
-                    options=EnvelopeOptions(request_id=request_id, success=False),
-                    adapt=build_unified_result,
-                )
-            ).model_dump()
-            await _deliver_webhook(webhook_url, error_payload, container)
+    if recorded and webhook_url is not None:
+        await _deliver_failure_webhook(webhook_url, request_id, container)

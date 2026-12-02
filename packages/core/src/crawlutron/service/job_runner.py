@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -425,8 +424,13 @@ async def resume_job(
             except BaseException:
                 # A caller cancelled mid-retire gets its claim back as PAUSED rather
                 # than leaving a RUNNING row whose runner never started.
-                with contextlib.suppress(Exception):
+                try:
                     await revert_to_paused(job_store, job_id, token)
+                except Exception as revert_failure:
+                    logger.warning(
+                        "resume_paused_revert_failed",
+                        extra={"job_id": job_id, "error": redact_urls_in_text(str(revert_failure))},
+                    )
                 raise
         start_job(
             job_id,

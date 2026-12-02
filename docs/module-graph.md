@@ -450,6 +450,7 @@ graph LR
     service_async_crawl_runner --> runtime_process_state
     service_async_crawl_runner --> service_crawl_executor
     service_async_crawl_runner --> service_effects
+    service_async_crawl_runner --> service_job_lifecycle
     service_async_crawl_runner --> service_job_runner
     service_async_crawl_runner --> service_main_helpers
     service_async_crawl_runner --> service_response_shaping
