@@ -72,6 +72,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._links = LinkCollector(limits, policy)
         self._links.set_base_url(self._base_url)
         self._tables = TableCollector(limits)
+        self._nested_tables: list = []
+        self._nested_flags: list[str] = []
         self._forms_frames = FormFrameCollector(limits)
         self._text = TextSink(self._links)
         self._srcdoc_depth = _srcdoc_depth
@@ -142,7 +144,12 @@ class _HTMLExtractor(html_parser.HTMLParser):
                 self._links.add_link(link)
             self._links.add_links_refused(nr["links_refused"])
             self._forms_frames.add_frames(nr["frames"])
+            self._forms_frames.add_forms(nr["forms"])
+            self._nested_tables.extend(nr["tables"])
+            self._nested_flags.extend(nr["flags"])
             self._meta.merge_metadata(nr["metadata"])
+            if nr["truncated"]:
+                self._truncated = True
             if "srcdoc_depth_refused" in nr["flags"]:
                 self._truncated = True
                 self._srcdoc_refused = True
@@ -186,21 +193,34 @@ class _HTMLExtractor(html_parser.HTMLParser):
         if title:
             self._meta.set_title(title)
         tables, _, table_flags, tables_truncated = self._tables.result()
-        forms, frames, _ = self._forms_frames.result()
+        tables = tables + self._nested_tables
+        forms, frames = self._forms_frames.result()
         links, links_refused = self._links.result()
         metadata = self._meta.result()
+        forms_capped = self._forms_frames.forms_capped
+        fields_capped = self._forms_frames.fields_capped
         truncated = (
-            self._truncated or self._srcdoc_refused or tables_truncated or self._links._links_truncated
+            self._truncated
+            or self._srcdoc_refused
+            or tables_truncated
+            or self._links._links_truncated
+            or forms_capped
+            or fields_capped
         )
         table_md = self._tables.markdown()
         markdown = markdown + table_md
         flags: list[str] = []
         if self._srcdoc_refused:
             flags.append("srcdoc_depth_refused")
+        if forms_capped:
+            flags.append("forms_capped")
+        if fields_capped:
+            flags.append("fields_capped")
         if table_flags & 1:
             flags.append("nested_table_flattened")
         if table_flags & 2:
             flags.append("table_grid_degraded")
+        flags.extend(flag for flag in self._nested_flags if flag not in flags)
         if len(text) > self._limits.max_text_chars:
             text = text[: self._limits.max_text_chars]
             truncated = True

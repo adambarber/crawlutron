@@ -154,10 +154,132 @@ def test_srcdoc_nested_frames_enter_the_same_capped_door():
     assert len(extract(_srcdoc_iframes(150), "text/html").frames) == 100
 
 
+def test_srcdoc_forms_and_tables_merge_into_the_parent():
+    """A form and a table inside srcdoc are merged, not silently dropped."""
+    inner = b"<form action='/nested'><input name='q'></form><table><tr><td>cell</td></tr></table>"
+    escaped = (
+        inner.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
+    )
+    html = b'<iframe srcdoc="' + escaped + b'"></iframe>'
+    result = extract(html, "text/html")
+    assert len(result.forms) == 1
+    assert result.forms[0]["action"] == "/nested"
+    assert result.tables
+
+
+def test_srcdoc_forms_over_the_cap_report_truncation():
+    """150 forms inside srcdoc are capped AND reported, never silently dropped."""
+    forms = b"".join(b'<form action="/%d"><input name="q"></form>' % index for index in range(150))
+    escaped = (
+        forms.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
+    )
+    html = b'<iframe srcdoc="' + escaped + b'"></iframe>'
+    result = extract(html, "text/html")
+    assert len(result.forms) == 100
+    assert result.truncated is True
+    assert "forms_capped" in result.flags
+
+
 def test_collector_frame_path_is_capped_too():
     """The collector's own start-tag path enters the same capped frame door."""
     collector = FormFrameCollector(ExtractLimits())
     for index in range(150):
         collector.handle_starttag("iframe", {"src": f"https://example.com/{index}"})
-    _, frames, _ = collector.result()
+    _, frames = collector.result()
     assert len(frames) == 100
+
+
+def _forms(count: int) -> bytes:
+    """count forms on one page, each with a distinguishable action."""
+    return b"".join(b'<form action="/%d"><input name="q"></form>' % index for index in range(count))
+
+
+def _inputs(count: int) -> bytes:
+    """count named inputs inside one form."""
+    return b"<form>" + b"".join(b'<input name="f%d">' % index for index in range(count)) + b"</form>"
+
+
+def test_form_cap_applies_on_the_main_html_path():
+    """150 forms through the main parse yield exactly max_forms forms and say so."""
+    result = extract(_forms(150), "text/html")
+    assert len(result.forms) == 100
+    assert result.truncated is True
+    assert "forms_capped" in result.flags
+
+
+def test_form_cap_boundary_is_exact():
+    """At the cap every form survives and nothing is claimed truncated."""
+    at_cap = extract(_forms(100), "text/html")
+    over_cap = extract(_forms(101), "text/html")
+    assert [form["action"] for form in at_cap.forms] == [f"/{index}" for index in range(100)]
+    assert at_cap.truncated is False
+    assert at_cap.flags == []
+    assert len(over_cap.forms) == 100
+    assert over_cap.truncated is True
+
+
+def test_fields_are_bounded_by_max_fields_per_record():
+    """150 fields in one form cap at max_fields_per_record, not max_links."""
+    result = extract(_inputs(150), "text/html")
+    assert len(result.forms[0]["fields"]) == 100
+    assert result.truncated is True
+    assert "fields_capped" in result.flags
+
+
+def test_field_cap_honours_the_configured_limit():
+    """The field ceiling is the configured max_fields_per_record on both sides."""
+    limits = ExtractLimits(max_fields_per_record=2)
+    at_cap = extract(_inputs(2), "text/html", limits=limits)
+    over_cap = extract(_inputs(3), "text/html", limits=limits)
+    assert [field["name"] for field in at_cap.forms[0]["fields"]] == ["f0", "f1"]
+    assert at_cap.truncated is False
+    assert "fields_capped" not in at_cap.flags
+    assert len(over_cap.forms[0]["fields"]) == 2
+    assert over_cap.truncated is True
+
+
+def test_select_options_share_the_field_cap():
+    """The option construction site enters the same capped field door."""
+    options = b"".join(b'<option value="%d">o</option>' % index for index in range(5))
+    result = extract(b'<select name="s">' + options + b"</select>", "text/html", limits=ExtractLimits())
+    assert len(result.forms[0]["fields"]) == 5
+    narrow = ExtractLimits(max_fields_per_record=2)
+    capped = extract(b'<select name="s">' + options + b"</select>", "text/html", limits=narrow)
+    assert len(capped.forms[0]["fields"]) == 2
+    assert "fields_capped" in capped.flags
+
+
+def test_collector_form_path_is_capped_too():
+    """The collector's own start-tag path enters the same capped form door."""
+    collector = FormFrameCollector(ExtractLimits())
+    for index in range(150):
+        collector.handle_starttag("form", {"action": f"/{index}"})
+    forms, _ = collector.result()
+    assert len(forms) == 100
+    assert collector.forms_capped is True
+
+
+def test_collector_field_path_is_capped_too():
+    """The collector's own field path uses the configured field ceiling."""
+    collector = FormFrameCollector(ExtractLimits(max_fields_per_record=3))
+    collector.handle_starttag("form", {"action": "/"})
+    for index in range(10):
+        collector.handle_starttag("input", {"name": f"f{index}"})
+    forms, _ = collector.result()
+    assert len(forms[0]["fields"]) == 3
+    assert collector.fields_capped is True
+    assert collector.forms_capped is False
+
+
+def test_forms_below_the_cap_are_byte_identical():
+    """A page inside every cap keeps its exact records and reports no truncation."""
+    result = extract(b'<form action="/go" method="post"><input name="q" required></form>', "text/html")
+    assert result.forms == [
+        {
+            "action": "/go",
+            "method": "POST",
+            "fields": [{"type": "", "name": "q", "value": "", "required": "true"}],
+        }
+    ]
+    assert result.truncated is False
+    assert result.flags == []

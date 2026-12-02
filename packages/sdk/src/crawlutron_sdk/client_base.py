@@ -8,7 +8,7 @@ from typing import Never, TypedDict, TypeVar
 import httpx
 from pydantic import BaseModel
 
-from ._client_support import json_body, retry_wait
+from ._client_support import json_body, retry_gate, retry_wait
 from ._deadline import Budget, Timing
 from .errors import CrawlutronTransportError, error_from_response
 from .wire import DEFAULT_BASE_URL, DEFAULT_TIMEOUT_SECONDS, Endpoint
@@ -101,21 +101,25 @@ class _ClientBase:
             return remaining
         return self._endpoint.timeout
 
-    def _retry(self, send: Callable[[], httpx.Response], sleep: Callable[[float], None]) -> httpx.Response:
-        """Send once, retrying a 429/503 answer within the Retry-After window."""
+    def _retry(
+        self, send: Callable[[], httpx.Response], sleep: Callable[[float], None], method: str
+    ) -> httpx.Response:
+        """Send once, re-sending a 429/503 answer only for an idempotent method."""
         response = send()
         for _ in range(_MAX_RETRIES):
-            if response.status_code not in (429, 503):
+            if not retry_gate(method, response):
                 return response
             sleep(retry_wait(response))
             response = send()
         return response
 
-    async def _retry_async(self, send: Callable[[], Awaitable[httpx.Response]]) -> httpx.Response:
+    async def _retry_async(
+        self, send: Callable[[], Awaitable[httpx.Response]], method: str
+    ) -> httpx.Response:
         """The async twin of :meth:`_retry`, waiting without blocking the loop."""
         response = await send()
         for _ in range(_MAX_RETRIES):
-            if response.status_code not in (429, 503):
+            if not retry_gate(method, response):
                 return response
             await self._timing.async_sleep(retry_wait(response))
             response = await send()
