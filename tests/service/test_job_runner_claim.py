@@ -9,7 +9,7 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.service import job_recovery, job_runner
 from crawlutron.storage.job_store import JobStatus, JobStore
 from crawlutron.storage.safe_db import allow_on_loop
-from tests._clocks import HANG_GUARD_SECONDS
+from tests._clocks import bounded_join
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import ScriptedExecute, _wait_status, _wait_until
 from tests._result_builders import engine_result
@@ -49,25 +49,6 @@ def _seed_foreign(store: JobStore, owner: str = "worker-foreign", now: float = F
     job = _seed_running(store)
     assert _claim(store, job.job_id, owner, now=now)
     return store, job
-
-
-async def _join_runner(hang: asyncio.Event, task: asyncio.Task[None]) -> None:
-    """Release the hung crawl and join the runner inside the hang guard.
-
-    A runner that outlives its release fails here by name; a repeat call from the
-    cleanup after an earlier failure sees the done task and returns.
-    """
-    hang.set()
-    if task.done():
-        return
-    try:
-        await asyncio.wait_for(task, timeout=HANG_GUARD_SECONDS)
-    except TimeoutError as exc:
-        raise AssertionError(
-            f"the runner never stopped within {HANG_GUARD_SECONDS}s: the released crawl"
-            " and the lost claim did not end it"
-        ) from exc
-    assert task.done()
 
 
 class TestRecoveryRespectsJobLease:
@@ -144,7 +125,7 @@ class TestRunnerClaimOwnership:
             assert claim is not None
             assert claim[0] and claim[1] is not None and claim[2] == JobStatus.RUNNING.value
         finally:
-            await _join_runner(hang, task)
+            await bounded_join(hang, task)
             store.close()
 
     async def test_runner_stops_after_losing_ownership_and_cannot_complete(self, tmp_path):
@@ -161,12 +142,12 @@ class TestRunnerClaimOwnership:
             # Ownership, not freshness, is the predicate under test: the runner's
             # renew is refused by the token, whatever instant the claim names.
             assert _claim(store, job.job_id, "worker-foreign", now=FRESH_AT)
-            await _join_runner(hang, task)
+            await bounded_join(hang, task)
             reloaded = await store.aload(job.job_id)
             assert reloaded is not None and reloaded.status is JobStatus.RUNNING
             assert reloaded.claimed_by == "worker-foreign"
         finally:
-            await _join_runner(hang, task)
+            await bounded_join(hang, task)
             store.close()
 
     async def test_runner_cannot_record_terminal_failure_after_losing_ownership(self, tmp_path):

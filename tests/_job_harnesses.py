@@ -18,6 +18,7 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.models.taxonomy import Classification
 from crawlutron.storage.job_store import TERMINAL_STATUSES, JobStatus, JobStore
 from tests._app_harnesses import harness_app
+from tests._clocks import await_until
 from tests._dependency_overrides import bind_base_overrides
 
 if TYPE_CHECKING:
@@ -174,16 +175,14 @@ def keyed_jobs_client(store):
 
 
 async def _join_runner_task(job_id: str) -> bool:
-    """Await the runner task for ``job_id`` if one is registered and live.
-
-    For a terminal wait this is the exact event the caller waits on, with no
-    deadline to race; ``asyncio.wait`` resolves however the task finished."""
+    """Await the runner task for ``job_id`` if one is registered and live: its own event, bounded by the hang
+    guard so a stalled runner fails by name instead of hanging the store edge it never reaches."""
     from crawlutron.service import job_lifecycle
 
     task = job_lifecycle.tracked_task(job_id)
     if task is None or task.done():
         return False
-    await asyncio.wait({task})
+    await await_until(task.done, f"the runner for job {job_id} to stop")
     return True
 
 

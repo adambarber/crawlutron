@@ -151,6 +151,22 @@ async def await_until(
         await asyncio.sleep(0)
 
 
+async def bounded_join(event: asyncio.Event, task: asyncio.Task[None]) -> None:
+    """Release ``event``, then join ``task`` inside the hang guard. The suite's one bounded-join door: a task
+    still running after its release fails here by name, and a repeat call sees the done task."""
+    event.set()
+    if task.done():
+        return
+    try:
+        await asyncio.wait_for(task, timeout=HANG_GUARD_SECONDS)
+    except TimeoutError as exc:
+        raise AssertionError(
+            f"the joined task never stopped within {HANG_GUARD_SECONDS}s: the event it "
+            "was released by did not end it"
+        ) from exc
+    assert task.done()
+
+
 class SleepRecorder:
     """Records every duration handed to ``asyncio.sleep`` by the thread that installed it, still
     yielding exactly once so the interleaving is unchanged; asserting the *request*
@@ -270,6 +286,7 @@ __all__ = [
     "arrange_clock",
     "await_signalled",
     "await_until",
+    "bounded_join",
     "clocked_cache",
     "cpu_seconds",
     "lag_clock",
