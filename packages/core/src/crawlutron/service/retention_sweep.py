@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
+from crawlutron.service.job_recovery import recover_orphaned_running_jobs
 from crawlutron.service.sweep_loop import sweep_forever
 from crawlutron.storage.job_store import JobStore
 from crawlutron.storage.result_store import CrawlResultStore
@@ -60,10 +61,10 @@ async def sweep_retention_forever(
     grace_seconds: float = DEFAULT_TOMBSTONE_GRACE_SECONDS,
     clock: Callable[[], float] = default_clock,
 ) -> None:
-    """Run retention_maintenance_once on a bounded cadence until shutdown.
+    """Run one maintenance pass on a bounded cadence until shutdown.
 
-    A failing pass is logged; the loop continues. Store work runs off the loop.
-    The operative grace value comes from CrawlerSettings at the call site.
+    A failing pass is logged and the loop continues; store work runs off the loop.
+    The runtime orphan rewind rides the same tick, so a wedged RUNNING row is rewound.
     """
 
     async def tick() -> None:
@@ -74,6 +75,7 @@ async def sweep_retention_forever(
             grace_seconds=grace_seconds,
             now=clock(),
         )
+        await recover_orphaned_running_jobs(job_store, now=clock())
 
     await sweep_forever(
         tick,

@@ -31,10 +31,13 @@ _DOOR_PATHS = frozenset(
     }
 )
 # Door conformance suites construct raw tasks to prove their doors' lifecycle behavior.
+# The liveness probes here cancel the same doors' retire paths directly.
 _DOOR_TEST_FILES = frozenset(
     {
         "tests/admission/test_task_scope.py",
         "tests/admission/test_task_scope_idempotent_release.py",
+        "tests/api/test_async_crawl_cancel_double_landing.py",
+        "tests/service/test_resume_wedge_liveness.py",
         "tests/transport/test_browser_pool_cancel_acquire.py",
         "tests/transport/test_pooled_release_reset.py",
     }
@@ -372,6 +375,8 @@ def _assert_door_test_admission(admitted_path: str) -> None:
     [
         "tests/admission/test_task_scope.py",
         "tests/admission/test_task_scope_idempotent_release.py",
+        "tests/api/test_async_crawl_cancel_double_landing.py",
+        "tests/service/test_resume_wedge_liveness.py",
         "tests/transport/test_browser_pool_cancel_acquire.py",
         "tests/transport/test_pooled_release_reset.py",
     ],

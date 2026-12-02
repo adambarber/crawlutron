@@ -144,9 +144,7 @@ async def run_async_crawl(
             container=container,
         )
     except asyncio.CancelledError:
-        await _record_failure(
-            request_id, job_store, "cancelled_shutdown", webhook_url, claim_token, container
-        )
+        await _record_shutdown_cancel(request_id, job_store, webhook_url, claim_token, container)
         raise
     except Exception as exc:
         await _record_failure(request_id, job_store, str(exc), webhook_url, claim_token, container)
@@ -372,6 +370,28 @@ async def _deliver_webhook(
     )
 
 
+async def _record_shutdown_cancel(
+    request_id: str,
+    job_store,
+    webhook_url: WebhookTarget | None,
+    claim_token: str,
+    container: EffectContainer,
+) -> None:
+    """Land the FAILED write through a second cancellation; a lost write is named."""
+    try:
+        await _record_failure(
+            request_id,
+            job_store,
+            "cancelled_shutdown",
+            webhook_url,
+            claim_token,
+            container,
+            shielded=True,
+        )
+    except Exception:
+        logger.warning("async_crawl_terminal_write_lost", extra={"request_id": request_id})
+
+
 async def _record_failure(
     request_id: str,
     job_store,
@@ -379,13 +399,24 @@ async def _record_failure(
     webhook_url: WebhookTarget | None,
     claim_token: str,
     container: EffectContainer,
+    *,
+    shielded: bool = False,
 ) -> None:
-    """Record the terminal FAILED write and POST the error webhook when it won."""
+    """Record the terminal FAILED write and POST the error webhook when it won.
+
+    ``shielded`` keeps the write alive through a second cancellation (the
+    shutdown path); the webhook is never shielded -- it is droppable.
+    """
     logger.error(
         "async_crawl_failed",
         extra={"request_id": request_id, "error": redact_urls_in_text(error)},
     )
-    recorded = await arecord_terminal_failure(job_store, request_id, error, claimed_by=claim_token)
+    if not shielded:
+        recorded = await arecord_terminal_failure(job_store, request_id, error, claimed_by=claim_token)
+    else:
+        recorded = await asyncio.shield(
+            arecord_terminal_failure(job_store, request_id, error, claimed_by=claim_token)
+        )
     if webhook_url is not None and recorded:
         with contextlib.suppress(Exception):
             error_payload = (

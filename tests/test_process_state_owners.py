@@ -30,6 +30,7 @@ KNOWN = (
     "crawlutron.transport.pooled_cffi",
     "crawlutron.service.webhooks",
     "crawlutron.storage.sqlite_store",
+    "crawlutron.storage.job_store_collections",
     "crawlutron.service.async_crawl_runner",
     "crawlutron.service.job_lifecycle",
     "crawlutron.runtime.metrics",
@@ -108,6 +109,20 @@ def test_conformers_register() -> None:
     assert registered, "the registries are empty: every owner went unregistered"
     missing = set(KNOWN) - set(registered)
     assert not missing, f"known owners never registered: {sorted(missing)}"
+
+
+def test_the_admitted_url_memo_is_emptied_by_the_reset_seam() -> None:
+    """The memo is process state: the reset must empty it and the probe must agree."""
+    from crawlutron.storage import job_store_collections
+    from tests._policy_factories import UNRESTRICTED_HOST_POLICY
+
+    owner = "crawlutron.storage.job_store_collections"
+    job_store_collections.read_transient_retries(
+        {"http://example.com/": 1}, host_policy=UNRESTRICTED_HOST_POLICY
+    )
+    assert process_state.owner_has_state(owner), "one admission must populate the memo"
+    process_state.reset_all_process_state()
+    assert not process_state.owner_has_state(owner), "the reset seam left the URL memo populated"
 
 
 def _run_registration_probe(calls: list[str]) -> None:

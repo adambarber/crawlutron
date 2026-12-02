@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -35,6 +36,11 @@ from crawlutron.service.job_lifecycle import (
     start_tracked_task,
     tracked_task,
 )
+from crawlutron.service.job_liveness import (
+    predecessor_still_running,
+    retire_predecessor,
+    revert_to_paused,
+)
 from crawlutron.service.job_recovery import (
     pause_for_recovery,
     recover_and_start_pending_jobs,
@@ -57,8 +63,6 @@ from crawlutron.storage.job_store import (
 )
 from crawlutron.storage.safe_db import StorageError
 from crawlutron.transport.robots import FetchAndDecode
-from crawlutron_admit import Count, Duration
-from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 from safe_url.url_redaction import redact_urls_in_text
 
@@ -412,25 +416,18 @@ async def resume_job(
         old = tracked_task(job_id)
         if old is not None:
             try:
-                await asyncio.wait_for(asyncio.shield(old), timeout=wedge_grace_seconds)
-            except TimeoutError:
-                scope = TaskScope.process(
-                    registry=NamedRegistry("process:job-retire", Count(1), Duration(0.25)),
-                    grace=Grace(wedge_grace_seconds),
-                )
-                handle = scope.adopt(old)
-                try:
-                    await scope.stop(handle, Grace(wedge_grace_seconds))
-                except ScopeRefused:
-                    # Predecessor still running; do not start a duplicate runner.
-                    # Revert status to PAUSED so the caller can retry later.
-                    await job_store.aset_status(
-                        job_id,
-                        JobStatus.PAUSED,
-                        expected=JobStatus.RUNNING,
-                        claimed_by=token,
-                    )
-                    return "busy"
+                if await predecessor_still_running(old, wedge_grace_seconds):
+                    if not await retire_predecessor(old, wedge_grace_seconds):
+                        # Predecessor still running; do not start a duplicate runner.
+                        # Revert status to PAUSED so the caller can retry later.
+                        await revert_to_paused(job_store, job_id, token)
+                        return "busy"
+            except BaseException:
+                # A caller cancelled mid-retire gets its claim back as PAUSED rather
+                # than leaving a RUNNING row whose runner never started.
+                with contextlib.suppress(Exception):
+                    await revert_to_paused(job_store, job_id, token)
+                raise
         start_job(
             job_id,
             job_store,

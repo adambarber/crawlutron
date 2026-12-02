@@ -531,6 +531,8 @@ graph LR
     service_job_cores --> host_policy
     service_job_lifecycle --> runtime_process_state
     service_job_lifecycle --> service_webhooks
+    service_job_liveness --> storage_job_store
+    service_job_liveness --> task_scope
     service_job_recovery --> config_settings
     service_job_recovery --> service_job_lifecycle
     service_job_recovery --> storage_job_store
@@ -547,13 +549,13 @@ graph LR
     service_job_runner --> service_effects
     service_job_runner --> service_job_batch
     service_job_runner --> service_job_lifecycle
+    service_job_runner --> service_job_liveness
     service_job_runner --> service_job_recovery
     service_job_runner --> service_job_runner_lease
     service_job_runner --> service_job_runner_state
     service_job_runner --> storage_job_store
     service_job_runner --> storage_safe_db
     service_job_runner --> transport_robots
-    service_job_runner --> task_scope
     service_job_runner --> normalized_url
     service_job_runner --> url_redaction
     service_job_runner_lease --> storage_ids
@@ -639,6 +641,7 @@ graph LR
     service_response_shaping --> vocabulary_taxonomy
     service_response_shaping --> host_policy
     service_response_shaping --> normalized_url
+    service_retention_sweep --> service_job_recovery
     service_retention_sweep --> service_sweep_loop
     service_retention_sweep --> storage_job_store
     service_retention_sweep --> storage_result_store
@@ -763,6 +766,7 @@ graph LR
     storage_job_store_collections --> admission_policy
     storage_job_store_collections --> models_crawl_policy
     storage_job_store_collections --> models_json_value
+    storage_job_store_collections --> runtime_process_state
     storage_job_store_collections --> host_policy
     storage_job_store_collections --> normalized_url
     storage_job_store_lease --> storage_job_store_collections
