@@ -30,6 +30,18 @@ def fresh_app() -> FastAPI:
     return create_app()
 
 
+def close_fresh_app(app: FastAPI) -> None:
+    """Close every store a ``create_app`` build opened, tracker included.
+
+    The sync teardown spelling for tests that hold a freshly built app.
+    """
+    import asyncio
+
+    from crawlutron.service.store_shutdown import close_app_stores
+
+    asyncio.run(close_app_stores(app))
+
+
 @asynccontextmanager
 async def serve_fresh_app() -> AsyncGenerator[tuple[FastAPI, AsyncClient], None]:
     """Serve a fresh app over ASGI, then close the stores create_app opened.

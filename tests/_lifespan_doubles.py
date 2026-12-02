@@ -14,18 +14,18 @@ if TYPE_CHECKING:
     import pytest
     from fastapi import FastAPI
 
-#: Every app a lifespan test booted through `create_app`. The stores it opened are
-#: kept alive for sibling tests and closed together by the session-end sweep (#838).
+#: Every app a lifespan test booted through `create_app`. Its own lifespan closes its
+#: stores at exit; the session-end sweep is the fallback for apps whose lifespan never ran.
 _BOOTED_APPS: list[FastAPI] = []
 
 
 def track_booted_app(app: FastAPI) -> None:
-    """Register an app whose stores the session-end sweep must close."""
+    """Register an app for the session-end sweep's fallback close."""
     _BOOTED_APPS.append(app)
 
 
 def take_booted_apps() -> list[FastAPI]:
-    """Hand the registered apps to the session-end sweep, once."""
+    """Hand the registered apps to the session-end sweep's fallback close, once."""
     apps = list(_BOOTED_APPS)
     _BOOTED_APPS.clear()
     return apps
