@@ -93,22 +93,36 @@ class HttpServiceTransport:
         return self._base_url
 
     async def health(self) -> None:
-        """Prove the service is reachable, or raise the refusal that names it.
+        """Prove the service is reachable AND answers JSON, or raise the refusal.
 
-        It is the same client and the same door the relay uses, so a transport
-        proven healthy here cannot fail for a different reason on the first call.
+        It is the same door the relay uses, so an interstitial answering 200 is an
+        unhealthy service, not a surprise on the first call.
         """
         await self._send("GET /health", partial(self._client.get, "/health"))
 
-    async def _send(self, label: str, send: Callable[[], Awaitable[httpx.Response]]) -> httpx.Response:
-        """One request, one refusal shape: a transport error and a non-200 answer alike."""
+    async def _send(self, label: str, send: Callable[[], Awaitable[httpx.Response]]) -> dict[str, JsonValue]:
+        """One request, one refusal shape: a transport error, a non-200 answer, and a
+        200 body that is not a JSON object alike -- a status alone is never trusted."""
         try:
             response = await send()
         except httpx.HTTPError as error:
             raise ServiceRefusal(self._base_url, str(error)) from error
         if response.status_code != httpx.codes.OK:
             raise ServiceRefusal(self._base_url, f"{label} answered {response.status_code}")
-        return response
+        return self._answer(label, response)
+
+    def _answer(self, label: str, response: httpx.Response) -> dict[str, JsonValue]:
+        """Decode the one 200 answer; an interstitial, an empty body or an SSE stream is
+        the same typed refusal, so one bad answer cannot kill the relay (#1543). The wire's
+        own decoder, as the SDK's ``json_body`` uses it, keeps a huge result relayed.
+        """
+        try:
+            payload = response.json()
+        except ValueError as error:
+            raise ServiceRefusal(self._base_url, f"{label} answered a non-JSON body") from error
+        if not isinstance(payload, dict):
+            raise ServiceRefusal(self._base_url, f"{label} answered no result: not a JSON object")
+        return payload
 
     async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
         """Invoke one declared tool; return the service's own ``tools/call`` result.
@@ -133,10 +147,8 @@ class HttpServiceTransport:
         """One JSON-RPC request over ``POST /mcp``: the result object, or the refusal."""
         body = {"jsonrpc": "2.0", "id": _REQUEST_ID, "method": method, "params": params}
         post = partial(self._client.post, "/mcp", json=body, headers=_headers(method, name))
-        response = await self._send(f"POST /mcp {method}", post)
-        payload = response.json()
-        result = payload.get("result") if isinstance(payload, dict) else None
+        payload = await self._send(f"POST /mcp {method}", post)
+        result = payload.get("result")
         if not isinstance(result, dict):
-            detail = payload.get("error") if isinstance(payload, dict) else None
-            raise ServiceRefusal(self._base_url, f"{method} answered no result: {detail}")
+            raise ServiceRefusal(self._base_url, f"{method} answered no result: {payload.get('error')}")
         return result

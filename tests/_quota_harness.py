@@ -108,7 +108,7 @@ async def service_client(
     ``app.state``); ``wire`` runs once mounted, so a test substitutes production's wiring.
     """
     job_store, results, keys = stores(tmp_path)
-    watches = WatchStore(tmp_path / "watches.db")
+    watches: WatchStore | None = None
     app = harness_app(*routers.values())
     app.state.job_store = job_store
     overrides = keyed_overrides(app, keys, job_store=job_store)
@@ -116,6 +116,7 @@ async def service_client(
         app.state.result_store = results
         overrides[get_result_store] = lambda: results
     if with_watches:
+        watches = WatchStore(tmp_path / "watches.db")
         app.state.watch_store = watches
         overrides[get_watch_store] = lambda: watches
     if wire is not None:
@@ -127,7 +128,8 @@ async def service_client(
             job_store.close()
             results.close()
             keys.close()
-            watches.close()
+            if watches is not None:
+                watches.close()
 
 
 def mcp_crawl_keys_routers() -> dict[str, APIRouter]:

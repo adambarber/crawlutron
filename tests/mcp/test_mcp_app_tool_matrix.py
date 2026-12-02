@@ -6,6 +6,9 @@ that the wire refuses is a red here rather than a surprise for a client at runti
 
 from __future__ import annotations
 
+import io
+import json
+import sys
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 
@@ -14,11 +17,13 @@ import pytest
 from fastapi import FastAPI
 
 from crawlutron.models.json_value import JsonValue
+from crawlutron_mcp.constants import INTERNAL_ERROR
 from crawlutron_mcp.protocol import result_response
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from crawlutron_mcp.server import discover_result, tools_list_result
 from crawlutron_mcp.transport import ServiceRefusal
 from crawlutron_mcp_app.http_transport import HttpServiceTransport
+from crawlutron_mcp_app.server import dispatch, serve
 from tests._quota_harness import mcp_crawl_keys_routers, service_client
 from tests.mcp._tool_calls import issue_key, tool_call
 
@@ -177,3 +182,85 @@ async def test_the_transport_names_the_service_it_relays_for(base_url, expected)
         assert wire.base_url == expected
     finally:
         await wire.aclose()
+
+
+#: 200 answers the relay invited and cannot read: an interstitial, an empty body, a stream
+#: framing (the request advertises ``text/event-stream``), a cut payload, a non-envelope value.
+_UNRELAYABLE_BODIES: dict[str, tuple[bytes, str]] = {
+    "captive-portal": (b"<html><body>Sign in to use this network</body></html>", "non-JSON body"),
+    "empty": (b"", "non-JSON body"),
+    "sse": (b'event: message\ndata: {"jsonrpc": "2.0", "id": 1}\n\n', "non-JSON body"),
+    "truncated": (b'{"jsonrpc": "2.0", "id": 1, "result": {"content', "non-JSON body"),
+    "json-list": (b'[{"jsonrpc": "2.0", "id": 1, "result": {}}]', "no result"),
+}
+
+
+@pytest.mark.parametrize("framing", sorted(_UNRELAYABLE_BODIES))
+@pytest.mark.parametrize("method", ["call_tool", "discover", "list_tools"])
+async def test_a_200_with_an_unrelayable_body_is_the_typed_refusal(framing, method) -> None:
+    """A 200 is no promise of JSON: one unreadable answer is the typed refusal, not a raise."""
+    body, needle = _UNRELAYABLE_BODIES[framing]
+    wire = HttpServiceTransport("http://service", transport=httpx.ASGITransport(app=_BodyApp(body)))
+    try:
+        with pytest.raises(ServiceRefusal) as refusal:
+            if method == "call_tool":
+                await wire.call_tool("admit", {"url": "https://example.com/"})
+            else:
+                await getattr(wire, method)()
+    finally:
+        await wire.aclose()
+    assert needle in str(refusal.value)
+    assert "http://service" in str(refusal.value)
+
+
+@pytest.mark.parametrize("framing", sorted(_UNRELAYABLE_BODIES))
+async def test_an_unrelayable_answer_is_an_error_envelope_not_a_dead_server(framing) -> None:
+    """The app's own door answers one bad relayed call with an error envelope, never a raise."""
+    body, _needle = _UNRELAYABLE_BODIES[framing]
+    wire = HttpServiceTransport("http://service", transport=httpx.ASGITransport(app=_BodyApp(body)))
+    try:
+        response = await dispatch(_tool_call_body(7), wire)
+    finally:
+        await wire.aclose()
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == INTERNAL_ERROR
+    assert "http://service" in str(error["message"])
+
+
+async def test_the_stdio_loop_survives_an_unrelayable_answer(monkeypatch) -> None:
+    """One bad relayed call is one error line: the loop keeps serving and exits 0, never 3."""
+    body, _needle = _UNRELAYABLE_BODIES["empty"]
+    stdout = io.StringIO()
+    requests = "".join(json.dumps(_tool_call_body(request_id)) + "\n" for request_id in (7, 8))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(requests))
+    monkeypatch.setattr(sys, "stdout", stdout)
+    wire = HttpServiceTransport("http://service", transport=httpx.ASGITransport(app=_BodyApp(body)))
+    try:
+        assert await serve(wire) == 0
+    finally:
+        await wire.aclose()
+    lines = stdout.getvalue().splitlines()
+    assert len(lines) == 2, lines
+    assert all(str(INTERNAL_ERROR) in line for line in lines), lines
+
+
+def _tool_call_body(request_id: int) -> dict[str, JsonValue]:
+    """One ``tools/call`` request body, as the loop would decode it."""
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "tools/call",
+        "params": {"name": "admit", "arguments": {"url": "https://example.com/"}},
+    }
+
+
+class _BodyApp:
+    """An ASGI stub answering 200 with one fixed body: the invited-but-unreadable class."""
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    async def __call__(self, scope, receive, send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": self._body})
