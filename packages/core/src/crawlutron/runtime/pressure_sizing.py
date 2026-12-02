@@ -8,7 +8,7 @@ import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 
 from crawlutron.config.env import get_env_int
 from crawlutron.runtime.admit_sensing import register as register_admission_sensing
@@ -251,16 +251,18 @@ class _GaugeSurface(Protocol):
 
 
 class _SeamGauge(KernelResourceGauge):
-    """A kernel gauge over one seam ratio reader, always-warm (v1 seam posture).
+    """A kernel gauge over one seam ratio reader and its sample readiness.
 
-    The seam's ResourceGate reads current cgroup ratios; the kernel's cold/stale
-    machinery stays test-side. Warm + current means no cold cap and no STALE park."""
+    ``warm`` is the owning sub-gate's readiness door, so a CPU-cold host is a cold
+    start at the seam too: bounded probe, no ramp growth.
+    """
 
-    def __init__(self, ratio: Callable[[], float]) -> None:
+    def __init__(self, ratio: Callable[[], float], warm: Callable[[], bool]) -> None:
         self._ratio = ratio
+        self._warm = warm
 
     def is_warm(self) -> bool:
-        return True
+        return self._warm()
 
     def read_usage(self) -> Ratio:
         return Ratio(max(0.0, min(1.0, self._ratio())))
@@ -341,6 +343,18 @@ def _subgate_limits(gate: _GaugeSurface, which: str, default_target: float, defa
     return Limits(target=Ratio(default_target), hard=Ratio(default_hard))
 
 
+def _subgate_warmth(gate: _GaugeSurface, which: str) -> Callable[[], bool]:
+    """The sub-gate's sample-readiness door, or always-warm on a seam double.
+
+    Discovered structurally, like ``_subgate_limits``, so ``FakeResourceGauge`` keeps
+    working; memory has no readiness door, which is why memory is never cold.
+    """
+    sub = getattr(gate, which, None)
+    if sub is not None and hasattr(sub, "is_warm"):
+        return cast("Callable[[], bool]", sub.is_warm)
+    return lambda: True
+
+
 def build_admission_gate(
     gate: _GaugeSurface,
     policy: AdmissionPolicy | None = None,
@@ -364,11 +378,11 @@ def build_admission_gate(
         {
             ResourceId.MEMORY: SensorBinding(
                 _subgate_limits(gate, "memory", 0.85, 0.90),
-                _SeamGauge(gate.memory_ratio),
+                _SeamGauge(gate.memory_ratio, _subgate_warmth(gate, "memory")),
             ),
             ResourceId.CPU: SensorBinding(
                 _subgate_limits(gate, "cpu", 0.90, 0.95),
-                _SeamGauge(gate.cpu_ratio),
+                _SeamGauge(gate.cpu_ratio, _subgate_warmth(gate, "cpu")),
             ),
         }
     )

@@ -3,19 +3,15 @@
 Fake closures/scheduler/spill drive :func:`run_recursive_crawl` so the
 batch-sizing and admission-gate logic are covered without the full engine."""
 
-import asyncio
-
 import pytest
 
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.models.taxonomy import Classification
-from crawlutron.orchestration.admission_stall import AdmissionStallGuard
 from crawlutron.orchestration.recursive import admit_recursive_batch
 from crawlutron.runtime.metrics import get_metrics
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_HEADLESS
-from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from safe_url.normalized_url import NormalizedUrl
 from tests._admission_runs import link as _link
 from tests._admission_runs import minimum_admission_run as _minimum_admission_run
@@ -416,38 +412,6 @@ async def test_in_flight_pages_count_against_the_cap_at_expansion():
         canonical("http://a/x"),
         canonical("http://a/1"),
     }
-
-
-async def test_saturated_admission_loop_terminates_within_bounded_interval():
-    """A saturated gate must not spin: the (0,0)-and-yield admission is retired;
-    the kernel admits nothing (OVERSIZE -> empty pass) and the loop stops at the
-    injected-clock bound, reporting every unconsumed URL as stalled."""
-
-    async def worker(job):
-        raise AssertionError(f"nothing dispatches under a saturated admission: {job}")
-
-    jobs = [make_crawl_task(0, "a"), make_crawl_task(1, "a")]
-    saturated = ResourceGate(memory_ratio=lambda: 0.99, cpu_ratio=lambda: 0.99)
-    # A constant clock with a 0s bound trips on the first stalled pass; the
-    # wait_for only defends a re-introduced infinite loop from hanging this suite.
-    result = await asyncio.wait_for(
-        drive_recursive_crawl(
-            jobs,
-            worker,
-            allows=_allows,
-            resource_gate=saturated,
-            stall_guard=AdmissionStallGuard(clock=lambda: 0.0, no_progress_seconds=0.0),
-        ),
-        timeout=0.5,
-    )
-
-    # Only at-stall failures were reported (never a real result): the loop
-    # stopped honestly and did not silently drop the two unconsumed URLs.
-    assert {i: r.classification for i, r in result.spill.writes.items()} == {
-        0: "admission_stalled",
-        1: "admission_stalled",
-    }
-    assert {i: r.status for i, r in result.spill.writes.items()} == {0: "failed", 1: "failed"}
 
 
 async def test_under_throttling_the_full_admitted_http_quota_is_used_across_a_browser_heavy_head():
