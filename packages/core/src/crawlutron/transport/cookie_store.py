@@ -2,10 +2,34 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
+
+# One slot's encoded payload budget: a hostile ``Set-Cookie`` stream cannot grow
+# a single (namespace, host) slot past this, however many cookies it feeds.
+DEFAULT_MAX_SLOT_BYTES = 64 * 1024
+
+
+def bound_slot(cookies: Mapping[str, str], max_bytes: int) -> dict[str, str]:
+    """The newest entries whose encoded JSON fits ``max_bytes``.
+
+    Sum of each entry's json.dumps({k: v}) equals the true serialized size;
+    json.dumps already includes braces and separators.
+    """
+    budget = max(2, int(max_bytes))
+    kept: list[tuple[str, str]] = []
+    used = 0
+    for key, value in reversed(list(cookies.items())):
+        cost = len(json.dumps({key: value}).encode("utf-8"))
+        if used + cost > budget:
+            continue
+        kept.append((key, value))
+        used += cost
+    kept.reverse()
+    return dict(kept)
 
 
 @runtime_checkable
@@ -26,16 +50,24 @@ class CookieStore(Protocol):
 
     def put(self, namespace: str, host: str, value: Mapping[str, str]) -> None: ...
 
-    def clear(self, namespace: str = "") -> None: ...
+    def clear(self, namespace: str = "") -> None:
+        """Clear exactly one namespace; ``""`` is the anonymous key, never "all"."""
+        ...
+
+    def clear_all(self) -> None:
+        """Clear every namespace."""
+        ...
 
 
 class InMemoryCookieStore:
     """The process-local cookie medium: per-namespace LRU, thread-safe."""
 
-    __slots__ = ("_data", "_lock", "_max")
+    __slots__ = ("_data", "_lock", "_max", "_max_slot_bytes", "last_load_bounded")
 
-    def __init__(self, *, max_hosts_per_namespace: int) -> None:
+    def __init__(self, *, max_hosts_per_namespace: int, max_slot_bytes: int = DEFAULT_MAX_SLOT_BYTES) -> None:
         self._max = max(1, int(max_hosts_per_namespace))
+        self._max_slot_bytes = max(2, int(max_slot_bytes))
+        self.last_load_bounded = False
         self._data: OrderedDict[tuple[str, str], dict[str, str]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -45,12 +77,18 @@ class InMemoryCookieStore:
             cookies = dict(self._data.get(key, {}))
             if key in self._data:
                 self._data.move_to_end(key)
-            return cookies
+        bounded = bound_slot(cookies, self._max_slot_bytes)
+        self.last_load_bounded = len(bounded) != len(cookies)
+        return bounded
 
     def merge(self, namespace: str, host: str, cookies: Mapping[str, str]) -> None:
         key = (namespace or "", host)
         with self._lock:
-            self._data.setdefault(key, {}).update(cookies)
+            slot = self._data.setdefault(key, {})
+            for name in cookies:
+                slot.pop(name, None)
+            slot.update(cookies)
+            self._data[key] = bound_slot(slot, self._max_slot_bytes)
             self._data.move_to_end(key)
             self._evict(key[0])
 
@@ -61,16 +99,20 @@ class InMemoryCookieStore:
         """
         key = (namespace or "", host)
         with self._lock:
-            self._data[key] = dict(value)
+            self._data[key] = bound_slot(dict(value), self._max_slot_bytes)
             self._evict(key[0])
 
     def clear(self, namespace: str = "") -> None:
+        """Clear exactly one namespace; ``""`` is the anonymous key, not "all"."""
+        target = namespace or ""
         with self._lock:
-            if namespace:
-                for key in [k for k in self._data if k[0] == namespace]:
-                    del self._data[key]
-            else:
-                self._data.clear()
+            for key in [k for k in self._data if k[0] == target]:
+                del self._data[key]
+
+    def clear_all(self) -> None:
+        """Clear every namespace in this medium."""
+        with self._lock:
+            self._data.clear()
 
     def touch(self, namespace: str, host: str) -> None:
         """Mark one slot recently used (the read path)."""

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import itertools
+import json
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -36,3 +38,64 @@ def test_merge_evicts_the_least_recently_used_host(tmp_path: Path, monkeypatch: 
         store.merge("", "c.example", {"sid": "c"})
 
         assert set(store.slots_for_namespace("")) == {"a.example", "c.example"}
+
+
+def _slot_bytes(store: SharedCookieStore, namespace: str, host: str) -> int:
+    """One slot's stored JSON size in bytes, read back through the store."""
+    return len(json.dumps(store.load(namespace, host)).encode("utf-8"))
+
+
+def test_merge_bounds_one_slot_to_the_byte_cap(tmp_path: Path) -> None:
+    """Hostile Set-Cookie output cannot grow a slot past its byte cap (#1026).
+
+    The newest cookie wins the budget: the older oversized slot is evicted.
+    """
+    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=400)) as store:
+        store.merge("", "example.com", {"old": "x" * 200})
+
+        store.merge("", "example.com", {"new": "y" * 200})
+
+        assert _slot_bytes(store, "", "example.com") <= 400
+        assert "new" in store.load("", "example.com")
+
+
+def test_merge_refuses_a_cookie_larger_than_the_slot_cap(tmp_path: Path) -> None:
+    """An oversized single cookie is refused; the live slot is not wiped for it."""
+    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=64)) as store:
+        store.merge("", "example.com", {"ok": "1"})
+
+        store.merge("", "example.com", {"huge": "z" * 1024})
+
+        assert store.load("", "example.com") == {"ok": "1"}
+
+
+def test_load_bounds_an_oversized_directly_inserted_slot_and_reports_it(tmp_path: Path) -> None:
+    """A row planted directly in SQLite (bypassing merge/put) is bounded on load (#1026 P2-2).
+
+    load() must never return more than the slot byte cap, and it must surface
+    that bounding happened rather than silently truncating.
+    """
+    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=100)) as store:
+        conn = sqlite3.connect(tmp_path / "cookies.db")
+        conn.execute(
+            "INSERT INTO coordination_cookies (namespace, host, payload, touched_at) VALUES (?, ?, ?, ?)",
+            ("", "example.com", json.dumps({"huge": "z" * 1000}), 1000.0),
+        )
+        conn.commit()
+        conn.close()
+
+        result = store.load("", "example.com")
+
+        assert len(json.dumps(result).encode("utf-8")) <= 100
+        assert store.last_load_bounded is True
+
+
+def test_load_within_budget_does_not_set_bounded_flag(tmp_path: Path) -> None:
+    """A slot that fits the budget is returned unchanged, flag unset."""
+    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=1000)) as store:
+        store.merge("", "example.com", {"small": "v"})
+
+        result = store.load("", "example.com")
+
+        assert result == {"small": "v"}
+        assert store.last_load_bounded is False

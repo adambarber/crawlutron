@@ -1,16 +1,39 @@
 """The three cookie paths round-trip through one per-namespace cookie-store concept (#123)."""
 
+import json
+
 from crawlutron.storage.coordination_cookies import SharedCookieStore
 from crawlutron.transport.cookie_jar import CookieJar
-from crawlutron.transport.cookie_store import CookieStore, InMemoryCookieStore
+from crawlutron.transport.cookie_store import (
+    DEFAULT_MAX_SLOT_BYTES,
+    CookieStore,
+    InMemoryCookieStore,
+    bound_slot,
+)
 from tests._policy_factories import canonical
 
 
 def test_cookie_store_protocol_is_declared():
     """The one concept is a real, named protocol (not a comment)."""
     assert CookieStore.__name__ == "CookieStore"
-    for verb in ("slots_for_namespace", "load", "merge", "touch", "put", "clear"):
+    for verb in ("slots_for_namespace", "load", "merge", "touch", "put", "clear", "clear_all"):
         assert hasattr(CookieStore, verb)
+
+
+def test_bound_slot_accepts_exactly_the_byte_cap():
+    """Exactly DEFAULT_MAX_SLOT_BYTES is accepted (#1026 P2-1, off-by-2).
+
+    json.dumps({k: v}) already includes braces, so summing per-entry costs
+    equals the true serialized size; the cap is exact, not two bytes short.
+    """
+    value = "x" * (DEFAULT_MAX_SLOT_BYTES - 9)  # json.dumps({"k": v}) == 65536
+    assert bound_slot({"k": value}, DEFAULT_MAX_SLOT_BYTES) == {"k": value}
+
+
+def test_bound_slot_refuses_one_byte_over_the_cap():
+    """One byte over DEFAULT_MAX_SLOT_BYTES is refused (#1026 P2-1)."""
+    value = "x" * (DEFAULT_MAX_SLOT_BYTES - 8)  # json.dumps({"k": v}) == 65537
+    assert bound_slot({"k": value}, DEFAULT_MAX_SLOT_BYTES) == {}
 
 
 def test_inmemory_medium_is_the_jar_and_the_browser_backing():
@@ -106,3 +129,63 @@ def test_both_media_answer_the_namespace_scoped_read(tmp_path):
     store.merge("tenant-a", "a.example", {"k": "1"})
     store.merge("tenant-b", "b.example", {"k": "2"})
     assert store.slots_for_namespace("tenant-a") == {"a.example": {"k": "1"}}
+
+
+def test_inmemory_clear_spares_other_namespaces():
+    """The in-memory medium reads ``""`` as the anonymous key too (#1026)."""
+    store = InMemoryCookieStore(max_hosts_per_namespace=8)
+    store.merge("", "anon.example", {"sid": "anon"})
+    store.merge("tenant-a", "shared.example", {"sid": "a"})
+
+    store.clear("")
+
+    assert store.load("", "anon.example") == {}
+    assert store.load("tenant-a", "shared.example") == {"sid": "a"}
+
+
+def test_inmemory_clear_all_removes_every_namespace():
+    """The delete-everything verb is distinct in both media."""
+    store = InMemoryCookieStore(max_hosts_per_namespace=8)
+    store.merge("", "anon.example", {"sid": "anon"})
+    store.merge("tenant-a", "shared.example", {"sid": "a"})
+
+    store.clear_all()
+
+    assert store.load("", "anon.example") == {}
+    assert store.load("tenant-a", "shared.example") == {}
+
+
+def test_inmemory_merge_bounds_one_slot_to_the_byte_cap():
+    """The in-memory medium bounds a slot exactly as the shared store does (#1026)."""
+    store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=400)
+    store.merge("", "example.com", {"old": "x" * 200})
+
+    store.merge("", "example.com", {"new": "y" * 200})
+
+    slot = store.load("", "example.com")
+    assert len(json.dumps(slot).encode("utf-8")) <= 400
+    assert "new" in slot
+
+
+def test_inmemory_load_bounds_an_oversized_slot_and_reports_it():
+    """Directly stored oversized data is bounded on read and reports it (#1026 P2-2)."""
+    store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=100)
+    _medium = store
+    _medium._data[("", "example.com")] = {"huge": "z" * 1000}
+
+    result = store.load("", "example.com")
+
+    assert len(json.dumps(result).encode("utf-8")) <= 100
+    assert store.last_load_bounded is True
+
+
+def test_inmemory_load_within_budget_does_not_set_bounded_flag():
+    """A slot that fits the budget is returned unchanged, flag unset."""
+    store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=1000)
+    _medium = store
+    _medium._data[("", "example.com")] = {"small": "v"}
+
+    result = store.load("", "example.com")
+
+    assert result == {"small": "v"}
+    assert store.last_load_bounded is False

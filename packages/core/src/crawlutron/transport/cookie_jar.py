@@ -208,8 +208,12 @@ class CookieJar:
                     self._deleted.pop((ns, host), None)
 
     def clear(self, *, namespace: str = "") -> None:
-        """Clear cookies. With a ``namespace``, only that namespace is cleared."""
+        """Clear one namespace -- ``""`` is the anonymous one, so keyed tenants survive."""
         self._medium.clear(namespace or "")
+
+    def clear_all(self) -> None:
+        """Clear every namespace; the explicit delete-everything path."""
+        self._medium.clear_all()
 
     def export_to_file(self, path: str) -> None:
         """Write the jar's legacy shared namespace to a JSON file atomically --
