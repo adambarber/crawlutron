@@ -50,8 +50,12 @@ def incomplete_members(cov: coverage.Coverage) -> list[str]:
     measured = tuple(cov.get_data().measured_files())
     missing: list[str] = []
     for root in member_src_roots():
-        prefix = str(root)
-        if not any(str(path).startswith(prefix) for path in measured):
+        absolute = str(root)
+        try:
+            relative = str(root.relative_to(REPO_ROOT))
+        except ValueError:
+            relative = absolute
+        if not any(str(path).startswith((absolute, relative)) for path in measured):
             missing.append(root.parent.name)
     return missing
 
