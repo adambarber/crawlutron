@@ -268,14 +268,18 @@ def test_api_key_empty_sends_no_header(monkeypatch):
     assert "x-api-key" not in capture[0].headers
 
 
-def test_api_key_whitespace_sends_header(monkeypatch):
-    """--key " " sends the X-API-Key header: whitespace is still a key value."""
+def test_api_key_whitespace_is_unset(monkeypatch):
+    """--key " " is unset: it falls back to the env key, never an empty header."""
+    monkeypatch.delenv("CRAWLUTRON_API_KEY", raising=False)
     capture: list[httpx.Request] = []
     transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
     _inject_mock_transport(monkeypatch, transport)
     code = run_crawl([DEFAULT_URL, "--key", " "], client=None)
     assert code == EXIT_SUCCESS
-    assert capture[0].headers.get("x-api-key") == " "
+    assert "x-api-key" not in capture[0].headers
+    monkeypatch.setenv("CRAWLUTRON_API_KEY", "env-key")
+    assert run_crawl([DEFAULT_URL, "--key", " "], client=None) == EXIT_SUCCESS
+    assert capture[-1].headers.get("x-api-key") == "env-key"
 
 
 def test_flags_map_to_wire_fields(capsys):

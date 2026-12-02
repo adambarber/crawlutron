@@ -63,12 +63,12 @@ def resolve_base_url(default: str, flag: str | None = None) -> str:
 
 
 def resolve_api_key(flag: str | None = None) -> str | None:
-    """The explicit flag (verbatim: a key is an opaque secret), else ``CRAWLUTRON_API_KEY``.
+    """The explicit flag, else ``CRAWLUTRON_API_KEY``.
 
-    Absent is a real value (anonymous), and a blank env value is unset; a flag is never
-    rewritten, so ``--key " "`` still sends the whitespace the caller typed.
+    Absent is a real value (anonymous). A blank flag is unset exactly as a blank
+    env value is, so ``--key "$KEY"`` with an empty var falls through to the env.
     """
-    if flag is not None:
+    if flag is not None and flag.strip():
         return flag
     return _non_empty(os.environ.get("CRAWLUTRON_API_KEY"))
 

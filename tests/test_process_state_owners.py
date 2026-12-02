@@ -206,6 +206,7 @@ def test_one_sweep_clears_a_core_owner_and_a_leaf_owner() -> None:
 
 
 def test_no_straggler_defines_the_pair() -> None:
+    """No module may keep its own copy of the reset pair; one definition lives in safe_url."""
     from tests.invariants.test_reset_family import _hand_copied_pair_offenders
 
     offenders = _hand_copied_pair_offenders()

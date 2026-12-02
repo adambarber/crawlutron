@@ -49,12 +49,14 @@ def test_resolution_prefers_the_flag_then_the_env_then_the_default(monkeypatch: 
     assert resolve_api_key(None) == "env-key"
 
 
-def test_a_key_flag_is_verbatim_but_an_address_is_normalised(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A key is an opaque secret (never rewritten); an address of spaces is unset."""
+def test_a_blank_key_flag_falls_back_but_an_address_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A blank key flag is unset (fall through to env); an address of spaces is unset."""
     monkeypatch.delenv("CRAWLUTRON_BASE_URL", raising=False)
     monkeypatch.delenv("CRAWLUTRON_API_KEY", raising=False)
-    assert resolve_api_key("  ") == "  "
+    assert resolve_api_key("  ") is None
     assert resolve_base_url(DEFAULT_BASE_URL, "  ") == DEFAULT_BASE_URL
+    monkeypatch.setenv("CRAWLUTRON_API_KEY", "env-key")
+    assert resolve_api_key("  ") == "env-key"
 
 
 def test_a_blank_env_knob_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
