@@ -39,54 +39,52 @@ Proof: `tests/transport/test_dns_cache.py:55-66` asserts `127.0.0.1` is
 refused with "resolves to private/loopback IP"; `tests/test_ssrf_route_subresources.py`
 covers route-level interception and hostname pinning.
 
-## Per-fetch resolve + pin (pinned_dns.py, pinned_transport.py)
+## Per-fetch resolve + pin (pinned_dns.py, egress_proxy.py)
 
-`resolve_and_pin_host` (`pinned_dns.py:187`) resolves the host once and aborts
-if any IP is private/loopback; it is skipped only when `allow_private_targets()`
-is true (`pinned_dns.py:193`, `host_policy.py:153`). The validation path
-reuses a short-TTL cache (`_DNS_TTL = 60.0`, `pinned_dns.py:66`); the
-pinning path deliberately does **not** (`_resolve_ips` with `use_cache=False`,
-`pinned_dns.py:123`) so a rebind inside the TTL cannot bypass SSRF —
-a cached IP never bypasses the guard through a TOCTOU
-(`pinned_dns.py:126`).
+`resolve_and_pin_host` (`pinned_dns.py:186`) resolves the host **once**, pins the
+resulting IP, and connects to that exact IP to defeat DNS-rebinding TOCTOU. It
+fails closed on every OS resolver fault (`pinned_dns.py:198-202`) and refuses a
+mixed public/private answer set (`pinned_dns.py:205-208`), matching the browser
+ruling. Its only caller is the egress proxy (`egress_proxy.py:69`
+`admit_proxy_target`), which dials the pinned IP through `_open_target`
+(`egress_proxy.py:459`) and keeps the logical hostname as `Host` and TLS SNI
+(`egress_proxy.py:205` `_with_logical_host`), so identity travels with the pin
+(#574).
 
-`resolve_and_pin_host` (`pinned_dns.py:206`) resolves the host **once**,
-pins the resulting IP, and connects to that exact IP to defeat DNS-rebinding
-TOCTOU. It fails closed on every OS resolver fault
-(`pinned_dns.py:219-222`) and refuses a mixed public/private answer set
-(`pinned_dns.py:225-229`), matching the browser ruling. `build_pinned_request`
-(`pinned_transport.py:54`) composes the connect URL to the pinned IP while
-preserving the logical hostname as `Host` and TLS SNI — one resolution per
-hop, and identity travels with the pin (`pinned_transport.py:41-43`, #574).
+The validation path reuses a short-TTL cache (`_DNS_TTL = 60.0`,
+`pinned_dns.py:65`); the pinning path deliberately does **not** (`_resolve_ips`
+with `use_cache=False`, `pinned_dns.py:122`) so a rebind inside the TTL cannot
+bypass SSRF — a cached IP never bypasses the guard through a TOCTOU
+(`pinned_dns.py:125`).
 
 Proof: `tests/transport/test_dns_cache.py:30-52` shows the validation check is
 cached within the TTL (`test_ssrf_check_caches_within_ttl`) while the pin
 path resolves fresh each call
 (`test_resolve_pin_host_resolves_fresh_each_call`, `calls["n"] == 2`).
 
-## Redirect re-anchor + origin_of rule (pinned_transport.py, credentials.py)
+## Redirect re-anchor + origin_of rule (redirect_walker.py, pinned_transport.py, credentials.py)
 
-Redirects are followed by hand, one hop at a time
-(`pinned_transport.py:214` `RedirectChain`,
-`pinned_transport.py:172` `redirect_target`), never left to the HTTP client's
-automatic redirect, so each hop is re-pinned and re-checked.
-`MAX_REDIRECT_HOPS = 5` (`pinned_transport.py:163`); hop exhaustion raises
+Redirects are followed by hand, one hop at a time: `RedirectWalker`
+(`redirect_walker.py:34`) drives the hop loop for both fetch kinds
+(`fetchers.py`, `document.py`), and each hop's next target comes from
+`redirect_target` (`pinned_transport.py:33`), never from the HTTP client's
+automatic redirect, so each hop is re-admitted and re-pinned.
+`MAX_REDIRECT_HOPS = 5` (`pinned_transport.py:28`); hop exhaustion raises
 rather than reading the redirect body as page content
-(`pinned_transport.py:184-188`).
+(`pinned_transport.py:43-49`).
 
-On a cross-origin hop, caller credentials are stripped before the hop
-(`pinned_transport.py:201` `_stripped_credentials`,
-`_CREDENTIAL_HEADERS` `pinned_transport.py:169` = `{cookie, authorization,
-proxy-authorization}`); within one origin they are kept
-(`tests/transport/test_redirect_target.py:90-100`). The boundary is the
-**origin** (scheme+host+port), not the host — a port change or scheme
-downgrade scrubs credentials
+On a cross-origin hop, caller credentials are stripped before the hop by
+`_stripped_credentials` (`pinned_transport.py:62`); within one origin they are
+kept (`tests/transport/test_redirect_target.py:90-100`).
+The boundary is the **origin** (scheme+host+port), not the host — a port change
+or scheme downgrade scrubs credentials
 (`tests/transport/test_redirect_target.py:103-129`). The canonical origin
-spelling is `origin_of` in `packages/core/src/crawlutron/admission/credentials.py:19-25`,
-which raises on non-HTTP schemes, userinfo, and any host admission refuses,
-and `apply_credentials` (`credentials.py:51-68`) attaches `Authorization`
-iff the URL's origin holds a credential, by exact canonical-origin equality:
-a credential for origin A can never attach to origin B.
+spelling is `origin_of` in
+`packages/core/src/crawlutron/admission/credentials.py:19-25`, which raises on
+non-HTTP schemes, userinfo, and any host admission refuses, and
+`apply_credentials` (`credentials.py:51-68`) attaches `Authorization` iff the
+URL's origin holds a credential, by exact canonical-origin equality: a
+credential for origin A can never attach to origin B.
 
 Proof: `tests/transport/test_redirect_target.py:78-85` (cross-host credential
 stripping) and `:90-100` (same-origin credentials kept).
@@ -149,8 +147,28 @@ admitted and the SSRF boundary is intentionally relaxed.
 | Guarantee | Where it lives | Test proving it |
 |---|---|---|
 | Address classification incl. IPv4-mapped/6to4/Teredo, resolver-numeric forms | `packages/safe-url/src/safe_url/address_class.py:28-164` | `tests/test_ssrf_route_subresources.py`, `tests/transport/test_dns_cache.py` |
-| Per-fetch fresh pin; validation cached, pin never cached | `packages/core/src/crawlutron/transport/pinned_dns.py:206`, `:174`, `:189` | `tests/transport/test_dns_cache.py:30-52` |
-| Redirect re-anchor, hop budget `MAX_REDIRECT_HOPS = 5`, credential strip | `packages/core/src/crawlutron/transport/pinned_transport.py:172`, `:163`, `:201` | `tests/transport/test_redirect_target.py:61-142` |
+| Per-fetch fresh pin; validation cached, pin never cached | `packages/core/src/crawlutron/transport/pinned_dns.py:186`, `:122`, `:198-208` | `tests/transport/test_dns_cache.py:30-52` |
+| Redirect re-anchor, hop budget `MAX_REDIRECT_HOPS = 5`, credential strip | `packages/core/src/crawlutron/transport/pinned_transport.py:33`, `:28`, `:62`; `packages/core/src/crawlutron/transport/redirect_walker.py:34` | `tests/transport/test_redirect_target.py:61-142` |
 | Browser proxy-mediated egress, no browser DNS resolve | `packages/core/src/crawlutron/transport/browser_targets.py`, `packages/core/src/crawlutron/transport/driver_config.py` | `tests/transport/test_browser_target_stability.py`, `tests/transport/test_browser_ssrf.py` |
 | MCP Origin check, non-loopback → 403, Origin never echoed | `packages/rest/src/crawlutron_rest/api/middleware.py:22-41`, `packages/mcp/src/crawlutron_mcp/server.py:42-56` | `tests/api/test_origin_guard.py:9-43` |
 | Private-target guard; warned once per enabled value at first use | `packages/safe-url/src/safe_url/host_policy.py:85-160` | `tests/transport/test_dns_cache.py:55-66` |
+
+## Symbol index
+
+<!-- generated by scripts/gen_ssrf_symbol_index.py from the citations above -->
+
+```
+| symbol | file |
+| --- | --- |
+| `NOT_AN_ADDRESS` | `packages/safe-url/src/safe_url/address_class.py` |
+| `RedirectWalker` | `packages/core/src/crawlutron/transport/redirect_walker.py` |
+| `_open_target` | `packages/core/src/crawlutron/transport/egress_proxy.py` |
+| `_stripped_credentials` | `packages/core/src/crawlutron/transport/pinned_transport.py` |
+| `_with_logical_host` | `packages/core/src/crawlutron/transport/egress_proxy.py` |
+| `admit_proxy_target` | `packages/core/src/crawlutron/transport/egress_proxy.py` |
+| `classify` | `packages/safe-url/src/safe_url/address_class.py` |
+| `make_ssrf_route_handler` | `packages/core/src/crawlutron/transport/browser_targets.py` |
+| `redirect_target` | `packages/core/src/crawlutron/transport/pinned_transport.py` |
+| `reject_hostile_origin` | `packages/rest/src/crawlutron_rest/api/middleware.py` |
+| `resolve_and_pin_host` | `packages/core/src/crawlutron/transport/pinned_dns.py` |
+```

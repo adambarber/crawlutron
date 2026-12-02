@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import configparser
+import fnmatch
 import json
 
 from tests._walk_primitives import get_test_roots as derived_test_roots
@@ -199,14 +200,38 @@ def _pyright_include_terms() -> set[str]:
     return set(include)
 
 
-def test_pyright_include_terms_are_a_subset_of_the_derived_import_roots() -> None:
-    """pyrightconfig include is a NAMED SUBSET of import_roots() (owner 2026-11-12,
-    option b): basedpyright enforces core while rest/sdk/admission are mypy's domain."""
-    included = _pyright_include_terms()
-    assert included, "pyrightconfig.json include is empty; basedpyright would analyze nothing"
-    assert included <= set(import_roots()), "pyrightconfig.json include names non-derived roots: " + repr(
-        sorted(included - set(import_roots()))
+def test_pyright_include_covers_every_derived_import_root() -> None:
+    """pyrightconfig include globs reach every derived import root (#1648): the hook
+    is named whole-tree, so a member the globs miss is analyzed by luck."""
+    include = _pyright_include_terms()
+    assert include, "pyrightconfig.json include is empty; basedpyright would analyze nothing"
+    uncovered = sorted(root for root in import_roots() if not _covered_by(include, root))
+    assert not uncovered, f"pyrightconfig.json include leaves these import roots uncovered: {uncovered}"
+
+
+def _covered_by(include: set[str], root: str) -> bool:
+    """Whether a member-src glob covers ``root`` (a module root one level below src)."""
+    return any(fnmatch.fnmatch(root.rsplit("/", 1)[0], term) for term in include)
+
+
+def test_pyright_include_is_the_member_glob_not_a_literal_list() -> None:
+    """A literal per-member list is what drifted from its own documentation; the
+    derived form is the uv members glob, so a new member needs no config edit."""
+    include = _pyright_include_terms()
+    assert all("*" in term for term in include), (
+        "pyrightconfig.json include must be derived globs, not literal per-member paths: "
+        + repr(sorted(include))
     )
+    literal = sorted(term for term in include if term in set(import_roots()))
+    assert not literal, f"pyrightconfig.json include names literal import roots: {literal}"
+
+
+def test_a_member_outside_the_globs_is_uncovered() -> None:
+    """The bite: a member tree the globs do not name must be reported uncovered."""
+    assert not _covered_by({"packages/*/src", "apps/*/src"}, "vendor/tool/src/tool"), (
+        "a member outside the package/apps globs must be uncovered"
+    )
+    assert _covered_by({"packages/*/src", "apps/*/src"}, "packages/core/src/crawlutron")
 
 
 def test_exhaustiveness_stays_compile_enforced() -> None:

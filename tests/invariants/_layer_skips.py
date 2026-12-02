@@ -56,7 +56,6 @@ SKIP_EGRESS = frozenset(
 #: for pool-config defaults -- a genuine below-service-layer import kept as a skip.
 SKIP_SETTINGS = frozenset(
     {
-        "packages/core/src/crawlutron/extraction/documents.py",
         "packages/core/src/crawlutron/search/providers_api.py",
         "packages/core/src/crawlutron/transport/browser.py",
         "packages/core/src/crawlutron/transport/browser_pool.py",
@@ -72,7 +71,6 @@ SKIP_SETTINGS = frozenset(
 
 SKIP_EXECUTOR = frozenset(
     {
-        "packages/core/src/crawlutron/extraction/documents.py",
         "packages/core/src/crawlutron/storage/coordination_store.py",
         "packages/core/src/crawlutron/transport/document.py",
         "packages/core/src/crawlutron/transport/pinned_dns.py",
@@ -93,7 +91,6 @@ SKIP_UPWARD = frozenset(
 
 SKIP_MUTABLE = frozenset(
     {
-        "packages/core/src/crawlutron/extraction/llm_format.py",
         "packages/core/src/crawlutron/transport/robots.py",
         # Its core adapter registers this cache's reset/probe pair on import.
         "packages/crawlutron-admit/src/crawlutron_admit/sensing/cgroup_sense.py",

@@ -10,7 +10,7 @@ import safe_url.process_state as process_state
 from crawlutron.config.env import parse_bool_value
 from crawlutron.safety.egress_context import APP_PRIVATE_HOSTS, configure_app
 from safe_url.egress_context import default_egress_context
-from safe_url.host_policy import HostPolicy, classify, reset_private_target_memo
+from safe_url.host_policy import HostPolicy, classify
 from safe_url.normalized_url import NormalizedUrl
 
 
@@ -46,9 +46,8 @@ def test_a_swept_app_still_admits_its_own_private_host(monkeypatch) -> None:
 def test_ordering_configure_app_then_memoization_test(monkeypatch):
     """A test that calls configure_app() followed by the memoization test logic
     must leave the default context restored (the env parser IS called on the first admit)."""
+    process_state.reset_all_process_state()
     configure_app()
-    configure_app()
-    reset_private_target_memo()
 
     monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
     counts = {"parse": 0, "ip": 0}

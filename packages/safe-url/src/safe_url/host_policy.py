@@ -183,9 +183,15 @@ def reset_private_target_memo() -> None:
     _PRIVATE_TARGET_CACHE.clear()
 
 
+def _reset_host_verdict_memo() -> None:
+    """Drop the bounded host-verdict cache; the key omits the ``classify`` identity."""
+    _host_is_public.cache_clear()
+
+
 def _reset() -> None:
-    """Drop the memoized env decision (registry route, conftest)."""
+    """Drop both memos (registry route, conftest)."""
     reset_private_target_memo()
+    _reset_host_verdict_memo()
 
 
 def _has() -> bool:
