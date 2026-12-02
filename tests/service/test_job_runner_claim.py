@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.json_value import JsonValue
@@ -42,10 +41,33 @@ def _claim(store: JobStore, job_id: str, owner: str, *, now: float = FRESH_AT) -
 
 
 def _seed_foreign(store: JobStore, owner: str = "worker-foreign", now: float = FRESH_AT):
-    """A RUNNING row held by a foreign lease claimed at ``now``, an instant the test names."""
+    """A RUNNING row held by a foreign lease at ``now``, an instant the test names.
+
+    ``now`` arranges the claim; the recovery tests ask their freshness question by
+    naming the instant they scan at, so no test here reads a wall clock.
+    """
     job = _seed_running(store)
     assert _claim(store, job.job_id, owner, now=now)
     return store, job
+
+
+async def _join_runner(hang: asyncio.Event, task: asyncio.Task[None]) -> None:
+    """Release the hung crawl and join the runner inside the hang guard.
+
+    A runner that outlives its release fails here by name; a repeat call from the
+    cleanup after an earlier failure sees the done task and returns.
+    """
+    hang.set()
+    if task.done():
+        return
+    try:
+        await asyncio.wait_for(task, timeout=HANG_GUARD_SECONDS)
+    except TimeoutError as exc:
+        raise AssertionError(
+            f"the runner never stopped within {HANG_GUARD_SECONDS}s: the released crawl"
+            " and the lost claim did not end it"
+        ) from exc
+    assert task.done()
 
 
 class TestRecoveryRespectsJobLease:
@@ -122,8 +144,8 @@ class TestRunnerClaimOwnership:
             assert claim is not None
             assert claim[0] and claim[1] is not None and claim[2] == JobStatus.RUNNING.value
         finally:
-            hang.set()
-            await asyncio.wait({task})
+            await _join_runner(hang, task)
+            store.close()
 
     async def test_runner_stops_after_losing_ownership_and_cannot_complete(self, tmp_path):
         """A runner that loses its lease must not finish the row it no longer owns."""
@@ -136,16 +158,16 @@ class TestRunnerClaimOwnership:
             owner = current.claimed_by
             with allow_on_loop():
                 assert store.release_job_claim(job.job_id, owner)
+            # Ownership, not freshness, is the predicate under test: the runner's
+            # renew is refused by the token, whatever instant the claim names.
             assert _claim(store, job.job_id, "worker-foreign", now=FRESH_AT)
-            hang.set()
-            await asyncio.wait({task})
+            await _join_runner(hang, task)
             reloaded = await store.aload(job.job_id)
             assert reloaded is not None and reloaded.status is JobStatus.RUNNING
             assert reloaded.claimed_by == "worker-foreign"
         finally:
-            hang.set()
-            with contextlib.suppress(asyncio.CancelledError, Exception, TimeoutError):
-                await asyncio.wait_for(task, timeout=HANG_GUARD_SECONDS)
+            await _join_runner(hang, task)
+            store.close()
 
     async def test_runner_cannot_record_terminal_failure_after_losing_ownership(self, tmp_path):
         """arecord_terminal_failure must not overwrite a row owned by someone else."""

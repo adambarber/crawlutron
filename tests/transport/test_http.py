@@ -78,9 +78,10 @@ def _html_fetcher(html: str):
     return FetcherDouble(lambda url, *_: {"status": 200, "ctype": "text/html", "body": html.encode("utf-8")})
 
 
-def _run_kwargs(fetcher):
+def _run_kwargs(fetcher, url: str = "http://x.test/"):
+    """The default ``_run`` keyword set for ``fetcher``, driving one page."""
     return dict(
-        url="http://x.test/",
+        url=url,
         http_fetcher=fetcher,
         cache=HttpCache(),
         content_cache=None,
@@ -204,15 +205,7 @@ class TestHttpStrategy:
         page without the classifier reading a word.
         """
         del base_url  # the page is a served value; no origin readiness to wait for
-        fetcher = FetcherDouble(
-            lambda url, *_: {"status": 200, "ctype": "text/html", "body": BLOCKED_HTML.encode("utf-8")}
-        )
-        result = await _run(
-            url="http://blocked.test/",
-            http_fetcher=fetcher,
-            cache=HttpCache(),
-            content_cache=None,
-        )
+        result = await _run(**_run_kwargs(_html_fetcher(BLOCKED_HTML), url="http://blocked.test/"))
         assert result.classification == "access_denied"
         assert result.status == "blocked"
         # The evidence names the prose signature that decided it: a status-code default
