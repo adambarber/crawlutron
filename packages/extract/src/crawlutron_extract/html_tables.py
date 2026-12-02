@@ -57,13 +57,15 @@ class TableCollector:
                 self._current_cell = []
                 self._current_cell_kind = tag
             try:
-                self._colspan = max(1, int(attrs.get("colspan", "1") or "1"))
+                declared_colspan = int(attrs.get("colspan", "1") or "1")
             except ValueError:
-                self._colspan = 1
+                declared_colspan = 1
+            self._colspan = min(max(1, declared_colspan), self._limits.max_table_cols)
             try:
-                self._rowspan = max(1, int(attrs.get("rowspan", "1") or "1"))
+                declared_rowspan = int(attrs.get("rowspan", "1") or "1")
             except ValueError:
-                self._rowspan = 1
+                declared_rowspan = 1
+            self._rowspan = min(max(1, declared_rowspan), self._limits.max_table_rows)
             if self._colspan > 1 or self._rowspan > 1:
                 self._table_grid_degraded = True
         elif tag == "caption":
