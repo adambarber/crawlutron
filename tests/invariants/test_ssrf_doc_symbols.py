@@ -136,6 +136,26 @@ def test_an_unbackticked_identifier_with_a_line_is_a_defect(symbol: str, locatio
     assert any("citation form" in offender for offender in defects(f"{symbol} (`{location}:54`)\n"))
 
 
+def test_an_unbackticked_retired_symbol_is_a_defect() -> None:
+    """A retired underscored symbol without a definition or index row still reds."""
+    offenders = defects("build_pinned_request (`pinned_transport.py:54`)\n")
+    assert any("citation form" in offender for offender in offenders), offenders
+
+
+@pytest.mark.parametrize(
+    "document",
+    (
+        "`build_pinned_request`(`pinned_transport.py:54`)\n",
+        "`build_pinned_request` (`pinned_transport.py`):54\n",
+        "**`build_pinned_request`** (`pinned_transport.py:54`)\n",
+        "`pinned_transport.py:54` `build_pinned_request`\n",
+    ),
+)
+def test_a_backticked_escape_shape_is_a_defect(document: str) -> None:
+    """Any backticked symbol/path pair outside the exact accepted form reds."""
+    assert any("citation form" in offender for offender in defects(document)), defects(document)
+
+
 def test_line_less_prose_is_not_an_attribution() -> None:
     """A bare identifier beside a path without a line is prose, not an attribution."""
     assert defects(f"Python (`{_MIDDLEWARE}`)\n") == []
@@ -151,6 +171,21 @@ def test_render_refuses_to_drop_a_cited_row(tmp_path: pathlib.Path, monkeypatch:
     )
     assert main(["--render"]) == 1
     assert read_file_text(target) == _document()
+
+
+def test_render_refuses_a_real_document_with_an_escape_shape(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real doc with an escape shape cannot be laundered into a clean render."""
+    target = tmp_path / "architecture-ssrf.md"
+    target.write_text(
+        "build_pinned_request(`pinned_transport.py:54`)\n\n"
+        "## Symbol index\n```\n| `build_pinned_request` | `pinned_transport.py` |\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
+    assert main(["--render"]) == 1
+    assert "| `build_pinned_request` |" in read_file_text(target)
 
 
 def test_render_refuses_to_repair_a_document_with_defects(

@@ -26,15 +26,19 @@ _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _CITATION = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+\(`([A-Za-z0-9_./-]+\.py):(\d+)(?:-(\d+))?`\)")
 #: Every ``*.py`` mention, backticked or not, gated for resolution and span bounds.
 _MENTION = re.compile(r"`?([A-Za-z0-9_][A-Za-z0-9_./-]*\.py)(?::(\d+)(?:-(\d+))?)?`?")
-#: Other attribution shapes: path-first, and the prose ``in`` connector.
-_OTHER_SHAPES = (
-    re.compile(r"`([A-Za-z0-9_./-]+\.py)(?::\d+(?:-\d+)?)?`\s*\(?`([A-Za-z_][A-Za-z0-9_]*)`"),
-    re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+in\s+`([A-Za-z0-9_./-]+\.py)(?::\d+(?:-\d+)?)?`"),
-    re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\s*\(`[A-Za-z0-9_./-]+\.py`\)"),
-    re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\(`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`\)"),
-    re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\s+\(`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`\):\d+(?:-\d+)?"),
+#: Any backticked identifier beside a backticked path, in either order.
+_CANDIDATE_SYMBOL_PATH = re.compile(
+    r"`[A-Za-z_][A-Za-z0-9_]*`.{0,16}?`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`",
+    re.DOTALL,
+)
+_CANDIDATE_PATH_SYMBOL = re.compile(
+    r"`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`.{0,16}?`[A-Za-z_][A-Za-z0-9_]*`",
+    re.DOTALL,
 )
 _UNBACKTICKED = re.compile(r"(?<!`)([A-Za-z_][A-Za-z0-9_]*)\s+\(`([A-Za-z0-9_./-]+\.py):(\d+(?:-\d+)?)`\)")
+_UNBACKTICKED_LEXICAL = re.compile(
+    r"(?<!`)[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]*\s+\(`[A-Za-z0-9_./-]+\.py:\d+(?:-\d+)?`\)"
+)
 
 #: One attribution as the document writes it: ``(symbol, location, span)``.
 Citation = tuple[str, str, tuple[int, ...]]
@@ -177,12 +181,22 @@ def _mention_defects(body: str) -> list[str]:
 def defects(document: str) -> list[str]:
     """Every reason the doc's attributions cannot resolve to one file at the cited line."""
     body = _body(document)
+    accepted = [(hit.start(), hit.end()) for hit in _CITATION.finditer(body)]
+    starts = {start for start, _end in accepted}
     offenders = [
         f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)"
-        for shape in _OTHER_SHAPES
-        for hit in shape.finditer(body)
+        for hit in _CANDIDATE_SYMBOL_PATH.finditer(body)
+        if hit.start() not in starts
     ]
+    for hit in _CANDIDATE_PATH_SYMBOL.finditer(body):
+        if any(start <= hit.start() < end for start, end in accepted):
+            continue
+        offenders.append(f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)")
     offenders.extend(_mention_defects(body))
+    offenders.extend(
+        f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)"
+        for hit in _UNBACKTICKED_LEXICAL.finditer(body)
+    )
     for hit in _UNBACKTICKED.finditer(body):
         symbol, location = hit.group(1), hit.group(2)
         matches = _tracked(location)
@@ -231,8 +245,8 @@ def main(argv: list[str]) -> int:
             return 1
         before = set(_INDEX_SYMBOL.findall(index_block(text)))
         after = set(_INDEX_SYMBOL.findall(render_index(text)))
-        cited = {symbol for symbol, _location, _span in citations(text)}
-        dropped = (before & cited) - after
+        body = _body(text)
+        dropped = {symbol for symbol in before - after if symbol in body}
         if dropped:
             print(f"render would drop cited index rows: {sorted(dropped)}")
             return 1

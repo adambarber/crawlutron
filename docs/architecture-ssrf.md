@@ -36,7 +36,7 @@ address". First match wins and `PUBLIC` is the fallback
 (`address_class.py:134-164`), so private/reserved are both "not PUBLIC".
 
 Proof: `tests/test_addresses.py:14-31` pins one representative per class
-(`127.0.0.1` is `LOOPBACK`); `tests/transport/test_ssrf.py:62` refuses every
+(`127.0.0.1` is `LOOPBACK`); the SSRF suite (`tests/transport/test_ssrf.py:62`) refuses every
 non-public address, and `tests/test_ssrf_route_subresources.py:20` covers
 route-level interception and hostname pinning.
 
