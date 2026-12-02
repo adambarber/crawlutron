@@ -195,12 +195,16 @@ def sleep_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
 def dead_marker_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """A ``real_sleeps`` marker in a module with no sleep at all under it names nothing.
 
-    A module's marked tests get real durations, so the marker is live only while the
-    file still has a duration to make real; a sleep whose delay is a parameter counts.
+    A marked test calling production code may sleep there, so only a marker on a
+    call-free assertion is provably dead.
     """
     if _any_sleeps(tree):
         return []
-    return [offender_at(path, node, _DEAD) for node, _parent in _marked_defs(tree)]
+    return [
+        offender_at(path, node, _DEAD)
+        for node, _parent in _marked_defs(tree)
+        if not any(isinstance(child, ast.Call) for child in ast.walk(node))
+    ]
 
 
 RULES = Registry(

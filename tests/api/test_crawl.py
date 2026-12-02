@@ -276,6 +276,7 @@ class TestMapApi(_AsgiEndpointTests):
 class TestShadowDomApi(_AsgiEndpointTests):
     """Shadow-DOM flattening via browser renderer (real camoufox)."""
 
+    @pytest.mark.real_sleeps
     @browser_integration_test
     async def test_v1_crawl_shadow_dom_flattened(self):
         # One real browser per test invocation, created and torn down on the
