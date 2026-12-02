@@ -37,8 +37,15 @@ def _content_types_xml(overrides):
     return b"".join(parts)
 
 
-def _make_docx():
-    """Build a minimal DOCX in memory."""
+def _make_docx(body: bytes | None = None):
+    """Build a minimal DOCX in memory; ``body`` replaces the default ``w:body`` content."""
+    if body is None:
+        body = (
+            b"<w:p><w:r><w:t>Hello World</w:t></w:r></w:p>"
+            b'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Heading One</w:t></w:r></w:p>'
+            b"<w:p><w:r><w:t>Bullet item</w:t></w:r></w:p>"
+            b"<w:tbl><w:tr><w:tc><w:t>Cell A1</w:t></w:tc><w:tc><w:t>Cell B1</w:t></w:tc></w:tr></w:tbl>"
+        )
     return _make_zip(
         _content_types_xml(
             [
@@ -56,12 +63,7 @@ def _make_docx():
         b"</Relationships>",
         b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        b"<w:body>"
-        b"<w:p><w:r><w:t>Hello World</w:t></w:r></w:p>"
-        b'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Heading One</w:t></w:r></w:p>'
-        b"<w:p><w:r><w:t>Bullet item</w:t></w:r></w:p>"
-        b"<w:tbl><w:tr><w:tc><w:t>Cell A1</w:t></w:tc><w:tc><w:t>Cell B1</w:t></w:tc></w:tr></w:tbl>"
-        b"</w:body>"
+        b"<w:body>" + body + b"</w:body>"
         b"</w:document>",
     )
 

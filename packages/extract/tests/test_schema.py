@@ -296,3 +296,32 @@ def test_schema_empty_document_no_records():
     result = _extract_schema(html, None, _f("t", ".missing"))
     assert result.records == ()
     assert result.quality == Quality.LOW
+
+
+def test_schema_record_selector_list_applies_every_selector():
+    """Every declared record selector produces records; the first is not the whole list."""
+    html = (
+        b"<div class='primary'><span class='title'>First</span></div>"
+        b"<div class='secondary'><span class='title'>Second</span></div>"
+    )
+    result = _extract_schema(html, ".primary, .secondary", _f("title", ".title"))
+    assert result.records == ({"title": "First"}, {"title": "Second"})
+
+
+def test_schema_field_selector_list_applies_every_selector():
+    """A later field selector can be the only one that matches in a record."""
+    html = b"<div class='record'><span class='heading'>Headline</span></div>"
+    result = _extract_schema(html, ".record", _f("title", ".title, .heading"))
+    assert result.records == ({"title": "Headline"},)
+
+
+def test_schema_empty_selector_declaration_is_refused():
+    """An empty selector declaration is a typed refusal at both doors, never an IndexError."""
+    html = b"<div class='record'><span class='title'>Hello</span></div>"
+    field_refusal = _extract_schema(html, ".record", _f("title", ""))
+    assert field_refusal.records == ()
+    assert field_refusal.quality == Quality.FAILED
+    assert "selector_invalid" in field_refusal.flags
+    record_refusal = _extract_schema(html, "", _f("title", ".title"))
+    assert record_refusal.records == ()
+    assert "selector_invalid" in record_refusal.flags

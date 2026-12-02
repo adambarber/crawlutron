@@ -156,8 +156,13 @@ def _docx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
     if not _check_no_dtd_or_entities(xml, flags):
         return None
     xml_str = xml.decode("utf-8", errors="replace")
+    # The table sweep owns every paragraph inside a w:tbl: a cell's w:p is table
+    # content, so the body sweep below must skip the spans the table sweep reads.
+    table_spans = [(match.start(), match.end()) for match in _WT_TBL_RE.finditer(xml_str)]
     parts: list[str] = []
     for para_match in _WT_PARA_RE.finditer(xml_str):
+        if any(start <= para_match.start() < end for start, end in table_spans):
+            continue
         para_xml = para_match.group(0)
         texts = _WT_TEXT_RE.findall(para_xml)
         if not texts:

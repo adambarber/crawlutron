@@ -10,9 +10,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import assert_never
 
+from crawlutron_extract.css_match import find_all_any
 from crawlutron_extract.css_select import (
+    SelectorChain,
     SelectorError,
-    find_all_any,
     parse_selector_list,
 )
 from crawlutron_extract.html_dom import DOMNode, build_dom
@@ -20,6 +21,9 @@ from crawlutron_extract.html_text import render_markdown
 from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.models import Extraction, Quality
 from safe_url import HostPolicy, admit_or_none
+
+#: One parsed selector chain, taken from the parser so the two cannot drift.
+_Chain = SelectorChain
 
 
 class FieldKind(StrEnum):
@@ -132,6 +136,14 @@ def _extract_field_value(
     assert_never(field.kind)
 
 
+def _selector_chains(selector: str) -> list[_Chain]:
+    """Every declared selector chain; an empty declaration is refused, never dropped."""
+    chains = parse_selector_list(selector)
+    if not chains:
+        raise SelectorError("empty selector declaration", selector)
+    return chains
+
+
 def extract_records(
     html: str | bytes,
     schema: Schema,
@@ -158,15 +170,15 @@ def extract_records(
             truncated=True,
         )
 
-    # Parse and validate all selectors first
-    field_selectors: list[list[tuple[list[tuple[str, ...]], str | None]]] = []
-    record_selector_chain: list[tuple[list[tuple[str, ...]], str | None]] | None = None
+    # Parse and validate every declared selector first. A selector list is a list of
+    # alternatives, so the WHOLE chain is applied below -- never its first entry.
+    field_selector_chains: list[list[_Chain]] = []
+    record_selector_chains: list[_Chain] | None = None
 
     try:
         if schema.record is not None:
-            record_selector_chain = parse_selector_list(schema.record)[0]
-        for field in schema.fields:
-            field_selectors.append(parse_selector_list(field.selector)[0])
+            record_selector_chains = _selector_chains(schema.record)
+        field_selector_chains = [_selector_chains(field.selector) for field in schema.fields]
     except SelectorError:
         return Extraction(
             quality=Quality.FAILED,
@@ -175,10 +187,10 @@ def extract_records(
         )
 
     # Find record nodes
-    if schema.record is None:
+    if record_selector_chains is None:
         record_nodes = [dom]
     else:
-        record_nodes = find_all_any(dom, [record_selector_chain])
+        record_nodes = find_all_any(dom, record_selector_chains)
 
     records: list[dict] = []
     records_truncated = False
@@ -201,7 +213,7 @@ def extract_records(
             if fields_added >= limits.max_fields_per_record:
                 fields_truncated = True
                 break
-            matches = find_all_any(record_node, [field_selectors[field_idx]])
+            matches = find_all_any(record_node, field_selector_chains[field_idx])
 
             if not matches:
                 if field.required:

@@ -428,3 +428,24 @@ def test_links_all_refused():
     assert len(result.links) == 0
     assert result.links_refused == 3
     assert "links_refused" in result.flags
+
+
+def test_markdown_over_the_cap_is_truncated_and_flagged():
+    """A markdown slice at max_markdown_chars must report itself as partial."""
+    html = b"<p>" + b"word " * 200 + b"</p>"
+    limits = ExtractLimits(max_markdown_chars=100)
+    result = extract(html, "text/html", limits=limits)
+    assert len(result.markdown) == limits.max_markdown_chars
+    assert result.truncated is True, "a capped markdown body is a partial record"
+    assert "markdown_capped" in result.flags
+
+
+def test_markdown_at_the_cap_is_not_flagged():
+    """Markdown exactly at the cap is whole: no flag, no truncated projection."""
+    html = b"<p>exact</p>"
+    whole = extract(html, "text/html")
+    limits = ExtractLimits(max_markdown_chars=len(whole.markdown))
+    result = extract(html, "text/html", limits=limits)
+    assert result.markdown == whole.markdown
+    assert result.truncated is False
+    assert "markdown_capped" not in result.flags

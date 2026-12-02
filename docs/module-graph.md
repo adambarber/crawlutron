@@ -1268,8 +1268,9 @@ graph LR
     _extract --> pdf_pass
     _extract --> text_format
     _html_common --> limits
+    css_match --> css_select
+    css_match --> html_dom
     css_select --> _select_common
-    css_select --> html_dom
     html_diagnostics --> _html_common
     html_diagnostics --> html_forms_frames
     html_diagnostics --> html_links
@@ -1294,6 +1295,7 @@ graph LR
     pagination --> _html_common
     pdf_pass --> limits
     pdf_pass --> pdfminer
+    schema --> css_match
     schema --> css_select
     schema --> html_dom
     schema --> html_text

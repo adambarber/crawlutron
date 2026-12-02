@@ -6,17 +6,22 @@ Refused inputs name the offending token; the cursor advances each iteration.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
+from typing import get_args, get_type_hints
 
 import pytest
 
+import crawlutron_extract
+from crawlutron_extract.css_match import find_all, matches_chain
 from crawlutron_extract.css_select import (
     SelectorError,
-    find_all,
-    matches_chain,
     parse_selector_list,
     validate_css,
 )
 from crawlutron_extract.html_dom import DOMNode
+from tests._walk_primitives import discovered_files
+
+_CHAIN_SHAPE = "list[tuple[list[tuple[str, ...]], str | None]]"
 
 REFUSED = ["//a[", "'unmatched", '"unmatched']
 ACCEPTED = ["[a^='v']", "[a$='v']", "[a*='v']", "[a='v']", '[a="v"]', "[a=v]", "[a]"]
@@ -295,3 +300,18 @@ def test_unsatisfiable_chain_over_a_deep_dom_terminates() -> None:
         current.add_child(child)
         current = child
     assert find_all(root, _chain(".absent .absent .absent")) == []
+
+
+def test_selector_chain_is_one_public_alias_of_the_parser_return() -> None:
+    """The parser's chain type is exported once, so callers cannot drift from it."""
+    from crawlutron_extract import schema
+
+    assert "SelectorChain" in crawlutron_extract.__all__
+    parser_return = get_type_hints(parse_selector_list)["return"]
+    # Identity, not equality: a re-spelled literal is structurally equal but a different alias.
+    assert get_args(parser_return)[0] is crawlutron_extract.SelectorChain
+    assert schema._Chain is crawlutron_extract.SelectorChain, "schema re-declared the chain type"
+    package = Path(crawlutron_extract.__file__).resolve().parent
+    sources = discovered_files(package, "*.py", include_content=True)
+    declaring = sorted(path.name for path, text in sources.items() if _CHAIN_SHAPE in text)
+    assert declaring == ["css_select.py"], f"the chain shape is re-declared in {declaring}"
