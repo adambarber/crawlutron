@@ -156,6 +156,18 @@ def test_a_backticked_escape_shape_is_a_defect(document: str) -> None:
     assert any("citation form" in offender for offender in defects(document)), defects(document)
 
 
+@pytest.mark.parametrize(
+    "document",
+    (
+        "`packages/core/src/crawlutron/transport/pinned_dns.py:187` build_pinned_request\n",
+        "`build_pinned_request` (packages/core/src/crawlutron/transport/pinned_dns.py:187)\n",
+    ),
+)
+def test_a_line_bearing_path_with_a_bare_token_is_a_defect(document: str) -> None:
+    """A bare path beside a symbol is an attribution in either order, not a loophole."""
+    assert any("citation form" in offender for offender in defects(document)), defects(document)
+
+
 def test_line_less_prose_is_not_an_attribution() -> None:
     """A bare identifier beside a path without a line is prose, not an attribution."""
     assert defects(f"Python (`{_MIDDLEWARE}`)\n") == []
@@ -179,7 +191,7 @@ def test_render_refuses_a_real_document_with_an_escape_shape(
     """A real doc with an escape shape cannot be laundered into a clean render."""
     target = tmp_path / "architecture-ssrf.md"
     target.write_text(
-        "build_pinned_request(`pinned_transport.py:54`)\n\n"
+        "build_pinned_request (packages/core/src/crawlutron/transport/pinned_dns.py:187)\n\n"
         "## Symbol index\n```\n| `build_pinned_request` | `pinned_transport.py` |\n```\n",
         encoding="utf-8",
     )

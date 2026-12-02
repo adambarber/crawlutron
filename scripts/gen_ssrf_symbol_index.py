@@ -26,19 +26,10 @@ _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _CITATION = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+\(`([A-Za-z0-9_./-]+\.py):(\d+)(?:-(\d+))?`\)")
 #: Every ``*.py`` mention, backticked or not, gated for resolution and span bounds.
 _MENTION = re.compile(r"`?([A-Za-z0-9_][A-Za-z0-9_./-]*\.py)(?::(\d+)(?:-(\d+))?)?`?")
-#: Any backticked identifier beside a backticked path, in either order.
-_CANDIDATE_SYMBOL_PATH = re.compile(
-    r"`[A-Za-z_][A-Za-z0-9_]*`.{0,16}?`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`",
-    re.DOTALL,
+_BEFORE_PATH = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<tick>`?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?P=tick)(?![A-Za-z0-9_=/.]).{0,16}$"
 )
-_CANDIDATE_PATH_SYMBOL = re.compile(
-    r"`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`.{0,16}?`[A-Za-z_][A-Za-z0-9_]*`",
-    re.DOTALL,
-)
-_UNBACKTICKED = re.compile(r"(?<!`)([A-Za-z_][A-Za-z0-9_]*)\s+\(`([A-Za-z0-9_./-]+\.py):(\d+(?:-\d+)?)`\)")
-_UNBACKTICKED_LEXICAL = re.compile(
-    r"(?<!`)[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]*\s+\(`[A-Za-z0-9_./-]+\.py:\d+(?:-\d+)?`\)"
-)
+_AFTER_PATH = re.compile(r"^.{0,16}?(?P<tick>`?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?P=tick)(?![A-Za-z0-9_=/.])")
 
 #: One attribution as the document writes it: ``(symbol, location, span)``.
 Citation = tuple[str, str, tuple[int, ...]]
@@ -178,33 +169,46 @@ def _mention_defects(body: str) -> list[str]:
     return out
 
 
+def _symbol_like(name: str, backticked: bool, relative: str, document: str) -> bool:
+    """Whether an adjacent identifier is a code symbol rather than a prose word."""
+    return (
+        backticked
+        or "_" in name
+        or bool(_defined_lines(relative, name))
+        or (HEADER in document and f"| `{name}` |" in index_block(document))
+    )
+
+
+def _shape_defects(document: str, body: str) -> list[str]:
+    """Every line-bearing path beside a symbol that is not the exact accepted form."""
+    accepted = [(hit.start(), hit.end()) for hit in _CITATION.finditer(body)]
+    out: list[str] = []
+    for hit in _MENTION.finditer(body):
+        if any(start <= hit.start() < end for start, end in accepted):
+            continue
+        location, start, end = hit.group(1), hit.group(2), hit.group(3)
+        before = _BEFORE_PATH.search(body[max(0, hit.start() - 80) : hit.start()])
+        after = _AFTER_PATH.match(body[hit.end() : hit.end() + 80])
+        if not (start or end) and not (
+            (before is not None and before.group("tick")) or (after is not None and after.group("tick"))
+        ):
+            continue
+        matches = _tracked(location)
+        if len(matches) != 1:
+            continue
+        for token in (before, after):
+            if token is not None and _symbol_like(
+                token.group("name"), bool(token.group("tick")), matches[0], document
+            ):
+                out.append(f"{token.group(0)!r} is not the one citation form; write `symbol` (`path:line`)")
+    return out
+
+
 def defects(document: str) -> list[str]:
     """Every reason the doc's attributions cannot resolve to one file at the cited line."""
     body = _body(document)
-    accepted = [(hit.start(), hit.end()) for hit in _CITATION.finditer(body)]
-    starts = {start for start, _end in accepted}
-    offenders = [
-        f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)"
-        for hit in _CANDIDATE_SYMBOL_PATH.finditer(body)
-        if hit.start() not in starts
-    ]
-    for hit in _CANDIDATE_PATH_SYMBOL.finditer(body):
-        if any(start <= hit.start() < end for start, end in accepted):
-            continue
-        offenders.append(f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)")
+    offenders = _shape_defects(document, body)
     offenders.extend(_mention_defects(body))
-    offenders.extend(
-        f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)"
-        for hit in _UNBACKTICKED_LEXICAL.finditer(body)
-    )
-    for hit in _UNBACKTICKED.finditer(body):
-        symbol, location = hit.group(1), hit.group(2)
-        matches = _tracked(location)
-        if len(matches) == 1 and (
-            _defined_lines(matches[0], symbol)
-            or (HEADER in document and f"| `{symbol}` |" in index_block(document))
-        ):
-            offenders.append(f"{hit.group(0)!r} is not the one citation form; write `symbol` (`path:line`)")
     for citation in citations(document):
         offenders.extend(_citation_defects(citation))
     return offenders
@@ -243,7 +247,7 @@ def main(argv: list[str]) -> int:
             for offender in offenders:
                 print(offender)
             return 1
-        before = set(_INDEX_SYMBOL.findall(index_block(text)))
+        before = set(_INDEX_SYMBOL.findall(index_block(text))) if HEADER in text else set()
         after = set(_INDEX_SYMBOL.findall(render_index(text)))
         body = _body(text)
         dropped = {symbol for symbol in before - after if symbol in body}
