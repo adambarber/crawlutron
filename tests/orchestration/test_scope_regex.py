@@ -8,7 +8,7 @@ import contextlib
 
 import pytest
 
-from crawlutron.admission.admission_links import compile_scope_pattern as compile_scope_pattern
+from crawlutron.admission.admission_scope import compile_scope_pattern as compile_scope_pattern
 
 
 @pytest.mark.parametrize("raw_len", [255, 256, 257])

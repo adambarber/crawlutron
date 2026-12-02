@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
 from crawlutron.admission.admission import normalize_sitemap_candidates
-from crawlutron.admission.admission_links import gather_robots_decisions
+from crawlutron.admission.admission_scope import gather_robots_decisions
 from crawlutron.admission.policy import DiscoveryFlags, discovery_flags
 from crawlutron.admission.render_options import policy_wants_html
 from crawlutron.config.settings import CrawlerSettings

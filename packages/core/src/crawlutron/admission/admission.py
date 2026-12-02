@@ -9,11 +9,10 @@ from typing import TYPE_CHECKING
 
 from crawlutron.admission.admission_links import (
     AdmissionOutcome,
-    LinkCandidate,
     admit_discovered_links,
-    compile_scope_pattern,
     remaining_page_capacity,
 )
+from crawlutron.admission.admission_scope import LinkCandidate, compile_scope_pattern
 from crawlutron.admission.policy import PolicyLike, PolicyTier, discovery_flags, read_policy
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
@@ -172,6 +171,12 @@ def record_cap_truncated(job: CrawlJobState) -> None:
     _record_cap_flag(job, "cap_truncated", logging.INFO, "job_runner_cap_truncated")
 
 
+def _record_cap_frontier(job: CrawlJobState) -> None:
+    """The frontier ceiling stopped discovery: distinct from ``cap_truncated`` (page cap)
+    so a caller can tell "we stopped discovering" from "the site ended"."""
+    _record_cap_flag(job, "cap_frontier", logging.INFO, "job_runner_cap_frontier")
+
+
 def record_cap_overcommitted(job: CrawlJobState) -> None:
     """The crawl was admitted past its cap; the overflow is reported, not refused."""
     _record_cap_flag(job, "cap_overcommitted", logging.WARNING, "job_runner_cap_overcommitted")
@@ -208,6 +213,8 @@ async def admit_job_links(
     )
     if outcome.cap_blocked:
         record_cap_truncated(job)
+    if outcome.cap_truncated:
+        _record_cap_frontier(job)
     return outcome
 
 

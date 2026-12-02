@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from crawlutron.admission.admission_links import gather_deadline_bounded
+from crawlutron.admission.admission_scope import gather_deadline_bounded
 from crawlutron.admission.payload_helpers import checked_payload_urls
 from crawlutron.admission.render_options import resolve_render_options
 from crawlutron.config.settings import CrawlerSettings

@@ -1,7 +1,10 @@
 """Discovered links commit in order and stop at remaining capacity."""
 
+from collections import deque
+
 import pytest
 
+from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from safe_url.normalized_url import NormalizedUrl
 from tests._admission_doubles import no_crawl_delay as _no_crawl_delay
 from tests._policy_factories import admit, canonical
@@ -200,13 +203,13 @@ class TestAPersistedScopeRestrictionFailsClosed:
     """
 
     def test_a_declared_pattern_that_cannot_compile_raises(self):
-        from crawlutron.admission.admission_links import compile_scope_pattern
+        from crawlutron.admission.admission_scope import compile_scope_pattern
 
         with pytest.raises(ValueError, match="scope_regex"):
             compile_scope_pattern("(((")
 
     def test_an_undeclared_pattern_still_means_no_restriction(self):
-        from crawlutron.admission.admission_links import compile_scope_pattern
+        from crawlutron.admission.admission_scope import compile_scope_pattern
 
         assert compile_scope_pattern(None) is None
         assert compile_scope_pattern("") is None
@@ -229,3 +232,21 @@ async def test_a_pre_known_duplicate_is_counted_not_silently_dropped():
         "a pre-known duplicate was dropped silently; duplicates_skipped underreports"
     )
     assert outcome.known_delta == frozenset()
+
+
+async def test_frontier_ceiling_stops_discovery_at_sentinel_reports_cap_truncated():
+    """max_pages=0 (unbounded sentinel) still bounds the frontier: discoveries
+    past MAX_FRONTIER_ENTRIES are refused and cap_truncated is set."""
+    links = [f"https://example.test/page-{i}" for i in range(MAX_FRONTIER_ENTRIES + 5)]
+    frontier: deque[NormalizedUrl] = deque()
+    outcome = await admit(
+        links,
+        frontier=frontier,
+        max_pages=0,
+        respect_robots=False,
+        source_depth=0,
+        max_depth=1,
+    )
+    assert outcome.cap_truncated is True
+    assert len(frontier) == MAX_FRONTIER_ENTRIES
+    assert outcome.accepted == MAX_FRONTIER_ENTRIES

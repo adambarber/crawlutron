@@ -373,7 +373,7 @@ Every value object validates in __post_init__:
 The gate owns the ramp privately. **No public reset; no caller mutation.**
 `CrawlState.ramp` is removed from the crawl state and
 internalized into AdmissionGate; the caller-overwrite bug this design exists
-to kill `_resource_admitted_batch` (`packages/core/src/crawlutron/orchestration/recursive.py:181`) growth/decay;
+to kill `_resource_admitted_batch` (`packages/core/src/crawlutron/orchestration/recursive.py:182`) growth/decay;
 structurally impossible because the caller holds no ramp reference.
 
 - **Initial ramp**: constructed from global_concurrency (the v1 default;

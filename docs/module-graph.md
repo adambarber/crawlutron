@@ -2,6 +2,7 @@
 graph LR
     crawlutron --> safety_egress_context
     admission_admission --> admission_admission_links
+    admission_admission --> admission_admission_scope
     admission_admission --> admission_policy
     admission_admission --> config_settings_cache
     admission_admission --> models_crawl_extraction_method
@@ -15,14 +16,19 @@ graph LR
     admission_admission --> host_policy
     admission_admission --> normalized_url
     admission_admission --> scope_match
-    admission_admission_links --> models_discovered_link
-    admission_admission_links --> models_json_value
+    admission_admission_links --> admission_admission_scope
     admission_admission_links --> safety_safe_regex
-    admission_admission_links --> storage_job_store
+    admission_admission_links --> vocabulary_limits
     admission_admission_links --> host_policy
     admission_admission_links --> normalized_url
     admission_admission_links --> scope_match
-    admission_admission_links --> url_redaction
+    admission_admission_scope --> models_discovered_link
+    admission_admission_scope --> models_json_value
+    admission_admission_scope --> safety_safe_regex
+    admission_admission_scope --> storage_job_store
+    admission_admission_scope --> host_policy
+    admission_admission_scope --> normalized_url
+    admission_admission_scope --> url_redaction
     admission_credentials --> models_credential
     admission_credentials --> safety_header_values
     admission_credentials --> host_policy
@@ -298,7 +304,7 @@ graph LR
     orchestration_admission_stall --> transport_results
     orchestration_admission_stall --> vocabulary_taxonomy
     orchestration_engine --> _time
-    orchestration_engine --> admission_admission_links
+    orchestration_engine --> admission_admission_scope
     orchestration_engine --> admission_payload_helpers
     orchestration_engine --> admission_policy
     orchestration_engine --> config_env
@@ -321,6 +327,7 @@ graph LR
     orchestration_engine --> host_policy
     orchestration_engine --> normalized_url
     orchestration_recursive --> admission_admission_links
+    orchestration_recursive --> admission_admission_scope
     orchestration_recursive --> models_crawl_result
     orchestration_recursive --> models_crawl_task
     orchestration_recursive --> orchestration_admission_stall
@@ -329,6 +336,7 @@ graph LR
     orchestration_recursive --> storage_result_store
     orchestration_recursive --> transport_results
     orchestration_recursive --> transport_scheduler
+    orchestration_recursive --> vocabulary_limits
     orchestration_recursive --> vocabulary_strategies
     orchestration_recursive --> vocabulary_taxonomy
     orchestration_recursive --> sensing_pressure_gates
@@ -337,7 +345,7 @@ graph LR
     orchestration_recursive --> safe_regex
     orchestration_recursive --> url_redaction
     orchestration_request_pipeline --> admission_admission
-    orchestration_request_pipeline --> admission_admission_links
+    orchestration_request_pipeline --> admission_admission_scope
     orchestration_request_pipeline --> admission_policy
     orchestration_request_pipeline --> admission_render_options
     orchestration_request_pipeline --> config_settings
@@ -615,7 +623,7 @@ graph LR
     service_policy_suggestions --> host_policy
     service_policy_suggestions --> normalized_url
     service_policy_suggestions --> url_redaction
-    service_render --> admission_admission_links
+    service_render --> admission_admission_scope
     service_render --> admission_payload_helpers
     service_render --> admission_render_options
     service_render --> config_settings

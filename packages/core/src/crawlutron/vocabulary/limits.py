@@ -30,6 +30,9 @@ DEFAULT_MAX_DISCOVERED_LINKS: int = 100
 # Hard cap on the field AND the default for the extreme /v1/map whole-site
 # discovery path (intentionally the maximum, not the conservative 100).
 MAX_DISCOVERED_LINKS: int = 2000
+# Frontier entry ceiling: drains each tick, so steady state never exceeds one
+# page's discovered-link budget; past it, discoveries truncate via cap_truncated.
+MAX_FRONTIER_ENTRIES: int = MAX_DISCOVERED_LINKS
 
 # Job-list pagination: limit held for the GET /v1/jobs slice. `offset` is
 # caller-chosen and unbounded; only the page keeps a default and a cap.

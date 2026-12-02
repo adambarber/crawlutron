@@ -13,9 +13,9 @@ from typing import Protocol, cast
 from crawlutron.admission.admission_links import (
     AdmittedLink,
     admit_discovered_links,
-    gather_robots_decisions,
     remaining_page_capacity,
 )
+from crawlutron.admission.admission_scope import gather_robots_decisions
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.orchestration.admission_stall import (
@@ -32,6 +32,7 @@ from crawlutron.runtime.metrics import MetricsStore, get_metrics
 from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport.results import failed_result_for
 from crawlutron.transport.scheduler import DomainScheduler
+from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from crawlutron.vocabulary.strategies import BROWSER_STRATEGIES
 from crawlutron.vocabulary.taxonomy import is_transient_classification
 from crawlutron_admit import AdmissionRefused, Count, LaneId, Want
@@ -187,7 +188,10 @@ async def _resource_admitted_batch(
     metrics.resource_memory_utilization = run.resource_gate.memory_ratio()
     metrics.resource_cpu_utilization = run.resource_gate.cpu_ratio()
     remaining = remaining_page_capacity(state.page_count, run.max_pages)
-    take = len(state.frontier) if remaining is None else min(len(state.frontier), remaining)
+    if remaining is None:
+        take = min(len(state.frontier), MAX_FRONTIER_ENTRIES)
+    else:
+        take = min(len(state.frontier), remaining)
     http_items, browser_items = _take_and_bucket(state.frontier, run.scheduler, take)
     want = Want.of(general=Count(len(http_items)), heavy=Count(len(browser_items)))
     stack = AsyncExitStack()
@@ -252,6 +256,7 @@ class CrawlState:
     known: set[NormalizedUrl]
     page_count: int = 0
     transient_requeues: dict[NormalizedUrl, int] = field(default_factory=dict)
+    cap_truncated: bool = False
 
     def make_admitted_task(self, link: AdmittedLink) -> tuple[int, CrawlTask]:
         task = CrawlTask(
@@ -343,6 +348,8 @@ async def _expand_recursive_result(
     # The delta is the primary path: unioning it copies nothing whole.
     # The max-depth early return yields an empty delta, a no-op here.
     state.known |= outcome.known_delta
+    if outcome.cap_truncated:
+        state.cap_truncated = True
 
 
 async def commit_recursive_results(
