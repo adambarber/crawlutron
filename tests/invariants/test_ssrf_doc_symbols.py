@@ -168,6 +168,29 @@ def test_a_line_bearing_path_with_a_bare_token_is_a_defect(document: str) -> Non
     assert any("citation form" in offender for offender in defects(document)), defects(document)
 
 
+@pytest.mark.parametrize(
+    "document",
+    (
+        "`packages/core/src/crawlutron/transport/pinned_dns.py:187` RedirectChain\n",
+        "RedirectChain (packages/core/src/crawlutron/transport/pinned_dns.py:187)\n",
+        "RedirectWalker (packages/core/src/crawlutron/transport/pinned_dns.py:187)\n",
+    ),
+)
+def test_a_camel_case_symbol_beside_a_path_is_a_defect(document: str) -> None:
+    """A bare CamelCase token is symbol-like, including a retired RedirectChain."""
+    assert any("citation form" in offender for offender in defects(document)), defects(document)
+
+
+def test_lowercase_prose_is_not_an_attribution() -> None:
+    """Lowercase prose beside a path is not a symbol citation."""
+    assert defects("resolver fault (`packages/core/src/crawlutron/transport/pinned_dns.py:200-203`)\n") == []
+
+
+def test_a_missing_index_fence_is_a_defect_not_a_crash() -> None:
+    """A header without its fence is reported as a document defect."""
+    assert defects("## Symbol index\n")
+
+
 def test_line_less_prose_is_not_an_attribution() -> None:
     """A bare identifier beside a path without a line is prose, not an attribution."""
     assert defects(f"Python (`{_MIDDLEWARE}`)\n") == []
@@ -191,13 +214,13 @@ def test_render_refuses_a_real_document_with_an_escape_shape(
     """A real doc with an escape shape cannot be laundered into a clean render."""
     target = tmp_path / "architecture-ssrf.md"
     target.write_text(
-        "build_pinned_request (packages/core/src/crawlutron/transport/pinned_dns.py:187)\n\n"
-        "## Symbol index\n```\n| `build_pinned_request` | `pinned_transport.py` |\n```\n",
+        "RedirectChain (packages/core/src/crawlutron/transport/pinned_dns.py:187)\n\n"
+        "## Symbol index\n```\n| `RedirectChain` | `pinned_dns.py` |\n```\n",
         encoding="utf-8",
     )
     monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
     assert main(["--render"]) == 1
-    assert "| `build_pinned_request` |" in read_file_text(target)
+    assert "| `RedirectChain` |" in read_file_text(target)
 
 
 def test_render_refuses_to_repair_a_document_with_defects(

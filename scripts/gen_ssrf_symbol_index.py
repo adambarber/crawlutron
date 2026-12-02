@@ -173,6 +173,7 @@ def _symbol_like(name: str, backticked: bool, relative: str, document: str) -> b
     """Whether an adjacent identifier is a code symbol rather than a prose word."""
     return (
         backticked
+        or (name[0].isupper() and any(char.isupper() for char in name[1:]))
         or "_" in name
         or bool(_defined_lines(relative, name))
         or (HEADER in document and f"| `{name}` |" in index_block(document))
@@ -206,7 +207,10 @@ def _shape_defects(document: str, body: str) -> list[str]:
 
 def defects(document: str) -> list[str]:
     """Every reason the doc's attributions cannot resolve to one file at the cited line."""
-    body = _body(document)
+    try:
+        body = _body(document)
+    except ValueError as error:
+        return [str(error)]
     offenders = _shape_defects(document, body)
     offenders.extend(_mention_defects(body))
     for citation in citations(document):
