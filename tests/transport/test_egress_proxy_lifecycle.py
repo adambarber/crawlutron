@@ -8,9 +8,17 @@ import pytest
 
 from crawlutron.runtime import process_state
 from crawlutron.transport.egress_proxy import serve_proxy
+from crawlutron_admit import Count, Duration, Grace, NamedRegistry, TaskScope
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
 _OWNER = "crawlutron.transport.egress_proxy"
+
+
+def _scope() -> TaskScope:
+    """The designed lifecycle door: a lease-free scope for the server's one task."""
+    return TaskScope.process(
+        registry=NamedRegistry(name="egress", limit=Count(1), retry_after=Duration(0.1)), grace=Grace(0.1)
+    )
 
 
 async def test_serve_forever_shutdown_drops_the_registration() -> None:
@@ -18,8 +26,9 @@ async def test_serve_forever_shutdown_drops_the_registration() -> None:
     assert not process_state.owner_has_state(_OWNER)
     server = await serve_proxy(policy=UNRESTRICTED_HOST_POLICY)
     assert process_state.owner_has_state(_OWNER)
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(server.serve_forever(), 0.05)
+    async with _scope() as scope:
+        scope.spawn_now(server.serve_forever)
+        await asyncio.sleep(0)
     assert not server.is_live
     assert not process_state.owner_has_state(_OWNER)
     process_state.reset_all_process_state()
@@ -96,8 +105,9 @@ async def test_serve_forever_owns_the_single_close(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(asyncio.Server, "close", spy_close)
     monkeypatch.setattr(asyncio.Server, "wait_closed", spy_wait)
 
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(server.serve_forever(), 0.05)
+    async with _scope() as scope:
+        scope.spawn_now(server.serve_forever)
+        await asyncio.sleep(0)
     process_state.reset_all_process_state()
 
     closes = [entry for entry in calls if entry[0] == "close"]

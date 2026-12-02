@@ -78,7 +78,7 @@ class TestPurgeNeverDropsAnInUseGate:
                 # amortized purge over the held record.
                 for _ in range(COOLDOWN_PURGE_INTERVAL):
                     scheduler.set_domain_cooldown("other.test", 1.0)
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
             in_flight -= 1
             return engine_result(job.url.raw, "rendered")
 

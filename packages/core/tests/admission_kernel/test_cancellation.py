@@ -45,7 +45,7 @@ async def test_pre_lease_cancellation_releases_nothing() -> None:
     parked = asyncio.create_task(_park(gate, want))
     holder_cm = gate.admit(want)
     holder_grant = await holder_cm.__aenter__()  # ceiling=1, held
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
     assert not parked.done()  # genuinely parked for capacity
     parked.cancel()  # cancel the pre-lease park
     with pytest.raises(asyncio.CancelledError):

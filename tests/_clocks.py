@@ -33,8 +33,8 @@ _REAL_ASYNCIO_SLEEP = asyncio.sleep
 def arrange_clock(start: float = 1000.0) -> tuple[ClockState, Clock]:
     """A wall clock the test owns and advances: state handle + monotonic clock.
 
-    For constructing stale/future state (TTL expiry, cooldown windows) -- never
-    for asserting on elapsed wall time; that is what ``wall_assertion`` marks.
+    For constructing stale/future state (TTL expiry, cooldown windows) -- never for
+    asserting on elapsed time, which no marker sanctions (test_no_timing_assertions.py).
     """
     state: ClockState = {"now": start}
 

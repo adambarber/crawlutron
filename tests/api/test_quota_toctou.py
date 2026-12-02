@@ -51,9 +51,8 @@ def _instrument(store, original, pinned):
             state["overlapped"] = True
         state["counting"] = True
         try:
-            # Long enough that the loop definitely runs the other admit
-            # while this count is open; a serialized admit cannot overlap.
-            await asyncio.sleep(0.01)
+            # One scheduling turn: the loop runs the other admit while this count is open.
+            await asyncio.sleep(0)
             return await original(caller_id)
         finally:
             state["counting"] = False
