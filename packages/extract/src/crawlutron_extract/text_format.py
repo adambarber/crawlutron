@@ -26,6 +26,8 @@ __all__ = ["extract_text_format"]
 
 #: DOCTYPE must be refused: never expand external entities (XML bomb).
 _DOCTYPE_RE = re.compile(r"<!DOCTYPE\s", re.IGNORECASE)
+_JSON_DEPTH_REFUSED_FLAG = "json_depth_refused"
+_JSON_PARSE_ERROR_FLAG = "json_parse_error"
 
 
 def extract_text_format(
@@ -125,7 +127,7 @@ def _admit_json_body(content: str, limits, flags: list[str]) -> tuple[object | N
         return parse_json(content, max_bytes=limits.max_input_bytes, max_depth=MAX_JSON_DEPTH), ""
     except JsonRefused as refusal:
         if refusal.reason == DEPTH_REFUSED:
-            return None, "json_depth_refused"
+            return None, _JSON_DEPTH_REFUSED_FLAG
     parsed: list[object] = []
     for raw in content.splitlines():
         line = raw.strip()
@@ -135,11 +137,11 @@ def _admit_json_body(content: str, limits, flags: list[str]) -> tuple[object | N
             parsed.append(parse_json(line, max_bytes=limits.max_input_bytes))
         except JsonRefused as refusal:
             if refusal.reason == DEPTH_REFUSED:
-                return None, "json_depth_refused"
+                return None, _JSON_DEPTH_REFUSED_FLAG
             flags.append("jsonl_parse_error")
             break
     if not parsed:
-        return None, "json_parse_error"
+        return None, _JSON_PARSE_ERROR_FLAG
     flags.append("jsonl_format")
     return parsed, ""
 

@@ -69,7 +69,13 @@ def test_a_blank_env_knob_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_mcp_app_parses_through_the_shared_client_flags() -> None:
     """Drift pin: the app's parser is the shared flags, never a re-typed copy."""
-    source = pathlib.Path("apps/mcp/src/crawlutron_mcp_app/__main__.py").read_text(encoding="utf-8")
+    source = next(
+        iter(
+            discovered_files(
+                REPO_ROOT / "apps/mcp/src/crawlutron_mcp_app", "__main__.py", include_content=True
+            ).values()
+        )
+    )
     calls = [
         node
         for node in ast.walk(ast.parse(source))
@@ -91,10 +97,10 @@ def test_every_single_command_app_builds_its_parser_through_the_door() -> None:
     every single-command entry point is the one shared builder plus declared flags.
     """
     offenders: list[str] = []
-    for path in discovered_files(REPO_ROOT / "apps", "*.py"):
+    for path, content in discovered_files(REPO_ROOT / "apps", "*.py", include_content=True).items():
         if "__pycache__" in path.parts or path.parent.name == "crawlutron_cli":
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = ast.parse(content)
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Call)
@@ -106,9 +112,9 @@ def test_every_single_command_app_builds_its_parser_through_the_door() -> None:
     assert not offenders, f"hand-built console parsers: {offenders} -- use crawlutron.console"
 
 
-def _connection_env_reads(path: pathlib.Path) -> list[str]:
+def _connection_env_reads(path: pathlib.Path, content: str) -> list[str]:
     """The ``os.environ.get``/``os.getenv`` reads of a connection knob, by line."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = ast.parse(content)
     found: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not node.args:
@@ -129,15 +135,24 @@ def test_the_connection_env_is_read_in_exactly_one_home() -> None:
     offenders: list[str] = []
     roots = [REPO_ROOT / "apps", REPO_ROOT / "packages/core/src/crawlutron"]
     for root in roots:
-        for path in discovered_files(root, "*.py"):
+        for path, content in discovered_files(root, "*.py", include_content=True).items():
             if "__pycache__" in path.parts or path.as_posix().endswith(_CONNECTION_HOME):
                 continue
-            offenders.extend(_connection_env_reads(path))
+            offenders.extend(_connection_env_reads(path, content))
     assert not offenders, (
         f"the connection env is read outside {_CONNECTION_HOME}: {offenders} -- "
         f"call resolve_base_url/resolve_api_key instead"
     )
-    assert _connection_env_reads(pathlib.Path(_CONNECTION_HOME)), "the connection home reads no env at all"
+    home = next(
+        iter(
+            discovered_files(
+                REPO_ROOT / "packages/core/src/crawlutron", "console.py", include_content=True
+            ).values()
+        )
+    )
+    assert _connection_env_reads(pathlib.Path(_CONNECTION_HOME), home), (
+        "the connection home reads no env at all"
+    )
 
 
 def test_the_shared_parser_is_the_one_argparse_door() -> None:

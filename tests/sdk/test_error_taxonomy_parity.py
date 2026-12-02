@@ -39,7 +39,10 @@ def refusal_statuses() -> dict[int, str | None]:
     its status with ``code=None``: coverage still matters, the code is not fixed.
     """
     found: dict[int, str | None] = {}
-    for cls in [node for node in ast.parse((CORE_SOURCE / "service/errors.py").read_text()).body]:
+    errors_source = next(
+        iter(discovered_files(CORE_SOURCE / "service", "errors.py", include_content=True).values())
+    )
+    for cls in [node for node in ast.parse(errors_source).body]:
         if not isinstance(cls, ast.ClassDef):
             continue
         for call in ast.walk(cls):
