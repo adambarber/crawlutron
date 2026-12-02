@@ -25,8 +25,8 @@ from safe_url.normalized_url import NormalizedUrl
 
 __all__ = ["WatchStore"]
 
-# One sweep tick claims at most this many due watches; derived from max_batch_size
-# (50). Operator-configurable via CRAWLUTRON_WATCH_SWEEP_BATCH_SIZE (>= 1).
+# One sweep tick claims at most this many due watches. Independent operator knob,
+# default 50 (matches the crawl batch default for familiarity; the two never move together).
 _WATCH_SWEEP_BATCH_SIZE = get_env_int("CRAWLUTRON_WATCH_SWEEP_BATCH_SIZE", 50, lo=1)
 
 
@@ -134,8 +134,8 @@ class WatchStore(CoordinationStore):
         return int(row[0])
 
     def sweep_batch_size(self) -> int:
-        """How many due watches one sweep pass may claim at most; the remainder
-        waits for the next tick. Derived from max_batch_size (50), operator-configurable."""
+        """How many due watches one sweep pass may claim at most. Independent
+        operator knob, default 50, bounded >= 1; never derived from max_batch_size."""
         return _WATCH_SWEEP_BATCH_SIZE
 
     def delete(self, watch_id: str) -> bool:
