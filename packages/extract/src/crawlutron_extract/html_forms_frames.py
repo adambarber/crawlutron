@@ -119,6 +119,12 @@ class FormFrameCollector:
         self._forms.append(form)
         return True
 
+    def add_forms(self, forms: list[dict]) -> None:
+        """Admit nested forms through the same ceiling, stopping at the first refusal."""
+        for form in forms:
+            if not self.add_form(form):
+                return
+
     def add_field(self, field: dict) -> bool:
         """Admit one field through the host form's max_fields_per_record ceiling.
 

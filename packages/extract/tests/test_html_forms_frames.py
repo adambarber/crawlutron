@@ -154,6 +154,32 @@ def test_srcdoc_nested_frames_enter_the_same_capped_door():
     assert len(extract(_srcdoc_iframes(150), "text/html").frames) == 100
 
 
+def test_srcdoc_forms_and_tables_merge_into_the_parent():
+    """A form and a table inside srcdoc are merged, not silently dropped."""
+    inner = b"<form action='/nested'><input name='q'></form><table><tr><td>cell</td></tr></table>"
+    escaped = (
+        inner.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
+    )
+    html = b'<iframe srcdoc="' + escaped + b'"></iframe>'
+    result = extract(html, "text/html")
+    assert len(result.forms) == 1
+    assert result.forms[0]["action"] == "/nested"
+    assert result.tables
+
+
+def test_srcdoc_forms_over_the_cap_report_truncation():
+    """150 forms inside srcdoc are capped AND reported, never silently dropped."""
+    forms = b"".join(b'<form action="/%d"><input name="q"></form>' % index for index in range(150))
+    escaped = (
+        forms.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
+    )
+    html = b'<iframe srcdoc="' + escaped + b'"></iframe>'
+    result = extract(html, "text/html")
+    assert len(result.forms) == 100
+    assert result.truncated is True
+    assert "forms_capped" in result.flags
+
+
 def test_collector_frame_path_is_capped_too():
     """The collector's own start-tag path enters the same capped frame door."""
     collector = FormFrameCollector(ExtractLimits())
