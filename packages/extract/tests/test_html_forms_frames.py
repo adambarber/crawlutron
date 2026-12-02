@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from crawlutron_extract import Quality, extract
+from crawlutron_extract import ExtractLimits, Quality, extract
+from crawlutron_extract.html_forms_frames import FormFrameCollector
 
 
 def _field_from_html(html: bytes) -> dict:
@@ -118,3 +119,45 @@ def test_quality_medium_with_form():
     html = b'<p>body</p><form><input name="q"></form>'
     result = extract(html, "text/html")
     assert result.quality == Quality.MEDIUM
+
+
+def _iframes(count: int) -> bytes:
+    """count iframes on one page, each with a distinguishable src."""
+    return b"".join(b'<iframe src="https://example.com/%d"></iframe>' % index for index in range(count))
+
+
+def _srcdoc_iframes(count: int) -> bytes:
+    """One document whose single outer iframe carries count nested iframes."""
+    inner = _iframes(count)
+    escaped = (
+        inner.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
+    )
+    return b'<iframe srcdoc="' + escaped + b'"></iframe>'
+
+
+def test_frame_cap_applies_on_the_main_html_path():
+    """150 iframes through the main parse path yield exactly max_frames frames."""
+    frames = extract(_iframes(150), "text/html").frames
+    assert len(frames) == 100
+
+
+def test_frame_cap_boundary_is_exact():
+    """At the cap every frame survives; one past it drops the surplus, no off-by-one."""
+    at_cap = extract(_iframes(100), "text/html").frames
+    over_cap = extract(_iframes(101), "text/html").frames
+    assert [frame["src"] for frame in at_cap] == [f"https://example.com/{index}" for index in range(100)]
+    assert len(over_cap) == 100
+
+
+def test_srcdoc_nested_frames_enter_the_same_capped_door():
+    """Nested srcdoc frames cannot push the total past max_frames."""
+    assert len(extract(_srcdoc_iframes(150), "text/html").frames) == 100
+
+
+def test_collector_frame_path_is_capped_too():
+    """The collector's own start-tag path enters the same capped frame door."""
+    collector = FormFrameCollector(ExtractLimits())
+    for index in range(150):
+        collector.handle_starttag("iframe", {"src": f"https://example.com/{index}"})
+    _, frames, _ = collector.result()
+    assert len(frames) == 100
