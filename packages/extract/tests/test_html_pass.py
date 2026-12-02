@@ -11,6 +11,7 @@ import html.parser as html_parser
 import pytest
 
 from crawlutron_extract import ExtractLimits, Quality, extract
+from crawlutron_extract.html_tables import TableCollector
 
 
 def test_basic_html_text_and_markdown():
@@ -449,3 +450,42 @@ def test_markdown_at_the_cap_is_not_flagged():
     assert result.markdown == whole.markdown
     assert result.truncated is False
     assert "markdown_capped" not in result.flags
+
+
+def test_colspan_bomb_honours_col_cap():
+    """60-byte colspan bomb must honour max_table_cols, not the declared span."""
+    limits = ExtractLimits(max_table_cols=100)
+    html = b'<table><tr><td colspan="3000000">x</td></tr></table>'
+    result = extract(html, "text/html", limits=limits)
+    assert len(result.tables[0][0]) == 100
+    assert "table_grid_degraded" in result.flags
+
+
+def test_rowspan_bomb_bounds_row_booking():
+    """Declared rowspan beyond max_table_rows must bound the occupied booking."""
+    limits = ExtractLimits(max_table_rows=10)
+    collector = TableCollector(limits)
+    collector.handle_starttag("table", {})
+    collector.handle_starttag("tr", {})
+    collector.handle_starttag("td", {"rowspan": "3000000"})
+    collector.handle_data("x")
+    collector.handle_endtag("td")
+    collector.handle_endtag("tr")
+    collector.handle_endtag("table")
+    assert max(collector._occupied) <= limits.max_table_rows
+    assert len(collector._occupied) <= limits.max_table_rows + 1
+
+
+def test_colspan_booking_bounded_by_col_cap():
+    """Declared colspan beyond max_table_cols must bound the occupied columns."""
+    limits = ExtractLimits(max_table_cols=5)
+    collector = TableCollector(limits)
+    collector.handle_starttag("table", {})
+    collector.handle_starttag("tr", {})
+    collector.handle_starttag("td", {"colspan": "3000000"})
+    collector.handle_data("x")
+    collector.handle_endtag("td")
+    collector.handle_endtag("tr")
+    collector.handle_endtag("table")
+    occupied_cols = {c for s in collector._occupied.values() for c in s}
+    assert max(occupied_cols) < limits.max_table_cols
