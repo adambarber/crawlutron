@@ -85,6 +85,20 @@ def test_a_path_first_citation_is_a_defect() -> None:
     assert any("citation form" in offender for offender in offenders), offenders
 
 
+@pytest.mark.parametrize(
+    "document",
+    (
+        f"`reject_hostile_origin` (`{_MIDDLEWARE}`)\n",
+        f"`reject_hostile_origin`(`{_MIDDLEWARE}:54`)\n",
+        f"`reject_hostile_origin` (`{_MIDDLEWARE}`):54\n",
+        f"reject_hostile_origin (`{_MIDDLEWARE}:54-73`)\n",
+    ),
+)
+def test_an_escape_shaped_attribution_is_a_defect(document: str) -> None:
+    """A wrong-space, post-paren line, missing line, or unbackticked symbol must red."""
+    assert any("citation form" in offender for offender in defects(document)), defects(document)
+
+
 @pytest.mark.parametrize("symbol", ("apply_credentials", "origin_allowed", "origin_of"))
 def test_each_formerly_skipped_attribution_is_in_the_index(symbol: str) -> None:
     """The three attributions the basename map dropped (two ambiguous, one misformed)
@@ -108,6 +122,22 @@ def test_the_render_mode_writes_the_document(tmp_path: pathlib.Path, monkeypatch
     assert main(["--render"]) == 0
     assert index_block(read_file_text(target)) == index_block(_document())
     assert main([]) == 0
+
+
+def test_render_refuses_to_repair_a_document_with_defects(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--render must not report success while leaving a doc that still reds."""
+    target = tmp_path / "architecture-ssrf.md"
+    target.write_text(f"`reject_hostile_origin` (`{_MIDDLEWARE}`)\n", encoding="utf-8")
+    monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
+    assert main(["--render"]) == 1
+    assert read_file_text(target) == f"`reject_hostile_origin` (`{_MIDDLEWARE}`)\n"
+
+
+def test_the_rendered_index_marks_an_unresolved_attribution_loudly() -> None:
+    """An ambiguous citation becomes a visible unresolved row, never a silent omission."""
+    assert "**unresolved: credentials.py**" in render_index("`apply_credentials` (`credentials.py:49`)\n")
 
 
 def test_a_stale_citation_is_flagged() -> None:

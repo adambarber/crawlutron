@@ -23,13 +23,17 @@ _SOURCES = ("packages", "apps", "scripts", "tests")
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 #: The one accepted form: ``symbol`` immediately before ``(path:line)``.
-_CITATION = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+\(`([A-Za-z0-9_./-]+\.py)(?::(\d+)(?:-(\d+))?)?`\)")
+_CITATION = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+\(`([A-Za-z0-9_./-]+\.py):(\d+)(?:-(\d+))?`\)")
 #: Every ``*.py`` mention, backticked or not, gated for resolution and span bounds.
 _MENTION = re.compile(r"`?([A-Za-z0-9_][A-Za-z0-9_./-]*\.py)(?::(\d+)(?:-(\d+))?)?`?")
 #: Other attribution shapes: path-first, and the prose ``in`` connector.
 _OTHER_SHAPES = (
     re.compile(r"`([A-Za-z0-9_./-]+\.py)(?::\d+(?:-\d+)?)?`\s*\(?`([A-Za-z_][A-Za-z0-9_]*)`"),
     re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+in\s+`([A-Za-z0-9_./-]+\.py)(?::\d+(?:-\d+)?)?`"),
+    re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\s*\(`[A-Za-z0-9_./-]+\.py`\)"),
+    re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\(`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`\)"),
+    re.compile(r"`[A-Za-z_][A-Za-z0-9_]*`\s+\(`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`\):\d+(?:-\d+)?"),
+    re.compile(r"(?<!`)[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]*\s+\(`[A-Za-z0-9_./-]+\.py(?::\d+(?:-\d+)?)?`\)"),
 )
 
 #: One attribution as the document writes it: ``(symbol, location, span)``.
@@ -191,6 +195,8 @@ def render_index(document: str) -> str:
         matches = _tracked(location)
         if len(matches) == 1:
             pairs.add((symbol, matches[0]))
+        else:
+            pairs.add((symbol, f"**unresolved: {location}**"))
     rows.extend(f"| `{symbol}` | `{relative}` |" for symbol, relative in sorted(pairs))
     return "\n".join(rows)
 
@@ -208,12 +214,16 @@ def render_into(document: str) -> str:
 def main(argv: list[str]) -> int:
     """Print the rendered index and the defects, or rewrite the doc with ``--render``."""
     text = read_file_text(DOC)
+    offenders = defects(text)
     if "--render" in argv:
+        if offenders:
+            for offender in offenders:
+                print(offender)
+            return 1
         pathlib.Path(DOC).write_text(render_into(text), encoding="utf-8")
         print(f"rewrote {DOC}")
         return 0
     print(render_index(text))
-    offenders = defects(text)
     for offender in offenders:
         print(offender)
     return 1 if offenders else 0
