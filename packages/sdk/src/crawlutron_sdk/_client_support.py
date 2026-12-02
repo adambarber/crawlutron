@@ -37,6 +37,16 @@ def retry_wait(response: httpx.Response) -> float:
     return max(0.0, min(wait_seconds, 30.0))
 
 
+#: Methods a 429/503 answer may be re-sent for: replaying one creates nothing, so
+#: the same request twice is the same request. A POST is answered exactly once.
+IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "DELETE"})
+
+
+def retry_gate(method: str, response: httpx.Response) -> bool:
+    """Whether a 429/503 answer to ``method`` earns another send (idempotent only)."""
+    return method.upper() in IDEMPOTENT_METHODS and response.status_code in (429, 503)
+
+
 def payload_dict(payload: object) -> dict[str, object]:
     """Serialize a pydantic model to a plain JSON-ready dictionary."""
     dump = getattr(payload, "model_dump", None)

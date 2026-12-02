@@ -117,7 +117,7 @@ class CrawlutronClient(_ClientBase):
             except httpx.HTTPError as error:
                 raise self._transport_error(error) from error
 
-        return await self._retry_async(send)
+        return await self._retry_async(send, method)
 
     async def _request_within(self, path: str, remaining: float) -> httpx.Response:
         """One GET bounded by the budget time still unspent."""
@@ -129,7 +129,7 @@ class CrawlutronClient(_ClientBase):
             except httpx.HTTPError as error:
                 raise self._transport_error(error) from error
 
-        return await self._retry_async(send)
+        return await self._retry_async(send, "GET")
 
     async def crawl(self, payload: CrawlRequest) -> CrawlResponse:
         """Synchronous crawl door: returns the unified crawl response."""
@@ -319,7 +319,7 @@ class CrawlutronClientSync(_ClientBase):
             except httpx.HTTPError as error:
                 self._transport_failure(error)
 
-        return self._retry(send, self._timing.sleep)
+        return self._retry(send, self._timing.sleep, method)
 
     def _request_within(self, path: str, remaining: float) -> httpx.Response:
         """One GET bounded by the budget time still unspent."""
@@ -331,7 +331,7 @@ class CrawlutronClientSync(_ClientBase):
             except httpx.HTTPError as error:
                 self._transport_failure(error)
 
-        return self._retry(send, self._timing.sleep)
+        return self._retry(send, self._timing.sleep, "GET")
 
     def crawl(self, payload: CrawlRequest) -> CrawlResponse:
         response = self._request("POST", "/v1/crawl", json=payload_dict(payload))

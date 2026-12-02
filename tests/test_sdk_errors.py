@@ -142,7 +142,7 @@ def test_malformed_error_body_keeps_the_http_status():
 
 
 def test_retry_wait_is_clamped(monkeypatch: pytest.MonkeyPatch):
-    """429 Retry-After is clamped to 30 seconds without a wall-clock sleep."""
+    """A read's 429 Retry-After clamps to 30 seconds without a wall-clock sleep."""
     waits: list[float] = []
 
     def capture(seconds: float) -> None:
@@ -151,7 +151,7 @@ def test_retry_wait_is_clamped(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("time.sleep", capture)
     with _sync_client(lambda request: httpx.Response(429, headers={"Retry-After": "9999"})) as client:
         with pytest.raises(CrawlutronTooManyRequestsError):
-            client.admit(AdmitRequest(url="https://example.com/"))
+            client.capabilities()
     assert waits == [30.0, 30.0, 30.0]
 
 
@@ -188,5 +188,5 @@ def test_retry_wait_requires_finite_and_clamps_to_bounds(header, expected, monke
     monkeypatch.setattr("time.sleep", lambda s: captured.append(s))
     with _sync_client(lambda request: httpx.Response(429, headers={"Retry-After": header})) as client:
         with pytest.raises(CrawlutronTooManyRequestsError):
-            client.admit(AdmitRequest(url="https://example.com/"))
+            client.capabilities()
     assert captured == [expected] * 3
