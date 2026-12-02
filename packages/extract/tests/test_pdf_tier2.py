@@ -21,6 +21,16 @@ def _assert_below_floor(result) -> None:
     assert "pdf_tier2" not in result.flags
 
 
+def test_pdf_tier2_capped_rescue_reports_truncation(monkeypatch):
+    """A capped tier-2 rescue with text keeps the page verdict, not just the flag."""
+    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object(), object()]))
+    monkeypatch.setattr(pdf_pass, "_tier2_page", lambda page: ("readable page text", [], False))
+    result = extract(_pdf("jo.pdf"), "application/pdf", limits=ExtractLimits(max_pdf_pages=1))
+    assert result.truncated is True
+    assert "pdf_pages_capped" in result.flags
+    assert result.quality != Quality.LOW
+
+
 def test_pdf_tier2_rescues_subset_font():
     """jo.pdf has no usable tier-1 text; tier-2 recovers the CJK content."""
     result = extract(_pdf("jo.pdf"), "application/pdf", limits=LIMITS)
