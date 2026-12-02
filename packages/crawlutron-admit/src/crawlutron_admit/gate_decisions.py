@@ -72,6 +72,7 @@ class SensingMixin:
     _sensing: Sensing
     _loop_lag: Callable[[], Ratio]
     _lanes: dict[LaneId, LaneSpec]
+    _clock: Clock
 
     def _snapshot_readings(self, now: float) -> dict[ResourceId, _ResourceReading]:
         read: dict[ResourceId, _ResourceReading] = {}
@@ -118,6 +119,28 @@ class SensingMixin:
     def _scale_for(self, lane: LaneId, readings: dict[ResourceId, _ResourceReading]) -> Scale:
         """The effective per-lane scale under the lane's source."""
         return self._effective_scale(self._lanes[lane].scale_source, readings)
+
+    def _scales_for_lanes(self, readings: dict[ResourceId, _ResourceReading]) -> dict[LaneId, Scale]:
+        """Every lane's scale from one pre-lock snapshot; gauges and lag run here."""
+        return {lane: self._scale_for(lane, readings) for lane in LaneId}
+
+    def _fresh_scale(self, lane: LaneId, now: float) -> Scale:
+        """One lane's scale from a fresh pre-lock snapshot at ``now``."""
+        return self._scale_for(lane, self._snapshot_readings(now))
+
+    def _release_decay_scale(self, grant_scale: Scale, now: float) -> Scale | None:
+        """The pre-lock decay scale, or None when full-scale or sensing failed.
+
+        Sensing failure is logged, never fatal: the release still returns the reservation.
+        """
+        if grant_scale.value >= 1.0:
+            return None
+        try:
+            return self._fresh_scale(LaneId.GENERAL, now)
+        except Exception:
+            with contextlib.suppress(Exception):
+                _logger.warning("release decay sensing failed; ramp left unchanged", exc_info=True)
+            return None
 
     def _scale_of(self, reading: _ResourceReading, limits: Limits) -> Ratio:
         """Full at/by target, zero at/by hard, linear between."""
@@ -210,8 +233,18 @@ class CapacityMixin(SensingMixin):
             free -= granted[lane] * unit
         return granted
 
-    def _decide(self, want: Want, readings: dict[ResourceId, _ResourceReading], now: float) -> Decision:
-        """Decide under the lock: STALE → OVERSIZE → RETRY_PRESSURE → GRANT."""
+    def _decide(
+        self,
+        want: Want,
+        readings: dict[ResourceId, _ResourceReading],
+        now: float,
+        scale_map: dict[LaneId, Scale],
+    ) -> Decision:
+        """Decide under the lock: STALE → OVERSIZE → RETRY_PRESSURE → GRANT.
+
+        ``scale_map`` is precomputed: this method holds the lock and never reads a
+        gauge, a cgroup file, the clock or the loop-lag callback.
+        """
         wanted = [lane for lane in LaneId if want.lanes[lane].value >= 1]
         if self._lane_stale(readings) and wanted:
             onset = now if self._staleness_onset is None else self._staleness_onset
@@ -223,11 +256,8 @@ class CapacityMixin(SensingMixin):
         in_flight = any(self._in_flight[lane] > 0 for lane in LaneId)
         cold = self._lane_cold(readings)
         capacity: dict[LaneId, int] = {}
-        scale_map: dict[LaneId, Scale] = {}
         for lane in LaneId:
-            scale = self._scale_for(lane, readings)
-            scale_map[lane] = scale
-            capacity[lane] = self._capacity_for(lane, want.lanes[lane].value, scale)
+            capacity[lane] = self._capacity_for(lane, want.lanes[lane].value, scale_map[lane])
         # OVERSIZE is a claim the box can NEVER hold the want: saturation is
         # transient, so it is judged on full-scale capacity, never pressure.
         oversize = (
@@ -268,7 +298,6 @@ class RampMixin(SensingMixin):
     _ramp_max: int
     _scale_full_streak: int
     _progress: Progress
-    _clock: Clock
     _lanes: dict[LaneId, LaneSpec]
 
     def _record_decision(
@@ -288,8 +317,6 @@ class RampMixin(SensingMixin):
             grown = int(self._ramp * self._pacing.ramp_multiplier.value)
             self._ramp = min(self._ramp_max, grown)
 
-    def _decay_ramp(self) -> None:
-        """Decay below full scale: ramp = max(ramp_floor, ramp*scale)."""
-        read = self._snapshot_readings(self._clock.now().value)
-        scale = self._effective_scale(self._lanes[LaneId.GENERAL].scale_source, read).value
-        self._ramp = max(self._ramp_floor, int(self._ramp * scale))
+    def _decay_ramp(self, scale: Scale) -> None:
+        """Apply a precomputed decay scale; the caller holds the state lock."""
+        self._ramp = max(self._ramp_floor, int(self._ramp * scale.value))
