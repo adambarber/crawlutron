@@ -1,4 +1,8 @@
-"""Shared throttle bucket storage for cross-worker pre-auth meters (#941)."""
+"""Shared throttle bucket storage for cross-worker pre-auth meters (#941).
+
+The anonymous ladder is fail-closed at its capacity: only an expired window is
+reclaimed, so churn cannot reset an active bucket into a fresh budget.
+"""
 
 from __future__ import annotations
 
@@ -33,19 +37,26 @@ class CoordinationThrottleStore(CoordinationStore):
         batch: int = _ANON_BATCH,
         capacity: int = 1024,
     ) -> tuple[bool, float, int]:
-        """Reserve up to `batch` units for `bucket_key` in the current window."""
+        """Reserve up to `batch` units for `bucket_key` in the current window.
+
+        A new caller at a full ledger is refused unless an expired window frees a
+        slot: reclaiming a live bucket would hand an active IP a fresh budget.
+        """
         want = max(1, int(batch))
         with self._lock:
             with txn_write(self._conn, owner="coordination_throttle_store.reserve_anonymous"):
-                window_started, count = self._anon_window_state(bucket_key, now, window_seconds, capacity)
+                window_started, count, fresh = self._anon_window_state(bucket_key, now, window_seconds)
+                if fresh and not self._anon_make_room(now, window_seconds, capacity):
+                    return False, now, 0
                 granted = self._apply_anon_reservation(
                     bucket_key, now, window_started, count, want, max_requests
                 )
                 return granted
 
     def _anon_window_state(
-        self, bucket_key: str, now: float, window_seconds: float, capacity: int
-    ) -> tuple[float, int]:
+        self, bucket_key: str, now: float, window_seconds: float
+    ) -> tuple[float, int, bool]:
+        """(window start, count, whether this request opens a NEW window for the key)."""
         with in_txn(self._conn):
             row = self._conn.execute(
                 "SELECT window_started, count FROM coordination_throttle_buckets "
@@ -53,12 +64,11 @@ class CoordinationThrottleStore(CoordinationStore):
                 (_ANON_KIND, bucket_key),
             ).fetchone()
         if row is None:
-            self._evict_anon_buckets(now, window_seconds, capacity)
-            return now, 0
+            return now, 0, True
         window_started = float(row[0])
         if now - window_started > window_seconds:
-            return now, 0
-        return window_started, int(row[1])
+            return now, 0, True
+        return window_started, int(row[1]), False
 
     def _apply_anon_reservation(
         self,
@@ -88,23 +98,28 @@ class CoordinationThrottleStore(CoordinationStore):
             touched_at=now,
         )
 
-    def _evict_anon_buckets(self, now: float, window_seconds: float, capacity: int) -> None:
-        count = self._bucket_count(_ANON_KIND)
-        if count < capacity:
-            return
-        # Prefer evicting expired/quiescent buckets; never evict most-recently active if avoidable.
+    def _anon_make_room(self, now: float, window_seconds: float, capacity: int) -> bool:
+        """Free one slot for a NEW caller; only an expired window may be reclaimed.
+
+        Returns False at a full ledger of live windows: the caller is refused rather
+        than evicting an active bucket, which would reset a peer's spent budget.
+        """
+        if self._bucket_count(_ANON_KIND) < capacity:
+            return True
         with in_txn(self._conn):
             victim = self._conn.execute(
                 "SELECT bucket_key FROM coordination_throttle_buckets "
-                "WHERE kind = ? ORDER BY touched_at ASC LIMIT 1",
-                (_ANON_KIND,),
+                "WHERE kind = ? AND window_started <= ? ORDER BY touched_at ASC LIMIT 1",
+                (_ANON_KIND, now - window_seconds),
             ).fetchone()
-        if victim is not None:
-            with in_txn(self._conn):
-                self._conn.execute(
-                    "DELETE FROM coordination_throttle_buckets WHERE kind = ? AND bucket_key = ?",
-                    (_ANON_KIND, str(victim[0])),
-                )
+        if victim is None:
+            return False
+        with in_txn(self._conn):
+            self._conn.execute(
+                "DELETE FROM coordination_throttle_buckets WHERE kind = ? AND bucket_key = ?",
+                (_ANON_KIND, str(victim[0])),
+            )
+        return True
 
     def check_key_bucket(
         self,

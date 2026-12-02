@@ -25,9 +25,12 @@ def _assert_cooling(throttle: Throttle, key: str = VICTIM) -> None:
 
 
 def _flood(throttle: Throttle, count: int) -> None:
-    """Issue anonymous requests from distinct IPs, each a fresh bucket."""
+    """Anonymous requests from distinct IPs; past the cap the meter refuses, so swallow it."""
     for i in range(count):
-        throttle.check_anon(f"198.51.100.{i // 254}.{(i % 254) + 1}")
+        try:
+            throttle.check_anon(f"198.51.100.{i // 254}.{(i % 254) + 1}")
+        except Throttled:
+            continue
 
 
 @pytest.mark.parametrize("flood", _FLOODS, ids=[f"anon-{n}" for n in _FLOODS])
@@ -58,8 +61,9 @@ def test_anonymous_budget_holds_after_the_cooldown_flood() -> None:
     throttle = Throttle(clock=clock)
     _arm_cooldown(throttle)
     _flood(throttle, 2100)
-    remote = "203.0.113.77"
-    for _ in range(ANON_MAX_REQUESTS):
+    # The first flood IP keeps its one spent unit; the cap admits no new bucket.
+    remote = "198.51.100.0.1"
+    for _ in range(ANON_MAX_REQUESTS - 1):
         throttle.check_anon(remote)
     with pytest.raises(Throttled):
         throttle.check_anon(remote)
