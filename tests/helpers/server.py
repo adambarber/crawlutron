@@ -91,7 +91,10 @@ BLOG_HTML = """<!doctype html>
 
 BLOCKED_HTML = """<!doctype html>
 <html><head><title>Denied</title></head>
-<body><h1>Access Denied</h1><p>You do not have permission to view this page.</p></body></html>
+<body><h1>Access Denied</h1>
+<p>Access denied. 403 forbidden.</p>
+<p>You do not have permission to view this page.</p>
+</body></html>
 """
 
 ROBOTS_TXT = "User-agent: *\nAllow: /\nSitemap: /sitemap.xml\n"

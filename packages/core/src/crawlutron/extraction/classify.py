@@ -137,10 +137,21 @@ STRONG_CLASSIFICATION_MARKERS: tuple[tuple[Classification, tuple[str, ...]], ...
     ),
 )
 
-# Prose signatures that are common English phrases ("too many requests", "we
-# value our privacy"): a single hit must be corroborated or benign pages flip.
-SOFT_SINGLE_SIGNAL_CLASSIFICATIONS = frozenset(
+# One prose hit is a hint, not a verdict: every prose-signature classification
+# needs a second independent signal, declared once per class below.
+PROSE_CLASSIFICATIONS_REQUIRING_CORROBORATION: frozenset[Classification] = frozenset(
     {
+        Classification.login_required,
+        Classification.captcha_detected,
+        Classification.bot_challenge_detected,
+        Classification.javascript_required,
+        Classification.unsupported_browser,
+        Classification.geolocation_blocked,
+        Classification.waf_challenge_detected,
+        Classification.access_denied,
+        Classification.not_found,
+        Classification.site_error,
+        Classification.gone,
         Classification.rate_limited,
         Classification.cookie_consent_required,
         Classification.paywall_detected,
@@ -232,7 +243,11 @@ def _prose_signature_matches(visible_haystack: str, html_haystack: str) -> list[
 def _verdict_from_matches(
     matches: list[_ProseMatch],
 ) -> tuple[Classification, list[ClassificationEvidenceRecord]]:
-    """Reduce the prose matches: none -> rendered; soft signals need corroboration."""
+    """Reduce prose matches: none -> rendered; prose needs corroboration.
+
+    A second independent signal is a differently-worded match, or any hit of
+    another block classification; membership is declared per class above.
+    """
     if not matches:
         return _RENDERED, []
 
@@ -246,10 +261,11 @@ def _verdict_from_matches(
     # type instead of widening to ``str`` off an ``Any`` dict at the return.
     classification = chosen.classification
 
-    # Corroboration: >= 2 independent signals anywhere on the page (either two
-    # different block classifications, or two distinct phrases of the same one).
-    corroborated = len(distinct_classifications) >= 2 or len(matches) >= 2
-    if classification in SOFT_SINGLE_SIGNAL_CLASSIFICATIONS and not corroborated:
+    # Corroboration: a second independent signal -- a differently-worded match,
+    # or any hit of another block classification.
+    distinct_signatures = {match.signature for match in matches}
+    corroborated = len(distinct_classifications) >= 2 or len(distinct_signatures) >= 2
+    if classification in PROSE_CLASSIFICATIONS_REQUIRING_CORROBORATION and not corroborated:
         return _RENDERED, []
 
     return classification, [

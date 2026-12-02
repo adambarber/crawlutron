@@ -55,8 +55,14 @@ async def test_classify_unchanged_after_refactor():
         await classify_page("<!-- access denied --><body>Welcome to our site</body>", "Welcome to our site")
         == "rendered"
     )
-    # visible block phrase (hard classification) detected
-    assert await classify_page("<body>access denied</body>", "access denied") == "access_denied"
+    # one hard phrase alone no longer classifies; two independent signals do
+    assert await classify_page("<body>access denied</body>", "access denied") == "rendered"
+    assert (
+        await classify_page(
+            "<body>Access denied. 403 forbidden.</body></html>", "Access denied. 403 forbidden."
+        )
+        == "access_denied"
+    )
 
 
 _GROUPINGS = (
@@ -76,10 +82,10 @@ class TestClassificationComments:
 
     def test_html_visible_signal_detected(self):
         # Visible (non-comment) block signals in the extracted text are detected via the
-        # visible-text haystack (classify consumes Extraction.text, not a re-parse of markup).
+        # visible-text haystack (classify consumes Extraction.text); one phrase stays rendered.
         classification, evidence = classify_page_with_evidence(
-            "<html><body>access denied</body></html>",
-            "access denied",
+            "<html><body>Access denied. 403 forbidden.</body></html>",
+            "Access denied. 403 forbidden.",
         )
         assert classification == "access_denied"
         assert evidence[0]["source"] == "visible_text"
@@ -109,9 +115,11 @@ class TestClassifyHtmlComments:
         assert await classify_page(html, "Welcome to our site") == "rendered"
 
     async def test_visible_signal_still_classified(self):
-        # Regression guard: signals in VISIBLE text must still be detected.
-        html = "<html><body>access denied</body></html>"
-        assert await classify_page(html, "access denied") == "access_denied"
+        # Regression guard: signals in VISIBLE text must still be detected -- with
+        # corroboration; one phrase alone stays rendered.
+        html = "<html><body>Access denied. 403 forbidden.</body></html>"
+        assert await classify_page("<html><body>access denied</body></html>", "access denied") == "rendered"
+        assert await classify_page(html, "Access denied. 403 forbidden.") == "access_denied"
 
 
 def test_wire_classification_literal_matches_the_enum():

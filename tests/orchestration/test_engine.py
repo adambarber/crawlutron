@@ -424,7 +424,8 @@ class TestEngineScopeEdges:
                 lambda url, *_: {
                     "status": 200,
                     "ctype": "text/html",
-                    "body": b"<html><title>Access Denied</title>bot challenge</html>",
+                    "body": b"<html><title>Access Denied</title>"
+                    b"access denied - please sign in to continue</html>",
                 }
             ),
             policy=http_policy(HTTP_DECLARED_CRAWLER, BROWSER_HEADLESS),

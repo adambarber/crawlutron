@@ -21,7 +21,7 @@ class TestBlockAutoEscalation:
         ("challenge_body", "real_body", "blocked_classification"),
         [
             pytest.param(
-                b"<html><body>Please complete the captcha to continue</body></html>",
+                b"<html><body>Please complete the captcha to continue. Verify you are human.</body></html>",
                 b"<html><body><a href='/p'>real documentation</a></body></html>",
                 "captcha_detected",
                 id="captcha",
@@ -35,7 +35,7 @@ class TestBlockAutoEscalation:
             # The regression guard: a busy CAPTCHA interstitial still carries text, so quality_score may be >
             # 0 and escalation must still happen.
             pytest.param(
-                b"<html><body><h1>Verify you are human</h1><p>Some boilerplate text.</p></body></html>",
+                b"<html><body><h1>Verify you are human</h1><p>Complete the captcha.</p></body></html>",
                 b"<html><body>The actual article body.</body></html>",
                 "captcha_detected",
                 id="captcha-with-content",
