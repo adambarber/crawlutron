@@ -217,11 +217,8 @@ class TaskScope:
                 retry_after=self._registry.retry_after,
             )
 
-        handle.task.cancel()
-        _done, pending = await asyncio.wait({handle.task}, timeout=grace.value)
-        if pending:
-            # Timeout: keep handle registered, schedule release on completion
-            self._schedule_release_on_done(handle)
+        if not await self._cancel_and_wait(handle, grace):
+            # Timed out: the handle stays registered, and the release rides its completion.
             raise ScopeRefused(
                 reason=RefusalReason.RESOURCE_PRESSURE,
                 limit=self._registry.limit,
@@ -233,32 +230,54 @@ class TaskScope:
         with contextlib.suppress(Exception, asyncio.CancelledError):
             handle.task.result()
 
-    async def _wait_handle(self, handle: Handle) -> None:
-        """Wait for a handle's task to complete, then release its slot via the idempotent door."""
-        if handle.id in self._stopped:
-            return
-        if handle.id not in self._handles:
-            return
+    async def _cancel_and_wait(self, handle: Handle, grace: Grace) -> bool:
+        """Cancel the handle's task and wait out ``grace``; True when it finished.
+
+        The release rides the task's completion and is attached BEFORE the wait:
+        a caller cancelled mid-wait still frees the slot when the task ends.
+        """
+        self._schedule_release_on_done(handle)
         handle.task.cancel()
-        with contextlib.suppress(Exception, asyncio.CancelledError):
-            await handle.task
+        _done, pending = await asyncio.wait({handle.task}, timeout=grace.value)
+        return not pending
+
+    async def _wait_handle(self, handle: Handle, grace: Grace) -> bool:
+        """Wait ``grace`` for a handle's task to complete; True when it did.
+
+        A task still running when the grace expires keeps its slot and its
+        release-on-done callback, so a later completion still frees it.
+        """
+        if handle.id in self._stopped:
+            return True
+        if handle.id not in self._handles:
+            return True
+        if not await self._cancel_and_wait(handle, grace):
+            return False
         # Release via the idempotent door
         if self._claim(handle):
             self._release_handle(handle.id)
+        return True
 
     async def __aenter__(self) -> TaskScope:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
-        """Stop every registered task, wait for all to complete, then release the lease."""
+        """Stop every registered task within the scope's grace, then release the lease.
+
+        One task that will not finish cannot hang exit: the first stuck handle is
+        named by a RESOURCE_PRESSURE refusal after every sibling was stopped.
+        """
         refused: ScopeRefused | None = None
         try:
             for handle in list(self._handles.values()):
-                try:
-                    await self._wait_handle(handle)
-                except ScopeRefused as failure:
-                    if refused is None:
-                        refused = failure
+                if await self._wait_handle(handle, self._grace):
+                    continue
+                if refused is None:
+                    refused = ScopeRefused(
+                        reason=RefusalReason.RESOURCE_PRESSURE,
+                        limit=self._registry.limit,
+                        retry_after=Duration(self._grace.value),
+                    )
         finally:
             if self._granted is not None:
                 self._granted.lease.release()

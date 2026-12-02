@@ -50,10 +50,13 @@ async def serve_fresh_app() -> AsyncGenerator[tuple[FastAPI, AsyncClient], None]
 
 def wired_app(monkeypatch, tmp_path) -> FastAPI:
     """A fresh app pointed at a tmp cache dir with the heavy teardown stubbed:
-    the lifespan-wiring setup the cache/spill sweep tests share."""
+    the lifespan-wiring setup the cache/spill sweep tests share.
+
+    This app's stores are fresh, so its real store close runs at shutdown.
+    """
     from crawlutron_rest.main import create_app
     from tests._lifespan_doubles import stub_heavy_teardown
 
     monkeypatch.setenv("CRAWLUTRON_CACHE_DIR", str(tmp_path))
-    stub_heavy_teardown(monkeypatch)
+    stub_heavy_teardown(monkeypatch, close_stores=True)
     return create_app()

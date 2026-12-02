@@ -27,6 +27,13 @@ def _has() -> bool:
 process_state.register(__name__, _reset, _has)
 
 
+def shielded_with_naming(coro: Awaitable, on_done: Callable[[asyncio.Future], None]) -> asyncio.Future:
+    """A shielded write whose inner task names its own post-cancel failure."""
+    inner = asyncio.ensure_future(coro)
+    inner.add_done_callback(on_done)
+    return asyncio.shield(inner)
+
+
 def is_running(job_id: str) -> bool:
     task = _tasks.get(job_id)
     return task is not None and not task.done()

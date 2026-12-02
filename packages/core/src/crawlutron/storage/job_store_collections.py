@@ -14,6 +14,7 @@ from typing import TypedDict
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.json_value import JsonValue as JsonValue
+from crawlutron.runtime import process_state
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 
@@ -110,6 +111,19 @@ def _admit_cached(raw: str, policy: HostPolicy) -> NormalizedUrl | None:
     re-work; refusals are cached too, so a hostile raw stays refused on each read.
     """
     return admit_or_none(raw, policy=policy)
+
+
+def _reset() -> None:
+    """Drop the memoized URL admissions (test isolation)."""
+    _admit_cached.cache_clear()
+
+
+def _has() -> bool:
+    """Whether the URL-admission memo holds any entry right now."""
+    return _admit_cached.cache_info().currsize > 0
+
+
+process_state.register(__name__, _reset, _has)
 
 
 def read_transient_retries(retries: dict[str, int], *, host_policy: HostPolicy) -> dict[NormalizedUrl, int]:
