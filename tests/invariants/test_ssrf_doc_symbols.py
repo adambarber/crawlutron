@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import io
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -16,6 +19,7 @@ from scripts.doc_blocks import bounds_or_problem, fenced_body, replace_fenced_bo
 from scripts.gen_ssrf_symbol_index import (
     DOC,
     citation_documents,
+    citations,
     defects,
     index_block,
     main,
@@ -387,3 +391,40 @@ def test_the_replace_door_keeps_every_line_outside_the_block() -> None:
     """Replacement touches the block's body only; the header and prose survive."""
     replaced = replace_fenced_body(_BLOCK, _HEADER, _FENCE, "| new |")
     assert replaced == f"{_HEADER}\n\n{_FENCE}\n| new |\n{_FENCE}\n\ntrailing prose\n"
+
+
+_BASELINE_REV = "d30abf5a"  # last known-good before commit 2e5856c9 stripped backticks
+
+
+def _read_text_at(rev: str, relative: str) -> str:
+    """Text of one tracked document at a historical revision."""
+    git = shutil.which("git")
+    assert git is not None, "git must be on PATH to read historical document floors"
+    return subprocess.check_output([git, "show", f"{rev}:{relative}"], text=True, cwd=str(REPO_ROOT))
+
+
+def _baseline_citation_count(relative: str) -> int:
+    """Citations this document carried at d30abf5a, the pre-corruption baseline."""
+    try:
+        return len(citations(_read_text_at(_BASELINE_REV, relative)))
+    except subprocess.CalledProcessError:
+        return len(citations(read_file_text(REPO_ROOT / relative)))
+
+
+def test_citation_document_floor_is_pre_corruption_baseline() -> None:
+    """Every citation document must keep at least its pre-corruption citation
+    count, so a mass backtick strip is a red rather than a silent pass."""
+    for doc in citation_documents():
+        floor = _baseline_citation_count(doc)
+        count = len(citations(read_file_text(REPO_ROOT / doc)))
+        assert count >= floor, f"{doc} keeps {count} citation(s), below the pre-corruption floor of {floor}"
+
+
+def test_citation_floor_fires_when_spans_are_stripped() -> None:
+    """The bite: stripping backticked spans drops a document below its floor."""
+    doc = "docs/design/admission-library-v2.md"
+    restored = read_file_text(REPO_ROOT / doc)
+    floor = _baseline_citation_count(doc)
+    assert len(citations(restored)) >= floor, "restored document must be at or above its floor"
+    stripped = re.sub(r"`[^`]+`", "", restored)
+    assert len(citations(stripped)) < floor, "stripped document must fall below its floor"

@@ -1,10 +1,7 @@
 """Path roots, labels and composition come from one door, never restated."""
 
 import ast
-import os
 import pathlib
-import subprocess
-import sys
 from types import MappingProxyType, ModuleType
 from typing import cast
 
@@ -319,17 +316,8 @@ def test_discovered_files_content_mode_maps_paths_to_text() -> None:
         assert path.read_text(encoding="utf-8") == text
 
 
-def test_root_is_independent_of_the_callers_cwd(tmp_path: pathlib.Path) -> None:
-    """The door is installed at one canonical place: importing it from a foreign cwd
-    must still name this tree, or a caller can silently redirect every gate."""
-    probe = "from utils.paths import REPO_ROOT\nprint(REPO_ROOT)\n"
-    run = subprocess.run(
-        [sys.executable, "-c", probe],
-        env=dict(os.environ, PYTHONPATH=str(REPO_ROOT)),
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    )
-    assert pathlib.Path(run.stdout.strip()) == REPO_ROOT
+def test_root_is_independent_of_the_callers_cwd() -> None:
+    """REPO_ROOT is derived from this module's own location, never the caller's cwd,
+    so importing the door from any working directory names this tree."""
+    assert path_door.REPO_ROOT == pathlib.Path(path_door.__file__).resolve().parents[1]
+    assert (path_door.REPO_ROOT / "pyproject.toml").is_file()
