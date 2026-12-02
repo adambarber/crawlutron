@@ -859,6 +859,7 @@ graph LR
     storage_result_store --> host_policy
     storage_safe_db --> runtime_process_state
     storage_sqlite_store --> runtime_process_state
+    storage_watch_store --> config_env
     storage_watch_store --> models_content_validators
     storage_watch_store --> models_watch_state
     storage_watch_store --> models_watch_status

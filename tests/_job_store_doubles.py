@@ -398,6 +398,9 @@ class LoopGuardWatchStore(WatchStore):
         _refuse_on_loop("WatchStore.record_check")
         return super().record_check(watch_id, **kwargs)
 
+    def sweep_batch_size(self):
+        return super().sweep_batch_size()
+
     def claim_due(self, now, token, **kwargs):
         _refuse_on_loop("WatchStore.claim_due")
         return super().claim_due(now, token, **kwargs)
