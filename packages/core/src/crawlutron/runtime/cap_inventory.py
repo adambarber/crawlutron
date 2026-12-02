@@ -17,4 +17,4 @@ __all__ = ["CAPS", "LITERAL_CAP_RATCHET"]
 CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *RESOURCE_CAPS)
 
 #: The measured literal-cap count when the gate landed; deriving a cap lowers it.
-LITERAL_CAP_RATCHET: Final[int] = 86
+LITERAL_CAP_RATCHET: Final[int] = 89

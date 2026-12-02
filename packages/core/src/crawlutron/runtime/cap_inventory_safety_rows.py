@@ -410,10 +410,28 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "a table needs at least this many cells to be reported",
     ),
     CapRow(
-        "packages/extract/src/crawlutron_extract/text_format.py",
-        "_MAX_JSON_DEPTH",
+        "packages/sdk/src/crawlutron_sdk/models.py",
+        "_MAX_URLS_PER_REQUEST",
         SAFETY,
-        "JSON nesting cap when extracting structured text",
+        "a single request cannot carry more URLs than the service will schedule",
+    ),
+    CapRow(
+        "packages/sdk/src/crawlutron_sdk/models.py",
+        "_MAX_VALIDATORS_PER_REQUEST",
+        SAFETY,
+        "a single request cannot carry an unbounded validator list",
+    ),
+    CapRow(
+        "packages/sdk/src/crawlutron_sdk/models.py",
+        "_MAX_WEBHOOK_URL_CHARS",
+        SAFETY,
+        "a webhook URL is length-capped before admission",
+    ),
+    CapRow(
+        "packages/sdk/src/crawlutron_sdk/models.py",
+        "_MAX_SEARCH_QUERY_CHARS",
+        SAFETY,
+        "a search query is length-capped before it reaches the search door",
     ),
     CapRow(
         "packages/rest/src/crawlutron_rest/api/throttle.py",
