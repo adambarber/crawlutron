@@ -286,6 +286,19 @@ def test_image_builds_supply_no_secret() -> None:
         assert with_.get("context") == ".", "packaging.yml must keep the repository-root build context"
 
 
+def test_the_packaging_build_keeps_the_image_in_the_build_cache() -> None:
+    """Kills the load-the-image mutant: nothing reads a local copy of the image."""
+    builds = _build_steps("packaging.yml")
+    assert builds, "packaging.yml has no image build step"
+    for step in builds:
+        with_ = step.get("with")
+        assert isinstance(with_, dict)
+        assert with_.get("load") is not True, "packaging.yml loads an image nothing consumes"
+        assert with_.get("push") is False, "packaging.yml builds only; it must not push"
+        assert with_.get("cache-from") == "type=gha", "the build must restore BuildKit layers"
+        assert with_.get("cache-to") == "type=gha,mode=max", "the build must persist every stage"
+
+
 def test_the_release_workflow_builds_through_the_script() -> None:
     """The release workflow builds via scripts.release.image, which resolves the
     app-owned Dockerfile itself; a secret passed into the build would break here."""

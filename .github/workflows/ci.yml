@@ -399,8 +399,9 @@ jobs:
     timeout-minutes: 25
     # Required. 8 passed against a known-good commit, and all 8 fail when
     # BrowserRenderer.render is short-circuited, so the green reflects a real
-    # browser rather than a double. It selects ONLY the `browser` marker: any
-    # wider filter re-runs the fast suite (~6,300 tests) on every push.
+    # browser rather than a double. It selects ONLY the `browser` marker on
+    # every trigger: a wider filter re-runs the whole fast suite (~8,500
+    # tests), which is the expensive shape `ci-browser-marker-selection` refuses.
     # Gated on PRs via changes job (browser paths); UNCONDITIONAL on main push and release calls.
     needs: [changes]
     permissions:
@@ -409,9 +410,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history: the marker below selects ONLY `browser` on a pull request,
-          # but every other trigger runs the whole suite, whose policy-schema gate
-          # walks `git log` and refuses a shallow clone rather than passing over nothing.
+          # Full history: the door is judged as reaching pytest on every trigger, and
+          # the policy-schema gate walks `git log` and refuses a shallow clone rather
+          # than passing over nothing.
           fetch-depth: 0
           fetch-tags: false
           persist-credentials: false
@@ -420,7 +421,7 @@ jobs:
       - uses: $/.github/actions/run-tests
         with:
           browser: true
-          marker: ${{ github.event_name == 'pull_request' && 'browser' || 'not (browser or slow or real_pbkdf2)' }}
+          marker: browser
       - name: Upload coverage data artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}

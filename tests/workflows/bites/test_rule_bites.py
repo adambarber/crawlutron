@@ -417,6 +417,7 @@ def test_every_job_rule_has_a_bite() -> None:
         "ci-real-pbkdf2-door",
         "ci-actionlint-hook",
         "ci-browser-fpgen-model",
+        "ci-browser-marker-selection",
         "ci-bytecode-compileall",
         "ci-coverage-needs",
         "ci-coverage-if-always",

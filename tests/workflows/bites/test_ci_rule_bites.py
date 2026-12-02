@@ -9,6 +9,7 @@ from tests.workflows._model import Job, parent_workflow, workflow
 from tests.workflows._rules import (
     ci_actionlint_hook,
     ci_browser_fpgen_model,
+    ci_browser_marker_selection,
     ci_bytecode_compileall,
     ci_coverage_distinct_junit_paths,
     ci_coverage_download_artifacts,
@@ -132,6 +133,39 @@ def _ci_coverage() -> Job:
                 update={
                     "steps": tuple(
                         step.model_copy(update={"uses": None})
+                        if step.uses and "run-tests" in step.uses
+                        else step
+                        for step in _ci_test_browser().steps
+                    )
+                }
+            ),
+        ),
+        (
+            ci_browser_marker_selection,
+            _ci_test_browser().model_copy(
+                update={
+                    "steps": tuple(
+                        step.model_copy(
+                            update={
+                                "with_": {
+                                    **step.with_,
+                                    "marker": "not (browser or slow or real_pbkdf2)",
+                                }
+                            }
+                        )
+                        if step.uses and "run-tests" in step.uses
+                        else step
+                        for step in _ci_test_browser().steps
+                    )
+                }
+            ),
+        ),
+        (
+            ci_browser_marker_selection,
+            _ci_test_browser().model_copy(
+                update={
+                    "steps": tuple(
+                        step.model_copy(update={"with_": {**step.with_, "browser": "false"}})
                         if step.uses and "run-tests" in step.uses
                         else step
                         for step in _ci_test_browser().steps
