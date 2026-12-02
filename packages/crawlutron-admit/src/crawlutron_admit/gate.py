@@ -58,6 +58,8 @@ class AdmissionGate(CapacityMixin, RampMixin):
     ) -> None:
         if set(lanes) != {LaneId.GENERAL, LaneId.HEAVY}:
             raise ValueError("gate requires a lane spec for every LaneId")
+        if pacing.cold_probe.value < 1:
+            raise ValueError("cold_probe must be >= 1: zero permanently parks cold admission")
         self._pacing = pacing
         self._lanes = lanes
         self._sensing = sensing

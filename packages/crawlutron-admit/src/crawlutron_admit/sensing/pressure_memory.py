@@ -54,7 +54,9 @@ def _peak_rss_bytes() -> int:
 
 
 def _current_rss_bytes() -> int | None:
-    """The process's current resident set in bytes, or None when the read fails."""
+    """The process's current resident set in bytes, or None when the read fails.
+    On macOS, resident_size may stay high under allocator caching until munmap.
+    """
     return _darwin_resident_bytes() if sys.platform == "darwin" else _linux_resident_bytes()
 
 
