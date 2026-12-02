@@ -1,7 +1,7 @@
-"""Bounded no-progress guard for the recursive admission loop.
+"""Bounds the recursive loop's no-progress stall instead of letting it spin.
 
-A saturated admission yields (0,0) forever; this owns the deadline that
-stops and reports that stall instead of spinning.
+Saturation is transient -- the kernel grants its floor -- so this deadline exists
+for a POOL exhausted with nothing in flight to release it.
 """
 
 from __future__ import annotations

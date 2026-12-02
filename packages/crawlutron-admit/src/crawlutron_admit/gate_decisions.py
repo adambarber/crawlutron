@@ -156,29 +156,54 @@ class CapacityMixin(SensingMixin):
         """Bytes left under the hard budget after reservations."""
         return max(0, self._memory_budget.value - self._reserved.value - self._in_flight_bytes)
 
-    def _capacity_for(self, lane: LaneId, want_count: int, scale: Scale) -> int:
-        """ADDITIONAL capacity: TOTAL ceiling/scale minus in-flight."""
+    def _intrinsic_capacity(self, lane: LaneId, want_count: int) -> int:
+        """How many units fit with NOTHING in flight and NO pressure applied.
+
+        Ceiling, want, and the reservation-adjusted pool: the permanent shape of the
+        box. Saturation scales capacity transiently, so it never changes this bound."""
         spec = self._lanes[lane]
-        scale_slots = int(round(spec.ceiling.value * scale.value)) - self._in_flight[lane]
-        ceiling = spec.ceiling.value - self._in_flight[lane]
-        bounds = [scale_slots, ceiling, want_count]
+        bounds = [spec.ceiling.value, want_count]
+        unit = spec.cost.memory_bytes.value
+        if unit > 0:
+            bounds.append(max(0, self._memory_budget.value - self._reserved.value) // unit)
+        return max(0, min(bounds))
+
+    def _full_scale_capacity(self, lane: LaneId, want_count: int) -> int:
+        """Capacity at FULL scale: the box's shape and pool, never pressure.
+
+        Still in-flight aware, so the saturated floor can never breach the ceiling."""
+        spec = self._lanes[lane]
+        bounds = [spec.ceiling.value - self._in_flight[lane], want_count]
         unit = spec.cost.memory_bytes.value
         if unit > 0:
             bounds.append(self._free_bytes() // unit)
         return max(0, min(bounds))
 
+    def _capacity_for(self, lane: LaneId, want_count: int, scale: Scale) -> int:
+        """ADDITIONAL capacity: the scaled ceiling, clamped by the full-scale bound."""
+        scale_slots = int(round(self._lanes[lane].ceiling.value * scale.value)) - self._in_flight[lane]
+        return max(0, min(scale_slots, self._full_scale_capacity(lane, want_count)))
+
     def _reconcile(
-        self, wanted: list[LaneId], capacity: dict[LaneId, int], floor_for: dict[LaneId, int]
+        self,
+        wanted: list[LaneId],
+        capacity: dict[LaneId, int],
+        floor_for: dict[LaneId, int],
+        floor_bound: dict[LaneId, int],
     ) -> dict[LaneId, int]:
-        """Grant largest units first from ONE remaining pool."""
+        """Grant largest units first from ONE remaining pool; the floor outlives pressure."""
         granted: dict[LaneId, int] = dict.fromkeys(LaneId, 0)
         free = self._free_bytes()
         order = sorted(LaneId, key=lambda lane: self._lanes[lane].cost.memory_bytes.value, reverse=True)
         for lane in order:
             unit = self._lanes[lane].cost.memory_bytes.value
-            if lane not in wanted or capacity[lane] < 1:
+            if lane not in wanted or floor_bound[lane] < 1:
                 continue
             count = min(capacity[lane], floor_for[lane])
+            if count < 1:
+                # Saturation collapsed the scaled capacity: the floor still admits one
+                # unit of progress when the full-scale shape and the pool hold it.
+                count = 1
             if unit > 0:
                 count = min(count, free // unit)
             granted[lane] = max(0, count)
@@ -203,7 +228,13 @@ class CapacityMixin(SensingMixin):
             scale = self._scale_for(lane, readings)
             scale_map[lane] = scale
             capacity[lane] = self._capacity_for(lane, want.lanes[lane].value, scale)
-        oversize = bool(wanted) and all(capacity[lane] < 1 for lane in wanted) and not in_flight
+        # OVERSIZE is a claim the box can NEVER hold the want: saturation is
+        # transient, so it is judged on full-scale capacity, never pressure.
+        oversize = (
+            bool(wanted)
+            and all(self._intrinsic_capacity(lane, want.lanes[lane].value) < 1 for lane in wanted)
+            and not in_flight
+        )
         if oversize:
             return Decision(kind=DecisionKind.OVERSIZE, scale=scale_map[LaneId.GENERAL], cold=cold)
         cold_probe_exhausted = cold and self._cold_in_flight >= self._pacing.cold_probe.value
@@ -216,7 +247,8 @@ class CapacityMixin(SensingMixin):
         floor_for = {
             lane: max(1, min(want.lanes[lane].value, floor_global // lane_spread)) for lane in LaneId
         }
-        granted: dict[LaneId, int] = self._reconcile(wanted, capacity, floor_for)
+        floor_bound = {lane: self._full_scale_capacity(lane, want.lanes[lane].value) for lane in LaneId}
+        granted: dict[LaneId, int] = self._reconcile(wanted, capacity, floor_for, floor_bound)
         if sum(granted.values()) < 1:
             return Decision(kind=DecisionKind.PARK, scale=scale_map[LaneId.GENERAL], cold=cold)
         return Decision(

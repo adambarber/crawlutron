@@ -18,7 +18,9 @@ from crawlutron.runtime.metrics import get_metrics
 from crawlutron.runtime.pressure_sizing import build_admission_gate
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from tests._admission_runs import minimum_admission_run
-from tests._recursive_harnesses import make_crawl_task
+from tests._recursive_harnesses import _allowed_url as _allows
+from tests._recursive_harnesses import drive_recursive_crawl, make_crawl_task
+from tests._result_builders import engine_result
 
 
 class _ZeroGate(ResourceGate):
@@ -42,8 +44,6 @@ async def _refuse_all(url):
 
 
 async def _refused_result(job):
-    from tests._result_builders import engine_result
-
     return engine_result(job.normalized_url, "robots_disallowed", status="skipped")
 
 
@@ -118,3 +118,38 @@ async def test_zero_admission_pass_yields_instead_of_hot_spinning(monkeypatch):
     stages = BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results)
     await crawl_batches(run, state, guard, asyncio.Event(), get_metrics(), 50, stages)
     assert delays, f"the empty pass never yielded to the loop: {delays}"
+
+
+async def test_saturated_admission_makes_floor_progress_and_terminates() -> None:
+    """A saturated gate is transient: the loop makes floor progress, never stalls.
+
+    The kernel used to raise OVERSIZE here, so a saturated box dispatched nothing and
+    every URL was reported stalled -- transient pressure wearing a terminal verdict.
+    """
+
+    fetched: list[str] = []
+
+    async def worker(job):
+        fetched.append(job.normalized_url.raw)
+        return engine_result(job.normalized_url, "rendered")
+
+    jobs = [make_crawl_task(0, "a"), make_crawl_task(1, "a")]
+    saturated = ResourceGate(memory_ratio=lambda: 0.99, cpu_ratio=lambda: 0.99)
+    # A constant clock with a 0s bound trips on the first EMPTY pass; the wait_for only
+    # defends a re-introduced infinite loop from hanging this suite.
+    result = await asyncio.wait_for(
+        drive_recursive_crawl(
+            jobs,
+            worker,
+            allows=_allows,
+            resource_gate=saturated,
+            stall_guard=AdmissionStallGuard(clock=lambda: 0.0, no_progress_seconds=0.0),
+        ),
+        timeout=0.5,
+    )
+
+    # Mutant: restoring the terminal OVERSIZE path stalls both slots and dispatches none;
+    # granting the whole batch at scale 0 hot-dispatches instead of one floor unit at a time.
+    assert len(fetched) == 2, fetched
+    assert {i: r.status for i, r in result.spill.writes.items()} == {0: "success", 1: "success"}
+    assert {r.classification for r in result.spill.writes.values()} == {"rendered"}
