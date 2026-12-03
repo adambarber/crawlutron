@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.mcp.test_mcp import _PROTOCOL_VERSION, _body, _mcp, _member, _payload_dict
+from tests._mcp_wire_helpers import _PROTOCOL_VERSION, _body, _mcp, _member, _payload_dict
 
 
 async def test_parse_error_response_carries_null_id(async_client):

@@ -15,37 +15,28 @@ from tests.rules import Registry, Rule
 
 _TESTS_DIR = TESTS_DIR
 
-#: Admitted cross-test-private reaches: module-private to its sibling; moving
-#: would split an entangled pair. Reasons per site live in ADMITTED values.
-ADMITTED: dict[str, str] = {
-    "tests/api/test_caller_quota_port.py": (
-        "_META/_body/_headers are MCP wire helpers entangled in test_mcp.py; "
-        "sibling consumer, moving splits the pair."
+#: Admitted cross-test-private reaches, keyed by (importing file, private name).
+#: One admitted name does not silence a different name in the same file.
+ADMITTED: dict[str, frozenset[str]] = {
+    #: conftest owns the store-connection ledger (#838) it imports as session-fixture state.
+    "tests/conftest.py": frozenset(
+        {
+            "tests.invariants.test_no_leaked_store_connections._LEDGER",
+            "tests.invariants.test_no_leaked_store_connections._LEDGER_LOCK",
+            "tests.invariants.test_no_leaked_store_connections._tracking_connect",
+        }
     ),
-    "tests/conftest.py": (
-        "_LEDGER/_LEDGER_LOCK/_tracking_connect are the ledger module's own "
-        "session state; conftest is its session-fixture consumer and sibling."
+    #: test_doc_contracts monkeypatches its own REPO_ROOT (line 430); _live_documents
+    #: stays on that module since the two gates consume it as their document source.
+    "tests/invariants/test_doc_drift_contract.py": frozenset(
+        {
+            "tests.invariants.test_doc_contracts._live_documents",
+        }
     ),
-    "tests/invariants/test_doc_drift_contract.py": (
-        "_live_documents depends on _markdown_documents and "
-        "_DOC_REFERENCE_EXCLUSIONS in the same module; moving splits the derivation."
-    ),
-    "tests/invariants/test_ssrf_doc_symbols.py": (
-        "_live_documents depends on _markdown_documents and "
-        "_DOC_REFERENCE_EXCLUSIONS in test_doc_contracts.py; moving splits the derivation."
-    ),
-    "tests/mcp/test_mcp_caller_auth.py": (
-        "_META/_body/_error_of/_mcp are MCP wire helpers entangled in test_mcp.py; sibling-only use."
-    ),
-    "tests/mcp/test_mcp_crawl_reads.py": (
-        "_META/_body/_assert_complete_tool are MCP wire helpers entangled in test_mcp.py; sibling-only use."
-    ),
-    "tests/mcp/test_mcp_error_id.py": (
-        "_PROTOCOL_VERSION/_body/_mcp/_member/_payload_dict are MCP wire helpers "
-        "entangled in test_mcp.py; sibling-only use."
-    ),
-    "tests/mcp/test_mcp_failure_log_safety.py": (
-        "_META/_PROTOCOL_VERSION are MCP wire helpers entangled in test_mcp.py; sibling-only use."
+    "tests/invariants/test_ssrf_doc_symbols.py": frozenset(
+        {
+            "tests.invariants.test_doc_contracts._live_documents",
+        }
     ),
 }
 
@@ -64,12 +55,14 @@ def _cross_test_private_names(tree: ast.Module, path: pathlib.Path) -> dict[str,
 
 
 def _cross_test_private_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    relative = relative_posix(path)
+    relative = relative_posix(path) if path.is_absolute() else path.as_posix()
+    admitted = ADMITTED.get(relative, frozenset())
     return [
         f"{relative}:{lineno}: {key} is a private name in a sibling test module; move the "
         "helper to the declared support surface (tests/_*.py or tests/invariants/_*.py) "
         "and import it from there"
         for key, lineno in sorted(_cross_test_private_names(tree, path).items())
+        if key not in admitted
     ]
 
 
@@ -97,8 +90,8 @@ SUPPORT_SURFACE_LEDGER = Rule(
         # A module-level test-module import without a private name is not a helper reach.
         "from tests import membership_gate\n",
     ),
-    #: Skip set: admitted sites above; reasons live in ADMITTED values.
-    skip=frozenset(ADMITTED),
+    #: No whole-file skip: admission is name-keyed per ADMITTED, so one admitted name
+    #: does not silence a different name in the same file.
 )
 
 SURFACE_RULES = Registry((SUPPORT_SURFACE_LEDGER,))
@@ -106,3 +99,17 @@ SURFACE_RULES = Registry((SUPPORT_SURFACE_LEDGER,))
 
 def test_support_surface_no_rule_violations():
     SURFACE_RULES.check_all_clean()
+
+
+def test_a_new_private_import_in_an_admitted_file_still_reds():
+    """Admitting one name must not silence a different name in the same file (#1696)."""
+    source = "import os\nfrom tests.invariants.test_registry import _property\n"
+    offenders = _cross_test_private_offenders(ast.parse(source), pathlib.Path("tests/conftest.py"))
+    assert any("_property" in offender for offender in offenders), offenders
+
+
+def test_an_admitted_name_is_silenced():
+    """An admitted private name does not flag its owning file."""
+    source = "from tests.invariants.test_no_leaked_store_connections import _LEDGER\n"
+    offenders = _cross_test_private_offenders(ast.parse(source), pathlib.Path("tests/conftest.py"))
+    assert offenders == []

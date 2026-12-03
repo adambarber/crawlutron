@@ -20,8 +20,8 @@ from crawlutron_mcp.handlers import dispatch as tool_dispatch
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from tests._assertions import completed_crawl
 from tests._fetcher_factories import make_crawl_payload
+from tests._mcp_wire_helpers import _META, _body
 from tests._policy_factories import canonical
-from tests.mcp.test_mcp import _META, _body
 
 
 class _ToolCallRecord(TypedDict):
@@ -47,7 +47,7 @@ async def _tool_call(client, name: str, arguments: _ToolArguments) -> _ToolCallR
             "_meta": _META,
         },
     )
-    from tests.mcp.test_mcp import _assert_complete_tool
+    from tests._mcp_wire_helpers import _assert_complete_tool
 
     result: JsonValue = await _assert_complete_tool(client, body)
     assert isinstance(result, dict)

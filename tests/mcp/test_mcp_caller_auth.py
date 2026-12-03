@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 
 from crawlutron_rest.api.throttle import Throttle
-from tests.mcp.test_mcp import _META as META
-from tests.mcp.test_mcp import _body, _error_of
-from tests.mcp.test_mcp import _mcp as mcp_post
+from tests._mcp_wire_helpers import _META as META
+from tests._mcp_wire_helpers import _body, _error_of
+from tests._mcp_wire_helpers import _mcp as mcp_post
 
 
 async def test_key_verify_throttle_from_mcp_is_429_not_401(async_client):
