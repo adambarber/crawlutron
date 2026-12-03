@@ -15,8 +15,6 @@ from tests.chokepoint_paths import APP_ROOTS
 from tests.chokepoint_walks import trees_under
 from tests.rules import Registry, Rule, Trips
 
-#: \s* ( <group> ) \s* on a pattern source string (literal backslash-s-star).
-_SHAPE_RE = _re.compile(r"\\s\*\(([^()]*)\)\\s\*")
 #: A simple bracketed character class [ ... ].
 _CLASS_RE = _re.compile(r"\[[^\]]*\]")
 
@@ -101,6 +99,88 @@ def _alternative_permits_whitespace(alt: str) -> bool:
     return "\\s" in core
 
 
+def _scan_shape_groups(pattern: str) -> list[str]:
+    """Bodies of each ``\\s*(...)`` group in ``pattern``, found by a stack scan
+    that counts nesting. Escaped parens ``\\(`` ``\\)`` and bracketed classes
+    ``[...]`` are skipped as literal."""
+    bodies: list[str] = []
+    i = 0
+    n = len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "[":
+            i = pattern.index("]", i + 1) + 1
+            continue
+        if c == "(" and i >= 3 and pattern[i - 3 : i] == "\\s*":
+            found = _group_body(pattern, i)
+            if found is not None:
+                body, end = found
+                bodies.append(body)
+                i = end
+                continue
+        i += 1
+    return bodies
+
+
+def _group_body(pattern: str, start: int) -> tuple[str, int] | None:
+    """``pattern[start]`` is ``(``. Return ``(body, end_index)`` of the matching
+    ``)``, or None when unbalanced."""
+    depth = 1
+    k = start + 1
+    n = len(pattern)
+    while k < n and depth > 0:
+        c = pattern[k]
+        if c == "\\":
+            k += 2
+            continue
+        if c == "[":
+            k = pattern.index("]", k + 1) + 1
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        k += 1
+    if depth == 0:
+        return pattern[start + 1 : k - 1], k
+    return None
+
+
+def _innermost_body(body: str) -> str | None:
+    """Body of the deepest nested parenthesized group in ``body``, or None."""
+    depth = 0
+    max_depth = 0
+    start = -1
+    end = -1
+    i = 0
+    n = len(body)
+    while i < n:
+        c = body[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "[":
+            i = body.index("]", i + 1) + 1
+            continue
+        if c == "(":
+            depth += 1
+            if depth > max_depth:
+                max_depth = depth
+                start = i
+                end = -1
+        elif c == ")":
+            if depth == max_depth and end < 0 and start >= 0:
+                end = i
+            depth -= 1
+        i += 1
+    if start >= 0 and end > start:
+        return body[start + 1 : end]
+    return None
+
+
 def _regex_shape_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """Flag ``compile_bounded`` / ``regex.compile`` call sites whose literal first
     argument is ``\\s*(<group>)\\s*`` where the group can match whitespace.
@@ -117,9 +197,10 @@ def _regex_shape_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
             _re.compile(pattern)
         except _re.error:
             continue
-        for match in _SHAPE_RE.finditer(pattern):
-            group_body = match.group(1)
-            alternatives = _split_top_level_alternatives(group_body)
+        for group_body in _scan_shape_groups(pattern):
+            inner = _innermost_body(group_body)
+            analyse = inner if inner is not None else group_body
+            alternatives = _split_top_level_alternatives(analyse)
             if any(_alternative_permits_whitespace(alt) for alt in alternatives):
                 out.append(
                     offender_at(
@@ -143,8 +224,9 @@ REGEX_SHAPE_RULE = Rule(
     summary=(
         "\\s*(<group>)\\s* where the group can match whitespace lets both "
         "quantifiers claim the same characters -> O(n^2). The group may be a "
-        "bracketed class ([^<], [^\\S]), a bare dot (.), or \\s. Fix: exclude "
-        "whitespace, e.g. [^<\\s]+ instead of [^<]+."
+        "bracketed class ([^<], [^\\S]), a bare dot (.), or \\s. Nested groups "
+        "are analysed at their innermost body. Fix: exclude whitespace, e.g. "
+        "[^<\\s]+ instead of [^<]+."
     ),
     scope=lambda *, exclude: (
         (path, tree) for root in APP_ROOTS for path, tree in trees_under(root) if path.name not in exclude
@@ -155,6 +237,8 @@ REGEX_SHAPE_RULE = Rule(
         Trips('compile_bounded(r"(?i)<loc>\\s*(.+?)\\s*</loc>")\n', count=1),
         Trips('compile_bounded(r"(?i)<lastmod>\\s*([^\\S]+)\\s*</lastmod>")\n', count=1),
         Trips('compile_bounded(r"(?i)<lastmod>\\s*(\\s+)\\s*</lastmod>")\n', count=1),
+        Trips('compile_bounded(r"\\s*((.+))\\s*")\n', count=1),
+        Trips('compile_bounded(r"\\s*(((a|.)+))\\s*")\n', count=1),
     ),
     clean=lambda: (
         'compile_bounded(r"(?i)<loc>\\s*([^<\\s]+)\\s*</loc>")\n',
@@ -162,6 +246,8 @@ REGEX_SHAPE_RULE = Rule(
         'compile_bounded(r"(?i)<lastmod>\\s*(\\S+)\\s*</lastmod>")\n',
         'compile_bounded(r"(?i)<lastmod>\\s*(\\w+)\\s*</lastmod>")\n',
         'compile_bounded(r"(?i)<lastmod>\\s*(\\d+)\\s*</lastmod>")\n',
+        'compile_bounded(r"\\s*((\\S+))\\s*")\n',
+        'compile_bounded(r"\\s*(\\(x\\))\\s*")\n',
     ),
 )
 
