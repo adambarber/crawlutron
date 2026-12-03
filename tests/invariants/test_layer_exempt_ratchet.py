@@ -255,6 +255,20 @@ async def test_non_exempt_served_route_refuses_anonymous_callers():
     assert response.status_code == 401, response.text
 
 
+async def test_boot_refuses_an_operator_condition_on_the_metrics_door(monkeypatch):
+    """The soft operator gate refuses a credential-free caller, so naming it is
+    no exemption: `/metrics` declares no row and planting one refuses boot."""
+    row = ExemptRow(
+        "get",
+        "/metrics:operator_guard",
+        "the metrics door behind the soft operator gate, planted to prove the carve-out is gone",
+    )
+    exc = await _declare_exempt_row_and_boot(monkeypatch, row)
+    message = str(exc)
+    assert "GET /metrics" in message, message
+    assert "a condition cannot narrow an exemption" in message, message
+
+
 async def test_boot_refuses_a_conditional_exemption_on_a_guarded_route(monkeypatch):
     """A row that narrows a hard guard by condition is judged against the WHOLE route.
 

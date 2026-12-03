@@ -37,7 +37,7 @@ def validate_exempt_routes(app: FastAPI) -> None:
     carry it, and a row naming the layer's hard guard reds the boot.
     """
     from crawlutron_rest.api import route_layer
-    from crawlutron_rest.api.route_layer import GUARD_NAME, LAYER_EXEMPT_RATCHET, OPERATOR_GUARD_NAME
+    from crawlutron_rest.api.route_layer import GUARD_NAME, LAYER_EXEMPT_RATCHET
 
     # Resolved from the layer's own roster of guard names: no second list to drift.
     guard_by_name = {name: getattr(route_layer, name, None) for name in route_layer.LAYER_GUARDS}
@@ -63,9 +63,7 @@ def validate_exempt_routes(app: FastAPI) -> None:
             return f"{label}: declares {declared}, which is not a layer guard"
         if target not in calls:
             return f"{label}: declares {declared}, which the route does not carry"
-        if declared != OPERATOR_GUARD_NAME:
-            return f"{label}: behind a layer guard ({declared}); a condition cannot narrow an exemption"
-        return None
+        return f"{label}: behind a layer guard ({declared}); a condition cannot narrow an exemption"
 
     mounted: dict[tuple[str, str], APIRoute] = {}
     collect_mounted(app.router.routes, mounted)
