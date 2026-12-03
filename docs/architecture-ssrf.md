@@ -48,7 +48,7 @@ every OS resolver fault (`pinned_dns.py:200-203`) and refuses a mixed
 public/private answer set (`pinned_dns.py:204-210`), matching the browser
 ruling. Its only caller is the egress proxy, `admit_proxy_target`
 (`egress_proxy.py:71`), which dials the pinned IP through `_open_target`
-(`egress_proxy.py:474`) and keeps the logical hostname only for the `Host`
+(`egress_proxy.py:478`) and keeps the logical hostname only for the `Host`
 header and TLS SNI, rewritten by `_with_logical_host` (`egress_proxy.py:213`),
 so identity travels with the pin (#574). There is no second resolution at
 connect time: the dialed address is the one that was validated.

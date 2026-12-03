@@ -410,6 +410,10 @@ class ProxyServer:
             self._server.close()
         self._forget_if_idle()
 
+    def is_tracked(self) -> bool:
+        """Whether a reset can still reach this listener's relays."""
+        return self in _ALL_SERVERS
+
     async def aclose(self) -> None:
         """Stop accepting and reap the handlers this listener created."""
         self._close()
@@ -483,9 +487,9 @@ def _reset() -> None:
     _LIVE_SERVERS.clear()
     for server in tuple(_ALL_SERVERS):
         server.abort_handlers()
-    # A relay that already unwound leaves nothing to track: forget those servers.
-    if not any(server.active_handlers > 0 for server in _ALL_SERVERS):
-        _ALL_SERVERS.clear()
+    survivors = [server for server in _ALL_SERVERS if server.is_live or server.active_handlers]
+    _ALL_SERVERS.clear()
+    _ALL_SERVERS.update(survivors)
 
 
 def _has() -> bool:

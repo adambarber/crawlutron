@@ -53,6 +53,17 @@ async def test_process_reset_closes_a_live_listener() -> None:
     assert not process_state.owner_has_state(_OWNER)
 
 
+async def test_the_reset_keeps_a_live_listener_tracked() -> None:
+    """Kills mutant: a live listener dropped from the registry can never be closed."""
+    server = await serve_proxy(policy=UNRESTRICTED_HOST_POLICY, register=False)
+    try:
+        process_state.reset_all_process_state()
+        assert server.is_live, "an unregistered listener outlives the reset by design"
+        assert server.is_tracked(), "a live listener lost its only tracking"
+    finally:
+        await server.aclose()
+
+
 async def test_two_close_paths_close_once_with_spent_waiters(monkeypatch: pytest.MonkeyPatch) -> None:
     """A second lifecycle path must never reach Server.close once waiters are spent."""
     server = await serve_proxy(policy=UNRESTRICTED_HOST_POLICY)
