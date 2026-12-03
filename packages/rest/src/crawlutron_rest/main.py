@@ -398,6 +398,8 @@ async def _load_cookie_jar(settings: CrawlerSettings, _app: FastAPI, database_pa
 
     jar = CookieJar(SharedCookieStore(database_path, encryption_key=settings.cookie_encryption_key))
     await asyncio.to_thread(jar.import_file_into, settings.cookie_jar_path)
+    if jar.store is not None:
+        await asyncio.to_thread(jar.store.migrate_legacy_slots)
     cookie_jar_module.set_global_cookie_jar(jar)
     _app.state.cookie_jar = jar
 

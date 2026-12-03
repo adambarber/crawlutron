@@ -11,16 +11,32 @@ from tests.chokepoint_walks import canonical_tree
 
 _STORE = APP_ROOT / "storage" / "coordination_cookies.py"
 
+# One boot-time sweep must see every row to re-seal plaintext. Admission is by function
+# NAME, so a sibling copy of the same SQL in any other function is still an offender.
+_ADMIN_SWEEP_FUNCTIONS = frozenset({"migrate_legacy_slots"})
+
 
 def test_every_cookie_table_read_is_namespace_scoped() -> None:
     tree = canonical_tree(_STORE)
     name = pathlib.Path(_STORE).name
     offenders = []
-    for node in ast.walk(tree):
-        if _is_unscoped_read(node):
+    for node, enclosing in _walk_with_enclosing_function(tree):
+        if _is_unscoped_read(node) and enclosing not in _ADMIN_SWEEP_FUNCTIONS:
             assert isinstance(node, ast.expr)
             offenders.append(f"{name}:{node.lineno}")
     assert not offenders, f"unfiltered coordination_cookies statement(s) reading payloads: {offenders}"
+
+
+def _walk_with_enclosing_function(tree: ast.AST) -> list[tuple[ast.AST, str | None]]:
+    """Every node paired with the name of the function that contains it."""
+    pairs: list[tuple[ast.AST, str | None]] = []
+    stack: list[tuple[ast.AST, str | None]] = [(tree, None)]
+    while stack:
+        node, enclosing = stack.pop()
+        pairs.append((node, enclosing))
+        inner = node.name if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else enclosing
+        stack.extend((child, inner) for child in ast.iter_child_nodes(node))
+    return pairs
 
 
 def _is_unscoped_read(node: ast.AST) -> bool:
@@ -34,3 +50,24 @@ def _is_unscoped_read(node: ast.AST) -> bool:
     if "SELECT" not in sql.upper():
         return False
     return "namespace = ?" not in sql
+
+
+def _offenders_in_source(source: str) -> list[str]:
+    """The same sweep over a synthetic module, so the admission can be proven exact."""
+    tree = ast.parse(source)
+    return [
+        "offender"
+        for node, enclosing in _walk_with_enclosing_function(tree)
+        if _is_unscoped_read(node) and enclosing not in _ADMIN_SWEEP_FUNCTIONS
+    ]
+
+
+def test_the_admin_admission_is_function_exact() -> None:
+    """A decoy: the sweep SQL inside any OTHER function is still an offender."""
+    admitted = "def migrate_legacy_slots():\n    return 'SELECT payload FROM coordination_cookies'\n"
+    decoy = "def all_slots():\n    return 'SELECT payload FROM coordination_cookies'\n"
+    scoped = "def load(ns):\n    return 'SELECT payload FROM coordination_cookies WHERE namespace = ?'\n"
+
+    assert _offenders_in_source(admitted) == []
+    assert _offenders_in_source(decoy) == ["offender"]
+    assert _offenders_in_source(scoped) == []

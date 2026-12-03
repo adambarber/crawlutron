@@ -139,12 +139,26 @@ def test_write_then_read_same_key_round_trips_exactly(tmp_path: Path) -> None:
 
 
 def test_write_then_read_different_key_fails_closed(tmp_path: Path) -> None:
-    """Decryption under a different key yields an emptied jar, never garbage."""
+    """A rotated key empties the jar AND names the cause, instead of a silent {}."""
     with closing(SharedCookieStore(tmp_path / "cookies.db", encryption_key="key-a")) as store:
         store.merge("", "example.com", {"session": "SECRET123"})
 
     with closing(SharedCookieStore(tmp_path / "cookies.db", encryption_key="key-b")) as other:
         assert other.load("", "example.com") == {}
+        assert other.last_read_rejection == "wrong_key"
+        assert other.rejected_reads["wrong_key"] == 1
+        assert other.rejected_reads["tampered"] == 0, "a rotation is not tampering"
+
+
+def test_a_corrupt_row_is_named_and_counted_without_raising(tmp_path: Path) -> None:
+    """Garbage in the column is a counted rejection, not a crash in a request."""
+    path = tmp_path / "cookies.db"
+    _plant_raw_row(path, "not base64 at all!")
+
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
+        assert store.load("", "example.com") == {}
+        assert store.last_read_rejection == "corrupt"
+        assert store.rejected_reads["corrupt"] == 1
 
 
 def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
@@ -156,8 +170,8 @@ def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
     conn = sqlite3.connect(path)
     row = conn.execute("SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)).fetchone()
     frame = bytearray(base64.b64decode(row[0]))
-    # Offset 65 is the first ciphertext byte (version 1 + salt 16 + nonce 16 + tag 32).
-    frame[65] ^= 0xFF
+    # The header is version 1 + key id 4 + salt 16 + nonce 16 + tag 32 = 69 bytes.
+    frame[69] ^= 0xFF
     conn.execute(
         "UPDATE coordination_cookies SET payload = ? WHERE host = ?",
         (base64.b64encode(bytes(frame)).decode("ascii"), "example.com"),
@@ -167,6 +181,8 @@ def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
 
     with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as reader:
         assert reader.load("", "example.com") == {}
+        assert reader.last_read_rejection == "tampered"
+        assert reader.rejected_reads["tampered"] == 1
 
 
 def test_merge_without_a_key_succeeds_unpersisted_and_counts_the_refusal(
@@ -209,16 +225,43 @@ def test_the_second_ingest_door_refuses_identically_and_a_keyed_store_does_not(
         assert keyed.last_refusal is None
 
 
-def test_legacy_plaintext_row_reads_empty_without_crash(tmp_path: Path) -> None:
-    """An existing plaintext row must not crash the new reader: fail closed to {} (#1531 migration)."""
-    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
-    conn = sqlite3.connect(tmp_path / "cookies.db")
-    conn.execute(
-        "INSERT INTO coordination_cookies (namespace, host, payload, touched_at) VALUES (?, ?, ?, ?)",
-        ("", "example.com", '{"session": "SECRET123"}', 1000.0),
-    )
-    conn.commit()
-    conn.close()
+def _plant_raw_row(path: Path, payload: str) -> None:
+    """Build the schema with a real store, then write one row behind its back."""
+    with closing(SharedCookieStore(path)):
+        pass
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(
+            "INSERT INTO coordination_cookies (namespace, host, payload, touched_at) VALUES (?, ?, ?, ?)",
+            ("", "example.com", payload, 1000.0),
+        )
+        conn.commit()
 
-    with closing(store):
+
+def test_legacy_plaintext_row_is_re_sealed_once_and_keeps_its_contents(tmp_path: Path) -> None:
+    """A plaintext row from before encryption reads through, then is sealed exactly once."""
+    path = tmp_path / "cookies.db"
+    _plant_raw_row(path, '{"session": "SECRET123"}')
+
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
+        assert store.load("", "example.com") == {"session": "SECRET123"}
+        assert store.last_read_rejection == "legacy"
+        assert store.migrate_legacy_slots() == 1
+        assert store.migrate_legacy_slots() == 0, "a second pass must find nothing to rewrite"
+        assert store.load("", "example.com") == {"session": "SECRET123"}
+
+    with closing(sqlite3.connect(path)) as conn:
+        sealed = conn.execute(
+            "SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)
+        ).fetchone()
+    assert not sealed[0].startswith("{"), "the row must no longer be plaintext at rest"
+
+
+def test_legacy_plaintext_row_without_a_key_reads_empty(tmp_path: Path) -> None:
+    """With no key the plaintext row is unreadable by design; it is counted, not crashed."""
+    path = tmp_path / "cookies.db"
+    _plant_raw_row(path, '{"session": "SECRET123"}')
+
+    with closing(SharedCookieStore(path)) as store:
         assert store.load("", "example.com") == {}
+        assert store.last_read_rejection == "legacy"
+        assert store.migrate_legacy_slots() == 0
