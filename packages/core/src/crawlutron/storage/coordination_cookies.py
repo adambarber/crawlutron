@@ -159,16 +159,18 @@ class SharedCookieStore(CoordinationStore):
         self.rejected_reads[reason] += 1
         self.last_read_rejection = reason
 
-    def _decode_legacy(self, payload: str) -> dict[str, str]:
+    def _decode_legacy(self, payload: str, *, note: bool = True) -> dict[str, str]:
         """A pre-encryption plaintext row: readable only while a key can re-seal it."""
         parsed = _parse_cookie_map(payload.encode("utf-8"))
         if parsed is None:
-            self._note_rejection(_REASON_CORRUPT)
+            if note:
+                self._note_rejection(_REASON_CORRUPT)
             return {}
-        self._note_rejection(_REASON_LEGACY)
+        if note:
+            self._note_rejection(_REASON_LEGACY)
         return parsed if self._mac_key is not None else {}
 
-    def _decode(self, payload: str) -> dict[str, str]:
+    def _decode(self, payload: str, *, note: bool = True) -> dict[str, str]:
         """Decode one stored slot, naming why it yielded nothing when it does.
 
         The version byte is authenticated inside the tag, never compared before
@@ -176,14 +178,16 @@ class SharedCookieStore(CoordinationStore):
         """
         text = payload.lstrip()
         if text.startswith("{"):
-            return self._decode_legacy(text)
+            return self._decode_legacy(text, note=note)
         try:
             frame = base64.b64decode(text, validate=True)
         except ValueError:
-            self._note_rejection(_REASON_CORRUPT)
+            if note:
+                self._note_rejection(_REASON_CORRUPT)
             return {}
         if len(frame) < _COOKIE_HEADER_LEN:
-            self._note_rejection(_REASON_CORRUPT)
+            if note:
+                self._note_rejection(_REASON_CORRUPT)
             return {}
         version = frame[0:1]
         kid = frame[1 : 1 + _COOKIE_KID_LEN]
@@ -195,21 +199,24 @@ class SharedCookieStore(CoordinationStore):
         enc_key = self._enc_key
         mac_key = self._mac_key
         if enc_key is None or mac_key is None:
-            self._note_rejection(_REASON_NO_KEY)
+            if note:
+                self._note_rejection(_REASON_NO_KEY)
             return {}
         if not hmac.compare_digest(kid, _kid_for(mac_key)):
-            self._note_rejection(_REASON_WRONG_KEY)
+            if note:
+                self._note_rejection(_REASON_WRONG_KEY)
             return {}
         expected = hmac.new(mac_key, version + kid + nonce + ciphertext, hashlib.sha256).digest()
         if not hmac.compare_digest(expected, tag):
-            reason = _REASON_TAMPERED if version == _COOKIE_VERSION else _REASON_CORRUPT
-            self._note_rejection(reason)
+            if note:
+                self._note_rejection(_REASON_TAMPERED if version == _COOKIE_VERSION else _REASON_CORRUPT)
             return {}
         keystream = self._keystream(enc_key, nonce, len(ciphertext))
         plaintext = bytes(a ^ b for a, b in zip(ciphertext, keystream, strict=True))
         parsed = _parse_cookie_map(plaintext)
         if parsed is None:
-            self._note_rejection(_REASON_CORRUPT)
+            if note:
+                self._note_rejection(_REASON_CORRUPT)
             return {}
         return parsed
 
@@ -324,11 +331,17 @@ class SharedCookieStore(CoordinationStore):
                 return len(kept)
 
     def has_cookies(self) -> bool:
-        """Whether any stored slot holds at least one cookie."""
+        """Whether any stored slot holds at least one cookie.
+
+        A row outlives the prune that empties it, so the answer is the decoded
+        payload, never the row count. Decoding here records no read rejection.
+        """
         with self._lock:
             with txn_read(self._conn, owner="coordination_cookies.has_cookies"):
-                row = self._conn.execute("SELECT 1 FROM coordination_cookies LIMIT 1").fetchone()
-        return row is not None
+                for (payload,) in self._conn.execute("SELECT payload FROM coordination_cookies"):
+                    if self._decode(str(payload), note=False):
+                        return True
+        return False
 
     def touch(self, namespace: str, host: str) -> None:
         """Mark one slot recently used (the read path)."""
