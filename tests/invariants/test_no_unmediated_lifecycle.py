@@ -41,6 +41,7 @@ _DOOR_TEST_FILES = frozenset(
         "tests/service/test_resume_wedge_liveness.py",
         "tests/transport/test_browser_pool_cancel_acquire.py",
         "tests/transport/test_pooled_release_reset.py",
+        "tests/transport/test_release_page_cancel.py",
     }
 )
 _BAN_RECEIVERS = ("task", "runner", "handler", "probe", "fetch", "forward", "closing_task")
@@ -381,6 +382,7 @@ def _assert_door_test_admission(admitted_path: str) -> None:
         "tests/service/test_resume_wedge_liveness.py",
         "tests/transport/test_browser_pool_cancel_acquire.py",
         "tests/transport/test_pooled_release_reset.py",
+        "tests/transport/test_release_page_cancel.py",
     ],
 )
 def test_door_test_admission_is_by_relative_path_not_basename(admitted_path: str) -> None:
