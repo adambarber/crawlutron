@@ -40,6 +40,21 @@ def test_scope_allows_root_scope_admits_whole_site():
     assert scope_allows(scope, _url("https://example.com/deep/path")) is True
 
 
+def test_scope_allows_trailing_slash_scope_refuses_sibling_prefix():
+    # /docs/ admits /docs/x but not /docs itself nor /docsx (slash-bounded).
+    scope = _url("https://example.com/docs/")
+    assert scope_allows(scope, _url("https://example.com/docs")) is False
+    assert scope_allows(scope, _url("https://example.com/docsx")) is False
+    assert scope_allows(scope, _url("https://example.com/docs/x")) is True
+
+
+def test_scope_allows_bare_host_scope_admits_whole_site():
+    # A scope with no path (https://example.com, path == "") admits the whole site.
+    scope = _url("https://example.com")
+    assert scope_allows(scope, _url("https://example.com/anything")) is True
+    assert scope_allows(scope, _url("https://example.com/deep/path")) is True
+
+
 def test_scope_allows_refuses_sibling_host():
     scope = _url("https://example.com/")
     assert scope_allows(scope, _url("https://example.com.attacker.io/")) is False

@@ -439,7 +439,7 @@ async def _run(state: PipelineState) -> ProducerEnvelope:
     state.respect_robots = limits.respect_robots
     state.include_html = policy_wants_html(state.policy)
     state.discovery = discovery_flags(state.policy)
-    state.scope = admit_or_none(state.policy.scope, policy=state.host_policy) if state.policy.scope else None
+    state.scope = NormalizedUrl(state.policy.scope, policy=state.host_policy) if state.policy.scope else None
     state.want_document_bodies = state.policy.extraction is CrawlExtractionMethod.DOCUMENT
     state.request_id = new_request_id()
     state.spill = state.spill_store

@@ -109,7 +109,7 @@ class JobAdmissionContext:
             host_policy=host_policy,
             max_depth=limits.max_depth,
             max_pages=limits.max_pages,
-            scope=admit_or_none(normalized.scope, policy=host_policy) if normalized.scope else None,
+            scope=NormalizedUrl(normalized.scope, policy=host_policy) if normalized.scope else None,
             want_document_bodies=normalized.extraction is CrawlExtractionMethod.DOCUMENT,
             respect_robots=limits.respect_robots,
             seed_sitemaps=discovery.sitemaps,

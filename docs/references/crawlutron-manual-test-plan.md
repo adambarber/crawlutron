@@ -207,7 +207,7 @@ Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 ### 6.7 Scoped extraction
 | TC | Field | Expectation |
 |---|---|---|
-| TC-SCOPE-01 | `scope` | Discovered links not matching scope are dropped. |
+| TC-SCOPE-01 | `scope` | Discovered links not matching scope are reported in discovered_links but not followed. |
 | TC-CSS-01 | `css_selector` | Extraction targets matched DOM subtree → Markdown; full-page main-text/document paths bypassed. |
 | TC-XPATH-01 | `xpath` | Extraction targets matched nodes (lxml) → Markdown. |
 
