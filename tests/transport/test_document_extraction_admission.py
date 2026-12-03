@@ -9,13 +9,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
+import threading
 from collections.abc import Awaitable
 from unittest.mock import patch
 
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.transport import document as doc_mod
+from crawlutron.transport import extraction_offload as offload_mod
+from crawlutron.transport.extraction_offload import extract_off_loop
 from crawlutron_extract import Extraction
 from tests._clocks import HANG_GUARD_SECONDS, await_until
+from tests._extract_stubs import fast_parse, stalled_parse
 from tests._fetcher_factories import (
     MockResponse,
     dispatching_transport_client,
@@ -24,6 +28,8 @@ from tests._fetcher_factories import (
 from tests._policy_factories import canonical
 
 _URL = "http://example.com/sample.pdf"
+#: A deadline short enough to be crossed by a parse the test is still holding open.
+_BREACHED_DEADLINE = 0.05
 #: Bounded scheduling turns: enough for a submission to reach its first real await.
 _SPIN = 100
 
@@ -213,3 +219,82 @@ async def test_cancelled_admissions_never_retire_a_slot(monkeypatch):
         release.set()
         assert list(await _finish(third, "the third batch")) == [""] * capacity
         await _finish(over, "the over-admitted submission")
+
+
+def _pdf_patch(client):
+    """Serve every document hop from one stand-in transport."""
+    return patch("crawlutron.transport.http_client_pool.get_async_http_client", return_value=client)
+
+
+async def _time_out_capacity(capacity: int) -> list[str]:
+    """Send ``capacity`` documents through the stalled parse; return their texts."""
+    submitted = asyncio.gather(*[doc_mod.extract_document_text(canonical(_URL)) for _ in range(capacity)])
+    return list(await _finish(submitted, "the timed-out documents"))
+
+
+async def _assert_the_slots_stay_spent(capacity: int) -> None:
+    """The in-flight count names the stranded parses; a refunded slot would fetch."""
+    await await_until(
+        lambda: offload_mod.document_extraction_in_flight() == capacity,
+        "the timed-out parses are not still running on their worker threads",
+    )
+    entered: list[int] = []
+    fetch_release = asyncio.Event()
+    with _pdf_patch(_gated_client(entered, fetch_release)):
+        parked = asyncio.gather(doc_mod.extract_document_text(canonical(_URL)))
+        await _spend_turns(parked.done)
+        assert entered == [], (
+            "a timed-out parse refunded its admission slot while its worker thread was still parsing"
+        )
+        fetch_release.set()
+
+
+async def test_a_timed_out_document_keeps_its_slot_until_its_thread_ends(monkeypatch):
+    """The deadline frees the waiter: capacity stays spent until each thread ends."""
+    _refuse_app_dns(monkeypatch)
+    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_TIMEOUT", str(_BREACHED_DEADLINE))
+    capacity = document_extraction_concurrency()
+    release = threading.Event()
+    with _pdf_patch(_pdf_client()), patch("crawlutron_extract.extract", stalled_parse(release)):
+        try:
+            assert await _time_out_capacity(capacity) == [""] * capacity, "a breach must refuse"
+            await _assert_the_slots_stay_spent(capacity)
+        finally:
+            release.set()
+        await await_until(
+            lambda: offload_mod.document_extraction_in_flight() == 0,
+            "the abandoned parses never released their in-flight count",
+        )
+        with _pdf_patch(_pdf_client()), patch("crawlutron_extract.extract", fast_parse("recovered")):
+            assert await _time_out_capacity(capacity) == ["recovered"] * capacity, (
+                "the slot did not come back when the abandoned thread ended"
+            )
+
+
+async def test_a_parse_runs_on_the_extraction_pool_not_the_loop_default_executor(monkeypatch):
+    """Extraction has its own executor, so abandoned parses cannot starve the loop's."""
+    parse_threads: list[str] = []
+    default_threads: list[str] = []
+
+    def parse(*_args, **_kwargs) -> Extraction:
+        parse_threads.append(threading.current_thread().name)
+        return Extraction(text="ok")
+
+    def default_work() -> None:
+        default_threads.append(threading.current_thread().name)
+
+    with patch("crawlutron_extract.extract", parse):
+        result = await extract_off_loop(b"%PDF-1.4 ok", "application/pdf", deadline_seconds=5.0)
+        await asyncio.to_thread(default_work)
+
+    assert result.text == "ok"
+    assert parse_threads[0].startswith("doc-parse"), "the parse ran on a shared executor"
+    assert not default_threads[0].startswith("doc-parse"), "the default executor was replaced by the pool"
+
+
+async def test_a_healthy_parse_leaves_no_in_flight_parse(monkeypatch):
+    """A healthy parse releases its slot and its accounting on the normal path."""
+    with patch("crawlutron_extract.extract", fast_parse("kept text")):
+        result = await extract_off_loop(b"%PDF-1.4 ok", "application/pdf", deadline_seconds=5.0)
+    assert result.text == "kept text"
+    assert offload_mod.document_extraction_in_flight() == 0

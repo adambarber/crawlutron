@@ -712,6 +712,7 @@ graph LR
     service_unified_shaping --> models_taxonomy
     service_unified_shaping --> models_unified_crawl_result
     service_unified_shaping --> safety_json_safe
+    service_unified_shaping --> transport_extraction_offload
     service_unified_shaping --> vocabulary_taxonomy
     service_unified_shaping --> normalized_url
     service_watch_cores --> models_watch_deleted_response
@@ -1029,7 +1030,6 @@ graph LR
     transport_cookie_jar --> normalized_url
     transport_cookie_jar --> registrable_domain
     transport_decompression --> brotli
-    transport_document --> runtime_resource_budget
     transport_document --> transport_extraction_offload
     transport_document --> transport_httpx_transport
     transport_document --> transport_pooled_clients
@@ -1052,6 +1052,9 @@ graph LR
     transport_egress_proxy_runtime --> transport_egress_proxy
     transport_egress_proxy_runtime --> host_policy
     transport_extraction_offload --> config_settings_cache
+    transport_extraction_offload --> runtime_pool
+    transport_extraction_offload --> runtime_process_state
+    transport_extraction_offload --> runtime_resource_budget
     transport_extraction_offload --> crawlutron_extract
     transport_extraction_offload --> limits
     transport_fetch_helpers --> models_http_fetch_result

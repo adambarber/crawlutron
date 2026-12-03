@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import islice
 
-__all__ = ["ExtractLimits", "RICH_TEXT_FLOOR", "apply_caps", "base_result", "empty_result"]
+__all__ = ["ExtractLimits", "RICH_TEXT_FLOOR", "apply_caps", "base_result", "empty_result", "take_pages"]
 
 #: Minimum extracted body text length for quality="high" (main-content
 #: element found, no lossy decode). Below this floor, quality caps at "medium".
@@ -78,3 +80,13 @@ def apply_caps(
         if flags is not None:
             flags.append("text_capped")
     return text, truncated
+
+
+def take_pages[PageT](pages: Iterable[PageT], cap: int) -> tuple[list[PageT], bool]:
+    """Consume at most ``cap`` items; the flag says the source had more.
+
+    Reading ``cap + 1`` distinguishes "exactly at the ceiling" from "over it",
+    so the cap is exact on both sides and downstream work stays bounded.
+    """
+    kept = list(islice(pages, cap + 1))
+    return kept[:cap], len(kept) > cap

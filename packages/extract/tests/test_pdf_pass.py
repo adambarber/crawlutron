@@ -141,12 +141,13 @@ def test_pdf_cumulative_inflated_cap_refuses():
     assert "pdf_inflated_exceeds_cumulative_cap" in result.flags
 
 
-def test_oversized_pdf_text_is_capped_and_stays_flag_free():
-    """PDF text above max_text_chars is truncated and stays text_capped-free."""
+def test_oversized_pdf_text_is_capped_and_flagged():
+    """PDF text above max_text_chars is truncated, flagged, and reported truncated."""
     limits = ExtractLimits(max_text_chars=100)
     result = extract(_make_pdf("(" + "q" * 1000 + ") Tj"), "application/pdf", limits=limits)
     assert len(result.text) == limits.max_text_chars
-    assert "text_capped" not in result.flags
+    assert "text_capped" in result.flags
+    assert result.truncated is True
 
 
 def test_pdf_text_at_cap_passes_uncapped():

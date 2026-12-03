@@ -8,13 +8,11 @@ from __future__ import annotations
 import io
 import math
 import zlib
-from collections.abc import Iterable
-from itertools import islice
 
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar
 
-from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
+from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result, take_pages
 from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
@@ -77,7 +75,7 @@ def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str],
     pages: list[str] = []
     budget: dict[str, int] = {"used": 0}
     truncated = False
-    streams, truncated = _take_pages(match_bounded(_STREAM_RE, content, op="finditer"), limits.max_pdf_pages)
+    streams, truncated = take_pages(match_bounded(_STREAM_RE, content, op="finditer"), limits.max_pdf_pages)
     if truncated:
         flags.append(_PAGE_CAP_FLAG)
     for m in streams:
@@ -163,8 +161,8 @@ def _pdf_tier1(content: bytes, limits) -> tuple[str, str, list[str], bool]:
     """Tier-1 PDF sweep: returns (text, quality, flags, truncated)."""
     flags: list[str] = []
     pages, truncated = _sweep_streams(content, limits, flags)
-    text, quality = _assemble(pages, limits, flags, truncated=truncated)
-    return text, quality, flags, truncated
+    text, quality, capped = _assemble(pages, limits, flags, truncated=truncated)
+    return text, quality, flags, truncated or capped
 
 
 def _inflate(body: bytes, limits, budget: dict[str, int]) -> str | None:
@@ -195,21 +193,13 @@ def _strip_controls(text: str) -> str:
     return "".join(ch for ch in text if ch.isprintable() or ch == "\n")
 
 
-def _take_pages[PageT](pages: Iterable[PageT], cap: int) -> tuple[list[PageT], bool]:
-    """Consume at most ``cap`` pages; the flag says the source had more.
-
-    Reading ``cap + 1`` is what distinguishes "exactly at the ceiling" from "over
-    it", so the cap is exact on both sides and the layout work stays bounded.
-    """
-    kept = list(islice(pages, cap + 1))
-    return kept[:cap], len(kept) > cap
-
-
-def _assemble(pages: list[str], limits, flags: list[str], *, truncated: bool = False) -> tuple[str, str]:
+def _assemble(
+    pages: list[str], limits, flags: list[str], *, truncated: bool = False
+) -> tuple[str, str, bool]:
     """Join good pages; below the floor returns empty + partial flag.
 
-    A capped parse never reaches ``high``: truncation is a quality signal, not a
-    silent trim of a document that looked complete.
+    A capped parse never reaches ``high``: truncation is a quality signal, flagged
+    by ``apply_caps`` so a trimmed document is disclosed, never silently shortened.
     """
     good: list[str] = []
     for page in pages:
@@ -221,11 +211,12 @@ def _assemble(pages: list[str], limits, flags: list[str], *, truncated: bool = F
             good.append(page)
     if not good:
         flags.append(_PARTIAL_FLAG)
-        return "", "low"
+        return "", "low", False
     text = _strip_controls("\n".join(good))
-    text, _ = apply_caps(text, limits)
+    text, capped = apply_caps(text, limits, flags)
+    truncated = truncated or capped
     quality = "high" if len(text) >= RICH_TEXT_FLOOR and not truncated else "medium"
-    return text, quality
+    return text, quality, capped
 
 
 def _extract_strings(operand: bytes) -> list[str]:
@@ -321,7 +312,7 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
     and max_pdf_page_chars bounds how far into any one page the walk goes.
     """
     try:
-        pages, pages_truncated = _take_pages(
+        pages, pages_truncated = take_pages(
             extract_pages(io.BytesIO(content), laparams=LAParams()), limits.max_pdf_pages
         )
     except Exception:
@@ -337,10 +328,12 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
         degraded = degraded or page_degraded
         chars_capped = chars_capped or page_capped
     truncated = pages_truncated or chars_capped
-    text, quality = _assemble(page_texts, limits, [], truncated=truncated)
+    assembled: list[str] = []
+    text, quality, capped = _assemble(page_texts, limits, assembled, truncated=truncated)
+    truncated = truncated or capped
     if not text:
         quality = "low"
-    flags = [
+    flags = assembled + [
         flag
         for flag, fired in ((_PAGE_CAP_FLAG, pages_truncated), (_PAGE_CHARS_CAP_FLAG, chars_capped))
         if fired
@@ -363,7 +356,7 @@ def _collect_chars(obj, out: list, cap: int) -> None:
     """Collect (x0, y0, text) per LTChar, stopping one char past ``cap``.
 
     Reading the one extra char is what tells "exactly at the ceiling" from "over
-    it", the same exactness ``_take_pages`` keeps on the page dimension.
+    it", the same exactness ``take_pages`` keeps on the page dimension.
     """
     if len(out) > cap:
         return

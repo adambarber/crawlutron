@@ -15,7 +15,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # LOWERED (13,6) -> (4,2): scope/robots utilities moved to admission_scope.py (#788).
     "packages/core/src/crawlutron/admission/admission_links.py": (4, 2),
     # #1672: the one document-extraction offload door and the deadline it obeys.
-    "packages/core/src/crawlutron/transport/extraction_offload.py": (2, 1),
+    "packages/core/src/crawlutron/transport/extraction_offload.py": (6, 5),
     # RAISED to (14, 11) then LOWERED to (7, 6), (5, 5), (4, 4), then (2, 2): HostPolicy and
     # registrable_domain moved to safe_url (#998).
     "packages/core/src/crawlutron/safety/validation.py": (2, 2),
@@ -66,7 +66,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/rest/src/crawlutron_rest/api/crawl_endpoint.py": (4, 4),
     # #127: the pool concept splits on a real async/sync axis -- AsyncPool for
     # BrowserPool, SyncPool for DocExtractionPool -- so the surface is two protocols.
-    "packages/core/src/crawlutron/runtime/pool.py": (2, 2),
+    "packages/core/src/crawlutron/runtime/pool.py": (3, 3),
     # CookieJar transport module with equivalence pin for contributor derivation (#418).
     # #1777: read_closed_as is imported here, not defined, so the surface is unchanged.
     "packages/core/src/crawlutron/transport/cookie_jar.py": (11, 6),
@@ -119,7 +119,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     "packages/safe-url/src/safe_url/url_redaction.py": (4, 4),
     # #1137: crawlutron-extract leaf package, stdlib-only, __all__-declared.
-    "packages/extract/src/crawlutron_extract/limits.py": (5, 3),
+    # ``take_pages`` (#1672) moved here from pdf_pass: a named surface, not drift.
+    "packages/extract/src/crawlutron_extract/limits.py": (6, 4),
     "packages/extract/src/crawlutron_extract/models.py": (2, 0),
     "packages/extract/src/crawlutron_extract/office.py": (1, 1),
     "packages/extract/src/crawlutron_extract/_extract.py": (2, 1),

@@ -21,8 +21,8 @@ from crawlutron.models.strategy_attempt import StrategyAttempt
 from crawlutron.models.taxonomy import CrawlStrategyName
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
 from crawlutron.safety.json_safe import ParseRefused, parse_json
+from crawlutron.transport.extraction_offload import extract_off_loop_sync
 from crawlutron.vocabulary.taxonomy import CrawlClassification
-from crawlutron_extract import extract as _package_extract
 from safe_url.normalized_url import NormalizedUrl
 
 #: The batch shaper is generic over its result shape so ``adapt`` and ``results``
@@ -71,7 +71,7 @@ def extract_llm_metadata(html: str, url: NormalizedUrl | None) -> PageMetadata:
     fields, canonical, favicon, language, json_ld).
     """
     metadata: dict[str, object] = {"source_url": url.raw if url is not None else ""}
-    extraction = _package_extract(
+    extraction = extract_off_loop_sync(
         html.encode("utf-8", "replace"), "text/html", url=url.raw if url is not None else None
     )
     metadata.update(extraction.metadata)

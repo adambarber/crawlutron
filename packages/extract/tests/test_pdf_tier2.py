@@ -132,6 +132,53 @@ def test_pdf_tier2_at_page_cap_is_not_flagged():
     assert "pdf_pages_capped" not in result.flags
 
 
+def test_pdf_tier2_text_cap_is_flagged(monkeypatch):
+    """Tier-2 text over max_text_chars is truncated, flagged, and reported truncated."""
+    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object()]))
+    monkeypatch.setattr(pdf_pass, "_tier2_page", lambda page, cap: ("z" * 400, [], False, False))
+    result = extract(_blank_pdf(1), "application/pdf", limits=ExtractLimits(max_text_chars=100))
+    assert len(result.text) == 100
+    assert "text_capped" in result.flags
+    assert result.truncated is True
+
+
+class _Char:
+    """Stand-in LTChar: the collector reads x0, y0 and get_text()."""
+
+    def __init__(self, x0: float, y0: float, text: str) -> None:
+        self.x0 = x0
+        self.y0 = y0
+        self.text = text
+
+    def get_text(self) -> str:
+        return self.text
+
+
+def _page(chars: list) -> object:
+    """A page-shaped object whose ``_objs`` the char collector walks."""
+    page = type("Page", (), {})()
+    page._objs = list(chars)
+    return page
+
+
+def test_tier2_page_char_cap_trims_the_sentinel_char(monkeypatch):
+    """A page over max_pdf_page_chars emits exactly the cap: the sentinel is dropped."""
+    monkeypatch.setattr(pdf_pass, "LTChar", _Char)
+    chars = [_Char(float(index), 100.0, "x") for index in range(9)]
+    text, _tables, _degraded, capped = pdf_pass._tier2_page(_page(chars), 5)
+    assert capped is True
+    assert text == "xxxxx"
+
+
+def test_tier2_page_at_the_char_cap_keeps_every_char(monkeypatch):
+    """A page exactly at max_pdf_page_chars is not flagged and loses nothing."""
+    monkeypatch.setattr(pdf_pass, "LTChar", _Char)
+    chars = [_Char(float(index), 100.0, "x") for index in range(5)]
+    text, _tables, _degraded, capped = pdf_pass._tier2_page(_page(chars), 5)
+    assert capped is False
+    assert text == "xxxxx"
+
+
 def _reference_rows(chars: list) -> dict[float, list]:
     """The first-match scan over every row that the linear grouping must reproduce."""
     rows: dict[float, list] = {}
