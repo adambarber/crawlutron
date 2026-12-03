@@ -7,6 +7,8 @@ from pathlib import Path
 import yaml
 
 from tests._walk_primitives import read_file_text
+from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import discovered_files
 
 
 def workflow_document(path: Path) -> dict[object, object]:
@@ -43,3 +45,24 @@ def triggers(document: dict[object, object]) -> dict[str, object]:
     if isinstance(raw, list):
         return {name: {} for name in raw if isinstance(name, str)}
     return mapping(raw, "an 'on' trigger")
+
+
+_DOC_REFERENCE_EXCLUSIONS = {
+    "CHANGELOG.md": "a record of what shipped; its citations name modules that were refactored away",
+    # Renamed from CHANGELOG.md in #561; same nature -- a historical record
+    # quoting the tree as it stood when each release shipped.
+    "CHANGELOG-legacy.md": "a historical record quoting the tree it shipped",
+    "docs/reviews/ADVERSARIAL_REVIEW_BROWSER_CRAWLER.md": "a dated review quoting the tree it reviewed",
+    "docs/review-and-refactoring-plan.md": "stamped ARCHIVED; describes a topology that no longer exists",
+    "docs/2026-09-15-performance-review.md": "a dated performance review quoting the tree it measured",
+}
+
+
+def _markdown_documents() -> list[str]:
+    """Tracked *.md only -- an untracked task brief must not red the doc gate."""
+    return [str(document.relative_to(REPO_ROOT)) for document in discovered_files(REPO_ROOT, "*.md")]
+
+
+def _live_documents() -> list[str]:
+    """Every markdown file that is not a stated exception; derived, not enumerated."""
+    return [name for name in _markdown_documents() if name not in _DOC_REFERENCE_EXCLUSIONS]

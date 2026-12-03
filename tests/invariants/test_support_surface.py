@@ -26,18 +26,6 @@ ADMITTED: dict[str, frozenset[str]] = {
             "tests.invariants.test_no_leaked_store_connections._tracking_connect",
         }
     ),
-    #: test_doc_contracts monkeypatches its own REPO_ROOT (line 430); _live_documents
-    #: stays on that module since the two gates consume it as their document source.
-    "tests/invariants/test_doc_drift_contract.py": frozenset(
-        {
-            "tests.invariants.test_doc_contracts._live_documents",
-        }
-    ),
-    "tests/invariants/test_ssrf_doc_symbols.py": frozenset(
-        {
-            "tests.invariants.test_doc_contracts._live_documents",
-        }
-    ),
 }
 
 
@@ -113,3 +101,10 @@ def test_an_admitted_name_is_silenced():
     source = "from tests.invariants.test_no_leaked_store_connections import _LEDGER\n"
     offenders = _cross_test_private_offenders(ast.parse(source), pathlib.Path("tests/conftest.py"))
     assert offenders == []
+
+
+def test_violations_names_unadmitted_name_in_admitted_file() -> None:
+    """An admitted file is not a blanket pass: violations() returns an unadmitted name."""
+    source = "from tests.invariants.test_registry import _property\n"
+    found = SUPPORT_SURFACE_LEDGER.violations([(pathlib.Path("tests/conftest.py"), ast.parse(source))])
+    assert any("_property" in offender for offender in found), found

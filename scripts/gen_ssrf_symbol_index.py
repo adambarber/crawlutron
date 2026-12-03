@@ -46,7 +46,7 @@ _CONTENT_PINS: dict[tuple[str, int], str] = {
 
 def _live_document_names() -> list[str]:
     """Every live markdown document: derived, not enumerated (_live_documents)."""
-    from tests.invariants.test_doc_contracts import _live_documents
+    from tests._workflow_documents import _live_documents
 
     return _live_documents()
 

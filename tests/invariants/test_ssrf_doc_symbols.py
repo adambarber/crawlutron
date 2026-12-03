@@ -308,7 +308,7 @@ def test_gate_document_set_is_derived_from_live_documents() -> None:
     assert "docs/architecture-ssrf.md" in docs
     assert "docs/architecture-governance.md" in docs
     assert "docs/design/admission-library-v2.md" in docs
-    from tests.invariants.test_doc_contracts import _live_documents
+    from tests._workflow_documents import _live_documents
 
     live = _live_documents()
     assert all(doc in live for doc in docs)

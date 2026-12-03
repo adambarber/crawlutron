@@ -15,21 +15,15 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.render_request import RenderRequest
+from tests._workflow_documents import (
+    _DOC_REFERENCE_EXCLUSIONS,
+    _live_documents,
+    _markdown_documents,
+)
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree, discovered_files
 from tests.invariants._env_knobs import _KNOB_PATTERN, _consumed_knobs
 from tests.rules import Direct, Rule
-
-_DOC_REFERENCE_EXCLUSIONS = {
-    "CHANGELOG.md": "a record of what shipped; its citations name modules that were refactored away",
-    # Renamed from CHANGELOG.md in #561; same nature -- a historical record
-    # quoting the tree as it stood when each release shipped.
-    "CHANGELOG-legacy.md": "a historical record quoting the tree it shipped",
-    "docs/reviews/ADVERSARIAL_REVIEW_BROWSER_CRAWLER.md": "a dated review quoting the tree it reviewed",
-    "docs/review-and-refactoring-plan.md": "stamped ARCHIVED; describes a topology that no longer exists",
-    "docs/2026-09-15-performance-review.md": "a dated performance review quoting the tree it measured",
-}
-
 
 _BACKTICKED_PATH = re.compile(
     # A directory must carry its trailing slash: an optional one would let bare prose such as ``and/or`` read
@@ -47,19 +41,6 @@ def _is_tree_path_claim(candidate: str) -> bool:
     A slash claims the tree; a bare basename does not. Bare ``.md`` is the
     exception -- a renamed-document hole turned the gate's clean report false."""
     return bool(_BACKTICKED_PATH.match(candidate) or _BACKTICKED_REPO_DOCUMENT.match(candidate))
-
-
-def _markdown_documents() -> list[str]:
-    """Tracked *.md only -- an untracked task brief (never committed) must not red the doc gate."""
-    return [str(document.relative_to(REPO_ROOT)) for document in discovered_files(REPO_ROOT, "*.md")]
-
-
-def _live_documents() -> list[str]:
-    """Every markdown file that is not a stated exception.
-
-    Derived (not enumerated) so a new document arrives covered; the earlier
-    nine-file list let the gate's scope drift silently. Exclusions stay hand-kept."""
-    return [name for name in _markdown_documents() if name not in _DOC_REFERENCE_EXCLUSIONS]
 
 
 def _broken_doc_reference_offenders(
@@ -427,7 +408,7 @@ def test_document_enumeration_uses_relative_not_absolute_parts(monkeypatch, tmp_
     fake_root = tmp_path / "home" / "runner" / "work" / "crawlutron" / "crawlutron"
     fake_root.mkdir(parents=True)
     (fake_root / "README.md").write_text("# readme\n", encoding="utf-8")
-    monkeypatch.setattr("tests.invariants.test_doc_contracts.REPO_ROOT", fake_root)
+    monkeypatch.setattr("tests._workflow_documents.REPO_ROOT", fake_root)
     docs = _markdown_documents()
     assert "README.md" in docs, f"README.md was skipped under a work/-prefixed root: {docs}"
 
