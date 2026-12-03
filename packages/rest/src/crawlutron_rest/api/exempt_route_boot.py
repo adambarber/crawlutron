@@ -40,12 +40,15 @@ def validate_exempt_routes(app: FastAPI) -> None:
     from crawlutron_rest.api.route_layer import GUARD_NAME, LAYER_EXEMPT_RATCHET
 
     # Resolved from the layer's own roster of guard names: no second list to drift.
-    guard_by_name = {name: getattr(route_layer, name, None) for name in route_layer.LAYER_GUARDS}
+    guard_by_name: dict[str, object] = {}
+    for name in sorted(route_layer.LAYER_GUARDS):
+        guard = getattr(route_layer, name, None)
+        if not callable(guard):
+            raise RuntimeError(f"LAYER_GUARDS names {name}, which the layer does not export; refusing boot")
+        guard_by_name[name] = guard
 
     # Everything but the anonymous-resolving door refuses a credential-free caller.
-    refusing = frozenset(
-        call for name, call in guard_by_name.items() if name != GUARD_NAME and call is not None
-    )
+    refusing = frozenset(call for name, call in guard_by_name.items() if name != GUARD_NAME)
 
     def _guard_calls(route: APIRoute) -> frozenset[object]:
         return frozenset(dep.call for dep in route.dependant.dependencies if dep.call is not None)

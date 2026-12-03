@@ -91,13 +91,8 @@ def _walk_served(visit: Callable[[object], None], *, include_foreign: bool = Fal
     walk(app.router.routes)
 
 
-async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: ExemptRow) -> RuntimeError:
-    """Boot with `row` added to the ratchet and close the stores the refusal opened."""
-    monkeypatch.setattr(
-        _route_layer_module,
-        "LAYER_EXEMPT_RATCHET",
-        LAYER_EXEMPT_RATCHET + (row,),
-    )
+async def _refuse_boot(monkeypatch: pytest.MonkeyPatch) -> RuntimeError:
+    """Boot under the applied monkeypatch expecting a refusal; close what it opened."""
     built: list[FastAPI] = []
     validate = _boot_module.validate_exempt_routes
 
@@ -111,6 +106,16 @@ async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: Exe
     for app in built:
         await close_app_stores(app)
     return exc_info.value
+
+
+async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: ExemptRow) -> RuntimeError:
+    """Boot with `row` added to the ratchet and close the stores the refusal opened."""
+    monkeypatch.setattr(
+        _route_layer_module,
+        "LAYER_EXEMPT_RATCHET",
+        LAYER_EXEMPT_RATCHET + (row,),
+    )
+    return await _refuse_boot(monkeypatch)
 
 
 def _route_key(row: ExemptRow) -> tuple[str, str]:
@@ -267,6 +272,14 @@ async def test_boot_refuses_an_operator_condition_on_the_metrics_door(monkeypatc
     message = str(exc)
     assert "GET /metrics" in message, message
     assert "a condition cannot narrow an exemption" in message, message
+
+
+async def test_boot_refuses_a_layer_guard_name_the_module_does_not_export(monkeypatch):
+    """A typo'd LAYER_GUARDS entry cannot silently drop that guard's refusal power."""
+    names = frozenset({*_route_layer_module.LAYER_GUARDS, "no_such_guard"})
+    monkeypatch.setattr(_route_layer_module, "LAYER_GUARDS", names)
+    exc = await _refuse_boot(monkeypatch)
+    assert "no_such_guard" in str(exc)
 
 
 async def test_boot_refuses_a_conditional_exemption_on_a_guarded_route(monkeypatch):
