@@ -101,8 +101,7 @@ Full rulings table: `docs/reviews/admission-library-review-round6.md`.
 
 **v2.7 (fix round, adversarial review round 7):** the crawl-side delegation is
 tightened (R7-B1). The delegated output detector is **`page_count` growth
-ONLY** — the `allowed_jobs` term of the legacy record crawl_batches
-`crawl_batches` (`admission_stall.py:133`) — `if allowed_jobs or state.page_count >
+ONLY** — the `allowed_jobs` term of the legacy record `crawl_batches` (`admission_stall.py:148`) — `if allowed_jobs or state.page_count >
 page_count_before` and must **NOT** advance it, because each re-grant makes
 `allowed_jobs` truthy before any output and the delegated record would inherit
 exactly the kernel's grant-blindness (the crash-loop silently passes as
@@ -197,7 +196,7 @@ package**, sibling to `packages/core/src/crawlutron/` under the UV workspace roo
 3. **Webhook semaphore** stays an **`ExecutionWidth`** that queues and never
    429s.
 4. **`admission_stalled` classification + 60s hard stop stay**
-   `NO_PROGRESS_STALL_SECONDS` (`admission_stall.py:28`) = 60.0;
+   `NO_PROGRESS_STALL_SECONDS` (`admission_stall.py:29`) = 60.0;
    classified `admission_stalled` (`packages/core/src/crawlutron/vocabulary/taxonomy.py:52`);
    **the stop fires only on a zero-admission
    pass, see §4.4** (R10-B3).
@@ -803,7 +802,7 @@ absorbed: the floor is internalized (the `(0,0)`-yield at
 `recursive.py:222` become impossible — `admit` never returns 0 total);
 `paced` becomes telemetry. **Reachability of the zero-admission branch
 (R9-M2):** because `admit` never returns 0 total, the crawl-side
-`crawl_batches` (`admission_stall.py:133`) — `if not allowed_jobs` gate,
+`crawl_batches` (`admission_stall.py:148`) — `if not allowed_jobs` gate,
 `stalled()` at line 93 — is fillable post-migration only by **NON-admission empties**: a
 pass that *granted* work but produced none of it back, e.g. the robots filter
 in `admit_recursive_batch` (`recursive.py:166`) rejecting every granted item.

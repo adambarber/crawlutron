@@ -75,6 +75,31 @@ async def test_a_refused_batch_dispatches_nothing_and_reports_every_page(monkeyp
     assert {result.diagnostics["admission_refusal"] for result in results} == {reason.value}
 
 
+@pytest.mark.parametrize(
+    ("reason", "retryable"),
+    [(IdleReason.OVERSIZE, False), (IdleReason.STALE, True)],
+)
+async def test_a_refusal_row_states_whether_the_same_request_can_succeed(monkeypatch, reason, retryable):
+    """Every failure row carries its retry contract, not just the classification.
+
+    Kills the mutant: without the reason mapping a stale refusal carries no
+    ``retryable``, so a caller cannot tell a sensor from a permanent refusal.
+    """
+    rg.install_resource_governor(RefusingGovernor(reason))
+    fetcher = FetcherDouble(simple_page_route)
+
+    envelope = await run_sync_batch(
+        monkeypatch,
+        n_urls=3,
+        policy={"limits": {"max_depth": 0}},
+        fetcher=fetcher,
+    )
+
+    rows = envelope["results"]
+    assert {row.diagnostics["retryable"] for row in rows} == {retryable}
+    assert {row.diagnostics["error_code"] for row in rows} == {"admission_stalled"}
+
+
 async def test_a_fitting_want_still_dispatches_every_page(monkeypatch):
     """The grant path is untouched: capacity that fits dispatches and renders all.
 

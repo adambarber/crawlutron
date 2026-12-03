@@ -366,7 +366,7 @@ async def _dispatch_paced(
                 extra={"reason": exc.reason.value, "undispatched": len(remaining)},
             )
             for job in remaining:
-                await _spill_one(state, job.index, undispatched_result(job, reason=exc.reason.value))
+                await _spill_one(state, job.index, undispatched_result(job, reason=exc.reason))
             break
     state.delivery_failures = delivery_failures
 

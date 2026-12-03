@@ -20,6 +20,7 @@ from crawlutron.runtime.metrics import MetricsStore
 from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport.results import TerminalResult, failed_engine_result
 from crawlutron.vocabulary.taxonomy import CrawlClassification
+from crawlutron_admit import IdleReason
 
 if TYPE_CHECKING:
     from crawlutron.orchestration.recursive import CrawlRun, CrawlState
@@ -30,6 +31,13 @@ NO_PROGRESS_STALL_SECONDS: float = 60.0
 # Empty-pass backoff under sustained admission contention (e.g. OVERSIZE): bounded
 # so a saturated admission yields instead of hot-polling, yet far under the stall bound.
 _ZERO_ADMISSION_BACKOFF_SECONDS: float = 0.2
+
+# The retry contract per refusal: OVERSIZE is permanent by construction (no pressure
+# scale fits an oversized batch); STALE recovers at the recheck bound.
+_RETRYABLE_BY_REFUSAL: dict[IdleReason, bool] = {
+    IdleReason.OVERSIZE: False,
+    IdleReason.STALE: True,
+}
 
 
 def spill_result(
@@ -75,9 +83,16 @@ class AdmissionStallGuard:
         return self._clock() - self._last_progress >= self._bound
 
 
-def undispatched_result(job: CrawlTask, *, reason: str | None = None) -> EngineCrawlResult:
+def undispatched_result(job: CrawlTask, *, reason: IdleReason | None = None) -> EngineCrawlResult:
     """The result row for a job admission never dispatched: a named verdict, no attempt."""
-    diagnostics = None if reason is None else CrawlDiagnostics(admission_refusal=reason)
+    # A bare stall (no named reason) is transient too: a retry can still be admitted.
+    retryable = True if reason is None else _RETRYABLE_BY_REFUSAL[reason]
+    diagnostics: CrawlDiagnostics = {
+        "retryable": retryable,
+        "error_code": CrawlClassification.admission_stalled,
+    }
+    if reason is not None:
+        diagnostics["admission_refusal"] = reason.value
     return failed_engine_result(
         TerminalResult(
             original_url=job.original_url,
@@ -100,7 +115,7 @@ async def fail_remaining_frontier(run: CrawlRun, frontier: deque[tuple[int, Craw
         await _spill_admission_stalled(run, job, reason=None)
 
 
-async def _spill_admission_stalled(run: CrawlRun, job: CrawlTask, *, reason: str | None) -> None:
+async def _spill_admission_stalled(run: CrawlRun, job: CrawlTask, *, reason: IdleReason | None) -> None:
     """One never-dispatched job's result row: the stalled verdict plus who refused it."""
     await spill_result(
         run.spill,
