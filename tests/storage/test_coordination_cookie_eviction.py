@@ -116,8 +116,8 @@ def test_encrypted_slot_keeps_the_secret_out_of_db_bytes(tmp_path: Path) -> None
     Grepping the raw bytes is the assertion; SQLite stages writes in its WAL, so
     the WAL is checkpointed into the main db before scanning.
     """
-    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
-    store.merge("", "example.com", {"session": "SECRET123"})
+    with closing(SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")) as store:
+        store.merge("", "example.com", {"session": "SECRET123"})
     conn = sqlite3.connect(tmp_path / "cookies.db")
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     conn.close()
@@ -131,27 +131,28 @@ def test_encrypted_slot_keeps_the_secret_out_of_db_bytes(tmp_path: Path) -> None
 
 def test_write_then_read_same_key_round_trips_exactly(tmp_path: Path) -> None:
     """The write door encrypts and the read door decrypts; same key round-trips."""
-    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
-    store.merge("", "example.com", {"session": "SECRET123", "theme": "dark"})
+    with closing(SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")) as store:
+        store.merge("", "example.com", {"session": "SECRET123", "theme": "dark"})
 
-    assert store.load("", "example.com") == {"session": "SECRET123", "theme": "dark"}
+        assert store.load("", "example.com") == {"session": "SECRET123", "theme": "dark"}
 
 
 def test_write_then_read_different_key_fails_closed(tmp_path: Path) -> None:
     """Decryption under a different key yields an emptied jar, never garbage."""
-    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="key-a")
-    store.merge("", "example.com", {"session": "SECRET123"})
+    with closing(SharedCookieStore(tmp_path / "cookies.db", encryption_key="key-a")) as store:
+        store.merge("", "example.com", {"session": "SECRET123"})
 
-    other = SharedCookieStore(tmp_path / "cookies.db", encryption_key="key-b")
-    assert other.load("", "example.com") == {}
+    with closing(SharedCookieStore(tmp_path / "cookies.db", encryption_key="key-b")) as other:
+        assert other.load("", "example.com") == {}
 
 
 def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
     """A flipped ciphertext byte fails closed: emptied jar, no crash escaping as a 500."""
-    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
-    store.merge("", "example.com", {"session": "SECRET123"})
+    path = tmp_path / "cookies.db"
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
+        store.merge("", "example.com", {"session": "SECRET123"})
 
-    conn = sqlite3.connect(tmp_path / "cookies.db")
+    conn = sqlite3.connect(path)
     row = conn.execute("SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)).fetchone()
     frame = bytearray(base64.b64decode(row[0]))
     # Offset 65 is the first ciphertext byte (version 1 + salt 16 + nonce 16 + tag 32).
@@ -163,19 +164,20 @@ def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
 
-    assert store.load("", "example.com") == {}
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as reader:
+        assert reader.load("", "example.com") == {}
 
 
 def test_no_key_configured_refuses_to_persist(tmp_path: Path) -> None:
     """Without a configured key, merge refuses to persist rather than store verbatim (#1531 ruling)."""
-    store = SharedCookieStore(tmp_path / "cookies.db")
-    raised = False
-    try:
-        store.merge("", "example.com", {"session": "SECRET123"})
-    except Exception:
-        raised = True
-    assert raised, "merge without a key must refuse, not store plaintext"
-    assert store.load("", "example.com") == {}
+    with closing(SharedCookieStore(tmp_path / "cookies.db")) as store:
+        raised = False
+        try:
+            store.merge("", "example.com", {"session": "SECRET123"})
+        except Exception:
+            raised = True
+        assert raised, "merge without a key must refuse, not store plaintext"
+        assert store.load("", "example.com") == {}
 
 
 def test_legacy_plaintext_row_reads_empty_without_crash(tmp_path: Path) -> None:
@@ -189,4 +191,5 @@ def test_legacy_plaintext_row_reads_empty_without_crash(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
 
-    assert store.load("", "example.com") == {}
+    with closing(store):
+        assert store.load("", "example.com") == {}
