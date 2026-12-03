@@ -53,8 +53,8 @@ def test_rotation_invalidates_old_body_proof(tmp_path):
 
 
 def test_revocation_refuses_late_proof(tmp_path):
-    """Revoking a key makes even a cached proof refuse immediately; rotate and
-    revoke both discard it, so the belt-and-suspenders pair leaves the other."""
+    """Revoking a key makes even a cached proof refuse immediately: the proof is
+    bound to a row that no longer exists."""
     store = CallerKeyStore(tmp_path / "keys.db")
     issued = store.issue_key("agent-a")
     _assert_proven(store, issued.secret)
@@ -148,3 +148,17 @@ class TestTheProofSkipsTheDerivation:
         assert store.verify_key(issued.secret) is not None
         assert store.revoke_key(issued.key_id) is True
         assert store.verify_key(issued.secret) is None
+
+
+def test_a_second_instance_never_serves_a_proof_across_two_rotations(tmp_path):
+    """A proof is bound to the hash it was proven against: two rotations inside
+    the grace window, read through a second store on the same DB, refuse the old body."""
+    db = tmp_path / "keys.db"
+    rotating = CallerKeyStore(db)
+    witness = CallerKeyStore(db)
+    issued = rotating.issue_key("agent-a")
+    assert witness.verify_key(issued.secret) is not None
+    assert rotating.rotate_key(issued.key_id) is not None
+    assert rotating.rotate_key(issued.key_id) is not None
+    assert witness.verify_key(issued.secret) is None
+    assert witness.key_body_proven(issued.secret) is False

@@ -165,7 +165,7 @@ class CallerKeyStore(CoordinationStore):
     def __init__(self, db_path: str | Path) -> None:
         super().__init__(db_path)
         self._audit: _AuditSink | None = None
-        self._proven_bodies: BoundedTTLCache[str, str] = BoundedTTLCache(
+        self._proven_bodies: BoundedTTLCache[str, tuple[str, str]] = BoundedTTLCache(
             max_entries=_PROVEN_BODY_CACHE_MAX, ttl=_PROVEN_BODY_TTL_SECONDS
         )
 
@@ -232,8 +232,8 @@ class CallerKeyStore(CoordinationStore):
         key_id = parsed[0] if parsed is not None else None
         body = parsed[1] if parsed is not None else ""
         row = self._reread_row(key_id)
-        # A proven body is the cheap door: recorded only for this row's current hash.
-        if row is not None and self._body_proof_holds(key_id, body):
+        # A proven body is the cheap door: valid only for this row's exact hash.
+        if row is not None and self._body_proof_holds(key_id, row[2], body):
             return _record_from_row(row)
         # Current first: one PBKDF2; on a miss, ``previous`` inside the grace
         # window gets one more -- at most two derivations, body-independent timing.
@@ -247,8 +247,8 @@ class CallerKeyStore(CoordinationStore):
             # while the derivation ran; the post-derive row decides.
             row = self._reread_row(key_id)
         if row is not None and secrets.compare_digest(computed, digest_hex):
-            # Current-hash match only: cache the cheap body proof so a verified
-            # body skips the bucket; rotate/revoke discard it, grace never records.
+            # Cache the cheap body proof against the hash it just matched; a proof
+            # never satisfies a different hash, so grace never records one.
             self._record_body_proof(key_id, body, stored)
             return _record_from_row(row)
         if row is not None and row[6] and row[7] is not None and time.time() - row[7] <= GRACE_WINDOW_SECONDS:
@@ -260,15 +260,18 @@ class CallerKeyStore(CoordinationStore):
                 return _record_from_row(row)
         return None
 
-    def _body_proof_holds(self, key_id: str | None, body: str) -> bool:
-        """Whether a recorded proof matches ``body``, constant-time and cheap.
+    def _body_proof_holds(self, key_id: str | None, verified_hash: str, body: str) -> bool:
+        """Whether a recorded proof matches ``body`` AND the row's current hash.
 
-        Recorded only after this body matched the row's current hash; rotate/revoke
-        discard it, and a hit skips the derivation without weakening it.
+        The hash binding is the safety mechanism: a proof outlives neither a rotation
+        nor a revocation, in this instance or any sibling store on the same database.
         """
         if key_id is None or not body:
             return False
-        return _proof_matches(self._proven_bodies.get(key_id), body)
+        entry = self._proven_bodies.get(key_id)
+        if entry is None or entry[0] != verified_hash:
+            return False
+        return _proof_matches(entry[1], body)
 
     def _record_body_proof(self, key_id: str | None, body: str, verified_hash: str) -> None:
         """Cache a body proof only if the row still carries the verified hash.
@@ -282,7 +285,7 @@ class CallerKeyStore(CoordinationStore):
             row = self._reread_row(key_id)
             if row is None or row[2] != verified_hash:
                 return
-            self._proven_bodies.put(key_id, _body_proof(body))
+            self._proven_bodies.put(key_id, (verified_hash, _body_proof(body)))
 
     def list_keys(self) -> list[CallerKey]:
         """Every live key record, oldest first."""
@@ -339,16 +342,17 @@ class CallerKeyStore(CoordinationStore):
     def key_body_proven(self, presented: str) -> bool:
         """Whether ``presented`` names a live key whose body matches its proof.
 
-        Presence alone never proves: revocation is immediate via ``exists_key``,
-        and a stale proof is cleared on rotate/revoke. Returns False on any miss.
+        Presence alone never proves: the proof is bound to the row's current hash, so
+        revocation and every rotation refuse it. Returns False on any miss.
         """
         parsed = _secret_id_and_body(presented)
         if parsed is None:
             return False
         key_id, body = parsed
-        if not self.exists_key(key_id):
+        row = self._reread_row(key_id)
+        if row is None:
             return False
-        return _proof_matches(self._proven_bodies.get(key_id), body)
+        return self._body_proof_holds(key_id, row[2], body)
 
     def exists_key(self, key_id: str) -> bool:
         """Whether a live key row for ``key_id`` exists, without materializing it.
