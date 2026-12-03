@@ -324,7 +324,7 @@ async def _startup_services(
     await initialize_browser_pool(settings)
 
     startup_steps.append(("browser_pool", close_browser_pool))
-    _load_cookie_jar(settings, _app, database_path)
+    await _load_cookie_jar(settings, _app, database_path)
     await _bind_metrics(database_path)
     from crawlutron.runtime.metrics import unbind_metric_counters
 
@@ -384,9 +384,10 @@ async def _recover_jobs_and_start_sweep(
         startup_steps.append(("sweep_scope", _stop_sweeps_scope))
 
 
-def _load_cookie_jar(settings: CrawlerSettings, _app: FastAPI, database_path: str) -> None:
+async def _load_cookie_jar(settings: CrawlerSettings, _app: FastAPI, database_path: str) -> None:
     """Load the shared cookie jar when persistence is on; backed by the
-    shared coordination store, not a JSON rewrite.
+    shared coordination store, not a JSON rewrite. The legacy import writes, so it
+    runs off the loop through the store's own write door.
     """
     if not settings.cookie_persistence_enabled:
         return
@@ -396,7 +397,7 @@ def _load_cookie_jar(settings: CrawlerSettings, _app: FastAPI, database_path: st
     from crawlutron.transport.cookie_jar import CookieJar
 
     jar = CookieJar(SharedCookieStore(database_path, encryption_key=settings.cookie_encryption_key))
-    jar.import_file_into(settings.cookie_jar_path)
+    await asyncio.to_thread(jar.import_file_into, settings.cookie_jar_path)
     cookie_jar_module.set_global_cookie_jar(jar)
     _app.state.cookie_jar = jar
 

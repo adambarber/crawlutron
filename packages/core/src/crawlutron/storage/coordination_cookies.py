@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import time
 from collections.abc import Mapping
@@ -20,7 +21,9 @@ from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
 from crawlutron.transport.cookie_store import DEFAULT_MAX_SLOT_BYTES, bound_slot
 
-__all__ = ["DEFAULT_MAX_HOSTS_PER_NAMESPACE", "SharedCookieStore"]
+__all__ = ["CookiePersistenceRefused", "DEFAULT_MAX_HOSTS_PER_NAMESPACE", "SharedCookieStore"]
+
+_logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_HOSTS_PER_NAMESPACE = 1024
 
@@ -34,8 +37,8 @@ _COOKIE_KEY_LEN = 32
 _COOKIE_PBKDF2_ITERATIONS = 100_000
 
 
-class _CookieCryptoError(Exception):
-    """Raised when cookie persistence cannot be encrypted safely."""
+class CookiePersistenceRefused(Exception):
+    """Cookie persistence cannot be encrypted safely, so nothing is written."""
 
 
 class SharedCookieStore(CoordinationStore):
@@ -60,6 +63,9 @@ class SharedCookieStore(CoordinationStore):
         self._max_slot_bytes = max(2, int(max_slot_bytes))
         self._encryption_key = encryption_key
         self.last_load_bounded = False
+        self.refused_writes = 0
+        self.last_refusal: CookiePersistenceRefused | None = None
+        self._refusal_logged = False
         self._enc_key: bytes | None = None
         self._mac_key: bytes | None = None
         if encryption_key:
@@ -88,7 +94,7 @@ class SharedCookieStore(CoordinationStore):
         enc_key = self._enc_key
         mac_key = self._mac_key
         if enc_key is None or mac_key is None:
-            raise _CookieCryptoError("cookie persistence requires a configured encryption key")
+            raise CookiePersistenceRefused("cookie persistence requires a configured encryption key")
         salt = os.urandom(_COOKIE_SALT_LEN)
         nonce = os.urandom(_COOKIE_NONCE_LEN)
         plaintext = payload.encode("utf-8")
@@ -97,6 +103,22 @@ class SharedCookieStore(CoordinationStore):
         tag = hmac.new(mac_key, salt + nonce + ciphertext, hashlib.sha256).digest()
         frame = _COOKIE_VERSION + salt + nonce + tag + ciphertext
         return base64.b64encode(frame).decode("ascii")
+
+    def _encrypt_slot(self, slot: Mapping[str, str]) -> str | None:
+        """Encrypt one bounded slot, or count a refusal and return None.
+
+        An unconfigured key must cost the cookie, never the request or the boot;
+        the first refusal warns, every refusal increments ``refused_writes``.
+        """
+        try:
+            return self._encrypt(json.dumps(bound_slot(dict(slot), self._max_slot_bytes)))
+        except CookiePersistenceRefused as refusal:
+            self.refused_writes += 1
+            self.last_refusal = refusal
+            if not self._refusal_logged:
+                self._refusal_logged = True
+                _logger.warning("cookie persistence refused: %s", refusal)
+            return None
 
     def _decode(self, payload: str) -> dict[str, str]:
         """Decode one stored slot; any undecryptable or legacy row yields an emptied jar."""
@@ -166,7 +188,9 @@ class SharedCookieStore(CoordinationStore):
                 # Updated names move to the tail: the newest write wins the byte budget.
                 merged = {name: value for name, value in existing.items() if name not in cookies}
                 merged.update(cookies)
-                payload = self._encrypt(json.dumps(bound_slot(merged, self._max_slot_bytes)))
+                payload = self._encrypt_slot(merged)
+                if payload is None:
+                    return
                 self._upsert_slot(key[0], key[1], payload, time.time())
                 self._conn.execute(
                     "DELETE FROM coordination_cookies WHERE (namespace, host) IN ("
@@ -215,7 +239,9 @@ class SharedCookieStore(CoordinationStore):
         """
         with self._lock:
             with txn_write(self._conn, owner="coordination_cookies.put"):
-                payload = self._encrypt(json.dumps(bound_slot(dict(value), self._max_slot_bytes)))
+                payload = self._encrypt_slot(value)
+                if payload is None:
+                    return
                 self._upsert_slot(namespace or "", host, payload, time.time())
 
     def _upsert_slot(self, namespace: str, host: str, payload: str, touched_at: float) -> None:

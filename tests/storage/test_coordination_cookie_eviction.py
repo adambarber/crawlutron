@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import itertools
 import json
+import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from crawlutron.storage import coordination_cookies
-from crawlutron.storage.coordination_cookies import SharedCookieStore
+from crawlutron.storage.coordination_cookies import CookiePersistenceRefused, SharedCookieStore
 
 
 def test_merge_keeps_newest_host_at_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,16 +169,21 @@ def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
         assert reader.load("", "example.com") == {}
 
 
-def test_no_key_configured_refuses_to_persist(tmp_path: Path) -> None:
-    """Without a configured key, merge refuses to persist rather than store verbatim (#1531 ruling)."""
+def test_merge_without_a_key_succeeds_unpersisted_and_counts_the_refusal(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An unconfigured key costs the cookie, never the request: no raise, no row (#1531)."""
     with closing(SharedCookieStore(tmp_path / "cookies.db")) as store:
-        raised = False
-        try:
+        with caplog.at_level(logging.WARNING):
             store.merge("", "example.com", {"session": "SECRET123"})
-        except Exception:
-            raised = True
-        assert raised, "merge without a key must refuse, not store plaintext"
+            store.merge("", "example.com", {"theme": "dark"})
+
         assert store.load("", "example.com") == {}
+        assert store.refused_writes == 2
+        assert isinstance(store.last_refusal, CookiePersistenceRefused)
+
+    warned = [record for record in caplog.records if "cookie persistence refused" in record.getMessage()]
+    assert len(warned) == 1, "the refusal warns once per store, not once per merge"
 
 
 def test_legacy_plaintext_row_reads_empty_without_crash(tmp_path: Path) -> None:
