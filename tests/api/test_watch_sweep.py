@@ -184,7 +184,7 @@ async def test_a_delivery_time_validation_failure_leaves_the_recorded_outcome_in
     async def resolver_blip(url, *, host_policy):
         raise OSError("resolver timeout")
 
-    async def _no_delivery(url, payload, *, host_policy):
+    async def _no_delivery(url, payload, *, host_policy, **_kwargs):
         return None
 
     monkeypatch.setattr(webhooks, "validate_webhook_url_async", resolver_blip)

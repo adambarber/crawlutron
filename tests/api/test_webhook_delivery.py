@@ -369,7 +369,7 @@ class TestShutdownDrainsInFlightWebhookDelivery:
         completed = asyncio.Event()
         release = asyncio.Event()
 
-        async def slow_delivery(target, payload, *, host_policy=None):
+        async def slow_delivery(target, payload, *, host_policy=None, **_kwargs):
             started.set()
             await release.wait()
             completed.set()
@@ -405,7 +405,7 @@ class TestShutdownDrainIsBounded:
         started = asyncio.Event()
         never = asyncio.Event()
 
-        async def hung_delivery(target, payload, *, host_policy=None):
+        async def hung_delivery(target, payload, *, host_policy=None, **_kwargs):
             started.set()
             await never.wait()
 
@@ -443,3 +443,20 @@ def test_drain_deadline_is_the_retry_budget():
 
     assert deadline == expected
     assert deadline == pytest.approx(90.6)
+
+
+class TestDeliveryIdentity:
+    """At-least-once delivery carries one stable id across every retry."""
+
+    async def test_every_attempt_carries_the_same_delivery_id(self, monkeypatch):
+        """A receiver dedupes by id; a retry is the same delivery, never a new one."""
+        monkeypatch.setenv("CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS", "0")
+        delivered = await _post_webhook(monkeypatch, status_code=500)
+
+        assert len(delivered) >= 2
+        delivery_ids = {item.headers.get("X-Crawlutron-Webhook-Delivery") for item in delivered}
+        assert len(delivery_ids) == 1, f"retries minted {len(delivery_ids)} delivery ids: {delivery_ids}"
+        delivery_id = delivery_ids.pop()
+        assert isinstance(delivery_id, str) and delivery_id, (
+            "the delivery carried no id; a receiver cannot dedupe an at-least-once callback"
+        )
