@@ -72,7 +72,7 @@ ROBOTS_LINE_SCANNER_LIVES_IN_ONE_PLACE = Rule(
 
 # Test-fake construction: sanctioned builders over hand-built fakes
 # owners: the sanctioned builder modules themselves
-_FAKE_BUILDER_SANCTIONED = frozenset({"_fetcher_factories.py", "_fetch_doubles.py"})
+_FAKE_BUILDER_SANCTIONED = frozenset({"_fetch_doubles.py"})
 
 
 def _fetcher_factory_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
@@ -136,7 +136,6 @@ TESTS_USE_THE_SANCTIONED_POLLER = Rule(
     name="tests-use-the-sanctioned-poller",
     find=_poll_loop_offenders,
     summary="Use _assertions.poll_until",
-    excludes=_FAKE_BUILDER_SANCTIONED,
     bite=lambda: Bites(
         "async def _poll_until(pred, *, timeout=10.0):\n"
         "    async def _runner():\n"

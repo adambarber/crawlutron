@@ -6,7 +6,6 @@ import ast
 import pathlib
 
 from tests.chokepoint_walks import (
-    SANCTIONED,
     call_keyword_values,
     literal_keyword_membership_offenders,
     non_member_literals,
@@ -78,7 +77,6 @@ CLASSIFICATIONS_PASSED_ARE_ENUM_MEMBERS = Rule(
         "CrawlClassification member, or the strict enum at response shaping "
         "rejects the whole batch"
     ),
-    excludes=SANCTIONED,
     bite=lambda: (
         Bites(
             'def f():\n    return failed_engine_result(classification="totally_made_up")\n',
@@ -139,7 +137,6 @@ STRATEGIES_PASSED_ARE_ENUM_MEMBERS = Rule(
         "strict enum on the wire model rejects anything else and the shaping "
         "fallback silently overwrites the real classification"
     ),
-    excludes=SANCTIONED,
     bite=lambda: (
         # An invented member name -- exactly the shape that shipped on the browser worker's failure path.
         Bites(
@@ -195,7 +192,6 @@ STATUSES_PASSED_ARE_ENUM_MEMBERS = Rule(
         "a literal status passed to a result primitive must be a ResultStatus "
         "member, or the strict enum on the wire model rejects the batch"
     ),
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         'def f():\n    return terminal_crawl_result(status="never_a_status")\n',
         "ResultStatus member",
@@ -242,7 +238,6 @@ CRAWL_STRATEGY_ATTEMPT_SITES_USE_REAL_MEMBERS = Rule(
         "a literal strategy at a CrawlStrategyAttempt construction site must be a "
         "CrawlStrategyName member, or None when no strategy was attempted"
     ),
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         "def f():\n    return CrawlStrategyAttempt(strategy='BROWSER_DECLARED_CRAWLER', status='failed',"
         " classification='site_error', http_status=None, content_type=None, elapsed_ms=0)\n",

@@ -8,7 +8,6 @@ import pathlib
 from tests._error_door_trees import error_door_trees
 from tests.chokepoint_paths import APP_ROOT, REST_ROOT, TRANSPORT_DIR
 from tests.chokepoint_walks import (
-    SANCTIONED,
     calls_named_leaf,
     dict_displays,
     named_calls_to_any,
@@ -20,7 +19,7 @@ from tests.chokepoint_walks import (
 from tests.rules import Bites, Registry, Rule, Trips
 
 # --------------------------------------------------------------------------- Error-envelope shape
-ENVELOPE_SANCTIONED = SANCTIONED | {"exceptions.py", "error_rendering.py"}  # the serializer home
+ENVELOPE_SANCTIONED = frozenset({"exceptions.py", "error_rendering.py"})  # the serializer home
 
 
 def _dict_keys(node: ast.Dict) -> set[str]:
@@ -83,7 +82,6 @@ _HAND_ROLLED_ERROR_ENVELOPES_FORBIDDEN = Rule(
 # --------------------------------------------------------------------------- Raw exception text never
 
 # owners: build/classify the terminal sinks themselves
-_TERMINAL_RESULT_SANCTIONED = frozenset({"results.py", "classification.py"})
 
 
 _RESULT_ERROR_SINKS = frozenset({"CrawlResult", "terminal_crawl_result"})
@@ -129,7 +127,6 @@ NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
     find=_raw_wire_text_offenders,
     kwargs_for=lambda relative: {"sinks": _RESULT_ERROR_SINKS, "field": "error"},
     summary="classify via classify_error_code, never raw exception text",
-    excludes=SANCTIONED | _TERMINAL_RESULT_SANCTIONED,
     scope=error_door_trees,
     bite=lambda: (
         # ``str(exc)`` on a direct result construction, and the same through the sanctioned primitive -- both
@@ -152,7 +149,6 @@ NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT = Rule(
     find=_raw_wire_text_offenders,
     kwargs_for=lambda relative: {"sinks": _TOOL_ERROR_SINKS, "field": "text", "named_arg": True},
     summary="route ValueError through the renderer, never raw str(error) in ToolResult.text",
-    excludes=SANCTIONED,
     scope=error_door_trees,
     bite=lambda: (
         Bites(

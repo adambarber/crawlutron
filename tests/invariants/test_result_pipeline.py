@@ -11,7 +11,6 @@ from tests._walk_assertions import assert_detector, assert_stays_clean
 from tests._walk_resolution import resolved_call_name
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import (
-    SANCTIONED,
     app_trees,
     call_nodes,
     functions,
@@ -20,14 +19,9 @@ from tests.chokepoint_walks import (
 )
 from tests.rules import Bites, Registry, Rule
 
-# --------------------------------------------------------------------------- The content pipeline: one
-# dispatch, one discovery call, one projection The browser and HTTP strategies each carried the same
-
-_CONTENT_PIPELINE_OWNER = frozenset({"content_pipeline.py"})  # owner: dispatches the raw extractors
+# Discovery results project through content_pipeline.discovery_result_fields; its builders define the fields.
 
 
-# The terminal-result builders, not the model: result_helpers constructing EngineCrawlResult is where the
-# discovered-links fields are DEFINED, which is a different thing from a call site spelling them.
 _RESULT_BUILDERS = frozenset(
     {
         "binary_no_text_result",
@@ -132,7 +126,6 @@ DISCOVERED_LINK_RESULT_FIELDS_COME_FROM_THE_PIPELINE = Rule(
     name="discovered-link-result-fields-come-from-the-pipeline",
     find=_respelled_discovery_result_fields_offenders,
     summary=("project the discovery envelope through content_pipeline.discovery_result_fields"),
-    excludes=SANCTIONED | _CONTENT_PIPELINE_OWNER,  # owner: projects the fields it defines
     bite=lambda: (
         # The historical shape: the block spelled at the result call.
         Bites(

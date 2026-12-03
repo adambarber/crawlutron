@@ -8,7 +8,6 @@ import ast
 import pathlib
 
 from tests.chokepoint_walks import (
-    SANCTIONED,
     app_trees,
     f_strings,
     functions,
@@ -114,7 +113,6 @@ EVERY_HTTP_BODY_READ_IS_CAPPED = Rule(
         "A response.read() with no size arg, or response.content, pulls the whole "
         "body into RAM; use crawlutron.safety.bounded_io.read_capped_async instead"
     ),
-    excludes=SANCTIONED | {"bounded_io.py"},
     bite=lambda: (
         Bites("def f(resp):\n    return resp.read()\n", ".read()"),
         Bites("def f(resp):\n    return resp.content\n", ".content"),

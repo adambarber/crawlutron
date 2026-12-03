@@ -9,7 +9,6 @@ import ast
 import pathlib
 
 from tests.chokepoint_walks import (
-    SANCTIONED,
     assignments,
     attribute_calls,
     attribute_reads,
@@ -49,7 +48,7 @@ EXTRACTION_TEXT_NORMALIZATION = Rule(
     name="extraction-text-normalization",
     find=_inline_extraction_normalizations,
     summary="normalizes extraction text inline instead of through extraction.normalized_extraction",
-    excludes=SANCTIONED | {"discovery.py"},  # owner: discovery.py owns normalized_extraction
+    excludes=frozenset({"discovery.py"}),  # owner: discovery.py owns normalized_extraction
     bite=lambda: Bites('def f(e):\n    return e.text or ""\n', "extraction-text-normalization"),
     clean=lambda: ('def f(d):\n    return d.label or ""\n',),
 )
@@ -95,7 +94,7 @@ HTML_INPUT_CAP = Rule(
         "packages/core/src/crawlutron/safety/bounded_io.py and call truncate_html_input instead"
     ),
     # owner: bounded_io.py is the cap itself
-    excludes=SANCTIONED | {"bounded_io.py"},
+    excludes=frozenset({"bounded_io.py"}),
     bite=lambda: (
         # The two historical spellings, verbatim.
         Bites("_MAX_HTML_NOISE_INPUT_BYTES = 4 * 1024 * 1024\n", "_MAX_HTML_NOISE_INPUT_BYTES"),
@@ -181,7 +180,6 @@ DECOMPRESS_CAP = Rule(
     name="decompress-cap",
     find=_decompress_cap_offenders,
     summary="calls decompress_body without max_output_bytes",
-    excludes=SANCTIONED | _DECOMPRESS_SANCTIONED,
     bite=_decompress_cap_proofs,
     clean=lambda: ("def f(raw, enc):\n    return decompress_body(raw, enc, max_output_bytes=1024)\n",),
 )
@@ -241,7 +239,7 @@ DECOMPRESS_BYPASS = Rule(
     name="decompress-bypass",
     find=_decompress_bypass_offenders,
     summary="touches gzip/zlib/brotli directly instead of via decompression.decompress_body()",
-    excludes=SANCTIONED | _DECOMPRESS_SANCTIONED,
+    excludes=_DECOMPRESS_SANCTIONED,
     bite=lambda: (
         # Two offenders from one source: the import AND the call are each a bypass, so a source that imports
         Trips(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests.chokepoint_walks import SANCTIONED, call_nodes, offender_at, resolved_call_name
+from tests.chokepoint_walks import call_nodes, offender_at, resolved_call_name
 from tests.rules import Bites, Registry, Rule
 
 # It is now inherited from ``models.LiteralChecked``, so the check is part of the class rather than something
@@ -54,7 +54,6 @@ THE_LITERAL_FIELD_CHECK_IS_CALLED_BY_ONE_OWNER = Rule(
         "check_literal_fields is called outside models.LiteralChecked, so the"
         " construction-time taxonomy check exists in more than one place"
     ),
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         "from crawlutron.models.literal_checked import check_literal_fields\n"
         "@dataclass(frozen=True)\n"

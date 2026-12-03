@@ -47,8 +47,7 @@ exemptions, each now carrying its one-line reason at the site:
 | test_async_discipline.py | `_READINESS_GATE_EXEMPT` | reason written inline (owner gate); list deleted |
 | test_handle_ownership.py | skip {ids.py} | reason written (the mint itself) |
 | test_public_surface.py | `_MODELS_CONCERN_MODULES` | reason pre-existing + existence guard test |
-| test_result_errors.py | `ENVELOPE_SANCTIONED`, `_TERMINAL_RESULT_SANCTIONED` | reasons written (envelope factory / terminal sinks) |
-| test_result_pipeline.py | `_CONTENT_PIPELINE_OWNER` | reasons written (dispatch owner) |
+| test_result_errors.py | `ENVELOPE_SANCTIONED` | reasons written (envelope factory) |
 | test_result_shape.py | content_cache.py, `_ENVELOPE_ADAPTER_EXEMPT` | reasons written (envelope owner / adapters) |
 | test_taxonomy.py | `_TRANSIENCE_HOME_SANCTIONED` | ELIMINATED (constants.py no longer exists) |
 | test_taxonomy.py | `_ERROR_CHOKEPOINT_SANCTIONED`, `_POOL_EXHAUSTION_CATCH_SANCTIONED` | reasons written (chokepoint / 503 + worker guard) |

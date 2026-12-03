@@ -54,7 +54,6 @@ JS_ENDPOINTS_FILTER_IS_NOT_REINLINED = Rule(
     name="js-endpoints-filter-is-not-reinlined",
     find=_reinline_js_endpoints_filter_offenders,
     summary="route endpoints through filter_js_endpoints",
-    excludes=frozenset({"validation.py"}),
     bite=lambda: (
         Bites(
             "def f(endpoints, base):\n"
