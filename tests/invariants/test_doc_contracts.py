@@ -400,17 +400,20 @@ def test_deployment_manifest_sets_no_dead_knob():
 
 
 def test_document_enumeration_uses_relative_not_absolute_parts(monkeypatch, tmp_path):
-    """Relative-path enumeration survives a CI checkout rooted under ``work``/;
+    """Relative-path enumeration survives a ``work/``-prefixed checkout root;
 
-    a document.parts rewrite would skip every document there and go green for
-    looking at zero files.
+    the names returned are relative to the root given, so a fallback to the
+    real root fails this test instead of going green on 52 real documents.
     """
     fake_root = tmp_path / "home" / "runner" / "work" / "crawlutron" / "crawlutron"
     fake_root.mkdir(parents=True)
     (fake_root / "README.md").write_text("# readme\n", encoding="utf-8")
+    (fake_root / "CONTRIBUTING.md").write_text("# contribute\n", encoding="utf-8")
     monkeypatch.setattr("tests._workflow_documents.REPO_ROOT", fake_root)
     docs = _markdown_documents()
-    assert "README.md" in docs, f"README.md was skipped under a work/-prefixed root: {docs}"
+    assert docs == ["CONTRIBUTING.md", "README.md"], (
+        f"enumeration leaked the real root or dropped a document: {docs}"
+    )
 
 
 def test_live_documents_are_derived_not_enumerated():
