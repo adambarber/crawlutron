@@ -8,6 +8,7 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.json_value import JsonValue
 from crawlutron.storage.job_store import TERMINAL_STATUSES
 from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
+from crawlutron.vocabulary.taxonomy import status_for_classification
 from tests._assertions import (
     accepted_crawl,
     assert_result_failed,
@@ -20,6 +21,7 @@ from tests._assertions import (
     wire_member,
     wire_result,
     wire_results,
+    wire_verdict,
 )
 from tests._fetcher_factories import make_crawl_payload
 from tests._host_assert import host_of
@@ -300,8 +302,11 @@ class TestShadowDomApi(_AsgiEndpointTests):
                 timeout=50.0,
                 interval=2.0,  # ANON_MAX_REQUESTS=120 per 60s; 2.0s -> 25 polls/50s under quota
             )
-            result = wire_result(completed.json())
-            assert result["status"] == "success"
+            result = wire_verdict(completed.json())
+            assert result["status"] == "success", result
+            # The verdict, not a blind index: a launch that died names its
+            # classification here instead of leaving an empty list to explode.
+            assert status_for_classification(str(result["classification"])) == "success", result
             # After flattening, the shadow-root anchor is in the HTML and extracted.
             rendered = str(result.get("html") or "")
             assert "Shadow Link" in rendered

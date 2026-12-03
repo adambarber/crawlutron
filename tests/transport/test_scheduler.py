@@ -14,6 +14,10 @@ from tests._scheduler_doubles import engine_envelope, make_scheduler, ok_worker,
 from tests._timing_harnesses import recorder
 
 
+class _LauncherFault(BaseException):
+    """A launch failure that is not an ``Exception`` -- the observed shape."""
+
+
 def _adaptive_scheduler() -> DomainScheduler:
     return make_scheduler(
         global_limit=2,
@@ -296,6 +300,59 @@ class TestCircuitBreakerSpillsOnResult:
         assert result.classification == "circuit_breaker_open", result
         assert result.error == "circuit_breaker_open", result
         assert result.diagnostics.get("circuit_breaker") is True, result.diagnostics
+
+
+class TestADeadJobStillReachesTheSink:
+    """Every dispatched job owes its caller a verdict on the ``on_result`` channel.
+
+    A worker raise outside ``Exception`` escapes ``run_one``, and ``on_result``
+    mode dropped it -- the run then reported completion with no results at all.
+    """
+
+    async def test_a_launch_fault_outside_exception_is_a_delivered_failure(self):
+        scheduler = make_scheduler()
+        spilled: list[tuple[int, EngineCrawlResult]] = []
+
+        async def on_result(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result))
+
+        async def dead_launcher(job: CrawlJob) -> EngineCrawlResult:
+            raise _LauncherFault("browser launch failed")
+
+        returned = await scheduler.run(
+            [make_job(0, "http://example.com/")],
+            dead_launcher,
+            on_result=on_result,
+            failed_result=engine_envelope,
+        )
+
+        assert returned is None, "on_result mode must return None"
+        assert len(spilled) == 1, f"the dead URL vanished from the sink: {spilled}"
+        index, result = spilled[0]
+        assert index == 0
+        assert result.status == "failed", result
+        assert result.classification == "network_error", result
+
+    async def test_a_dead_seed_and_a_live_seed_both_reach_the_sink(self):
+        """A partial batch keeps the failure visible beside the success."""
+        scheduler = make_scheduler()
+        spilled: list[tuple[int, EngineCrawlResult]] = []
+
+        async def on_result(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result))
+
+        async def half_dead(job: CrawlJob) -> EngineCrawlResult:
+            if job.index == 0:
+                raise _LauncherFault("browser launch failed")
+            return await ok_worker(job)
+
+        jobs = [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]
+        await scheduler.run(jobs, half_dead, on_result=on_result, failed_result=engine_envelope)
+
+        verdicts = dict(spilled)
+        assert set(verdicts) == {0, 1}, f"both indices owe a verdict, got {verdicts}"
+        assert verdicts[0].status == "failed", verdicts[0]
+        assert verdicts[1].status == "success", verdicts[1]
 
 
 class TestSchedulerDomainState:
