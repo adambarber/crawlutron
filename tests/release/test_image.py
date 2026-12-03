@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 from pathlib import Path
 
@@ -18,6 +19,14 @@ SCRIPT = REPO_ROOT / "scripts" / "release" / "image.py"
 _run_script = _make_script_runner("image.py")
 
 
+def _refusing_docker_path(tmp_path: Path) -> str:
+    """A PATH whose docker refuses immediately, so no test reaches a real daemon."""
+    stub = tmp_path / "docker"
+    stub.write_text("#!/bin/sh\nexit 1\n")
+    stub.chmod(0o755)
+    return f"{tmp_path}{os.pathsep}{os.environ['PATH']}"
+
+
 class TestImage:
     """Tests for the image.py entrypoint."""
 
@@ -29,7 +38,7 @@ class TestImage:
 
     def test_missing_repository_owner_is_error(self) -> None:
         """Missing GITHUB_REPOSITORY_OWNER -> exit 2."""
-        result = _run_script({"NATIVE_VERSION": "0.5.2"}, unset=("GITHUB_REPOSITORY_OWNER",))
+        result = _run_script({"NATIVE_VERSION": "0.5.2"})
         assert result.returncode == 2
         assert "GITHUB_REPOSITORY_OWNER environment variable is required" in result.stderr
 
@@ -41,8 +50,7 @@ class TestImage:
                 "GITHUB_REPOSITORY_OWNER": "test-owner",
                 "DOCKERHUB_USERNAME": "hub-user",
                 "DOCKERHUB_TOKEN": "hub-token",
-            },
-            unset=("GITHUB_ACTOR", "GITHUB_TOKEN"),
+            }
         )
         assert result.returncode == 2
         assert "GITHUB_ACTOR environment variable is required" in result.stderr
@@ -56,10 +64,42 @@ class TestImage:
                 "GITHUB_ACTOR": "the-actor",
                 "GITHUB_TOKEN": "gh-token",
             },
-            unset=("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"),
         )
         assert result.returncode == 2
         assert "DOCKERHUB_USERNAME environment variable is required" in result.stderr
+
+    def test_ambient_pull_request_event_does_not_reach_the_script(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A host runner's GITHUB_EVENT_NAME cannot skip the login this test needs."""
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        result = _run_script(
+            {
+                "NATIVE_VERSION": "0.5.2",
+                "GITHUB_REPOSITORY_OWNER": "test-owner",
+                "DOCKERHUB_USERNAME": "hub-user",
+                "DOCKERHUB_TOKEN": "hub-token",
+                "PATH": _refusing_docker_path(tmp_path),
+            }
+        )
+        assert result.returncode == 2
+        assert "GITHUB_ACTOR environment variable is required" in result.stderr
+
+    def test_pull_request_event_passed_explicitly_needs_no_actor_or_token(self, tmp_path: Path) -> None:
+        """An explicit PR event logs in nowhere and never demands an actor or token."""
+        result = _run_script(
+            {
+                "NATIVE_VERSION": "0.5.2",
+                "GITHUB_REPOSITORY_OWNER": "test-owner",
+                "DOCKERHUB_USERNAME": "hub-user",
+                "DOCKERHUB_TOKEN": "hub-token",
+                "GITHUB_EVENT_NAME": "pull_request",
+                "PATH": _refusing_docker_path(tmp_path),
+            }
+        )
+        assert "pull_request event: no registry login" in result.stdout
+        assert "GITHUB_ACTOR environment variable is required" not in result.stderr
+        assert "Docker build failed" in result.stderr
 
     def test_version_with_plus_sign_uses_dash_in_image_tag(self) -> None:
         """A local-version plus becomes a dash in the OCI tag."""
