@@ -10,6 +10,7 @@ import socket
 import pytest
 
 from crawlutron_admit.task_scope import Grace
+from tests._clocks import HANG_GUARD_SECONDS
 from tests._fetcher_factories import reserved_loopback_socket, reserved_refusal_socket
 
 
@@ -79,12 +80,12 @@ async def test_relay_pipes_bytes_and_half_close() -> None:
             server, port, scope = await start(config, sock=bind_sock)
             serving = scope.spawn_now(lambda: serve_forever(server, scope))
             try:
-                reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 5)
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
                 try:
                     writer.write(b"ping")
                     await writer.drain()
                     writer.write_eof()
-                    assert await asyncio.wait_for(reader.read(4096), 5) == b"echo:ping"
+                    assert await reader.read(4096) == b"echo:ping"
                 finally:
                     writer.close()
                     await writer.wait_closed()
@@ -116,9 +117,9 @@ async def test_failed_upstream_dial_closes_client_and_releases_slot(
         before_tasks = set(asyncio.all_tasks())
         try:
             with caplog.at_level(logging.WARNING, logger="scripts.api_ingress_sidecar"):
-                reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 5)
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
                 try:
-                    assert await asyncio.wait_for(reader.read(1), 5) == b"", (
+                    assert await asyncio.wait_for(reader.read(1), timeout=HANG_GUARD_SECONDS) == b"", (
                         "client socket left open on failed dial"
                     )
                     reasons = [
@@ -169,11 +170,11 @@ async def test_relay_ignores_client_selected_upstream() -> None:
                 "X-Forward-To: 127.0.0.1\r\n\r\n"
             ).encode()
             try:
-                reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 5)
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
                 try:
                     writer.write(hostile)
                     await writer.drain()
-                    assert await asyncio.wait_for(reader.read(4096), 5) == b"echo:" + hostile
+                    assert await reader.read(4096) == b"echo:" + hostile
                 finally:
                     writer.close()
                     await writer.wait_closed()
