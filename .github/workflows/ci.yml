@@ -612,25 +612,39 @@ jobs:
         # reported as a passing required check.
         shell: bash -e {0}
         run: |
-          test "${{ needs.actionlint.result }}" = "success"
-          test "${{ needs.ruff.result }}" = "success"
-          test "${{ needs.ruff-format.result }}" = "success"
-          test "${{ needs.basedpyright.result }}" = "success"
-          test "${{ needs.jscpd.result }}" = "success"
-          test "${{ needs.lock.result }}" = "success"
-          test "${{ needs.mypy.result }}" = "success"
-          test "${{ needs.vulture.result }}" = "success"
-          test "${{ needs.battery.result }}" = "success"
-          test "${{ needs.coverage.result }}" = "success"
-          test "${{ needs.real-pbkdf2.result }}" = "success"
-          test "${{ needs.test-browser.result }}" = "success"
-          test "${{ needs.audit.result }}" = "success"
-          test "${{ needs.secret-scan.result }}" = "success"
-          test "${{ needs.zizmor.result }}" = "success"
-          test "${{ needs.workflow-input.result }}" = "success"
-          test "${{ needs.pin-verify.result }}" = "success"
-          test "${{ needs.pin-freshness.result }}" = "success"
-          test "${{ needs.dependency-review.result }}" = "success"
+          # cancelled/skipped means a job was killed or never ran; failure
+          # means it ran and failed. Both redden the gate (#1720).
+          gate_check() {
+            local job="$1" result="$2"
+            case "$result" in
+              success) return 0 ;;
+              cancelled|skipped)
+                echo "##[error]gate job $job did not complete: concluded $result (killed or never executed)"
+                return 1 ;;
+              *)
+                echo "##[error]gate job $job failed: concluded $result"
+                return 1 ;;
+            esac
+          }
+          gate_check actionlint "${{ needs.actionlint.result }}"
+          gate_check ruff "${{ needs.ruff.result }}"
+          gate_check ruff-format "${{ needs.ruff-format.result }}"
+          gate_check basedpyright "${{ needs.basedpyright.result }}"
+          gate_check jscpd "${{ needs.jscpd.result }}"
+          gate_check lock "${{ needs.lock.result }}"
+          gate_check mypy "${{ needs.mypy.result }}"
+          gate_check vulture "${{ needs.vulture.result }}"
+          gate_check battery "${{ needs.battery.result }}"
+          gate_check coverage "${{ needs.coverage.result }}"
+          gate_check real-pbkdf2 "${{ needs.real-pbkdf2.result }}"
+          gate_check test-browser "${{ needs.test-browser.result }}"
+          gate_check audit "${{ needs.audit.result }}"
+          gate_check secret-scan "${{ needs.secret-scan.result }}"
+          gate_check zizmor "${{ needs.zizmor.result }}"
+          gate_check workflow-input "${{ needs.workflow-input.result }}"
+          gate_check pin-verify "${{ needs.pin-verify.result }}"
+          gate_check pin-freshness "${{ needs.pin-freshness.result }}"
+          gate_check dependency-review "${{ needs.dependency-review.result }}"
           # Filtered surfaces are no-op steps inside jobs that still report
           # success; a skipped job would fail this aggregate by design.
 

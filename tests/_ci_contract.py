@@ -214,7 +214,7 @@ def _required_job(workflow: str) -> dict[str, object]:
 
 
 def _result_assertion(job: str) -> str:
-    return 'test "${{ needs.' + job + '.result }}" = "success"'
+    return "gate_check " + job + ' "${{ needs.' + job + '.result }}"'
 
 
 def _required_gate_step(workflow: str) -> dict[str, object]:
@@ -328,9 +328,19 @@ def _assert_failure_propagation(workflow: str) -> None:
         for outcome in ("failure", "cancelled", "skipped"):
             broken = dict(results, **{job_name: outcome})
             completed = _run_script(_render_results(script, broken))
+            output = completed.stdout + completed.stderr
             assert completed.returncode != 0, (
-                f"needs.{job}.result = {outcome} still passed the required aggregate:\n{completed.stdout}"
+                f"needs.{job_name}.result = {outcome} still passed the required aggregate:\n{output}"
             )
+            assert job_name in output, f"the aggregate must name job {job_name}:\n{output}"
+            if outcome in ("cancelled", "skipped"):
+                assert "did not complete" in output, (
+                    f"needs.{job_name}.result = {outcome} must name that the job never ran:\n{output}"
+                )
+            else:
+                assert "failed" in output, (
+                    f"needs.{job_name}.result = {outcome} must name that the job ran and failed:\n{output}"
+                )
 
 
 def _job_run_steps(workflow: str) -> list[tuple[str, str]]:
