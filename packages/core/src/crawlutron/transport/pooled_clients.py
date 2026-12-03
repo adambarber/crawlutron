@@ -432,9 +432,7 @@ def _reset() -> None:
         discard_if_unowned_loop(close_async_http_client, "_DEFAULT_HTTP_CLIENT", globals(), reset=True)
     # Failed rebuild can leave current=None with a queued superseded client;
     # close it instead of dropping it (socket-leak family).
-    with PENDING_CLIENT_CLOSE_LOCK:
-        queued = bool(PENDING_CLIENT_CLOSE)
-    if queued:
+    if PENDING_CLIENT_CLOSE:
         try:
             running = asyncio.get_running_loop() is not None
         except RuntimeError:
@@ -453,9 +451,7 @@ def http_singleton() -> LoopBoundPooledClient:
 
 def _has() -> bool:
     """Whether a lazily-created client, a queued close, or a proxy is still held."""
-    with PENDING_CLIENT_CLOSE_LOCK:
-        queued = bool(PENDING_CLIENT_CLOSE)
-    return _DEFAULT_HTTP_CLIENT is not None or queued or has_egress_proxy()
+    return _DEFAULT_HTTP_CLIENT is not None or bool(PENDING_CLIENT_CLOSE) or has_egress_proxy()
 
 
 process_state.register(__name__, _reset, _has)

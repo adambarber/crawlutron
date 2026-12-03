@@ -18,14 +18,15 @@ class _Client:
         return None
 
 
-def test_the_guard_reads_the_pending_close_queue_under_its_lock() -> None:
-    """Kills mutant: reading the shared queue unlocked races a concurrent append."""
+def test_the_guard_reports_a_queued_client_as_held_state() -> None:
+    """Kills mutant: a guard that reads only the slot misses a client waiting to close."""
     assert not owner_has_state(_OWNER), "the suite starts with no pooled state held"
     pc.PENDING_CLIENT_CLOSE.append(_Client())
     try:
         assert owner_has_state(_OWNER), "a queued superseded client must count as held state"
     finally:
         pc.PENDING_CLIENT_CLOSE.clear()
+    assert not owner_has_state(_OWNER), "the emptied queue is no longer held state"
 
 
 def test_the_builder_swap_restores_the_client_installed_at_entry() -> None:
