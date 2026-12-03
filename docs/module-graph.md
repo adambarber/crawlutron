@@ -1021,6 +1021,7 @@ graph LR
     transport_cookie_jar --> runtime_process_state
     transport_cookie_jar --> storage_coordination_cookies
     transport_cookie_jar --> storage_coordination_store
+    transport_cookie_jar --> storage_safe_db
     transport_cookie_jar --> transport_cookie_store
     transport_cookie_jar --> transport_header_carrier
     transport_cookie_jar --> normalized_url

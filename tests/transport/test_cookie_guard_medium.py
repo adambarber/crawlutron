@@ -47,6 +47,20 @@ def test_the_guard_sees_a_cookie_in_the_installed_store(tmp_path) -> None:
         store.close()
 
 
+def test_the_guard_reads_a_closed_store_as_holding_nothing(tmp_path) -> None:
+    """Kills mutant: a raising probe fails teardown in every test that closed the store."""
+    owner = "crawlutron.transport.cookie_jar"
+    store = _store(tmp_path)
+    jar = CookieJar(store)
+    jar.add_cookie_header(canonical("https://example.com/"), "session=abc; Path=/")
+    cookie_jar.set_global_cookie_jar(jar)
+    store.close()
+    try:
+        assert owner_has_state(owner) is False, "a closed store holds nothing, it does not raise"
+    finally:
+        cookie_jar.set_global_cookie_jar(CookieJar())
+
+
 @pytest.mark.parametrize("kind", ["store", "memory"])
 def test_both_media_count_cookies_never_slot_rows(kind: str, tmp_path) -> None:
     """Kills mutant: a row-count answer calls a pruned-to-empty slot held (#1777).

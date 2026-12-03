@@ -66,6 +66,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # BrowserPool, SyncPool for DocExtractionPool -- so the surface is two protocols.
     "packages/core/src/crawlutron/runtime/pool.py": (2, 2),
     # CookieJar transport module with equivalence pin for contributor derivation (#418).
+    # #1777: read_closed_as is imported here, not defined, so the surface is unchanged.
     "packages/core/src/crawlutron/transport/cookie_jar.py": (11, 6),
     # #441 + #544/S3: the header wire law for names and values, shared by the
     # policy, credential, and transport edges.
@@ -311,7 +312,8 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/coordination_counters.py": (1, 1),
     "packages/core/src/crawlutron/storage/coordination_sync_slots.py": (1, 1),
     "packages/core/src/crawlutron/storage/coordination_store.py": (4, 2),
-    "packages/core/src/crawlutron/storage/safe_db.py": (16, 10),  # #1043 + read_txn_depth
+    # #1777: read_closed_as, the closed-store read door a teardown probe uses.
+    "packages/core/src/crawlutron/storage/safe_db.py": (17, 11),  # #1043 + read_txn_depth
     "packages/core/src/crawlutron/storage/coordination_throttle_store.py": (1, 1),
     "packages/core/src/crawlutron/storage/job_store.py": (2, 1),
     "packages/core/src/crawlutron/storage/job_store_collections.py": (11, 6),

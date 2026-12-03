@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, TypedDict, cast
 from crawlutron.runtime import process_state
 from crawlutron.storage.coordination_cookies import DEFAULT_MAX_HOSTS_PER_NAMESPACE
 from crawlutron.storage.coordination_store import atwin
+from crawlutron.storage.safe_db import read_closed_as
 from crawlutron.transport.cookie_store import InMemoryCookieStore
 from crawlutron.transport.header_carrier import cookie_header_request
 from safe_url.normalized_url import NormalizedUrl
@@ -473,7 +474,8 @@ def _has() -> bool:
     """Whether the installed medium holds a cookie, or a request namespace is selected."""
     # Ask the medium actually installed: a store-backed jar keeps nothing in
     # its process-local buffer, so reading that reported a full store as clean.
-    return _GLOBAL_COOKIE_JAR.holds_cookies() or COOKIE_NAMESPACE.get() != ""
+    held = read_closed_as(lambda: _GLOBAL_COOKIE_JAR.holds_cookies(), closed=False)
+    return held or COOKIE_NAMESPACE.get() != ""
 
 
 process_state.register(__name__, _reset, _has)
