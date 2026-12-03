@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
-from typing import cast
 
 import pytest
 
@@ -34,24 +33,14 @@ def _connect(db_path) -> sqlite3.Connection:
     return conn
 
 
-class _FailingConn:
-    """A connection whose every statement fails busy."""
-
-    def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
-        raise sqlite3.OperationalError("database is locked")
-
-
-class _CommitFailsConn:
-    """A connection that begins fine but fails COMMIT."""
-
-    def __init__(self) -> None:
-        self.began = False
-
-    def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
-        if sql.strip().upper().startswith("BEGIN"):
-            self.began = True
-            return cast(sqlite3.Cursor, None)
-        raise sqlite3.Error("commit failed")
+def _commit_blocked_pair(db_path) -> tuple[sqlite3.Connection, sqlite3.Connection]:
+    """A writer whose COMMIT a live reader blocks: two real connections."""
+    writer = sqlite3.connect(str(db_path), isolation_level=None, timeout=0)
+    writer.execute("CREATE TABLE t (k INTEGER PRIMARY KEY, v INTEGER)")
+    reader = sqlite3.connect(str(db_path), isolation_level=None)
+    reader.execute("BEGIN DEFERRED")
+    reader.execute("SELECT COUNT(*) FROM t").fetchall()
+    return writer, reader
 
 
 def test_txn_write_commits_a_write(tmp_path) -> None:
@@ -152,47 +141,66 @@ def test_allow_on_loop_permits_loop_thread_write() -> None:
     asyncio.run(main())
 
 
-def test_txn_write_raises_storage_busy_on_begin_failure() -> None:
-    with pytest.raises(StorageBusy):
-        with txn_write(cast(sqlite3.Connection, _FailingConn()), owner="m"):
-            pass
+def test_txn_write_raises_storage_busy_on_begin_failure(tmp_path) -> None:
+    """A real lock held by another connection is reported as StorageBusy, never retried."""
+    db_path = tmp_path / "busy.db"
+    holder = sqlite3.connect(str(db_path), isolation_level=None)
+    holder.execute("CREATE TABLE t (k INTEGER PRIMARY KEY)")
+    holder.execute("BEGIN IMMEDIATE")
+    waiter = sqlite3.connect(str(db_path), isolation_level=None, timeout=0)
+    try:
+        with pytest.raises(StorageBusy):
+            with txn_write(waiter, owner="m"):
+                pass
+    finally:
+        waiter.close()
+        holder.execute("ROLLBACK")
+        holder.close()
 
 
-def test_txn_write_raises_store_connection_poisoned_on_commit_failure() -> None:
-    failing = _CommitFailsConn()
-    conn = cast(sqlite3.Connection, failing)
-    with pytest.raises(StoreConnectionPoisoned):
-        with txn_write(conn, owner="m"):
-            assert failing.began
-    assert failing.began
+def test_txn_write_raises_store_connection_poisoned_on_commit_failure(tmp_path) -> None:
+    writer, reader = _commit_blocked_pair(tmp_path / "commit.db")
+    try:
+        with pytest.raises(StoreConnectionPoisoned):
+            with txn_write(writer, owner="m"):
+                assert writer.in_transaction
+    finally:
+        reader.close()
+        writer.close()
 
 
-def test_poisoned_connection_refuses_next_write() -> None:
+def test_poisoned_connection_refuses_next_write(tmp_path) -> None:
     """A planted poison is fail-closed: the next write on that connection is refused."""
-    failing = _CommitFailsConn()
-    conn = cast(sqlite3.Connection, failing)
-    # The first write poisons the connection (COMMIT fails); its state persists.
-    with pytest.raises(StoreConnectionPoisoned):
-        with txn_write(conn, owner="m"):
-            assert failing.began
-    # The poisoned connection is never reused for a subsequent write.
-    with pytest.raises(StoreConnectionPoisoned, match="poisoned"):
-        with txn_write(conn, owner="m"):
-            pass
+    writer, reader = _commit_blocked_pair(tmp_path / "poison_w.db")
+    try:
+        # The first write poisons the connection (COMMIT fails); its state persists.
+        with pytest.raises(StoreConnectionPoisoned):
+            with txn_write(writer, owner="m"):
+                assert writer.in_transaction
+        # The poisoned connection is never reused for a subsequent write.
+        with pytest.raises(StoreConnectionPoisoned, match="poisoned"):
+            with txn_write(writer, owner="m"):
+                pass
+    finally:
+        reader.close()
+        writer.close()
 
 
-def test_poisoned_connection_refuses_next_read() -> None:
+def test_poisoned_connection_refuses_next_read(tmp_path) -> None:
     """A planted poison is fail-closed: the next read on that connection is refused."""
-    failing = _CommitFailsConn()
-    conn = cast(sqlite3.Connection, failing)
-    # The first write poisons the connection (COMMIT fails); its state persists.
-    with pytest.raises(StoreConnectionPoisoned):
-        with txn_write(conn, owner="m"):
-            assert failing.began
-    # The poisoned connection is never reused for a subsequent read.
-    with pytest.raises(StoreConnectionPoisoned, match="poisoned"):
-        with txn_read(conn, owner="m"):
-            pass
+    writer, reader = _commit_blocked_pair(tmp_path / "poison_r.db")
+    try:
+        # The first write poisons the connection (COMMIT fails); its state persists.
+        with pytest.raises(StoreConnectionPoisoned):
+            with txn_write(writer, owner="m"):
+                assert writer.in_transaction
+        # The poisoned connection is never reused for a subsequent read.
+        with pytest.raises(StoreConnectionPoisoned, match="poisoned"):
+            with txn_read(writer, owner="m"):
+                pass
+    finally:
+        reader.close()
+        writer.close()
 
 
 def test_txn_write_raises_store_closed_on_closed_connection() -> None:
@@ -288,13 +296,20 @@ def test_read_rejected_on_loop_thread() -> None:
 
 
 def test_allow_on_loop_read_permits_loop_thread_read() -> None:
+    """The loop-thread read allowance admits a real read, still read-only."""
+
     async def main() -> None:
         conn = sqlite3.connect(":memory:", isolation_level=None)
         conn.execute("CREATE TABLE t (k INTEGER PRIMARY KEY, v INTEGER)")
         try:
+            with allow_on_loop():
+                with txn_write(conn):
+                    conn.execute("INSERT INTO t (k, v) VALUES (1, 2)")
             with allow_on_loop_read():
                 with txn_read(conn):
-                    conn.execute("INSERT INTO t (k, v) VALUES (1, 2)")
+                    assert conn.execute("SELECT v FROM t WHERE k = 1").fetchone() == (2,)
+                    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                        conn.execute("INSERT INTO t (k, v) VALUES (2, 3)")
         finally:
             conn.close()
 
@@ -341,6 +356,11 @@ def test_read_rejects_deadline_exceeded(tmp_path) -> None:
 
 
 def test_txn_read_commits_and_rolls_back(tmp_path) -> None:
+    """The read door commits its snapshot and rolls a failing body back untouched.
+
+    A write attempted inside the door is refused, and the later write succeeding
+    proves the rollback left no transaction open.
+    """
     db_path = tmp_path / "read_txn.db"
     conn = _connect(db_path)
     conn.execute("INSERT INTO t (k, v) VALUES (9, 2)")
@@ -355,11 +375,16 @@ def test_txn_read_commits_and_rolls_back(tmp_path) -> None:
     conn2 = _connect(db_path2)
     conn2.execute("INSERT INTO t (k, v) VALUES (3, 4)")
     try:
-        with pytest.raises(ValueError, match="boom"):
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
             with txn_read(conn2, owner="read.m"):
                 conn2.execute("INSERT INTO t (k, v) VALUES (5, 6)")
+        with pytest.raises(ValueError, match="boom"):
+            with txn_read(conn2, owner="read.m"):
                 raise ValueError("boom")
         assert conn2.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 1
+        with txn_write(conn2):
+            conn2.execute("INSERT INTO t (k, v) VALUES (7, 8)")
+        assert conn2.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 2
     finally:
         conn2.close()
 
