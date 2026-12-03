@@ -71,7 +71,6 @@ def _independent_egress_offenders(tree, path) -> list[str]:
 INDEPENDENT_EGRESS_DOOR = Rule(
     name="independent-egress-door",
     find=_independent_egress_offenders,
-    excludes=frozenset({"wire.py"}),  # SDK wire.py builds its own async client for the relay
     summary=(
         "webhooks.py built its own httpx.AsyncClient (webhooks.py:136); outbound transport "
         f"construction belongs to {_EGRESS_HOME}'s pooled client, so no other module may "
