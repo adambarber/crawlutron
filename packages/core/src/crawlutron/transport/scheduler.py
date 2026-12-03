@@ -386,7 +386,9 @@ class DomainScheduler:
             reserve_wait = self._reserve_fire(job.domain)
         wait = max(bucket_wait, reserve_wait)
         if wait > 0:
-            await self._sleep(wait)
+            # One nap ceiling for the package: a tiny max_rps must not sleep for
+            # years; the bucket keeps its debt, so the next fire still owes it.
+            await self._sleep(min(wait, MAX_COOLDOWN_WAIT))
 
     async def _run_one_gated(
         self,

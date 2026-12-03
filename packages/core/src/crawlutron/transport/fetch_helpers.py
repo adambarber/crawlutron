@@ -11,8 +11,9 @@ import contextlib
 import functools
 import html
 import inspect
+import logging
 from bisect import bisect_right as _bisect_right
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple, cast
 
@@ -31,6 +32,7 @@ from crawlutron.vocabulary.limits import (
     SITEMAP_FANOUT_TIMEOUT_SECONDS,
     SITEMAP_INDEX_FANOUT,
     SITEMAP_MAX_DEPTH,
+    SITEMAP_MAX_DOCUMENTS,
     SITEMAP_MAX_URLS,
 )
 from crawlutron_admit import Count, Duration
@@ -41,6 +43,8 @@ from safe_url.normalized_url import NormalizedUrl
 # Request headers as the discovery fetch takes them: a mapping it only
 # reads, or None for "send none" -- one declaration, owned by the core.
 type _RequestHeaders = Mapping[str, str] | None
+
+logger = logging.getLogger(__name__)
 
 
 # Discovery bodies (robots.txt / sitemap.xml) are attacker-influenced; cap their
@@ -83,8 +87,11 @@ class _SitemapWalk:
     host_policy: HostPolicy
     max_depth: int
     max_urls: int
+    max_documents: int
     visited: set[NormalizedUrl]
     page_urls: set[tuple[NormalizedUrl, str | None]] = field(default_factory=set)
+    documents: int = 0
+    truncated: bool = False
 
 
 async def _call_fetcher(
@@ -210,6 +217,36 @@ _LASTMOD_PATTERN = compile_bounded(r"(?i)<lastmod>([^<]+)</lastmod>")
 _COLLECT_OFFLOAD_MIN_BYTES = 262_144
 
 
+def admit_same_site_loc(base: NormalizedUrl, candidate: str) -> NormalizedUrl | None:
+    """Resolve one sitemap loc against ``base`` and admit it only on the same site.
+
+    ``resolve`` admits any public host on its own, so this site filter -- not the
+    resolve -- is the security boundary. None is a refusal or an unparseable loc.
+    """
+    admitted = base.resolve(candidate)
+    if admitted is None or admitted.site != base.site:
+        return None
+    return admitted
+
+
+def admit_same_site_locs(
+    base: NormalizedUrl, candidates: Iterable[str], *, limit: int | None = None
+) -> list[NormalizedUrl]:
+    """Every candidate that :func:`admit_same_site_loc` admits, up to ``limit``.
+
+    The cap bounds accepted locs, not raw lines, so a hostile body cannot spend
+    the budget on foreign or unparseable entries.
+    """
+    admitted: list[NormalizedUrl] = []
+    for candidate in candidates:
+        if limit is not None and len(admitted) >= limit:
+            break
+        loc = admit_same_site_loc(base, candidate)
+        if loc is not None:
+            admitted.append(loc)
+    return admitted
+
+
 def _collect_page_entries(
     text: str,
     current_url: NormalizedUrl,
@@ -236,7 +273,7 @@ def _collect_page_entries(
             if first < len(lastmod_positions) and lastmod_positions[first] < next_pos
             else None
         )
-        admitted = current_url.resolve(loc)
+        admitted = admit_same_site_loc(current_url, loc)
         if admitted is not None:
             page_urls.add((admitted, lastmod))
 
@@ -249,17 +286,24 @@ async def _fanout_sitemap_children(
         registry=NamedRegistry("process:sitemap-fanout", Count(SITEMAP_INDEX_FANOUT), Duration(0.25)),
         grace=Grace(1.0),
     )
+    # Admission first: a foreign child must not consume a fan-out slot or a wall
+    # clock second, and the page cap bounds what is left to walk.
+    admitted_children = [
+        child
+        for child in admit_same_site_locs(
+            current_url, children, limit=max(0, walk.max_urls - len(walk.page_urls))
+        )
+        if child not in walk.visited
+    ]
     try:
-        for offset in range(0, len(children), SITEMAP_INDEX_FANOUT):
+        for offset in range(0, len(admitted_children), SITEMAP_INDEX_FANOUT):
             if len(walk.page_urls) >= walk.max_urls:
                 break
-            chunk = children[offset : offset + SITEMAP_INDEX_FANOUT]
+            chunk = admitted_children[offset : offset + SITEMAP_INDEX_FANOUT]
             handles = []
             for child in chunk:
-                admitted = current_url.resolve(child)
-                if admitted is not None and admitted not in walk.visited:
-                    work = functools.partial(_recurse_sitemap, walk, admitted, depth + 1, None)
-                    handles.append(await scope.spawn(work))
+                work = functools.partial(_recurse_sitemap, walk, child, depth + 1, None)
+                handles.append(await scope.spawn(work))
             if handles:
                 tasks = [handle.task for handle in handles]
                 done, _ = await asyncio.wait(tasks, timeout=SITEMAP_FANOUT_TIMEOUT_SECONDS)
@@ -288,7 +332,13 @@ async def _recurse_sitemap(
     last_modified: str | None = None
     if depth > walk.max_depth or current_url in walk.visited or len(walk.page_urls) >= walk.max_urls:
         return etag, last_modified
+    if walk.documents >= walk.max_documents:
+        # A total node budget, not a page count: an all-index tree yields no
+        # pages, so a page-only cap lets it fan out without limit.
+        walk.truncated = True
+        return etag, last_modified
     walk.visited.add(current_url)
+    walk.documents += 1
     text, etag, last_modified, not_modified = await asyncio.wait_for(
         fetch_text(walk.fetcher, current_url, cond_headers, walk.timeout_seconds),
         timeout=walk.timeout_seconds,
@@ -349,6 +399,26 @@ def _cache_walk_result(
         SITEMAP_CACHE.put(cache_key, (list(page_urls), root_etag, root_lm))
 
 
+async def _complete_walk(
+    walk: _SitemapWalk,
+    sitemap_url: NormalizedUrl,
+    cache_key: tuple[str, HostPolicy],
+    conditional: dict[str, str] | None,
+) -> set[tuple[NormalizedUrl, str | None]]:
+    """Run one walk to its budget, report a truncation, and cache what it found."""
+    root_etag, root_lm = await _recurse_sitemap(walk, sitemap_url, 0, conditional)
+    if walk.truncated:
+        # Reported, not silent: the pages found so far are returned, and the log
+        # names the budget that stopped the walk.
+        logger.warning(
+            "sitemap walk truncated: document budget %d spent over %d fetches",
+            walk.max_documents,
+            walk.documents,
+        )
+    _cache_walk_result(cache_key, walk.page_urls, root_etag, root_lm)
+    return walk.page_urls
+
+
 async def fetch_sitemap_urls(
     fetcher: HttpFetcher,
     sitemap_url: NormalizedUrl,
@@ -356,12 +426,13 @@ async def fetch_sitemap_urls(
     *,
     max_depth: int = SITEMAP_MAX_DEPTH,
     max_urls: int = SITEMAP_MAX_URLS,
+    max_documents: int = SITEMAP_MAX_DOCUMENTS,
     conditional: dict[str, str] | None = None,
     host_policy: HostPolicy,
 ) -> set[tuple[NormalizedUrl, str | None]]:
-    """Recursively resolve a sitemap URL into ``(loc, lastmod)`` pairs, following
-    sitemap indexes up to ``max_depth`` levels and capping total collected URLs at
-    ``max_urls`` so a hostile or enormous index cannot run away.
+    """Resolve a sitemap URL into ``(loc, lastmod)`` pairs, following indexes to
+    ``max_depth`` and stopping at ``max_urls`` pages or ``max_documents`` nodes --
+    an index-only tree collects no pages, so only the node budget bounds it.
     """
     visited: set[NormalizedUrl] = set()
     page_urls: set[tuple[NormalizedUrl, str | None]] = set()
@@ -371,6 +442,7 @@ async def fetch_sitemap_urls(
         host_policy=host_policy,
         max_depth=max_depth,
         max_urls=max_urls,
+        max_documents=max_documents,
         visited=visited,
         page_urls=page_urls,
     )
@@ -387,9 +459,7 @@ async def fetch_sitemap_urls(
     try:
 
         async def walk_and_cache() -> set[tuple[NormalizedUrl, str | None]]:
-            root_etag, root_lm = await _recurse_sitemap(walk, sitemap_url, 0, conditional)
-            _cache_walk_result(cache_key, page_urls, root_etag, root_lm)
-            return page_urls
+            return await _complete_walk(walk, sitemap_url, cache_key, conditional)
 
         page_urls = await single_flight(_INFLIGHT_SITEMAP, cache_key, walk_and_cache)
     except Exception:

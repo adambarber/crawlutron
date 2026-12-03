@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import threading
 from collections import OrderedDict
@@ -18,6 +19,7 @@ from crawlutron.transport.robots_parse import (
     parse_robots_rules,
     parse_robots_sitemaps,
 )
+from crawlutron.vocabulary.limits import ROBOTS_MAX_PATTERN_CHARS, ROBOTS_MAX_RULES
 from crawlutron.vocabulary.robots import RobotsSource
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
@@ -25,6 +27,8 @@ from safe_url.normalized_url import NormalizedUrl
 ROBOTS_CACHE_MAX_ENTRIES = 2048
 ROBOTS_CACHE_TTL_SECONDS = 600.0
 ROBOTS_FAILURE_TTL_SECONDS = 60.0
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,7 @@ class RobotsRules:
     sitemaps: list[str]
     crawl_delay: float | None
     source: RobotsSource
+    truncated: bool = False
 
 
 FetchAndDecode = Callable[
@@ -68,11 +73,21 @@ async def _load_uncached(
         else await fetch_and_decode(fetcher, robots_url, {}, timeout_seconds)
     )
     if status == 200 and body is not None:
+        rules, truncated = _bounded_rules(parse_robots_rules(body))
+        if truncated:
+            # Reported, not silent: admission uses the retained rules and the log
+            # names the cap that dropped the rest.
+            _LOGGER.warning(
+                "robots rules truncated: cap %d rules / %d chars dropped the excess",
+                ROBOTS_MAX_RULES,
+                ROBOTS_MAX_PATTERN_CHARS,
+            )
         value = RobotsRules(
-            rules=parse_robots_rules(body),
+            rules=rules,
             sitemaps=[loc for loc in parse_robots_sitemaps(body) if target.resolve(loc) is not None],
             crawl_delay=parse_robots_crawl_delay(body),
             source=RobotsSource.policy,
+            truncated=truncated,
         )
         ttl = ROBOTS_CACHE_TTL_SECONDS
     elif status is not None and 400 <= status < 500:
@@ -225,6 +240,17 @@ def robots_pattern_to_regex(host: str, pattern: str) -> RobotsMatcher:
     return _robots_pattern_cache.get(host, pattern)
 
 
+def _bounded_rules(rules: list[tuple[bool, str]]) -> tuple[list[tuple[bool, str]], bool]:
+    """Retain at most ``ROBOTS_MAX_RULES`` within ``ROBOTS_MAX_PATTERN_CHARS`` each.
+
+    Returns the retained rules and whether anything was dropped, so a hostile file's
+    policy is bounded in memory and the caller can report the truncation.
+    """
+    retained = rules[:ROBOTS_MAX_RULES]
+    kept = [rule for rule in retained if len(rule[1]) <= ROBOTS_MAX_PATTERN_CHARS]
+    return kept, len(kept) != len(rules)
+
+
 def robots_allows(target_url: NormalizedUrl, rules: list[tuple[bool, str]]) -> bool:
     path = target_url.path or "/"
     if target_url.query:
@@ -234,8 +260,10 @@ def robots_allows(target_url: NormalizedUrl, rules: list[tuple[bool, str]]) -> b
     # rule to IGNORE, and returning True on sight read that as whole-group permission.
     allowed = True
     best_len = -1
-    for is_allow, pattern in rules:
-        if not pattern:
+    # Bounded at the matching door, not only at retention: whatever list a caller
+    # hands in, work stops at the cap and an over-long pattern is never compiled.
+    for is_allow, pattern in rules[:ROBOTS_MAX_RULES]:
+        if not pattern or len(pattern) > ROBOTS_MAX_PATTERN_CHARS:
             continue
         if robots_pattern_to_regex(host, pattern).match(path):
             plen = len(pattern)

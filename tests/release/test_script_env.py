@@ -19,8 +19,13 @@ def test_ambient_variables_never_reach_a_release_script(monkeypatch: pytest.Monk
     assert env["NATIVE_VERSION"] == "0.5.2"
 
 
-def test_the_declared_baseline_is_present_when_the_host_has_it() -> None:
+def test_the_declared_baseline_is_present_when_the_host_has_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """PATH and HOME survive because the scripts spawn git, uv, docker, and gh."""
+    # Declare HOME rather than inheriting it: the baseline is hermetic, so this
+    # asserts propagation and holds on a host (or sandbox) that has no HOME.
+    monkeypatch.setenv("HOME", "/home/declared")
     env = _child_env({})
     inherited = [key for key in ("PATH", "HOME") if key in os.environ]
     assert inherited, "the host provides no baseline key at all, so nothing was exercised"

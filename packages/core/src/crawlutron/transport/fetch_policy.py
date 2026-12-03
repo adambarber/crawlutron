@@ -29,6 +29,7 @@ from crawlutron.models.robots_diagnostics import RobotsDiagnostics
 from crawlutron.transport.body_decode import decode_body_off_loop
 from crawlutron.transport.classification import classify_error_code
 from crawlutron.transport.decompression import decompress_body as _decompress_body
+from crawlutron.transport.fetch_helpers import admit_same_site_locs
 from crawlutron.transport.robots_parse import parse_robots_crawl_delay, parse_robots_sitemaps
 from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES, DISCOVERY_BODY_MAX_BYTES
 from crawlutron.vocabulary.taxonomy import is_transient_classification
@@ -215,19 +216,13 @@ def _resolve_sitemap_urls(
 ) -> tuple[list[str], int, int]:
     """Resolve Sitemap directives to at most the cap of SAME-SITE urls.
 
-    ``resolve`` admits foreign hosts, so the site filter is the security
-    boundary; the cap bounds accepted urls, not raw directive lines."""
-    resolved: list[str] = []
-    target_site = normalized_url.site
-    total_seen = 0
-    for entry in candidates:
-        total_seen += 1
-        if len(resolved) >= _ROBOTS_SITEMAP_DIRECTIVE_CAP:
-            continue
-        admitted = normalized_url.resolve(entry)
-        if admitted is not None and admitted.site == target_site:
-            resolved.append(admitted.raw)
-    return resolved, total_seen, total_seen - len(resolved)
+    The same-site gate is the shared sitemap admission door; this wrapper only
+    adds the directive cap and the drop count the diagnostics report.
+    """
+    entries = list(candidates)
+    admitted = admit_same_site_locs(normalized_url, entries, limit=_ROBOTS_SITEMAP_DIRECTIVE_CAP)
+    total_seen = len(entries)
+    return [url.raw for url in admitted], total_seen, total_seen - len(admitted)
 
 
 async def _diagnose_robots(
