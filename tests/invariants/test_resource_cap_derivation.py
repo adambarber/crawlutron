@@ -18,6 +18,8 @@ from tests.chokepoint_walks import trees_under
 from tests.rules import Bites, Registry, Rule
 from utils.paths import member_src_roots
 
+_PRODUCTION_SURFACE_PATHS = tuple(path for root in member_src_roots() for path, _ in trees_under(root))
+
 #: A cap-shaped name: a MAX/MIN prefix or one of the ceiling/floor suffix families.
 _CAP_NAME = re.compile(
     r"(^_?(MAX|MIN)_)"
@@ -112,6 +114,7 @@ _CAP_RULE = Rule(
     clean=lambda: ("SENTINEL = 0\n", "MAX_THINGS = get_env_int('X', 1)\n"),
     summary="derive the cap from resources, make it a documented knob, or justify it in cap_inventory",
     scope=_production_trees,
+    surface=_PRODUCTION_SURFACE_PATHS,
 )
 
 

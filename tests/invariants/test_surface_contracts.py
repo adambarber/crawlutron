@@ -13,6 +13,8 @@ from tests.invariants._shared import _relative_app_path
 from tests.property_registry import Property
 from tests.rules import Bites, Registry, Rule, Silent
 
+_DDL_SURFACE_PATHS = tuple(path for path, _ in app_trees())
+
 _MIGRATION_DDL_PROPERTY = Property(
     name="migration-ddl",
     owner_module="packages/core/src/crawlutron/storage/migrations/",
@@ -49,6 +51,7 @@ DDL_IS_CONFINED_TO_THE_MIGRATIONS_PACKAGE = Rule(
     ),
     # The scan needs every module including the sanctioned wrappers, not the default SANCTIONED exclusion.
     scope=lambda *, exclude: app_trees(exclude=frozenset()),
+    surface=_DDL_SURFACE_PATHS,
     bite=lambda: Bites(
         "def bypass(conn):\n"
         "    conn.execute('CREATE TABLE x (id TEXT)')\n"

@@ -22,12 +22,14 @@ from tests.invariants._clock_family import (
     module_roots,
 )
 from tests.invariants._timing_surface import Clocks, assignments, scope
+from tests.invariants._timing_surface import test_trees as _test_trees
 from tests.rules import Bites, Registry, Rule
 
 # The gate has no exemption table: it sealed at zero (#1606), so an elapsed-time
 # assertion has no sanctioned spelling anywhere in the suite.
 _ELAPSED = " asserts on elapsed time: hand the code a Timeline and assert the state it produced (#1608)"
 _TIMED = " decides on a timeout: await the observable it was waiting for, unconditionally (#1608)"
+_TIMING_SURFACE_PATHS = tuple(path for path, _ in _test_trees())
 
 
 @cache
@@ -293,6 +295,7 @@ RULES = Registry(
             find=assert_offenders,
             summary="an assertion on elapsed time is a bet on the runner's speed",
             scope=scope,
+            surface=_TIMING_SURFACE_PATHS,
             proof_path=REPO_ROOT / "tests" / "_synthetic.py",
             bite=lambda: _NO_ELAPSED_BITES,
             clean=lambda: _NO_ELAPSED_CLEAN,
@@ -302,6 +305,7 @@ RULES = Registry(
             find=timed_outcome_offenders,
             summary="a short timeout may bound a wait, never prove that nothing happened",
             scope=scope,
+            surface=_TIMING_SURFACE_PATHS,
             proof_path=REPO_ROOT / "tests" / "_synthetic.py",
             bite=lambda: _TIMED_BITES,
             clean=lambda: _TIMED_CLEAN,

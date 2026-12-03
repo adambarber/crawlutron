@@ -61,11 +61,16 @@ def _shipped_trees(*, exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.
     return tuple((path, tree) for root in member_src_roots() for path, tree in trees_under(root))
 
 
+_SHIPPED_SURFACE_PATHS = tuple(path for path, _ in _shipped_trees(exclude=frozenset()))
+_TESTS_TREE_SURFACE_PATHS = tuple(path for path, _ in _tests_tree(exclude=frozenset()))
+
+
 REVIEW_SUPPORT_IS_TEST_ONLY = Rule(
     name="review-support-is-test-only",
     find=_review_support_imports,
     summary="review support is developer tooling; a shipped package must not import it",
     scope=_shipped_trees,
+    surface=_SHIPPED_SURFACE_PATHS,
     bite=lambda: Bites(
         "from crawlutron.review.types import Verdict\n"
         "from tests._support._review_contract import Verdict\n"
@@ -91,6 +96,7 @@ TEST_HELPERS_IMPORTED_BY_PACKAGE_PATH = Rule(
         "both E402 and the type checker"
     ),
     scope=_tests_tree,
+    surface=_TESTS_TREE_SURFACE_PATHS,
     bite=lambda: Bites(
         "from _chain_policies import chain_policy\n"
         "import _job_harnesses as harnesses\n"

@@ -24,6 +24,7 @@ from tests.rules import Bites, Registry, Rule, Silent
 _CLOCK_NAME_PATTERNS = ("*clock*", "frozen_*", "*_timeline*")
 
 _TEST_DEF_PREFIXES = ("test_", "Test")
+_SUITE_PATHS = tuple(path for path, _ in suite_trees())
 
 
 def _is_test_named(name: str) -> bool:
@@ -109,6 +110,7 @@ TESTS_DEFINE_NO_LOCAL_CLOCKS = Rule(
         list(_local_clock_offenders(tree, path)) + list(_bound_clock_offenders(tree, path))
     ),
     scope=lambda *, exclude: suite_trees(),
+    surface=_SUITE_PATHS,
     summary=(
         "every clock-like symbol in tests/** is defined in or re-exported from"
         " tests/_clocks.py -- a second clock home is a second timeline the"

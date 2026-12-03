@@ -43,6 +43,7 @@ FETCH_DOUBLE_NAMES = frozenset(
 )
 
 _TESTS_DIR = REPO_ROOT / "tests"
+_TESTS_DIR_PATHS = tuple(path for path, _ in trees_under(_TESTS_DIR))
 
 
 def _fetch_double_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -92,6 +93,7 @@ FETCH_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "harness-sprawl defect the chokepoint exists to make obvious"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
+    surface=_TESTS_DIR_PATHS,
     bite=lambda: (
         # A moved-away sibling module is still a second home.
         "from tests._fetch_scripted import routed_fetcher\n",
@@ -120,6 +122,7 @@ DOOR_SURFACE_IS_EXACTLY_THE_TWO_CONSTRUCTIONS = Rule(
         "answer closure belongs at the site"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
+    surface=_TESTS_DIR_PATHS,
     bite=lambda: (
         "from tests._fetch_doubles import scripted_fetcher\n",
         "from tests._fetch_doubles import run_scoped_crawl\n",
@@ -168,6 +171,7 @@ STAGED_TRANSPORT_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "doubles, so the import names tests._fetcher_factories instead"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
+    surface=_TESTS_DIR_PATHS,
     # The door itself re-exports the staged doubles; its own body is not a caller.
     skip=frozenset({"tests/_fetcher_factories.py"}),
     bite=lambda: (

@@ -45,6 +45,7 @@ RESULT_BUILDER_NAMES = frozenset(
 )
 
 _TESTS_DIR = REPO_ROOT / "tests"
+_TESTS_DIR_PATHS = tuple(path for path, _ in trees_under(_TESTS_DIR))
 
 
 def _imported_offender_names(
@@ -99,6 +100,7 @@ RESULT_BUILDERS_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "exists to make obvious"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
+    surface=_TESTS_DIR_PATHS,
     bite=lambda: (
         # A moved-away sibling module is still a second home.
         "from tests._result_profiles import engine_result\n",
@@ -126,6 +128,7 @@ DOOR_SURFACE_IS_EXACTLY_THE_ONE_BUILDER = Rule(
         "constructor on the door is forbidden -- shape the call at the site"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
+    surface=_TESTS_DIR_PATHS,
     bite=lambda: (
         # A deleted thin profile, back as an import.
         "from tests._result_builders import make_engine_result\n",

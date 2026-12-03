@@ -10,6 +10,7 @@ from tests.chokepoint_walks import offender_at, trees_under
 from tests.rules import Bites, Registry, Rule
 
 _STORAGE_DIR = APP_ROOT / "storage"
+_STORAGE_PATHS = tuple(path for path, _ in trees_under(_STORAGE_DIR))
 _POISONED = "poisoned"
 
 
@@ -36,6 +37,7 @@ POISONED_SINGLE_HOMING = Rule(
     #: `path.name` is a filename on this file walk, so `path.name != "migrations"` never matched.
     #: Migrations were governed by accident; delete the filter to declare it. #1725
     scope=lambda *, exclude: trees_under(_STORAGE_DIR),
+    surface=_STORAGE_PATHS,
     bite=lambda: Bites(
         "state.poisoned = True\n",
         "writes .poisoned but never reads it (single-homing)",

@@ -13,6 +13,9 @@ from tests.rules import Bites, Registry, Rule, Silent
 from tests.trees import test_tree_module_names as _test_tree_module_names
 from tests.trees import tree_under_tests as _tests_tree
 
+_VOCAB_PRIMITIVES_SURFACE_PATHS = tuple(path for path, _ in _tests_tree(exclude=frozenset()))
+_VOCAB_TOPIC_SURFACE_PATHS = tuple(path for path, _ in trees_under(APP_ROOT))
+
 # =========================================================================== NO PUBLIC PRIMITIVE IN THE
 # VOCABULARY LAYER MAY GO UNREFERENCED The suite has a convention rather than a registry for this: a leading
 _VOCABULARY_LAYER = frozenset(
@@ -126,6 +129,7 @@ VOCABULARY_PRIMITIVES_ARE_REFERENCED = Rule(
         "it is advertised to the next author as the sanctioned spelling"
     ),
     scope=_tests_tree,
+    surface=_VOCAB_PRIMITIVES_SURFACE_PATHS,
     premise=_vocabulary_has_public_primitives,
     bite=lambda: Bites(
         PLANTED_ORPHAN_PRIMITIVE,
@@ -187,6 +191,7 @@ RETIRED_VOCABULARY_IS_NOT_IMPORTABLE = Rule(
         "topic per module under crawlutron.vocabulary, so name the topic instead"
     ),
     scope=lambda *, exclude: trees_under(APP_ROOT),
+    surface=_VOCAB_TOPIC_SURFACE_PATHS,
     bite=lambda: Bites(
         # Both spellings, because a fix that repoints `from crawlutron.constants import X` and leaves `import
         # crawlutron.constants` is a site that still reads as the old layout.

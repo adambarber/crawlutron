@@ -154,6 +154,7 @@ PRIVATE_IMPORT_LEDGER = Rule(
         "public door through the module's own surface"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
+    surface=tuple(path for path, _ in trees_under(_TESTS_DIR)),
     bite=lambda: (
         # An undeclared weld: the gate is the only thing standing between this and a test whose import is
         # invisible to a reviewer of the module it reaches.
@@ -294,6 +295,7 @@ SCRIPTS_PRIVATE_IMPORTS = Rule(
         "a public door for a caller outside its package"
     ),
     scope=lambda *, exclude: trees_under(_SCRIPTS_DIR),
+    surface=tuple(path for path, _ in trees_under(_SCRIPTS_DIR)),
     bite=lambda: (
         "from crawlutron.safety.validation import _undeclared_script_probe\n",
         "import crawlutron.orchestration.engine as engine\n\ncall(engine._private_lift)\n",
@@ -443,6 +445,7 @@ def test_scripts_reach_no_undeclared_private_app_name():
 # door, not through the state object
 
 _CONFTEST = _TESTS_DIR / "conftest.py"
+_CONFTEST_PATHS = (_CONFTEST,)
 
 
 def _conftest_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
@@ -470,6 +473,7 @@ CONFTEST_WELDS = Rule(
     name="the-harness-resets-module-state-through-a-public-door",
     find=_conftest_private_offenders,
     scope=_conftest_trees,
+    surface=_CONFTEST_PATHS,
     premise=lambda: None if _conftest_trees() else pytest.fail("the conftest scope resolved to no trees"),
     summary=(
         "the autouse fixture reaches into a module to reset process-wide state; the owner should "

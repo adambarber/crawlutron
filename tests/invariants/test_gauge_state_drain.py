@@ -12,6 +12,8 @@ from tests.chokepoint_paths import ADMISSION_ROOT
 from tests.chokepoint_walks import offender_at, trees_under
 from tests.rules import Bites, Registry, Rule
 
+_GAUGE_STATE_SURFACE_PATHS = tuple(path for path, _ in trees_under(ADMISSION_ROOT))
+
 _DEAD_NAME = "GaugeState"
 _RETIRED = (
     f"declares or re-exports {_DEAD_NAME} without a producer or consumer: "
@@ -49,6 +51,7 @@ GAUGE_STATE_IS_RETIRED = Rule(
     find=_gauge_state_offenders,
     summary=_RETIRED,
     scope=lambda *, exclude: trees_under(ADMISSION_ROOT),
+    surface=_GAUGE_STATE_SURFACE_PATHS,
     bite=lambda: Bites(_BITE, marker=_DEAD_NAME, count=3),
     clean=lambda: (
         "class Health:\n    pass\n\n__all__ = ['Health']\n",

@@ -25,6 +25,7 @@ _IMPLEMENTATION_HOMES = frozenset(
 )
 
 _TEST_DIR = REPO_ROOT / "tests"
+_TEST_DIR_PATHS = tuple(path for path, _ in trees_under(_TEST_DIR))
 
 
 def _browser_double_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -51,6 +52,7 @@ BROWSER_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "consolidated"
     ),
     scope=lambda *, exclude: trees_under(_TEST_DIR),
+    surface=_TEST_DIR_PATHS,
     # The door itself re-exports the implementations; its own body is not a caller.
     skip=frozenset({"tests/_browser_doubles.py"}),
     bite=lambda: (

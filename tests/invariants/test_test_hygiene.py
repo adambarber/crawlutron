@@ -19,6 +19,8 @@ from tests.membership_gate import (
     error_field_taxonomy_offenders,
     swallowing_test_double_offenders,
 )
+
+_TESTS_HYGIENE_PATHS = tuple(path for path, _ in trees_under(TESTS_DIR))
 from tests.rules import Bites, Registry, Rule
 
 # --------------------------------------------------------------------------- Collectible tests: a test pytest
@@ -116,6 +118,7 @@ EVERY_TEST_FUNCTION_IS_ONE_PYTEST_CAN_COLLECT = Rule(
         "def not_a_test_helper():\n    pass\n",
     ),
     scope=lambda *, exclude: trees_under(TESTS_DIR),
+    surface=_TESTS_HYGIENE_PATHS,
     proof_path=TESTS_DIR / "_synthetic.py",
 )
 
@@ -178,6 +181,7 @@ EVERY_PYTEST_MARKER_IS_REGISTERED = Rule(
         "import pytest\n\n@pytest.mark.parametrize('v', [1])\ndef test_two(v):\n    assert v\n",
     ),
     scope=lambda *, exclude: trees_under(TESTS_DIR),
+    surface=_TESTS_HYGIENE_PATHS,
     proof_path=TESTS_DIR / "_synthetic.py",
 )
 
@@ -249,6 +253,7 @@ TEST_DOUBLES_ROUTE_THE_FAILED_RESULT = Rule(
         " failed_result refactor broke 24 tests silently through exactly this shape."
     ),
     scope=lambda *, exclude: trees_under(TESTS_DIR),
+    surface=_TESTS_HYGIENE_PATHS,
     proof_path=REPO_ROOT / "tests" / "_synthetic.py",
     bite=lambda: Bites(
         "class _S:\n"
@@ -410,6 +415,7 @@ SCHEDULER_DOUBLES_BIND_FAILED_RESULT = Rule(
         "def run(a, b, **kwargs):\n    return 1\n",
     ),
     scope=lambda *, exclude: trees_under(TESTS_DIR),
+    surface=_TESTS_HYGIENE_PATHS,
     proof_path=REPO_ROOT / "tests" / "_synthetic.py",
 )
 

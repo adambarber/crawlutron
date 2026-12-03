@@ -18,6 +18,9 @@ from tests import _walk_readers as _wr
 from tests import chokepoint_walks as _cw
 from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOTS
+from tests.chokepoint_walks import trees_under
+
+_READ_DOOR_SURFACE_PATHS = tuple(path for root in APP_ROOTS for path, _ in trees_under(root))
 from tests.rules import Registry, Rule
 
 _READ_METHODS = frozenset({"execute", "executemany"})
@@ -82,6 +85,7 @@ READ_DOOR_RULE = Rule(
         for path, tree in _cw.trees_under(root)
         if "migrations" not in path.parts and path.name not in _SCOPE_EXCLUDE
     ),
+    surface=_READ_DOOR_SURFACE_PATHS,
     bite=lambda: (
         'conn.execute("SELECT a FROM b")\n',
         'conn.execute("PRAGMA database_list")\n',

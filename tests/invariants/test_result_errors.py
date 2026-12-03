@@ -18,6 +18,8 @@ from tests.chokepoint_walks import (
 )
 from tests.rules import Bites, Registry, Rule, Trips
 
+_ERROR_DOOR_SURFACE_PATHS = tuple(path for path, _ in error_door_trees())
+
 # --------------------------------------------------------------------------- Error-envelope shape
 ENVELOPE_SANCTIONED = frozenset({"exceptions.py", "error_rendering.py"})  # the serializer home
 
@@ -60,6 +62,7 @@ _HAND_ROLLED_ERROR_ENVELOPES_FORBIDDEN = Rule(
     summary="Use the shared render_error/http_error, never a hand-built envelope",
     excludes=ENVELOPE_SANCTIONED,
     scope=error_door_trees,
+    surface=_ERROR_DOOR_SURFACE_PATHS,
     bite=lambda: (
         # Four offenders from one source: two bare HTTPException builds, one detail= envelope literal, one
         # three-key dict.
@@ -128,6 +131,7 @@ NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
     kwargs_for=lambda relative: {"sinks": _RESULT_ERROR_SINKS, "field": "error"},
     summary="classify via classify_error_code, never raw exception text",
     scope=error_door_trees,
+    surface=_ERROR_DOOR_SURFACE_PATHS,
     bite=lambda: (
         # ``str(exc)`` on a direct result construction, and the same through the sanctioned primitive -- both
         # sinks carry the raw text verbatim.
@@ -150,6 +154,7 @@ NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT = Rule(
     kwargs_for=lambda relative: {"sinks": _TOOL_ERROR_SINKS, "field": "text", "named_arg": True},
     summary="route ValueError through the renderer, never raw str(error) in ToolResult.text",
     scope=error_door_trees,
+    surface=_ERROR_DOOR_SURFACE_PATHS,
     bite=lambda: (
         Bites(
             "def f(error):\n    return ToolResult(text=str(error), is_error=True)\n",
@@ -180,6 +185,9 @@ def _scope_roots(roots: tuple[pathlib.Path, ...], *, exclude: frozenset[str]):
     skip = frozenset(exclude)
     for root in roots:
         yield from trees_excluding(root, *skip)
+
+
+_INV_B_SURFACE_PATHS = tuple(p for p, _ in _scope_roots(_INV_B_ROOTS, exclude=frozenset()))
 
 
 # ----- INV-B: broad except must not map to a generic classification string
@@ -264,6 +272,7 @@ NO_GENERIC_CLASSIFICATION_STRING_IN_BROAD_EXCEPT = Rule(
     summary="a broad except must use a Classification member, not a generic bucket string",
     excludes=_BROAD_EXCEPT_CLASSIFICATION_SANCTIONED,
     scope=lambda *, exclude: _scope_roots(_INV_B_ROOTS, exclude=exclude),
+    surface=_INV_B_SURFACE_PATHS,
     bite=lambda: (
         Bites(
             "async def f():\n"
@@ -327,6 +336,7 @@ NO_GENERIC_CLASSIFICATION_STRING_IN_BROAD_EXCEPT = Rule(
 
 # ----- INV-D: untrusted-I/O wait loops carry an overall wall-clock deadline
 _INV_D_ROOTS = (REST_ROOT / "api", TRANSPORT_DIR, APP_ROOT / "extraction")
+_INV_D_SURFACE_PATHS = tuple(p for p, _ in _scope_roots(_INV_D_ROOTS, exclude=frozenset()))
 _IO_DEADLINE_SANCTIONED: frozenset[str] = frozenset()
 
 
@@ -402,6 +412,7 @@ NO_UNBOUND_IO_WAIT_LOOP = Rule(
     summary="a loop awaiting I/O must carry a monotonic deadline or computed-remaining wait_for",
     excludes=_IO_DEADLINE_SANCTIONED,
     scope=lambda *, exclude: _scope_roots(_INV_D_ROOTS, exclude=exclude),
+    surface=_INV_D_SURFACE_PATHS,
     bite=lambda: (
         Bites(
             "import time\nasync def f():\n    while True:\n        await asyncio.wait_for(op(), 30)\n",

@@ -12,6 +12,7 @@ from tests.invariants._clock_family import dotted_name, from_imports, module_roo
 from tests.rules import Bites, Registry, Rule, Silent
 
 _TESTS_ROOT = REPO_ROOT / "tests"
+_SUITE_PATHS = tuple(path for path, _ in suite_trees())
 
 #: The module whose ``wait`` waits forever without a deadline, and the member this rule bounds.
 _ASYNCIO = "asyncio"
@@ -82,6 +83,7 @@ SUITE_WAITS_ARE_BOUNDED = Rule(
     name="suite-waits-are-bounded",
     find=_unbounded_wait_offenders,
     scope=lambda *, exclude: suite_trees(),
+    surface=_SUITE_PATHS,
     summary=(
         "a test-tree asyncio.wait passes a timeout: the hang guard must fire on the "
         "exact stall the test creates, and an unbounded wait never returns to it"

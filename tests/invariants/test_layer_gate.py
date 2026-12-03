@@ -73,6 +73,9 @@ _MODELS_VOCAB_TREES: tuple[tuple[pathlib.Path, ast.Module], ...] = tuple(
     (path, tree) for directory in (_MODELS_DIR, _VOCAB_DIR) for path, tree in trees_under(directory)
 )
 
+_LAYER_SURFACE_PATHS = tuple(path for path, _ in _WALKED)
+_MODELS_VOCAB_SURFACE_PATHS = tuple(path for path, _ in _MODELS_VOCAB_TREES)
+
 
 def _scope_for(trees: tuple[tuple[pathlib.Path, ast.Module], ...]):
     def scope(*, exclude: frozenset[str] = frozenset()):
@@ -342,6 +345,7 @@ RULE_MODELS_VOCAB_IMPORT_NOTHING_ABOVE = Rule(
     find=_upward_imports,
     summary="crawlutron.models or crawlutron.vocabulary imports a higher layer",
     scope=_models_vocab_scope,
+    surface=_MODELS_VOCAB_SURFACE_PATHS,
     skip=_SKIP_UPWARD,
     bite=lambda: Bites("from crawlutron.service import Engine\n", "imported above models/vocabulary"),
     clean=lambda: ["from crawlutron.models import CrawlJob\n"],
@@ -353,6 +357,7 @@ RULE_FASTAPI_REST_ONLY = Rule(
     find=_fastapi_imports,
     summary="fastapi imported outside packages/rest",
     scope=_scope,
+    surface=_LAYER_SURFACE_PATHS,
     bite=lambda: Bites("from fastapi import FastAPI\n", "fastapi"),
     clean=lambda: ["import httpx\n"],
 )
@@ -363,6 +368,7 @@ RULE_EGRESS_ONLY_FETCHERS = Rule(
     find=_egress_construction,
     summary="httpx/curl_cffi client constructed outside the egress family",
     scope=_scope,
+    surface=_LAYER_SURFACE_PATHS,
     skip=_SKIP_EGRESS,
     bite=lambda: Bites("import httpx\nhttpx.AsyncClient(timeout=5)\n", "httpx client constructed"),
     clean=lambda: ["import httpx\n"],
@@ -374,6 +380,7 @@ RULE_SETTINGS_AT_OR_ABOVE_SERVICE = Rule(
     find=_settings_imports,
     summary="crawlutron.config.settings imported below the service layer",
     scope=_scope,
+    surface=_LAYER_SURFACE_PATHS,
     skip=_SKIP_SETTINGS,
     bite=lambda: Bites("from crawlutron.config.settings import CrawlerSettings\n", "config.settings"),
     clean=lambda: ["import json\n"],
@@ -385,6 +392,7 @@ RULE_UUID4_ONLY_IDS = Rule(
     find=_uuid4_calls,
     summary="uuid.uuid4() or a bare uuid4() outside storage/ids.py",
     scope=_scope,
+    surface=_LAYER_SURFACE_PATHS,
     skip=frozenset(),
     bite=lambda: Bites("from uuid import uuid4\nx = uuid4()\n", "uuid4()"),
     clean=lambda: ["import uuid\nx = uuid.uuid1()\n"],
@@ -396,6 +404,7 @@ RULE_WRITE_MODE_OPEN_ATOMIC = Rule(
     find=_open_calls,
     summary="write-mode open() / Path.open() / os.open() outside safety.atomic_write",
     scope=_scope,
+    surface=_LAYER_SURFACE_PATHS,
     skip=frozenset(),
     bite=lambda: Bites('pathlib.Path("out.txt").open("w")\n', "Path.open("),
     clean=lambda: ['open("in.txt")\n'],
@@ -407,6 +416,7 @@ RULE_THREAD_POOL_ONLY_POOL = Rule(
     find=_executor_calls,
     summary="ThreadPoolExecutor outside runtime/pool.py",
     scope=_scope,
+    surface=_LAYER_SURFACE_PATHS,
     skip=_SKIP_EXECUTOR,
     bite=lambda: Bites(
         "from concurrent.futures import ThreadPoolExecutor\nx = ThreadPoolExecutor()\n",
@@ -421,6 +431,7 @@ RULE_SUBPROCESS_SANCTIONED = Rule(
     find=_subprocess_imports,
     summary="subprocess imported outside sanctioned sites",
     scope=_scope,
+    surface=_LAYER_SURFACE_PATHS,
     skip=frozenset(),
     bite=lambda: Bites("import subprocess\n", "subprocess"),
     clean=lambda: ["import sys\n"],
@@ -432,6 +443,7 @@ RULE_MUTABLE_CONTAINERS_REGISTER_STATE = Rule(
     find=_mutable_containers,
     summary="module-level mutable container not registered with process_state",
     scope=_scope,
+    surface=_LAYER_SURFACE_PATHS,
     skip=_SKIP_MUTABLE,
     bite=lambda: Bites("_inflight: set = set()\n", "process_state"),
     clean=lambda: ["count = 0\n"],

@@ -26,6 +26,7 @@ _LOOP_GUARD_NAMES = frozenset(
 )
 
 _TEST_DIR = REPO_ROOT / "tests"
+_TEST_DIR_STORE_PATHS = tuple(path for path, _ in trees_under(_TEST_DIR))
 
 
 def _store_double_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -56,6 +57,7 @@ STORE_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "home for these doubles is the drift #844 consolidated"
     ),
     scope=lambda *, exclude: trees_under(_TEST_DIR),
+    surface=_TEST_DIR_STORE_PATHS,
     bite=lambda: (
         "from tests.api._offload_doubles import LoopGuardJobStore\n",
         "from tests.api._loop_guard import _off_loop\n",

@@ -18,6 +18,8 @@ from tests.chokepoint_walks import (
 from tests.invariants._shared import function_defs
 from tests.rules import Bites, Registry, Rule
 
+_URL_FRONTIER_SURFACE_PATHS = tuple(path for path, _ in app_trees(exclude=frozenset({"normalized_url.py"})))
+
 # --------------------------------------------------------------------------- Frontier raw-href sinks ()
 # ---------------------------------------------------------------------------
 
@@ -309,6 +311,7 @@ NORMALIZE_OR_NONE_IS_NOT_REINLINED = Rule(
     ),
     # The chokepoint's own definition is the sanctioned site.
     scope=lambda *, exclude: app_trees(exclude=frozenset({"normalized_url.py"})),
+    surface=_URL_FRONTIER_SURFACE_PATHS,
     bite=lambda: Bites(
         "def f(u, p):\n"
         "    try:\n"

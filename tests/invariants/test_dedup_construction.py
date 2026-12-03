@@ -12,7 +12,10 @@ from tests.chokepoint_walks import (
     offender_at,
     offenders_over_functions,
     trees_excluding,
+    trees_under,
 )
+
+_DEDUP_SURFACE_PATHS = tuple(path for path, _ in trees_under(TESTS_DIR))
 from tests.rules import Bites, Registry, Rule
 
 # --------------------------------------------------------------------------- robots.txt scanning
@@ -101,6 +104,7 @@ FETCH_FAKES_COME_FROM_THE_SANCTIONED_BUILDER = Rule(
     ),
     clean=lambda: ("def f():\n    return make_fetch(url='u')\n",),
     scope=lambda *, exclude: trees_excluding(TESTS_DIR, *exclude),
+    surface=_DEDUP_SURFACE_PATHS,
     proof_path=REPO_ROOT / "tests" / "_synthetic.py",
 )
 
@@ -158,6 +162,7 @@ TESTS_USE_THE_SANCTIONED_POLLER = Rule(
         "    pytest.fail(message)\n",
     ),
     scope=lambda *, exclude: trees_excluding(TESTS_DIR, *exclude),
+    surface=_DEDUP_SURFACE_PATHS,
     proof_path=REPO_ROOT / "tests" / "_synthetic.py",
 )
 

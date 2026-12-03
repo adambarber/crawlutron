@@ -16,6 +16,7 @@ from tests.rules import Bites, Registry, Rule, Silent
 
 _SYNTHETIC = ADMISSION_ROOT / "_synthetic.py"
 _ELSEWHERE = APP_ROOT / "crawl" / "content_cache.py"
+_ADMISSION_PATHS = tuple(path for path, _ in trees_under(ADMISSION_ROOT))
 
 
 def _crawlutron_import_offenders(tree: ast.Module, path: pathlib.Path) -> Iterable[str]:
@@ -45,6 +46,7 @@ ADMISSION_IMPORTS_NO_CRAWLUTRON = Rule(
         "standalone library with zero crawlutron coupling"
     ),
     scope=lambda *, exclude: trees_under(ADMISSION_ROOT),
+    surface=_ADMISSION_PATHS,
     proof_path=_SYNTHETIC,
     bite=lambda: (
         Bites("import crawlutron\n\nX = 1\n", "imports crawlutron", at=_SYNTHETIC),

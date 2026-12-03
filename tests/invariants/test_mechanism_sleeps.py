@@ -150,6 +150,9 @@ def _test_sleep_offenders(fn, path: pathlib.Path, *, aliases: set[str], parent_c
     return offenders
 
 
+_MECHANISM_SLEEPS_TESTS_PATHS = tuple(path for path, _ in trees_under(TESTS_DIR))
+
+
 MECHANISM_SLEEPS_CARRY_THE_MARKER = Rule(
     name="mechanism-sleeps-carry-the-marker",
     find=_mechanism_sleep_offenders,
@@ -159,6 +162,7 @@ MECHANISM_SLEEPS_CARRY_THE_MARKER = Rule(
         " @pytest.mark.real_sleeps or an Event-based hold"
     ),
     scope=lambda *, exclude: trees_under(TESTS_DIR),
+    surface=_MECHANISM_SLEEPS_TESTS_PATHS,
     proof_path=TESTS_DIR / "_synthetic.py",
     bite=lambda: (
         # The handler-body shape from the #825 finding: sleep inside a nested
