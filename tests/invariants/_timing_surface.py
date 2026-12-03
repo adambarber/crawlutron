@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cache
 
-from tests._walk_primitives import canonical_tree, python_bearing_roots
+from tests._walk_primitives import canonical_tree, nodes_of, python_bearing_roots
 from tests.chokepoint_paths import REPO_ROOT
 
 #: The suite's harness module: it is the thing that dispatches sleeps, not a test.
@@ -62,7 +62,7 @@ def scope(*, exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Module], 
 
 def assignments(fn: ast.AST) -> Iterator[tuple[str, ast.expr | None]]:
     """Every single-name rebinding in ``fn``: ``x = value`` and ``x += value``."""
-    for node in ast.walk(fn):
+    for node in nodes_of(fn):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             yield node.targets[0].id, node.value
         elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):

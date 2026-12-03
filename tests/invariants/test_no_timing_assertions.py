@@ -9,7 +9,9 @@ from __future__ import annotations
 import ast
 import pathlib
 from collections.abc import Iterator
+from functools import cache
 
+from tests._walk_primitives import nodes_of
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at
 from tests.invariants._clock_family import (
@@ -28,12 +30,22 @@ _ELAPSED = " asserts on elapsed time: hand the code a Timeline and assert the st
 _TIMED = " decides on a timeout: await the observable it was waiting for, unconditionally (#1608)"
 
 
+@cache
+def _clock_parts(tree: ast.Module) -> tuple[frozenset[str], frozenset[str]]:
+    """Clock roots and names for ``tree``, computed once per tree.
+
+    Roots and names are identical for every module scope; only ``elapsed`` is
+    per-function, so this avoids re-walking the module per function."""
+    return (
+        frozenset(module_roots(tree, "time")),
+        frozenset(from_imports(tree, frozenset({"time"}), ELAPSED_MEMBERS)),
+    )
+
+
 def _clocks(tree: ast.Module) -> Clocks:
     """The clock readings ``tree`` can make and the names it binds to a duration."""
-    return Clocks(
-        roots=module_roots(tree, "time"),
-        names=from_imports(tree, frozenset({"time"}), ELAPSED_MEMBERS),
-    )
+    roots, names = _clock_parts(tree)
+    return Clocks(roots=set(roots), names=set(names))
 
 
 def _clockish(node: ast.expr, clocks: Clocks) -> bool:
@@ -45,7 +57,7 @@ def _clockish(node: ast.expr, clocks: Clocks) -> bool:
 
 def _durations(value: ast.AST) -> Iterator[ast.BinOp]:
     """Every subtraction in ``value``: the shape an elapsed duration is written as."""
-    for node in ast.walk(value):
+    for node in nodes_of(value):
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
             yield node
 
@@ -87,11 +99,11 @@ def _is_approx(call: ast.Call) -> bool:
 
 def _claim(test: ast.expr, clocks: Clocks) -> str | None:
     """The duration claim ``test`` makes, or None when it asserts on state only."""
-    if any(_instrument(node) for node in ast.walk(test)):
+    if any(_instrument(node) for node in nodes_of(test)):
         return _ELAPSED
     if any(
         isinstance(node, ast.Call) and _is_approx(node) and any(_clockish(arg, clocks) for arg in node.args)
-        for node in ast.walk(test)
+        for node in nodes_of(test)
     ):
         return _ELAPSED
     if any(
@@ -99,10 +111,10 @@ def _claim(test: ast.expr, clocks: Clocks) -> str | None:
         and isinstance(node.op, (ast.Div, ast.FloorDiv))
         and _clockish(node.left, clocks)
         and _clockish(node.right, clocks)
-        for node in ast.walk(test)
+        for node in nodes_of(test)
     ):
         return _ELAPSED
-    if any(isinstance(node, ast.Name) and node.id in clocks.elapsed for node in ast.walk(test)):
+    if any(isinstance(node, ast.Name) and node.id in clocks.elapsed for node in nodes_of(test)):
         return _ELAPSED
     if any(_clockish(node.left, clocks) or _clockish(node.right, clocks) for node in _durations(test)):
         return _ELAPSED
@@ -117,14 +129,14 @@ def assert_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """
     clocks = _clocks(tree)
     scopes: list[tuple[ast.AST, Clocks]] = [(tree, clocks)]
-    for node in ast.walk(tree):
+    for node in nodes_of(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             local = _clocks(tree)
             _seed_elapsed(node, local)
             scopes.append((node, local))
     found: dict[int, str] = {}
     for scoped, readings in scopes:
-        for node in ast.walk(scoped):
+        for node in nodes_of(scoped):
             if isinstance(node, ast.Assert) and id(node) not in found:
                 claim = _claim(node.test, readings)
                 if claim is not None:
