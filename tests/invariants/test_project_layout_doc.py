@@ -59,10 +59,10 @@ def test_every_named_path_exists() -> None:
 
 
 def _gitignore_names() -> frozenset[str]:
-    """Top-level names .gitignore tells git to ignore.
+    """Top-level names/patterns .gitignore tells git to ignore.
 
     Comments, blanks, and negation lines are skipped; anchoring slashes are
-    stripped from both sides so ``/cache/`` and ``cache`` both name ``cache``.
+    stripped from both sides. Glob patterns (``junit-*.xml``) are kept verbatim.
     """
     names: set[str] = set()
     for raw in read_file_text(REPO_ROOT / ".gitignore").splitlines():
@@ -73,14 +73,26 @@ def _gitignore_names() -> frozenset[str]:
     return frozenset(names)
 
 
+def _has_glob(pattern: str) -> bool:
+    """True when ``pattern`` carries a wildcard worth a ``match`` pass."""
+    return any(ch in pattern for ch in "*?[")
+
+
+def _matches_any(name: str, skip: frozenset[str]) -> bool:
+    """True when ``name`` is skipped by an exact name or a glob pattern."""
+    if name in skip:
+        return True
+    return any(pathlib.PurePath(name).match(pattern) for pattern in skip if _has_glob(pattern))
+
+
 def _top_level_paths() -> frozenset[str]:
     """Top-level entries under the repo root, excluding tool/runtime residue.
 
-    The skip set derives from .gitignore plus the .git exception (git never
-    ignores its own metadata directory).
+    Literal names match exactly; glob patterns match by ``PurePath.match``.
+    Subdirectory patterns and ``**`` are out of scope.
     """
     skip = _gitignore_names() | {".git"}
-    return frozenset(p.name for p in REPO_ROOT.iterdir() if p.name not in skip)
+    return frozenset(p.name for p in REPO_ROOT.iterdir() if not _matches_any(p.name, skip))
 
 
 def test_every_top_level_path_is_named() -> None:
@@ -108,6 +120,84 @@ def test_gitignore_anchoring_strips_both_sides(
         lambda _: "/cache/\ncache/\n/cache\ncache\n",
     )
     assert _gitignore_names() == {"cache"}
+
+
+def _root_is(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tests.invariants.test_project_layout_doc.REPO_ROOT", tmp_path)
+
+
+def test_gitignore_glob_excludes_matching_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Glob ``junit-*.xml`` excludes ``junit-battery-0.xml`` but not a near miss."""
+    monkeypatch.setattr(
+        "tests.invariants.test_project_layout_doc.read_file_text",
+        lambda _: "junit-*.xml\n",
+    )
+    _root_is(tmp_path, monkeypatch)
+    (tmp_path / "junit-battery-0.xml").touch()
+    (tmp_path / "junit_notes.txt").touch()
+    seen = _top_level_paths()
+    assert "junit-battery-0.xml" not in seen
+    assert "junit_notes.txt" in seen
+
+
+def test_gitignore_glob_excludes_log(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """Glob ``*.log`` excludes ``app.log`` but not ``pyproject.toml``."""
+    monkeypatch.setattr(
+        "tests.invariants.test_project_layout_doc.read_file_text",
+        lambda _: "*.log\n",
+    )
+    _root_is(tmp_path, monkeypatch)
+    (tmp_path / "app.log").touch()
+    (tmp_path / "pyproject.toml").touch()
+    seen = _top_level_paths()
+    assert "app.log" not in seen
+    assert "pyproject.toml" in seen
+
+
+def test_gitignore_anchor_excludes_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """Anchored ``/cache/`` excludes ``cache`` (#1703 case must not regress)."""
+    monkeypatch.setattr(
+        "tests.invariants.test_project_layout_doc.read_file_text",
+        lambda _: "/cache/\n",
+    )
+    _root_is(tmp_path, monkeypatch)
+    (tmp_path / "cache").mkdir()
+    assert "cache" not in _top_level_paths()
+
+
+def test_gitignore_literal_excludes_name(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """Bare ``cache`` excludes ``cache``."""
+    monkeypatch.setattr(
+        "tests.invariants.test_project_layout_doc.read_file_text",
+        lambda _: "cache\n",
+    )
+    _root_is(tmp_path, monkeypatch)
+    (tmp_path / "cache").touch()
+    assert "cache" not in _top_level_paths()
+
+
+def test_gitignore_comment_is_skipped(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """A commented-out pattern excludes nothing."""
+    monkeypatch.setattr(
+        "tests.invariants.test_project_layout_doc.read_file_text",
+        lambda _: "# junit-*.xml\n",
+    )
+    _root_is(tmp_path, monkeypatch)
+    (tmp_path / "junit-battery-0.xml").touch()
+    assert "junit-battery-0.xml" in _top_level_paths()
+
+
+def test_gitignore_negation_is_skipped(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """A negation line excludes nothing."""
+    monkeypatch.setattr(
+        "tests.invariants.test_project_layout_doc.read_file_text",
+        lambda _: "!keep.xml\n",
+    )
+    _root_is(tmp_path, monkeypatch)
+    (tmp_path / "keep.xml").touch()
+    assert "keep.xml" in _top_level_paths()
 
 
 def test_skip_names_all_appear_in_gitignore() -> None:

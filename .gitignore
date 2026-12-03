@@ -37,6 +37,7 @@ coverage_reports/
 .env
 tmp/
 *.log
+junit-*.xml
 .DS_Store
 
 .coverage.*
