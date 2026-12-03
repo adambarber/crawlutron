@@ -284,3 +284,30 @@ async def test_async_wait_for_no_budget_polls_once():
     async with _client(handler) as client:
         response = await client.wait_for("abc", max_wait=None)
     assert response.request_id == "abc"
+
+
+@pytest.mark.asyncio
+async def test_async_poll_transport_error_crosses_deadline_is_timeout():
+    """A slow fetch that advances the clock past the deadline surfaces as the timeout, not 'boom'."""
+
+    now = [0.0]
+
+    def clock():
+        return now[0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        now[0] += 10.0  # the fetch crosses the deadline
+        raise httpx.ConnectError("boom", request=request)
+
+    client = CrawlutronClient(
+        transport=httpx.MockTransport(handler),
+        base_url="http://x",
+        timing=Timing(clock=clock, async_sleep=lambda d: asyncio.sleep(0)),
+    )
+    try:
+        with pytest.raises(CrawlutronTransportError) as excinfo:
+            await client.wait_for("j1", poll_interval=0.0, max_wait=1.0)
+    finally:
+        await client.aclose()
+    assert "did not reach a terminal state within 1.0s" in str(excinfo.value)
+    assert "boom" not in str(excinfo.value)

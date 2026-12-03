@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from crawlutron_sdk import CrawlutronClientSync
+from crawlutron_sdk._deadline import Timing
 from crawlutron_sdk.errors import CrawlutronTransportError
 from crawlutron_sdk.models import (
     AdmitRequest,
@@ -152,6 +153,32 @@ def test_sync_wait_for_timeout():
     finally:
         client.close()
     assert "did not reach a terminal state within 0.2s" in str(excinfo.value)
+
+
+def test_sync_wait_for_transport_error_crosses_deadline_is_timeout():
+    """A slow fetch that advances the clock past the deadline surfaces as the timeout, not 'boom'."""
+
+    now = [0.0]
+
+    def clock():
+        return now[0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        now[0] += 10.0  # the fetch crosses the deadline
+        raise httpx.ConnectError("boom", request=request)
+
+    client = CrawlutronClientSync(
+        transport=httpx.MockTransport(handler),
+        base_url="http://x",
+        timing=Timing(clock=clock, sleep=lambda d: None),
+    )
+    try:
+        with pytest.raises(CrawlutronTransportError) as excinfo:
+            client.wait_for("j1", poll_interval=0, max_wait=1.0)
+    finally:
+        client.close()
+    assert "did not reach a terminal state within 1.0s" in str(excinfo.value)
+    assert "boom" not in str(excinfo.value)
 
 
 def test_sync_admit_returns_response():
