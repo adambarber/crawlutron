@@ -181,12 +181,7 @@ def _driver_with_exploding_cm(*, max_browser_renders: int = 1):
         browser_factory=lambda **_kwargs: context_manager,
         max_browser_renders=max_browser_renders,
     )
-
-    def assert_cleanly_released() -> None:
-        assert driver.browser is None
-        assert context_manager.exits == 1
-
-    return driver, context_manager, assert_cleanly_released
+    return driver, context_manager
 
 
 def _bare_renderer(**overrides):
@@ -277,17 +272,19 @@ class TestWorkerExtractorErrorDegrades:
         A distinct entry point from shutdown: the driver releases the old context
         manager en route to a replacement, and a raise there breaks every recycle.
         """
-        driver, cm, _ = _driver_with_exploding_cm(max_browser_renders=1)
+        driver, cm = _driver_with_exploding_cm(max_browser_renders=1)
         await driver.open_page({})
         driver.note_render()
         await driver.open_page({})
         assert cm.exits == 1, "the recycle path did not release the browser it replaced"
 
-    async def test_close_releases_browser_when_teardown_raises(self):
-        driver, _cm, assert_released = _driver_with_exploding_cm()
+    async def test_close_keeps_the_handle_when_teardown_raises(self):
+        """A raise is not a completed close, so the handle stays reachable (#1778)."""
+        driver, cm = _driver_with_exploding_cm()
         await driver.open_page({})
         await driver.close()
-        assert_released()
+        assert cm.exits == 1, "the close never attempted the teardown"
+        assert driver.browser is not None, "a raising teardown forgot the handle it never released"
 
     def test_browser_renderer_pdf_text_extractor_error(self):
         text = _bare_renderer().pdf_text_extractor(canonical("http://127.0.0.1:1/nonexistent.pdf"))

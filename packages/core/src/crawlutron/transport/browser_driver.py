@@ -291,21 +291,29 @@ class BrowserDriver:
             return browser
 
     async def _release_browser(self) -> None:
-        """Take the cached context manager and tear it down, best-effort.
-        The single owner of "forget the browser": both reset and close paths must
-        clear the same fields, and clearing them once here keeps that true.
+        """Tear down the cached context manager, then forget it.
+
+        The single owner of "forget the browser", clearing only after a COMPLETED
+        teardown: a cancelled or failed close keeps the handle for the retry (#1778).
         """
         cm = self._browser_cm
+        if cm is None:
+            self._browser = None
+            self._browser_reused = False
+            return
+        try:
+            await cm.__aexit__(None, None, None)
+        except Exception:
+            # The handle stays set: release was not completed, and the caller's
+            # next close (or shutdown) is the only thing that can still reach it.
+            logger.warning("browser_release_failed", exc_info=True)
+            return
+        except BaseException:
+            # Cancellation is not a completed close; re-raise with the handles intact.
+            raise
         self._browser_cm = None
         self._browser = None
         self._browser_reused = False
-        if cm is not None:
-            try:
-                await cm.__aexit__(None, None, None)
-            except Exception:
-                # Never silent: a failed exit leaves the browser and its asyncio
-                # pipes to the GC, surfacing later as an unraisable ResourceWarning.
-                logger.warning("browser_release_failed", exc_info=True)
 
     async def wait_for_ready_state(self, page: RenderPage) -> None:
         for _ in range(10):
