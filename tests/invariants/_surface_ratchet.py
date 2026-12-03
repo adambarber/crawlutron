@@ -14,6 +14,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # gather_deadline_bounded is public (#323): render admission reuses the crawl-path gather.
     # LOWERED (13,6) -> (4,2): scope/robots utilities moved to admission_scope.py (#788).
     "packages/core/src/crawlutron/admission/admission_links.py": (4, 2),
+    # #1672: the one document-extraction offload door and the deadline it obeys.
+    "packages/core/src/crawlutron/transport/extraction_offload.py": (2, 1),
     # RAISED to (14, 11) then LOWERED to (7, 6), (5, 5), (4, 4), then (2, 2): HostPolicy and
     # registrable_domain moved to safe_url (#998).
     "packages/core/src/crawlutron/safety/validation.py": (2, 2),

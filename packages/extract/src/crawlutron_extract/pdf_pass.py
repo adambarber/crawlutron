@@ -48,6 +48,9 @@ _TABLE_DEGRADED_FLAG = "pdf_table_degraded"
 #: Flag emitted when a document holds more pages than max_pdf_pages can carry.
 _PAGE_CAP_FLAG = "pdf_pages_capped"
 
+#: Flag emitted when one page's tier-2 character walk hits max_pdf_page_chars.
+_PAGE_CHARS_CAP_FLAG = "pdf_page_chars_capped"
+
 
 #: Raised internally when a PDF stream breaches the cumulative inflated cap;
 #: extract_pdf converts it to a refused result with a named flag.
@@ -314,8 +317,8 @@ def _text_from_stream(decompressed: str) -> str:
 def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, bool, bool]:
     """pdfminer.six tier 2: layout-aware text + table reconstruction. Never raises.
 
-    The page ceiling bounds the layout walk exactly as it bounds tier 1, and an
-    oversized document says so through the same flag.
+    Both dimensions are bounded: max_pdf_pages bounds how many pages are walked
+    and max_pdf_page_chars bounds how far into any one page the walk goes.
     """
     try:
         pages, pages_truncated = _take_pages(
@@ -326,34 +329,51 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
     page_texts: list[str] = []
     tables: list = []
     degraded = False
+    chars_capped = False
     for page in pages:
-        text, page_tables, page_degraded = _tier2_page(page)
+        text, page_tables, page_degraded, page_capped = _tier2_page(page, limits.max_pdf_page_chars)
         page_texts.append(text)
         tables.extend(page_tables)
         degraded = degraded or page_degraded
-    text, quality = _assemble(page_texts, limits, [], truncated=pages_truncated)
+        chars_capped = chars_capped or page_capped
+    truncated = pages_truncated or chars_capped
+    text, quality = _assemble(page_texts, limits, [], truncated=truncated)
     if not text:
         quality = "low"
-    flags = [_PAGE_CAP_FLAG] if pages_truncated else []
-    return text, quality, flags, tables, degraded, pages_truncated
+    flags = [
+        flag
+        for flag, fired in ((_PAGE_CAP_FLAG, pages_truncated), (_PAGE_CHARS_CAP_FLAG, chars_capped))
+        if fired
+    ]
+    return text, quality, flags, tables, degraded, truncated
 
 
-def _tier2_page(page) -> tuple[str, list, bool]:
-    """Extract one page's plain text and rectangular tables via layout analysis."""
+def _tier2_page(page, cap: int) -> tuple[str, list, bool, bool]:
+    """One page's text, rectangular tables, degrade flag, and char-cap flag."""
     chars: list[tuple[float, float, str]] = []
-    _collect_chars(page, chars)
+    _collect_chars(page, chars, cap)
+    capped = len(chars) > cap
+    del chars[cap:]
     text = _chars_to_text(chars)
     grids, degraded = _reconstruct_tables(chars)
-    return text, grids, degraded
+    return text, grids, degraded, capped
 
 
-def _collect_chars(obj, out: list) -> None:
-    """Recursively collect (x0, y0, text) for every LTChar on the page."""
+def _collect_chars(obj, out: list, cap: int) -> None:
+    """Collect (x0, y0, text) per LTChar, stopping one char past ``cap``.
+
+    Reading the one extra char is what tells "exactly at the ceiling" from "over
+    it", the same exactness ``_take_pages`` keeps on the page dimension.
+    """
+    if len(out) > cap:
+        return
     if isinstance(obj, LTChar):
         out.append((round(obj.x0, 1), round(obj.y0, 1), obj.get_text()))
     elif hasattr(obj, "_objs"):
         for child in obj._objs:
-            _collect_chars(child, out)
+            _collect_chars(child, out, cap)
+            if len(out) > cap:
+                return
 
 
 def _chars_to_text(chars: list) -> str:

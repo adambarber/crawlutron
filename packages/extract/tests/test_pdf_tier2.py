@@ -24,7 +24,7 @@ def _assert_below_floor(result) -> None:
 def test_pdf_tier2_capped_rescue_reports_truncation(monkeypatch):
     """A capped tier-2 rescue with text keeps the page verdict, not just the flag."""
     monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object(), object()]))
-    monkeypatch.setattr(pdf_pass, "_tier2_page", lambda page: ("readable page text", [], False))
+    monkeypatch.setattr(pdf_pass, "_tier2_page", lambda page, cap: ("readable page text", [], False, False))
     result = extract(_pdf("jo.pdf"), "application/pdf", limits=ExtractLimits(max_pdf_pages=1))
     assert result.truncated is True
     assert "pdf_pages_capped" in result.flags
@@ -98,9 +98,9 @@ def test_pdf_tier2_analyses_at_most_the_page_cap(monkeypatch):
     analysed: list = []
     real = pdf_pass._tier2_page
 
-    def counting(page):
+    def counting(page, cap):
         analysed.append(page)
-        return real(page)
+        return real(page, cap)
 
     monkeypatch.setattr(pdf_pass, "_tier2_page", counting)
     limits = ExtractLimits(max_pdf_pages=3)

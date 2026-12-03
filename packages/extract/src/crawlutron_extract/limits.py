@@ -61,6 +61,7 @@ class ExtractLimits:
     max_zip_member_bytes: int = 1_000_000
     max_zip_inflated_bytes: int = 10_000_000
     max_pdf_pages: int = 1000
+    max_pdf_page_chars: int = 50_000
     max_pdf_inflated_bytes: int = 10_000_000
 
 

@@ -52,7 +52,7 @@ def _gated_client(entered: list[int], release: asyncio.Event):
 def _package_extractor_spy(calls: list[bytes]):
     """A package-extractor stand-in that records a breach instead of parsing."""
 
-    def spy(body: bytes, content_type: str, *, url: str | None = None) -> object:
+    def spy(body: bytes, content_type: str, *, url: str | None = None, limits: object = None) -> object:
         calls.append(body)
         raise AssertionError("the package extractor must not see an oversized document")
 
@@ -118,7 +118,7 @@ async def test_an_oversized_document_is_refused_before_the_package_extractor(mon
             "crawlutron.transport.http_client_pool.get_async_http_client",
             return_value=scripted_transport_client([oversized]),
         ),
-        patch("crawlutron.transport.document._package_extract", _package_extractor_spy(calls)),
+        patch("crawlutron_extract.extract", _package_extractor_spy(calls)),
     ):
         text = await _finish(doc_mod.extract_document_text(canonical(_URL)), "the oversized document")
     assert text == "", "an oversized document degrades to empty text"
@@ -140,7 +140,9 @@ async def test_every_failed_extraction_returns_its_admission_slot(monkeypatch):
     capacity = document_extraction_concurrency()
     parse_calls: list[bytes] = []
 
-    def extractor(body: bytes, content_type: str, *, url: str | None = None) -> Extraction:
+    def extractor(
+        body: bytes, content_type: str, *, url: str | None = None, limits: object = None
+    ) -> Extraction:
         parse_calls.append(body)
         if len(parse_calls) <= capacity:
             raise RuntimeError("the parser failed this document")
@@ -148,7 +150,7 @@ async def test_every_failed_extraction_returns_its_admission_slot(monkeypatch):
 
     with (
         patch("crawlutron.transport.http_client_pool.get_async_http_client", return_value=_pdf_client()),
-        patch("crawlutron.transport.document._package_extract", extractor),
+        patch("crawlutron_extract.extract", extractor),
     ):
         failed = await _finish(
             asyncio.gather(*[doc_mod.extract_document_text(canonical(_URL)) for _ in range(capacity)]),

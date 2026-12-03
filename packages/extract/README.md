@@ -160,6 +160,7 @@ a given path is inert on that path.
 | `max_zip_member_bytes` | 1,000,000 | inflated bytes per office container member |
 | `max_zip_inflated_bytes` | 10,000,000 | cumulative inflated bytes, all members |
 | `max_pdf_pages` | 1,000 | pages analysed per PDF, on both tiers |
+| `max_pdf_page_chars` | 50,000 | characters walked per page on the tier-2 layout pass |
 | `max_pdf_inflated_bytes` | 10,000,000 | cumulative inflated bytes, PDF streams |
 
 `RICH_TEXT_FLOOR = 200` is the minimum body-text length for `quality="high"` (requires a
@@ -211,6 +212,7 @@ derived from the package's own declarations and checked row for row.
 | `nested_table_flattened` | a nested table was flattened into the enclosing cell |
 | `pdf_encoding_partial` | the tier-1 sweep could not recover the full encoding |
 | `pdf_inflated_exceeds_cumulative_cap` | a PDF stream would pass `max_pdf_inflated_bytes` |
+| `pdf_page_chars_capped` | a tier-2 page hit `max_pdf_page_chars`; the walk stopped there |
 | `pdf_pages_capped` | pages past `max_pdf_pages` were not analysed |
 | `pdf_table_degraded` | tier-2 columns did not align into a grid |
 | `pdf_tier2` | the pdfminer tier-2 re-read produced the returned text |

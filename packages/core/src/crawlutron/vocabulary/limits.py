@@ -149,5 +149,9 @@ DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT: float = 90.0
 # sizes every link, content-hash and SQLite row downstream.
 DEFAULT_EXTRACTION_MAX_MARKDOWN: int = 5 * 1024 * 1024
 
+# Characters walked per PDF page on the tier-2 layout pass; the sibling of
+# DEFAULT_EXTRACTION_MAX_MARKDOWN for a format whose page count is already capped.
+DEFAULT_EXTRACTION_PDF_PAGE_CHARS: int = 50_000
+
 # Persistent browsers per worker fallback lives in derive_browser_pool_size
 # (pressure_sizing.py): sizing is RAM-derived, not a fixed constant.

@@ -48,7 +48,10 @@ def _extract_limits(settings: CrawlerSettings | None) -> ExtractLimits:
     """Map the crawl's resolved settings onto the package's extraction caps."""
     if settings is None:
         return ExtractLimits()
-    return ExtractLimits(max_markdown_chars=settings.extraction_max_markdown)
+    return ExtractLimits(
+        max_markdown_chars=settings.extraction_max_markdown,
+        max_pdf_page_chars=settings.extraction_pdf_page_chars,
+    )
 
 
 @dataclass(frozen=True)

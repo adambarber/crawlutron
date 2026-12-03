@@ -1018,6 +1018,7 @@ graph LR
     transport_content_pipeline --> models_discovered_link
     transport_content_pipeline --> models_page_metadata
     transport_content_pipeline --> safety_validation
+    transport_content_pipeline --> transport_extraction_offload
     transport_content_pipeline --> limits
     transport_cookie_jar --> runtime_process_state
     transport_cookie_jar --> storage_coordination_cookies
@@ -1029,6 +1030,7 @@ graph LR
     transport_cookie_jar --> registrable_domain
     transport_decompression --> brotli
     transport_document --> runtime_resource_budget
+    transport_document --> transport_extraction_offload
     transport_document --> transport_httpx_transport
     transport_document --> transport_pooled_clients
     transport_document --> transport_redirect_walker
@@ -1049,6 +1051,9 @@ graph LR
     transport_egress_proxy_runtime --> runtime_process_state
     transport_egress_proxy_runtime --> transport_egress_proxy
     transport_egress_proxy_runtime --> host_policy
+    transport_extraction_offload --> config_settings_cache
+    transport_extraction_offload --> crawlutron_extract
+    transport_extraction_offload --> limits
     transport_fetch_helpers --> models_http_fetch_result
     transport_fetch_helpers --> models_http_fetcher
     transport_fetch_helpers --> runtime_process_state

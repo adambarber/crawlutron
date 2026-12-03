@@ -13,10 +13,10 @@ from collections.abc import AsyncGenerator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
+from crawlutron.transport.extraction_offload import extract_off_loop
 from crawlutron.transport.httpx_transport import HttpxTransport
 from crawlutron.transport.redirect_walker import RedirectWalker
 from crawlutron.transport.timeouts import Timeouts
-from crawlutron_extract import extract as _package_extract
 from safe_url.normalized_url import NormalizedUrl
 
 #: How many document extractions may hold a body at once (CPU-derived).
@@ -99,8 +99,7 @@ async def _extract_document_body(
     pdf_bytes: bytes, content_type: str | None, url: NormalizedUrl | None
 ) -> str:
     """Extract Markdown text from an admitted document body via the package."""
-    result = await asyncio.to_thread(
-        _package_extract,
+    result = await extract_off_loop(
         pdf_bytes,
         content_type or "application/pdf",
         url=url.raw if url is not None else None,
