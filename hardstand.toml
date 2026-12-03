@@ -46,32 +46,94 @@ run = "if [ -L .venv ]; then rm .venv; fi && uv sync --frozen --extra dev"
 name = "install-git-hooks"
 run = ".venv/bin/pre-commit install --hook-type commit-msg --hook-type pre-commit"
 
-# Actions that agents can run inside the workspace
+# Actions that agents can run inside the workspace.
+#
+# The first five are WORKFLOW actions: each collapses a sequence an agent would
+# otherwise have to remember and order correctly. The rest are single tools for
+# red-green iteration. A workflow action is the answer to "what do I run now?";
+# a tool action is the answer to "is this one gate happy yet?".
+#
+# Every timeout below is MEASURED on the reference machine, then given headroom
+# for a loaded host (three lanes on 14 cores has pushed the battery past 60s).
+# A declared-action budget is not a test timeout: it bounds the tool run, never
+# relaxes an assertion. Measured: battery+coverage 45-53s, static hooks 40-44s,
+# coverage gates 1.4s, pre-push stage 1.6s.
 
-# #1213: `hardstand exec` inherits the executor's 30s default, shorter than the
-# battery's warm ~34s, so a gated commit is killed before the admission test finishes.
-# This declared action carries its own 120s bound and still runs EVERY hook; the
-# message is read from .git/ so no tracking artifact or .gitignore surface is added.
+[[actions]]
+name = "status"
+kind = "exec"
+env = ["PATH", "PYTHONPATH"]
+timeout = "60s"
+# Branch, ahead/behind, dirty files, recent commits: the four reads an agent
+# otherwise assembles by hand and can mis-order.
+run = "git status --short --branch && git log --oneline -3"
+
+[[actions]]
+name = "sync"
+kind = "exec"
+env = ["PATH", "PYTHONPATH"]
+timeout = "180s"
+# Absorb main before starting and after it moves. A dirty tree makes rebase
+# refuse rather than clobber -- that refusal is the point.
+run = "git fetch origin && git rebase origin/main"
+
+[[actions]]
+name = "gates"
+kind = "exec"
+env = ["PATH", "PYTHONPATH"]
+timeout = "240s"
+# THE admission control: every hook in .pre-commit-config.yaml, including the
+# full randomized battery. Replaces eleven separate tool invocations. The
+# configuration is read from the repo, so this never drifts from CI.
+run = ".venv/bin/pre-commit run --all-files"
+
+[[actions]]
+name = "verify"
+kind = "exec"
+env = ["PATH", "PYTHONPATH"]
+timeout = "240s"
+# The pre-push truth, in one command: measure coverage with the battery, then
+# hold it to the global floor and the per-package floors. Refreshing the
+# measurement is not optional -- the pre-push hook REFUSES a `.coverage` older
+# than the newest tracked file, which is exactly the deadlock a separate
+# measure-then-push sequence walks into after every commit.
+run = ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report= && .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate"
+
+[[actions]]
+name = "push"
+kind = "exec"
+env = ["PATH", "PYTHONPATH"]
+timeout = "300s"
+# Deliver: refresh the measurement, hold both floors, then publish the branch.
+# verify runs INSIDE push because a commit invalidates `.coverage`; pushing
+# after a stale measurement is the single most common blocked-lane failure.
+# `--force-with-lease` is safe (it refuses if the remote moved under us) and is
+# required after the sanctioned rebase.
+run = ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report= && .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate && git push --force-with-lease origin HEAD"
+
 [[actions]]
 name = "commit"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "120s"
+timeout = "180s"
+# #1213: the message is read from .git/ so no tracking artifact or .gitignore
+# surface is added. The battery runs INSIDE the hook chain, so this action's
+# budget covers the battery plus every static gate; 180s is measured headroom
+# for a contended host, not a relaxed gate.
 run = 'git commit -F "$(git rev-parse --git-dir)/commit-message"'
 
 [[actions]]
 name = "pytest"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "120s"
-
+timeout = "240s"
 run = ".venv/bin/python -m pytest"
 
 [[actions]]
 name = "pytest-fast"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "120s"
+timeout = "240s"
 run = ".venv/bin/python -m pytest -q"
 
 [[actions]]
@@ -85,43 +147,34 @@ run = ".venv/bin/ruff check"
 name = "mypy"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "60s"
+timeout = "120s"
 run = ".venv/bin/mypy"
 
 [[actions]]
-name = "pre-commit"
-kind = "exec"
-env = ["PATH", "PYTHONPATH"]
-timeout = "90s"
-run = ".venv/bin/pre-commit run --all-files"
-
-[[actions]]
-name = "pre-push"
+name = "basedpyright"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
 timeout = "120s"
-run = ".venv/bin/pre-commit run --all-files --hook-stage pre-push"
+run = ".venv/bin/basedpyright --pythonpath .venv/bin/python"
+
+# `lint` and `typecheck` are the single-gate doors by hook id, kept because
+# AGENTS.md and the onboarding skill name them by name. They delegate to the
+# hook config rather than restating a command, so they cannot drift from CI.
+# For everything at once, use `gates`.
 
 [[actions]]
 name = "lint"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
 timeout = "60s"
-run = ".venv/bin/make lint"
+run = ".venv/bin/pre-commit run ruff --all-files"
 
 [[actions]]
 name = "typecheck"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "60s"
-run = ".venv/bin/python -m mypy"
-
-[[actions]]
-name = "basedpyright"
-kind = "exec"
-env = ["PATH", "PYTHONPATH"]
-timeout = "60s"
-run = ".venv/bin/basedpyright --pythonpath .venv/bin/python"
+timeout = "120s"
+run = ".venv/bin/pre-commit run mypy --all-files"
 
 [[actions]]
 name = "shell"

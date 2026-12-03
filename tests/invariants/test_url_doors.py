@@ -61,7 +61,6 @@ BATCH_DEDUP_KEYS_ON_ADMITTED_IDENTITY = Rule(
     # The gate's dict.fromkeys(LaneId, 0) allocates per-lane counters; it never dedups URLs.
     skip=frozenset(
         [
-            "packages/crawlutron-admit/src/crawlutron_admit/gate.py",
             "packages/crawlutron-admit/src/crawlutron_admit/gate_decisions.py",
         ]
     ),
