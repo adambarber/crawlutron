@@ -22,7 +22,8 @@ _SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
 
 _WRITE_METHODS = frozenset({"execute", "executemany", "commit", "rollback", "executescript"})
 _WRITE_KEYWORDS = frozenset({"insert", "update", "delete", "begin"})
-_WRITE_DOOR = frozenset({"txn_read", "txn_write", "in_txn"})
+_WRITE_DOOR = frozenset({"txn_write", "in_txn"})
+_READ_DOOR = frozenset({"txn_read"})
 
 
 def _inside_configure_store_connection(call: ast.Call, parents: dict[int, ast.AST]) -> bool:
@@ -33,8 +34,8 @@ def _inside_configure_store_connection(call: ast.Call, parents: dict[int, ast.AS
 def _bare_write_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """Bare storage writes outside the write door, file and line named.
 
-    Door check runs first: an opaque operand inside a door is spared, only an
-    opaque operand outside a door is reported.
+    The write door is skipped first; an opaque operand inside txn_read reads
+    as a read and is not reported -- the read door owns that surface.
     """
     out: list[str] = []
     parents = parent_map(tree)
@@ -51,6 +52,8 @@ def _bare_write_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
             continue
         sql = sql_operand(call, tree)
         if sql is None:
+            if inside_door(call, tree, parents, _READ_DOOR):
+                continue  # opaque operand inside txn_read: ungoverned here, the read door owns it
             out.append(
                 offender_at(path, call, "bare write with an opaque SQL operand outside the write door")
             )
@@ -67,10 +70,12 @@ WRITE_DOOR_RULE = Rule(
     find=_bare_write_offenders,
     summary=(
         "executes an INSERT/UPDATE/DELETE/BEGIN, or a direct commit/rollback/"
-        "executescript, outside txn_read/txn_write/in_txn; "
+        "executescript, outside txn_write/in_txn; "
         "decidable SQL: literal, f-string literal prefix, module-constant name; "
         "an undecidable operand outside any door is reported, not skipped; "
-        "mirrors the read door's door set so reads inside txn_read are governed there"
+        "an undecidable operand inside txn_read is indistinguishable from a read "
+        "and is not reported (the read door owns that surface); "
+        "txn_read is a read door and admits no write accounting"
     ),
     scope=lambda *, exclude: (
         (path, tree)
@@ -85,6 +90,7 @@ WRITE_DOOR_RULE = Rule(
         'store._conn.execute("BEGIN")\n',
         'conn.execute(f"UPDATE t SET {col} = 1")\n',
         "conn.execute(stmt)\n",
+        'with txn_read(conn):\n    conn.execute("UPDATE t SET x = 1")\n',
         'with txn_write(conn):\n    def helper():\n        conn.execute("UPDATE t SET x = 1")\n',
     ),
     clean=lambda: (
@@ -97,6 +103,7 @@ WRITE_DOOR_RULE = Rule(
         'something._rows.execute("UPDATE t SET x = 1")\n',
         'conn.execute(f"SELECT * FROM {table}")\n',
         "with txn_write(conn):\n    conn.execute(stmt)\n",
+        "with txn_read(conn):\n    conn.execute(stmt)\n",
         "def configure_store_connection(conn):\n    conn.execute(stmt)\n",
     ),
 )
