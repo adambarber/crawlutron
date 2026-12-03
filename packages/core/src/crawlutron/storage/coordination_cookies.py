@@ -13,7 +13,7 @@ import json
 import logging
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from crawlutron.storage.coordination_store import CoordinationStore
@@ -303,6 +303,32 @@ class SharedCookieStore(CoordinationStore):
         with self._lock:
             with txn_write(self._conn, owner="coordination_cookies.clear_all"):
                 self._conn.execute("DELETE FROM coordination_cookies")
+
+    def retain(self, namespace: str, host: str, keep: Callable[[str, str], bool]) -> int:
+        """Drop rejected entries inside one transaction, so a concurrent merge cannot be lost."""
+        key = (namespace or "", host)
+        with self._lock:
+            with txn_write(self._conn, owner="coordination_cookies.retain"):
+                row = self._conn.execute(
+                    "SELECT payload FROM coordination_cookies WHERE namespace = ? AND host = ?", key
+                ).fetchone()
+                if row is None:
+                    return 0
+                kept = {
+                    name: payload for name, payload in self._decode(row[0]).items() if keep(name, payload)
+                }
+                payload = self._encrypt_slot(kept)
+                if payload is None:
+                    return len(kept)
+                self._upsert_slot(key[0], key[1], payload, time.time())
+                return len(kept)
+
+    def has_cookies(self) -> bool:
+        """Whether any stored slot holds at least one cookie."""
+        with self._lock:
+            with txn_read(self._conn, owner="coordination_cookies.has_cookies"):
+                row = self._conn.execute("SELECT 1 FROM coordination_cookies LIMIT 1").fetchone()
+        return row is not None
 
     def touch(self, namespace: str, host: str) -> None:
         """Mark one slot recently used (the read path)."""

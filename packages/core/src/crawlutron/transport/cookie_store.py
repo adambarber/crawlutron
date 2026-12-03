@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Protocol, runtime_checkable
 
 # One slot's encoded payload budget: a hostile ``Set-Cookie`` stream cannot grow
@@ -49,6 +49,14 @@ class CookieStore(Protocol):
         ...
 
     def put(self, namespace: str, host: str, value: Mapping[str, str]) -> None: ...
+
+    def retain(self, namespace: str, host: str, keep: Callable[[str, str], bool]) -> int:
+        """Drop this slot's entries the predicate rejects; it decides under the store lock."""
+        ...
+
+    def has_cookies(self) -> bool:
+        """Whether any namespace in this medium holds at least one cookie."""
+        ...
 
     def clear(self, namespace: str = "") -> None:
         """Clear exactly one namespace; ``""`` is the anonymous key, never "all"."""
@@ -109,6 +117,17 @@ class InMemoryCookieStore:
             for key in [k for k in self._data if k[0] == target]:
                 del self._data[key]
 
+    def retain(self, namespace: str, host: str, keep: Callable[[str, str], bool]) -> int:
+        """Drop rejected entries under the lock, so a concurrent merge cannot be lost."""
+        key = (namespace or "", host)
+        with self._lock:
+            slot = self._data.get(key)
+            if slot is None:
+                return 0
+            kept = {name: payload for name, payload in slot.items() if keep(name, payload)}
+            self._data[key] = kept
+            return len(kept)
+
     def clear_all(self) -> None:
         """Clear every namespace in this medium."""
         with self._lock:
@@ -124,6 +143,11 @@ class InMemoryCookieStore:
     def __len__(self) -> int:
         with self._lock:
             return len(self._data)
+
+    def has_cookies(self) -> bool:
+        """Whether any stored slot still holds a cookie."""
+        with self._lock:
+            return any(bool(slot) for slot in self._data.values())
 
     def slots_for_namespace(self, namespace: str) -> dict[str, dict[str, str]]:
         """One namespace's slots as {host: cookies}, copied under the lock."""

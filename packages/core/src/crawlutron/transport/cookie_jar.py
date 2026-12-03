@@ -129,6 +129,10 @@ class CookieJar:
         """The one store-vs-memory decision; every cookie op dispatches through it."""
         return self._store if self._store is not None else self._inmemory
 
+    def holds_cookies(self) -> bool:
+        """Whether the installed medium holds any cookie, store-backed or process-local."""
+        return self._medium.has_cookies()
+
     def add_cookie_header(self, url: NormalizedUrl, set_cookie_header: str, *, namespace: str = "") -> None:
         """Parse one ``Set-Cookie`` header and store the cookie with its RFC 6265 attributes.
 
@@ -177,8 +181,8 @@ class CookieJar:
     def _prune_deleted(self, *, now: float | None = None) -> None:
         """Reap this jar's tombstones older than TOMBSTONE_WINDOW_SECONDS.
 
-        The tombstone's own writer rewrites its slot minus dead records, scoped
-        to the (namespace, host) slots holding them -- never another namespace.
+        The medium decides which records survive under its own lock, so a
+        concurrent write is never lost to a wholesale slot replace (#1777).
         """
         with self._deleted_lock:
             if not self._deleted:
@@ -188,20 +192,15 @@ class CookieJar:
                 expired = [n for n, at in deleted.items() if clock - at >= TOMBSTONE_WINDOW_SECONDS]
                 if not expired:
                     continue
-                slot = self._medium.load(ns, host)
-                if not slot:
+
+                def keep(name: str, payload: str) -> bool:
+                    record = _load_record(payload)
+                    return record is not None and not _is_expired(record, clock)
+
+                remaining = self._medium.retain(ns, host, keep)
+                if not remaining:
                     self._deleted.pop((ns, host), None)
                     continue
-                keep: dict[str, str] = {}
-                changed = False
-                for name, payload in slot.items():
-                    record = _load_record(payload)
-                    if record is not None and not _is_expired(record, clock):
-                        keep[name] = payload
-                    else:
-                        changed = True
-                if changed:
-                    self._medium.put(ns, host, keep)
                 for name in expired:
                     deleted.pop(name, None)
                 if not deleted:
@@ -471,10 +470,10 @@ def _reset() -> None:
 
 
 def _has() -> bool:
-    """Whether the jar holds a cookie, or a request namespace is still selected."""
-    # Not ``bool(_GLOBAL_COOKIE_JAR)``: the jar defines no ``__len__`` or
-    # ``__bool__``, so truthiness is constant True; ask the medium instead.
-    return len(_GLOBAL_COOKIE_JAR._inmemory) > 0 or COOKIE_NAMESPACE.get() != ""
+    """Whether the installed medium holds a cookie, or a request namespace is selected."""
+    # Ask the medium actually installed: a store-backed jar keeps nothing in
+    # its process-local buffer, so reading that reported a full store as clean.
+    return _GLOBAL_COOKIE_JAR.holds_cookies() or COOKIE_NAMESPACE.get() != ""
 
 
 process_state.register(__name__, _reset, _has)

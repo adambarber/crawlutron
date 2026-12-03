@@ -11,9 +11,9 @@ from tests.chokepoint_walks import canonical_tree
 
 _STORE = APP_ROOT / "storage" / "coordination_cookies.py"
 
-# One boot-time sweep must see every row to re-seal plaintext. Admission is by function
-# NAME, so a sibling copy of the same SQL in any other function is still an offender.
-_ADMIN_SWEEP_FUNCTIONS = frozenset({"migrate_legacy_slots"})
+# Table-wide reads, admitted by function NAME: a re-seal sweep and an existence
+# probe both need every row; a sibling copy elsewhere is still an offender.
+_ADMIN_SWEEP_FUNCTIONS = frozenset({"migrate_legacy_slots", "has_cookies"})
 
 
 def test_every_cookie_table_read_is_namespace_scoped() -> None:
@@ -65,9 +65,13 @@ def _offenders_in_source(source: str) -> list[str]:
 def test_the_admin_admission_is_function_exact() -> None:
     """A decoy: the sweep SQL inside any OTHER function is still an offender."""
     admitted = "def migrate_legacy_slots():\n    return 'SELECT payload FROM coordination_cookies'\n"
+    probe = "def has_cookies():\n    return 'SELECT 1 FROM coordination_cookies LIMIT 1'\n"
     decoy = "def all_slots():\n    return 'SELECT payload FROM coordination_cookies'\n"
+    near_miss = "def has_cookies_count():\n    return 'SELECT 1 FROM coordination_cookies LIMIT 1'\n"
     scoped = "def load(ns):\n    return 'SELECT payload FROM coordination_cookies WHERE namespace = ?'\n"
 
     assert _offenders_in_source(admitted) == []
+    assert _offenders_in_source(probe) == []
     assert _offenders_in_source(decoy) == ["offender"]
+    assert _offenders_in_source(near_miss) == ["offender"]
     assert _offenders_in_source(scoped) == []
