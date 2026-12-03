@@ -26,7 +26,7 @@ from crawlutron.models.fetch_envelope import RetryDiagnostics
 from crawlutron.models.http_fetch_result import HttpFetchResult as _HttpFetchResult
 from crawlutron.models.http_fetcher import HttpFetcher
 from crawlutron.models.robots_diagnostics import RobotsDiagnostics
-from crawlutron.transport.body_decode import decode_body
+from crawlutron.transport.body_decode import decode_body_off_loop
 from crawlutron.transport.classification import classify_error_code
 from crawlutron.transport.decompression import decompress_body as _decompress_body
 from crawlutron.transport.robots_parse import parse_robots_crawl_delay, parse_robots_sitemaps
@@ -179,7 +179,7 @@ async def _fetch_robots_text(
         robots_response = await asyncio.wait_for(robots_response, timeout=timeout_seconds)
     response: _HttpFetchResult = cast(_HttpFetchResult, robots_response)
     robots_headers = {key.lower(): value for key, value in response.headers.items()}
-    return decode_body(
+    return await decode_body_off_loop(
         _decompress_body(
             response.body,
             robots_headers.get("content-encoding", ""),

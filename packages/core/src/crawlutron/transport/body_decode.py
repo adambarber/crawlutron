@@ -6,6 +6,7 @@ It must not fetch, classify pages, or assemble crawl results.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 
 from charset_normalizer.models import CharsetMatches
@@ -54,6 +55,15 @@ def decode_body(body: bytes | bytearray | memoryview, content_type: str | None) 
 
     # Final fallback: lossy UTF-8 decode so we always return a string.
     return body.decode("utf-8", errors="replace")
+
+
+async def decode_body_off_loop(body: bytes | bytearray | memoryview, content_type: str | None) -> str:
+    """Decode one already-decompressed body on a worker thread.
+
+    A hostile body declaring utf-8 with one bad byte sends the charset detector over
+    the whole body; async callers take this door so that cost never blocks the loop.
+    """
+    return await asyncio.to_thread(decode_body, body, content_type)
 
 
 def _measured_lengths(text: str | None, html: str | None) -> tuple[int, int, str]:

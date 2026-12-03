@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from crawlutron.admission.render_options import policy_wants_markdown
 from crawlutron.extraction.classify import classify_page_with_evidence
@@ -11,10 +12,14 @@ from crawlutron.models.classification_evidence import ClassificationEvidenceReco
 from crawlutron.models.request_profile_diagnostics import RequestProfileDiagnostics
 from crawlutron.models.taxonomy import Classification
 from crawlutron.transport import body_decode
-from crawlutron.transport.content_pipeline import run_extraction
+from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync
 from crawlutron.transport.decompression import decompress_body as _decompress_body
 from crawlutron.transport.http_response import ExtractedHttpContent, FetchedResponse, HttpStrategyContext
 from crawlutron.vocabulary.extraction import EXTRACTION_METHOD_HTTP_BODY, EXTRACTION_METHOD_HTTP_HTML
+
+if TYPE_CHECKING:
+    from crawlutron.models.content_metrics import ContentMetrics
+    from crawlutron.transport.content_pipeline import ExtractedContent
 
 __all__ = [
     "classify_extracted_content",
@@ -33,11 +38,37 @@ def _is_html_body(content_type: str | None, body: str) -> bool:
     return body.lstrip().lower().startswith(("<html", "<!doctype html>"))
 
 
+def _decode_extract_measure(
+    *, content: bytes, ctx: HttpStrategyContext, resp: FetchedResponse
+) -> tuple[str, str | None, ExtractedContent, ContentMetrics]:
+    """Decode, extract, and measure one body in a single worker hop.
+
+    All three are bounded CPU work over an attacker-controlled body; folding them
+    into one hop leaves no step a future caller can run inline by accident.
+    """
+    body_text = body_decode.decode_body(content, resp.content_type)
+    html = body_text if _is_html_body(resp.content_type, body_text) else None
+    extracted = extract_sync(
+        ExtractionJob(
+            content=content,
+            content_type=resp.content_type,
+            decoded=body_text,
+            final_url=resp.final_url,
+            policy=ctx.policy,
+            default_method=EXTRACTION_METHOD_HTTP_HTML if html is not None else EXTRACTION_METHOD_HTTP_BODY,
+            html=html is not None,
+            markdown=policy_wants_markdown(ctx.policy),
+            settings=ctx.settings,
+        )
+    )
+    return body_text, html, extracted, body_decode.content_metrics(extracted.text, html)
+
+
 async def extract_http_phase(ctx: HttpStrategyContext, resp: FetchedResponse) -> ExtractedHttpContent:
     """Decode the body, run the selected extractor, measure content.
 
-    ``_is_html_body`` is the one predicate the funnel dispatches on -- not a
-    second reading of the same question two functions apart.
+    The decoder, the extractor and the measurement share one worker hop, so an
+    attacker-controlled body never spends its CPU time on the event loop.
     """
     content_encoding = resp.headers.get("content-encoding", "")
     if content_encoding:
@@ -47,33 +78,20 @@ async def extract_http_phase(ctx: HttpStrategyContext, resp: FetchedResponse) ->
         decompressed = resp.body
         strategy_decompression_failed = resp.decompression_failed
 
-    body_text = body_decode.decode_body(decompressed, resp.content_type)
-    html_body = _is_html_body(resp.content_type, body_text)
-    html = body_text if html_body else None
-    extracted = await run_extraction(
-        extraction=ctx.extraction,
-        content=decompressed,
-        decoded=body_text,
-        content_type=resp.content_type,
-        final_url=resp.final_url,
-        policy=ctx.policy,
-        default_method=EXTRACTION_METHOD_HTTP_HTML if html_body else EXTRACTION_METHOD_HTTP_BODY,
-        html=html_body,
-        markdown=policy_wants_markdown(ctx.policy),
-        settings=ctx.settings,
+    body_decoded, html, extracted, metrics = await asyncio.to_thread(
+        _decode_extract_measure, content=decompressed, ctx=ctx, resp=resp
     )
-    text, markdown = extracted.text, extracted.markdown
 
     return ExtractedHttpContent(
         decompressed=decompressed,
-        body_text=body_text,
+        body_text=body_decoded,
         content_type=resp.content_type,
         html=html,
-        text=text,
-        markdown=markdown,
+        text=extracted.text,
+        markdown=extracted.markdown,
         extraction_method=extracted.extraction_method,
         strategy_decompression_failed=strategy_decompression_failed,
-        content_metrics=body_decode.content_metrics(text, html),
+        content_metrics=metrics,
     )
 
 
