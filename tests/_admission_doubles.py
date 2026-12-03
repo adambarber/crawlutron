@@ -5,7 +5,9 @@ test module imports these from here, not from another test's internals.
 
 from __future__ import annotations
 
+from crawlutron.models.http_fetcher import HttpFetcher
 from crawlutron.models.result_record import ProducerEnvelope
+from crawlutron.orchestration.resource_governor import ResourceGovernor
 
 __all__ = [
     "FakeResourceGauge",
@@ -61,19 +63,32 @@ def simple_page_route(url, sent_headers, timeout, max_content_length):
 
 
 async def run_sync_batch(
-    monkeypatch, *, n_urls: int, policy: dict[str, object], total_bytes: int = 64 << 30, prefix: str = "site"
+    monkeypatch,
+    *,
+    n_urls: int,
+    policy: dict[str, object],
+    total_bytes: int = 64 << 30,
+    prefix: str = "site",
+    fetcher: HttpFetcher | None = None,
+    governor: ResourceGovernor | None = None,
 ) -> ProducerEnvelope:
-    """Crawl ``n_urls`` pages of one host through the real sync pipeline, with the
-    RAM/batch mocks the admission tests share, and return the result envelope."""
+    """Crawl ``n_urls`` pages through the real sync pipeline, with the RAM and
+    batch mocks these tests share, and return the envelope. An injected fetcher
+    keeps its record; an injected governor is installed at the one admission door.
+    """
     from crawlutron.orchestration import request_pipeline as rp
     from crawlutron.orchestration.engine import crawl_request
+    from crawlutron.orchestration.resource_governor import install_resource_governor
     from crawlutron_admit.sensing.pressure_memory import MemoryStats
 
     monkeypatch.setattr(rp, "read_memory_stats", lambda: MemoryStats(total_bytes=total_bytes, used_bytes=0))
     monkeypatch.setattr(rp, "derive_browser_pool_size", lambda: 2)
-    from tests._fetch_doubles import FetcherDouble
+    if governor is not None:
+        install_resource_governor(governor)
+    if fetcher is None:
+        from tests._fetch_doubles import FetcherDouble
 
-    fetcher = FetcherDouble(simple_page_route)
+        fetcher = FetcherDouble(simple_page_route)
     urls = [f"http://{prefix}{i}.example/page" for i in range(n_urls)]
     return await crawl_request(
         {"urls": urls, "policy": policy},

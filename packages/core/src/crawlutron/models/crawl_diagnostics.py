@@ -52,3 +52,6 @@ class CrawlDiagnostics(TypedDict, total=False):
     intercepted_xhr: list[InterceptedXhrRecord]
     screenshot: list[ScreenshotDiagnostics]
     robots_diag: JsonValue
+    # Why admission refused a want that was never dispatched, so a caller can tell
+    # a permanent OVERSIZE from a sensor gone STALE (#1791).
+    admission_refusal: str

@@ -23,7 +23,6 @@ from crawlutron.runtime.resource_budget import (
 )
 from crawlutron_admit import (
     AdmissionGate,
-    AdmissionRefused,
     Bytes,
     Cost,
     Count,
@@ -417,17 +416,14 @@ def build_admission_gate(
 async def kernel_admit(
     governor: ResourceGovernor, want_http: int, want_browser: int
 ) -> AsyncGenerator[tuple[int, int]]:
-    """Hold the admission lease across the caller's work; refusal yields (0, 0)."""
-    if want_http + want_browser < 1:
-        yield 0, 0
-        return
+    """Hold the admission lease across the caller's work.
+
+    A refused want propagates its ``AdmissionRefused``: the zero-grant this door
+    used to yield is the state ``Granted`` calls unconstructible (#1791).
+    """
     want = Want.of(general=Count(want_http), heavy=Count(want_browser))
     async with AsyncExitStack() as stack:
-        try:
-            granted = await stack.enter_async_context(governor.admit(want))
-        except AdmissionRefused:
-            yield 0, 0
-            return
+        granted = await stack.enter_async_context(governor.admit(want))
         yield (
             granted.allocation.for_lane(LaneId.GENERAL).value,
             granted.allocation.for_lane(LaneId.HEAVY).value,

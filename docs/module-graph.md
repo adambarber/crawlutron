@@ -298,6 +298,7 @@ graph LR
     models_webhook_target --> host_policy
     models_webhook_target --> normalized_url
     models_webhook_target --> url_redaction
+    orchestration_admission_stall --> models_crawl_diagnostics
     orchestration_admission_stall --> models_crawl_result
     orchestration_admission_stall --> models_crawl_task
     orchestration_admission_stall --> runtime_metrics
