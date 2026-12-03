@@ -124,7 +124,7 @@ unit 8's kernel/seam conflation: it is the **seam's** crawl-side stall detector
 that consumes `(CrawlState).page_count`; the kernel keeps no caller-output
 visibility (see 4.4), and the crawl-stall detector seam is not 9.6's
 decision-identity seam-parity. R8-B3 states the batch-synchronous property
-(the sole page-count increment (recursive.py:344) runs to completion
+(the sole page-count increment (recursive.py:321) runs to completion
 inside `commit_batch` before the same-pass stall check) and that `page_count`
 counts committed results including spilled permanent failures, not only
 caller-returned pages. Historical changelog entries stay verbatim.
@@ -138,7 +138,7 @@ check; cold starvation terminates via the `stale_bound`→STALE bound, never the
 (RETRY_PRESSURE/cold) is bounded by `stale_bound`→STALE, not the 60s stop
 (which fires only when the loop reaches a zero-admission pass at line 119);
 post-migration that branch is fillable only by NON-admission empties (e.g. the
-robots filter in `admit_recursive_batch` (`recursive.py:166`), never by the
+robots filter in `admit_recursive_batch` (`recursive.py:167`), never by the
 admission gate returning 0. R9-M3: the batch-synchronous property lives once,
 in 4.2, with the `admission_stall.py:128→129` anchor; migration unit 8 now
 cross-references 4.2 instead of restating it. Historical changelog entries
@@ -519,7 +519,7 @@ granted work. **Ultimate bound (R10-B1, scoped R11-B1):** each granted job on
    so a zero-output loop that keeps being granted work has **no
    admission-machinery wall-clock bound**. The admission machinery (kernel
    StallGuard and the delegated seam stop) cannot and does not bound it. **Batch-synchronous (R8-B3):** the crawl-side record is
-batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:344) runs to completion (admission_stall.py:128) before the
+batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:321) runs to completion (admission_stall.py:128) before the
 same-pass record check (`admission_stall.py:129`), so the record cannot lag
 the work and a saturated-but-producing box never false-stalls. Note
 `page_count` counts committed results including spilled permanent failures,
@@ -806,7 +806,7 @@ absorbed: the floor is internalized (the `(0,0)`-yield at
 `crawl_batches` (`admission_stall.py:120`) — `if not allowed_jobs` gate,
 `stalled()` at line 93 — is fillable post-migration only by **NON-admission empties**: a
 pass that *granted* work but produced none of it back, e.g. the robots filter
-in `admit_recursive_batch` (`recursive.py:166`) rejecting every granted item.
+in `admit_recursive_batch` (`recursive.py:167`) rejecting every granted item.
 The gate itself never fills that branch by returning zero; a reader must not
 assume the admission-0 path reaches the 60s stop.
 
@@ -1105,7 +1105,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    delegated record — `allowed_jobs` truthy with `page_count` unchanged → no
    `record_progress()` (mutant "record_progress on allowed_jobs" reds,
    acceptance row 10). The record is batch-synchronous per 4.2 (single home —
-   R9-M3): see 4.2 for the `admission_stall.py:128→129` + `recursive.py:344`
+   R9-M3): see 4.2 for the `admission_stall.py:128→129` + `recursive.py:321`
    anchors; no restated claim here.
 
 ## 10. Acceptance-test program (10 items) mapped to gates
@@ -1176,14 +1176,15 @@ and must stay green through the seam migration.
 
 ## Corrections to the combined review (grounded in the live tree)
 
-1. **`recursive.py:215/222` line numbers are correct on the current tree**
-   (the review's M5 warned of ~20 line drift). Live read:
-   `_resource_admitted_batch` (`recursive.py:181`) straddles recursive.py:177-227; the
-   floor-cancel is `recursive.py:215`
-   (`batch_size = max(1, int(batch_size*scale))`) and the post-admit
-   overwrite `recursive.py:222`
-   (`batch_size = admit_http + admit_browser`). v2 keeps the plan's cites;
-   the drift table is re-pinned only at deletion time.
+1. **`recursive.py:215/222` citations superseded (v1 `batch_size` removed)**
+   (the review's M5 warned of ~20 line drift). The v1 statements
+   `batch_size = max(1, int(batch_size*scale))` and
+   `batch_size = admit_http + admit_browser` no longer exist anywhere in
+   `recursive.py`; per-line batch sizing was replaced by the per-lane
+   `Want.of(...)` allocation with `admit_http`/`admit_browser` read from the
+   granted allocation. The old :215/:222 cites are removed rather than
+   repointed to a line that no longer carries the claimed statement; the
+   drift table is re-pinned only at deletion time.
 2. **The "category error" reading of `headroom` in P0-5 is reframed**: the
    two formulas coexist in the live tree (`headroom_fraction` (`pressure_memory.py:224`) uses `1-usage` as hard-relative;
    `batch_scale` (`pressure_memory.py:150`) is the linear ramp). v2 does
