@@ -65,9 +65,6 @@ _ROW_COLUMNS = (
     "stats, in_flight, transient_retries, claimed_by, claimed_at, generation FROM crawl_jobs"
 )
 
-# The terminal states, spelled once as bind values for the retention delete.
-_TERMINAL_STATUS_VALUES = tuple(sorted(status.value for status in TERMINAL_STATUSES))
-
 
 def _fetch_owner_row(
     conn: sqlite3.Connection, statement: str, params: tuple[object, ...]
@@ -305,14 +302,19 @@ class JobStore(JobLease):
         Live rows survive at any age, and an unknown ``updated_at`` is never
         read as age; tombstones stay with `reap_tombstones` and its own grace.
         """
+        # One equality predicate per declared status, read from the declaration
+        # at call time: a status that cannot be rendered cannot be misbound either.
         cutoff = now - max(0.0, float(retention_seconds))
-        return self._reap_rows(
-            "SELECT job_id FROM crawl_jobs"
-            " WHERE status IN (?, ?, ?)"
-            " AND updated_at IS NOT NULL AND updated_at < ? AND deleted_at IS NULL",
-            (*_TERMINAL_STATUS_VALUES, cutoff),
-            owner="job_store.reap_terminal_jobs",
-        )
+        reclaimed = 0
+        for status in TERMINAL_STATUSES:
+            reclaimed += self._reap_rows(
+                "SELECT job_id FROM crawl_jobs"
+                " WHERE status = ? AND updated_at IS NOT NULL"
+                " AND updated_at < ? AND deleted_at IS NULL",
+                (status.value, cutoff),
+                owner="job_store.reap_terminal_jobs",
+            )
+        return reclaimed
 
     def _reap_rows(self, statement: str, params: tuple, *, owner: str) -> int:
         """Delete every row the select names, plus accumulators; return the count."""

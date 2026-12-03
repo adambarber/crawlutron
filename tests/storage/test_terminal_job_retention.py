@@ -9,6 +9,7 @@ import pytest
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.retention_sweep import retention_maintenance_once
+from crawlutron.storage import job_store as job_store_module
 from crawlutron.storage.job_store import TERMINAL_STATUSES, JobStatus
 from crawlutron.vocabulary.limits import DEFAULT_RETENTION_SECONDS
 from tests._retention_sweep_support import NOW, stores
@@ -73,6 +74,39 @@ def test_the_lowest_accepted_window_still_has_a_boundary(tmp_path):
         assert reclaimed == 1, "only the row older than the window is reclaimed"
         assert job_store.load(older.job_id) is None
         assert job_store.load(fresher.job_id) is not None
+    finally:
+        job_store.close()
+        result_store.close()
+
+
+def test_the_terminal_set_is_read_from_the_declaration(tmp_path, monkeypatch):
+    """Values and placeholders both follow ``TERMINAL_STATUSES`` at call time.
+
+    A status appended to the declaration is deleted; a constant captured at
+    import, or a hand-counted ``IN (?, ?, ?)``, could neither see it nor bind it.
+    """
+    job_store, result_store = stores(tmp_path)
+    try:
+        job = _job(job_store, JobStatus.PAUSED)
+        _backdate(job_store, job.job_id, NOW - RETENTION - 1.0)
+        monkeypatch.setattr(job_store_module, "TERMINAL_STATUSES", [*TERMINAL_STATUSES, JobStatus.PAUSED])
+
+        assert _sweep(job_store, result_store, terminal_retention_seconds=RETENTION) == 1
+        assert job_store.load(job.job_id) is None
+    finally:
+        job_store.close()
+        result_store.close()
+
+
+def test_a_terminal_row_inside_retention_survives(tmp_path):
+    """The boundary is crossed from both sides, not only from far past it."""
+    job_store, result_store = stores(tmp_path)
+    try:
+        job = _job(job_store, JobStatus.COMPLETED)
+        _backdate(job_store, job.job_id, NOW - RETENTION + 1.0)
+
+        assert _sweep(job_store, result_store, terminal_retention_seconds=RETENTION) == 0
+        assert job_store.load(job.job_id) is not None
     finally:
         job_store.close()
         result_store.close()
