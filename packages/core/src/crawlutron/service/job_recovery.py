@@ -42,9 +42,7 @@ async def recover_orphaned_running_jobs(
     """
     recovered = 0
     at = time.time() if now is None else now
-    for summary in await job_store.alist_jobs():
-        if summary.get("status") != JobStatus.RUNNING.value:
-            continue
+    for summary in await job_store.alist_jobs(statuses=(JobStatus.RUNNING.value,)):
         if await job_store.ais_job_claim_fresh(summary["job_id"], now=at, claim_seconds=claim_seconds):
             continue
         retired = JobStatus.PENDING if _is_resumable_kind(summary["kind"]) else JobStatus.FAILED
@@ -100,9 +98,7 @@ async def recover_and_start_pending_jobs(
     started = 0
     live: set[asyncio.Task] = set()
     backlog: list[str] = []
-    for summary in await job_store.alist_jobs():
-        if summary.get("status") != JobStatus.PENDING.value:
-            continue
+    for summary in await job_store.alist_jobs(statuses=(JobStatus.PENDING.value,)):
         # A PENDING row of an unresumable kind can never be picked up by
         # anything else -- retire it terminal instead of leaving it pending forever.
         if not _is_resumable_kind(summary["kind"]):
@@ -132,6 +128,23 @@ async def recover_and_start_pending_jobs(
         )
         started += len(backlog)
     return started
+
+
+async def recover_at_startup(
+    job_store: JobStore,
+    settings: CrawlerSettings,
+    shutdown_event: asyncio.Event,
+    start_runner: _StartRunner,
+) -> int:
+    """Boot recovery that never refuses to serve: an error is logged, not raised.
+
+    Repair is best-effort; a store failure leaves the rows for the next boot.
+    """
+    try:
+        return await recover_and_start_pending_jobs(job_store, settings, shutdown_event, start_runner)
+    except Exception:
+        _logger.exception("startup_recovery_failed_service_starts_degraded")
+        return 0
 
 
 async def pause_for_recovery(job_store: JobStore, job_id: str, token: str, error: str | None) -> None:

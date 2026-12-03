@@ -224,7 +224,13 @@ def _mapping_number[T: (int, float)](
         checked = validate(value)
         if checked is None:
             logging.getLogger(__name__).warning(
-                validate_event, extra={"env_name": name, "env_value": raw, "fallback": fallback}
+                validate_event,
+                extra={
+                    "env_name": name,
+                    "env_value": raw,
+                    "env_range": (lo, hi),
+                    "fallback": fallback,
+                },
             )
             return fallback
         value = checked

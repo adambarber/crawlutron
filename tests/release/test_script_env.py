@@ -22,5 +22,7 @@ def test_ambient_variables_never_reach_a_release_script(monkeypatch: pytest.Monk
 def test_the_declared_baseline_is_present_when_the_host_has_it() -> None:
     """PATH and HOME survive because the scripts spawn git, uv, docker, and gh."""
     env = _child_env({})
-    for key in ("PATH", "HOME"):
+    inherited = [key for key in ("PATH", "HOME") if key in os.environ]
+    assert inherited, "the host provides no baseline key at all, so nothing was exercised"
+    for key in inherited:
         assert env[key] == os.environ[key]

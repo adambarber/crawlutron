@@ -97,6 +97,10 @@ MAX_RATE_LIMIT_RPS: float = 100.0
 # Sourced, not picked; operators see the bound alongside other maxima.
 MAX_TOMBSTONE_GRACE_SECONDS: Final[int] = 365 * 24 * 3600
 
+# Default retention window: one day. Tombstones and terminal job rows hold to
+# the same promise, so an operator sets one window and both prune by it.
+DEFAULT_RETENTION_SECONDS: Final[int] = 24 * 60 * 60
+
 # Cache TTLs (seconds).
 DEFAULT_CACHE_TTL_SECONDS: float = 3600.0
 

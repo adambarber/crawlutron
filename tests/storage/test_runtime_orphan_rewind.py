@@ -37,7 +37,9 @@ def _wedged_row(job_store):
 def _one_tick_then_stop(loop: asyncio.AbstractEventLoop, stop: asyncio.Event, passes: list[float]):
     """A retention pass that records its clock and then ends the sweep loop."""
 
-    def one_pass(job_store, result_store, *, grace_seconds: float, now: float) -> int:
+    def one_pass(
+        job_store, result_store, *, grace_seconds: float, terminal_retention_seconds: float, now: float
+    ) -> int:
         passes.append(now)
         loop.call_soon_threadsafe(stop.set)
         return 0

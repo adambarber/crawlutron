@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, fields
 from urllib.parse import urlsplit
 
 from crawlutron.config.env import get_mapping_float, get_mapping_int, in_range, parse_bool_value
+from crawlutron.config.settings_retention import retention_fields
 from crawlutron.config.settings_shapes import (
     BrowserFields,
     CoreFields,
@@ -13,7 +14,6 @@ from crawlutron.config.settings_shapes import (
     OpsFields,
     PersistenceFields,
     PolicyFields,
-    RetentionFields,
     SearchFields,
     TransportFields,
 )
@@ -36,9 +36,9 @@ from crawlutron.vocabulary.limits import (
     DEFAULT_MAX_BROWSER_RENDERS,
     DEFAULT_MAX_CONCURRENT_PAGES,
     DEFAULT_MAX_RETRIES,
+    DEFAULT_RETENTION_SECONDS,
     MAX_HTTP_TIMEOUT_SECONDS,
     MAX_RETRIES,
-    MAX_TOMBSTONE_GRACE_SECONDS,
 )
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 
@@ -158,7 +158,10 @@ class CrawlerSettings:
     max_watches_per_caller: int = 100
     # Retention sweep grace: tombstones reclaimed this many seconds after
     # deletion. 86400s (24h) is our stated retention promise.
-    retention_sweep_grace_seconds: int = 86400
+    retention_sweep_grace_seconds: int = DEFAULT_RETENTION_SECONDS
+    # Terminal rows (completed/failed/cancelled) are pruned past this age; the
+    # default is the same 24h window, so one retention promise governs both.
+    terminal_job_retention_seconds: int = DEFAULT_RETENTION_SECONDS
     # Operator knobs parsed once here; they used to be raw env reads in service/transport.
     max_webhook_size: int = 10_485_760
     user_agent: str = ""
@@ -184,7 +187,7 @@ class CrawlerSettings:
             **_browser_fields(cls, source),
             **_extraction_fields(cls, source),
             **_search_fields(cls, source),
-            **_retention_fields(cls, source),
+            **retention_fields(cls, source),
             **_ops_fields(cls, source),
         )
 
@@ -427,25 +430,6 @@ def _search_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Sea
         "webhook_secret": source.get("CRAWLUTRON_WEBHOOK_SECRET", cls.webhook_secret),
         "max_watches_per_caller": get_mapping_int(
             source, "CRAWLUTRON_MAX_WATCHES_PER_CALLER", cls.max_watches_per_caller, lo=1
-        ),
-    }
-
-
-def _retention_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> RetentionFields:
-    """Retention sweep grace: tombstones are reclaimed this many seconds after deletion.
-
-    Reads ``CRAWLUTRON_RETENTION_SWEEP_GRACE_SECONDS``; out-of-range is refused
-    with ``operator_retention_grace_out_of_range``, never silently clamped.
-    """
-    return {
-        "retention_sweep_grace_seconds": get_mapping_int(
-            source,
-            "CRAWLUTRON_RETENTION_SWEEP_GRACE_SECONDS",
-            cls.retention_sweep_grace_seconds,
-            lo=0,
-            hi=MAX_TOMBSTONE_GRACE_SECONDS,
-            validate=in_range(0, MAX_TOMBSTONE_GRACE_SECONDS),
-            validate_event="operator_retention_grace_out_of_range",
         ),
     }
 

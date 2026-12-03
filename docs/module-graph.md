@@ -46,6 +46,7 @@ graph LR
     admission_render_options --> vocabulary_limits
     config_env --> runtime_process_state
     config_settings --> config_env
+    config_settings --> config_settings_retention
     config_settings --> config_settings_shapes
     config_settings --> models_crawl_policy_limits
     config_settings --> runtime_pressure_sizing
@@ -53,6 +54,9 @@ graph LR
     config_settings --> vocabulary_limits
     config_settings --> sensing_pressure_memory
     config_settings_cache --> config_settings
+    config_settings_retention --> config_env
+    config_settings_retention --> config_settings_shapes
+    config_settings_retention --> vocabulary_limits
     config_sidecar --> safety_safe_regex
     delta --> _time
     delta --> models_crawl_result
@@ -668,6 +672,7 @@ graph LR
     service_retention_sweep --> storage_result_store
     service_retention_sweep --> storage_safe_db
     service_retention_sweep --> transport_freshness
+    service_retention_sweep --> vocabulary_limits
     service_settings_access --> config_settings
     service_site_map --> models_crawl_diagnostics
     service_site_map --> models_crawl_result
