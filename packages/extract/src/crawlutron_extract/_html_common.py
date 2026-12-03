@@ -7,24 +7,24 @@ from html import parser as html_parser
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 
-__all__ = ["resolve_or_admit", "tag_attrs"]
+__all__ = ["AnchorScanner", "HtmlParser", "prepare", "resolve_or_admit", "tag_attrs"]
 
 
-class _HtmlParser(html_parser.HTMLParser):
+class HtmlParser(html_parser.HTMLParser):
     """Base parser for single-pass HTML discovery: charrefs converted."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
 
 
-def resolve_or_admit(href: str, target: NormalizedUrl | None) -> NormalizedUrl | None:
+def resolve_or_admit(href: str, target: NormalizedUrl | None, policy: HostPolicy) -> NormalizedUrl | None:
     """Resolve href against target, or admit it outright when there is no base URL."""
     if target is not None:
         return target.resolve(href)
-    return admit_or_none(href, policy=HostPolicy.unrestricted())
+    return admit_or_none(href, policy=policy)
 
 
-def _prepare(
+def prepare(
     html: bytes | str,
     source_url: str | NormalizedUrl | None,
     limits: ExtractLimits | None = None,
@@ -48,7 +48,7 @@ def tag_attrs(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
     return {name: (value or "") for name, value in attrs}
 
 
-class _AnchorScanner:
+class AnchorScanner:
     """The ``<a>`` text/rel state machine every link collector drives.
 
     One home for start/data/end tracking: a collector subclasses this and turns the

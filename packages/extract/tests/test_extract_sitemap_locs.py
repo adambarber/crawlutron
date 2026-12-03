@@ -154,9 +154,9 @@ def test_doubling_loc_count_doubles_the_admissions_not_their_cost(monkeypatch):
     admitted: list[str] = []
     original = sitemap.resolve_or_admit
 
-    def counting(raw, base):
+    def counting(raw, base, *args):
         admitted.append(raw)
-        return original(raw, base)
+        return original(raw, base, *args)
 
     monkeypatch.setattr(sitemap, "resolve_or_admit", counting)
     _, small = extract_sitemap_locs(build(3_000), limits=ExtractLimits(max_links=6_000))

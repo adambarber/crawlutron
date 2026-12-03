@@ -49,6 +49,11 @@ def detect_pagination(
         return found[0] if found else None
 
     text = html.decode("utf-8", "replace") if isinstance(html, bytes) else html
+    return _pagination_from_html(text, base, found)
+
+
+def _pagination_from_html(text: str, base: NormalizedUrl, found: list[NormalizedUrl]) -> NormalizedUrl | None:
+    """Parse HTML text for a rel=next link resolved against ``base``."""
 
     class _P(html_parser.HTMLParser):
         def __init__(self, base_url: NormalizedUrl) -> None:

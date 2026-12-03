@@ -30,7 +30,6 @@ _SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
 #: Import roots in import_roots() that APP_ROOTS does not walk yet; each row
 #: carries a true reason and dies with it (#1697 widens APP_ROOTS when it lands).
 OUTSIDE_APP_ROOTS: dict[str, str] = {
-    "crawlutron_extract": "#1697 in flight; read door widens when it lands",
     "crawlutron_sdk": "consumer-facing client library, not an app surface the read door governs",
 }
 

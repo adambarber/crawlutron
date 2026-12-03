@@ -4,13 +4,33 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from crawlutron_extract._html_common import _AnchorScanner, _HtmlParser, _prepare, resolve_or_admit, tag_attrs
+from crawlutron_extract._html_common import (
+    AnchorScanner,
+    HtmlParser,
+    prepare,
+    resolve_or_admit,
+    tag_attrs,
+)
 from crawlutron_extract.limits import ExtractLimits
-from safe_url import NormalizedUrl
+from safe_url import HostPolicy, NormalizedUrl
 
 __all__ = ["LinkRecord", "extract_discovered_links"]
 
 _DROP_SCHEMES = ("#", "mailto:", "tel:", "javascript:", "data:")
+
+
+def _init_link_state(base: NormalizedUrl | None, limits: ExtractLimits):
+    source_host = base.host if base is not None else ""
+    return source_host, [], set(), 0, limits.max_links, base
+
+
+def _adopt_base(
+    href: str,
+    current_base: NormalizedUrl | None,
+    base: NormalizedUrl | None,
+) -> NormalizedUrl | None:
+    admitted = resolve_or_admit(href, current_base or base, HostPolicy.unrestricted())
+    return admitted if admitted is not None else current_base
 
 
 @dataclass(frozen=True)
@@ -24,6 +44,109 @@ class LinkRecord:
     is_same_host: bool
 
 
+def _admit_link(
+    href: str,
+    text_body: str,
+    rel: tuple[str, ...],
+    seen: set[str],
+    links: list[LinkRecord],
+    max_links: int,
+    base: NormalizedUrl | None,
+    source_host: str,
+    current_base: NormalizedUrl | None,
+) -> tuple[NormalizedUrl | None, int]:
+    """Admit one link: drop schemes, resolve, dedupe, cap, translate to a record.
+
+    Returns (new_base, refused_delta).
+    """
+    refused_delta = 0
+    admitted: NormalizedUrl | None = None
+    if href and text_body and not href.startswith(_DROP_SCHEMES):
+        admitted = resolve_or_admit(href, current_base or base, HostPolicy.unrestricted())
+    if admitted is None:
+        refused_delta = 1
+    elif admitted.raw not in seen:
+        seen.add(admitted.raw)
+        if len(links) < max_links:
+            links.append(
+                LinkRecord(
+                    normalized_url=admitted,
+                    raw_href=href,
+                    text=text_body,
+                    rel=rel,
+                    is_same_host=admitted.host == source_host,
+                )
+            )
+    return current_base, refused_delta
+
+
+def _scan_tree(tree, text, base, limits):
+    """Walk a pre-built DOM for admitted links; returns (links, refused)."""
+    source_host, links, seen, refused, max_links, current_base = _init_link_state(base, limits)
+
+    def visit(node, current_base):
+        nonlocal refused
+        if node.tag == "base":
+            href = (node.get_attribute("href") or "").strip()
+            if href:
+                current_base = _adopt_base(href, current_base, base)
+            return current_base
+        if node.tag == "a":
+            href = (node.get_attribute("href") or "").strip()
+            rel = tuple((node.get_attribute("rel") or "").split())
+            text_body = " ".join(node.get_text().split())
+            current_base, delta = _admit_link(
+                href, text_body, rel, seen, links, max_links, base, source_host, current_base
+            )
+            refused += delta
+            return current_base
+        for child in node.children:
+            current_base = visit(child, current_base)
+        return current_base
+
+    visit(tree, current_base)
+    return links, refused
+
+
+def _scan_html(text, base, limits):
+    """Parse HTML text for admitted links; returns (links, refused)."""
+    source_host, links, seen, refused, max_links, current_base = _init_link_state(base, limits)
+
+    def admit(href: str, text_body: str, rel: tuple[str, ...]) -> None:
+        nonlocal refused, current_base
+        current_base, delta = _admit_link(
+            href, text_body, rel, seen, links, max_links, base, source_host, current_base
+        )
+        refused += delta
+
+    class _Scanner(AnchorScanner):
+        def on_anchor(self, href, text, rel):
+            admit(href, text, rel)
+
+    class _P(HtmlParser):
+        def handle_starttag(self, tag, attrs):
+            nonlocal current_base
+            attr_dict = tag_attrs(attrs)
+            if tag == "base":
+                href = attr_dict.get("href", "").strip()
+                if href:
+                    current_base = _adopt_base(href, current_base, base)
+                return
+            scanner.handle_starttag(tag, attr_dict)
+
+        def handle_endtag(self, tag):
+            scanner.handle_endtag(tag)
+
+        def handle_data(self, data):
+            scanner.handle_data(data)
+
+    scanner = _Scanner()
+    parser = _P()
+    parser.feed(text)
+    parser.close()
+    return links, refused
+
+
 def extract_discovered_links(
     html: bytes | str,
     source_url: str | NormalizedUrl | None,
@@ -33,96 +156,10 @@ def extract_discovered_links(
 ) -> tuple[list[LinkRecord], int]:
     """Admitted links and the refusal count, capped after admission.
 
-    When ``tree`` is supplied (a DOM already built by a single parse) the links
-    are walked from it instead of parsing ``html`` a second time.
+    When tree is supplied (a DOM already built by a single parse) the links
+    are walked from it instead of parsing html a second time.
     """
-    text, base, limits = _prepare(html, source_url, limits)
-    source_host = base.host if base is not None else ""
-    links: list[LinkRecord] = []
-    seen: set[str] = set()
-    refused = 0
-    max_links = limits.max_links
-    current_base = base
-
-    def admit(
-        href: str, text_body: str, rel: tuple[str, ...], current_base: NormalizedUrl | None
-    ) -> NormalizedUrl | None:
-        """Admit one link: drop schemes, resolve, dedupe, cap, translate to a record."""
-        nonlocal refused
-        if not href and not text_body:
-            return current_base
-        if href.startswith(_DROP_SCHEMES):
-            refused += 1
-            return current_base
-        admitted = resolve_or_admit(href, current_base or base)
-        if admitted is None:
-            refused += 1
-            return current_base
-        if admitted.raw in seen:
-            return current_base
-        seen.add(admitted.raw)
-        if len(links) >= max_links:
-            return current_base
-        links.append(
-            LinkRecord(
-                normalized_url=admitted,
-                raw_href=href,
-                text=text_body,
-                rel=rel,
-                is_same_host=admitted.host == source_host,
-            )
-        )
-        return current_base
-
-    def adopt_base(href: str, current_base: NormalizedUrl | None) -> NormalizedUrl | None:
-        """Resolve a ``<base href>`` against ``current_base or base``."""
-        target = current_base or base
-        admitted = resolve_or_admit(href, target)
-        return admitted if admitted is not None else current_base
-
+    text, base, limits = prepare(html, source_url, limits)
     if tree is not None:
-
-        def visit(node, current_base: NormalizedUrl | None) -> NormalizedUrl | None:
-            if node.tag == "base":
-                href = (node.get_attribute("href") or "").strip()
-                if href:
-                    current_base = adopt_base(href, current_base)
-                return current_base
-            if node.tag == "a":
-                href = (node.get_attribute("href") or "").strip()
-                rel = tuple((node.get_attribute("rel") or "").split())
-                text_body = " ".join(node.get_text().split())
-                return admit(href, text_body, rel, current_base)
-            for child in node.children:
-                current_base = visit(child, current_base)
-            return current_base
-
-        visit(tree, current_base)
-        return links, refused
-
-    class _Scanner(_AnchorScanner):
-        def on_anchor(self, href: str, text: str, rel: tuple[str, ...]) -> None:
-            admit(href, text, rel, current_base)
-
-    class _P(_HtmlParser):
-        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-            nonlocal current_base
-            attr_dict = tag_attrs(attrs)
-            if tag == "base":
-                href = attr_dict.get("href", "").strip()
-                if href:
-                    current_base = adopt_base(href, current_base)
-                return
-            scanner.handle_starttag(tag, attr_dict)
-
-        def handle_endtag(self, tag: str) -> None:
-            scanner.handle_endtag(tag)
-
-        def handle_data(self, data: str) -> None:
-            scanner.handle_data(data)
-
-    scanner = _Scanner()
-    parser = _P()
-    parser.feed(text)
-    parser.close()
-    return links, refused
+        return _scan_tree(tree, text, base, limits)
+    return _scan_html(text, base, limits)

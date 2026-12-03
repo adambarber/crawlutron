@@ -7,7 +7,7 @@ Mirrors core's ``PageMetadata`` key set (see ``crawlutron.models.page_metadata``
 from __future__ import annotations
 
 from crawlutron_extract.json_door import parse_json
-from safe_url import NormalizedUrl
+from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 
 __all__ = ["MetadataCollector"]
 
@@ -90,11 +90,16 @@ class MetadataCollector:
                     self._json_ld.append(block)
             self._json_ld_parts = []
 
-    def _resolve(self, href: str) -> str:
-        if not href or self.base_url is None:
-            return href
+    def _resolve(self, href: str, policy: HostPolicy) -> str | None:
+        if not href:
+            return None
+        if self.base_url is None:
+            return None
         resolved = self.base_url.resolve(href)
-        return resolved._raw if resolved is not None else href
+        if resolved is None:
+            return None
+        admitted = admit_or_none(resolved._raw, policy=policy)
+        return admitted._raw if admitted is not None else None
 
     def _handle_link(self, attrs: dict[str, str]) -> None:
         href = attrs.get("href") or ""
@@ -144,9 +149,13 @@ class MetadataCollector:
         elif self._meta_lang and "language" not in metadata:
             metadata["language"] = self._meta_lang
         if self._canonical is not None:
-            metadata["canonical_url"] = self._resolve(self._canonical)
+            canonical = self._resolve(self._canonical, HostPolicy.unrestricted())
+            if canonical is not None:
+                metadata["canonical_url"] = canonical
         if self._favicon is not None:
-            metadata["favicon"] = self._resolve(self._favicon)
+            favicon = self._resolve(self._favicon, HostPolicy.unrestricted())
+            if favicon is not None:
+                metadata["favicon"] = favicon
         if self._hreflang is not None:
             metadata["hreflang"] = self._hreflang
         if len(self._json_ld) == 1:

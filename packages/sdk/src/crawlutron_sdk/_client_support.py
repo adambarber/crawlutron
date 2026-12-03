@@ -15,9 +15,11 @@ def str_key_dict(data: object) -> dict[str, object]:
 
 
 def json_body(response: httpx.Response) -> dict[str, object]:
-    """Decode a response body; a non-JSON error body keeps its HTTP status."""
-    if not response.content:
-        return {}
+    """Decode a response body; a non-JSON error body keeps its HTTP status.
+
+    The empty body is handled by the ``except`` arm: ``response.json()`` raises
+    ``ValueError`` on an empty body, so there is no uncapped ``.content`` read.
+    """
     try:
         data = response.json()
     except ValueError:
