@@ -29,6 +29,10 @@ from tests.chokepoint_paths import REPO_ROOT
 _SYMBOLS = ("build_pinned_request", "RedirectChain", "_CREDENTIAL_HEADERS")
 _MIDDLEWARE = "packages/rest/src/crawlutron_rest/api/middleware.py"
 
+#: Citation spans in docs/architecture-ssrf.md at the remediation commit; the
+#: gate never lets the doc's citation set shrink below it (24/33 vanished green before #1702).
+_SSRF_CITATION_FLOOR = 33
+
 
 def _document() -> str:
     """The live doc text."""
@@ -51,11 +55,13 @@ def test_the_symbol_index_block_matches_the_citations() -> None:
 
 
 def test_the_index_is_not_empty() -> None:
-    """A doc with no attributions would pass vacuously; the index must carry rows."""
-    block = index_block(_document())
-    assert block is not None
-    rows = block.splitlines()
-    assert len(rows) > 10, f"the symbol index has {len(rows)} row(s); re-ground it in the doc"
+    """The citation count must not fall below the remediation-commit floor;
+    a shrinking attribution set reds the gate, never a hand-kept row threshold."""
+    count = len(citations(_document()))
+    assert count >= _SSRF_CITATION_FLOOR, (
+        f"docs/architecture-ssrf.md has {count} citation span(s); "
+        f"the floor is {_SSRF_CITATION_FLOOR}; re-ground it in the doc"
+    )
 
 
 def test_an_ambiguous_basename_is_a_defect() -> None:
