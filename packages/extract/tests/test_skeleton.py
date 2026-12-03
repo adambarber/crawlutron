@@ -113,6 +113,18 @@ def test_default_extraction_has_empty_payload_and_failed_quality():
     assert e.truncated is False
 
 
+def test_the_plain_text_tier_reports_the_cap_it_applied():
+    """A 4 MiB text/plain body comes back capped, flagged and honestly truncated.
+
+    Kills the mutant: skip ``apply_caps`` and 4 MiB returns as 4 MiB with
+    ``truncated=False`` and no flag -- the silent oversize this tier shipped.
+    """
+    result = extract(b"a" * (4 << 20), "text/plain")
+    assert len(result.text) == DEFAULT_LIMITS.max_text_chars
+    assert result.truncated is True
+    assert "text_capped" in result.flags
+
+
 def test_extract_returns_extraction_not_dict():
     """The public door returns an Extraction instance, never a raw dict."""
     result = extract(b"hello", "text/plain")

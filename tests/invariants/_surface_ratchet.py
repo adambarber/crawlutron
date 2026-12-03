@@ -287,7 +287,9 @@ DECLARED_SURFACE_RATCHET = {
     # #668: the shared process-meter skeleton the two throttles compose (the
     # jscpd logic gate's extraction, replacing two hand-copied ledger triples).
     "packages/core/src/crawlutron/service/settings_access.py": (2, 1),
-    "packages/core/src/crawlutron/orchestration/admission_stall.py": (6, 4),
+    # #1791: undispatched_result is the one row for a job admission never dispatched,
+    # shared by the recursive frontier and the sync batch so neither invents a verdict.
+    "packages/core/src/crawlutron/orchestration/admission_stall.py": (7, 5),
     "packages/core/src/crawlutron/orchestration/recursive.py": (9, 6),
     "packages/core/src/crawlutron/orchestration/request_pipeline.py": (5, 3),
     # #1023: the one injected admission governor; a future coordinator swaps in here.

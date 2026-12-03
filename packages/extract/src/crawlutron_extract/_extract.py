@@ -10,7 +10,7 @@ from typing import cast
 
 from crawlutron_extract.charset import decode_content
 from crawlutron_extract.html_pass import extract_html
-from crawlutron_extract.limits import RICH_TEXT_FLOOR, ExtractLimits
+from crawlutron_extract.limits import RICH_TEXT_FLOOR, ExtractLimits, apply_caps
 from crawlutron_extract.models import Extraction, Quality
 from crawlutron_extract.office import extract_office
 from crawlutron_extract.pdf_pass import extract_pdf
@@ -455,10 +455,12 @@ def _extract_decoded(
             metadata=metadata,
         )
     # Plain text: no format extractor ran. Empty -> FAILED, else LOW.
+    text, truncated = apply_caps(text, limits, flags)
     return _blank_extraction(
         quality=_plain_text_quality(text),
         text=text,
         markdown="",
+        truncated=truncated,
         charset=charset,
         flags=flags,
         metadata=metadata,

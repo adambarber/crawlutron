@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, NamedTuple
 
+from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.runtime.metrics import MetricsStore
@@ -74,6 +75,21 @@ class AdmissionStallGuard:
         return self._clock() - self._last_progress >= self._bound
 
 
+def undispatched_result(job: CrawlTask, *, reason: str | None = None) -> EngineCrawlResult:
+    """The result row for a job admission never dispatched: a named verdict, no attempt."""
+    diagnostics = None if reason is None else CrawlDiagnostics(admission_refusal=reason)
+    return failed_engine_result(
+        TerminalResult(
+            original_url=job.original_url,
+            normalized_url=job.normalized_url,
+            strategy=None,
+            classification=CrawlClassification.admission_stalled,
+            error=CrawlClassification.admission_stalled,
+            diagnostics=diagnostics,
+        )
+    )
+
+
 async def fail_remaining_frontier(run: CrawlRun, frontier: deque[tuple[int, CrawlTask]]) -> None:
     """Report every frontier URL as an admission-stalled failure.
 
@@ -81,21 +97,18 @@ async def fail_remaining_frontier(run: CrawlRun, frontier: deque[tuple[int, Craw
     """
     while frontier:
         _depth, job = frontier.popleft()
-        await spill_result(
-            run.spill,
-            run.request_id,
-            job.index,
-            failed_engine_result(
-                TerminalResult(
-                    original_url=job.original_url,
-                    normalized_url=job.normalized_url,
-                    strategy=None,
-                    classification=CrawlClassification.admission_stalled,
-                    error=CrawlClassification.admission_stalled,
-                )
-            ),
-            include_html=run.include_html,
-        )
+        await _spill_admission_stalled(run, job, reason=None)
+
+
+async def _spill_admission_stalled(run: CrawlRun, job: CrawlTask, *, reason: str | None) -> None:
+    """One never-dispatched job's result row: the stalled verdict plus who refused it."""
+    await spill_result(
+        run.spill,
+        run.request_id,
+        job.index,
+        undispatched_result(job, reason=reason),
+        include_html=run.include_html,
+    )
 
 
 type _AdmitFn = Callable[[CrawlRun, CrawlState, MetricsStore], Awaitable[list[tuple[int, CrawlTask]]]]
@@ -158,4 +171,5 @@ __all__ = [
     "crawl_batches",
     "fail_remaining_frontier",
     "spill_result",
+    "undispatched_result",
 ]

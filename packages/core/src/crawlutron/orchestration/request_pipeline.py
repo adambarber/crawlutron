@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
@@ -19,7 +20,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.models.crawl_worker import CrawlWorker
 from crawlutron.models.taxonomy import Classification
-from crawlutron.orchestration.admission_stall import spill_result
+from crawlutron.orchestration.admission_stall import spill_result, undispatched_result
 from crawlutron.orchestration.recursive import run_recursive_crawl
 from crawlutron.orchestration.resource_governor import ResourceGovernor
 from crawlutron.orchestration.strategy_chain import execute_crawl_chain
@@ -43,6 +44,7 @@ from crawlutron.transport.results import (
 from crawlutron.transport.robots import FetchAndDecode, RobotsRules
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_STRATEGIES
+from crawlutron_admit import AdmissionRefused
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from safe_url.host_policy import HostPolicy
@@ -53,6 +55,8 @@ if TYPE_CHECKING:
     from crawlutron.models.result_record import ProducerEnvelope
     from crawlutron.models.webhook_target import WebhookTarget
     from crawlutron.orchestration.engine import SeedCache
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -330,32 +334,40 @@ async def _dispatch_paced(
 
     while remaining:
         http_jobs, browser_jobs = _bucket_tasks_by_tier(scheduler, remaining, state.policy)
-        async with kernel_admit(admission, len(http_jobs), len(browser_jobs)) as (
-            admit_http,
-            admit_browser,
-        ):
-            take_http = http_jobs[:admit_http] if admit_http else []
-            take_browser = browser_jobs[:admit_browser] if admit_browser else []
-            # The kernel grants a floor >= 1 whenever a lane fits; an empty grant is
-            # a terminal OVERSIZE. Dispatch the head job so the batch drains.
-            if not take_http and not take_browser and remaining:
-                if http_jobs:
-                    take_http = http_jobs[:1]
-                else:
-                    take_browser = browser_jobs[:1]
-            chunk = take_http + take_browser
-            remaining = http_jobs[len(take_http) :] + browser_jobs[len(take_browser) :]
-            await scheduler.run(
-                chunk,
-                lambda job: _worker(state, job),
-                on_result=_spill_tracked,
-                failed_result=lambda job, exc: engine_result_from_exception(
-                    error=exc,
-                    original_url=job.original_url,
-                    normalized_url=job.normalized_url,
-                    strategy=None,
-                ),
+        try:
+            async with kernel_admit(admission, len(http_jobs), len(browser_jobs)) as (
+                admit_http,
+                admit_browser,
+            ):
+                take_http = http_jobs[:admit_http] if admit_http else []
+                take_browser = browser_jobs[:admit_browser] if admit_browser else []
+                chunk = take_http + take_browser
+                # A grant that permits nothing would spin this loop forever; the
+                # kernel promises floor >= 1, so the promise breaking is named.
+                if not chunk:
+                    raise RuntimeError("admission granted no unit for a non-empty want")
+                remaining = http_jobs[len(take_http) :] + browser_jobs[len(take_browser) :]
+                await scheduler.run(
+                    chunk,
+                    lambda job: _worker(state, job),
+                    on_result=_spill_tracked,
+                    failed_result=lambda job, exc: engine_result_from_exception(
+                        error=exc,
+                        original_url=job.original_url,
+                        normalized_url=job.normalized_url,
+                        strategy=None,
+                    ),
+                )
+        except AdmissionRefused as exc:
+            # A refusal is terminal, never a grant: dispatching anyway removed the
+            # only backpressure OVERSIZE had, and the page was never admitted.
+            _logger.warning(
+                "sync_batch_admission_refused",
+                extra={"reason": exc.reason.value, "undispatched": len(remaining)},
             )
+            for job in remaining:
+                await _spill_one(state, job.index, undispatched_result(job, reason=exc.reason.value))
+            break
     state.delivery_failures = delivery_failures
 
 

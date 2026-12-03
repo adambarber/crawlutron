@@ -102,7 +102,7 @@ Full rulings table: `docs/reviews/admission-library-review-round6.md`.
 **v2.7 (fix round, adversarial review round 7):** the crawl-side delegation is
 tightened (R7-B1). The delegated output detector is **`page_count` growth
 ONLY** — the `allowed_jobs` term of the legacy record crawl_batches
-`crawl_batches` (`admission_stall.py:120`) — `if allowed_jobs or state.page_count >
+`crawl_batches` (`admission_stall.py:133`) — `if allowed_jobs or state.page_count >
 page_count_before` and must **NOT** advance it, because each re-grant makes
 `allowed_jobs` truthy before any output and the delegated record would inherit
 exactly the kernel's grant-blindness (the crash-loop silently passes as
@@ -116,7 +116,7 @@ Full rulings table: `docs/reviews/admission-library-review-round7.md`.
 
 **v2.8 (fix round, adversarial review round 8):** the crawl-side delegation is
 scoped honestly (R8-B1): the delegated stop fires **only on a zero-admission
-pass** — `admission_stall.py:119` consults `stall_guard.stalled()` solely when
+pass** — `admission_stall.py:132` consults `stall_guard.stalled()` solely when
 `allowed_jobs` is falsy. It detects "no output AND no admission," NOT a
 crash-loop that re-grants on every pass while producing no committed pages
 (such a loop never reaches the `stalled()` check). R8-B2 corrects migration
@@ -132,7 +132,7 @@ Full rulings table: `docs/reviews/admission-library-review-round8.md`.
 
 **v2.9 (fix round, adversarial review round 9):** three reachability /
 explicitness corrections. R9-M1: a cold no-admission pass parks at
-`admission_stall.py:118` inside the admit and does not reach the `stalled()`
+`admission_stall.py:131` inside the admit and does not reach the `stalled()`
 check; cold starvation terminates via the `stale_bound`→STALE bound, never the
 60s `admission_stalled` stop. R9-M2: a box parked inside the admit
 (RETRY_PRESSURE/cold) is bounded by `stale_bound`→STALE, not the 60s stop
@@ -140,7 +140,7 @@ check; cold starvation terminates via the `stale_bound`→STALE bound, never the
 post-migration that branch is fillable only by NON-admission empties (e.g. the
 robots filter in `admit_recursive_batch` (`recursive.py:166`), never by the
 admission gate returning 0. R9-M3: the batch-synchronous property lives once,
-in 4.2, with the `admission_stall.py:128→129` anchor; migration unit 8 now
+in 4.2, with the `admission_stall.py:141→142` anchor; migration unit 8 now
 cross-references 4.2 instead of restating it. Historical changelog entries
 stay verbatim. Rounds 1-8 resolutions stay intact.
 Full rulings table: `docs/reviews/admission-library-review-round9.md`.
@@ -197,7 +197,7 @@ package**, sibling to `packages/core/src/crawlutron/` under the UV workspace roo
 3. **Webhook semaphore** stays an **`ExecutionWidth`** that queues and never
    429s.
 4. **`admission_stalled` classification + 60s hard stop stay**
-   `NO_PROGRESS_STALL_SECONDS` (`admission_stall.py:27`) = 60.0;
+   `NO_PROGRESS_STALL_SECONDS` (`admission_stall.py:28`) = 60.0;
    classified `admission_stalled` (`packages/core/src/crawlutron/vocabulary/taxonomy.py:52`);
    **the stop fires only on a zero-admission
    pass, see §4.4** (R10-B3).
@@ -491,13 +491,13 @@ admitted term is precisely the grant-blindness the delegation must exclude,
 see below). Detecting that loop is **delegated to the crawl-side output-progress
 signal**. **Tightening (R7-B1): the delegated crawl-side detector is
 `page_count` growth ONLY — the `allowed_jobs` term of the legacy `crawl_batches`
-record (`admission_stall.py:129`) must NOT advance it, or the delegated record
+record (`admission_stall.py:142`) must NOT advance it, or the delegated record
 inherits the kernel's grant-blindness (each re-grant makes `allowed_jobs`
 truthy before any output, so the crash-loop passes as "progress" and the stall
 never trips). Tighten to `page_count > page_count_before` on the delegated
 record** — only actual produced output (a `page_count` increase) advances the
 crawl-side stall detector. **Horizon (R8-B1): the crawl-side stop fires only
-on a zero-admission pass** — `admission_stall.py:119` consults
+on a zero-admission pass** — `admission_stall.py:132` consults
 `stall_guard.stalled()` solely when `allowed_jobs` is falsy. So the delegated
 record is an output-progress *stop* that trips on the first pass that admits
 nothing after 60s with no `page_count` growth; it does **not** trip a
@@ -520,7 +520,7 @@ granted work. **Ultimate bound (R10-B1, scoped R11-B1):** each granted job on
    admission-machinery wall-clock bound**. The admission machinery (kernel
    StallGuard and the delegated seam stop) cannot and does not bound it. **Batch-synchronous (R8-B3):** the crawl-side record is
 batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:320) runs to completion (admission_stall.py:128) before the
-same-pass record check (`admission_stall.py:129`), so the record cannot lag
+same-pass record check (`admission_stall.py:142`), so the record cannot lag
 the work and a saturated-but-producing box never false-stalls. Note
 `page_count` counts committed results including spilled permanent failures,
 not only pages returned to the caller. **(Single home: this is the one
@@ -680,7 +680,7 @@ crawl-side output derivation.
 
 **Parked-stall bounding (R9-M2):** a box parked **inside the admit**
 (RETRY_PRESSURE park, §4.3; cold-probe park, §7.2) is **not** subject to the
-60s `admission_stalled` stop — the loop suspends at `admission_stall.py:118`
+60s `admission_stalled` stop — the loop suspends at `admission_stall.py:131`
 and never reaches the `stalled()` check at line 119. Such a box is bounded by
 the **`stale_bound`→STALE terminal**, **provided the resource actually becomes
 stale** — a healthy-sensor RETRY_PRESSURE park whose capacity is permanently
@@ -797,13 +797,13 @@ event-with-optional-timeout, §4.3/M4), after arming the versioned wakeup,
 The caller never sleeps; there is no
 caller-side `wait_while_saturated` (its fate, §6.5). Legacy
 `_dispatch_paced`'s `saturated_dispatch_floor` and the recursive
-`asyncio.sleep(0)` in crawl_batches (`admission_stall.py:120`) are
+`asyncio.sleep(0)` in crawl_batches (`admission_stall.py:133`) are
 absorbed: the floor is internalized (the `(0,0)`-yield at
 `pressure_sizing.py:245-246` and the post-admit overwrite at
 `recursive.py:222` become impossible — `admit` never returns 0 total);
 `paced` becomes telemetry. **Reachability of the zero-admission branch
 (R9-M2):** because `admit` never returns 0 total, the crawl-side
-`crawl_batches` (`admission_stall.py:120`) — `if not allowed_jobs` gate,
+`crawl_batches` (`admission_stall.py:133`) — `if not allowed_jobs` gate,
 `stalled()` at line 93 — is fillable post-migration only by **NON-admission empties**: a
 pass that *granted* work but produced none of it back, e.g. the robots filter
 in `admit_recursive_batch` (`recursive.py:166`) rejecting every granted item.
@@ -918,7 +918,7 @@ full scale at usage 0, `pressure_memory.py:221-224`, and
 coupling is now explicit: **`initial_ramp` (cold) + `cold_probe` (cap) +
 "no ramp growth while cold"** together bound the startup admit rate.
 **Cold no-admission reachability (R9-M1):** a cold no-admission pass parks at
-`admission_stall.py:118` inside the admit and does **not** reach the
+`admission_stall.py:131` inside the admit and does **not** reach the
 `stalled()` check at line 119 — so cold starvation terminates via the
 **`stale_bound`→STALE bound** (7.2), never the 60s `admission_stalled` stop
 (it never gets the loop to a zero-admission pass that would consult
@@ -1086,7 +1086,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    kernel-side StallGuard correctly stopped advancing. The migration rewrites
    this record to **`page_count > page_count_before` only** — progress requires
    actual produced pages, not an admit. **Horizon (R8-B1, mirror):** the
-   crawl-side stop fires only on a zero-admission pass — `admission_stall.py:119`
+   crawl-side stop fires only on a zero-admission pass — `admission_stall.py:132`
    consults `stall_guard.stalled()` solely when `allowed_jobs` is falsy — so the
    tightened record trips on the first no-admission pass after 60s with no
    `page_count` growth, and does not trip a loop that keeps being granted work
@@ -1105,7 +1105,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    delegated record — `allowed_jobs` truthy with `page_count` unchanged → no
    `record_progress()` (mutant "record_progress on allowed_jobs" reds,
    acceptance row 10). The record is batch-synchronous per 4.2 (single home —
-   R9-M3): see 4.2 for the `admission_stall.py:128→129` + `recursive.py:320`
+   R9-M3): see 4.2 for the `admission_stall.py:141→142` + `recursive.py:320`
    anchors; no restated claim here.
 
 ## 10. Acceptance-test program (10 items) mapped to gates
@@ -1166,7 +1166,7 @@ and must stay green through the seam migration.
 | `Want` ctor | `Want.of`, all lanes, reject empty | `at_least` zero-fills, not lower-bounds |
 | `Granted.scale` | Informational only | Caller applies per-lane amounts; release uses lease identity, not caller scale |
 | Monotonic time | Kernel timeline always monotonic `Instant`; wall-clock informational | Stall detection and retries must never wall-clock |
-| M1 doubles | Migrate as its own unit with named inventory (4+13+harness) | PinnedGate subclasses/skips `__init__` (`tests/_admission_doubles.py:30`); under Protocols it's a pure fake |
+| M1 doubles | Migrate as its own unit with named inventory (4+13+harness) | PinnedGate subclasses/skips `__init__` (`tests/_admission_doubles.py:32`); under Protocols it's a pure fake |
 | M2 `wait_while_saturated` | Absorbed into gate yield; recursive never-park contract survives | No prod path calls it; keep the not-world-park doctrine (recursive harness assert) |
 | M3 derivation layer | Stays seam-side in `pressure_sizing.py`, produces LaneSpec inputs | Already sited; "home" = keep seam-side, produce ceiling/cost/mapping |
 | M4 loop-lag delta | Preserve multiplicative role via `loop_lag_multiplier`; not a third min-all LIMITS member | `base × lag.factor()` (pressure_gates.py:199) is multiplicative today; record the dispatch-curve delta |
