@@ -64,6 +64,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_layer_exempt_ratchet.py",
         "tests/invariants/test_mcp_framework_seal.py",
         "tests/invariants/test_mcp_service_seal.py",
+        "tests/invariants/test_migration_coverage_discount.py",
         "tests/invariants/test_moved_module_string_drift.py",
         "tests/invariants/test_mypy_scope.py",
         "tests/invariants/test_no_inline_suppressions.py",
@@ -109,7 +110,7 @@ PLAIN_ASSERTION_SET = frozenset(
 
 #: Measured class-B census at #1474: down only, except a new module's named row
 #: (#1263 added the extract README gate, #741 the forwarded-header door), counting in that commit.
-PLAIN_ASSERTION_CEILING = 87
+PLAIN_ASSERTION_CEILING = 88
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.
