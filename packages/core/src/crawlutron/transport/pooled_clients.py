@@ -453,7 +453,9 @@ def http_singleton() -> LoopBoundPooledClient:
 
 def _has() -> bool:
     """Whether a lazily-created client, a queued close, or a proxy is still held."""
-    return _DEFAULT_HTTP_CLIENT is not None or bool(PENDING_CLIENT_CLOSE) or has_egress_proxy()
+    with PENDING_CLIENT_CLOSE_LOCK:
+        queued = bool(PENDING_CLIENT_CLOSE)
+    return _DEFAULT_HTTP_CLIENT is not None or queued or has_egress_proxy()
 
 
 process_state.register(__name__, _reset, _has)
@@ -465,14 +467,19 @@ def swap_pooled_builders(
 ) -> Generator[None]:
     """Rebind the given pooled singletons' builders, restored on the way out.
 
-    The builders are the one part of the pools a caller can legitimately
-    supply; the previous builder returns when the block exits, even on error.
+    The builders are the one part of the pools a caller can legitimately supply;
+    the builder and the client installed at entry both return when the block exits.
     """
-    saved = [(singleton, singleton.build) for singleton, _ in swaps]
+    saved = [(singleton, singleton.build, singleton.current) for singleton, _ in swaps]
     for singleton, builder in swaps:
         singleton.build = builder
     try:
         yield
     finally:
-        for singleton, original in saved:
+        for singleton, original, installed in saved:
             singleton.build = original
+            if singleton.current is not installed:
+                substituted = singleton.current
+                singleton._set_current(installed)
+                if substituted is not None:
+                    singleton._supersede(substituted)

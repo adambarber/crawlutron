@@ -188,7 +188,7 @@ async def _relay(
     if writers is not None:
         writers.extend((writer, upstream_writer))
     try:
-        await asyncio.wait_for(
+        outcomes = await asyncio.wait_for(
             asyncio.gather(
                 _client_to_origin(reader, upstream_writer),
                 _origin_to_client(upstream_reader, writer, upstream_writer, strip_refusal=strip_refusal),
@@ -203,6 +203,11 @@ async def _relay(
             if owned.transport is not None:
                 owned.transport.abort()
         raise
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            # A tunnel half that died is a fault worth a log line, not a silent
+            # gather(return_exceptions=True) result thrown away (#1777).
+            _LOGGER.warning("egress tunnel half ended with %r", outcome)
 
 
 def _with_logical_host(raw: bytes, host: str, port: int, scheme: str) -> bytes:
