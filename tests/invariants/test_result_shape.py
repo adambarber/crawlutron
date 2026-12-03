@@ -15,7 +15,6 @@ from tests._walk_assertions import assert_detector, assert_stays_clean
 from tests._walk_resolution import resolved_call_name
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import (
-    SANCTIONED,
     call_nodes,
     calls_named,
     dict_displays,
@@ -47,7 +46,7 @@ CACHE_ENVELOPE_IS_BUILT_BY_ONE_OWNER = Rule(
     name="cache-envelope-is-built-by-one-owner",
     find=_cache_envelope_literals,
     summary="the content-cache envelope is built outside its owner",
-    excludes=SANCTIONED | {"content_cache.py"},  # owner: builds the envelope it stores
+    excludes=frozenset({"content_cache.py"}),  # owner: builds the envelope it stores
     bite=lambda: (
         Bites(
             "def write(self, key, value, expires):\n"
@@ -93,7 +92,6 @@ CRAWL_RESPONSE_BUILT_ONLY_BY_THE_SHAPING_CHOKEPOINT = Rule(
     name="crawl-response-built-only-by-the-shaping-chokepoint",
     find=_crawl_response_construction_offenders,
     summary="Use crawlutron.service.response_shaping.build_unified_crawl_response",
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         "def f(results):\n    return UnifiedCrawlResponse(request_id='r', results=results)\n",
         "explicit UnifiedCrawlResponse",
@@ -151,7 +149,6 @@ CRAWL_RESPONSE_ENVELOPE_IS_ADAPTED_BY_ONE_OWNER = Rule(
         "adapt a producer envelope with crawlutron.service.response_shaping's envelope owner, "
         "so an envelope field cannot be passed on one path and forgotten on another"
     ),
-    excludes=SANCTIONED,
     bite=lambda: (
         Bites(
             "async def f(result):\n"
@@ -234,7 +231,6 @@ CRAWL_RESPONSE_ENVELOPE_FIELDS_ARE_PASSED_BY_ONE_OWNER = Rule(
         "pass the unified envelope's fields in crawlutron.service.response_shaping._response_envelope; "
         "a field the model requires is dropped, not rejected, when a caller forgets it"
     ),
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         _hand_rolled_envelope_source("build"),
         _ENVELOPE_OWNER_FUNCTION,
@@ -289,7 +285,6 @@ CRAWL_JOBS_ACCUMULATORS_ARE_NEVER_ROW_COLUMNS = Rule(
         "Append-only accumulators belong in crawl_job_results / crawl_job_visited /"
         " crawl_job_frontier, not on the job row"
     ),
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         'def f(conn, job):\n    return conn.execute("UPDATE crawl_jobs SET frontier = ?", (job.frontier,))\n',
         "frontier",
@@ -331,7 +326,6 @@ RENDER_OPTIONS_BUILT_ONLY_BY_THE_RESOLVER = Rule(
         "Use crawlutron.admission.render_options.resolve_render_options so request-side "
         "options and server defaults merge in exactly one place"
     ),
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         "def f(policy):\n    return RenderOptions(timeout_seconds=policy['t'], include_html=True)\n",
         "built outside resolve_render_options",

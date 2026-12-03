@@ -125,7 +125,6 @@ TRANSIENCE_VERDICT_HAS_ONE_HOME = Rule(
         "crawlutron.vocabulary.taxonomy.is_transient_classification is the single answer for "
         "'is this failure worth another pass'"
     ),
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         'TRANSIENT_CLASSIFICATIONS = {"dns_error", "network_error"}\n',
         "re-answers the taxonomy's transience verdict",
@@ -194,7 +193,6 @@ HAND_ROLLED_FAILED_RESULTS_GO_THROUGH_THE_CHOKEPOINT = Rule(
         "failed results with a hardcoded classification must go through "
         "engine_result_from_exception (the single exception->result chokepoint)"
     ),
-    excludes=SANCTIONED,
     bite=lambda: Bites(
         "def f():\n"
         "    return failed_engine_result(\n"
@@ -208,9 +206,7 @@ HAND_ROLLED_FAILED_RESULTS_GO_THROUGH_THE_CHOKEPOINT = Rule(
 )
 
 
-_POOL_EXHAUSTION_CATCH_SANCTIONED = frozenset(
-    {"render.py", "render_endpoint.py", "browser_pool.py"}  # raise the error / serve the 503
-)
+_POOL_EXHAUSTION_CATCH_SANCTIONED = frozenset({"render_endpoint.py"})
 
 
 def _unsanctioned_pool_exhaustion_catch_offenders(tree, path):
@@ -237,7 +233,7 @@ POOL_EXHAUSTION_CATCH_SITES_ARE_SANCTIONED = Rule(
         "BrowserPoolExhaustedError may only be caught by the render transports (503 response) "
         "and the browser worker guard; the crawl path reads the browser_pool_exhausted classification"
     ),
-    excludes=SANCTIONED | _POOL_EXHAUSTION_CATCH_SANCTIONED,
+    excludes=_POOL_EXHAUSTION_CATCH_SANCTIONED,
     bite=lambda: Bites(
         "async def f():\n"
         "    try:\n"

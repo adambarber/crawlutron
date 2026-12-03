@@ -6,7 +6,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import APP_ROOT, relative_posix
-from tests.chokepoint_walks import SANCTIONED, call_nodes, offender_at, resolved_call_name
+from tests.chokepoint_walks import call_nodes, offender_at, resolved_call_name
 from tests.rules import Bites, Registry, Rule, Silent
 
 # --- A result may not spell its own (status, classification) pair -------------
@@ -49,7 +49,6 @@ RESULTS_DERIVE_THEIR_STATUS_FROM_THE_TAXONOMY = Rule(
         + ", or derive one axis with constants.status_for_classification, so "
         "_enforce_status_classification can see the pair"
     ),
-    excludes=SANCTIONED,
     bite=lambda: (
         Bites(
             'CrawlStrategyAttempt(strategy="BROWSER_HEADLESS", status="success",'

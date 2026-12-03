@@ -13,6 +13,7 @@ from typing import Protocol
 
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import app_trees
 from tests.rules import Registry, Rule
 
 INVARIANTS = REPO_ROOT / "tests" / "invariants"
@@ -45,10 +46,11 @@ def _all_rules() -> list[Rule]:
 
 
 class _RuleLike(Protocol):
-    """Shape a probe double must match: name, skip, offenders, trees."""
+    """Shape a probe double must match: name, skip, excludes, offenders, trees."""
 
     name: str
     skip: frozenset[str]
+    excludes: frozenset[str]
 
     def offenders(self, tree: object, path: object) -> list[str]: ...
 
@@ -58,13 +60,23 @@ class _RuleLike(Protocol):
 class _ProbeRule:
     """Duck-typed double for bite tests; not a real :class:`Rule` (no ``Rule(`` call)."""
 
-    def __init__(self, name: str, skip: frozenset[str], *, scope=None) -> None:
+    def __init__(
+        self,
+        name: str,
+        skip: frozenset[str] = frozenset(),
+        *,
+        scope=None,
+        excludes: frozenset[str] = frozenset(),
+        offenders_return: Sequence[str] = (),
+    ) -> None:
         self.name = name
         self.skip = skip
+        self.excludes = excludes
         self._scope = scope
+        self._offenders = list(offenders_return)
 
     def offenders(self, tree: object, path: object) -> list[str]:
-        return []
+        return list(self._offenders)
 
     def trees(self) -> tuple[object, ...]:
         if self._scope is not None:
@@ -88,6 +100,32 @@ def _dead_skip_rows(extra: Sequence[_RuleLike] = ()) -> list[str]:
     return dead
 
 
+def _dead_excludes_rows(extra: Sequence[_RuleLike] = ()) -> list[str]:
+    """Excludes rows whose basename yields zero offenders across the walked trees.
+
+    ``excludes`` is basename-keyed (unlike path-keyed ``skip``); each excluded basename is
+    resolved against the files the rule would walk pre-exclusion and the detector run on them.
+    """
+    dead: list[str] = []
+    for rule in _all_rules():
+        pre_trees = dict((rule.scope or app_trees)(exclude=frozenset()))
+        for exclude in rule.excludes:
+            matches = [(path, tree) for path, tree in pre_trees.items() if path.name == exclude]
+            total = [off for path, tree in matches for off in rule.offenders(tree, path)]
+            if not matches or not total:
+                where = ", ".join(str(p.relative_to(REPO_ROOT)) for p, _ in matches) or "(no walked file)"
+                dead.append(f"{rule.name}: excludes row {exclude} suppresses nothing ({where})")
+    for probe in extra:
+        pre_trees = dict((getattr(probe, "scope", None) or app_trees)(exclude=frozenset()))
+        for exclude in probe.excludes:
+            matches = [(path, tree) for path, tree in pre_trees.items() if path.name == exclude]
+            total = [off for path, tree in matches for off in probe.offenders(tree, path)]
+            if not matches or not total:
+                where = ", ".join(str(p.relative_to(REPO_ROOT)) for p, _ in matches) or "(no walked file)"
+                dead.append(f"{probe.name}: excludes row {exclude} suppresses nothing ({where})")
+    return dead
+
+
 def test_meta_gate_reads_rules_and_rows() -> None:
     """A sweep that finds nothing must fail, not pass."""
     rules = _all_rules()
@@ -102,6 +140,12 @@ def test_every_skip_row_suppresses_a_real_offender() -> None:
     assert not offenders, "skip rows that suppress nothing:\n" + "\n".join(offenders)
 
 
+def test_every_excludes_row_suppresses_a_real_offender() -> None:
+    """Arm 3b extended: no excludes row may suppress nothing."""
+    offenders = _dead_excludes_rows()
+    assert not offenders, "excludes rows that suppress nothing:\n" + "\n".join(offenders)
+
+
 #: Empty-walk vacuity is enforced by #1696's Rule.trees() (tests/rules.py:149-162);
 #: no second allowlist for that property lives here.
 
@@ -114,3 +158,24 @@ def test_arm3b_bite_dead_skip_row_reds() -> None:
         "meta-gate-bite-dead-skip" in o and dead_file in o and "suppresses nothing" in o
         for o in _dead_skip_rows(extra=[probe])
     ), "the meta-gate must name the dead skip row"
+
+
+def test_arm3b_bite_dead_excludes_row_reds() -> None:
+    """Bite: an excludes row naming a walked file that yields no offenders is reported."""
+    probe = _ProbeRule(name="meta-gate-bite-dead-excludes", excludes=frozenset({"content_cache.py"}))
+    assert any(
+        "meta-gate-bite-dead-excludes" in o and "content_cache.py" in o and "suppresses nothing" in o
+        for o in _dead_excludes_rows(extra=[probe])
+    ), "the meta-gate must name the dead excludes row"
+
+
+def test_arm3b_bite_live_excludes_row_passes() -> None:
+    """Bite: an excludes row naming a file the rule genuinely flags is not flagged."""
+    probe = _ProbeRule(
+        name="meta-gate-bite-live-excludes",
+        excludes=frozenset({"content_cache.py"}),
+        offenders_return=["probe hit"],
+    )
+    assert all("meta-gate-bite-live-excludes" not in o for o in _dead_excludes_rows(extra=[probe])), (
+        "a live excludes row must not be reported"
+    )
