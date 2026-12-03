@@ -6,11 +6,20 @@ path the MCP ``admit`` tool's ``rest_route`` names.
 
 from __future__ import annotations
 
+from fastapi import Request
+
 from crawlutron.models.admit_request import AdmitRequest
 from crawlutron.models.admit_response import AdmitResponse
 from crawlutron.service.admit_endpoint import admit_url
 from crawlutron_rest.api._depends_singletons import settings_dep
 from crawlutron_rest.api.caller_auth import quota_denials
+from crawlutron_rest.api.dependencies import (
+    AdmissionDep,
+    CallerDep,
+    get_concurrency_tracker,
+    get_job_store,
+    get_tracking,
+)
 from crawlutron_rest.api.route_layer import guarded_router
 
 router = guarded_router(tags=["Crawler"])
@@ -35,9 +44,21 @@ router = guarded_router(tags=["Crawler"])
 )
 async def admit(
     payload: AdmitRequest,
+    caller: CallerDep,
+    admission: AdmissionDep,
+    request: Request,
     settings=settings_dep,
 ) -> AdmitResponse:
-    return await admit_url(payload, settings=settings)
+    """The robots arm is outbound egress: a keyed caller spends one admission slot.
+
+    The pure arm resolves no store, so an app that wires none still answers it;
+    the metered arm resolves the strict seams on demand and fails closed.
+    """
+    if not (payload.check_robots and caller.authenticated):
+        return await admit_url(payload, settings=settings)
+    tracking = get_tracking(request, get_job_store(request), get_concurrency_tracker(request))
+    async with admission.admit(caller, 0, tracking=tracking):
+        return await admit_url(payload, settings=settings)
 
 
 __all__ = ["router"]

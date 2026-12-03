@@ -124,8 +124,8 @@ def test_exempt_rows_match_real_routes():
 
 def test_exempt_ratchet_never_increases():
     """The pinned literal only moves down, in the commit that earns it."""
-    assert len(LAYER_EXEMPT_RATCHET) == 6, (
-        "LAYER_EXEMPT_RATCHET is pinned at 6; adding a row demands the owner "
+    assert len(LAYER_EXEMPT_RATCHET) == 5, (
+        "LAYER_EXEMPT_RATCHET is pinned at 5; adding a row demands the owner "
         "accept the row's justification in the same commit and lower/raise this "
         "literal deliberately -- an uncommented bump is the evasion this test exists for"
     )

@@ -1440,7 +1440,9 @@ graph LR
     api_admit_router --> service_admit_endpoint
     api_admit_router --> api__depends_singletons
     api_admit_router --> api_caller_auth
+    api_admit_router --> api_dependencies
     api_admit_router --> api_route_layer
+    api_admit_router --> fastapi
     api_caller_auth --> models_caller_identity
     api_caller_auth --> models_error_response
     api_caller_auth --> runtime_metrics

@@ -129,14 +129,6 @@ LAYER_EXEMPT_RATCHET: tuple[ExemptRow, ...] = (
         "/v1/agent-hints",
         "Static agent guidance payload; pure, no store, no egress.",
     ),
-    ExemptRow(
-        "post",
-        "/v1/admit:check_robots=false",
-        "The PURE base admission check is I/O-free by construction (no fetch, no "
-        "egress, no store) and is the recommended pre-flight for first-time agents; "
-        "the robots arm (check_robots=true) is NOT exempt -- it meters through the "
-        "caller's identity and the key-verify throttle.",
-    ),
 )
 
 
