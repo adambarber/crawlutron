@@ -114,3 +114,57 @@ def test_equality_hashing_and_resolve_are_unchanged():
     assert hash(a) == hash(b)
     assert a.resolve("/other") is not None
     assert a.resolve(OUTSIDE) is None
+
+
+_DOT_SEGMENT_CASES = [
+    # literal dot segments
+    ("https://e.com/docs/../secret", "/secret"),
+    ("https://e.com/a/./b", "/a/b"),
+    ("https://e.com/../a", "/a"),
+    # percent-encoded dot segments, both cases
+    ("https://e.com/docs/%2e%2e/secret", "/secret"),
+    ("https://e.com/docs/%2E%2E/secret", "/secret"),
+    # root clamp: '..' above the root clamps, never raises
+    ("https://e.com/%2e%2e/", "/"),
+    ("https://e.com/..", "/"),
+    ("https://e.com/../..", "/"),
+    ("https://e.com/.", "/"),
+    ("https://e.com/%2e", "/"),
+    # partially encoded dot-dot: attacker spellings, all must reach /x
+    ("https://e.com/%2E./x", "/x"),
+    ("https://e.com/%2e./x", "/x"),
+    ("https://e.com/.%2e/x", "/x"),
+    # no double decoding: %25 is not a percent-triad introducer here
+    ("https://e.com/%252e%252e/", "/%252e%252e/"),
+    # %2F is never a path separator
+    ("https://e.com/a/..%2fb", "/a/..%2fb"),
+    ("https://e.com/docs%2Fx", "/docs%2Fx"),
+    # mixed literal + encoded segments
+    ("https://e.com/%2e/%2e%2e/x", "/x"),
+    ("https://e.com/a/%2e%2e/%2e%2e/b", "/b"),
+    # trailing slash preserved; slash-bounded identity stays distinct
+    ("https://e.com/a/%2e", "/a/"),
+    ("https://e.com/docs/", "/docs/"),
+    ("https://e.com/docs", "/docs"),
+    # bare host keeps an empty path, never '/'
+    ("https://e.com", ""),
+]
+
+
+@pytest.mark.parametrize("raw,expected_path", _DOT_SEGMENT_CASES)
+def test_path_applies_rfc_3986_remove_dot_segments(raw, expected_path):
+    """RFC 3986 5.2.4 remove_dot_segments on the path: literal and
+    percent-encoded dot segments collapse, root clamps without raising,
+    %2F and %25 stay literal, trailing slash and bare-host shape are kept."""
+    assert _admitted(raw, policy=UNRESTRICTED).path == expected_path
+
+
+@pytest.mark.parametrize("raw,expected_path", _DOT_SEGMENT_CASES)
+def test_canonicalization_is_idempotent(raw, expected_path):
+    """Dedupe and the cache key on canonical identity, so re-admitting the
+    canonical string must yield the same path and the same object value."""
+    u = _admitted(raw, policy=UNRESTRICTED)
+    again = _admitted(str(u), policy=UNRESTRICTED)
+    assert again.path == u.path == expected_path
+    assert again == u
+    assert hash(again) == hash(u)
