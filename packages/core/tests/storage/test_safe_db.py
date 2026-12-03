@@ -362,11 +362,10 @@ def test_read_rejects_deadline_exceeded(tmp_path) -> None:
         conn.close()
 
 
-def test_txn_read_commits_and_rolls_back(tmp_path) -> None:
-    """The read door commits its snapshot and rolls a failing body back untouched.
+def test_txn_read_leaves_no_transaction_open(tmp_path) -> None:
+    """The read door leaves no transaction open, even when its body raises.
 
-    A write attempted inside the door is refused, and the later write succeeding
-    proves the rollback left no transaction open.
+    Rollback itself is pinned by `test_txn_write_rolls_back_on_exception`.
     """
     db_path = tmp_path / "read_txn.db"
     conn = _connect(db_path)
@@ -388,6 +387,7 @@ def test_txn_read_commits_and_rolls_back(tmp_path) -> None:
         with pytest.raises(ValueError, match="boom"):
             with txn_read(conn2, owner="read.m"):
                 raise ValueError("boom")
+        assert conn2.in_transaction is False
         assert conn2.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 1
         with txn_write(conn2):
             conn2.execute("INSERT INTO t (k, v) VALUES (7, 8)")
