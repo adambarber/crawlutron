@@ -10,9 +10,16 @@ __all__ = ["scope_allows"]
 
 
 def scope_allows(scope: NormalizedUrl | None, candidate: NormalizedUrl) -> bool:
-    """Typed scope check. None is unscoped; otherwise match site and path prefix."""
+    """Typed scope check. None is unscoped; site must match; path is slash-bounded
+    (equality or child-of, never raw prefix)."""
     if scope is None:
         return True
     if candidate.site != scope.site:
         return False
-    return candidate.path.startswith(scope.path)
+    if scope.path == "/":
+        return True
+    if candidate.path == scope.path:
+        return True
+    if scope.path.endswith("/"):
+        return candidate.path.startswith(scope.path)
+    return candidate.path.startswith(scope.path + "/")
