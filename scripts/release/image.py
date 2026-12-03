@@ -1,17 +1,19 @@
-"""Build, smoke-test, and push a container image for the release version.
+"""Build, smoke, and publish one multi-arch image index per release version.
 
-This replaces the `image` job from release.yml. The SBOM is generated here
-(pre-push, rehearsable) and published by the workflow's attest-sbom step.
+Buildx cannot load a multi-arch build, so each platform is built, loaded, and
+smoked from the host before any push; the published index is then read back.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 
 from utils.paths import REPO_ROOT
 
@@ -26,9 +28,19 @@ def _setup_paths() -> pathlib.Path:
 _setup_paths()
 
 from scripts.release._common import _require_env, _run
+from scripts.release.image_manifest import (
+    Document,
+    _arch_reference,
+    _manifest_platforms,
+    _platform_gap,
+)
 from tests._support._image_types import _HasCookies
 
-SBOM_PATH = pathlib.Path("crawlutron-sbom.cdx.json")
+#: The image name every registry publishes under.
+_IMAGE_NAME = "crawlutron"
+
+#: Every platform the release publishes; the index must list exactly these.
+PLATFORMS = ("linux/amd64", "linux/arm64")
 
 #: The console script that names the deployable service app.
 _SERVICE_SCRIPT = "crawlutron-service"
@@ -105,11 +117,15 @@ def _docker_login() -> None:
         sys.exit(3)
 
 
-def _build_image(image: str) -> None:
+def _build_image(image: str, platform: str) -> None:
+    """Build one platform and load it into the daemon so the host can smoke it."""
     build_result = _run(
         [
             "docker",
+            "buildx",
             "build",
+            "--platform",
+            platform,
             "--target",
             "runtime",
             "--load",
@@ -122,8 +138,19 @@ def _build_image(image: str) -> None:
         capture=True,
     )
     if build_result.returncode != 0:
-        print(f"Docker build failed: {build_result.stderr}", file=sys.stderr)
+        print(f"Docker build failed for {platform}: {build_result.stderr}", file=sys.stderr)
         sys.exit(3)
+
+
+def _local_image(native_version: str, platform: str) -> str:
+    """A local-only tag for one platform; it never becomes a release reference."""
+    arch = platform.rsplit("/", 1)[-1]
+    return f"{_IMAGE_NAME}-platform:{native_version.lower()}-{arch}"
+
+
+def _smoke_name(platform: str) -> str:
+    """The container name used while smoking one platform."""
+    return f"{_IMAGE_NAME}-smoke-{platform.rsplit('/', 1)[-1]}"
 
 
 def _run_container(name: str, image: str) -> None:
@@ -251,14 +278,14 @@ def _smoke_image(name: str, image: str, native_version: str) -> None:
     _check_baked_proxy(name)
 
 
-def _generate_sbom(image: str) -> None:
-    """Scan the loaded image with syft; the workflow attests the file post-push."""
+def _generate_sbom(image: str, path: pathlib.Path) -> None:
+    """Scan one platform image with syft; the workflow attests the first platform's file."""
     syft = shutil.which("syft")
     if syft is None:
         print("syft is not installed; the workflow installs it before this script runs", file=sys.stderr)
         sys.exit(3)
     result = subprocess.run(
-        [syft, image, "-o", f"cyclonedx-json={SBOM_PATH}"],
+        [syft, image, "-o", f"cyclonedx-json={path}"],
         capture_output=True,
         text=True,
         check=False,
@@ -268,20 +295,70 @@ def _generate_sbom(image: str) -> None:
         sys.exit(3)
 
 
-def _push_image(image: str) -> str:
-    """Push the smoke-passed image and return its registry digest."""
+def _sbom_path(platform: str) -> pathlib.Path:
+    """The per-platform SBOM file named after its architecture."""
+    arch = platform.rsplit("/", 1)[-1]
+    return pathlib.Path(f"{_IMAGE_NAME}-sbom-{arch}.cdx.json")
+
+
+def _push_image(image: str) -> None:
+    """Push one per-platform image; a refusal aborts before any index exists."""
     push_result = _run(["docker", "push", image], capture=True)
     if push_result.returncode != 0:
         print(f"Docker push failed: {push_result.stderr}", file=sys.stderr)
         sys.exit(4)
 
+
+def _stage_image(local: str, reference: str) -> None:
+    """Point a per-platform registry reference at the locally loaded image."""
+    tag_result = _run(["docker", "tag", local, reference], capture=True)
+    if tag_result.returncode != 0:
+        print(f"Docker tag failed: {tag_result.stderr}", file=sys.stderr)
+        sys.exit(3)
+
+
+def _publish_manifest(reference: str, sources: Sequence[str]) -> None:
+    """Assemble the pushed platform images into one list, then publish it."""
+    create = _run(["docker", "manifest", "create", "--amend", reference, *sources], capture=True)
+    if create.returncode != 0:
+        print(f"Manifest create failed for {reference}: {create.stderr}", file=sys.stderr)
+        sys.exit(4)
+    push = _run(["docker", "manifest", "push", "--purge", reference], capture=True)
+    if push.returncode != 0:
+        print(f"Manifest push failed for {reference}: {push.stderr}", file=sys.stderr)
+        sys.exit(4)
+
+
+def _served_platforms(reference: str) -> frozenset[str]:
+    """The platforms the registry actually serves for a reference, read back raw."""
+    result = _run(
+        ["docker", "buildx", "imagetools", "inspect", "--raw", reference],
+        capture=True,
+    )
+    if result.returncode != 0:
+        print(f"Published manifest inspection failed: {result.stderr}", file=sys.stderr)
+        sys.exit(4)
+    document: Document = json.loads(result.stdout)
+    return _manifest_platforms(document)
+
+
+def _assert_index_platforms(reference: str) -> None:
+    """The registry must serve exactly the declared platforms, or the release refuses."""
+    gap = _platform_gap(_served_platforms(reference), PLATFORMS)
+    if gap:
+        print(f"Manifest {reference} {gap}", file=sys.stderr)
+        sys.exit(4)
+
+
+def _index_digest(reference: str) -> str:
+    """The digest the attestation step signs: the published index, not a platform image."""
     digest_result = _run(
         [
             "docker",
             "buildx",
             "imagetools",
             "inspect",
-            image,
+            reference,
             "--format",
             "{{.Manifest.Digest}}",
         ],
@@ -293,7 +370,22 @@ def _push_image(image: str) -> str:
     return digest_result.stdout.strip()
 
 
-def _export_outputs(digest: str) -> None:
+def _publish(images: tuple[str, ...], local: dict[str, str]) -> str:
+    """Push every platform, then one index per tag; return the primary index digest."""
+    primary = images[0]
+    sources: list[str] = []
+    for platform, local_tag in local.items():
+        staged = _arch_reference(primary, platform)
+        _stage_image(local_tag, staged)
+        _push_image(staged)
+        sources.append(staged)
+    for image in images:
+        _publish_manifest(image, sources)
+        _assert_index_platforms(image)
+    return _index_digest(primary)
+
+
+def _export_outputs(digest: str, sbom_path: pathlib.Path) -> None:
     """Hand the digest and SBOM path to the workflow's attest step."""
     github_output = os.environ.get("GITHUB_OUTPUT")
     if not github_output:
@@ -301,7 +393,7 @@ def _export_outputs(digest: str) -> None:
         sys.exit(2)
     with open(github_output, "a", encoding="utf-8") as out:
         out.write(f"digest={digest}\n")
-        out.write(f"sbom-path={SBOM_PATH}\n")
+        out.write(f"sbom-path={sbom_path}\n")
 
 
 _STABLE_SEMVER = re.compile(r"\d+\.\d+\.\d+")
@@ -333,27 +425,22 @@ def _image_tag(native_version: str, repository_owner: str) -> str:
 def main() -> int:
     native_version, repository_owner = _validate_env()
     images = _image_tags(native_version, repository_owner)
-    name = "crawlutron-smoke"
+    local = {platform: _local_image(native_version, platform) for platform in PLATFORMS}
 
     _docker_login()
-    _build_image(images[0])
+    for platform in PLATFORMS:
+        _build_image(local[platform], platform)
+    for platform in PLATFORMS:
+        try:
+            _smoke_image(_smoke_name(platform), local[platform], native_version)
+        finally:
+            _run(["docker", "rm", "-f", _smoke_name(platform)], capture=True)
+    for platform in PLATFORMS:
+        _generate_sbom(local[platform], _sbom_path(platform))
 
-    try:
-        _smoke_image(name, images[0], native_version)
-    finally:
-        _run(["docker", "rm", "-f", name], capture=True)
-
-    _generate_sbom(images[0])
-    for extra in images[1:]:
-        tag_result = _run(["docker", "tag", images[0], extra], capture=True)
-        if tag_result.returncode != 0:
-            print(f"Docker tag failed: {tag_result.stderr}", file=sys.stderr)
-            sys.exit(3)
-    digest = _push_image(images[0])
-    for image in images[1:]:
-        digest = _push_image(image)
-    _export_outputs(digest)
-    print(f"image built, smoked, SBOMed, and pushed: {images[0]}")
+    digest = _publish(images, local)
+    _export_outputs(digest, _sbom_path(PLATFORMS[0]))
+    print(f"image built, smoked, SBOMed, and published for {', '.join(PLATFORMS)}: {images[0]}")
     return 0
 
 

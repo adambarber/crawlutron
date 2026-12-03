@@ -261,56 +261,57 @@ class TestPushImage:
 
         def runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             calls.append(list(command))
-            if command[1] == "push":
-                return subprocess.CompletedProcess([], 0, "", "sha256:0123456789abcdef")
             return subprocess.CompletedProcess([], 1, "", "manifest unknown: not found")
 
         monkeypatch.setattr(image, "_run", runner)
         with pytest.raises(SystemExit) as refusal:
-            image._push_image("ghcr.io/owner/crawlutron:0.5.2")
+            image._index_digest("ghcr.io/owner/crawlutron:0.5.2")
         assert refusal.value.code == 4
         err = capsys.readouterr().err
         assert "Attestation digest lookup failed" in err
         assert "manifest unknown" in err
-        assert calls[0][1] == "push" and calls[1][1] == "buildx"
+        assert calls[0][1:3] == ["buildx", "imagetools"]
 
 
 class _Done:
     returncode = 0
 
 
-def test_main_tags_and_pushes_every_returned_ref(tmp_path, monkeypatch) -> None:
-    """main() builds images[0], smokes it, then tags and pushes every returned ref."""
+def test_main_builds_and_smokes_every_declared_platform(tmp_path, monkeypatch) -> None:
+    """main() builds and smokes one local tag per platform, then publishes every tag."""
     image = load_script("image")
     monkeypatch.setenv("NATIVE_VERSION", "0.5.2")
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "owner")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "github_output"))
 
-    built: list[str] = []
+    built: list[tuple[str, str]] = []
     smoked: list[str] = []
-    sbommed: list[str] = []
-    pushed: list[str] = []
+    sbommed: list[tuple[str, str]] = []
+    published: list[tuple[str, ...]] = []
 
     tags = image._image_tags("0.5.2", "owner")
 
     monkeypatch.setattr(image, "_docker_login", lambda: None)
-    monkeypatch.setattr(image, "_build_image", lambda ref: built.append(ref))
+    monkeypatch.setattr(image, "_build_image", lambda ref, platform: built.append((ref, platform)))
     monkeypatch.setattr(image, "_smoke_image", lambda name, ref, version: smoked.append(ref))
-    monkeypatch.setattr(image, "_generate_sbom", lambda ref: sbommed.append(ref))
+    monkeypatch.setattr(image, "_generate_sbom", lambda ref, path: sbommed.append((ref, str(path))))
 
-    def _push(ref: str) -> str:
-        pushed.append(ref)
-        return "sha256:0123456789abcdef"
+    def _publish(images: tuple[str, ...], local: dict[str, str]) -> str:
+        published.append(images)
+        return "sha256:x"
 
-    monkeypatch.setattr(image, "_push_image", _push)
-    monkeypatch.setattr(image, "_export_outputs", lambda digest: None)
+    monkeypatch.setattr(image, "_publish", _publish)
+    monkeypatch.setattr(image, "_export_outputs", lambda *_: None)
     monkeypatch.setattr(image, "_run", lambda *args, **kwargs: _Done())
 
     assert image.main() == 0
-    assert built == [tags[0]]
-    assert smoked == [tags[0]]
-    assert sbommed == [tags[0]]
-    assert pushed == list(tags)
+    assert built == [(image._local_image("0.5.2", platform), platform) for platform in image.PLATFORMS]
+    assert smoked == [image._local_image("0.5.2", platform) for platform in image.PLATFORMS]
+    assert sbommed == [
+        (image._local_image("0.5.2", platform), str(image._sbom_path(platform)))
+        for platform in image.PLATFORMS
+    ]
+    assert published == [tags]
 
 
 def _quickstart_section(readme: str) -> str:

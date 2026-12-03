@@ -1,0 +1,27 @@
+{
+  "dependency": "docker/setup-qemu-action",
+  "inputs": {
+    "cache-image": {
+      "default": "true",
+      "description": "Cache binfmt image to GitHub Actions cache backend",
+      "required": false
+    },
+    "image": {
+      "default": "docker.io/tonistiigi/binfmt:latest",
+      "description": "QEMU static binaries Docker image (e.g. tonistiigi/binfmt:latest)",
+      "required": false
+    },
+    "platforms": {
+      "default": "all",
+      "description": "Platforms to install (e.g. arm64,riscv64,arm)",
+      "required": false
+    },
+    "reset": {
+      "default": "false",
+      "description": "Uninstall current emulators before installation",
+      "required": false
+    }
+  },
+  "manifest": "action.yml",
+  "sha": "99012661954931238ded8c8b007157a8430204e1"
+}
