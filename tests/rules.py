@@ -6,7 +6,6 @@ the three halves drift apart."""
 from __future__ import annotations
 
 import ast
-import inspect
 import pathlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -275,24 +274,11 @@ class Rule:
 
     def _assert_probe_drives_detector(self, probe: Callable[[], Sequence[str]]) -> None:
         """Refuse a Direct proof whose probe never calls this rule's detector.
-        A name is not an invocation; only ``self.find`` satisfies it.
-        """
-        # Closure/identity branch: a lambda closes over the detector object;
-        # identity proves invocation; an empty cell reads as _UNBOUND, never it.
+        Only a closure cell whose contents ``is`` self.find proves invocation."""
+        # Closure/identity: a cell whose contents ``is`` self.find proves
+        # invocation; empty cells and module-level probes refuse below.
         closure = getattr(probe, "__closure__", None) or ()
         if any(_bound(cell) is self.find for cell in closure):
-            return
-        # Source-name fallback: a module-level probe names the detector at module
-        # scope; self.find.__name__ is that name, invoked as a bare call.
-        try:
-            source = inspect.getsource(probe)
-        except (OSError, TypeError):
-            raise AssertionError(
-                f"{self.name}: its Direct proof never calls the detector "
-                f"{self.find!r}; a hardcoded list proves the list, not the rule."
-            ) from None
-        name = getattr(self.find, "__name__", None)
-        if name and f"{name}(" in source:
             return
         raise AssertionError(
             f"{self.name}: its Direct proof never calls the detector "
