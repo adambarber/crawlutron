@@ -63,6 +63,8 @@ async def decode_body_off_loop(body: bytes | bytearray | memoryview, content_typ
     A hostile body declaring utf-8 with one bad byte sends the charset detector over
     the whole body; async callers take this door so that cost never blocks the loop.
     """
+    # Unbounded on purpose: the 10 MiB cap measured 0.765 s with the pool capped at
+    # 32, and a decode deadline would report a decode stall as an extraction failure.
     return await asyncio.to_thread(decode_body, body, content_type)
 
 
