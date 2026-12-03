@@ -172,3 +172,31 @@ async def test_large_sitemapindex_scan_runs_off_the_event_loop(monkeypatch):
     assert "_scan_sitemap_text" in seen, (
         f"the large sitemapindex scan ran on the event loop (to_thread saw: {seen})"
     )
+
+
+async def test_hostile_lastmod_whitespace_run_does_not_exhaust_match_budget():
+    """A whitespace run with no closing tag must not exhaust the match budget."""
+    body = "<lastmod>" + " " * 20_000
+    fetcher = _sitemap_fetcher(body)
+    url = canonical("http://x.test/sitemap.xml")
+    try:
+        pairs = await fetch_sitemap_urls(
+            fetcher, url, 30_000, max_urls=10, host_policy=UNRESTRICTED_HOST_POLICY
+        )
+    finally:
+        SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+    assert pairs == set()
+
+
+async def test_lastmod_padded_content_normalized_by_caller_strip():
+    """<lastmod>  2026-01-01  </lastmod> yields the stripped value via the caller."""
+    body = "<url><loc>http://x.test/a</loc><lastmod>  2026-01-01  </lastmod></url>"
+    pairs = await _walk(body, 10)
+    assert pairs == {("http://x.test/a", "2026-01-01")}
+
+
+async def test_lastmod_empty_still_no_match():
+    """<lastmod></lastmod> yields None, same as no lastmod tag."""
+    body = "<url><loc>http://x.test/a</loc><lastmod></lastmod></url>"
+    pairs = await _walk(body, 10)
+    assert pairs == {("http://x.test/a", None)}
