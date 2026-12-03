@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 def retention_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> RetentionFields:
     """Retention windows, refused when out of range instead of silently clamped.
 
-    Tombstone grace and terminal-job retention are separate operator knobs that
-    read from the same ``CRAWLUTRON_RETENTION_*`` family.
+    Grace 0 reclaims already-deleted tombstones now; a 0 terminal window would
+    erase live audit rows, so its lower bound is one second.
     """
     return {
         "retention_sweep_grace_seconds": get_mapping_int(
@@ -38,9 +38,9 @@ def retention_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> R
             source,
             "CRAWLUTRON_TERMINAL_JOB_RETENTION_SECONDS",
             cls.terminal_job_retention_seconds,
-            lo=0,
+            lo=1,
             hi=MAX_TOMBSTONE_GRACE_SECONDS,
-            validate=in_range(0, MAX_TOMBSTONE_GRACE_SECONDS),
+            validate=in_range(1, MAX_TOMBSTONE_GRACE_SECONDS),
             validate_event="operator_terminal_retention_out_of_range",
         ),
     }
