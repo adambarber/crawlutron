@@ -11,7 +11,7 @@ from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_mcp.registry import TOOL_SPECS
-from scripts import module_graph
+from scripts import gen_gate_exemptions, module_graph
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -357,3 +357,28 @@ def test_deleted_extraction_value_gate_bites_a_source_value():
     planted = 'EXTRACTION_TRAFILATURA: str = "trafilatura"'
     offenders = _deleted_text_offenders(planted, "packages/core/src/crawlutron/vocabulary/extraction.py")
     assert any("revived deleted extraction value" in hit for hit in offenders), offenders
+
+
+def test_gate_exemption_live_matches_generator():
+    """The committed live inventory must equal what the generator produces."""
+    assert not (failures := _gate_exemption_offenders(_read("docs/gate-exemption-live.md"))), "; ".join(
+        failures
+    )
+
+
+def test_gate_exemption_live_bites_a_stale_row(tmp_path: pathlib.Path):
+    """A hand-added row that the generator does not produce must red the gate."""
+    committed = _read("docs/gate-exemption-live.md")
+    planted = committed + "\n| `ghost-rule` | `ghost.py` | skip (path-keyed) | hand-typed row |"
+    offenders = _gate_exemption_offenders(planted)
+    assert offenders and any("differs from the generated" in hit for hit in offenders), offenders
+
+
+def _gate_exemption_offenders(text: str) -> list[str]:
+    generated = gen_gate_exemptions.render()
+    if text != generated:
+        return [
+            "docs/gate-exemption-live.md: committed doc differs from the generated live "
+            "inventory; re-run scripts/gen_gate_exemptions.py --render"
+        ]
+    return []
