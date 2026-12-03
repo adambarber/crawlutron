@@ -266,20 +266,28 @@ def _check_bare_symbol(name: str, candidate: str, symbols: dict[str, frozenset[s
     return [f"{name}: `{candidate}` names no app symbol"]
 
 
-def _ghost_citation_probe() -> list[str]:
-    """A synthetic doc citing one ghost module and one ghost bare symbol."""
-    with tempfile.TemporaryDirectory() as directory:
-        root = pathlib.Path(directory)
-        (root / "CONTRIBUTING.md").write_text(
-            "See ``crawlutron/ghost_module.configure_service_logging``.\n"
-            "And ``_ghost_symbol`` is also gone.\n",
-            encoding="utf-8",
-        )
-        return _doc_symbol_offenders(
-            root=root,
-            documents=["CONTRIBUTING.md"],
-            symbols=_app_symbol_definitions(),
-        )
+def _make_ghost_citation_probe():
+    detector = _doc_symbol_offenders
+
+    def probe() -> list[str]:
+        """A synthetic doc citing one ghost module and one ghost bare symbol."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "CONTRIBUTING.md").write_text(
+                "See ``crawlutron/ghost_module.configure_service_logging``.\n"
+                "And ``_ghost_symbol`` is also gone.\n",
+                encoding="utf-8",
+            )
+            return detector(
+                root=root,
+                documents=["CONTRIBUTING.md"],
+                symbols=_app_symbol_definitions(),
+            )
+
+    return probe
+
+
+_ghost_citation_probe = _make_ghost_citation_probe()
 
 
 DOC_SYMBOLS_RESOLVE_TO_DEFINITIONS = Rule(

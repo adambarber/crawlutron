@@ -16,6 +16,10 @@ from tests.chokepoint_walks import app_trees
 #: Where a bite proof's synthetic module is pretended to live.
 _SYNTHETIC = APP_ROOT / "_synthetic.py"
 
+#: A closure cell whose name was never bound reads as this sentinel, so an
+#: empty cell can never compare equal to a real detector object.
+_UNBOUND = object()
+
 #: ``(tree, path, **per_module) -> offender strings``.
 Detector = Callable[..., Iterable[str]]
 
@@ -90,6 +94,17 @@ def _relative(path: pathlib.Path) -> str:
         return relative_posix(path)
     except ValueError:
         return path.as_posix()
+
+
+def _bound(cell) -> object:
+    """The value a closure cell holds, or _UNBOUND when it was never bound.
+
+    ``cell.cell_contents`` raises ValueError on an empty cell; that must read
+    as "not the detector", never crash the refusal."""
+    try:
+        return cell.cell_contents
+    except ValueError:
+        return _UNBOUND
 
 
 @dataclass(frozen=True)
@@ -240,6 +255,7 @@ class Rule:
 
     def _check_direct(self, proof: Direct) -> None:
         """Run a file-reading detector's proof and name what it owed."""
+        self._assert_probe_drives_detector(proof.probe)
         found = list(proof.probe())
         if not found:
             raise AssertionError(
@@ -255,6 +271,19 @@ class Rule:
             raise AssertionError(
                 f"{self.name}: no direct-proof offender says {proof.marker!r}; got {found!r}"
             )
+
+    def _assert_probe_drives_detector(self, probe: Callable[[], Sequence[str]]) -> None:
+        """Refuse a Direct proof whose probe never calls this rule's detector.
+        Only a closure cell whose contents ``is`` self.find proves invocation."""
+        # Closure/identity: a cell whose contents ``is`` self.find proves
+        # invocation; empty cells and module-level probes refuse below.
+        closure = getattr(probe, "__closure__", None) or ()
+        if any(_bound(cell) is self.find for cell in closure):
+            return
+        raise AssertionError(
+            f"{self.name}: its Direct proof never calls the detector "
+            f"{self.find!r}; a hardcoded list proves the list, not the rule."
+        )
 
     def _check_bites_proof(self, proof: Bites) -> None:
         found = self.offenders(self._parse(proof.source, kind="bite"), self._where(proof))
