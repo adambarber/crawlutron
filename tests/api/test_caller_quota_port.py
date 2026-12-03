@@ -58,7 +58,7 @@ async def test_a_substituted_port_answers_the_crawl_door(tmp_path):
 
 async def test_a_substituted_port_answers_the_mcp_crawl_door(tmp_path):
     """The MCP crawl door admits through the same injected port."""
-    from tests.mcp.test_mcp import _META, _body, _headers
+    from tests._mcp_wire_helpers import _META, _body, _headers
 
     double = _RecordingAdmission()
     async with _ported_client(tmp_path, double) as (client, store, results, keys):

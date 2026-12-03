@@ -20,7 +20,7 @@ from crawlutron.service.store_shutdown import close_app_stores
 from crawlutron_rest.api.route_layer import ANONYMOUS_METERED, LAYER_EXEMPT_RATCHET, ExemptRow
 from crawlutron_rest.api.router_registry import ROUTER_MODULES
 from tests._app_factory import fresh_app, serve_fresh_app
-from tests.invariants.test_route_layer import _offender_module
+from tests.invariants._route_layer_helpers import _offender_module
 
 
 def _guarded_keys() -> set[tuple[str, str]]:

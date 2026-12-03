@@ -8,8 +8,8 @@ import tomllib
 from pathlib import Path
 
 from tests._ci_contract import workflow_files
+from tests._workflow_documents import _live_documents
 from tests.chokepoint_paths import REPO_ROOT
-from tests.invariants.test_doc_contracts import _live_documents
 
 _MANIFEST = REPO_ROOT / ".release-please-manifest.json"
 _PROJECT = REPO_ROOT / "pyproject.toml"

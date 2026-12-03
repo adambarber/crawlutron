@@ -16,7 +16,7 @@ from tests._clocks import Timeline
 from tests._fetch_doubles import make_fetch
 from tests._fetcher_factories import ScriptedTransport
 from tests._policy_factories import canonical
-from tests.transport.test_redirect_walker import _CookieStore
+from tests._redirect_walker_helpers import _CookieStore
 
 ORIGINAL = canonical("http://a.com/x")
 TARGET = canonical("http://a.com/y")

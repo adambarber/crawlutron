@@ -52,6 +52,8 @@ class _UrljoinRuleKwargs(TypedDict, total=False):
     excludes: frozenset[str]
     clean: Callable[[], Sequence[str | Silent]]
     scope: Callable[..., Iterable[tuple[pathlib.Path, ast.Module]]]
+    allow_empty: bool
+    empty_reason: str
 
 
 def _urljoin_rule(**overrides: Unpack[_UrljoinRuleKwargs]) -> Rule:
@@ -287,7 +289,14 @@ class TestRuleScope:
         self._planted(tmp_path, "def f(a, b):\n    return urljoin(a, b)\n")
         empty = tmp_path / "clean"
         empty.mkdir()
-        Registry((_urljoin_rule(scope=lambda *, exclude: trees_under(empty)),)).check_all_clean()
+        rule = _urljoin_rule(
+            scope=lambda *, exclude: trees_under(empty),
+            allow_empty=True,
+            empty_reason=(
+                "scope is an empty directory used only to test that violations outside it are not reported"
+            ),
+        )
+        Registry((rule,)).check_all_clean()
 
     def test_the_exclude_set_reaches_the_scope_walker(self, tmp_path):
         """A scope that is handed an empty exclude set cannot honour one.

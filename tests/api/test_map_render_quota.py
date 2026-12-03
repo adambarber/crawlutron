@@ -5,23 +5,8 @@ through the public HTTP surface (the prior cycle had only a live probe)."""
 
 from __future__ import annotations
 
-import contextlib
-from pathlib import Path
-
-from crawlutron_rest.api.identity_router import router as identity_router
-from crawlutron_rest.api.keys_router import router as keys_router
 from tests._async_harnesses import expect_quota_refused, issue_key
-from tests._quota_harness import service_client
-
-
-@contextlib.asynccontextmanager
-async def _map_render_client(tmp_path: Path):
-    """Isolated app serving map, render, and keys routers over one register."""
-    async with service_client(
-        tmp_path,
-        routers={"doors": identity_router, "keys": keys_router},
-    ) as (client, job_store, keys):
-        yield client
+from tests._map_render_helpers import _map_render_client
 
 
 def _map_body(*, max_pages: int) -> dict[str, object]:

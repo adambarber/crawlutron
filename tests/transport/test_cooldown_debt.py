@@ -2,10 +2,10 @@
 against itself, and the breaker park stamps its own capped debt on the same field.
 """
 
+from tests._breaker_park_helpers import _task
 from tests._clocks import parking_clock
 from tests._result_builders import engine_result
 from tests._scheduler_doubles import engine_envelope, make_scheduler, trip_circuit
-from tests.transport.test_breaker_park import _task
 
 
 async def test_breaker_park_never_truncates_a_longer_429_window(monkeypatch):

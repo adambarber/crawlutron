@@ -7,7 +7,7 @@ import logging
 import crawlutron_mcp.server as server_mod
 from crawlutron.models.json_value import JsonValue
 from crawlutron_mcp.server import handle_mcp_request
-from tests.mcp.test_mcp import _META, _PROTOCOL_VERSION
+from tests._mcp_wire_helpers import _META, _PROTOCOL_VERSION
 
 
 def _raise_unhandled(*args, **kwargs):

@@ -68,7 +68,7 @@ def test_every_owner_registers_and_none_exports_the_pair() -> None:
     """The registry is the declaration: a module with the reset shape must register,
     and no app module may export the hand-copied pair -- the seam is the only door.
     """
-    from tests.invariants.test_reset_family import _hand_copied_pair_offenders
+    from tests.invariants._reset_helpers import _hand_copied_pair_offenders
 
     offenders = _hand_copied_pair_offenders()
     assert not offenders, (
@@ -207,7 +207,7 @@ def test_one_sweep_clears_a_core_owner_and_a_leaf_owner() -> None:
 
 def test_no_straggler_defines_the_pair() -> None:
     """No app module may keep its own copy of the reset pair; the definition is shared."""
-    from tests.invariants.test_reset_family import _hand_copied_pair_offenders
+    from tests.invariants._reset_helpers import _hand_copied_pair_offenders
 
     offenders = _hand_copied_pair_offenders()
     assert not offenders, f"modules still defining the hand-copied pair: {offenders}"
