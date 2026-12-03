@@ -14,8 +14,8 @@ from crawlutron.service.admit_endpoint import admit_url
 from crawlutron_rest.api._depends_singletons import settings_dep
 from crawlutron_rest.api.caller_auth import quota_denials
 from crawlutron_rest.api.dependencies import (
-    AdmissionDep,
     CallerDep,
+    get_caller_quota,
     get_concurrency_tracker,
     get_job_store,
     get_tracking,
@@ -45,7 +45,6 @@ router = guarded_router(tags=["Crawler"])
 async def admit(
     payload: AdmitRequest,
     caller: CallerDep,
-    admission: AdmissionDep,
     request: Request,
     settings=settings_dep,
 ) -> AdmitResponse:
@@ -56,6 +55,7 @@ async def admit(
     """
     if not (payload.check_robots and caller.authenticated):
         return await admit_url(payload, settings=settings)
+    admission = get_caller_quota(request)
     tracking = get_tracking(request, get_job_store(request), get_concurrency_tracker(request))
     async with admission.admit(caller, 0, tracking=tracking):
         return await admit_url(payload, settings=settings)
