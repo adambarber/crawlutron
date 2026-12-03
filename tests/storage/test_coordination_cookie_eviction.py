@@ -180,10 +180,33 @@ def test_merge_without_a_key_succeeds_unpersisted_and_counts_the_refusal(
 
         assert store.load("", "example.com") == {}
         assert store.refused_writes == 2
-        assert isinstance(store.last_refusal, CookiePersistenceRefused)
+        assert type(store.last_refusal) is CookiePersistenceRefused
 
     warned = [record for record in caplog.records if "cookie persistence refused" in record.getMessage()]
     assert len(warned) == 1, "the refusal warns once per store, not once per merge"
+
+
+def test_the_second_ingest_door_refuses_identically_and_a_keyed_store_does_not(
+    tmp_path: Path,
+) -> None:
+    """``put`` refuses like ``merge``; a keyed store records no refusal at all.
+
+    Both directions are pinned: the guard must name the refusal type exactly, and
+    it must stay quiet on the healthy path (a guard that fires on success is hollow).
+    """
+    with closing(SharedCookieStore(tmp_path / "cookies.db")) as store:
+        store.put("", "example.com", {"session": "SECRET123"})
+
+        assert store.load("", "example.com") == {}
+        assert store.refused_writes == 1
+        assert type(store.last_refusal) is CookiePersistenceRefused
+
+    with closing(SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")) as keyed:
+        keyed.put("", "example.com", {"session": "SECRET123"})
+
+        assert keyed.load("", "example.com") == {"session": "SECRET123"}
+        assert keyed.refused_writes == 0
+        assert keyed.last_refusal is None
 
 
 def test_legacy_plaintext_row_reads_empty_without_crash(tmp_path: Path) -> None:
