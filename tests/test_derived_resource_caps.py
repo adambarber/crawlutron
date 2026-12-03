@@ -7,7 +7,9 @@ width comes from the host, and that an out-of-range value is refused at the edge
 from __future__ import annotations
 
 import asyncio
+import importlib
 import types
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 import pytest
@@ -17,6 +19,11 @@ import crawlutron.runtime.resource_budget as rb
 from crawlutron.config.settings import CrawlerSettings
 
 _GIB = 1024**3
+
+#: The browser RAM weight's declared bounds, pinned as literals: a test that
+#: recomputed them from the module would agree with any mistake the module made.
+_WEIGHT_FLOOR = 64 * 1024 * 1024
+_WEIGHT_DEFAULT = 700 * 1024 * 1024
 
 
 @dataclass
@@ -36,6 +43,79 @@ def _host(monkeypatch: pytest.MonkeyPatch, *, cpus: float, ram: int) -> None:
 def _single_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "")
     monkeypatch.setenv("CRAWLUTRON_WORKERS", "1")
+
+
+@pytest.fixture
+def browser_ram_weight(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Rebuild the import-time RAM weight from the environment; restore it after."""
+
+    def apply(raw: str) -> None:
+        monkeypatch.setenv("CRAWLUTRON_BROWSER_RAM_BYTES", raw)
+        importlib.reload(rb)
+        importlib.reload(rp)
+
+    yield apply
+    monkeypatch.delenv("CRAWLUTRON_BROWSER_RAM_BYTES", raising=False)
+    importlib.reload(rb)
+    importlib.reload(rp)
+
+
+def test_a_zero_browser_ram_weight_is_refused_not_divided_by(
+    browser_ram_weight: Callable[[str], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Zero is not a legal weight: it divides the pool derivation by zero at startup."""
+    with caplog.at_level("WARNING"):
+        browser_ram_weight("0")
+    assert CrawlerSettings().global_concurrency >= 1
+    assert rb.BROWSER_RSS_BYTES == _WEIGHT_DEFAULT
+    assert "browser_ram_budget_out_of_range" in caplog.text
+    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=4.0) == 5
+
+
+def test_a_negative_browser_ram_weight_is_refused_the_same_way(
+    browser_ram_weight: Callable[[str], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The same refusal from below: a negative weight is not a tighter budget."""
+    with caplog.at_level("WARNING"):
+        browser_ram_weight("-1")
+    assert rb.BROWSER_RSS_BYTES == _WEIGHT_DEFAULT
+    assert "browser_ram_budget_out_of_range" in caplog.text
+
+
+def test_a_tiny_legal_weight_yields_a_cpu_bounded_fleet(
+    browser_ram_weight: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The floor is legal and still cannot promise thousands of renderers."""
+    browser_ram_weight(str(_WEIGHT_FLOOR))
+    _single_worker(monkeypatch)
+    _host(monkeypatch, cpus=4.0, ram=8 * _GIB)
+    assert rb.BROWSER_RSS_BYTES == _WEIGHT_FLOOR
+    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=4.0) == 8
+    assert rp.derive_browser_pool_size(8 * _GIB) == 8
+
+
+def test_an_unset_weight_keeps_the_documented_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unset is not zero: the default weight is the measured one."""
+    monkeypatch.delenv("CRAWLUTRON_BROWSER_RAM_BYTES", raising=False)
+    importlib.reload(rb)
+    importlib.reload(rp)
+    assert rb.BROWSER_RSS_BYTES == _WEIGHT_DEFAULT
+
+
+def test_a_normal_weight_is_unchanged(browser_ram_weight: Callable[[str], None]) -> None:
+    """A value inside the bounds passes through untouched."""
+    browser_ram_weight("1048576000")
+    assert rb.BROWSER_RSS_BYTES == 1048576000
+    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=32.0) == 4
+
+
+@pytest.mark.parametrize("raw", ["inf", "nan", "1e400"], ids=["inf", "nan", "overflow"])
+def test_a_non_finite_weight_is_refused(browser_ram_weight: Callable[[str], None], raw: str) -> None:
+    """An unrepresentable weight falls back rather than becoming a float in an int slot."""
+    browser_ram_weight(raw)
+    assert rb.BROWSER_RSS_BYTES == _WEIGHT_DEFAULT
 
 
 def test_a_big_host_grows_the_browser_pool_past_four(monkeypatch: pytest.MonkeyPatch) -> None:

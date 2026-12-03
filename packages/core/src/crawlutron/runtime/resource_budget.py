@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 
-from crawlutron.config.env import get_env_float, get_env_int
+from crawlutron.config.env import get_env_float, get_env_int, in_range
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from crawlutron_admit.sensing.pressure_probes import read_cpu_quota
 
@@ -30,8 +30,21 @@ __all__ = [
     "worker_count",
 ]
 
+#: One renderer's RSS is a bandwidth, not a free parameter: below the floor is a
+#: units mistake (700 meaning MB reads as 700 bytes), above it is no renderer.
+_BROWSER_RSS_FLOOR_BYTES = 64 * 1024 * 1024
+_BROWSER_RSS_CEILING_BYTES = 4 * 1024 * 1024 * 1024
+
 #: One renderer's RSS: the pool's RAM weight (admission uses its own task weight).
-BROWSER_RSS_BYTES = get_env_int("CRAWLUTRON_BROWSER_RAM_BYTES", 700 * 1024 * 1024)
+#: Out of band it is refused by name, never clamped: zero would divide the pool.
+BROWSER_RSS_BYTES = get_env_int(
+    "CRAWLUTRON_BROWSER_RAM_BYTES",
+    700 * 1024 * 1024,
+    lo=_BROWSER_RSS_FLOOR_BYTES,
+    hi=_BROWSER_RSS_CEILING_BYTES,
+    validate=in_range(_BROWSER_RSS_FLOOR_BYTES, _BROWSER_RSS_CEILING_BYTES),
+    validate_event="browser_ram_budget_out_of_range",
+)
 #: The share of the container limit the browser fleet may budget.
 BROWSER_RAM_FRACTION = get_env_float("CRAWLUTRON_BROWSER_RAM_FRACTION", 0.5, lo=0.0, hi=1.0)
 #: A browser fleet floor: one renderer is always affordable, never zero.
