@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import itertools
 import json
 import sqlite3
@@ -17,7 +18,9 @@ from crawlutron.storage.coordination_cookies import SharedCookieStore
 def test_merge_keeps_newest_host_at_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """With identical clocks, the lexically smallest host is the eviction victim."""
     monkeypatch.setattr(coordination_cookies.time, "time", lambda: 1000.0)
-    with closing(SharedCookieStore(tmp_path / "cookies.db", max_hosts=2)) as store:
+    with closing(
+        SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_hosts=2)
+    ) as store:
         for host in ("a.example", "b.example"):
             store.merge("", host, {"sid": host})
 
@@ -30,7 +33,9 @@ def test_merge_evicts_the_least_recently_used_host(tmp_path: Path, monkeypatch: 
     """Touching an old slot moves it past the retention boundary, not into it."""
     clocks = itertools.count(1000.0, 1.0)
     monkeypatch.setattr(coordination_cookies.time, "time", lambda: next(clocks))
-    with closing(SharedCookieStore(tmp_path / "cookies.db", max_hosts=2)) as store:
+    with closing(
+        SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_hosts=2)
+    ) as store:
         store.merge("", "a.example", {"sid": "a"})
         store.merge("", "b.example", {"sid": "b"})
         store.merge("", "a.example", {"sid": "a2"})
@@ -50,7 +55,9 @@ def test_merge_bounds_one_slot_to_the_byte_cap(tmp_path: Path) -> None:
 
     The newest cookie wins the budget: the older oversized slot is evicted.
     """
-    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=400)) as store:
+    with closing(
+        SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_slot_bytes=400)
+    ) as store:
         store.merge("", "example.com", {"old": "x" * 200})
 
         store.merge("", "example.com", {"new": "y" * 200})
@@ -61,7 +68,9 @@ def test_merge_bounds_one_slot_to_the_byte_cap(tmp_path: Path) -> None:
 
 def test_merge_refuses_a_cookie_larger_than_the_slot_cap(tmp_path: Path) -> None:
     """An oversized single cookie is refused; the live slot is not wiped for it."""
-    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=64)) as store:
+    with closing(
+        SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_slot_bytes=64)
+    ) as store:
         store.merge("", "example.com", {"ok": "1"})
 
         store.merge("", "example.com", {"huge": "z" * 1024})
@@ -75,15 +84,14 @@ def test_load_bounds_an_oversized_directly_inserted_slot_and_reports_it(tmp_path
     load() must never return more than the slot byte cap, and it must surface
     that bounding happened rather than silently truncating.
     """
-    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=100)) as store:
-        conn = sqlite3.connect(tmp_path / "cookies.db")
-        conn.execute(
-            "INSERT INTO coordination_cookies (namespace, host, payload, touched_at) VALUES (?, ?, ?, ?)",
-            ("", "example.com", json.dumps({"huge": "z" * 1000}), 1000.0),
-        )
-        conn.commit()
-        conn.close()
+    with closing(
+        SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_slot_bytes=10000)
+    ) as writer:
+        writer.merge("", "example.com", {"huge": "z" * 1000})
 
+    with closing(
+        SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_slot_bytes=100)
+    ) as store:
         result = store.load("", "example.com")
 
         assert len(json.dumps(result).encode("utf-8")) <= 100
@@ -92,10 +100,93 @@ def test_load_bounds_an_oversized_directly_inserted_slot_and_reports_it(tmp_path
 
 def test_load_within_budget_does_not_set_bounded_flag(tmp_path: Path) -> None:
     """A slot that fits the budget is returned unchanged, flag unset."""
-    with closing(SharedCookieStore(tmp_path / "cookies.db", max_slot_bytes=1000)) as store:
+    with closing(
+        SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_slot_bytes=1000)
+    ) as store:
         store.merge("", "example.com", {"small": "v"})
 
         result = store.load("", "example.com")
 
         assert result == {"small": "v"}
         assert store.last_load_bounded is False
+
+
+def test_encrypted_slot_keeps_the_secret_out_of_db_bytes(tmp_path: Path) -> None:
+    """A Set-Cookie secret must never appear verbatim in the DB file bytes (#1531).
+    Grepping the raw bytes is the assertion; SQLite stages writes in its WAL, so
+    the WAL is checkpointed into the main db before scanning.
+    """
+    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
+    store.merge("", "example.com", {"session": "SECRET123"})
+    conn = sqlite3.connect(tmp_path / "cookies.db")
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+
+    for suffix in ("", "-wal", "-shm"):
+        candidate = tmp_path / f"cookies.db{suffix}"
+        if candidate.exists():
+            with open(candidate, "rb") as fh:
+                assert b"SECRET123" not in fh.read()
+
+
+def test_write_then_read_same_key_round_trips_exactly(tmp_path: Path) -> None:
+    """The write door encrypts and the read door decrypts; same key round-trips."""
+    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
+    store.merge("", "example.com", {"session": "SECRET123", "theme": "dark"})
+
+    assert store.load("", "example.com") == {"session": "SECRET123", "theme": "dark"}
+
+
+def test_write_then_read_different_key_fails_closed(tmp_path: Path) -> None:
+    """Decryption under a different key yields an emptied jar, never garbage."""
+    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="key-a")
+    store.merge("", "example.com", {"session": "SECRET123"})
+
+    other = SharedCookieStore(tmp_path / "cookies.db", encryption_key="key-b")
+    assert other.load("", "example.com") == {}
+
+
+def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
+    """A flipped ciphertext byte fails closed: emptied jar, no crash escaping as a 500."""
+    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
+    store.merge("", "example.com", {"session": "SECRET123"})
+
+    conn = sqlite3.connect(tmp_path / "cookies.db")
+    row = conn.execute("SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)).fetchone()
+    frame = bytearray(base64.b64decode(row[0]))
+    # Offset 65 is the first ciphertext byte (version 1 + salt 16 + nonce 16 + tag 32).
+    frame[65] ^= 0xFF
+    conn.execute(
+        "UPDATE coordination_cookies SET payload = ? WHERE host = ?",
+        (base64.b64encode(bytes(frame)).decode("ascii"), "example.com"),
+    )
+    conn.commit()
+    conn.close()
+
+    assert store.load("", "example.com") == {}
+
+
+def test_no_key_configured_refuses_to_persist(tmp_path: Path) -> None:
+    """Without a configured key, merge refuses to persist rather than store verbatim (#1531 ruling)."""
+    store = SharedCookieStore(tmp_path / "cookies.db")
+    raised = False
+    try:
+        store.merge("", "example.com", {"session": "SECRET123"})
+    except Exception:
+        raised = True
+    assert raised, "merge without a key must refuse, not store plaintext"
+    assert store.load("", "example.com") == {}
+
+
+def test_legacy_plaintext_row_reads_empty_without_crash(tmp_path: Path) -> None:
+    """An existing plaintext row must not crash the new reader: fail closed to {} (#1531 migration)."""
+    store = SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
+    conn = sqlite3.connect(tmp_path / "cookies.db")
+    conn.execute(
+        "INSERT INTO coordination_cookies (namespace, host, payload, touched_at) VALUES (?, ?, ?, ?)",
+        ("", "example.com", '{"session": "SECRET123"}', 1000.0),
+    )
+    conn.commit()
+    conn.close()
+
+    assert store.load("", "example.com") == {}

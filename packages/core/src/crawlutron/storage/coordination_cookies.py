@@ -1,12 +1,16 @@
 """Cross-process shared cookie storage.
 
-A shared table beats the old replace-everything file (last-writer-wins lost updates):
-``merge`` writes back the union in one transaction; ``touched_at`` carries the LRU clock for eviction.
+``merge`` unions cookie slots in one transaction; ``touched_at`` drives LRU eviction.
+Payloads encrypt at rest with a configured key; without one, writes refuse to persist.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
+import os
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -19,6 +23,19 @@ from crawlutron.transport.cookie_store import DEFAULT_MAX_SLOT_BYTES, bound_slot
 __all__ = ["DEFAULT_MAX_HOSTS_PER_NAMESPACE", "SharedCookieStore"]
 
 DEFAULT_MAX_HOSTS_PER_NAMESPACE = 1024
+
+# Framing for an encrypted payload: version byte + salt + nonce + HMAC tag + ciphertext,
+# base64-encoded so the binary frame survives a TEXT column intact.
+_COOKIE_VERSION = b"\x01"
+_COOKIE_SALT_LEN = 16
+_COOKIE_NONCE_LEN = 16
+_COOKIE_TAG_LEN = 32
+_COOKIE_KEY_LEN = 32
+_COOKIE_PBKDF2_ITERATIONS = 100_000
+
+
+class _CookieCryptoError(Exception):
+    """Raised when cookie persistence cannot be encrypted safely."""
 
 
 class SharedCookieStore(CoordinationStore):
@@ -36,11 +53,81 @@ class SharedCookieStore(CoordinationStore):
         *,
         max_hosts: int = DEFAULT_MAX_HOSTS_PER_NAMESPACE,
         max_slot_bytes: int = DEFAULT_MAX_SLOT_BYTES,
+        encryption_key: str = "",
     ) -> None:
         super().__init__(db_path)
         self._max_hosts = max(1, int(max_hosts))
         self._max_slot_bytes = max(2, int(max_slot_bytes))
+        self._encryption_key = encryption_key
         self.last_load_bounded = False
+        self._enc_key: bytes | None = None
+        self._mac_key: bytes | None = None
+        if encryption_key:
+            derived = self._derive_keys(encryption_key)
+            self._enc_key, self._mac_key = derived
+
+    def _derive_keys(self, key: str) -> tuple[bytes, bytes]:
+        """Derive (encryption, MAC) subkeys from the configured cookie key."""
+        material = hashlib.pbkdf2_hmac(
+            "sha256", key.encode("utf-8"), b"crawlutron-cookie-v1", _COOKIE_PBKDF2_ITERATIONS, dklen=64
+        )
+        return material[:_COOKIE_KEY_LEN], material[_COOKIE_KEY_LEN:]
+
+    def _keystream(self, key: bytes, nonce: bytes, length: int) -> bytes:
+        """HMAC-SHA256 counter-mode keystream; XOR with plaintext for encryption."""
+        out = bytearray()
+        counter = 0
+        while len(out) < length:
+            block = hmac.new(key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest()
+            out.extend(block)
+            counter += 1
+        return bytes(out[:length])
+
+    def _encrypt(self, payload: str) -> str:
+        """Encrypt one serialized slot; raises when no key is configured."""
+        enc_key = self._enc_key
+        mac_key = self._mac_key
+        if enc_key is None or mac_key is None:
+            raise _CookieCryptoError("cookie persistence requires a configured encryption key")
+        salt = os.urandom(_COOKIE_SALT_LEN)
+        nonce = os.urandom(_COOKIE_NONCE_LEN)
+        plaintext = payload.encode("utf-8")
+        keystream = self._keystream(enc_key, nonce, len(plaintext))
+        ciphertext = bytes(a ^ b for a, b in zip(plaintext, keystream, strict=True))
+        tag = hmac.new(mac_key, salt + nonce + ciphertext, hashlib.sha256).digest()
+        frame = _COOKIE_VERSION + salt + nonce + tag + ciphertext
+        return base64.b64encode(frame).decode("ascii")
+
+    def _decode(self, payload: str) -> dict[str, str]:
+        """Decode one stored slot; any undecryptable or legacy row yields an emptied jar."""
+        try:
+            data = base64.b64decode(payload)
+        except ValueError:
+            return {}
+        if not data or data[0:1] != _COOKIE_VERSION:
+            return {}  # legacy plaintext row: fail closed, never trust it
+        if len(data) < 1 + _COOKIE_SALT_LEN + _COOKIE_NONCE_LEN + _COOKIE_TAG_LEN:
+            return {}
+        cut = 1 + _COOKIE_SALT_LEN
+        salt = data[1:cut]
+        nonce = data[cut : cut + _COOKIE_NONCE_LEN]
+        tag_start = cut + _COOKIE_NONCE_LEN
+        tag = data[tag_start : tag_start + _COOKIE_TAG_LEN]
+        ciphertext = data[tag_start + _COOKIE_TAG_LEN :]
+        enc_key = self._enc_key
+        mac_key = self._mac_key
+        if enc_key is None or mac_key is None:
+            return {}  # no key: cannot trust any stored bytes
+        expected = hmac.new(mac_key, salt + nonce + ciphertext, hashlib.sha256).digest()
+        if not hmac.compare_digest(expected, tag):
+            return {}
+        keystream = self._keystream(enc_key, nonce, len(ciphertext))
+        plaintext = bytes(a ^ b for a, b in zip(ciphertext, keystream, strict=True))
+        try:
+            decoded = json.loads(plaintext.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return {}
+        return {str(k): str(v) for k, v in decoded.items()} if isinstance(decoded, dict) else {}
 
     def load(self, namespace: str, host: str) -> dict[str, str]:
         """Return the cookies for one slot under self._lock.
@@ -79,7 +166,7 @@ class SharedCookieStore(CoordinationStore):
                 # Updated names move to the tail: the newest write wins the byte budget.
                 merged = {name: value for name, value in existing.items() if name not in cookies}
                 merged.update(cookies)
-                payload = json.dumps(bound_slot(merged, self._max_slot_bytes))
+                payload = self._encrypt(json.dumps(bound_slot(merged, self._max_slot_bytes)))
                 self._upsert_slot(key[0], key[1], payload, time.time())
                 self._conn.execute(
                     "DELETE FROM coordination_cookies WHERE (namespace, host) IN ("
@@ -128,16 +215,8 @@ class SharedCookieStore(CoordinationStore):
         """
         with self._lock:
             with txn_write(self._conn, owner="coordination_cookies.put"):
-                payload = json.dumps(bound_slot(dict(value), self._max_slot_bytes))
+                payload = self._encrypt(json.dumps(bound_slot(dict(value), self._max_slot_bytes)))
                 self._upsert_slot(namespace or "", host, payload, time.time())
-
-    @staticmethod
-    def _decode(payload: str) -> dict[str, str]:
-        try:
-            decoded = json.loads(payload)
-        except (TypeError, ValueError):
-            return {}
-        return {str(k): str(v) for k, v in decoded.items()} if isinstance(decoded, dict) else {}
 
     def _upsert_slot(self, namespace: str, host: str, payload: str, touched_at: float) -> None:
         """The one upsert statement; ``merge`` and ``put`` differ only in their caller.

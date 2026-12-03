@@ -135,7 +135,11 @@ def test_store_backed_crawl_does_not_evict_sibling_tenant_past_cap(tmp_path):
     from crawlutron.storage.coordination_cookies import SharedCookieStore
 
     jar = CookieJar(
-        SharedCookieStore(tmp_path / "coordination.db", max_hosts=DEFAULT_MAX_HOSTS_PER_NAMESPACE)
+        SharedCookieStore(
+            tmp_path / "coordination.db",
+            max_hosts=DEFAULT_MAX_HOSTS_PER_NAMESPACE,
+            encryption_key="test-cookie-key",
+        )
     )
     for i in range(DEFAULT_MAX_HOSTS_PER_NAMESPACE + 5):
         jar.add_cookie_header(canonical(f"http://host{i}.example/"), "a=1; Path=/", namespace=TENANT_A)

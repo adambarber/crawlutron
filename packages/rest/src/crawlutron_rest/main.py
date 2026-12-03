@@ -395,7 +395,7 @@ def _load_cookie_jar(settings: CrawlerSettings, _app: FastAPI, database_path: st
     from crawlutron.transport import cookie_jar as cookie_jar_module
     from crawlutron.transport.cookie_jar import CookieJar
 
-    jar = CookieJar(SharedCookieStore(database_path))
+    jar = CookieJar(SharedCookieStore(database_path, encryption_key=settings.cookie_encryption_key))
     jar.import_file_into(settings.cookie_jar_path)
     cookie_jar_module.set_global_cookie_jar(jar)
     _app.state.cookie_jar = jar

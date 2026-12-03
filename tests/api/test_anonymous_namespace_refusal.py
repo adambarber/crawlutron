@@ -99,7 +99,7 @@ def test_anonymous_callers_cannot_share_a_declared_namespace_jar(tmp_path: Path)
     from tests._policy_factories import canonical
 
     target = canonical("http://example.com/")
-    jar = CookieJar(SharedCookieStore(tmp_path / "shared-jar.db"))
+    jar = CookieJar(SharedCookieStore(tmp_path / "shared-jar.db", encryption_key="test-cookie-key"))
     # Anonymous tenant A harvested a session under its declared namespace.
     jar.add_cookie_header(target, "session=tenant-a", namespace="tenant-x")
     # Anonymous tenant B declares the same namespace and must not read it: the

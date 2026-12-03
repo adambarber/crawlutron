@@ -220,7 +220,7 @@ def test_anonymous_crawl_cannot_read_keyed_callers_jar(tmp_path):
     from crawlutron.transport.cookie_jar import CookieJar
     from tests._policy_factories import canonical
 
-    jar = CookieJar(SharedCookieStore(tmp_path / "coordination.db"))
+    jar = CookieJar(SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key"))
     keys = CallerKeyStore(tmp_path / "keys.db")
     record = keys.verify_key(keys.issue_key("agent-a").secret)
     assert record is not None

@@ -283,7 +283,7 @@ def test_reap_drops_the_deleted_cookie_its_record_and_keeps_the_deletion(tmp_pat
     N records behind once the union window has passed, the live cookie must
     survive its neighbour's reap, and the deletion must still hold after it."""
     monkeypatch.setattr(cookie_jar, "TOMBSTONE_WINDOW_SECONDS", 0.0)
-    store = SharedCookieStore(tmp_path / "coordination.db")
+    store = SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key")
     jar = CookieJar(store=store)
     for i in range(10):
         name = f"tmp{i}"
@@ -301,7 +301,7 @@ def test_tombstone_within_the_window_is_retained_and_propagates(tmp_path, monkey
     """#393: inside the union window the tombstone stays in the slot, so a
     sibling reading the slot still sees the deletion."""
     monkeypatch.setattr(cookie_jar, "TOMBSTONE_WINDOW_SECONDS", 3600.0)
-    store = SharedCookieStore(tmp_path / "coordination.db")
+    store = SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key")
     jar = CookieJar(store=store)
     jar.add_cookie_header(canonical("http://a.example/"), "sid=abc; Path=/")
     jar.add_cookie_header(canonical("http://a.example/"), "sid=; Max-Age=0; Path=/")
@@ -316,7 +316,7 @@ def test_tombstone_within_the_window_is_retained_and_propagates(tmp_path, monkey
 def _zero_window_jar(tmp_path, monkeypatch) -> tuple[SharedCookieStore, CookieJar]:
     """A store + jar with the tombstone window closed, so reads reap immediately."""
     monkeypatch.setattr(cookie_jar, "TOMBSTONE_WINDOW_SECONDS", 0.0)
-    store = SharedCookieStore(tmp_path / "coordination.db")
+    store = SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key")
     return store, CookieJar(store=store)
 
 
