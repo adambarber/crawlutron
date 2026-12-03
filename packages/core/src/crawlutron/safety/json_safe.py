@@ -77,12 +77,42 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
     return payload
 
 
+def _qualified_type_name(obj: object) -> str:
+    """The dotted type name a log reader can grep for."""
+    obj_type = type(obj)
+    return f"{obj_type.__module__}.{obj_type.__qualname__}"
+
+
+def redacted_projection(obj: object) -> dict[str, object]:
+    """A dataclass's public fields, with its repr-hidden (secret) ones masked.
+
+    ``repr=False`` is the one declaration of "this field is a secret", so the law
+    that keeps ``repr(settings)`` clean keeps its log projection clean too.
+    """
+    specs = getattr(type(obj), "__dataclass_fields__", {})
+    hidden = {name for name, spec in specs.items() if not spec.repr}
+    return {
+        name: redacted_marker() if name in hidden else value
+        for name, value in vars(obj).items()
+        if not name.startswith("_")
+    }
+
+
 def json_default(obj: object) -> object:
     """Fallback for objects that are not natively JSON-serializable."""
+    # A redaction door is asked first: no reducer or attribute walk may reach
+    # past an object that declares how it wants to be logged.
+    door = getattr(obj, "redacted_dict", None)
+    if callable(door):
+        return door()
     # Secrets never surface through a generic serializer: redaction is the exit law.
     getter = getattr(obj, "get_secret_value", None)
     if callable(getter):
         return redacted_marker()
+    # ``repr=False`` is a dataclass's declaration of "this field is a secret", so
+    # its projection keeps content identity without ever printing one.
+    if getattr(type(obj), "__dataclass_fields__", None):
+        return redacted_projection(obj)
     reducer = getattr(obj, "model_dump", None)
     if callable(reducer):
         return reducer()
@@ -97,6 +127,8 @@ def json_default(obj: object) -> object:
         return list(obj)
     if isinstance(obj, Exception):
         return f"{type(obj).__name__}: {obj}"
+    # An object with no door is named, never attribute-dumped: a missing field is
+    # a gap in a log, while a dump puts a credential in the aggregator for good.
     if hasattr(obj, "__dict__"):
-        return {k: v for k, v in vars(obj).items() if not k.startswith("_")}
+        return {"unserialized_object": _qualified_type_name(obj)}
     return str(obj)

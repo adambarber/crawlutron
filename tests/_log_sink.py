@@ -39,6 +39,11 @@ def records(log_file: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in lines]
 
 
+def sink_text(log_file: Path) -> str:
+    """The whole JSONL body, for assertions that a value appears nowhere in it."""
+    return log_file.read_text()
+
+
 def last_record(log_file: Path) -> dict[str, object]:
     """The last complete JSON record written to ``log_file``."""
     parsed = records(log_file)

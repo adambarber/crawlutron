@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+from dataclasses import dataclass, field
 
 import pytest
 
@@ -16,6 +17,7 @@ from crawlutron.safety.json_safe import (
     json_default,
     parse_json,
 )
+from safe_url.url_redaction import redacted_marker
 
 
 class TestJsonDefault:
@@ -42,13 +44,40 @@ class TestJsonDefault:
     def test_exception_carries_class_name(self):
         assert json.dumps(ValueError("bad"), default=json_default) == '"ValueError: bad"'
 
-    def test_plain_object_uses_dict(self):
+    def test_an_object_with_no_door_is_named_not_dumped(self):
+        """An unknown object loses its fields rather than its secrets: the type is
+        reported so a missing field is diagnosable, and no attribute is echoed."""
+
         class P:
             def __init__(self):
                 self.x = 1
                 self._hidden = 2
 
-        assert json.dumps(P(), default=json_default) == '{"x": 1}'
+        rendered = json.loads(json.dumps(P(), default=json_default))
+        assert set(rendered) == {"unserialized_object"}
+        assert rendered["unserialized_object"].endswith(".P")
+
+    def test_a_redaction_door_is_consulted_before_the_refusal(self):
+        class Widget:
+            def __init__(self):
+                self.token = "tok"
+
+            def redacted_dict(self) -> dict[str, object]:
+                return {"token": redacted_marker()}
+
+        assert json_default(Widget()) == {"token": "[REDACTED]"}
+
+    def test_a_dataclass_projection_keeps_identity_and_masks_repr_hidden_fields(self):
+        """Content identities stay distinct (a stored batch digest is one), while a
+        field the class already hides from ``repr`` never renders."""
+
+        @dataclass
+        class Batch:
+            name: str
+            token: str = field(repr=False, default="tok")
+
+        assert json_default(Batch(name="w")) == {"name": "w", "token": "[REDACTED]"}
+        assert json_default(Batch(name="w")) != json_default(Batch(name="x"))
 
     def test_fallback_is_str(self):
         assert json.dumps(object(), default=json_default).startswith('"')
