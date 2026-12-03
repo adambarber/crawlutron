@@ -53,6 +53,18 @@ def test_match_bounded_clean_pattern_still_matches():
     assert match_bounded(compiled, "https://example.com/drop/page") is None
 
 
+def test_compile_bounded_bytes_pattern_matches_bytes_input():
+    compiled = compile_bounded(b"example\\.com/keep/")
+    assert isinstance(compiled, regex.Pattern)
+    assert match_bounded(compiled, b"https://example.com/keep/page") is not None
+    assert match_bounded(compiled, b"https://example.com/drop/page") is None
+
+
+def test_compile_bounded_bytes_bad_pattern_raises():
+    with pytest.raises(UnsafePattern):
+        compile_bounded(b"(")
+
+
 def test_compile_untrusted_rejects_invalid_shapes():
     """compile_untrusted rejects the same invalid shapes as compile_bounded."""
     with pytest.raises(UnsafePattern):
