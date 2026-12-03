@@ -5,6 +5,7 @@ Drives the renderer over a fake Playwright-compatible page, no mocks; no
 """
 
 import base64
+from typing import cast
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.render_options import RenderOptions
@@ -235,7 +236,8 @@ class TestScreenshotCapRefusal:
             capture_element_shots=_no_capture_shots,
             profile={"include_screenshot": True},
         )
-        _carries_refusal(metadata["screenshot"], oversized, MAX_SCREENSHOT_BYTES)
+        shots = cast("list[ScreenshotDiagnostics]", metadata["screenshot"])
+        _carries_refusal(shots[0]["screenshot"], oversized, MAX_SCREENSHOT_BYTES)
 
     async def test_element_oversize_is_a_bounded_refusal_not_the_payload(self):
         from crawlutron.models.screenshot_diagnostics import MAX_SCREENSHOT_BYTES
@@ -257,7 +259,12 @@ class TestScreenshotCapRefusal:
             capture_element_shots=_no_capture_shots,
             profile={"include_screenshot": True},
         )
-        assert metadata["screenshot"] == base64.b64encode(b"fakepngbytes").decode("ascii")
+        assert metadata["screenshot"] == [
+            {
+                "selector": "full_page",
+                "screenshot": base64.b64encode(b"fakepngbytes").decode("ascii"),
+            }
+        ]
 
     async def test_exactly_at_the_cap_is_embedded_not_refused(self):
         from crawlutron.models.screenshot_diagnostics import MAX_SCREENSHOT_BYTES, screenshot_payload

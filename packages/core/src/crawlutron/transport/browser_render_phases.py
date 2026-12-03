@@ -240,7 +240,11 @@ async def attach_screenshots(
     """Optional full-page screenshot plus targeted element screenshots."""
     if _profile_bool(profile, "include_screenshot"):
         screenshot_bytes = await page.screenshot(full_page=True)
-        metadata["screenshot"] = screenshot_payload(screenshot_bytes)
+        # The diagnostics bag carries a LIST of records; a bare string here was
+        # dropped at the boundary, so the capture never reached the wire.
+        metadata["screenshot"] = [
+            {"selector": "full_page", "screenshot": screenshot_payload(screenshot_bytes)}
+        ]
     element_shots = _profile_selectors(profile)
     if element_shots:
         # The shots are bounded JSON records (selector + base64 string).

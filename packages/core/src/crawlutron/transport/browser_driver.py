@@ -25,6 +25,7 @@ from crawlutron.transport.driver_config import (
     async_sleep,
     browser_kwargs,
     create_camoufox_browser,
+    exit_quietly,
     harvest_timeout_for,
     headless_enabled,
     page_kwargs,
@@ -282,7 +283,13 @@ class BrowserDriver:
                 cm = self._browser_factory(**launch_kwargs)
                 # The yielded handle is object-typed in the wild (Browser|BrowserContext);
                 # the driver only calls new_page on it, so narrow to the handle here.
-                browser = cast(BrowserHandle, await cm.__aenter__())
+                try:
+                    browser = cast(BrowserHandle, await cm.__aenter__())
+                except BaseException:
+                    # A failed or cancelled enter may still have launched: the exit is
+                    # the only remaining handle, so it runs before the error surfaces.
+                    await exit_quietly(cm)
+                    raise
                 self._browser = browser
                 self._browser_cm = cm
                 self._browser_reused = False

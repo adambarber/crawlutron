@@ -347,9 +347,10 @@ class BrowserRenderer:
         navigation_timeout verdict; only non-deadline failures degrade to ""."""
         try:
             return await bounded_content(page)
-        except TimeoutError:
-            raise
         except Exception as exc:
+            # A deadline PROPAGATES: the classifier owes the attempt its verdict.
+            if _is_timeout_error(exc):
+                raise
             logger.warning("html_capture_failed: %s", type(exc).__name__)
             return ""
 
@@ -362,6 +363,9 @@ class BrowserRenderer:
         try:
             text = await bounded_evaluate(page, "() => document.body ? document.body.innerText: ''")
         except Exception as exc:
+            # The same deadline rule as extract_html: a wedged read must not read as an empty page.
+            if _is_timeout_error(exc):
+                raise
             logger.warning("text_capture_failed: %s", type(exc).__name__)
             return ""
         return text if isinstance(text, str) else ""
