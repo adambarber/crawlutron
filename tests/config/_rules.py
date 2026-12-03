@@ -17,6 +17,7 @@ from tests.config._repo_config_rules import (
     codecov_components,
     codecov_informational,
     coverage_measure_once,
+    coverage_source_dirs,
     coverage_source_pkgs,
     ruff_known_first_party,
 )
@@ -52,6 +53,7 @@ RULES: tuple[Rule, ...] = (
     Rule(RuleId.CODECOV_COMPONENTS, "path-based components cover every uv member", codecov_components),
     Rule(RuleId.CODECOV_INFORMATIONAL, "coverage never blocks a merge", codecov_informational),
     Rule(RuleId.COVERAGE_SOURCE_PKGS, "one package list from the uv members", coverage_source_pkgs),
+    Rule(RuleId.COVERAGE_SOURCE_DIRS, "the yoyo migration dirs from the uv members", coverage_source_dirs),
     Rule(RuleId.COVERAGE_MEASURE_ONCE, "one measure-once coverage surface", coverage_measure_once),
     Rule(RuleId.RUFF_KNOWN_FIRST_PARTY, "isort knows every member import", ruff_known_first_party),
     Rule(RuleId.PRECOMMIT_HOOK_SURFACE, "CI cannot invoke an undeclared hook", precommit_hook_surface),

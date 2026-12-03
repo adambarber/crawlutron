@@ -9,6 +9,7 @@ from tests._walk_primitives import import_roots, member_import_names
 from tests.config._bundle import Bundle, _finding
 from tests.config._model import Codecov
 from tests.config._policy import Finding, RuleId
+from utils.paths import REPO_ROOT, yoyo_migration_dirs
 
 _ALLOWED_CARRYFORWARD = frozenset({"flag_management", "flags"})
 
@@ -115,6 +116,19 @@ def coverage_source_pkgs(bundle: Bundle) -> Iterator[Finding]:
             bundle.pyproject.path.name,
             1,
             f"source_pkgs {sorted(run.source_pkgs)} != members {sorted(expected)}",
+        )
+
+
+def coverage_source_dirs(bundle: Bundle) -> Iterator[Finding]:
+    """source must name exactly the yoyo migration dirs the uv members carry."""
+    run = bundle.pyproject.coverage_run
+    expected = frozenset(path.relative_to(REPO_ROOT).as_posix() for path in yoyo_migration_dirs())
+    if run.source != expected:
+        yield _finding(
+            RuleId.COVERAGE_SOURCE_DIRS,
+            bundle.pyproject.path.name,
+            1,
+            f"source {sorted(run.source)} != migration dirs {sorted(expected)}",
         )
 
 

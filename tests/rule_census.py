@@ -64,7 +64,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_layer_exempt_ratchet.py",
         "tests/invariants/test_mcp_framework_seal.py",
         "tests/invariants/test_mcp_service_seal.py",
-        "tests/invariants/test_migration_coverage_discount.py",
+        "tests/invariants/test_migration_coverage_measured.py",
         "tests/invariants/test_moved_module_string_drift.py",
         "tests/invariants/test_mypy_scope.py",
         "tests/invariants/test_no_inline_suppressions.py",

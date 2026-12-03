@@ -190,6 +190,19 @@ def member_src_roots(base: pathlib.Path = REPO_ROOT) -> tuple[pathlib.Path, ...]
 
 
 @cache
+def yoyo_migration_dirs(base: pathlib.Path = REPO_ROOT) -> tuple[pathlib.Path, ...]:
+    """Where yoyo keeps migrations: a member src dir holding a ``migrations`` dir.
+
+    yoyo names each migration module after its absolute path, so coverage can only
+    match it through a path source; derive that path from the members, never list it.
+    """
+    dirs = sorted(path for src in member_src_roots(base) for path in src.rglob("migrations") if path.is_dir())
+    if not dirs:
+        raise AssertionError(f"uv members declare no migrations dirs under {base}")
+    return tuple(dirs)
+
+
+@cache
 def member_import_names(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
     """The import names the members ship, from each wheel's packages list."""
     names = [

@@ -200,6 +200,11 @@ MUTATIONS = (
         "source_pkgs",
     ),
     (
+        RuleId.COVERAGE_SOURCE_DIRS,
+        lambda b: _with_run(b, source=frozenset({"packages/core/src"})),
+        "source",
+    ),
+    (
         RuleId.COVERAGE_MEASURE_ONCE,
         lambda b: _with_run(b, relative_files=False, parallel=False),
         "relative_files",

@@ -52,6 +52,7 @@ class CoverageRun(BaseModel):
     core: str
     branch: bool
     source_pkgs: frozenset[str]
+    source: frozenset[str]
     relative_files: bool
     parallel: bool
     dynamic_context: bool
@@ -173,6 +174,7 @@ def parse_pyproject(path: Path) -> Pyproject:
             core=str(run.get("core", "")),
             branch=run.get("branch") is True,
             source_pkgs=frozenset(str(item) for item in run.get("source_pkgs") or ()),
+            source=frozenset(str(item) for item in run.get("source") or ()),
             relative_files=run.get("relative_files") is True,
             parallel=run.get("parallel") is True,
             dynamic_context=run.get("dynamic_context") is True,
