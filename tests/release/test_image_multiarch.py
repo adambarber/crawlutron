@@ -1,0 +1,257 @@
+"""Multi-platform release contract: every platform is smoked, one index is published."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+from tests.release._script_loader import load_script
+
+PLATFORMS = ("linux/amd64", "linux/arm64")
+_VERSION = "0.5.2"
+
+
+class _Docker:
+    """A docker CLI double: records commands, answers index reads, fails named verbs."""
+
+    def __init__(self, served: tuple[str, ...] = PLATFORMS, fail: tuple[str, ...] = ()) -> None:
+        self.served = served
+        self.fail = fail
+        self.version = _VERSION
+        self.commands: list[list[str]] = []
+
+    def __call__(
+        self,
+        command: list[str],
+        *,
+        capture: bool = True,
+        check: bool = False,
+        env: dict[str, str] | None = None,
+        input: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        self.commands.append(list(command))
+        if command[:3] == ["docker", "buildx", "imagetools"]:
+            return self._index(command)
+        if command[1] == "exec":
+            return subprocess.CompletedProcess(command, 0, self.version, "")
+        if command[1] in self.fail:
+            return subprocess.CompletedProcess(command, 1, "", f"{command[1]} refused by registry")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def _index(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        """Answer the raw manifest read, and the digest read with a fake sha256."""
+        if "--raw" not in command:
+            return subprocess.CompletedProcess(command, 0, "sha256:" + "a" * 64, "")
+        manifests = [
+            {"platform": {"os": arch.split("/")[0], "architecture": arch.split("/")[1]}}
+            for arch in self.served
+        ]
+        return subprocess.CompletedProcess(command, 0, json.dumps({"manifests": manifests}), "")
+
+    def matching(self, *needles: str) -> list[list[str]]:
+        """Every recorded command whose joined text carries all the given tokens."""
+        return [
+            command for command in self.commands if all(needle in " ".join(command) for needle in needles)
+        ]
+
+
+def _arrange(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    docker: _Docker,
+    sbommed: list[tuple[str, str]] | None = None,
+) -> tuple[ModuleType, list[str]]:
+    """Wire the script to the docker double; return it with the exported-output sink."""
+    image = load_script("image")
+    recorded: list[str] = []
+    monkeypatch.setattr(image, "_validate_env", lambda: (_VERSION, "owner"))
+    monkeypatch.setattr(image, "_docker_login", lambda *args, **kwargs: None)
+    monkeypatch.setattr(image, "_run", docker)
+
+    def _export(digest: str, sbom: Path) -> None:
+        recorded.append(f"{digest} {sbom.name}")
+
+    monkeypatch.setattr(image, "_export_outputs", _export)
+    if sbommed is not None:
+        monkeypatch.setattr(image, "_generate_sbom", lambda ref, path: sbommed.append((ref, str(path))))
+    else:
+        monkeypatch.setattr(image, "_generate_sbom", lambda *args, **kwargs: None)
+    return image, recorded
+
+
+def test_the_declared_platform_inventory_is_pinned() -> None:
+    """Both architectures are the declared inventory, so a dropped one reds here."""
+    assert load_script("image").PLATFORMS == ("linux/amd64", "linux/arm64")
+
+
+def test_every_declared_platform_is_built_and_smoked_against_the_host(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """One build per platform, one host curl per platform, in declared order."""
+    docker = _Docker()
+    image, _ = _arrange(monkeypatch, tmp_path, docker)
+
+    assert image.main() == 0
+
+    builds = [command for command in docker.commands if command[1:3] == ["buildx", "build"]]
+    assert [command[command.index("--platform") + 1] for command in builds] == list(image.PLATFORMS)
+    runs = [command for command in docker.commands if command[1] == "run"]
+    assert [command[-1] for command in runs] == [
+        image._local_image(_VERSION, platform) for platform in image.PLATFORMS
+    ]
+    curls = docker.matching("curl", "/health")
+    assert len(curls) == len(image.PLATFORMS)
+
+
+def test_nothing_is_pushed_when_a_platform_smoke_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A failing container run refuses the release before any registry write."""
+    docker = _Docker(fail=("run",))
+    image, recorded = _arrange(monkeypatch, tmp_path, docker)
+
+    with pytest.raises(SystemExit) as refusal:
+        image.main()
+
+    assert refusal.value.code == 3
+    assert "Docker run failed" in capsys.readouterr().err
+    assert docker.matching("push") == []
+    assert docker.matching("manifest", "create") == []
+    assert recorded == []
+
+
+def test_a_published_index_missing_arm64_reds_naming_the_arch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A registry serving amd64 only refuses the release, naming linux/arm64."""
+    docker = _Docker(served=("linux/amd64",))
+    image, recorded = _arrange(monkeypatch, tmp_path, docker)
+
+    with pytest.raises(SystemExit) as refusal:
+        image.main()
+
+    assert refusal.value.code == 4
+    err = capsys.readouterr().err
+    assert "linux/arm64" in err
+    assert "missing" in err
+    assert recorded == []
+
+
+def test_a_published_index_listing_exactly_both_platforms_publishes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The green path creates one index from both staged platforms and exports its digest."""
+    docker = _Docker()
+    image, recorded = _arrange(monkeypatch, tmp_path, docker)
+    version_ref = image._image_tags(_VERSION, "owner")[0]
+
+    assert image.main() == 0
+
+    creates = docker.matching("manifest", "create")
+    assert len(creates) == len(image._image_tags(_VERSION, "owner"))
+    assert version_ref in creates[0]
+    for platform in image.PLATFORMS:
+        assert image._arch_reference(version_ref, platform) in creates[0]
+    assert recorded == [f"sha256:{'a' * 64} {image._sbom_path('linux/amd64').name}"]
+
+
+def test_every_registry_push_precedes_the_first_manifest_and_smoke(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Build-then-push ordering: no registry write before every platform smoked."""
+    docker = _Docker()
+    image, _ = _arrange(monkeypatch, tmp_path, docker)
+
+    assert image.main() == 0
+
+    first_create = min(
+        index for index, command in enumerate(docker.commands) if command[1:3] == ["manifest", "create"]
+    )
+    assert all(
+        index < first_create for index, command in enumerate(docker.commands) if command[1] in ("run", "push")
+    )
+
+
+def test_a_failed_platform_push_fails_without_publishing_a_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A partial push exits 4 and never creates or pushes an index."""
+    docker = _Docker(fail=("push",))
+    image, _ = _arrange(monkeypatch, tmp_path, docker)
+
+    with pytest.raises(SystemExit) as refusal:
+        image.main()
+
+    assert refusal.value.code == 4
+    assert "Docker push failed" in capsys.readouterr().err
+    assert docker.matching("manifest", "create") == []
+    assert docker.matching("manifest", "push") == []
+
+
+def test_the_attestation_digest_is_read_from_the_published_index(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The attest step signs the index digest of the version ref, not a platform image."""
+    docker = _Docker()
+    image, recorded = _arrange(monkeypatch, tmp_path, docker)
+
+    assert image.main() == 0
+
+    version_ref = image._image_tags(_VERSION, "owner")[0]
+    digests = [
+        command
+        for command in docker.commands
+        if command[:3] == ["docker", "buildx", "imagetools"] and "--format" in command
+    ]
+    assert digests[-1][-3] == version_ref
+    assert recorded[0].startswith("sha256:")
+
+
+def test_a_sbom_is_generated_for_every_platform(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Each platform image is scanned, one SBOM file per architecture."""
+    docker = _Docker()
+    sbommed: list[tuple[str, str]] = []
+    image, _ = _arrange(monkeypatch, tmp_path, docker, sbommed)
+
+    assert image.main() == 0
+
+    assert len(sbommed) == len(image.PLATFORMS)
+    assert {Path(path).name for _, path in sbommed} == {
+        f"crawlutron-sbom-{platform.split('/')[1]}.cdx.json" for platform in image.PLATFORMS
+    }
+
+
+class TestManifestPlatforms:
+    """_manifest_platforms and _platform_gap: read the served index, name every gap."""
+
+    def test_attestation_entries_are_not_platforms(self) -> None:
+        """An unknown/unknown attestation manifest must never count as a platform."""
+        manifest = load_script("image_manifest")
+        document = {
+            "manifests": [
+                {"platform": {"os": "linux", "architecture": "amd64"}},
+                {"platform": {"os": "unknown", "architecture": "unknown"}},
+            ]
+        }
+        assert manifest._manifest_platforms(document) == frozenset({"linux/amd64"})
+
+    def test_gap_names_missing_and_extra_architectures(self) -> None:
+        """Both directions red: a dropped arch and an undeclared arch."""
+        manifest = load_script("image_manifest")
+        assert "linux/arm64" in manifest._platform_gap(frozenset({"linux/amd64"}), PLATFORMS)
+        assert "windows/amd64" in manifest._platform_gap(
+            frozenset({"linux/amd64", "linux/arm64", "windows/amd64"}), PLATFORMS
+        )
+        assert manifest._platform_gap(frozenset(PLATFORMS), PLATFORMS) == ""
+
+    def test_arch_reference_suffix_keeps_one_repository(self) -> None:
+        """Staging refs stay inside the tag's repository so an index can assemble them."""
+        manifest = load_script("image_manifest")
+        assert (
+            manifest._arch_reference("ghcr.io/owner/crawlutron:0.5.2", "linux/arm64")
+            == "ghcr.io/owner/crawlutron:0.5.2-arm64"
+        )

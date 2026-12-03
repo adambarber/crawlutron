@@ -9,24 +9,30 @@ from pathlib import Path
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
 
+#: The only ambient variables a release script inherits; everything else is explicit.
+_BASE_ENV_KEYS = ("PATH", "HOME", "TMPDIR")
+
+
+def _child_env(overrides: dict[str, str]) -> dict[str, str]:
+    """The declared baseline plus the caller's values, so no ambient CI state leaks in."""
+    base = {key: os.environ[key] for key in _BASE_ENV_KEYS if key in os.environ}
+    return {**base, **overrides}
+
 
 def _run_script(
     script_path: Path,
     env: dict[str, str],
     cwd: Path | None = None,
-    unset: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
-    """Run a release script with an explicit environment."""
+    """Run a release script with only the declared baseline plus its explicit ``env``."""
     repo_root = REPO_ROOT
     module = relative_posix(script_path.resolve()).removesuffix(".py").replace("/", ".")
-    full_env = {key: value for key, value in os.environ.items() if key not in unset}
-    full_env.update(env)
     return subprocess.run(
         [sys.executable, "-m", module],
         cwd=str(cwd or repo_root),
         capture_output=True,
         text=True,
-        env=full_env,
+        env=_child_env(env),
     )
 
 
@@ -37,8 +43,7 @@ def _make_script_runner(script_name: str, subdir: str = "release"):
     def _runner(
         env: dict[str, str],
         cwd: Path | None = None,
-        unset: tuple[str, ...] = (),
     ) -> subprocess.CompletedProcess[str]:
-        return _run_script(script_path, env, cwd=cwd, unset=unset)
+        return _run_script(script_path, env, cwd=cwd)
 
     return _runner

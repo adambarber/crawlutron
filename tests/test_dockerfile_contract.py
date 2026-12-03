@@ -333,6 +333,37 @@ def test_the_release_workflow_builds_through_the_script() -> None:
         assert "secrets" not in step.get("with", {}), "release.yml passes a secret into a build"
 
 
+def test_the_release_image_step_carries_the_docker_hub_credentials() -> None:
+    """Docker Hub login belongs to the release job alone, and never to a pull request."""
+    jobs = _workflow("release.yml").get("jobs")
+    assert isinstance(jobs, dict)
+    image_steps = [
+        step
+        for job in jobs.values()
+        if isinstance(job, dict) and job.get("name") == "Publish the container image"
+        for step in job.get("steps", [])
+        if isinstance(step, dict) and "scripts.release.image" in str(step.get("run", ""))
+    ]
+    assert image_steps, "release.yml must call scripts.release.image"
+    for step in image_steps:
+        env = step.get("env")
+        assert isinstance(env, dict)
+        assert env.get("DOCKERHUB_USERNAME") == "${{ secrets.DOCKERHUB_USERNAME }}"
+        assert env.get("DOCKERHUB_TOKEN") == "${{ secrets.DOCKERHUB_TOKEN }}"
+        assert step.get("if") == "github.event_name != 'pull_request'"
+
+
+def test_no_ci_path_outside_the_release_job_can_push_an_image() -> None:
+    """packaging.yml builds only: no registry login step and no Docker Hub secrets."""
+    text = _read(SERVICE_ROOT / ".github/workflows/packaging.yml")
+    assert "docker/login-action" not in text, "packaging.yml must not log in to a registry"
+    assert "DOCKERHUB_" not in text, "packaging.yml must not hold registry credentials"
+    for step in _build_steps("packaging.yml"):
+        with_ = step.get("with")
+        assert isinstance(with_, dict)
+        assert with_.get("push") is False, "packaging.yml must never push"
+
+
 def test_default_build_target_is_the_reload_free_runtime() -> None:
     """The bare build must ship the production image, not hot-reload dev."""
     stages = {alias: stage for stage in _stages() if (alias := _alias_of(stage))}

@@ -22,9 +22,7 @@ class TestEmitRoster:
         with tempfile.NamedTemporaryFile(mode="w", delete=False) as f:
             github_output = f.name
         try:
-            result = _run_script(
-                {"RELEASE_TAG": "", "GITHUB_OUTPUT": github_output}, unset=("GITHUB_EVENT_NAME",)
-            )
+            result = _run_script({"RELEASE_TAG": "", "GITHUB_OUTPUT": github_output})
             assert result.returncode == 0
             assert "0 package(s) tagged" in result.stdout
             assert "root=not released" in result.stdout
@@ -50,7 +48,7 @@ class TestEmitRoster:
 
     def test_missing_github_output_is_error(self) -> None:
         """Missing GITHUB_OUTPUT → exit 2."""
-        result = _run_script({"RELEASE_TAG": ""}, unset=("GITHUB_OUTPUT",))
+        result = _run_script({"RELEASE_TAG": ""})
         assert result.returncode == 2
         assert "GITHUB_OUTPUT environment variable is required" in result.stderr
 

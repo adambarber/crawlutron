@@ -17,6 +17,7 @@
 "codecov/codecov-action" = { version = "7.1.1", sha = "303a32d7a59b442fa8d48b6a1cc6825c09c847a5" }
 "docker/build-push-action" = { version = "7.4.0", sha = "c3c9e263c25d99ce0380d002d59b67737d91b0dc" }
 "docker/setup-buildx-action" = { version = "4.4.1", sha = "f87e5991a6d7451dcb8d9637bfbc97413f497069" }
+"docker/setup-qemu-action" = { version = "4.4.0", sha = "99012661954931238ded8c8b007157a8430204e1" }
 "dorny/paths-filter" = { version = "4.0.3", sha = "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d" }
 "github/codeql-action" = { version = "4.39.5", sha = "915412ff23e8b7659517e607487dbeae018f2934" }
 "gitleaks/gitleaks-action" = { version = "3.0.0", sha = "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e" }

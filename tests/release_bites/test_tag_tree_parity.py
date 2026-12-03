@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from scripts.release._common import _run
@@ -39,7 +38,6 @@ def test_tag_pointing_at_another_commit_refuses_the_roster(scripts_tree: Path, t
         REPO_ROOT / "scripts" / "release" / "emit_roster.py",
         {"RELEASE_TAG": OLD_TAG, "GITHUB_OUTPUT": str(output)},
         cwd=root,
-        unset=tuple(key for key in os.environ if key.startswith("GIT_")),
     )
 
     assert result.returncode == 4, result.stdout + result.stderr

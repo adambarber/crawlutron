@@ -108,9 +108,12 @@ curl -sS -X POST http://127.0.0.1:8765/v1/crawl \
   -d '{"url": "https://example.com/"}'
 ```
 
-The image is amd64-only for now (multi-arch is opt-in later); the Camoufox
-browser runtime is baked in, so JavaScript-dependent pages render headless with
-no extra volumes or env.
+The image is published for linux/amd64 and linux/arm64 as one multi-architecture
+manifest, so an Apple-Silicon or ARM host pulls its own architecture; the
+Camoufox browser runtime is baked in, so JavaScript-dependent pages render
+headless with no extra volumes or env. The same manifest is mirrored to Docker
+Hub, so `docker pull docker.io/adambarber135/crawlutron:latest` is
+interchangeable with the ghcr reference above.
 
 The `200` response is a unified envelope. Trimmed to its top-level fields:
 
