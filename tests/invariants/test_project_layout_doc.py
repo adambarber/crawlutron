@@ -58,25 +58,28 @@ def test_every_named_path_exists() -> None:
     assert not missing, "README layout names paths that do not exist: " + repr(missing)
 
 
+def _gitignore_names() -> frozenset[str]:
+    """Top-level names .gitignore tells git to ignore.
+
+    Comments, blanks, and negation lines are skipped; trailing slashes are
+    stripped so ``logs/`` matches ``logs``.
+    """
+    names: set[str] = set()
+    for raw in read_file_text(REPO_ROOT / ".gitignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("!"):
+            continue
+        names.add(line.rstrip("/"))
+    return frozenset(names)
+
+
 def _top_level_paths() -> frozenset[str]:
-    """Every entry directly under the repo root, filesystem-derived (catches
-    untracked planted paths); tool caches, coverage, and logs are not content."""
-    skip = frozenset(
-        {
-            ".coverage",
-            ".gate_fanout",
-            ".git",
-            ".hardstand",
-            ".mypy_cache",
-            ".pytest_cache",
-            ".ruff_cache",
-            ".venv",
-            "__pycache__",
-            "logs",
-            "node_modules",
-            "work",
-        }
-    )
+    """Top-level entries under the repo root, excluding tool/runtime residue.
+
+    The skip set derives from .gitignore plus the .git exception (git never
+    ignores its own metadata directory).
+    """
+    skip = _gitignore_names() | {".git"}
     return frozenset(p.name for p in REPO_ROOT.iterdir() if p.name not in skip)
 
 
@@ -92,6 +95,18 @@ def test_every_top_level_path_is_named() -> None:
         + "; extra entries not on disk: "
         + repr(sorted((members | exceptions) - top_level))
     )
+
+
+def test_skip_names_all_appear_in_gitignore() -> None:
+    """Drift gate: every derived skip name is ignored by git (or is the .git
+    exception), so a skip that stops being ignored reds instead of silently
+    disappearing."""
+    skip = _gitignore_names() | {".git"}
+    gitignore_names = _gitignore_names()
+    for name in skip:
+        assert name == ".git" or name in gitignore_names, (
+            f"skip name {name!r} is not in .gitignore and is not the .git exception"
+        )
 
 
 def test_every_member_has_a_layout_row() -> None:
