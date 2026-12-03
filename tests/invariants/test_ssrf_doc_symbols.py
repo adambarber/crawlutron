@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import io
 import pathlib
-import shutil
-import subprocess
 import sys
 
 import pytest
@@ -392,48 +390,41 @@ def test_the_replace_door_keeps_every_line_outside_the_block() -> None:
     assert replaced == f"{_HEADER}\n\n{_FENCE}\n| new |\n{_FENCE}\n\ntrailing prose\n"
 
 
-_BASELINE_REV = "d30abf5a"  # corruption commit 2e5856c9 stripped backticks; historical only, never the floor
+_CITATION_FLOORS: dict[str, int] = {
+    "docs/design/admission-library-v2.md": 16,
+    "docs/architecture-ssrf.md": 33,
+    "docs/architecture-governance.md": 5,
+}
 
 
-def _read_text_at(rev: str, relative: str) -> str:
-    """Text of one tracked document at a historical revision."""
-    git = shutil.which("git")
-    assert git is not None, "git must be on PATH to read historical document floors"
-    return subprocess.check_output([git, "show", f"{rev}:{relative}"], text=True, cwd=str(REPO_ROOT))
+def test_citation_floor_table_covers_exactly_citation_documents() -> None:
+    """Pinned floors cover exactly citation_documents(); no doc escapes."""
+    docs = citation_documents()
+    assert set(_CITATION_FLOORS) == set(docs), f"floors {set(_CITATION_FLOORS)} != docs {set(docs)}"
 
 
-def _document_citation_count(relative: str) -> int:
-    """Floor = the current restored citation count, not the historical baseline.
-
-    d30abf5a records where the corruption happened; the guard pins the restored
-    count so that *partial* loss reds, not only total stripping.
-    """
-    return len(citations(read_file_text(REPO_ROOT / relative)))
-
-
-def test_citation_document_floor_is_current_restored_count() -> None:
-    """Every citation document must keep at least its current restored citation
-    count, so any backtick strip is a red rather than a silent pass."""
+def test_citation_document_floor_is_pinned_count() -> None:
+    """Every doc keeps at least its pinned restored count; floor never moves."""
     for doc in citation_documents():
-        floor = _document_citation_count(doc)
+        floor = _CITATION_FLOORS[doc]
         count = len(citations(read_file_text(REPO_ROOT / doc)))
-        assert count >= floor, f"{doc} keeps {count} citation(s), below the restored floor of {floor}"
+        assert count >= floor, f"{doc} keeps {count} citation(s), below the pinned floor of {floor}"
 
 
 def test_citation_floor_fires_on_partial_loss() -> None:
-    """Removing ONE citation must red: a bite that only catches total stripping is not the gate."""
+    """One removed citation drops below the pinned floor."""
     doc = "docs/design/admission-library-v2.md"
     restored = read_file_text(REPO_ROOT / doc)
-    floor = _document_citation_count(doc)
-    assert len(citations(restored)) >= floor, "restored document must be at or above its floor"
+    floor = _CITATION_FLOORS[doc]
+    base = len(citations(restored))
+    assert base >= floor, "restored document must be at or above its floor"
     one_less = restored.replace("`admit_recursive_batch` (`recursive.py:167`)", "admit_recursive_batch", 1)
-    assert len(citations(one_less)) == floor - 1, "exactly one citation removed"
+    assert len(citations(one_less)) == base - 1, "exactly one citation removed"
     assert len(citations(one_less)) < floor, "partial loss must fall below the floor"
 
 
 def test_content_pin_matches_live_recursive_line() -> None:
-    """Every pinned recursive.py line must still contain its pinned content,
-    so a shifted line reds the gate rather than silently passing."""
+    """Every pinned recursive.py line must still contain its pinned content."""
     from scripts.gen_ssrf_symbol_index import _CONTENT_PINS
 
     for (relative, line), pin in _CONTENT_PINS.items():
