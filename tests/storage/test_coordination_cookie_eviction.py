@@ -170,8 +170,8 @@ def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
     conn = sqlite3.connect(path)
     row = conn.execute("SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)).fetchone()
     frame = bytearray(base64.b64decode(row[0]))
-    # The header is version 1 + key id 4 + salt 16 + nonce 16 + tag 32 = 69 bytes.
-    frame[69] ^= 0xFF
+    # The header is version 1 + key id 4 + nonce 16 + tag 32 = 53 bytes.
+    frame[53] ^= 0xFF
     conn.execute(
         "UPDATE coordination_cookies SET payload = ? WHERE host = ?",
         (base64.b64encode(bytes(frame)).decode("ascii"), "example.com"),
@@ -183,6 +183,52 @@ def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
         assert reader.load("", "example.com") == {}
         assert reader.last_read_rejection == "tampered"
         assert reader.rejected_reads["tampered"] == 1
+
+
+def test_a_frame_from_another_layout_is_named_corrupt(tmp_path: Path) -> None:
+    """The version byte is inside the tag, so a foreign frame fails the MAC.
+
+    Nothing compares the version in front of the tag: flipping it can only make
+    the MAC disagree, which is named ``corrupt`` (a foreign layout).
+    """
+    path = tmp_path / "cookies.db"
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
+        store.merge("", "example.com", {"session": "SECRET123"})
+
+    conn = sqlite3.connect(path)
+    row = conn.execute("SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)).fetchone()
+    frame = bytearray(base64.b64decode(row[0]))
+    frame[0] = 0x7F
+    conn.execute(
+        "UPDATE coordination_cookies SET payload = ? WHERE host = ?",
+        (base64.b64encode(bytes(frame)).decode("ascii"), "example.com"),
+    )
+    conn.commit()
+    conn.close()
+
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as reader:
+        assert reader.load("", "example.com") == {}
+        assert reader.last_read_rejection == "corrupt"
+        assert reader.rejected_reads["corrupt"] == 1
+
+
+def test_the_stored_frame_carries_no_unused_bytes(tmp_path: Path) -> None:
+    """Frame length is header + exactly the serialized slot: no decoration (#1531).
+
+    The removed per-row salt was 16 bytes that nothing read; this pins the
+    arithmetic so a field that only looks like a defence cannot creep back.
+    """
+    slot = {"session": "SECRET123"}
+    path = tmp_path / "cookies.db"
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
+        store.merge("", "example.com", slot)
+
+    conn = sqlite3.connect(path)
+    row = conn.execute("SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)).fetchone()
+    conn.close()
+
+    plaintext_len = len(json.dumps(slot).encode("utf-8"))
+    assert len(base64.b64decode(row[0])) == 53 + plaintext_len
 
 
 def test_merge_without_a_key_succeeds_unpersisted_and_counts_the_refusal(

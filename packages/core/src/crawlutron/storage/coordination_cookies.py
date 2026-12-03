@@ -27,16 +27,15 @@ _logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_HOSTS_PER_NAMESPACE = 1024
 
-# Framing for an encrypted payload: version + key id + salt + nonce + tag + ciphertext,
-# base64 so the binary frame survives a TEXT column. The key id names a rotation.
+# Framing for an encrypted payload: version + key id + nonce + tag + ciphertext, base64
+# so the binary frame survives a TEXT column. The key id names a rotation.
 _COOKIE_VERSION = b"\x02"
 _COOKIE_KID_LEN = 4
-_COOKIE_SALT_LEN = 16
 _COOKIE_NONCE_LEN = 16
 _COOKIE_TAG_LEN = 32
 _COOKIE_KEY_LEN = 32
 _COOKIE_PBKDF2_ITERATIONS = 100_000
-_COOKIE_HEADER_LEN = 1 + _COOKIE_KID_LEN + _COOKIE_SALT_LEN + _COOKIE_NONCE_LEN + _COOKIE_TAG_LEN
+_COOKIE_HEADER_LEN = 1 + _COOKIE_KID_LEN + _COOKIE_NONCE_LEN + _COOKIE_TAG_LEN
 
 # Why a stored slot yielded no cookies. Counted per reason so a key rotation shows up
 # as `wrong_key` (and a flipped bit as `tampered`) instead of one silent empty jar.
@@ -130,14 +129,13 @@ class SharedCookieStore(CoordinationStore):
         mac_key = self._mac_key
         if enc_key is None or mac_key is None:
             raise CookiePersistenceRefused("cookie persistence requires a configured encryption key")
-        salt = os.urandom(_COOKIE_SALT_LEN)
         nonce = os.urandom(_COOKIE_NONCE_LEN)
         plaintext = payload.encode("utf-8")
         keystream = self._keystream(enc_key, nonce, len(plaintext))
         ciphertext = bytes(a ^ b for a, b in zip(plaintext, keystream, strict=True))
         kid = _kid_for(mac_key)
-        tag = hmac.new(mac_key, _COOKIE_VERSION + kid + salt + nonce + ciphertext, hashlib.sha256).digest()
-        frame = _COOKIE_VERSION + kid + salt + nonce + tag + ciphertext
+        tag = hmac.new(mac_key, _COOKIE_VERSION + kid + nonce + ciphertext, hashlib.sha256).digest()
+        frame = _COOKIE_VERSION + kid + nonce + tag + ciphertext
         return base64.b64encode(frame).decode("ascii")
 
     def _encrypt_slot(self, slot: Mapping[str, str]) -> str | None:
@@ -171,7 +169,11 @@ class SharedCookieStore(CoordinationStore):
         return parsed if self._mac_key is not None else {}
 
     def _decode(self, payload: str) -> dict[str, str]:
-        """Decode one stored slot, naming why it yielded nothing when it does."""
+        """Decode one stored slot, naming why it yielded nothing when it does.
+
+        The version byte is authenticated inside the tag, never compared before
+        it: a foreign layout can only fail the MAC, and that reads ``corrupt``.
+        """
         text = payload.lstrip()
         if text.startswith("{"):
             return self._decode_legacy(text)
@@ -180,12 +182,12 @@ class SharedCookieStore(CoordinationStore):
         except ValueError:
             self._note_rejection(_REASON_CORRUPT)
             return {}
-        if len(frame) < _COOKIE_HEADER_LEN or frame[0:1] != _COOKIE_VERSION:
+        if len(frame) < _COOKIE_HEADER_LEN:
             self._note_rejection(_REASON_CORRUPT)
             return {}
+        version = frame[0:1]
         kid = frame[1 : 1 + _COOKIE_KID_LEN]
-        cut = 1 + _COOKIE_KID_LEN + _COOKIE_SALT_LEN
-        salt = frame[1 + _COOKIE_KID_LEN : cut]
+        cut = 1 + _COOKIE_KID_LEN
         nonce = frame[cut : cut + _COOKIE_NONCE_LEN]
         tag_start = cut + _COOKIE_NONCE_LEN
         tag = frame[tag_start : tag_start + _COOKIE_TAG_LEN]
@@ -198,11 +200,10 @@ class SharedCookieStore(CoordinationStore):
         if not hmac.compare_digest(kid, _kid_for(mac_key)):
             self._note_rejection(_REASON_WRONG_KEY)
             return {}
-        expected = hmac.new(
-            mac_key, _COOKIE_VERSION + kid + salt + nonce + ciphertext, hashlib.sha256
-        ).digest()
+        expected = hmac.new(mac_key, version + kid + nonce + ciphertext, hashlib.sha256).digest()
         if not hmac.compare_digest(expected, tag):
-            self._note_rejection(_REASON_TAMPERED)
+            reason = _REASON_TAMPERED if version == _COOKIE_VERSION else _REASON_CORRUPT
+            self._note_rejection(reason)
             return {}
         keystream = self._keystream(enc_key, nonce, len(ciphertext))
         plaintext = bytes(a ^ b for a, b in zip(ciphertext, keystream, strict=True))
