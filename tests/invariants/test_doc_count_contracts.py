@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import subprocess
+import sys
 from functools import lru_cache
 
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
@@ -374,11 +376,51 @@ def test_gate_exemption_live_bites_a_stale_row(tmp_path: pathlib.Path):
     assert offenders and any("differs from the generated" in hit for hit in offenders), offenders
 
 
+def test_documented_repair_commands_run():
+    """Every documented repair command runs or emits its own drift verdict."""
+    offenders = _repair_command_offenders()
+    assert not offenders, "; ".join(offenders)
+
+
+def _repair_command_offenders() -> list[str]:
+    """Run each command in compare mode (never --render).
+
+    Crashes (traceback/import error without the drift verdict) are offenders;
+    a plain drift verdict is the drift gate's job, not this test's.
+    """
+    commands = [
+        ["-m", "scripts.gen_gate_exemptions"],
+        ["-m", "scripts.gen_ssrf_symbol_index"],
+        ["-m", "scripts.gen_project_layout"],
+    ]
+    doc = "docs/gate-exemption-live.md"
+    before = _read(doc)
+    first_label = " ".join(commands[0])
+    offenders: list[str] = []
+    crash_markers = ("Traceback", "ModuleNotFoundError", "ImportError", "AttributeError")
+    for argv in commands:
+        label = " ".join(argv)
+        completed = subprocess.run([sys.executable, *argv], cwd=REPO_ROOT, capture_output=True)
+        output = (completed.stdout or b"") + (completed.stderr or b"")
+        text = output.decode("utf-8", errors="replace")
+        if completed.returncode != 0 and _DRIFT_VERDICT not in text:
+            crashed = any(marker in text for marker in crash_markers)
+            reason = text.splitlines()[0] if text else f"exit {completed.returncode}"
+            offenders.append(f"{label}: {'crash' if crashed else 'non-zero exit'} - {reason}")
+    after = _read(doc)
+    if before != after:
+        offenders.append(f"{first_label} mutated {doc}")
+    return offenders
+
+
+_DRIFT_VERDICT = "differs from generated live inventory"
+
+
 def _gate_exemption_offenders(text: str) -> list[str]:
     generated = gen_gate_exemptions.render()
     if text != generated:
         return [
             "docs/gate-exemption-live.md: committed doc differs from the generated live "
-            "inventory; re-run scripts/gen_gate_exemptions.py --render"
+            "inventory; re-run .venv/bin/python -m scripts.gen_gate_exemptions --render"
         ]
     return []

@@ -70,7 +70,8 @@ def render() -> str:
         "# Gate-exemption live inventory",
         "",
         "Derived from the live :class:`Rule` objects in ``tests/invariants/``. "
-        "Nothing here is hand-typed; re-render with ``scripts/gen_gate_exemptions.py --render``.",
+        "Nothing here is hand-typed; re-render with "
+        "``.venv/bin/python -m scripts.gen_gate_exemptions --render``.",
         "",
     ]
     lines.append(HEADER)
