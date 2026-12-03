@@ -8,11 +8,12 @@ from __future__ import annotations
 import io
 import math
 import zlib
+from itertools import islice
 
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar
 
-from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result, take_pages
+from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
 from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
@@ -74,11 +75,12 @@ def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str],
     """Sweep PDF streams for text; returns (pages, truncated)."""
     pages: list[str] = []
     budget: dict[str, int] = {"used": 0}
-    truncated = False
-    streams, truncated = take_pages(match_bounded(_STREAM_RE, content, op="finditer"), limits.max_pdf_pages)
+    # Read one past the cap: it distinguishes "exactly at the ceiling" from "over it".
+    streams = list(islice(match_bounded(_STREAM_RE, content, op="finditer"), limits.max_pdf_pages + 1))
+    truncated = len(streams) > limits.max_pdf_pages
     if truncated:
         flags.append(_PAGE_CAP_FLAG)
-    for m in streams:
+    for m in streams[: limits.max_pdf_pages]:
         body = m.group(1)
         decompressed = _inflate(body, limits, budget)
         if decompressed is None:
@@ -312,11 +314,13 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
     and max_pdf_page_chars bounds how far into any one page the walk goes.
     """
     try:
-        pages, pages_truncated = take_pages(
-            extract_pages(io.BytesIO(content), laparams=LAParams()), limits.max_pdf_pages
+        walked = list(
+            islice(extract_pages(io.BytesIO(content), laparams=LAParams()), limits.max_pdf_pages + 1)
         )
     except Exception:
         return "", "low", [], [], False, False
+    pages_truncated = len(walked) > limits.max_pdf_pages
+    pages = walked[: limits.max_pdf_pages]
     page_texts: list[str] = []
     tables: list = []
     degraded = False
@@ -356,7 +360,7 @@ def _collect_chars(obj, out: list, cap: int) -> None:
     """Collect (x0, y0, text) per LTChar, stopping one char past ``cap``.
 
     Reading the one extra char is what tells "exactly at the ceiling" from "over
-    it", the same exactness ``take_pages`` keeps on the page dimension.
+    it", the same exactness the page cap keeps on the page dimension.
     """
     if len(out) > cap:
         return
