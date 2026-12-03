@@ -244,19 +244,27 @@ class LoopBoundPooledClient:
             return self._rebuild(settings, current)
 
     async def shutdown(self) -> None:
-        """Release the pooled client and the queued superseded clients: the
-        queue MUST empty here, or a sync reset later sees it non-empty and
-        tries to host a fresh loop on a thread whose loop still runs."""
+        """Release the pooled client and the queued superseded clients.
+
+        Each reference is cleared only after its close returns: a cancellation
+        lands inside the await, and the slot must still name what it did not close.
+        """
         while True:
             with PENDING_CLIENT_CLOSE_LOCK:
                 if not PENDING_CLIENT_CLOSE:
                     break
                 client = PENDING_CLIENT_CLOSE.pop(0)
-            await safe_aclose(client)
+            try:
+                await safe_aclose(client)
+            except BaseException:
+                with PENDING_CLIENT_CLOSE_LOCK:
+                    PENDING_CLIENT_CLOSE.insert(0, client)
+                raise
         current = self.current
-        self._set_current(None)
         if current is not None:
             await safe_aclose(current)
+            if self.current is current:
+                self._set_current(None)
 
 
 class _PooledHttpClient:
