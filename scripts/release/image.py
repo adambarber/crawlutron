@@ -94,11 +94,16 @@ def _validate_env() -> tuple[str, str]:
         print("root not released; image entrypoint no-op")
         sys.exit(0)
     repository_owner = _require_env("GITHUB_REPOSITORY_OWNER")
+    _require_env("DOCKERHUB_USERNAME")
+    _require_env("DOCKERHUB_TOKEN")
     return native_version, repository_owner
 
 
 def _docker_login(repository_owner: str) -> None:
     """Log in to every configured registry; each token arrives on stdin, never argv."""
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        print("pull_request event: no registry login, so no fork path can push")
+        return
     for host, _namespace, username_env, token_env in _registries(repository_owner):
         username = _require_env(username_env)
         login_result = _run(
@@ -400,8 +405,14 @@ def _is_stable_semver(native_version: str) -> bool:
 
 #: Every registry the release publishes to, as (host, namespace, username env, token env).
 def _registries(repository_owner: str) -> tuple[tuple[str, str, str, str], ...]:
-    """Every registry the release publishes to; adding one is one entry here."""
-    return (("ghcr.io", repository_owner, "GITHUB_ACTOR", "GITHUB_TOKEN"),)
+    """Every configured registry as (host, namespace, username env, token env).
+
+    A target without a namespace is not a target; the entrypoint requires both.
+    """
+    entries = [("ghcr.io", repository_owner, "GITHUB_ACTOR", "GITHUB_TOKEN")]
+    if hub_namespace := os.environ.get("DOCKERHUB_USERNAME", ""):
+        entries.append(("docker.io", hub_namespace, "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"))
+    return tuple(entries)
 
 
 def _image_tags(native_version: str, repository_owner: str) -> tuple[str, ...]:

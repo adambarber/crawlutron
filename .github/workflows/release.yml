@@ -229,11 +229,15 @@ jobs:
           syft-version: v1.54.0
       - name: Build, smoke, and push the container image
         id: image
+        # Fork pull requests receive no secrets, so the image job never logs in.
+        if: github.event_name != 'pull_request'
         env:
           NATIVE_VERSION: ${{ needs.released.outputs.root_version }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: python3 -m scripts.release.image
       - name: Attest the SBOM to the pushed image
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0

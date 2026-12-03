@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import ast
-import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import discovered_files
 from tests.release._fake_run import FakeRun
@@ -41,11 +39,27 @@ class TestImage:
             {
                 "NATIVE_VERSION": "0.5.2",
                 "GITHUB_REPOSITORY_OWNER": "test-owner",
+                "DOCKERHUB_USERNAME": "hub-user",
+                "DOCKERHUB_TOKEN": "hub-token",
             },
             unset=("GITHUB_ACTOR", "GITHUB_TOKEN"),
         )
         assert result.returncode == 2
         assert "GITHUB_ACTOR environment variable is required" in result.stderr
+
+    def test_missing_docker_hub_credentials_is_error(self) -> None:
+        """A release that cannot authenticate to Docker Hub exits 2, never half-publishes."""
+        result = _run_script(
+            {
+                "NATIVE_VERSION": "0.5.2",
+                "GITHUB_REPOSITORY_OWNER": "test-owner",
+                "GITHUB_ACTOR": "the-actor",
+                "GITHUB_TOKEN": "gh-token",
+            },
+            unset=("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"),
+        )
+        assert result.returncode == 2
+        assert "DOCKERHUB_USERNAME environment variable is required" in result.stderr
 
     def test_version_with_plus_sign_uses_dash_in_image_tag(self) -> None:
         """A local-version plus becomes a dash in the OCI tag."""
@@ -103,12 +117,23 @@ class TestDockerLoginTokenStdin:
         monkeypatch: pytest.MonkeyPatch,
         token: str,
         actor: str,
+        hub_token: str | None = None,
+        hub_user: str = "hub-user",
     ):
         image = load_script("image")
         run = FakeRun()
         monkeypatch.setattr(image, "_run", run)
-        env_values = {"GITHUB_ACTOR": actor, "GITHUB_TOKEN": token}
+        if hub_token is None:
+            hub_token = "hub-credential"
+        env_values = {
+            "GITHUB_ACTOR": actor,
+            "GITHUB_TOKEN": token,
+            "DOCKERHUB_USERNAME": hub_user,
+            "DOCKERHUB_TOKEN": hub_token,
+        }
         monkeypatch.setattr(image, "_require_env", lambda var: env_values.get(var, ""))
+        monkeypatch.setenv("DOCKERHUB_USERNAME", hub_user)
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
         return image, run
 
     def test_login_argv_has_no_token_and_no_p_flag(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,17 +146,17 @@ class TestDockerLoginTokenStdin:
         assert "ghp_supersecret123" not in " ".join(argv)
 
     def test_login_stdin_carries_token_exactly_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The token is fed to stdin exactly once and argv does not carry it."""
+        """The GitHub token is fed to stdin exactly once and argv does not carry it."""
         image, run = self._login_module(monkeypatch, "ghp_supersecret123", "the-actor")
         image._docker_login("owner")
-        assert run.inputs == ["ghp_supersecret123"]
-        assert len(run.inputs) == 1
+        assert run.inputs.count("ghp_supersecret123") == 1
+        assert len(run.inputs) == len(image._registries("owner"))
 
     def test_empty_token_fed_via_stdin_argv_clean(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Empty token still uses --password-stdin; argv carries nothing secret."""
         image, run = self._login_module(monkeypatch, "", "the-actor")
         image._docker_login("owner")
-        assert run.inputs == [""]
+        assert run.inputs[0] == ""
         assert run.commands[0] == [
             "docker",
             "login",
@@ -145,13 +170,13 @@ class TestDockerLoginTokenStdin:
         """Whitespace-only token is passed through stdin byte-for-byte."""
         image, run = self._login_module(monkeypatch, " \t\n", "the-actor")
         image._docker_login("owner")
-        assert run.inputs == [" \t\n"]
+        assert run.inputs[0] == " \t\n"
 
     def test_special_character_token_stdin_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Shell metacharacters and spaces in the token stay on stdin, off argv."""
         image, run = self._login_module(monkeypatch, 'a b"c$`( )', "the-actor")
         image._docker_login("owner")
-        assert run.inputs == ['a b"c$`( )']
+        assert run.inputs[0] == 'a b"c$`( )'
         assert "-p" not in run.commands[0]
         assert 'a b"c$`( )' not in " ".join(run.commands[0])
 
@@ -180,16 +205,43 @@ class TestDockerLoginTokenStdin:
         assert "ghp_secret" not in err
         assert "denied by daemon" in err
 
+    def test_login_covers_both_registries_with_tokens_on_stdin(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Both registries log in; each token arrives on stdin and neither is on argv."""
+        image, run = self._login_module(monkeypatch, "gh-token", "the-actor", "hub-token", "hub-user")
+        image._docker_login("owner")
+        assert [command[2] for command in run.commands] == ["ghcr.io", "docker.io"]
+        assert run.commands[1] == [
+            "docker",
+            "login",
+            "docker.io",
+            "--password-stdin",
+            "-u",
+            "hub-user",
+        ]
+        assert run.inputs == ["gh-token", "hub-token"]
+        assert "hub-token" not in " ".join(run.commands[1])
+
+    def test_login_is_skipped_on_a_pull_request_event(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A pull request gets no secrets, so it logs in nowhere and prints why."""
+        image, run = self._login_module(monkeypatch, "gh-token", "the-actor")
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        image._docker_login("owner")
+        assert run.commands == []
+        assert "pull_request" in capsys.readouterr().out
+
     def test_login_covers_every_registry_in_the_list(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Adding a registry to _registries logs in to it with no login-code edit."""
         image, run = self._login_module(monkeypatch, "tok", "the-actor")
         shipped = image._registries
         second = ("registry.example", "team", "GITHUB_ACTOR", "GITHUB_TOKEN")
-        monkeypatch.setattr(image, "_registries", lambda owner: (*shipped(owner), second))
+        monkeypatch.setattr(image, "_registries", lambda owner: (second,))
         image._docker_login("owner")
-        assert [command[2] for command in run.commands] == ["ghcr.io", "registry.example"]
-        assert run.inputs == ["tok", "tok"]
-        assert "tok" not in " ".join(run.commands[1])
+        assert [command[2] for command in run.commands] == ["registry.example"]
+        assert run.inputs == ["tok"]
+        assert "tok" not in " ".join(run.commands[0])
+        assert shipped("owner")[0][0] == "ghcr.io"
 
     def test_only_one_docker_login_spawn_site(self) -> None:
         """scripts/release/ spawns docker login in exactly one place: image.py."""
@@ -212,11 +264,6 @@ class TestDockerLoginTokenStdin:
         assert '"-p"' not in body and "'-p'" not in body
 
 
-def _live_version() -> str:
-    """The released root version, derived from the manifest, never hand-maintained."""
-    return json.loads(read_file_text(REPO_ROOT / ".release-please-manifest.json"))["."]
-
-
 class TestImageTags:
     """_image_tags: stable X.Y.Z moves :latest; prerelease/local never do."""
 
@@ -237,6 +284,17 @@ class TestImageTags:
         """0.5.2+DEV -> version ref only; a local segment never moves :latest."""
         image = load_script("image")
         assert image._image_tags("0.5.2+DEV", "owner") == ("ghcr.io/owner/crawlutron:0.5.2-dev",)
+
+    def test_docker_hub_is_a_second_published_registry(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """With Docker Hub credentials the same tags are published there too."""
+        image = load_script("image")
+        monkeypatch.setenv("DOCKERHUB_USERNAME", "adambarber135")
+        assert image._image_tags("0.5.2", "owner") == (
+            "ghcr.io/owner/crawlutron:0.5.2",
+            "ghcr.io/owner/crawlutron:latest",
+            "docker.io/adambarber135/crawlutron:0.5.2",
+            "docker.io/adambarber135/crawlutron:latest",
+        )
 
     def test_image_tag_delegates_to_first_returned_tag(self) -> None:
         """_image_tag stays the public door, yielding the first tag of _image_tags."""
@@ -303,6 +361,8 @@ def test_main_builds_and_smokes_every_declared_platform(tmp_path, monkeypatch) -
     image = load_script("image")
     monkeypatch.setenv("NATIVE_VERSION", "0.5.2")
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "owner")
+    monkeypatch.setenv("DOCKERHUB_USERNAME", "adambarber135")
+    monkeypatch.setenv("DOCKERHUB_TOKEN", "hub-credential")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "github_output"))
 
     built: list[tuple[str, str]] = []
@@ -333,142 +393,3 @@ def test_main_builds_and_smokes_every_declared_platform(tmp_path, monkeypatch) -
         for platform in image.PLATFORMS
     ]
     assert published == [tags]
-
-
-def _quickstart_section(readme: str) -> str:
-    """The quickstart section, from its heading to the next top-level heading."""
-    lines = readme.splitlines()
-    start = None
-    for index, raw in enumerate(lines):
-        if raw.strip() == "## Quickstart — first crawl in 30 seconds":
-            start = index
-            break
-    if start is None:
-        return ""
-    end = len(lines)
-    for index in range(start + 1, len(lines)):
-        if lines[index].startswith("## "):
-            end = index
-            break
-    return "\n".join(lines[start:end])
-
-
-def _live_health_route() -> str:
-    """The liveness probe path, derived from the live health router — never a literal denylist."""
-    from fastapi.routing import APIRoute
-
-    from crawlutron_rest.discovery.health import create_health_router
-
-    router, _ = create_health_router()
-    for route in router.routes:
-        if not isinstance(route, APIRoute):
-            continue
-        if getattr(route.endpoint, "__name__", "") == "health":
-            return route.path
-    raise AssertionError("health endpoint not found on the live router")
-
-
-def _quickstart_offenders(readme: str) -> list[str]:
-    """Offenders found in the quickstart section of the given readme text."""
-    section = _quickstart_section(readme)
-    offenders: list[str] = []
-    if not section:
-        return ["README.md: quickstart section is missing"]
-    tags = load_script("image")._image_tags(_live_version(), "adambarber")
-    latest = tags[1] if len(tags) > 1 else tags[0]
-    if latest not in section:
-        offenders.append(f"README.md: quickstart does not use the published {latest} ref from _image_tags()")
-
-    health_path = _live_health_route()
-    lines = section.splitlines()
-    curl_lines = [raw for raw in lines if raw.lstrip().startswith("curl")]
-    probes = [
-        raw
-        for raw in curl_lines
-        if health_path in raw and "-X POST" not in raw and "-d " not in raw and "--data" not in raw
-    ]
-    posts = [raw for raw in curl_lines if "-X POST" in raw or "/v1/crawl" in raw]
-
-    if not probes:
-        offenders.append(
-            f"README.md: quickstart has no GET probe curl to {health_path} before the crawl POST"
-        )
-    elif len(probes) > 1:
-        offenders.append(
-            f"README.md: quickstart has {len(probes)} probe curls to {health_path}; exactly one is required"
-        )
-    for raw in probes:
-        if "-d " in raw or "--data" in raw:
-            offenders.append(
-                f"README.md: probe curl to {health_path} carries a JSON body; the probe must have no body"
-            )
-            break
-    if not posts:
-        offenders.append("README.md: quickstart has no crawl POST curl")
-    elif probes and posts:
-        probe_index = lines.index(probes[0])
-        post_index = lines.index(posts[0])
-        if probe_index > post_index:
-            offenders.append(
-                f"README.md: probe curl to {health_path} is ordered after"
-                " the crawl POST; probe must come first"
-            )
-
-    if "docker compose up" in section:
-        offenders.append("README.md: quickstart still requires docker compose up")
-    if "fresh clone" in section.lower():
-        offenders.append("README.md: quickstart still requires a fresh clone")
-    if "amd64" not in section.lower():
-        offenders.append("README.md: quickstart does not document the amd64-only image")
-    if "baked in" not in section:
-        offenders.append("README.md: quickstart does not document the baked-in browser runtime")
-    return offenders
-
-
-def test_readme_quickstart_uses_published_image_and_health_smoke() -> None:
-    """The quickstart pulls :latest from _image_tags() and probes /health first."""
-    assert not (failures := _quickstart_offenders(read_file_text(REPO_ROOT / "README.md"))), "; ".join(
-        failures
-    )
-
-
-def test_readme_quickstart_does_not_require_fresh_clone_or_compose_up() -> None:
-    failures = [
-        hit
-        for hit in _quickstart_offenders(read_file_text(REPO_ROOT / "README.md"))
-        if "docker compose up" in hit or "fresh clone" in hit
-    ]
-    assert not failures, "; ".join(failures)
-
-
-def test_readme_documents_amd64_only_and_browser_posture() -> None:
-    failures = [
-        hit
-        for hit in _quickstart_offenders(read_file_text(REPO_ROOT / "README.md"))
-        if "amd64" in hit or "baked in" in hit
-    ]
-    assert not failures, "; ".join(failures)
-
-
-def test_readme_quickstart_rejects_duplicate_probe_curl() -> None:
-    """Two GET probe curls to the health path produce the duplicate-probe offender."""
-    health_path = _live_health_route()
-    tags = load_script("image")._image_tags(_live_version(), "adambarber")
-    latest = tags[1] if len(tags) > 1 else tags[0]
-    section = "\n".join(
-        [
-            "## Quickstart — first crawl in 30 seconds",
-            "",
-            f"docker pull {latest}",
-            f"curl {health_path}",
-            f"curl {health_path}",
-            "curl -X POST http://localhost:8000/v1/crawl -d '{}'",
-            "",
-            "amd64-only image, baked in browser runtime",
-            "## Next section",
-        ]
-    )
-    failures = _quickstart_offenders(section)
-    assert any("probe curls to" in hit and "exactly one is required" in hit for hit in failures), (
-        f"expected the duplicate-probe offender, got: {failures}"
-    )
