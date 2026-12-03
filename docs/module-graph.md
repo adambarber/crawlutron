@@ -1212,6 +1212,7 @@ graph LR
     transport_robots --> safety_bounded_ttl
     transport_robots --> transport_fetch_helpers
     transport_robots --> transport_robots_parse
+    transport_robots --> vocabulary_limits
     transport_robots --> vocabulary_robots
     transport_robots --> host_policy
     transport_robots --> normalized_url

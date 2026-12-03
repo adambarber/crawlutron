@@ -119,6 +119,10 @@ SITEMAP_CACHE_TTL_SECONDS: float = DEFAULT_CACHE_TTL_SECONDS
 # A failure must not stand for the full hour (mirror ROBOTS_FAILURE_TTL_SECONDS).
 SITEMAP_FAILURE_TTL_SECONDS: float = 60.0
 SITEMAP_CACHE_MAX_ENTRIES: int = 1000
+# Robots rules one policy may retain, and the longest single pattern the matcher
+# will consider: a hostile robots.txt must not install an unbounded scan.
+ROBOTS_MAX_RULES: int = 1000
+ROBOTS_MAX_PATTERN_CHARS: int = 2048
 SITEMAP_FANOUT_TIMEOUT_SECONDS: int = 45
 # Max child-sitemap fetches in flight per index level: without chunking, one
 # hostile sitemapindex could spawn tens of thousands of tasks.
