@@ -362,6 +362,10 @@ class LoopGuardWatchStore(WatchStore):
         _refuse_on_loop("WatchStore.create")
         return super().create(url, **kwargs)
 
+    def create_within_limit(self, url, /, **kwargs):
+        _refuse_on_loop("WatchStore.create_within_limit")
+        return super().create_within_limit(url, **kwargs)
+
     def get(self, watch_id):
         _refuse_on_loop("WatchStore.get")
         return super().get(watch_id)

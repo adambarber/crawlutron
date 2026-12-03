@@ -349,9 +349,14 @@ async def run_job(
 
 
 async def _transition(
-    job_store: JobStore, job_id: str, to: JobStatus, *, expected: JobStatus | frozenset[JobStatus]
+    job_store: JobStore,
+    job_id: str,
+    to: JobStatus,
+    *,
+    expected: JobStatus | frozenset[JobStatus],
+    clear_claim: bool = False,
 ) -> str:
-    if await job_store.aset_status(job_id, to, expected=expected):
+    if await job_store.aset_status(job_id, to, expected=expected, clear_claim=clear_claim):
         return "ok"
     return "missing" if await job_store.aload(job_id) is None else "conflict"
 
@@ -448,12 +453,21 @@ async def resume_job(
 
 
 async def cancel_job(job_id: str, job_store: JobStore) -> str:
-    return await _transition(
+    """Cancel a job and stop its runner: the CAS owns the row, this owns the task.
+
+    The transition releases the lease it ends, so no boot recovery or sweep pass
+    sees a CANCELLED row claiming, and no batch runs after the row said cancelled.
+    """
+    outcome = await _transition(
         job_store,
         job_id,
         JobStatus.CANCELLED,
         expected=frozenset({JobStatus.RUNNING, JobStatus.PAUSED, JobStatus.PENDING}),
+        clear_claim=True,
     )
+    if outcome == "ok":
+        cancel_job_task(job_id)
+    return outcome
 
 
 __all__ = [

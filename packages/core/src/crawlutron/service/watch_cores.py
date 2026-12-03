@@ -81,15 +81,17 @@ async def register_watch_core(
         ) from error
     _refuse_credential_shaped_query(url.raw)
     owner = caller.caller_id
-    if await watch_store.acount_for_owner(owner) >= settings.max_watches_per_caller:
-        raise WatchLimitExceeded(settings.max_watches_per_caller)
-    return await watch_store.acreate(
+    watch = await watch_store.acreate_within_limit(
         url,
         interval_seconds=payload.interval_seconds,
         now=default_clock(),
+        limit=settings.max_watches_per_caller,
         webhook_url=webhook_url,
         owner=owner,
     )
+    if watch is None:
+        raise WatchLimitExceeded(settings.max_watches_per_caller)
+    return watch
 
 
 async def list_watches_core(

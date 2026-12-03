@@ -179,18 +179,23 @@ async def _crawl_under_semaphore(
     claim_token: str,
     claim_seconds: float,
 ) -> tuple[CrawlJobState, dict[str, object]] | None:
-    """Claim and crawl under the bounded semaphore; return (job, payload) or None."""
-    async with async_crawl_semaphore():
-        job = await _claim_running(request_id, job_store, claim_token, claim_seconds)
-        if job is None:
-            return None
-        stop = asyncio.Event()
-        abort = asyncio.Event()
-        forward = asyncio.create_task(_forward_shutdown(shutdown_event, abort))
-        heartbeat = asyncio.create_task(
-            _heartbeat_claim(request_id, job_store, claim_token, claim_seconds, stop, abort)
-        )
-        try:
+    """Claim, then crawl under the bounded semaphore; return (job, payload) or None.
+
+    The claim precedes the semaphore: a runner cancelled while queued must leave a
+    RUNNING row, or the failure recorder has no row to fail and the webhook is lost.
+    """
+    job = await _claim_running(request_id, job_store, claim_token, claim_seconds)
+    if job is None:
+        return None
+    stop = asyncio.Event()
+    abort = asyncio.Event()
+    forward = asyncio.create_task(_forward_shutdown(shutdown_event, abort))
+    # The lease is renewed while queued too, so a long queue never looks abandoned.
+    heartbeat = asyncio.create_task(
+        _heartbeat_claim(request_id, job_store, claim_token, claim_seconds, stop, abort)
+    )
+    try:
+        async with async_crawl_semaphore():
             response_payload = await _crawl_and_build_response(
                 request_id,
                 payload,
@@ -202,13 +207,13 @@ async def _crawl_under_semaphore(
                 spill_store=spill_store,
                 delta_context=delta_context,
             )
-        finally:
-            stop.set()
-            forward.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await forward
-            await heartbeat
-        return job, response_payload
+    finally:
+        stop.set()
+        forward.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await forward
+        await heartbeat
+    return job, response_payload
 
 
 async def _claim_running(

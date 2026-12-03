@@ -1,6 +1,6 @@
 """The webhook-crawl semaphore holds the crawl only.
 
-Claim is post-acquire (#462); delivery is post-release (#463).
+Claim precedes queueing (#1782); delivery is post-release (#463).
 """
 
 import asyncio
@@ -45,14 +45,16 @@ class TestSemaphoreHoldsTheCrawlOnly:
         yield
         process_state.reset_all_process_state()
 
-    async def test_a_queued_job_is_not_claimed_running_while_waiting_for_the_slot(self, job_store, tmp_path):
-        """While the semaphore is held by another crawl, the queued row stays PENDING."""
+    async def test_a_queued_job_does_not_crawl_until_the_slot_frees(self, job_store, tmp_path):
+        """The held slot keeps the queued crawl from executing (#462/#1782)."""
         from crawlutron.service.async_crawl_runner import async_crawl_semaphore
 
         request_id = "crawl_queued_pending"
         _seed_single_shot(job_store, request_id)
+        executed: list[str] = []
 
         async def quick_crawl(*args, **kwargs):
+            executed.append(request_id)
             return _quick_crawl_result(request_id)
 
         slot = async_crawl_semaphore()
@@ -63,16 +65,14 @@ class TestSemaphoreHoldsTheCrawlOnly:
                     request_id, quick_crawl, None, job_store, CrawlResultStore(tmp_path / "r.db")
                 )
             )
-            # The old defect claimed RUNNING before acquiring within milliseconds of
-            # task start; give the queued runner that window to prove it stayed PENDING.
             for _ in range(50):
                 await asyncio.sleep(0.01)
-                assert (await job_store.aload(request_id)).status == JobStatus.PENDING, (
-                    "a queued job claimed RUNNING before the semaphore was acquired"
-                )
+                assert executed == [], "a queued job crawled while another crawl held the only slot"
         finally:
             slot.release()
-        await asyncio.wait_for(runner, timeout=10)
+        async with asyncio.timeout(10):
+            await runner
+        assert executed == [request_id], "the queued crawl never ran after the slot freed"
 
     async def test_the_webhook_delivery_runs_outside_the_crawl_semaphore(self, job_store, tmp_path):
         """A retrying webhook must not hold the crawl slot (#463)."""
@@ -149,7 +149,7 @@ class TestSemaphoreHoldsTheCrawlOnly:
                     await asyncio.wait_for(started.wait(), timeout=10)
                     runner.cancel()
                     with pytest.raises(asyncio.CancelledError):
-                        await asyncio.wait_for(runner, timeout=10)
+                        await runner
                 finally:
                     release.set()
 
