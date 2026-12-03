@@ -8,7 +8,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from crawlutron.service.job_recovery import recover_orphaned_running_jobs
+from crawlutron.config.settings import CrawlerSettings
+from crawlutron.service.job_recovery import recover_and_start_pending_jobs
 from crawlutron.service.sweep_loop import sweep_forever
 from crawlutron.storage.job_store import JobStore
 from crawlutron.storage.result_store import CrawlResultStore
@@ -59,6 +60,8 @@ async def sweep_retention_forever(
     result_store: CrawlResultStore,
     shutdown_event: asyncio.Event,
     *,
+    settings: CrawlerSettings,
+    start_runner: Callable[..., asyncio.Task],
     interval_seconds: float = RETENTION_SWEEP_INTERVAL_SECONDS,
     grace_seconds: float = DEFAULT_TOMBSTONE_GRACE_SECONDS,
     terminal_retention_seconds: float = float(DEFAULT_RETENTION_SECONDS),
@@ -66,8 +69,8 @@ async def sweep_retention_forever(
 ) -> None:
     """Run one maintenance pass on a bounded cadence until shutdown.
 
-    A failing pass is logged and the loop continues; store work runs off the loop.
-    The runtime orphan rewind rides the same tick, so a wedged RUNNING row is rewound.
+    A failing pass is logged and the loop continues; the orphan rewind and the start
+    of what it rewound both ride the same tick, so the tick owns PENDING (#1673).
     """
 
     async def tick() -> None:
@@ -79,7 +82,16 @@ async def sweep_retention_forever(
             terminal_retention_seconds=terminal_retention_seconds,
             now=clock(),
         )
-        await recover_orphaned_running_jobs(job_store, now=clock())
+        # One door for the rewind and the claim, so a rewound PENDING row is
+        # handed to a runner before the tick returns instead of waiting for boot.
+        await recover_and_start_pending_jobs(
+            job_store,
+            settings,
+            shutdown_event,
+            start_runner,
+            now=clock(),
+            retire_unresumable_pending=False,
+        )
 
     await sweep_forever(
         tick,

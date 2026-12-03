@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import asyncio
 
-from crawlutron.service import retention_sweep
+from crawlutron.config.settings import CrawlerSettings
+from crawlutron.service import job_runner, retention_sweep
 from tests._app_factory import wired_app
 from tests._retention_sweep_support import (
     assert_lifespan_sweep_task,
@@ -41,6 +42,8 @@ class TestRetentionSweepLoop:
                         job_store,
                         result_store,
                         shutdown_event=stop,
+                        settings=CrawlerSettings.from_mapping({}),
+                        start_runner=job_runner.start_job,
                         interval_seconds=0.0,
                     ),
                     timeout=30,

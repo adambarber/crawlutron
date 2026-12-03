@@ -666,6 +666,7 @@ graph LR
     service_response_shaping --> vocabulary_taxonomy
     service_response_shaping --> host_policy
     service_response_shaping --> normalized_url
+    service_retention_sweep --> config_settings
     service_retention_sweep --> service_job_recovery
     service_retention_sweep --> service_sweep_loop
     service_retention_sweep --> storage_job_store
@@ -1707,6 +1708,7 @@ graph LR
     crawlutron_rest_policy --> config_policy
     crawlutron_rest_policy --> config_settings
     sweep_lifecycle --> service_cache_sweep
+    sweep_lifecycle --> service_job_runner
     sweep_lifecycle --> service_retention_sweep
     sweep_lifecycle --> service_spill_sweep
     sweep_lifecycle --> service_watch_sweep
