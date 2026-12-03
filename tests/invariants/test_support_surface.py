@@ -14,6 +14,7 @@ from tests.invariants._shared import _private_from_import_names
 from tests.rules import Registry, Rule
 
 _TESTS_DIR = TESTS_DIR
+_TESTS_PATHS = tuple(path for path, _ in trees_under(_TESTS_DIR))
 
 #: Admitted cross-test-private reaches, keyed by (importing file, private name).
 #: One admitted name does not silence a different name in the same file.
@@ -63,6 +64,7 @@ SUPPORT_SURFACE_LEDGER = Rule(
         "tests/invariants/_*), so the import names that surface instead"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
+    surface=_TESTS_PATHS,
     bite=lambda: (
         # The direct weld: one test module reaching another test module's helper.
         "from tests.invariants.test_registry import _property\n",

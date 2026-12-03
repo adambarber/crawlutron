@@ -12,6 +12,7 @@ from tests.rules import Bites, Registry, Rule, Silent
 
 _ORCHESTRATION = REPO_ROOT / "packages/core/src/crawlutron/orchestration"
 _SYNTHETIC = _ORCHESTRATION / "_synthetic.py"
+_ORCHESTRATION_PATHS = tuple(path for path, _ in trees_under(_ORCHESTRATION))
 _ELSEWHERE = REPO_ROOT / "packages/crawlutron-admit/src/crawlutron_admit/gate.py"
 
 
@@ -39,6 +40,7 @@ CALLER_SIDE_AUTHORITY = Rule(
     find=_caller_side_authority_offenders,
     summary="caller-side scale or ramp: the kernel gate is the one decision authority",
     scope=lambda *, exclude: trees_under(_ORCHESTRATION),
+    surface=_ORCHESTRATION_PATHS,
     proof_path=_SYNTHETIC,
     bite=lambda: (
         Bites("scale = gate.batch_scale_factor()\n", "caller-side scale"),

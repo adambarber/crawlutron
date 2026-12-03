@@ -16,6 +16,8 @@ from tests.chokepoint_paths import APP_ROOTS
 from tests.chokepoint_walks import trees_under
 from tests.rules import Registry, Rule
 
+_WRITE_DOOR_SURFACE_PATHS = tuple(path for root in APP_ROOTS for path, _ in trees_under(root))
+
 #: sqlite_store.py PRAGMAs precede any door; safe_db.py `_exec` runs caller SQL.
 #: Named exclusions with written reasons, never a widened skip.
 _SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
@@ -83,6 +85,7 @@ WRITE_DOOR_RULE = Rule(
         for path, tree in trees_under(root)
         if "migrations" not in path.parts and path.name not in _SCOPE_EXCLUDE
     ),
+    surface=_WRITE_DOOR_SURFACE_PATHS,
     bite=lambda: (
         'conn.execute("UPDATE t SET x = 1")\n',
         'alias._conn.execute("UPDATE t SET x = 1")\n',

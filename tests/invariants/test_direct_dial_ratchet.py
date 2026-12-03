@@ -45,6 +45,10 @@ _SCRIPT_ROOTS: tuple[pathlib.Path, ...] = tuple(
 )
 assert _SCRIPT_ROOTS, "scripts scan root vanished: the direct-dial gate would walk nothing"
 
+_DIRECT_DIAL_SURFACE_PATHS = tuple(path for path, _ in app_trees()) + tuple(
+    path for root in _SCRIPT_ROOTS for path, _ in trees_under(root)
+)
+
 
 def _governed_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """App trees plus the derived scripts root, through one shared walk."""
@@ -145,6 +149,7 @@ DIRECT_DIAL = Rule(
     name="direct-dial-ratchet",
     find=_direct_dial_offenders,
     scope=_governed_trees,
+    surface=_DIRECT_DIAL_SURFACE_PATHS,
     bite=lambda: Bites("client = httpx.AsyncClient()\n", marker=_MARKER),
     summary="new outbound dial sites must be routed through the loopback proxy door",
     clean=lambda: ("value = mapping.get('key')\n",),

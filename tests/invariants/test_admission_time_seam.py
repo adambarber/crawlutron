@@ -88,6 +88,9 @@ def _time_seam_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     return offenders
 
 
+_ADMISSION_PATHS = tuple(path for path, _ in trees_under(ADMISSION_ROOT))
+
+
 ADMISSION_USES_NO_CONCRETE_TIME_OR_SLEEP = Rule(
     name="admission-uses-no-concrete-time-or-sleep",
     find=_time_seam_offenders,
@@ -96,6 +99,7 @@ ADMISSION_USES_NO_CONCRETE_TIME_OR_SLEEP = Rule(
         "the injected Clock/Signal are its only time surfaces; sensing/** is exempt (\u00a78)"
     ),
     scope=lambda *, exclude: trees_under(ADMISSION_ROOT),
+    surface=_ADMISSION_PATHS,
     # Owner-sanctioned scope narrow: sensing/** are host adapters (cache TTL,
     # real-clock defaults), not decision surfaces; the core stays scanned.
     skip=frozenset(

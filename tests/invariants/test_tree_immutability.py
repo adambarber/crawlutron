@@ -17,6 +17,9 @@ def _tests_tree(*, exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Mod
     return tests_tree(exclude=exclude)
 
 
+_TESTS_TREE_IMMUTABILITY_PATHS = tuple(path for path, _ in _tests_tree(exclude=frozenset()))
+
+
 # =========================================================================== NO TEST MAY MUTATE THE
 _SERVICE_ROOT_NAMES = frozenset({"REPO_ROOT", "SERVICE_ROOT", "HERE", "ROOT"})
 
@@ -234,6 +237,7 @@ TESTS_MUST_NOT_MUTATE_APP = Rule(
     name="tests-do-not-mutate-app",
     find=_app_tree_mutation_offenders,
     scope=_tests_tree,
+    surface=_TESTS_TREE_IMMUTABILITY_PATHS,
     summary=(
         "mirror the path shape under tmp_path and point the code under test at the mirror: "
         "a test that mutates crawlutron/ turns every concurrent tree walk into a list-then-read race, "

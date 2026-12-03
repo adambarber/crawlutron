@@ -19,6 +19,10 @@ from tests._walk_primitives import (
 from tests.chokepoint_paths import REPO_ROOT
 from tests.rules import Registry, Rule
 
+_ALLOW_ON_LOOP_READ_SURFACE_PATHS = tuple(
+    path for root in SCAN_ROOTS for path, _ in trees_under(REPO_ROOT / root)
+)
+
 #: The one sanctioned caller: (file, enclosing function name) — never a line number.
 _EXCLUDED = "packages/core/tests/storage/test_safe_db.py"
 _EXCLUDED_FUNCTION = "test_allow_on_loop_read_permits_loop_thread_read"
@@ -57,6 +61,7 @@ ALLOW_ON_LOOP_READ_RULE = Rule(
     scope=lambda *, exclude: (
         (path, tree) for root in SCAN_ROOTS for path, tree in trees_under(REPO_ROOT / root)
     ),
+    surface=_ALLOW_ON_LOOP_READ_SURFACE_PATHS,
     bite=lambda: ("allow_on_loop_read()\n", "safe_db.allow_on_loop_read()\n"),
     clean=lambda: (
         "allow_on_loop()\n",
