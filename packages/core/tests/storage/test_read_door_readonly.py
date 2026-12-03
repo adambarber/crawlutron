@@ -46,11 +46,12 @@ def test_a_write_inside_the_read_door_is_refused(tmp_path, statement: str) -> No
 
 
 def test_a_write_after_a_completed_read_succeeds(tmp_path) -> None:
-    """The flag is cleared when the door closes, so the next write is unaffected."""
+    """The door itself clears the flag: the next write is unaffected."""
     conn = _seeded(tmp_path)
     try:
         with txn_read(conn):
             assert conn.execute("SELECT v FROM t WHERE k = 1").fetchone() == (7,)
+        assert conn.execute("PRAGMA query_only").fetchone() == (0,)
         with txn_write(conn):
             conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
         assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (2,)
@@ -65,6 +66,7 @@ def test_a_raising_read_still_clears_the_flag(tmp_path) -> None:
         with pytest.raises(ValueError, match="boom"):
             with txn_read(conn):
                 raise ValueError("boom")
+        assert conn.execute("PRAGMA query_only").fetchone() == (0,)
         with txn_write(conn):
             conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
         assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (2,)
@@ -73,7 +75,7 @@ def test_a_raising_read_still_clears_the_flag(tmp_path) -> None:
 
 
 def test_a_nested_read_joins_the_snapshot_and_stays_read_only(tmp_path) -> None:
-    """Reentrancy keeps the outer snapshot and inherits its read-only boundary."""
+    """Reentrancy keeps the outer snapshot and its boundary until the outer exit."""
     conn = _seeded(tmp_path)
     try:
         with txn_read(conn):
@@ -81,6 +83,8 @@ def test_a_nested_read_joins_the_snapshot_and_stays_read_only(tmp_path) -> None:
                 assert conn.execute("SELECT v FROM t WHERE k = 1").fetchone() == (7,)
                 with pytest.raises(sqlite3.OperationalError, match="readonly"):
                     conn.execute("INSERT INTO t (k, v) VALUES (3, 9)")
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                conn.execute("INSERT INTO t (k, v) VALUES (3, 9)")
         assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
     finally:
         conn.close()
