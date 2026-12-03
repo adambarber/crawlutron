@@ -6,6 +6,7 @@ the three halves drift apart."""
 from __future__ import annotations
 
 import ast
+import inspect
 import pathlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -15,6 +16,10 @@ from tests.chokepoint_walks import app_trees
 
 #: Where a bite proof's synthetic module is pretended to live.
 _SYNTHETIC = APP_ROOT / "_synthetic.py"
+
+#: A closure cell whose name was never bound reads as this sentinel, so an
+#: empty cell can never compare equal to a real detector object.
+_UNBOUND = object()
 
 #: ``(tree, path, **per_module) -> offender strings``.
 Detector = Callable[..., Iterable[str]]
@@ -90,6 +95,17 @@ def _relative(path: pathlib.Path) -> str:
         return relative_posix(path)
     except ValueError:
         return path.as_posix()
+
+
+def _bound(cell) -> object:
+    """The value a closure cell holds, or _UNBOUND when it was never bound.
+
+    ``cell.cell_contents`` raises ValueError on an empty cell; that must read
+    as "not the detector", never crash the refusal."""
+    try:
+        return cell.cell_contents
+    except ValueError:
+        return _UNBOUND
 
 
 @dataclass(frozen=True)
@@ -240,6 +256,7 @@ class Rule:
 
     def _check_direct(self, proof: Direct) -> None:
         """Run a file-reading detector's proof and name what it owed."""
+        self._assert_probe_drives_detector(proof.probe)
         found = list(proof.probe())
         if not found:
             raise AssertionError(
@@ -255,6 +272,32 @@ class Rule:
             raise AssertionError(
                 f"{self.name}: no direct-proof offender says {proof.marker!r}; got {found!r}"
             )
+
+    def _assert_probe_drives_detector(self, probe: Callable[[], Sequence[str]]) -> None:
+        """Refuse a Direct proof whose probe never calls this rule's detector.
+        A name is not an invocation; only ``self.find`` satisfies it.
+        """
+        # Closure/identity branch: a lambda closes over the detector object;
+        # identity proves invocation; an empty cell reads as _UNBOUND, never it.
+        closure = getattr(probe, "__closure__", None) or ()
+        if any(_bound(cell) is self.find for cell in closure):
+            return
+        # Source-name fallback: a module-level probe names the detector at module
+        # scope; self.find.__name__ is that name, invoked as a bare call.
+        try:
+            source = inspect.getsource(probe)
+        except (OSError, TypeError):
+            raise AssertionError(
+                f"{self.name}: its Direct proof never calls the detector "
+                f"{self.find!r}; a hardcoded list proves the list, not the rule."
+            ) from None
+        name = getattr(self.find, "__name__", None)
+        if name and f"{name}(" in source:
+            return
+        raise AssertionError(
+            f"{self.name}: its Direct proof never calls the detector "
+            f"{self.find!r}; a hardcoded list proves the list, not the rule."
+        )
 
     def _check_bites_proof(self, proof: Bites) -> None:
         found = self.offenders(self._parse(proof.source, kind="bite"), self._where(proof))
