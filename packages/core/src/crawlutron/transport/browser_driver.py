@@ -54,14 +54,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Absent-attribute sentinel: ``None`` is a legal value for a liveness probe.
+_UNKNOWN_LIVENESS = object()
+
 
 class BrowserHandle(Protocol):
-    """What the driver does with a launched browser: open pages. Closure is
-    probed duck-typed (:func:`_browser_closed`), because the real Playwright
-    ``Browser`` publishes no ``is_closed`` and a double may.
+    """What the driver does with a launched browser: open pages, report liveness.
+
+    ``Browser.is_connected`` is the real liveness API; a double must publish it too.
     """
 
     async def new_page(self, **kwargs: object) -> RenderPage: ...
+
+    def is_connected(self) -> bool: ...
 
 
 class BrowserContextManager(Protocol):
@@ -468,11 +473,12 @@ def _launch_key(kwargs: dict[str, object]) -> tuple:
     return tuple(frozen)
 
 
-def _browser_closed(browser: object) -> bool:
-    """Whether ``browser`` is closed, calling an ``is_closed`` method (Playwright)
-    or reading a bool attribute/property, and defaulting to open when it publishes none.
+def _browser_closed(browser: BrowserHandle) -> bool:
+    """Whether ``browser`` can no longer serve pages.
+
+    Probes Playwright's real ``Browser.is_connected``; an unknown shape stays unusable, not healthy.
     """
-    probe = getattr(browser, "is_closed", False)
-    if callable(probe):
-        return bool(probe())
-    return bool(probe)
+    probe = getattr(browser, "is_connected", _UNKNOWN_LIVENESS)
+    if probe is _UNKNOWN_LIVENESS:
+        return True
+    return not bool(probe() if callable(probe) else probe)

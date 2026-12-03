@@ -18,8 +18,11 @@ class _Handle:
     """The launched-browser double; the driver only calls ``new_page`` on it."""
 
     def __init__(self, *, is_connected: bool = True) -> None:
-        self.is_connected = is_connected
+        self.connected = is_connected
         self.pages = 0
+
+    def is_connected(self) -> bool:
+        return self.connected
 
     async def new_page(self, **kwargs: object) -> RenderPage:
         self.pages += 1

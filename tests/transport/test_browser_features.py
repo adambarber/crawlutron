@@ -92,9 +92,8 @@ class FakeBrowser:
         self.fail_first_goto = None  # only the first attempt's first goto fails
         return page
 
-    @property
-    def is_closed(self):
-        return False
+    def is_connected(self) -> bool:
+        return True
 
 
 def _renderer():

@@ -14,7 +14,10 @@ class _ProfileBrowser:
     """A browser double whose ``new_page`` returns a stub page."""
 
     def __init__(self):
-        self.is_closed = False
+        self.connected = True
+
+    def is_connected(self) -> bool:
+        return self.connected
 
     async def new_page(self, **_kwargs):
         return _StubPage()
