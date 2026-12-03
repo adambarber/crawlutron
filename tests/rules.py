@@ -132,6 +132,9 @@ class Rule:
     #: What a detector may legitimately inspect is passed as ``(*, exclude)``, so the ``...`` is load-bearing:
     #: a positional reading rejected every scope in the tree.
     scope: Callable[..., Iterable[tuple[pathlib.Path, ast.Module]]] | None = None
+    #: The surface this rule claims; None declares equality with its walked
+    #: scope, never a hand-typed path list (#906).
+    surface: Iterable[pathlib.Path] | None = None
 
     def __post_init__(self) -> None:
         self._require_a_path_halved_proof()

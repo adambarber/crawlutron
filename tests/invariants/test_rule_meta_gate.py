@@ -8,11 +8,11 @@ from __future__ import annotations
 import ast
 import importlib
 import pathlib
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Protocol
 
-from tests._walk_primitives import discovered_files, read_file_text
-from tests.chokepoint_paths import REPO_ROOT
+from tests._walk_primitives import discovered_files, read_file_text, trees_under
+from tests.chokepoint_paths import ADMISSION_ROOT, REPO_ROOT
 from tests.chokepoint_walks import app_trees
 from tests.rules import Registry, Rule
 
@@ -20,6 +20,10 @@ INVARIANTS = REPO_ROOT / "tests" / "invariants"
 
 #: Module-level Registry so the AST-scanning idiom gate sees Rule+Registry, not Rule-only.
 META_REGISTRY = Registry(())
+
+#: Rules that legitimately govern a proper subset of their declared surface;
+#: each entry names the rule, its surface, and the written reason for narrowing.
+ADMITTED_NARROWING: dict[str, tuple[tuple[pathlib.Path, ...], str]] = {}
 
 
 def _import_module(path: pathlib.Path) -> object:
@@ -57,6 +61,18 @@ class _RuleLike(Protocol):
     def trees(self) -> tuple[object, ...]: ...
 
 
+class _SurfaceRuleLike(Protocol):
+    """Shape a rule (real or probe) that carries a declared surface."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def surface(self) -> Iterable[pathlib.Path] | None: ...
+
+    def trees(self) -> tuple[tuple[pathlib.Path, ast.Module], ...]: ...
+
+
 class _ProbeRule:
     """Duck-typed double for bite tests; not a real :class:`Rule` (no ``Rule(`` call)."""
 
@@ -66,6 +82,7 @@ class _ProbeRule:
         skip: frozenset[str] = frozenset(),
         *,
         scope=None,
+        surface: Iterable[pathlib.Path] | None = None,
         excludes: frozenset[str] = frozenset(),
         offenders_return: Sequence[str] = (),
     ) -> None:
@@ -73,14 +90,15 @@ class _ProbeRule:
         self.skip = skip
         self.excludes = excludes
         self._scope = scope
+        self.surface = surface
         self._offenders = list(offenders_return)
 
     def offenders(self, tree: object, path: object) -> list[str]:
         return list(self._offenders)
 
-    def trees(self) -> tuple[object, ...]:
+    def trees(self) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
         if self._scope is not None:
-            return tuple(self._scope())
+            return tuple(self._scope(exclude=frozenset()))
         return ()
 
 
@@ -126,12 +144,75 @@ def _dead_excludes_rows(extra: Sequence[_RuleLike] = ()) -> list[str]:
     return dead
 
 
+def _walked_paths(rule: _SurfaceRuleLike) -> frozenset[pathlib.Path]:
+    """The paths a rule's scope actually walks (independent of what it claims)."""
+    return frozenset(path for path, _ in rule.trees())
+
+
+def _declared_paths(rule: _SurfaceRuleLike) -> frozenset[pathlib.Path]:
+    """The surface a rule declares it governs.
+
+    None surface means the rule claims equality with its own walked scope -- the
+    default. A set surface is the independently derived declared surface.
+    """
+    surface = rule.surface
+    if surface is None:
+        return _walked_paths(rule)
+    return frozenset(surface)
+
+
+def _scope_walks_outside_claim(rule: _SurfaceRuleLike) -> list[str]:
+    """Paths the rule's scope walks that lie outside its declared surface."""
+    walked = _walked_paths(rule)
+    declared = _declared_paths(rule)
+    found: list[str] = []
+    for path in sorted(p for p in walked if p not in declared):
+        found.append(
+            f"{rule.name}: scope walks {path.relative_to(REPO_ROOT).as_posix()} "
+            f"outside its declared surface ({len(walked)} walked vs {len(declared)} claimed)"
+        )
+    return found
+
+
+def _scope_narrows_without_admission(rule: _SurfaceRuleLike) -> list[str]:
+    """A scope that differs from its declared surface with no admitted reason."""
+    walked = _walked_paths(rule)
+    declared = _declared_paths(rule)
+    if walked == declared or rule.name in ADMITTED_NARROWING:
+        return []
+    return [
+        f"{rule.name}: scope narrows its declared surface without an admitted "
+        f"reason ({len(walked)} walked vs {len(declared)} claimed); add it to "
+        f"ADMITTED_NARROWING with a written reason, or restore the full surface"
+    ]
+
+
 def test_meta_gate_reads_rules_and_rows() -> None:
     """A sweep that finds nothing must fail, not pass."""
     rules = _all_rules()
     rows = sum(len(rule.skip) for rule in rules)
     assert len(rules) > 0, "meta-gate must read at least one rule"
     assert rows > 0, "meta-gate must read at least one skip row"
+
+
+def test_rule_scope_never_walks_outside_declared_surface() -> None:
+    """A rule's scope trees are a subset of its declared surface."""
+    offending: list[str] = []
+    for rule in _all_rules():
+        if rule.scope is None:
+            continue
+        offending.extend(_scope_walks_outside_claim(rule))
+    assert not offending, "scope walks outside declared surface:\n" + "\n".join(offending)
+
+
+def test_rule_scope_equals_declared_surface_unless_admitted() -> None:
+    """Exact equality is the default; narrowing is an explicit, named act."""
+    offending: list[str] = []
+    for rule in _all_rules():
+        if rule.scope is None:
+            continue
+        offending.extend(_scope_narrows_without_admission(rule))
+    assert not offending, "unadmitted scope narrowing:\n" + "\n".join(offending)
 
 
 def test_every_skip_row_suppresses_a_real_offender() -> None:
@@ -179,3 +260,47 @@ def test_arm3b_bite_live_excludes_row_passes() -> None:
     assert all("meta-gate-bite-live-excludes" not in o for o in _dead_excludes_rows(extra=[probe])), (
         "a live excludes row must not be reported"
     )
+
+
+def test_arm_scope_bite_collapsed_scope_reds() -> None:
+    """Bite: a scope repointed at a single package while claiming the app surface reds,
+    naming the rule and its claimed-vs-walked tree counts."""
+    probe = _ProbeRule(
+        name="meta-gate-bite-collapsed-scope",
+        surface=tuple(path for path, _ in app_trees(exclude=frozenset())),
+        scope=lambda *, exclude: trees_under(ADMISSION_ROOT),
+    )
+    findings = _scope_narrows_without_admission(probe)
+    assert any(
+        "meta-gate-bite-collapsed-scope" in o and "walked vs" in o and "admitted" in o for o in findings
+    ), f"the meta-gate must name the collapsed scope, got: {findings!r}"
+
+
+def test_arm_scope_bite_walks_outside_claim_reds() -> None:
+    """Bite: a scope that reaches outside its declared surface reds on the subset arm."""
+    probe = _ProbeRule(
+        name="meta-gate-bite-outside-claim",
+        surface=tuple(path for path, _ in trees_under(ADMISSION_ROOT)),
+        scope=lambda *, exclude: app_trees(exclude=frozenset()),
+    )
+    findings = _scope_walks_outside_claim(probe)
+    assert any("meta-gate-bite-outside-claim" in o for o in findings), (
+        f"the meta-gate must name a scope walking outside its claim, got: {findings!r}"
+    )
+
+
+def test_arm_scope_admitted_narrowing_passes() -> None:
+    """Bite: an admitted narrowing (named in ADMITTED_NARROWING) is not flagged."""
+    probe = _ProbeRule(
+        name="meta-gate-bite-admitted-narrowing",
+        surface=tuple(path for path, _ in app_trees(exclude=frozenset())),
+        scope=lambda *, exclude: trees_under(ADMISSION_ROOT),
+    )
+    ADMITTED_NARROWING[probe.name] = (
+        tuple(path for path, _ in app_trees(exclude=frozenset())),
+        "the admission core is its own sanctioned surface",
+    )
+    try:
+        assert not _scope_narrows_without_admission(probe), "an admitted narrowing must pass"
+    finally:
+        del ADMITTED_NARROWING[probe.name]
