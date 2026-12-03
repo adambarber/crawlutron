@@ -4,12 +4,12 @@ Collected document-wide for frontier discovery.
 
 from __future__ import annotations
 
-from crawlutron_extract._html_common import _AnchorScanner
+from crawlutron_extract._html_common import AnchorScanner
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 
 
-class LinkCollector(_AnchorScanner):
+class LinkCollector(AnchorScanner):
     """Collects and admits <a> links during one parse pass."""
 
     def __init__(self, limits: ExtractLimits, policy: HostPolicy | None = None) -> None:

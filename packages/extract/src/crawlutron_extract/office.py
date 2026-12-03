@@ -9,7 +9,7 @@ import io
 import zipfile
 from collections.abc import Callable
 
-from crawlutron_extract.limits import ExtractLimits, _apply_caps, _empty_result
+from crawlutron_extract.limits import ExtractLimits, apply_caps, empty_result
 from safe_url.safe_regex import (
     DEFAULT_MATCH_TIMEOUT_SECONDS,
     compile_bounded,
@@ -137,12 +137,12 @@ def _zip_frame(
     """
     zf = _open_zip(content)
     if zf is None:
-        return _empty_result("corrupt_container", ["corrupt_container"])
+        return empty_result("corrupt_container", ["corrupt_container"])
 
     names = zf.namelist()
     # Entry-count cap
     if len(names) > limits.max_zip_entries:
-        return _empty_result("corrupt_container", ["zip_bomb_refused"])
+        return empty_result("corrupt_container", ["zip_bomb_refused"])
     # Duplicate-entry detection: last entry wins (zipfile default behavior)
     seen: set[str] = set()
     for name in names:
@@ -151,22 +151,22 @@ def _zip_frame(
         seen.add(name)
         # Path-traversal refusal
         if ".." in name.split("/"):
-            return _empty_result("corrupt_container", ["zip_traversal_refused"])
+            return empty_result("corrupt_container", ["zip_traversal_refused"])
     # Ratio-bomb guard: compressed size vs uncompressed size
     try:
         total_compressed = sum(zf.getinfo(name).compress_size for name in names)
         total_uncompressed = sum(zf.getinfo(name).file_size for name in names)
         if total_compressed > 0 and total_uncompressed / total_compressed > limits.max_zip_ratio:
-            return _empty_result("corrupt_container", ["zip_bomb_refused"])
+            return empty_result("corrupt_container", ["zip_bomb_refused"])
     except Exception:
         flags.append("zip_ratio_unknown")
     budget: dict[str, int] = {"used": 0}
     try:
         text = read_members(zf, flags, limits, budget)
     except _ZipMemberRefused as refusal:
-        return _empty_result("corrupt_container", [str(refusal)])
+        return empty_result("corrupt_container", [str(refusal)])
     if text is None:
-        return _empty_result("xml_dtd_refused", ["xml_dtd_refused"])
+        return empty_result("xml_dtd_refused", ["xml_dtd_refused"])
     return _assemble_extraction(text, limits, flags, False, container, fmt)
 
 
@@ -378,7 +378,7 @@ def extract_office(
     if ctype == "application/epub+zip":
         return _zip_frame(content, limits, flags, _epub_read, "epub", "epub+zip")
     # .doc legacy binary and other unrecognized containers.
-    return _empty_result("unsupported_container", ["format_refused"])
+    return empty_result("unsupported_container", ["format_refused"])
 
 
 def _assemble_extraction(
@@ -390,7 +390,7 @@ def _assemble_extraction(
     fmt: str,
 ) -> dict:
     """Build the standard extraction result dict."""
-    text, truncated = _apply_caps(text, limits, flags)
+    text, truncated = apply_caps(text, limits, flags)
 
     metadata = {"container": container, "format": fmt}
     quality = "medium" if text.strip() else "low"

@@ -272,6 +272,9 @@ def _app_roots() -> tuple[pathlib.Path, ...]:
         # The MCP app is a client of the service, never a rest layer: an app surface,
         # so the behaviour gates keep governing it now that it owns real code.
         _import_root("crawlutron_mcp_app"),
+        # crawlutron-extract ships a real wheel (packages/extract) and is governed
+        # like every other app surface through this root.
+        _import_root("crawlutron_extract"),
     )
 
 

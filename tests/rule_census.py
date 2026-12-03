@@ -17,6 +17,7 @@ _INVARIANTS_DIR = REPO_ROOT / "tests" / "invariants"
 #: Named, down only: new modules need a row; migrated ones drop with the ceiling.
 PLAIN_ASSERTION_SET = frozenset(
     {
+        "tests/invariants/test_app_roots_derivation.py",
         "tests/invariants/test_anonymous_listing_isolation.py",
         "tests/invariants/test_api_service_shim_drain.py",
         "tests/invariants/test_ast_cache_isolation.py",
@@ -108,7 +109,7 @@ PLAIN_ASSERTION_SET = frozenset(
 
 #: Measured class-B census at #1474: down only, except a new module's named row
 #: (#1263 added the extract README gate, #741 the forwarded-header door), counting in that commit.
-PLAIN_ASSERTION_CEILING = 86
+PLAIN_ASSERTION_CEILING = 87
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

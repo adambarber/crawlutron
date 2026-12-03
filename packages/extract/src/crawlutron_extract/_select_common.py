@@ -1,10 +1,26 @@
-"""Shared tokenizer helpers and the shared ``SelectorError`` for the CSS and
-XPath selector parsers, kept in one module to avoid jscpd clones.
+"""Shared tokenizer helpers and SelectorError for CSS and XPath parsers.
+
+SelectorError plus every tokenizer helper is public: css_select.py and
+xpath_select.py consume them across a module boundary (#1697).
 """
 
 from __future__ import annotations
 
 from typing import Never
+
+__all__ = [
+    "SelectorError",
+    "consume",
+    "consume_attr",
+    "consume_parens",
+    "emit_char",
+    "is_func_call",
+    "parse_string_literal",
+    "peek",
+    "scan_ident",
+    "skip_ws",
+    "unexpected_end",
+]
 
 
 class SelectorError(Exception):
@@ -19,13 +35,13 @@ class SelectorError(Exception):
         self.token = token
 
 
-def _peek(tokens: list[tuple[str, str]], pos: int) -> tuple[str, str] | None:
+def peek(tokens: list[tuple[str, str]], pos: int) -> tuple[str, str] | None:
     if 0 <= pos < len(tokens):
         return tokens[pos]
     return None
 
 
-def _consume(
+def consume(
     tokens: list[tuple[str, str]], pos: int, expected: str | None = None
 ) -> tuple[tuple[str, str], int]:
     if pos >= len(tokens):
@@ -36,49 +52,49 @@ def _consume(
     return tok, pos + 1
 
 
-def _skip_ws(tokens: list[tuple[str, str]], pos: int) -> int:
-    tok = _peek(tokens, pos)
+def skip_ws(tokens: list[tuple[str, str]], pos: int) -> int:
+    tok = peek(tokens, pos)
     while tok and tok[0] == "WS":
-        _, pos = _consume(tokens, pos, "WS")
-        tok = _peek(tokens, pos)
+        _, pos = consume(tokens, pos, "WS")
+        tok = peek(tokens, pos)
     return pos
 
 
-def _emit_char(tokens: list[tuple[str, str]], kind: str, char: str) -> None:
+def emit_char(tokens: list[tuple[str, str]], kind: str, char: str) -> None:
     tokens.append((kind, char))
 
 
-def _scan_ident(text: str, i: int, n: int, extra: str = "-_.") -> int:
+def scan_ident(text: str, i: int, n: int, extra: str = "-_.") -> int:
     j = i
     while j < n and (text[j].isalnum() or text[j] in extra):
         j += 1
     return j
 
 
-FUNC_NAMES = frozenset({"contains", "starts-with", "normalize-space", "concat"})
+_FUNC_NAMES = frozenset({"contains", "starts-with", "normalize-space", "concat"})
 
 
-def _is_func_call(tok: tuple[str, str] | None) -> bool:
-    return tok is not None and tok[0] == "NAME" and tok[1] in FUNC_NAMES
+def is_func_call(tok: tuple[str, str] | None) -> bool:
+    return tok is not None and tok[0] == "NAME" and tok[1] in _FUNC_NAMES
 
 
-def _consume_parens(tokens: list[tuple[str, str]], pos: int) -> int:
-    _, pos = _consume(tokens, pos, "LPAREN")
-    _, pos = _consume(tokens, pos, "RPAREN")
+def consume_parens(tokens: list[tuple[str, str]], pos: int) -> int:
+    _, pos = consume(tokens, pos, "LPAREN")
+    _, pos = consume(tokens, pos, "RPAREN")
     return pos
 
 
-def _consume_attr(tokens: list[tuple[str, str]], pos: int) -> int:
-    _, pos = _consume(tokens, pos, "AT")
+def consume_attr(tokens: list[tuple[str, str]], pos: int) -> int:
+    _, pos = consume(tokens, pos, "AT")
     return pos
 
 
-def _parse_string_literal(
+def parse_string_literal(
     tok: tuple[str, str], tokens: list[tuple[str, str]], pos: int
 ) -> tuple[tuple[str, ...], int]:
-    _, pos = _consume(tokens, pos, "STRING")
+    _, pos = consume(tokens, pos, "STRING")
     return ("STRING_LITERAL", tok[1]), pos
 
 
-def _unexpected_end(tokens: list[tuple[str, str]], pos: int, message: str, expression: str) -> Never:
+def unexpected_end(tokens: list[tuple[str, str]], pos: int, message: str, expression: str) -> Never:
     raise SelectorError(message, expression, None)

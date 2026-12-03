@@ -118,7 +118,7 @@ def _flag_values(node: ast.AST) -> list[ast.expr]:
             if func.value.id == "flags" and func.attr in ("append", "extend"):
                 values.extend(node.args)
         if isinstance(func, ast.Name):
-            if func.id == "_empty_result" and len(node.args) > 1:
+            if func.id in ("_empty_result", "empty_result") and len(node.args) > 1:
                 values.append(node.args[1])
             if func.id == "Extraction":
                 values.extend(keyword.value for keyword in node.keywords if keyword.arg == "flags")

@@ -14,7 +14,7 @@ from itertools import islice
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar
 
-from crawlutron_extract.limits import RICH_TEXT_FLOOR, _apply_caps, _base_result
+from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
 from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
@@ -69,8 +69,8 @@ _MIN_TABLE_CELLS = 2
 _ROW_BIN = _ROW_Y_TOLERANCE * 2
 
 
-def _tier1_extract(content: bytes, limits, flags: list[str]) -> tuple[list[str], bool]:
-    """Tier-1 PDF text sweep; returns (pages, truncated). May raise _PdfInflatedRefused."""
+def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str], bool]:
+    """Sweep PDF streams for text; returns (pages, truncated)."""
     pages: list[str] = []
     budget: dict[str, int] = {"used": 0}
     truncated = False
@@ -84,6 +84,11 @@ def _tier1_extract(content: bytes, limits, flags: list[str]) -> tuple[list[str],
             continue
         pages.append(_text_from_stream(decompressed))
     return pages, truncated
+
+
+def _tier1_extract(content: bytes, limits, flags: list[str]) -> tuple[list[str], bool]:
+    """Tier-1 PDF text sweep; returns (pages, truncated). May raise _PdfInflatedRefused."""
+    return _sweep_streams(content, limits, flags)
 
 
 def _try_tier2(
@@ -120,26 +125,19 @@ def extract_pdf(content: bytes, limits) -> dict:
     A stream that breaches the cumulative inflated cap refuses the whole PDF.
     """
     flags: list[str] = []
-    tier2_used = False
-    truncated = False
     try:
-        pages, truncated = _tier1_extract(content, limits, flags)
+        text, quality, flags, truncated = _pdf_tier1(content, limits)
     except _PdfInflatedRefused as refusal:
-        result = _base_result()
-        result.update(
-            {
-                "text": "",
-                "markdown": "",
-                "metadata": {},
-                "quality_flags": flags + [str(refusal)],
-                "_quality": "failed",
-            }
-        )
-        return result
-
-    text, quality = _assemble(pages, limits, flags, truncated=truncated)
+        return base_result() | {
+            "text": "",
+            "markdown": "",
+            "metadata": {},
+            "quality_flags": [str(refusal)],
+            "_quality": "failed",
+        }
 
     # Tier 2: pdfminer.six when tier 1 is below the floor (empty or partial).
+    tier2_used = False
     if quality == "low" and not text:
         text, quality, flags, truncated, tier2_used = _try_tier2(
             content, limits, text, quality, flags, truncated
@@ -148,18 +146,22 @@ def extract_pdf(content: bytes, limits) -> dict:
     if tier2_used:
         flags.append(_TIER2_FLAG)
 
-    result = _base_result()
-    result.update(
-        {
-            "text": text,
-            "markdown": text,
-            "metadata": {},
-            "quality_flags": flags,
-            "_quality": quality,
-            "truncated": truncated,
-        }
-    )
-    return result
+    return base_result() | {
+        "text": text,
+        "markdown": text,
+        "metadata": {},
+        "quality_flags": flags,
+        "_quality": quality,
+        "truncated": truncated,
+    }
+
+
+def _pdf_tier1(content: bytes, limits) -> tuple[str, str, list[str], bool]:
+    """Tier-1 PDF sweep: returns (text, quality, flags, truncated)."""
+    flags: list[str] = []
+    pages, truncated = _sweep_streams(content, limits, flags)
+    text, quality = _assemble(pages, limits, flags, truncated=truncated)
+    return text, quality, flags, truncated
 
 
 def _inflate(body: bytes, limits, budget: dict[str, int]) -> str | None:
@@ -218,7 +220,7 @@ def _assemble(pages: list[str], limits, flags: list[str], *, truncated: bool = F
         flags.append(_PARTIAL_FLAG)
         return "", "low"
     text = _strip_controls("\n".join(good))
-    text, _ = _apply_caps(text, limits)
+    text, _ = apply_caps(text, limits)
     quality = "high" if len(text) >= RICH_TEXT_FLOOR and not truncated else "medium"
     return text, quality
 

@@ -14,7 +14,7 @@ from crawlutron_extract.html_meta import MetadataCollector
 from crawlutron_extract.html_tables import TableCollector
 from crawlutron_extract.html_text import TextSink
 from crawlutron_extract.limits import ExtractLimits
-from safe_url import HostPolicy, NormalizedUrl
+from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 
 __all__ = ["extract_html"]
 
@@ -65,7 +65,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._base_url = None
         if base_url is not None and policy is not None:
             try:
-                self._base_url = NormalizedUrl(base_url, policy=policy)
+                self._base_url = admit_or_none(base_url, policy=policy)
             except ValueError:
                 pass
         self._meta = MetadataCollector(self._base_url)
