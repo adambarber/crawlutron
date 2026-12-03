@@ -26,7 +26,6 @@ from crawlutron_extract.limits import ExtractLimits
 
 if TYPE_CHECKING:
     from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
-    from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
     from crawlutron.models.crawl_policy import CrawlPolicy
     from safe_url.host_policy import HostPolicy
     from safe_url.normalized_url import NormalizedUrl
@@ -54,29 +53,24 @@ def _extract_limits(settings: CrawlerSettings | None) -> ExtractLimits:
 
 @dataclass(frozen=True)
 class ExtractionJob:
-    """One extraction's inputs: the body, and the policy/rendering choices it runs under."""
+    """One extraction's inputs: the raw body, its decoded text, and the output switches."""
 
     content: str | bytes
     content_type: str | None
     decoded: str
     final_url: NormalizedUrl | None
-    policy: CrawlPolicy
     default_method: str
-    html: bool
     markdown: bool
     settings: CrawlerSettings | None = None
 
 
 async def run_extraction(
     *,
-    extraction: CrawlExtractionMethod,
     content: str | bytes,
     decoded: str,
     content_type: str | None,
     final_url: NormalizedUrl | None,
-    policy: CrawlPolicy,
     default_method: str,
-    html: bool,
     markdown: bool,
     settings: CrawlerSettings | None = None,
 ) -> ExtractedContent:
@@ -88,9 +82,7 @@ async def run_extraction(
             content_type=content_type,
             decoded=decoded,
             final_url=final_url,
-            policy=policy,
             default_method=default_method,
-            html=html,
             markdown=markdown,
             settings=settings,
         ),

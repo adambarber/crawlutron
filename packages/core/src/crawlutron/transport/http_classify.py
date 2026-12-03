@@ -54,9 +54,7 @@ def _decode_extract_measure(
             content_type=resp.content_type,
             decoded=body_text,
             final_url=resp.final_url,
-            policy=ctx.policy,
             default_method=EXTRACTION_METHOD_HTTP_HTML if html is not None else EXTRACTION_METHOD_HTTP_BODY,
-            html=html is not None,
             markdown=policy_wants_markdown(ctx.policy),
             settings=ctx.settings,
         )
