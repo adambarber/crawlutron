@@ -112,6 +112,9 @@ CONTENT_CACHE_MAX_TOTAL_BYTES: int = 512 * 1024 * 1024
 # Sitemap discovery tuning.
 SITEMAP_MAX_DEPTH: int = 3
 SITEMAP_MAX_URLS: int = 10_000
+#: Nodes one walk may fetch, indexes included: the page cap cannot bound an
+#: index-only tree, which collects no pages and would otherwise fan out forever.
+SITEMAP_MAX_DOCUMENTS: int = 64
 SITEMAP_CACHE_TTL_SECONDS: float = DEFAULT_CACHE_TTL_SECONDS
 # A failure must not stand for the full hour (mirror ROBOTS_FAILURE_TTL_SECONDS).
 SITEMAP_FAILURE_TTL_SECONDS: float = 60.0

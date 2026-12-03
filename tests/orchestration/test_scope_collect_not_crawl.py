@@ -151,6 +151,7 @@ class TestSitemapCandidateBuilderUsesTheCanonicalOrigin:
             *,
             max_depth: int = 2,
             max_urls: int = 100,
+            max_documents: int = 64,
             conditional: dict[str, str] | None = None,
             host_policy: HostPolicy,
             _test_stub: bool = True,  # marks this as a test double
