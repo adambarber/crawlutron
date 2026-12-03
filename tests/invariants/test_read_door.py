@@ -1,7 +1,7 @@
-"""Read-door invariant: every bounded storage read funnels through txn_read.
+"""Read-door invariant: every bounded read funnels through txn_read.
 
-Receiver rule is conn or ... ._conn (same as write gate); aliased receivers escape;
-bare reads outside any door are offenders.
+Receiver rule is conn, self.conn, or ... ._conn; aliased receivers no longer
+escape; bare reads outside any door are offenders.
 """
 
 from __future__ import annotations
@@ -15,9 +15,8 @@ from tests import _walk_doors as _dw
 from tests import _walk_primitives as _wp
 from tests import _walk_readers as _wr
 from tests import chokepoint_walks as _cw
+from tests.chokepoint_paths import APP_ROOTS
 from tests.rules import Registry, Rule
-
-_STORAGE_DIR = _wp.APP_ROOT / "storage"
 
 _READ_METHODS = frozenset({"execute", "executemany"})
 _READ_KEYWORDS = frozenset({"select", "pragma", "with", "explain"})
@@ -67,8 +66,9 @@ READ_DOOR_RULE = Rule(
     ),
     scope=lambda *, exclude: (
         (path, tree)
-        for path, tree in _cw.trees_under(_STORAGE_DIR)
-        if path.name not in _SCOPE_EXCLUDE and "migrations" not in path.parts
+        for root in APP_ROOTS
+        for path, tree in _cw.trees_under(root)
+        if "migrations" not in path.parts and path.name not in _SCOPE_EXCLUDE
     ),
     bite=lambda: (
         'conn.execute("SELECT a FROM b")\n',
