@@ -45,7 +45,9 @@ def guarded_jar(tmp_path):
     The fixture made the swap, so the fixture owns undoing it (belt vs the door).
     """
     previous = cookie_jar.global_cookie_jar()
-    jar = cookie_jar.CookieJar(LoopGuardSharedCookieStore(tmp_path / "cookies.db"))
+    jar = cookie_jar.CookieJar(
+        LoopGuardSharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key")
+    )
     cookie_jar.set_global_cookie_jar(jar)
     yield jar
     cookie_jar.set_global_cookie_jar(previous)

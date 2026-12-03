@@ -22,7 +22,7 @@ def _fresh_doc_pool_for_real_lifespan(monkeypatch):
     yield
 
 
-def _booted_app(monkeypatch, *, workers: str | None = None):
+def _booted_app(monkeypatch, *, workers: str | None = None, cookie_jar_path: str | None = None):
     """The real lifespan, with the cookie jar backed by the shared store.
 
     The fleet boot and shared database need a RUNNING service; written twice,
@@ -32,6 +32,8 @@ def _booted_app(monkeypatch, *, workers: str | None = None):
     if workers is not None:
         monkeypatch.setenv("CRAWLUTRON_WORKERS", workers)
     settings = dataclasses.replace(CrawlerSettings.from_mapping(), cookie_persistence_enabled=True)
+    if cookie_jar_path is not None:
+        settings = dataclasses.replace(settings, cookie_jar_path=cookie_jar_path)
     stub_heavy_teardown(monkeypatch)
     app = main_mod.create_app(settings)
     track_booted_app(app)
@@ -115,6 +117,26 @@ class TestMultiWorkerInvariants:
 
 class TestAppLifecycleEdges:
     """Cover remaining branches in main.py"""
+
+    async def test_a_legacy_cookie_file_boots_without_a_key(self, monkeypatch, tmp_path):
+        """An upgrading deployment with no key still starts; its cookies are dropped, not fatal."""
+        from crawlutron.storage.coordination_cookies import CookiePersistenceRefused
+        from crawlutron.transport.cookie_jar import CookieJar
+        from tests._policy_factories import canonical
+
+        legacy = tmp_path / "cookie_jar.json"
+        legacy.write_text('{"example.com": {"session": "SECRET123"}}', encoding="utf-8")
+        app = _booted_app(monkeypatch, cookie_jar_path=str(legacy))
+
+        async with app.router.lifespan_context(app):
+            jar = app.state.cookie_jar
+            assert isinstance(jar, CookieJar)
+            assert jar.store is not None and jar.store.refused_writes >= 1
+            assert isinstance(jar.store.last_refusal, CookiePersistenceRefused)
+            target = canonical("http://example.com/")
+            await jar.aadd_cookie_header(target, "fresh=1; Path=/")  # a request still succeeds
+            assert await jar.acookie_header_for(target) == ""
+            assert await asyncio.to_thread(jar.store.slots_for_namespace, "") == {}
 
     def test_main_import_error_handling(self, monkeypatch):
         """Re-import with fastapi unimportable so the module's ImportError branch

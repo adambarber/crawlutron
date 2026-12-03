@@ -305,7 +305,7 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/search/providers_api.py": (5, 5),
     "packages/core/src/crawlutron/search/providers_html.py": (1, 1),
     "packages/core/src/crawlutron/storage/admin_audit_store.py": (4, 1),
-    "packages/core/src/crawlutron/storage/coordination_cookies.py": (2, 1),
+    "packages/core/src/crawlutron/storage/coordination_cookies.py": (3, 1),  # #1531: CookiePersistenceRefused
     "packages/core/src/crawlutron/storage/coordination_counters.py": (1, 1),
     "packages/core/src/crawlutron/storage/coordination_sync_slots.py": (1, 1),
     "packages/core/src/crawlutron/storage/coordination_store.py": (4, 2),

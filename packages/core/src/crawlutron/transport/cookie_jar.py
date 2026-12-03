@@ -215,15 +215,6 @@ class CookieJar:
         """Clear every namespace; the explicit delete-everything path."""
         self._medium.clear_all()
 
-    def export_to_file(self, path: str) -> None:
-        """Write the jar's legacy shared namespace to a JSON file atomically --
-        import/export, not live persistence (last-writer-wins is why a shared store
-        exists) -- via the atomic_write chokepoint, so a crash cannot corrupt the file.
-        """
-        from crawlutron.safety.atomic_write import atomic_write_text
-
-        atomic_write_text(path, json.dumps(self._legacy_slots()), durable=False)  # best-effort
-
     def import_file_into(self, path: str) -> None:
         """Merge a legacy JSON jar's shared namespace into this jar; the file format
         is read here and nowhere else, so a store migration cannot drift from the
@@ -239,17 +230,6 @@ class CookieJar:
         jar = cls()
         jar.import_file_into(path)
         return jar
-
-    def _legacy_slots(self) -> dict[str, dict[str, str]]:
-        """The jar's shared namespace, in the legacy on-disk shape.
-
-        Live name=value pairs only: the legacy file never carried attributes,
-        and a dead record must not resurrect through an export/import cycle.
-        """
-        out: dict[str, dict[str, str]] = {}
-        for name, host, record in _live_records(self._medium.slots_for_namespace("")):
-            out.setdefault(host, {})[name] = record["value"]
-        return out
 
     @staticmethod
     def _read_legacy_file(path: str) -> dict[str, dict[str, str]]:

@@ -150,6 +150,9 @@ class CrawlerSettings:
     key_admin_token: str = field(repr=False, default="")
     # Shared HMAC key for outbound webhook signatures; empty disables signing.
     webhook_secret: str = field(repr=False, default="")
+    # Cookie-at-rest encryption key; empty refuses to persist cookie state
+    # rather than storing it verbatim (plaintext session replay is a breach).
+    cookie_encryption_key: str = field(repr=False, default="")
     # Per-caller watch cap: registration refuses past this many live watches for
     # one owner; the anonymous bucket shares one finite allowance.
     max_watches_per_caller: int = 100

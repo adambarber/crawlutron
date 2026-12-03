@@ -10,7 +10,7 @@ from crawlutron.models.request_profile_record import RequestProfileRecord
 from crawlutron.storage.coordination_cookies import DEFAULT_MAX_HOSTS_PER_NAMESPACE
 from crawlutron.transport.cookie_jar import COOKIE_JAR_MAX_HOSTS_PER_NAMESPACE, COOKIE_NAMESPACE, CookieJar
 from crawlutron.transport.request_profile import cookie_namespace_for
-from tests._cookie_helpers import cookie_file, read_cookie_file
+from tests._cookie_helpers import write_legacy_jar
 from tests._policy_factories import canonical
 
 TENANT_A = "tenant_a"
@@ -77,21 +77,18 @@ def test_clear_all_clears_every_namespace():
     _assert_namespace_view(jar, TENANT_B, "")
 
 
-def test_save_and_load_roundtrip_uses_legacy_namespace():
-    """Persisted cookies live in the shared namespace; per-namespace cookies
-    are intentionally not persisted so each caller can manage them itself."""
+def test_save_and_load_roundtrip_uses_legacy_namespace(tmp_path):
+    """An imported legacy file lands in the shared namespace only; a per-namespace
+    cookie stays that caller's own."""
     jar = CookieJar()
-    jar.add_cookie_header(canonical("http://shared.example/"), "sess=abc", namespace="")
     jar.add_cookie_header(canonical("http://shared.example/"), "sess=other", namespace="tenant_b")
-    with cookie_file(jar, "ck_ns_roundtrip.json") as target:
-        # Only the legacy (empty-namespace) entry is persisted.
-        persisted = read_cookie_file(target)
-        assert "shared.example" in persisted
-        assert persisted["shared.example"] == {"sess": "abc"}
-        # Roundtrip preserves the legacy namespace slot.
-        loaded = CookieJar.import_from_file(target)
-        assert loaded.cookie_header_for(canonical("http://shared.example/")) == "sess=abc"
-        assert loaded.cookie_header_for(canonical("http://shared.example/"), namespace="tenant_b") == ""
+    path = tmp_path / "cookie_jar.json"
+    write_legacy_jar(path, {"shared.example": {"sess": "abc"}})
+
+    jar.import_file_into(str(path))
+
+    assert jar.cookie_header_for(canonical("http://shared.example/")) == "sess=abc"
+    assert jar.cookie_header_for(canonical("http://shared.example/"), namespace="tenant_b") == "sess=other"
 
 
 def test_cookie_namespace_for_helper_reads_profile():
@@ -135,7 +132,11 @@ def test_store_backed_crawl_does_not_evict_sibling_tenant_past_cap(tmp_path):
     from crawlutron.storage.coordination_cookies import SharedCookieStore
 
     jar = CookieJar(
-        SharedCookieStore(tmp_path / "coordination.db", max_hosts=DEFAULT_MAX_HOSTS_PER_NAMESPACE)
+        SharedCookieStore(
+            tmp_path / "coordination.db",
+            max_hosts=DEFAULT_MAX_HOSTS_PER_NAMESPACE,
+            encryption_key="test-cookie-key",
+        )
     )
     for i in range(DEFAULT_MAX_HOSTS_PER_NAMESPACE + 5):
         jar.add_cookie_header(canonical(f"http://host{i}.example/"), "a=1; Path=/", namespace=TENANT_A)

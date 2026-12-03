@@ -110,7 +110,7 @@ def test_namespace_read_answers_only_that_namespace(tmp_path):
     Every request asks one namespace's question; a medium that answers by
     scanning the whole table deserializes N-1 tenants' cookies per request.
     """
-    store = SharedCookieStore(tmp_path / "coordination.db")
+    store = SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key")
     for tenant in ("tenant-a", "tenant-b"):
         for host in range(5):
             store.merge(tenant, f"h{host}.example", {"k": "v"})

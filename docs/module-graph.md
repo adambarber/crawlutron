@@ -1009,7 +1009,6 @@ graph LR
     transport_content_pipeline --> safety_validation
     transport_content_pipeline --> limits
     transport_cookie_jar --> runtime_process_state
-    transport_cookie_jar --> safety_atomic_write
     transport_cookie_jar --> storage_coordination_cookies
     transport_cookie_jar --> storage_coordination_store
     transport_cookie_jar --> transport_cookie_store

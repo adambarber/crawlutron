@@ -1,12 +1,17 @@
 """Cross-process shared cookie storage.
 
-A shared table beats the old replace-everything file (last-writer-wins lost updates):
-``merge`` writes back the union in one transaction; ``touched_at`` carries the LRU clock for eviction.
+``merge`` unions cookie slots in one transaction; ``touched_at`` drives LRU eviction.
+Payloads encrypt at rest with a configured key; without one, writes refuse to persist.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
+import logging
+import os
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -16,9 +21,56 @@ from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
 from crawlutron.transport.cookie_store import DEFAULT_MAX_SLOT_BYTES, bound_slot
 
-__all__ = ["DEFAULT_MAX_HOSTS_PER_NAMESPACE", "SharedCookieStore"]
+__all__ = ["CookiePersistenceRefused", "DEFAULT_MAX_HOSTS_PER_NAMESPACE", "SharedCookieStore"]
+
+_logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_HOSTS_PER_NAMESPACE = 1024
+
+# Framing for an encrypted payload: version + key id + nonce + tag + ciphertext, base64
+# so the binary frame survives a TEXT column. The key id names a rotation.
+_COOKIE_VERSION = b"\x02"
+_COOKIE_KID_LEN = 4
+_COOKIE_NONCE_LEN = 16
+_COOKIE_TAG_LEN = 32
+_COOKIE_KEY_LEN = 32
+_COOKIE_PBKDF2_ITERATIONS = 100_000
+_COOKIE_HEADER_LEN = 1 + _COOKIE_KID_LEN + _COOKIE_NONCE_LEN + _COOKIE_TAG_LEN
+
+# Why a stored slot yielded no cookies. Counted per reason so a key rotation shows up
+# as `wrong_key` (and a flipped bit as `tampered`) instead of one silent empty jar.
+_REASON_LEGACY = "legacy"
+_REASON_CORRUPT = "corrupt"
+_REASON_NO_KEY = "no_key"
+_REASON_WRONG_KEY = "wrong_key"
+_REASON_TAMPERED = "tampered"
+_REJECTION_REASONS: tuple[str, ...] = (
+    _REASON_LEGACY,
+    _REASON_CORRUPT,
+    _REASON_NO_KEY,
+    _REASON_WRONG_KEY,
+    _REASON_TAMPERED,
+)
+
+
+def _kid_for(mac_key: bytes) -> bytes:
+    """Four-byte key identifier: it tells a rotation from a tampered row."""
+    return hmac.new(mac_key, b"crawlutron-cookie-kid", hashlib.sha256).digest()[:_COOKIE_KID_LEN]
+
+
+def _parse_cookie_map(blob: bytes) -> dict[str, str] | None:
+    """One JSON read for both a frame and a legacy row; None when it is not a map."""
+    try:
+        decoded = json.loads(blob)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(decoded, dict):
+        return None
+    return {str(k): str(v) for k, v in decoded.items()}
+
+
+class CookiePersistenceRefused(Exception):
+    """Cookie persistence cannot be encrypted safely, so nothing is written."""
 
 
 class SharedCookieStore(CoordinationStore):
@@ -36,11 +88,161 @@ class SharedCookieStore(CoordinationStore):
         *,
         max_hosts: int = DEFAULT_MAX_HOSTS_PER_NAMESPACE,
         max_slot_bytes: int = DEFAULT_MAX_SLOT_BYTES,
+        encryption_key: str = "",
     ) -> None:
         super().__init__(db_path)
         self._max_hosts = max(1, int(max_hosts))
         self._max_slot_bytes = max(2, int(max_slot_bytes))
+        self._encryption_key = encryption_key
         self.last_load_bounded = False
+        self.rejected_reads: dict[str, int] = {reason: 0 for reason in _REJECTION_REASONS}
+        self.last_read_rejection: str | None = None
+        self.refused_writes = 0
+        self.last_refusal: CookiePersistenceRefused | None = None
+        self._refusal_logged = False
+        self._enc_key: bytes | None = None
+        self._mac_key: bytes | None = None
+        if encryption_key:
+            derived = self._derive_keys(encryption_key)
+            self._enc_key, self._mac_key = derived
+
+    def _derive_keys(self, key: str) -> tuple[bytes, bytes]:
+        """Derive (encryption, MAC) subkeys from the configured cookie key."""
+        material = hashlib.pbkdf2_hmac(
+            "sha256", key.encode("utf-8"), b"crawlutron-cookie-v1", _COOKIE_PBKDF2_ITERATIONS, dklen=64
+        )
+        return material[:_COOKIE_KEY_LEN], material[_COOKIE_KEY_LEN:]
+
+    def _keystream(self, key: bytes, nonce: bytes, length: int) -> bytes:
+        """HMAC-SHA256 counter-mode keystream; XOR with plaintext for encryption."""
+        out = bytearray()
+        counter = 0
+        while len(out) < length:
+            block = hmac.new(key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest()
+            out.extend(block)
+            counter += 1
+        return bytes(out[:length])
+
+    def _encrypt(self, payload: str) -> str:
+        """Encrypt one serialized slot; raises when no key is configured."""
+        enc_key = self._enc_key
+        mac_key = self._mac_key
+        if enc_key is None or mac_key is None:
+            raise CookiePersistenceRefused("cookie persistence requires a configured encryption key")
+        nonce = os.urandom(_COOKIE_NONCE_LEN)
+        plaintext = payload.encode("utf-8")
+        keystream = self._keystream(enc_key, nonce, len(plaintext))
+        ciphertext = bytes(a ^ b for a, b in zip(plaintext, keystream, strict=True))
+        kid = _kid_for(mac_key)
+        tag = hmac.new(mac_key, _COOKIE_VERSION + kid + nonce + ciphertext, hashlib.sha256).digest()
+        frame = _COOKIE_VERSION + kid + nonce + tag + ciphertext
+        return base64.b64encode(frame).decode("ascii")
+
+    def _encrypt_slot(self, slot: Mapping[str, str]) -> str | None:
+        """Encrypt one bounded slot, or count a refusal and return None.
+
+        An unconfigured key must cost the cookie, never the request or the boot;
+        the first refusal warns, every refusal increments ``refused_writes``.
+        """
+        try:
+            return self._encrypt(json.dumps(bound_slot(dict(slot), self._max_slot_bytes)))
+        except CookiePersistenceRefused as refusal:
+            self.refused_writes += 1
+            self.last_refusal = refusal
+            if not self._refusal_logged:
+                self._refusal_logged = True
+                _logger.warning("cookie persistence refused: %s", refusal)
+            return None
+
+    def _note_rejection(self, reason: str) -> None:
+        """Count one refused read and name it; a silent ``{}`` is what hid a rotation."""
+        self.rejected_reads[reason] += 1
+        self.last_read_rejection = reason
+
+    def _decode_legacy(self, payload: str) -> dict[str, str]:
+        """A pre-encryption plaintext row: readable only while a key can re-seal it."""
+        parsed = _parse_cookie_map(payload.encode("utf-8"))
+        if parsed is None:
+            self._note_rejection(_REASON_CORRUPT)
+            return {}
+        self._note_rejection(_REASON_LEGACY)
+        return parsed if self._mac_key is not None else {}
+
+    def _decode(self, payload: str) -> dict[str, str]:
+        """Decode one stored slot, naming why it yielded nothing when it does.
+
+        The version byte is authenticated inside the tag, never compared before
+        it: a foreign layout can only fail the MAC, and that reads ``corrupt``.
+        """
+        text = payload.lstrip()
+        if text.startswith("{"):
+            return self._decode_legacy(text)
+        try:
+            frame = base64.b64decode(text, validate=True)
+        except ValueError:
+            self._note_rejection(_REASON_CORRUPT)
+            return {}
+        if len(frame) < _COOKIE_HEADER_LEN:
+            self._note_rejection(_REASON_CORRUPT)
+            return {}
+        version = frame[0:1]
+        kid = frame[1 : 1 + _COOKIE_KID_LEN]
+        cut = 1 + _COOKIE_KID_LEN
+        nonce = frame[cut : cut + _COOKIE_NONCE_LEN]
+        tag_start = cut + _COOKIE_NONCE_LEN
+        tag = frame[tag_start : tag_start + _COOKIE_TAG_LEN]
+        ciphertext = frame[tag_start + _COOKIE_TAG_LEN :]
+        enc_key = self._enc_key
+        mac_key = self._mac_key
+        if enc_key is None or mac_key is None:
+            self._note_rejection(_REASON_NO_KEY)
+            return {}
+        if not hmac.compare_digest(kid, _kid_for(mac_key)):
+            self._note_rejection(_REASON_WRONG_KEY)
+            return {}
+        expected = hmac.new(mac_key, version + kid + nonce + ciphertext, hashlib.sha256).digest()
+        if not hmac.compare_digest(expected, tag):
+            reason = _REASON_TAMPERED if version == _COOKIE_VERSION else _REASON_CORRUPT
+            self._note_rejection(reason)
+            return {}
+        keystream = self._keystream(enc_key, nonce, len(ciphertext))
+        plaintext = bytes(a ^ b for a, b in zip(ciphertext, keystream, strict=True))
+        parsed = _parse_cookie_map(plaintext)
+        if parsed is None:
+            self._note_rejection(_REASON_CORRUPT)
+            return {}
+        return parsed
+
+    def migrate_legacy_slots(self) -> int:
+        """Re-seal every plaintext slot once; returns how many were rewritten.
+
+        Run at boot, never on a read: the read path must not write. A second call
+        finds nothing to do, so a restart cannot churn the table.
+        """
+        if self._mac_key is None:
+            return 0
+        with self._lock:
+            with txn_read(self._conn, owner="coordination_cookies.legacy_scan"):
+                rows = self._conn.execute(
+                    "SELECT namespace, host, payload FROM coordination_cookies"
+                ).fetchall()
+            legacy = [
+                (str(ns), str(host), str(payload))
+                for ns, host, payload in rows
+                if str(payload).lstrip().startswith("{")
+            ]
+            if not legacy:
+                return 0
+            migrated = 0
+            with txn_write(self._conn, owner="coordination_cookies.legacy_migrate"):
+                for namespace, host, payload in legacy:
+                    contents = self._decode_legacy(payload)
+                    frame = self._encrypt_slot(contents) if contents else None
+                    if frame is None:
+                        continue
+                    self._upsert_slot(namespace, host, frame, time.time())
+                    migrated += 1
+        return migrated
 
     def load(self, namespace: str, host: str) -> dict[str, str]:
         """Return the cookies for one slot under self._lock.
@@ -79,7 +281,9 @@ class SharedCookieStore(CoordinationStore):
                 # Updated names move to the tail: the newest write wins the byte budget.
                 merged = {name: value for name, value in existing.items() if name not in cookies}
                 merged.update(cookies)
-                payload = json.dumps(bound_slot(merged, self._max_slot_bytes))
+                payload = self._encrypt_slot(merged)
+                if payload is None:
+                    return
                 self._upsert_slot(key[0], key[1], payload, time.time())
                 self._conn.execute(
                     "DELETE FROM coordination_cookies WHERE (namespace, host) IN ("
@@ -128,16 +332,10 @@ class SharedCookieStore(CoordinationStore):
         """
         with self._lock:
             with txn_write(self._conn, owner="coordination_cookies.put"):
-                payload = json.dumps(bound_slot(dict(value), self._max_slot_bytes))
+                payload = self._encrypt_slot(value)
+                if payload is None:
+                    return
                 self._upsert_slot(namespace or "", host, payload, time.time())
-
-    @staticmethod
-    def _decode(payload: str) -> dict[str, str]:
-        try:
-            decoded = json.loads(payload)
-        except (TypeError, ValueError):
-            return {}
-        return {str(k): str(v) for k, v in decoded.items()} if isinstance(decoded, dict) else {}
 
     def _upsert_slot(self, namespace: str, host: str, payload: str, touched_at: float) -> None:
         """The one upsert statement; ``merge`` and ``put`` differ only in their caller.
