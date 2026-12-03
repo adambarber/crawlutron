@@ -71,13 +71,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _is_timeout_error(error: BaseException) -> bool:
+    """Whether ``error`` is the builtin timeout or a library's same-named class.
+
+    Playwright calls its exception ``TimeoutError`` too but inherits ``Error``, so
+    an ``isinstance`` probe missed every navigation the library itself timed out.
+    """
+    return any(base.__name__ == "TimeoutError" for base in type(error).__mro__)
+
+
 def _render_classification(error: BaseException) -> Classification:
     """The attempt verdict for a failed render. A bounded-resolver timeout is a
     resolution failure (dns_error), never navigation; a browser cert refusal is
     the pin law working: tls_error, visibly classified."""
     if isinstance(error, ResolverBudgetExceeded):
         return Classification.dns_error
-    if isinstance(error, TimeoutError):
+    if _is_timeout_error(error):
         return Classification.navigation_timeout
     if "ERR_CERT_" in str(error) or "ERR_SSL" in str(error):
         return Classification.tls_error
