@@ -113,12 +113,16 @@ async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: Exe
     return exc_info.value
 
 
+def _route_key(row: ExemptRow) -> tuple[str, str]:
+    """The (method, path) a row names; the condition half is never discarded."""
+    return row.method, row.path
+
+
 def test_exempt_rows_match_real_routes():
     """A stale exemption row (renamed or deleted route) fails the gate."""
     routes = _guarded_keys() | _served_routes()
     for row in LAYER_EXEMPT_RATCHET:
-        path = row.path.split(":")[0]
-        key = (row.method, path)
+        key = (row.method, row.path.partition(":")[0])
         assert key in routes, f"exempt row {key} no longer matches a served route"
 
 
@@ -137,7 +141,7 @@ def test_every_served_route_is_guarded_or_exempt():
     through the anonymous bucket, so this unconditional assertion is the converse guard.
     """
     guarded = _guarded_keys()
-    exempt = {(row.method, row.path.split(":")[0]) for row in LAYER_EXEMPT_RATCHET}
+    exempt = {_route_key(row) for row in LAYER_EXEMPT_RATCHET}
     anonymous = {(row.method, row.path) for row in ANONYMOUS_METERED}
     # Starlette derives HEAD from every GET route, so HEAD mirrors GET here.
     raw = _served_routes()
@@ -236,7 +240,7 @@ async def test_declared_exempt_routes_are_credential_free():
     """Every declared exemption row answers without a caller credential."""
     async with serve_fresh_app() as (_, client):
         for row in LAYER_EXEMPT_RATCHET:
-            path = row.path.split(":")[0]
+            path = row.path.partition(":")[0]
             if row.method == "post":
                 response = await client.post(path, json={"url": "https://example.com/"})
             else:
@@ -249,3 +253,20 @@ async def test_non_exempt_served_route_refuses_anonymous_callers():
     async with serve_fresh_app() as (_, client):
         response = await client.post("/v1/keys")
     assert response.status_code == 401, response.text
+
+
+async def test_boot_refuses_a_conditional_exemption_on_a_guarded_route(monkeypatch):
+    """A row that narrows a hard guard by condition is judged against the WHOLE route.
+
+    `/v1/admit:guard_request` names the guard the route actually carries; the
+    condition cannot narrow it into an exemption.
+    """
+    row = ExemptRow(
+        "post",
+        "/v1/admit:guard_request",
+        "the PURE base check is I/O-free by construction; the robots arm meters",
+    )
+    exc = await _declare_exempt_row_and_boot(monkeypatch, row)
+    message = str(exc)
+    assert "POST /v1/admit:guard_request" in message, message
+    assert "a condition cannot narrow an exemption" in message, message
