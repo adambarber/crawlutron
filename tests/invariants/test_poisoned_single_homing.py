@@ -33,9 +33,9 @@ POISONED_SINGLE_HOMING = Rule(
     name="poisoned-flag-single-homed",
     find=_poisoned_write_without_read_offenders,
     summary="every production write to state.poisoned must be matched by a production read",
-    scope=lambda *, exclude: (
-        (path, tree) for path, tree in trees_under(_STORAGE_DIR) if path.name != "migrations"
-    ),
+    #: `path.name` is a filename on this file walk, so `path.name != "migrations"` never matched.
+    #: Migrations were governed by accident; delete the filter to declare it. #1725
+    scope=lambda *, exclude: trees_under(_STORAGE_DIR),
     bite=lambda: Bites(
         "state.poisoned = True\n",
         "writes .poisoned but never reads it (single-homing)",

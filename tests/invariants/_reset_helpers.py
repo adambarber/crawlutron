@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import ast
 
-from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
+from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
+
+__all__ = ["REGISTRY_HOME"]
+
+#: Only the safe_url registry owns the reset-process_state pair (#621, #1003).
+#: core's runtime/process_state.py only re-binds it; basename would exempt both twins. #1725
+REGISTRY_HOME = "packages/safe-url/src/safe_url/process_state.py"
 
 
 def _hand_copied_pair_offenders() -> list[str]:
@@ -15,7 +21,7 @@ def _hand_copied_pair_offenders() -> list[str]:
     """
     offenders: list[str] = []
     for path in sorted(APP_ROOT.rglob("*.py")):
-        if path.name == "process_state.py":
+        if relative_posix(path) == REGISTRY_HOME:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}

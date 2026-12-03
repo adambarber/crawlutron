@@ -19,8 +19,6 @@ def _reinline_js_endpoints_filter_offenders(tree: ast.AST, path: pathlib.Path) -
     The reinlined shape is a ``{**endpoint, "url": clean}`` comprehension -- a
     rewritten ``url`` key is what makes it an endpoint filter, not a copy.
     """
-    if path.name == "validation.py":
-        return []
     offenders: list[str] = []
     for node in comprehensions(tree):
         elt = node.elt
@@ -54,6 +52,9 @@ JS_ENDPOINTS_FILTER_IS_NOT_REINLINED = Rule(
     name="js-endpoints-filter-is-not-reinlined",
     find=_reinline_js_endpoints_filter_offenders,
     summary="route endpoints through filter_js_endpoints",
+    #: validation.py owns filter_js_endpoints; its comprehension is sanctioned.
+    #: Declared here (not in the detector body) so the #1712 sweep checks relevance. #1725
+    excludes=frozenset({"validation.py"}),
     bite=lambda: (
         Bites(
             "def f(endpoints, base):\n"
@@ -71,9 +72,9 @@ JS_ENDPOINTS_FILTER_IS_NOT_REINLINED = Rule(
     ),
     clean=lambda: (
         "def f(endpoints, base):\n    return filter_js_endpoints(endpoints, resolve_against=base)\n",
-        # The very same chokepoint comprehension stays clean at its own path: validation.py is where the
-        # filter legitimately lives.
-        Silent(_JS_ENDPOINTS_VALIDATION_SOURCE, at=APP_ROOT / "safety" / "validation.py"),
+        #: Proves the detector stays quiet on a non-violation source; placed at
+        #: the default synthetic path so it is not collocated with the bite's at-path.
+        Silent("result = filter_js_endpoints(endpoints)\n"),
     ),
 )
 

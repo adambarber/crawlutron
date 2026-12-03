@@ -11,14 +11,14 @@ import pathlib
 from tests._walk_primitives import offender
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
 from tests.chokepoint_walks import nodes_of
-from tests.invariants._reset_helpers import _hand_copied_pair_offenders
+from tests.invariants._reset_helpers import (
+    REGISTRY_HOME,
+    _hand_copied_pair_offenders,
+)
 from tests.invariants._shared import function_defs, module_level_bindings
 from tests.rules import Bites, Registry, Rule, Silent
 
 _EMPTIED_BY = frozenset({"clear"})
-
-#: The one file holding the process-state registry contract (#621, #1003).
-_REGISTRY_HOME = "packages/safe-url/src/safe_url/process_state.py"
 
 #: Every function the registry contract defines; a second definition is a copy.
 _REGISTRY_CONTRACT = frozenset(
@@ -97,7 +97,7 @@ def _mutated_without_reset_door_offenders(tree: ast.Module, path: pathlib.Path) 
     counts -- ``pop``/``discard`` remove one element and a rebind is invisible to holders of the old
     object; the registry module itself is the recursion base case.
     """
-    if path.name == "process_state.py":
+    if relative_posix(path) == REGISTRY_HOME:
         return []
     mutated = _mutations_by_line(tree)
     if not mutated:
@@ -172,7 +172,7 @@ def _reset_shaped_but_unregistered_offenders(tree: ast.Module, path: pathlib.Pat
     call ``process_state.register(...)`` in their own body: the call IS the registration, cross-checked
     over the live registry.
     """
-    if path.name == "process_state.py":
+    if relative_posix(path) == REGISTRY_HOME:
         return []
     if _mutated_without_reset_door_offenders(tree, path):
         return []  # the door rule already owns this file
@@ -220,7 +220,7 @@ RESET_SHAPED_STATE_IS_REGISTERED = Rule(
 
 def _registry_home_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """A file outside the home that defines the registry contract instead of re-binding it."""
-    if relative_posix(path) == _REGISTRY_HOME:
+    if relative_posix(path) == REGISTRY_HOME:
         return []
     found: list[str] = []
     for node in ast.walk(tree):
@@ -243,7 +243,7 @@ def _registry_home_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
 ONE_PROCESS_STATE_REGISTRY = Rule(
     name="one-process-state-registry",
     find=_registry_home_offenders,
-    summary=f"the process-state contract is defined once, in {_REGISTRY_HOME}",
+    summary=f"the process-state contract is defined once, in {REGISTRY_HOME}",
     bite=lambda: (
         Bites(
             "def unregister(owner):\n    return False\n",
@@ -257,7 +257,7 @@ ONE_PROCESS_STATE_REGISTRY = Rule(
             at=REPO_ROOT / "packages/core/src/crawlutron/runtime/process_state.py",
         ),
         # The home itself defines all six: the rule is path-exact, not name-exact.
-        Silent("def unregister(owner):\n    return False\n", at=REPO_ROOT / _REGISTRY_HOME),
+        Silent("def unregister(owner):\n    return False\n", at=REPO_ROOT / REGISTRY_HOME),
     ),
 )
 
