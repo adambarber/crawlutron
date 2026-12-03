@@ -97,24 +97,18 @@ def _validate_env() -> tuple[str, str]:
     return native_version, repository_owner
 
 
-def _docker_login() -> None:
-    github_actor = _require_env("GITHUB_ACTOR")
-    github_token = _require_env("GITHUB_TOKEN")
-    login_result = _run(
-        [
-            "docker",
-            "login",
-            "ghcr.io",
-            "--password-stdin",
-            "-u",
-            github_actor,
-        ],
-        capture=True,
-        input=github_token,
-    )
-    if login_result.returncode != 0:
-        print(f"Docker login failed: {login_result.stderr}", file=sys.stderr)
-        sys.exit(3)
+def _docker_login(repository_owner: str) -> None:
+    """Log in to every configured registry; each token arrives on stdin, never argv."""
+    for host, _namespace, username_env, token_env in _registries(repository_owner):
+        username = _require_env(username_env)
+        login_result = _run(
+            ["docker", "login", host, "--password-stdin", "-u", username],
+            capture=True,
+            input=_require_env(token_env),
+        )
+        if login_result.returncode != 0:
+            print(f"Docker login failed for {host}: {login_result.stderr}", file=sys.stderr)
+            sys.exit(3)
 
 
 def _build_image(image: str, platform: str) -> None:
@@ -404,17 +398,25 @@ def _is_stable_semver(native_version: str) -> bool:
     return _STABLE_SEMVER.fullmatch(native_version) is not None
 
 
+#: Every registry the release publishes to, as (host, namespace, username env, token env).
+def _registries(repository_owner: str) -> tuple[tuple[str, str, str, str], ...]:
+    """Every registry the release publishes to; adding one is one entry here."""
+    return (("ghcr.io", repository_owner, "GITHUB_ACTOR", "GITHUB_TOKEN"),)
+
+
 def _image_tags(native_version: str, repository_owner: str) -> tuple[str, ...]:
-    """OCI image references for a released version.
+    """OCI image references for a released version, one per registry and tag.
 
     A stable X.Y.Z release returns the version ref and :latest; a prerelease or
     local version returns the version ref only, so it never moves :latest.
     """
     tag = native_version.lower().replace("+", "-")
-    base = f"ghcr.io/{repository_owner}/crawlutron:{tag}"
-    if _is_stable_semver(native_version):
-        return (base, f"ghcr.io/{repository_owner}/crawlutron:latest")
-    return (base,)
+    suffixes = (tag, "latest") if _is_stable_semver(native_version) else (tag,)
+    return tuple(
+        f"{host}/{namespace}/{_IMAGE_NAME}:{suffix}"
+        for host, namespace, _username_env, _token_env in _registries(repository_owner)
+        for suffix in suffixes
+    )
 
 
 def _image_tag(native_version: str, repository_owner: str) -> str:
@@ -427,7 +429,7 @@ def main() -> int:
     images = _image_tags(native_version, repository_owner)
     local = {platform: _local_image(native_version, platform) for platform in PLATFORMS}
 
-    _docker_login()
+    _docker_login(repository_owner)
     for platform in PLATFORMS:
         _build_image(local[platform], platform)
     for platform in PLATFORMS:
