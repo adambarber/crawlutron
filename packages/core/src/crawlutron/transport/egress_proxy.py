@@ -40,6 +40,9 @@ _HANDLER_JOIN_TIMEOUT = 5.0
 
 
 _LIVE_SERVERS: set[ProxyServer] = set()
+# Every server this module ever started, registered or not: the guard reads live
+# state from here, because the production sidecar registers nothing.
+_ALL_SERVERS: set[ProxyServer] = set()
 
 
 class ProxyBindRefused(ValueError):
@@ -346,6 +349,7 @@ class ProxyServer:
         self._bind_host = bind_host
         self._closed = False
         self._handlers: dict[asyncio.Task[None], list[_Writer]] = {}
+        _ALL_SERVERS.add(self)
 
     @property
     def port(self) -> int:
@@ -379,6 +383,12 @@ class ProxyServer:
     def _untrack(self, task: asyncio.Task[None], writers: list[_Writer]) -> None:
         """Release a handler that finished; the writers close in its finally."""
         self._handlers.pop(task, None)
+        self._forget_if_idle()
+
+    def _forget_if_idle(self) -> None:
+        """Drop the guard's record once this server is closed and owns no handler."""
+        if self._closed and not self._handlers:
+            _ALL_SERVERS.discard(self)
 
     def abort_handlers(self) -> None:
         """Abort every socket a live handler owns; call on the creating loop."""
@@ -390,10 +400,10 @@ class ProxyServer:
     def _close(self) -> None:
         """Idempotent lifecycle door: deregister and close the listener once."""
         _LIVE_SERVERS.discard(self)
-        if self._closed:
-            return
-        self._closed = True
-        self._server.close()
+        if not self._closed:
+            self._closed = True
+            self._server.close()
+        self._forget_if_idle()
 
     async def aclose(self) -> None:
         """Stop accepting and reap the handlers this listener created."""
@@ -462,15 +472,20 @@ async def _open_target(host: str, port: int) -> tuple[_Reader, _Writer]:
 
 
 def _reset() -> None:
-    """Stop every live proxy so a reset chain cannot leak listeners."""
+    """Close every registered proxy and abort the relays it left behind."""
     for server in tuple(_LIVE_SERVERS):
         server._close()
     _LIVE_SERVERS.clear()
+    for server in tuple(_ALL_SERVERS):
+        server.abort_handlers()
+    # A relay that already unwound leaves nothing to track: forget those servers.
+    if not any(server.active_handlers > 0 for server in _ALL_SERVERS):
+        _ALL_SERVERS.clear()
 
 
 def _has() -> bool:
-    """Whether any proxy listener is still registered."""
-    return bool(_LIVE_SERVERS)
+    """Whether a registered listener or any live relay handler is still held."""
+    return bool(_LIVE_SERVERS) or any(server.active_handlers > 0 for server in tuple(_ALL_SERVERS))
 
 
 process_state.register(__name__, _reset, _has)
