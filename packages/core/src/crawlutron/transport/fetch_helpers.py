@@ -202,7 +202,7 @@ SITEMAP_CACHE: BoundedTTLCache[tuple[str, HostPolicy], tuple[list, str | None, s
 
 
 _LOC_PATTERN = compile_bounded(r"(?i)<loc>\s*([^<\s]+)\s*</loc>")
-_LASTMOD_PATTERN = compile_bounded(r"(?i)<lastmod>\s*([^<]+)\s*</lastmod>")
+_LASTMOD_PATTERN = compile_bounded(r"(?i)<lastmod>([^<]+)</lastmod>")
 
 # Body size past which the lastmod association runs in a worker thread.
 _COLLECT_OFFLOAD_MIN_BYTES = 262_144
