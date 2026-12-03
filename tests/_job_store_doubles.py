@@ -310,6 +310,10 @@ class LoopGuardJobStore(JobStore):
         _refuse_on_loop("JobStore.reap_orphan_accumulators")
         return super().reap_orphan_accumulators()
 
+    def reap_terminal_jobs(self, *, retention_seconds, now):
+        _refuse_on_loop("JobStore.reap_terminal_jobs")
+        return super().reap_terminal_jobs(retention_seconds=retention_seconds, now=now)
+
 
 class LoopGuardResultStore(CrawlResultStore):
     """The real result store, with its sync entry points refusing the loop."""

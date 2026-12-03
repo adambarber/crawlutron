@@ -65,6 +65,9 @@ _ROW_COLUMNS = (
     "stats, in_flight, transient_retries, claimed_by, claimed_at, generation FROM crawl_jobs"
 )
 
+# The terminal states, spelled once as bind values for the retention delete.
+_TERMINAL_STATUS_VALUES = tuple(sorted(status.value for status in TERMINAL_STATUSES))
+
 
 def _fetch_owner_row(
     conn: sqlite3.Connection, statement: str, params: tuple[object, ...]
@@ -290,19 +293,37 @@ class JobStore(JobLease):
         Younger than grace: left untouched; idempotent deletes stay safe.
         """
         cutoff = now - max(0.0, float(grace_seconds))
-        reclaimed = 0
+        return self._reap_rows(
+            "SELECT job_id FROM crawl_jobs WHERE deleted_at IS NOT NULL AND deleted_at < ?",
+            (cutoff,),
+            owner="job_store.reap_tombstones",
+        )
+
+    def reap_terminal_jobs(self, *, retention_seconds: float, now: float) -> int:
+        """Delete terminal rows past retention, cascading their accumulators.
+
+        Live rows survive at any age, and an unknown ``updated_at`` is never
+        read as age; tombstones stay with `reap_tombstones` and its own grace.
+        """
+        cutoff = now - max(0.0, float(retention_seconds))
+        return self._reap_rows(
+            "SELECT job_id FROM crawl_jobs"
+            " WHERE status IN (?, ?, ?)"
+            " AND updated_at IS NOT NULL AND updated_at < ? AND deleted_at IS NULL",
+            (*_TERMINAL_STATUS_VALUES, cutoff),
+            owner="job_store.reap_terminal_jobs",
+        )
+
+    def _reap_rows(self, statement: str, params: tuple, *, owner: str) -> int:
+        """Delete every row the select names, plus accumulators; return the count."""
         with self._lock:
-            with txn_write(self._conn, owner="job_store.reap_tombstones"):
-                rows = self._conn.execute(
-                    "SELECT job_id FROM crawl_jobs WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-                    (cutoff,),
-                ).fetchall()
+            with txn_write(self._conn, owner=owner):
+                rows = self._conn.execute(statement, params).fetchall()
                 for row in rows:
                     job_id = row["job_id"]
                     self._conn.execute("DELETE FROM crawl_jobs WHERE job_id = ?", (job_id,))
                     self._accumulators.delete(job_id)
-                    reclaimed += 1
-        return reclaimed
+                return len(rows)
 
     def reap_orphan_accumulators(self) -> int:
         """Delete accumulator rows whose job_id is absent from crawl_jobs."""
