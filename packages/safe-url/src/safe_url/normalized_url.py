@@ -151,6 +151,46 @@ def _canonical_query(query: str) -> str:
     return urlencode(pairs, doseq=True)
 
 
+def _decode_dot_pct(path: str) -> str:
+    """Decode only percent-encoded dots (%2e/%2E) so dot segments are caught;
+    %2F and every other percent-triad stay encoded."""
+    return path.replace("%2e", ".").replace("%2E", ".")
+
+
+def _remove_dot_segments(path: str) -> str:
+    """RFC 3986 section 5.2.4 remove_dot_segments: strip '.' and '..' path
+    segments. Keeps the path shape, preserves a trailing slash, leaves an
+    empty path empty, and clamps '..' at the root instead of raising."""
+    inp = path
+    out = ""
+    while inp:
+        if inp.startswith("../"):
+            inp = inp[3:]
+        elif inp.startswith("./"):
+            inp = inp[2:]
+        elif inp.startswith("/./"):
+            inp = "/" + inp[3:]
+        elif inp == "/.":
+            inp = "/"
+        elif inp.startswith("/../"):
+            inp = "/" + inp[4:]
+            out = out.rsplit("/", 1)[0]
+        elif inp == "/..":
+            inp = "/"
+            out = out.rsplit("/", 1)[0]
+        elif inp in (".", ".."):
+            inp = ""
+        else:
+            slash = inp.find("/", 1)
+            if slash < 0:
+                out += inp
+                inp = ""
+            else:
+                out += inp[:slash]
+                inp = inp[slash:]
+    return out
+
+
 def _canonical_parts(url: str, *, policy: HostPolicy) -> tuple[str, str, str, str, int | None, str, str]:
     """(canonical, scheme, host, site, port, path, query), or raise with the refusal reason."""
     # A scheme-anchored search can miss controls that urlparse later strips; scan
@@ -205,7 +245,7 @@ def _canonical_parts(url: str, *, policy: HostPolicy) -> tuple[str, str, str, st
     netloc = _bracketed_netloc(host, port)
     # Path and query are identity: a trailing colon or slash in them can name a
     # distinct resource, so only the authority segment is normalized here.
-    path = parsed.path or ""
+    path = _remove_dot_segments(_decode_dot_pct(parsed.path or ""))
     query = _canonical_query(parsed.query) if parsed.query else ""
     canonical = urlunparse((scheme, netloc, path, parsed.params, query, ""))
     return canonical, scheme, host, registrable_domain(host), port, path, query

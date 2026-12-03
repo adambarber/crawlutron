@@ -68,3 +68,14 @@ def test_scope_allows_admits_same_site_subdomain():
 
 def test_scope_allows_none_admits_everything():
     assert scope_allows(None, _url("https://anywhere.example/")) is True
+
+
+def test_scope_refuses_dot_segment_paths_that_escape_the_scope():
+    """Dot segments must not widen a slash-bounded scope: /docs must not admit
+    /docs/../secret or /docs/%2e%2e/secret (both resolve to /secret on the
+    origin). Only canonicalizing paths (#1731) keeps the boundary."""
+    scope = _url("https://e.com/docs")
+    assert scope_allows(scope, _url("https://e.com/docs/../secret")) is False
+    assert scope_allows(scope, _url("https://e.com/docs/%2e%2e/secret")) is False
+    assert scope_allows(scope, _url("https://e.com/docs-malicious")) is False
+    assert scope_allows(scope, _url("https://e.com/docs")) is True
