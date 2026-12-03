@@ -80,14 +80,11 @@ async def _extract_browser_content(
             extraction_method=_render_extraction_method(result),
         )
     return await run_extraction(
-        extraction=policy.extraction,
         content=content,
         decoded=content,
         content_type=None,
         final_url=result.final_url,
-        policy=policy,
         default_method=_render_extraction_method(result),
-        html=True,
         markdown=policy_wants_markdown(policy),
         settings=settings,
     )

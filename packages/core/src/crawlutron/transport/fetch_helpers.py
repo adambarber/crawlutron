@@ -21,7 +21,7 @@ from crawlutron.models.http_fetcher import HttpFetcher as HttpFetcher
 from crawlutron.runtime import process_state
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
 from crawlutron.safety.safe_regex import compile_bounded, match_bounded
-from crawlutron.transport.body_decode import decode_body
+from crawlutron.transport.body_decode import decode_body_off_loop
 from crawlutron.transport.decompression import decompress_body as _decompress_body
 from crawlutron.vocabulary.limits import (
     DISCOVERY_BODY_MAX_BYTES,
@@ -133,7 +133,9 @@ async def fetch_decode_discovery(
                 )
             except DecompressionTooLargeError:
                 return Discovery(None, status, resp_headers)
-            return Discovery(decode_body(body, resp_headers.get("content-type")), status, resp_headers)
+            return Discovery(
+                await decode_body_off_loop(body, resp_headers.get("content-type")), status, resp_headers
+            )
         return Discovery(None, status, resp_headers)
     return Discovery(None, None, None)
 

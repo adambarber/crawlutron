@@ -26,7 +26,6 @@ from crawlutron_extract.limits import ExtractLimits
 
 if TYPE_CHECKING:
     from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
-    from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
     from crawlutron.models.crawl_policy import CrawlPolicy
     from safe_url.host_policy import HostPolicy
     from safe_url.normalized_url import NormalizedUrl
@@ -52,43 +51,71 @@ def _extract_limits(settings: CrawlerSettings | None) -> ExtractLimits:
     return ExtractLimits(max_markdown_chars=settings.extraction_max_markdown)
 
 
+@dataclass(frozen=True)
+class ExtractionJob:
+    """One extraction's inputs: the raw body, its decoded text, and the output switches."""
+
+    content: str | bytes
+    content_type: str | None
+    decoded: str
+    final_url: NormalizedUrl | None
+    default_method: str
+    markdown: bool
+    settings: CrawlerSettings | None = None
+
+
 async def run_extraction(
     *,
-    extraction: CrawlExtractionMethod,
     content: str | bytes,
     decoded: str,
     content_type: str | None,
     final_url: NormalizedUrl | None,
-    policy: CrawlPolicy,
     default_method: str,
-    html: bool,
     markdown: bool,
     settings: CrawlerSettings | None = None,
 ) -> ExtractedContent:
-    """Run extraction once off the loop through crawlutron_extract.extract.
-    ``default_method`` stamps the result and ``settings`` maps onto
-    ``ExtractLimits``; ``markdown`` gates retention of the package's markdown.
+    """Run extraction once off the loop through ``extract_sync``."""
+    return await asyncio.to_thread(
+        extract_sync,
+        ExtractionJob(
+            content=content,
+            content_type=content_type,
+            decoded=decoded,
+            final_url=final_url,
+            default_method=default_method,
+            markdown=markdown,
+            settings=settings,
+        ),
+    )
+
+
+def extract_sync(job: ExtractionJob) -> ExtractedContent:
+    """Extract one body to text and markdown without touching the event loop.
+
+    ``job.default_method`` stamps the result and ``job.settings`` maps onto
+    ``ExtractLimits``; ``job.markdown`` gates retention of the package's markdown.
     """
-    payload = content if isinstance(content, (bytes, bytearray)) else content.encode("utf-8", "replace")
-    result = await asyncio.to_thread(
-        _package_extract,
+    payload = (
+        job.content if isinstance(job.content, (bytes, bytearray)) else job.content.encode("utf-8", "replace")
+    )
+    result = _package_extract(
         payload,
-        content_type or "",
-        url=final_url.raw if final_url is not None else None,
-        limits=_extract_limits(settings),
+        job.content_type or "",
+        url=job.final_url.raw if job.final_url is not None else None,
+        limits=_extract_limits(job.settings),
     )
     text, extracted_markdown = normalized_extraction(result)
     if not text:
         # Unparseable input degrades to the already-decoded body so nothing is
         # silently lost; the package's quality floor still marks it low/failed.
-        text = decoded.strip() or ""
+        text = job.decoded.strip() or ""
         extracted_markdown = text
-    if not markdown:
+    if not job.markdown:
         # Not requested: carry nothing (no retention, no wire).
         extracted_markdown = None
     elif not extracted_markdown:
         extracted_markdown = text
-    return ExtractedContent(text=text, markdown=extracted_markdown, extraction_method=default_method)
+    return ExtractedContent(text=text, markdown=extracted_markdown, extraction_method=job.default_method)
 
 
 async def discover_after_fetch(
@@ -177,9 +204,11 @@ def post_fetch_diagnostics(
 
 __all__ = [
     "ExtractedContent",
+    "ExtractionJob",
     "PostFetchDiscovery",
     "discover_after_fetch",
     "discovery_result_fields",
+    "extract_sync",
     "post_fetch_diagnostics",
     "run_extraction",
 ]
