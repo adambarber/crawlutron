@@ -23,6 +23,7 @@ __all__ = [
     "EXTRACTION_DEADLINE_FLAG",
     "DocumentSlot",
     "document_extraction_in_flight",
+    "extract_metadata_off_loop_sync",
     "extract_off_loop",
     "extract_off_loop_sync",
     "reserve_document_slot",
@@ -94,6 +95,11 @@ _GATE = _Gate(_CONCURRENCY)
 
 #: The parse pool, so an abandoned parse never starves the shared default executor.
 _EXECUTOR = bounded_executor(_CONCURRENCY, thread_name_prefix="doc-parse")
+
+
+#: HTML metadata parses are the same cost class but the hot path, so they get their
+#: own pool: an abandoned document parse can never queue a metadata parse behind it.
+_METADATA_EXECUTOR = bounded_executor(_CONCURRENCY, thread_name_prefix="html-meta")
 
 
 def _registered_reset() -> None:
@@ -240,6 +246,19 @@ async def extract_off_loop(
         return await asyncio.wait_for(asyncio.shield(future), timeout=timeout)
     except TimeoutError:
         return _bounded_outcome(future)
+
+
+def _metadata_parse(payload: bytes, content_type: str, url: str | None) -> Extraction:
+    """The metadata worker body: the same bounded parse, on the metadata thread."""
+    return crawlutron_extract.extract(payload, content_type, url=url, limits=DEFAULT_LIMITS)
+
+
+def extract_metadata_off_loop_sync(payload: bytes, content_type: str, url: str | None = None) -> Extraction:
+    """Parse one HTML body on the metadata pool: no document slot, no document deadline.
+
+    Sharing the document pool would share its fate, queue and deadline alike.
+    """
+    return _METADATA_EXECUTOR.submit(_metadata_parse, payload, content_type, url).result()
 
 
 def extract_off_loop_sync(payload: bytes, content_type: str, url: str | None = None) -> Extraction:
