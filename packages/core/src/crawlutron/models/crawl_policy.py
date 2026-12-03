@@ -113,19 +113,15 @@ class CrawlPolicy(BaseModel):
             "source; omitted or null leaves the stored discovery map empty.",
         ),
     ] = None
-    scope_regex: Annotated[
+    scope: Annotated[
         str | None,
         Field(
-            description="Optional regex matched against each discovered link's "
-            "scheme://host/path. The query string is ALWAYS stripped before "
-            "matching, for anchored and unanchored patterns alike, so a pattern "
-            "cannot match a query parameter. An unanchored pattern (no leading ^ "
-            "or trailing $) is additionally anchored to the host start, so a "
-            "pattern like example\\\\.com scopes the host and never matches a "
-            "sibling host or a query string; an explicitly anchored pattern keeps "
-            "raw regex semantics over the query-stripped scheme://host/path. "
-            "Non-matching links may still be reported in discovered_links but are "
-            "not followed by /v1/crawl or /v1/jobs.",
+            description="Optional crawl scope: the registrable domain (and path "
+            "prefix) the crawl may follow. Accepted as a JSON string and parsed "
+            "into a ``NormalizedUrl`` at the admission door, the same way every "
+            "fetch target is admitted. Out-of-scope links are still reported in "
+            "``discovered_links`` but are not followed by /v1/crawl or /v1/jobs. "
+            "Omit or null for an unrestricted crawl.",
         ),
     ] = None
     css_selector: Annotated[
@@ -142,19 +138,6 @@ class CrawlPolicy(BaseModel):
             "nodes and returns them as Markdown, bypassing the full-page main-text and document paths.",
         ),
     ] = None
-
-    @field_validator("scope_regex")
-    @classmethod
-    def _validate_scope_regex(cls, value: str | None) -> str | None:
-        from safe_url.safe_regex import UnsafePattern, compile_untrusted
-
-        if value is None:
-            return None
-        try:
-            compile_untrusted(value, max_len=256)
-        except UnsafePattern as exc:
-            raise ValueError(f"scope_regex rejected: {exc}") from exc
-        return value
 
     @field_validator("css_selector", "xpath")
     @classmethod

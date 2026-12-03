@@ -19,7 +19,7 @@ def _run(links: list[DiscoveredLink | dict[str, JsonValue] | str]) -> AdmissionO
             known=set(),
             frontier=[],
             make_entry=lambda link: link.normalized_url,
-            scope_pattern=None,
+            scope=None,
             want_document_bodies=False,
             respect_robots=False,
             robots_allows=_allowed_sync,

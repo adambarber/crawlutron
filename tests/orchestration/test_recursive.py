@@ -60,8 +60,8 @@ class TestRecursiveCrawl:
         )
         assert validate_wire_policy({"limits": {"max_pages": 0}}).limits.max_pages > 0
 
-    async def test_scope_regex_limits_discovered_links(self):
-        urls = await run_scoped_crawl(r"example\.com/keep/")
+    async def test_scope_limits_discovered_links(self):
+        urls = await run_scoped_crawl(scope="https://example.com/keep/")
         assert "http://example.com/keep/x" in urls
         assert "http://example.com/drop/y" not in urls
 
@@ -180,8 +180,8 @@ async def test_real_sitemap_parser_feeds_scope_filtered_recursive_crawl():
         pages,
         url="https://example.com/",
         limits=LINKED_PAIR_LIMITS,
-        policy={"discovery": {"sitemaps": True}, "scope_regex": r"^https://example\.com/keep/?$"},
+        policy={"discovery": {"sitemaps": True}, "scope": "https://example.com/keep/"},
     )
 
-    assert normalized.count("https://example.com/keep") == 1
+    assert normalized.count("https://example.com/keep/") == 1
     assert "https://example.com/drop" not in normalized

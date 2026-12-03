@@ -6,7 +6,6 @@ graph LR
     admission_admission --> admission_policy
     admission_admission --> config_settings_cache
     admission_admission --> models_crawl_extraction_method
-    admission_admission --> safety_safe_regex
     admission_admission --> service_effects
     admission_admission --> storage_job_store
     admission_admission --> transport_fetch_helpers
@@ -17,14 +16,12 @@ graph LR
     admission_admission --> normalized_url
     admission_admission --> scope_match
     admission_admission_links --> admission_admission_scope
-    admission_admission_links --> safety_safe_regex
     admission_admission_links --> vocabulary_limits
     admission_admission_links --> host_policy
     admission_admission_links --> normalized_url
     admission_admission_links --> scope_match
     admission_admission_scope --> models_discovered_link
     admission_admission_scope --> models_json_value
-    admission_admission_scope --> safety_safe_regex
     admission_admission_scope --> storage_job_store
     admission_admission_scope --> host_policy
     admission_admission_scope --> normalized_url
@@ -135,7 +132,6 @@ graph LR
     models_crawl_policy --> safety_header_values
     models_crawl_policy --> vocabulary_limits
     models_crawl_policy --> pydantic
-    models_crawl_policy --> safe_regex
     models_crawl_policy_limits --> vocabulary_limits
     models_crawl_policy_limits --> pydantic
     models_crawl_policy_vocabulary --> safety_header_values
@@ -305,7 +301,6 @@ graph LR
     orchestration_admission_stall --> transport_results
     orchestration_admission_stall --> vocabulary_taxonomy
     orchestration_engine --> _time
-    orchestration_engine --> admission_admission_scope
     orchestration_engine --> admission_payload_helpers
     orchestration_engine --> admission_policy
     orchestration_engine --> config_env
@@ -343,7 +338,6 @@ graph LR
     orchestration_recursive --> sensing_pressure_gates
     orchestration_recursive --> host_policy
     orchestration_recursive --> normalized_url
-    orchestration_recursive --> safe_regex
     orchestration_recursive --> url_redaction
     orchestration_request_pipeline --> admission_admission
     orchestration_request_pipeline --> admission_admission_scope
@@ -376,7 +370,6 @@ graph LR
     orchestration_request_pipeline --> sensing_pressure_memory
     orchestration_request_pipeline --> host_policy
     orchestration_request_pipeline --> normalized_url
-    orchestration_request_pipeline --> safe_regex
     orchestration_resource_governor --> runtime_pressure_sizing
     orchestration_resource_governor --> runtime_process_state
     orchestration_resource_governor --> runtime_resource_budget
@@ -1753,6 +1746,5 @@ graph LR
     registrable_domain --> address_class
     registrable_domain --> host_canonical
     safe_regex --> regex
-    scope_match --> safe_regex
-    scope_match --> url_redaction
+    scope_match --> normalized_url
 ```

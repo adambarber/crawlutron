@@ -12,11 +12,10 @@ from crawlutron.admission.admission_links import (
     admit_discovered_links,
     remaining_page_capacity,
 )
-from crawlutron.admission.admission_scope import LinkCandidate, compile_scope_pattern
+from crawlutron.admission.admission_scope import LinkCandidate
 from crawlutron.admission.policy import PolicyLike, PolicyTier, discovery_flags, read_policy
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
-from crawlutron.safety.safe_regex import BoundedPattern
 from crawlutron.service.effects import EffectContainer
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, job_max_pages
 from crawlutron.transport.fetch_helpers import fetch_sitemap_urls
@@ -69,7 +68,7 @@ class JobAdmissionContext:
     host_policy: HostPolicy
     max_depth: int
     max_pages: int
-    scope_pattern: BoundedPattern | None
+    scope: NormalizedUrl | None
     want_document_bodies: bool
     respect_robots: bool
     seed_sitemaps: bool
@@ -110,7 +109,7 @@ class JobAdmissionContext:
             host_policy=host_policy,
             max_depth=limits.max_depth,
             max_pages=limits.max_pages,
-            scope_pattern=compile_scope_pattern(normalized.scope_regex),
+            scope=NormalizedUrl(normalized.scope, policy=host_policy) if normalized.scope else None,
             want_document_bodies=normalized.extraction is CrawlExtractionMethod.DOCUMENT,
             respect_robots=limits.respect_robots,
             seed_sitemaps=discovery.sitemaps,
@@ -133,19 +132,19 @@ def admitted_page_identities(job: CrawlJobState, *, host_policy: HostPolicy) -> 
 def normalize_sitemap_candidates(
     found: Iterable[tuple[NormalizedUrl, str | None]],
     *,
-    scope_pattern: BoundedPattern | None,
+    scope: NormalizedUrl | None,
 ) -> list[tuple[NormalizedUrl, str | None]]:
     """Dedupe and scope-filter already-admitted sitemap candidates.
 
     The pairs were admitted at the one place that knew their base, so this funnel
-    only dedupes and applies the scope pattern -- no admission step is re-spelled.
+    only dedupes and applies the scope -- no admission step is re-spelled.
     """
     candidates: list[tuple[NormalizedUrl, str | None]] = []
     seen: set[NormalizedUrl] = set()
     for loc, lastmod in found:
         if loc in seen:
             continue
-        if scope_pattern is not None and not scope_allows(scope_pattern, loc.raw):
+        if not scope_allows(scope, loc):
             continue
         seen.add(loc)
         candidates.append((loc, lastmod))
@@ -202,7 +201,7 @@ async def admit_job_links(
         known=known,
         frontier=job.frontier,
         make_entry=lambda link: FrontierEntry(url=link.normalized_url, depth=link.depth),
-        scope_pattern=context.scope_pattern,
+        scope=context.scope,
         want_document_bodies=context.want_document_bodies,
         respect_robots=context.respect_robots,
         robots_allows=context.robots.allows,

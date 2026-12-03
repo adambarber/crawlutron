@@ -27,7 +27,7 @@ def http_policy(**overrides: JsonValue) -> CrawlPolicy:
     raw: dict[str, JsonValue] = {
         "strategies": [HTTP_DECLARED_CRAWLER],
         "extraction": EXTRACTION_FULL,
-        "scope_regex": None,
+        "scope": None,
         "limits": {
             "timeout_seconds": 10,
             "max_retries": 0,

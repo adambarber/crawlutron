@@ -124,7 +124,7 @@ unit 8's kernel/seam conflation: it is the **seam's** crawl-side stall detector
 that consumes `(CrawlState).page_count`; the kernel keeps no caller-output
 visibility (see 4.4), and the crawl-stall detector seam is not 9.6's
 decision-identity seam-parity. R8-B3 states the batch-synchronous property
-(the sole page-count increment (recursive.py:321) runs to completion
+(the sole page-count increment (recursive.py:320) runs to completion
 inside `commit_batch` before the same-pass stall check) and that `page_count`
 counts committed results including spilled permanent failures, not only
 caller-returned pages. Historical changelog entries stay verbatim.
@@ -138,7 +138,7 @@ check; cold starvation terminates via the `stale_bound`→STALE bound, never the
 (RETRY_PRESSURE/cold) is bounded by `stale_bound`→STALE, not the 60s stop
 (which fires only when the loop reaches a zero-admission pass at line 119);
 post-migration that branch is fillable only by NON-admission empties (e.g. the
-robots filter in `admit_recursive_batch` (`recursive.py:167`), never by the
+robots filter in `admit_recursive_batch` (`recursive.py:166`), never by the
 admission gate returning 0. R9-M3: the batch-synchronous property lives once,
 in 4.2, with the `admission_stall.py:128→129` anchor; migration unit 8 now
 cross-references 4.2 instead of restating it. Historical changelog entries
@@ -298,7 +298,7 @@ The floor and the hard memory ceiling can conflict. The decision, decisive:
   loop-lag dispatch-curve delta without changing its semantics.
 - `LaneId` — `GENERAL` (HTTP), `HEAVY` (browser). Closed `StrEnum`.
   Crawlutron maps HTTP→GENERAL, BROWSER→HEAVY *at the seam only*
-  (`_bucket_tasks_by_tier` (`request_pipeline.py:295-322`)), never inside the
+  (`_bucket_tasks_by_tier` (`request_pipeline.py:292-308`)), never inside the
   kernel.
 
 Both enums export `members()` / `from_value()` doors for the
@@ -519,7 +519,7 @@ granted work. **Ultimate bound (R10-B1, scoped R11-B1):** each granted job on
    so a zero-output loop that keeps being granted work has **no
    admission-machinery wall-clock bound**. The admission machinery (kernel
    StallGuard and the delegated seam stop) cannot and does not bound it. **Batch-synchronous (R8-B3):** the crawl-side record is
-batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:321) runs to completion (admission_stall.py:128) before the
+batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:320) runs to completion (admission_stall.py:128) before the
 same-pass record check (`admission_stall.py:129`), so the record cannot lag
 the work and a saturated-but-producing box never false-stalls. Note
 `page_count` counts committed results including spilled permanent failures,
@@ -806,7 +806,7 @@ absorbed: the floor is internalized (the `(0,0)`-yield at
 `crawl_batches` (`admission_stall.py:120`) — `if not allowed_jobs` gate,
 `stalled()` at line 93 — is fillable post-migration only by **NON-admission empties**: a
 pass that *granted* work but produced none of it back, e.g. the robots filter
-in `admit_recursive_batch` (`recursive.py:167`) rejecting every granted item.
+in `admit_recursive_batch` (`recursive.py:166`) rejecting every granted item.
 The gate itself never fills that branch by returning zero; a reader must not
 assume the admission-0 path reaches the 60s stop.
 
@@ -1105,7 +1105,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    delegated record — `allowed_jobs` truthy with `page_count` unchanged → no
    `record_progress()` (mutant "record_progress on allowed_jobs" reds,
    acceptance row 10). The record is batch-synchronous per 4.2 (single home —
-   R9-M3): see 4.2 for the `admission_stall.py:128→129` + `recursive.py:321`
+   R9-M3): see 4.2 for the `admission_stall.py:128→129` + `recursive.py:320`
    anchors; no restated claim here.
 
 ## 10. Acceptance-test program (10 items) mapped to gates

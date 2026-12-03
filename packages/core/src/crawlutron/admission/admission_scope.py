@@ -1,4 +1,4 @@
-"""Scope-pattern compilation and robots decision gathering for link admission."""
+"""Robots decision gathering for link admission."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from typing import TypeVar
 
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.json_value import JsonValue as JsonValue
-from crawlutron.safety.safe_regex import BoundedPattern, UnsafePattern, compile_untrusted
 from crawlutron.storage.job_store import FrontierEntry
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
@@ -25,48 +24,6 @@ CommitCrawlDelay = Callable[[str, float], None]
 #: The candidate shapes link admission accepts: the extraction record itself, a
 #: wire mapping, or raw text -- the three forms the stream flattens to one type.
 LinkCandidate = DiscoveredLink | dict[str, JsonValue] | str
-
-#: Max length of the raw scope pattern string before the anchor prefix is added.
-_MAX_SCOPE_PATTERN_LEN = 256
-#: The optional ``scheme://`` prefix; an unanchored scope pattern anchored at the
-#: host start ties to the host, never the raw string, query, or a sibling host.
-_SCOPE_ANCHOR_PREFIX = r"(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?"
-
-
-def _scope_pattern_max_len(overhead: int = 0) -> int:
-    """Effective ``max_len`` for a scope pattern: the shared bound plus anchoring
-    headroom. One bound, one derivation, used by both admission and the model
-    validator so a boundary pattern is admitted or refused identically on both sides.
-    """
-    return _MAX_SCOPE_PATTERN_LEN + overhead
-
-
-def _is_position_anchored(pattern: str) -> bool:
-    """True when the caller wrote a real position anchor (leading ``^`` or
-    trailing ``$``); a ``^`` inside a character class ([^/]) is negation, not.
-    """
-    return pattern.startswith("^") or pattern.endswith("$")
-
-
-def compile_scope_pattern(scope_regex: str | JsonValue | None) -> BoundedPattern | None:
-    """Compile a user-supplied scope regex; ``None`` means no restriction declared.
-
-    Matches ``scheme://host/path`` (query stripped); unanchored patterns are anchored
-    at the host start, an explicit position anchor keeps raw semantics.
-    """
-    if not isinstance(scope_regex, str) or not scope_regex:
-        return None
-    pattern = scope_regex
-    overhead = 0
-    if not _is_position_anchored(pattern):
-        # Anchor unanchored patterns to the host start (after any scheme://) so
-        # ``example\.com`` refuses ``evil-example.com`` and never matches a query.
-        pattern = rf"^{_SCOPE_ANCHOR_PREFIX}(?:{pattern})"
-        overhead = len(pattern) - len(scope_regex)
-    try:
-        return compile_untrusted(pattern, max_len=_scope_pattern_max_len(overhead))
-    except UnsafePattern as exc:
-        raise ValueError(f"scope_regex does not compile: {exc}") from exc
 
 
 # One chunk carries a whole default batch: the chunk is a fan-out bound,

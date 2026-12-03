@@ -139,7 +139,7 @@ def _crawl_defaults(
         "respect_robots": True,
         "include_html": True,
         "want_document_bodies": False,
-        "scope_pattern": None,
+        "scope": None,
         "global_concurrency": 4,
         "seed_sitemaps": False,
     }

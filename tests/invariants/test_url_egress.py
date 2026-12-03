@@ -7,7 +7,6 @@ import pathlib
 
 from tests.chokepoint_paths import APP_ROOT
 from tests.chokepoint_walks import (
-    app_trees,
     assignment_targets,
     enclosing_function,
     functions,
@@ -16,7 +15,6 @@ from tests.chokepoint_walks import (
     parent_map,
 )
 from tests.invariants._layer_skips import SKIP_FRONTIER_ADMISSION
-from tests.invariants._shared import _SCOPE_COMPILER_NAMES, _SCOPE_PATTERN_LENGTH_BOUND
 from tests.rules import Bites, Registry, Rule
 
 # --------------------------------------------------------------------------- Unfiltered urljoin egress doors
@@ -89,44 +87,6 @@ JOINED_URLS_ARE_EGRESS_FILTERED = Rule(
     ),
     clean=lambda: ("def f(base, href):\n    return base.resolve(href)\n",),
 )
-
-
-def _definitions_in(tree: ast.AST, path: pathlib.Path) -> list[str]:
-    """The scope-compiler labels one parsed tree contributes, split out from
-    :func:`_scope_compiler_definitions` so the bites case can hand the detector a
-    synthetic tree -- the walk owns ``app/`` only, so a firing proof plants its own.
-    """
-    found: list[str] = []
-    for node in nodes_of(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            if node.name in _SCOPE_COMPILER_NAMES:
-                found.append(offender_at(path, node, f"scope-regex compiler {node.name}"))
-        elif isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == _SCOPE_PATTERN_LENGTH_BOUND
-            for target in node.targets
-        ):
-            found.append(offender_at(path, node, "scope-regex length bound"))
-    return found
-
-
-def _scope_compiler_definitions() -> list[str]:
-    """File labels of every scope-regex compiler and of its length bound."""
-    found: list[str] = []
-    for path, tree in app_trees(exclude=frozenset()):
-        found.extend(_definitions_in(tree, path))
-    return found
-
-
-def test_scope_regex_compiler_has_exactly_one_definition():
-    """Behavior parity across the dedupe is covered by tests/orchestration/test_scope_regex.py;
-    this pins that no second copy of the compiler or of its bound can creep back."""
-    found = _scope_compiler_definitions()
-    compilers = [label for label in found if "compiler" in label]
-    bounds = [label for label in found if "length bound" in label]
-    assert len(compilers) == 1, f"scope-regex compiler duplicated again: {compilers}"
-    assert len(bounds) == 1, f"scope-regex length bound duplicated again: {bounds}"
-    assert "packages/core/src/crawlutron/admission/admission_scope.py" in compilers[0], compilers
-    assert "packages/core/src/crawlutron/admission/admission_scope.py" in bounds[0], bounds
 
 
 def _frontier_expression(node: ast.AST) -> bool:

@@ -21,12 +21,6 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
     ),
     CapRow(
         "packages/core/src/crawlutron/admission/admission_scope.py",
-        "_MAX_SCOPE_PATTERN_LEN",
-        SAFETY,
-        "caller-supplied scope patterns are length-capped before regex compilation",
-    ),
-    CapRow(
-        "packages/core/src/crawlutron/admission/admission_scope.py",
         "ROBOTS_ADMISSION_CHUNK_SIZE",
         SAFETY,
         "one robots admission pass handles a chunk per loop slice, keeping ticks short",

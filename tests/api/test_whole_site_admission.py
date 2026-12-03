@@ -36,7 +36,7 @@ from tests._result_builders import engine_result
 #: The one link every admission test here expects to survive, and the root it is discovered from.
 ADMITTED = "https://example.test/included"
 ADMISSION_ROOT = "https://example.test/root"
-ADMITTED_ONLY_SCOPE = r"^https://example\.test/included$"
+ADMITTED_ONLY_SCOPE = "https://example.test/included"
 
 
 def _rules_from(
@@ -92,18 +92,18 @@ def _root_with_alias(alias_query: str) -> _AliasSite:
 def _contract_policy(
     max_depth: int,
     max_pages: int,
-    scope_regex: str | None = None,
+    scope: str | None = None,
     *,
     respect_robots=False,
     sitemaps=False,
 ) -> PolicyLike:
-    """Site-wide policy rows; ``scope_regex`` narrows the admitted link set."""
+    """Site-wide policy rows; ``scope`` narrows the admitted link set."""
     policy: dict[str, JsonValue] = {
         "limits": {"max_depth": max_depth, "max_pages": max_pages, "respect_robots": respect_robots},
         "discovery": {"robots": True, "sitemaps": sitemaps, "feeds": True},
     }
-    if scope_regex is not None:
-        policy["scope_regex"] = scope_regex
+    if scope is not None:
+        policy["scope"] = scope
     return policy
 
 
@@ -165,7 +165,7 @@ class TestWholeSiteAdmissionContract:
         assert engine.attempts == {root: 1, child: 1}
         assert_settled(job, visited={root, child}, discovered=1)
 
-    async def test_scope_regex_excludes_link_before_page_slot(self, client, job_store):
+    async def test_scope_excludes_link_before_page_slot(self, client, job_store):
         await self._admitted(
             client,
             job_store,
@@ -257,7 +257,7 @@ class TestWholeSiteAdmissionContract:
     async def test_job_seeds_sitemap_pages_through_shared_admission(self, client, job_store, monkeypatch):
         root = "https://example.test/root"
         seed = "https://example.test/from-sitemap"
-        policy = self._policy(1, 10, scope_regex="^https://example.test/", sitemaps=True)
+        policy = self._policy(1, 10, scope="https://example.test/", sitemaps=True)
 
         async def sitemap_candidates(root_url, context, container):
             assert root_url == root

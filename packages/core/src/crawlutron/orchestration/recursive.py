@@ -39,7 +39,6 @@ from crawlutron_admit import AdmissionRefused, Count, LaneId, Want
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.safe_regex import BoundedPattern
 from safe_url.url_redaction import redact_url
 
 logger = logging.getLogger(__name__)
@@ -84,7 +83,7 @@ class CrawlRun:
     respect_robots: bool
     include_html: bool
     want_document_bodies: bool
-    scope_pattern: BoundedPattern | None
+    scope: NormalizedUrl | None
     global_concurrency: int
     seed_sitemaps: bool
     resource_gate: ResourceGate
@@ -336,7 +335,7 @@ async def _expand_recursive_result(
         known=state.known,
         frontier=state.frontier,
         make_entry=state.make_admitted_task,
-        scope_pattern=run.scope_pattern,
+        scope=run.scope,
         want_document_bodies=run.want_document_bodies,
         respect_robots=run.respect_robots,
         robots_allows=run.robots_allows,
@@ -407,7 +406,7 @@ async def run_recursive_crawl(
     respect_robots: bool,
     include_html: bool,
     want_document_bodies: bool,
-    scope_pattern: BoundedPattern | None,
+    scope: NormalizedUrl | None,
     global_concurrency: int,
     seed_sitemaps: bool,
     resource_gate: ResourceGate,
@@ -430,7 +429,7 @@ async def run_recursive_crawl(
         respect_robots=respect_robots,
         include_html=include_html,
         want_document_bodies=want_document_bodies,
-        scope_pattern=scope_pattern,
+        scope=scope,
         global_concurrency=global_concurrency,
         seed_sitemaps=seed_sitemaps,
         resource_gate=resource_gate,

@@ -336,7 +336,7 @@ def test_load_resolves_unreadable_policy_to_the_declared_defaults(tmp_path):
     ``respect_robots=False``; unreadable now means the model's defaults.
     """
     store = make_job_store(tmp_path)
-    for policy_json in ('["corrupt"]', '{"limits":"corrupt","scope_regex":null}', '"not even a mapping"'):
+    for policy_json in ('["corrupt"]', '{"limits":"corrupt","scope":null}', '"not even a mapping"'):
         job = store.create("https://example.test/root", CrawlPolicy())
         write_row_policy(store, job.job_id, policy_json)
 

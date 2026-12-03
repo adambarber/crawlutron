@@ -13,5 +13,5 @@ class JobCreateRequest(BaseModel):
     root_url: str = Field(..., description="Root public HTTP(S) URL; stored canonically at crawl depth 0.")
     policy: CrawlPolicy = Field(
         default_factory=CrawlPolicy,
-        description="Crawl policy (strategies, limits, scope_regex, extraction).",
+        description="Crawl policy (strategies, limits, scope, extraction).",
     )

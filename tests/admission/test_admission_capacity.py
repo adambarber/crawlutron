@@ -4,10 +4,46 @@ from collections import deque
 
 import pytest
 
+from crawlutron.admission.admission import JobAdmissionContext
+from crawlutron.admission.policy import PolicyTier
+from crawlutron.config.settings import CrawlerSettings
+from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from safe_url.normalized_url import NormalizedUrl
 from tests._admission_doubles import no_crawl_delay as _no_crawl_delay
 from tests._policy_factories import admit, canonical
+
+
+class TestADeniedHostScopeRefusesTheJob:
+    """A denied-host scope refuses the job; never degrades to unscoped."""
+
+    def test_a_denied_host_scope_raises_host_denied(self, monkeypatch):
+        monkeypatch.setenv("CRAWLUTRON_DENIED_HOSTS", "denied.test")
+        policy = CrawlPolicy(scope="https://denied.test/")
+        settings = CrawlerSettings.from_mapping(None)
+        with pytest.raises(ValueError, match="host_denied"):
+            JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
+
+    def test_a_malformed_scope_raises_unsupported_scheme(self):
+        policy = CrawlPolicy(scope="://not-a-url/")
+        settings = CrawlerSettings.from_mapping({})
+        with pytest.raises(ValueError, match="unsupported_scheme"):
+            JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
+
+    def test_a_well_formed_disallowed_scheme_scope_raises_unsupported_scheme(self):
+        # A well-formed URL whose scheme is not http/https is still refused,
+        # and its reason is distinguishable from host_denied.
+        policy = CrawlPolicy(scope="ftp://example.com/")
+        settings = CrawlerSettings.from_mapping({})
+        with pytest.raises(ValueError, match="unsupported_scheme"):
+            JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
+
+    def test_a_valid_allowed_host_scope_still_scopes(self):
+        policy = CrawlPolicy(scope="https://example.test/")
+        settings = CrawlerSettings.from_mapping({})
+        context = JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
+        assert context.scope is not None
+        assert context.scope.host == "example.test"
 
 
 async def test_discovered_link_delay_commits_in_order_and_breaks_at_cap():
@@ -193,26 +229,6 @@ async def test_candidate_duplicated_during_the_crawl_delay_await_is_counted():
     assert outcome.duplicates_skipped == 2, (
         "the post-await re-check dropped its duplicate without counting it"
     )
-
-
-class TestAPersistedScopeRestrictionFailsClosed:
-    """A stored scope restriction that cannot compile must not widen the crawl.
-
-    On resume an unparsable pattern read as "no restriction" and the crawl ran
-    unrestricted; an unusable restriction now raises loudly instead.
-    """
-
-    def test_a_declared_pattern_that_cannot_compile_raises(self):
-        from crawlutron.admission.admission_scope import compile_scope_pattern
-
-        with pytest.raises(ValueError, match="scope_regex"):
-            compile_scope_pattern("(((")
-
-    def test_an_undeclared_pattern_still_means_no_restriction(self):
-        from crawlutron.admission.admission_scope import compile_scope_pattern
-
-        assert compile_scope_pattern(None) is None
-        assert compile_scope_pattern("") is None
 
 
 async def test_a_pre_known_duplicate_is_counted_not_silently_dropped():

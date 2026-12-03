@@ -418,7 +418,7 @@ def test_citation_floor_fires_on_partial_loss() -> None:
     floor = _CITATION_FLOORS[doc]
     base = len(citations(restored))
     assert base >= floor, "restored document must be at or above its floor"
-    one_less = restored.replace("`admit_recursive_batch` (`recursive.py:167`)", "admit_recursive_batch", 1)
+    one_less = restored.replace("`admit_recursive_batch` (`recursive.py:166`)", "admit_recursive_batch", 1)
     assert len(citations(one_less)) == base - 1, "exactly one citation removed"
     assert len(citations(one_less)) < floor, "partial loss must fall below the floor"
 

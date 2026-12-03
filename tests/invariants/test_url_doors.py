@@ -124,8 +124,8 @@ EVERY_HTTP_BODY_READ_IS_CAPPED = Rule(
 def _scope_matcher_definitions() -> list[str]:
     """File labels of every ``def scope_allows``/``_scope_allows`` under app/.
 
-    The bounded check was verbatim-copied into engine.py and recursive.py;
-    a second definition after dedup into scope_match.py means the copy crept back.
+    The typed scope matcher lives in scope_match.py; a second definition means
+    the copy crept back.
     """
     defs: list[str] = []
     for path, tree in app_trees(exclude=frozenset()):
@@ -138,8 +138,7 @@ def _scope_matcher_definitions() -> list[str]:
 def test_scope_matcher_has_exactly_one_definition():
     """The fail-closed scope matcher must live in one module only.
 
-    Behavior parity across the dedupe is covered by test_scope_regex.py;
-    this pins the structural property that no second copy exists to drift.
+    This pins the structural property that no second copy exists to drift.
     """
     defs = _scope_matcher_definitions()
     assert len(defs) == 1, f"scope matcher duplicated again: {defs}"

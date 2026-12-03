@@ -389,7 +389,7 @@ rebinding defense).
 `POST /v1/crawl` accepts either a single `url` or a list of `urls`, plus optional top-level
 fields: `policy`, `validators` (cached conditional-GET validators), `async_mode`, `webhook_url`,
 and `output_format`. The request/browsing profile knobs — `request_profile`, `browser_profile`,
-`discovery`, `scope_regex`, `css_selector`, `xpath` — live **inside** `policy`.
+`discovery`, `scope`, `css_selector`, `xpath` — live **inside** `policy`.
 
 ```json
 {

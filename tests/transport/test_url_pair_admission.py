@@ -105,7 +105,6 @@ class TestBuildJobsConsumesPairs:
             # the bag is built through a lambda distinct from any other file's.
             dependencies=PipelineDependencies(
                 get_content_cache=lambda: ContentCache(url_pairs and "" or ""),
-                compile_scope_regex_safe=lambda compiled: None,
                 fresh_seeds=lambda seed, cache, policy: set(),
                 fetch_and_decode=None,
                 shared_http_cache=HttpCache(),
