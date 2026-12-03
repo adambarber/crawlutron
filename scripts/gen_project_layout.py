@@ -14,17 +14,50 @@ from utils.paths import import_roots
 HEADER = "## Project layout"
 FENCE = "```"
 
-#: Root-level entries, each with the note README carries for it.
+#: Root-level entries (note each). Every top-level path that is not a uv member
+#: appears here; set equality with the tree side is enforced by the layout doc test.
 _ROOT_ENTRIES: tuple[tuple[str, str], ...] = (
-    ("docker-compose.yml", "standalone local stack (loopback-only)"),
-    ("pyproject.toml", "workspace manifest: members, shared deps, uv.lock pins every pin"),
-    ("uv.lock", "frozen transitive dependency graph + hashes"),
-    ("Makefile", "gates and convenience targets mirroring scripts/run-tests.sh"),
+    (".dockerignore", "paths excluded from the Docker build context"),
+    (".dockerseed", "alternate Docker image build entrypoint"),
+    (".env.example", "template for local environment variables"),
+    (".github/", "CI, CodeQL and the repo's own workflow gates"),
+    (".gitignore", "paths excluded from git tracking"),
+    (".gitleaksignore", "secret-scan allowlist for the gate"),
+    (".jscpd.json", "code clone detector configuration"),
     (".pre-commit-config.yaml", "the gate chain every commit runs through scripts/gate_fanout"),
-    ("tests/", "behavior tests (real HTTP + real Camoufox, no mocks)"),
+    (".python-version", "pinned Python interpreter for uv"),
+    (".release-please-manifest.json", "release-please version manifest"),
+    ("AGENTS.md.example", "agent operating conventions template"),
+    ("CHANGELOG-legacy.md", "pre-release-please change history"),
+    ("CHANGELOG.md", "release-please generated change history"),
+    ("CODE_OF_CONDUCT.md", "contributor conduct covenant"),
+    ("CONTRIBUTING.md", "how to contribute to the project"),
+    ("codecov.yml", "coverage reporting configuration"),
+    ("coverage-floors.json", "per-package coverage floors enforced by the gate"),
+    ("docker-compose.dev.yml", "development local stack"),
+    ("docker-compose.egress.yml", "egress-controlled local stack"),
+    ("docker-compose.test.yml", "test-run local stack"),
+    ("docker-compose.yml", "standalone local stack (loopback-only)"),
     ("docs/", "architecture reviews and reference material (docs/references/)"),
+    ("FUNDING.md", "project funding and sponsorship links"),
+    ("GOVERNANCE.md", "project governance and decision-making"),
+    ("hardstand.toml", "hardstand workspace and gate configuration"),
+    ("LICENSE", "project license text"),
+    ("Makefile", "gates and convenience targets mirroring scripts/run-tests.sh"),
+    ("mypy.ini", "static type checker configuration"),
+    ("NOTICE", "third-party notices and attributions"),
+    ("pyproject.toml", "workspace manifest: members, shared deps, uv.lock pins every pin"),
+    ("pyrightconfig.json", "basedpyright type checker configuration"),
+    ("pytest.ini", "pytest configuration and randomisation defaults"),
+    ("README.md", "project overview and user-facing documentation"),
+    ("release-please-config.json", "release-please release configuration"),
     ("scripts/", "gate implementations and release helpers"),
-    (".github/workflows/", "CI, CodeQL and the repo's own workflow gates"),
+    ("SECURITY.md", "security policy and disclosure process"),
+    ("SUPPORT.md", "support channels and getting help"),
+    ("tests/", "behavior tests (real HTTP + real Camoufox, no mocks)"),
+    ("utils", "shared path and test helper modules"),
+    ("uv.lock", "frozen transitive dependency graph + hashes"),
+    ("uvicorn-log-config.json", "uvicorn access/error logging configuration"),
 )
 
 #: Member roles, keyed by member path; a role states what the wheel is FOR.

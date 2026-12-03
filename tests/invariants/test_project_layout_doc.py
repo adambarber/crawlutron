@@ -10,7 +10,7 @@ import pathlib
 
 import pytest
 
-from scripts.gen_project_layout import layout_block, render_layout
+from scripts.gen_project_layout import _ROOT_ENTRIES, layout_block, render_layout
 from tests._walk_primitives import (
     discovered_files,
     import_roots,
@@ -56,6 +56,42 @@ def test_every_named_path_exists() -> None:
     that does not exist."""
     missing = [token for token in _tokens(_block()) if not (REPO_ROOT / token.rstrip("/")).exists()]
     assert not missing, "README layout names paths that do not exist: " + repr(missing)
+
+
+def _top_level_paths() -> frozenset[str]:
+    """Every entry directly under the repo root, filesystem-derived (catches
+    untracked planted paths); tool caches, coverage, and logs are not content."""
+    skip = frozenset(
+        {
+            ".coverage",
+            ".gate_fanout",
+            ".git",
+            ".hardstand",
+            ".mypy_cache",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".venv",
+            "__pycache__",
+            "logs",
+            "node_modules",
+            "work",
+        }
+    )
+    return frozenset(p.name for p in REPO_ROOT.iterdir() if p.name not in skip)
+
+
+def test_every_top_level_path_is_named() -> None:
+    """The reverse direction: every existing top-level path is either a uv
+    workspace member or named in _ROOT_ENTRIES (set equality)."""
+    top_level = _top_level_paths()
+    members = {pathlib.PurePosixPath(member).parts[0] for member in workspace_package_dirs() if member != "."}
+    exceptions = {name.rstrip("/") for name, _note in _ROOT_ENTRIES}
+    assert members | exceptions == top_level, (
+        "top-level paths not covered by members or _ROOT_ENTRIES: "
+        + repr(sorted(top_level - (members | exceptions)))
+        + "; extra entries not on disk: "
+        + repr(sorted((members | exceptions) - top_level))
+    )
 
 
 def test_every_member_has_a_layout_row() -> None:
