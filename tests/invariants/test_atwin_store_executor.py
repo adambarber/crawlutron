@@ -1,6 +1,5 @@
-"""Every async store call runs on the dedicated store executor, never the default. ``atwin`` is the single
-chokepoint for every async store call; routing it through ``asyncio.to_thread`` funnels store work onto
-the default executor, which crawl saturation can exhaust.
+"""Every async store call under storage/ runs on the dedicated store executor,
+never the default executor. ``atwin`` is the single storage chokepoint.
 """
 
 import ast
@@ -12,6 +11,8 @@ from tests.chokepoint_walks import attribute_call_on, call_offenders, trees_unde
 _STORAGE_ROOT = APP_ROOT / "storage"
 
 
+# effects.py db_write is out of scope: it acquires the DB_WRITE permit around
+# run_in_executor, so it is the bounded path -- not an escaped store call.
 def test_async_store_calls_run_on_a_dedicated_executor() -> None:
     offenders: list[str] = []
     for path, tree in trees_under(_STORAGE_ROOT):

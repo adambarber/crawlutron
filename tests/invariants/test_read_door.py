@@ -1,4 +1,4 @@
-"""Read-door invariant: every bounded read funnels through txn_read.
+"""Read-door invariant: every bounded read under every import root in APP_ROOTS funnels through txn_read.
 
 Receiver rule is conn, self.conn, or ... ._conn; aliased receivers no longer
 escape; bare reads outside any door are offenders.
@@ -9,12 +9,14 @@ from __future__ import annotations
 import ast
 import pathlib
 import sqlite3
+from collections.abc import Iterable
 
 from crawlutron.storage.safe_db import read_txn_depth, txn_read
 from tests import _walk_doors as _dw
 from tests import _walk_primitives as _wp
 from tests import _walk_readers as _wr
 from tests import chokepoint_walks as _cw
+from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOTS
 from tests.rules import Registry, Rule
 
@@ -25,7 +27,18 @@ _READ_DOOR = frozenset({"txn_read", "txn_write", "in_txn"})
 #: sqlite_store.py: PRAGMAs on `conn` before any door can exist.
 #: safe_db.py: `_exec` executes caller-supplied SQL; its callers own the door.
 _SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
-#: Named exclusion with a written reason; never a widened skip.
+#: Import roots in import_roots() that APP_ROOTS does not walk yet; each row
+#: carries a true reason and dies with it (#1697 widens APP_ROOTS when it lands).
+OUTSIDE_APP_ROOTS: dict[str, str] = {
+    "crawlutron_extract": "#1697 in flight; read door widens when it lands",
+    "crawlutron_sdk": "consumer-facing client library, not an app surface the read door governs",
+}
+
+
+def package_names(roots: Iterable[str | pathlib.Path]) -> frozenset[str]:
+    """The import package name of each root, given as paths or as
+    ``packages/<member>/<name>`` import-root strings."""
+    return frozenset(pathlib.PurePosixPath(str(root)).name for root in roots)
 
 
 def _bare_read_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -103,6 +116,29 @@ def test_storage_reads_funnel_through_the_read_door() -> None:
 
 def test_read_door_rule_has_working_bite() -> None:
     RULES.check_all_bite()
+
+
+def test_read_door_scope_matches_every_import_root() -> None:
+    """The walked surface equals every import root: APP_ROOTS plus the named
+    exclusions, so an import root outside both is a hole the assertion names."""
+    assert set(package_names(APP_ROOTS)) | set(OUTSIDE_APP_ROOTS) == set(package_names(import_roots()))
+
+
+def test_outside_app_root_rows_are_the_missing_roots() -> None:
+    """The exclusion table is consulted: its rows name exactly the import roots
+    APP_ROOTS does not walk, each with a non-empty reason."""
+    missing = set(package_names(import_roots())) - set(package_names(APP_ROOTS))
+    assert set(OUTSIDE_APP_ROOTS) == missing
+    for name, reason in OUTSIDE_APP_ROOTS.items():
+        assert name in missing, f"{name!r} is not a missing import root"
+        assert reason.strip(), f"{name!r} carries no reason"
+
+
+def test_outside_app_roots_cannot_be_an_empty_dead_table() -> None:
+    """Drift guard: OUTSIDE_APP_ROOTS must not outlive its reason. When #1697
+    lands and crawlutron_extract joins APP_ROOTS, delete its row -- and the
+    constant once the table is empty -- so the table stays honest."""
+    assert OUTSIDE_APP_ROOTS, "OUTSIDE_APP_ROOTS is empty but still declared"
 
 
 # --------------------------------------------------------------------------- reentrancy
