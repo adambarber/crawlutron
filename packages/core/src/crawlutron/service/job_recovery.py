@@ -134,6 +134,23 @@ async def recover_and_start_pending_jobs(
     return started
 
 
+async def recover_at_startup(
+    job_store: JobStore,
+    settings: CrawlerSettings,
+    shutdown_event: asyncio.Event,
+    start_runner: _StartRunner,
+) -> int:
+    """Boot recovery that never refuses to serve: an error is logged, not raised.
+
+    Repair is best-effort; a store failure leaves the rows for the next boot.
+    """
+    try:
+        return await recover_and_start_pending_jobs(job_store, settings, shutdown_event, start_runner)
+    except Exception:
+        _logger.exception("startup_recovery_failed_service_starts_degraded")
+        return 0
+
+
 async def pause_for_recovery(job_store: JobStore, job_id: str, token: str, error: str | None) -> None:
     """Transition RUNNING to PAUSED so recovery resumes the job (claim preserved).
     Fail-safe: a StorageError from aset_status(PAUSED) leaves the row RUNNING

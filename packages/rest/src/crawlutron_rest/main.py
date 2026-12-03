@@ -358,7 +358,7 @@ async def _recover_jobs_and_start_sweep(
 ) -> None:
     """Rewind crash orphans, resume PENDING jobs, start sweeps; the shutdown
     event is minted here, not at import."""
-    from crawlutron.service.job_recovery import recover_and_start_pending_jobs
+    from crawlutron.service.job_recovery import recover_at_startup
     from crawlutron.service.job_runner import start_job
 
     shutdown_event = asyncio.Event()
@@ -368,7 +368,7 @@ async def _recover_jobs_and_start_sweep(
         shutdown_event.set()
 
     startup_steps.append(("shutdown_event", _set_shutdown_event))
-    await recover_and_start_pending_jobs(_app.state.job_store, settings, shutdown_event, start_job)
+    await recover_at_startup(_app.state.job_store, settings, shutdown_event, start_job)
     await start_sweeps(_app, settings, shutdown_event)
     from crawlutron.service.job_runner import shutdown_job_runner
 
