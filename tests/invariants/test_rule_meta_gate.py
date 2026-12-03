@@ -1,4 +1,4 @@
-"""Meta-gate: every skip row suppresses a real offender; every rule walks a non-empty surface.
+"""Meta-gate: every skip row suppresses a real offender; empty walks raise via #1696's Rule.trees().
 
 A dead skip row or an empty walk is vacuity: the gate claims to enforce something it never touches.
 """
@@ -8,19 +8,12 @@ from __future__ import annotations
 import ast
 import importlib
 import pathlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from typing import Protocol
 
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from tests.rules import Registry, Rule
-
-#: Rules allowed to walk nothing (rule name -> written reason). A stale entry reds.
-EMPTY_ALLOWED: dict[str, str] = {
-    "the-suite-imports-shared-test-helpers-from-the-support-surface": (
-        "its scope walks tests/tests/ which does not exist; the detector is sound but the path is dead"
-    ),
-}
 
 INVARIANTS = REPO_ROOT / "tests" / "invariants"
 
@@ -109,33 +102,8 @@ def test_every_skip_row_suppresses_a_real_offender() -> None:
     assert not offenders, "skip rows that suppress nothing:\n" + "\n".join(offenders)
 
 
-def _empty_walk_rules(extra: Sequence[_RuleLike] = ()) -> list[str]:
-    """Rules whose :meth:`Rule.trees` yields nothing, unless listed in EMPTY_ALLOWED."""
-    empty: list[str] = []
-    for rule in _all_rules():
-        if rule.name in EMPTY_ALLOWED:
-            continue
-        if not rule.trees():
-            empty.append(rule.name)
-    for probe in extra:
-        if probe.name in EMPTY_ALLOWED:
-            continue
-        if not probe.trees():
-            empty.append(probe.name)
-    return empty
-
-
-def test_every_rule_walks_a_non_empty_surface() -> None:
-    """Arm 4: every rule's walk must be non-empty unless declared in EMPTY_ALLOWED."""
-    empty = _empty_walk_rules()
-    assert not empty, "rules with empty walks:\n" + "\n".join(empty)
-
-
-def test_empty_allowed_names_real_rules() -> None:
-    """Every EMPTY_ALLOWED entry must name a registered rule."""
-    known = {rule.name for rule in _all_rules()}
-    for name in EMPTY_ALLOWED:
-        assert name in known, f"EMPTY_ALLOWED names unknown rule: {name}"
+#: Empty-walk vacuity is enforced by #1696's Rule.trees() (tests/rules.py:149-162);
+#: no second allowlist for that property lives here.
 
 
 def test_arm3b_bite_dead_skip_row_reds() -> None:
@@ -146,15 +114,3 @@ def test_arm3b_bite_dead_skip_row_reds() -> None:
         "meta-gate-bite-dead-skip" in o and dead_file in o and "suppresses nothing" in o
         for o in _dead_skip_rows(extra=[probe])
     ), "the meta-gate must name the dead skip row"
-
-
-def test_arm4_bite_empty_walk_reds() -> None:
-    """Bite: a rule whose scope walks nothing is reported by name."""
-
-    def _empty_scope(*, exclude: frozenset[str] = frozenset()) -> Iterable[tuple[object, ...]]:
-        return ()
-
-    probe = _ProbeRule(name="meta-gate-bite-empty-walk", skip=frozenset(), scope=_empty_scope)
-    assert "meta-gate-bite-empty-walk" in _empty_walk_rules(extra=[probe]), (
-        "the meta-gate must name the empty-walk rule"
-    )
