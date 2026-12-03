@@ -313,6 +313,28 @@ class TestImageTags:
         )
 
 
+class TestStableSemverPolicy:
+    """_is_stable_semver: only a bare X.Y.Z may move :latest."""
+
+    @pytest.mark.parametrize("version", ["0.5.2", "10.0.0", "1.2.3"])
+    def test_stable_releases_are_latest_eligible(self, version: str) -> None:
+        assert load_script("image")._is_stable_semver(version) is True
+
+    @pytest.mark.parametrize(
+        "version",
+        ["0.5.2-rc1", "0.5.2-rc.1", "0.5.2+DEV", "0.5.2-alpha+build", "0.5", "not-a-version"],
+    )
+    def test_prerelease_local_and_non_semver_are_not_latest_eligible(self, version: str) -> None:
+        assert load_script("image")._is_stable_semver(version) is False
+
+    @pytest.mark.parametrize("version", ["0.5.2", "0.5.2-rc1", "0.5.2+DEV"])
+    def test_a_latest_ref_exists_exactly_when_the_version_is_stable(self, version: str) -> None:
+        """Both sides: stable publishes one :latest per registry, prerelease publishes none."""
+        image = load_script("image")
+        latest_refs = [tag for tag in image._image_tags(version, "owner") if tag.endswith(":latest")]
+        assert len(latest_refs) == int(image._is_stable_semver(version))
+
+
 class TestPushImage:
     """_push_image: a non-zero push or digest lookup exits 4, naming the failure on stderr."""
 
