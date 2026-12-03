@@ -23,48 +23,30 @@ class UnsafePattern(ValueError):
 MAX_PATTERN_LENGTH = 256
 
 
-def _compile_validated(
-    pattern: str | bytes,
-    *,
-    max_len: int = MAX_PATTERN_LENGTH,
-) -> regex.Pattern:
-    """Shared compile body: validate length/parse, raise ``UnsafePattern``
-    otherwise. One definition, no duplication. ``pattern`` must be non-None;
-    callers guard None (only ``compile_untrusted`` admits None input)."""
-    if not pattern or len(pattern) > max_len:
-        raise UnsafePattern(f"pattern rejected: length {len(pattern)} > {max_len}")
-    try:
-        if isinstance(pattern, bytes):
-            return regex.compile(pattern)
-        return regex.compile(pattern)
-    except regex.error as error:
-        raise UnsafePattern(f"pattern rejected: {error}") from error
-
-
 def compile_untrusted(
     pattern: str | None,
     *,
     max_len: int = MAX_PATTERN_LENGTH,
 ) -> BoundedPattern | None:
-    """Compile ``pattern`` with the bounded ``regex`` engine, rejecting only
-    structurally unusable input -- it deliberately does not guess which shapes are
-    "pathological." Returns None for None input; raises ``UnsafePattern`` otherwise.
-    """
-    if pattern is None:
-        return None
-    return _compile_validated(pattern, max_len=max_len)
+    """Compile ``pattern`` with the bounded engine; None input returns None."""
+    return None if pattern is None else compile_bounded(pattern, max_len=max_len)
 
 
-def compile_bounded(
-    pattern: str | bytes,
+def compile_bounded[P: (str, bytes)](
+    pattern: P,
     *,
     max_len: int = MAX_PATTERN_LENGTH,
-) -> regex.Pattern:
+) -> regex.Pattern[P]:
     """Compile a literal ``pattern`` into a BoundedPattern whose match carries a
     timeout via ``match_bounded``. Raises ``UnsafePattern`` for empty, over-long,
     or unparseable input.
     """
-    return _compile_validated(pattern, max_len=max_len)
+    if not pattern or len(pattern) > max_len:
+        raise UnsafePattern(f"pattern rejected: length {len(pattern)} > {max_len}")
+    try:
+        return regex.compile(pattern)
+    except regex.error as error:
+        raise UnsafePattern(f"pattern rejected: {error}") from error
 
 
 def match_bounded(
