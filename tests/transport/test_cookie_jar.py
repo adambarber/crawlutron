@@ -1,16 +1,11 @@
-"""Adversarial fixes (MEDIUM): CookieJar thread-safety and atomic persistence.
+"""CookieJar thread-safety and concurrent mutation.
 
-The global jar is mutated concurrently; a crash during a direct ``save_to_file``
-could leave a truncated jar that silently lost all persisted cookies.
+The global jar is mutated concurrently; one medium owns the single guard, so a
+race must never resurrect a deleted cookie or raise mid-iteration.
 """
 
-import contextlib
-import json
-import os
 import re
-import tempfile
 from http.cookiejar import CookieJar as StdCookieJar
-from unittest.mock import patch
 
 from crawlutron.runtime import process_state
 from crawlutron.transport.cookie_jar import (
@@ -20,7 +15,6 @@ from crawlutron.transport.cookie_jar import (
     cookie_header_request,
     global_cookie_jar,
 )
-from tests._cookie_helpers import cookie_file, read_cookie_file
 from tests._policy_factories import canonical
 from tests._thread_fanout import run_thread_fanout
 
@@ -35,42 +29,6 @@ def test_cookie_jar_delegates_through_one_thread_safe_medium():
     # The bounded medium evicted the first three hosts (LRU cap), not a bare dict.
     assert jar.cookie_header_for(canonical("http://h0.example/")) == ""
     assert jar.cookie_header_for(canonical(f"http://h{cap + 2}.example/")) == f"k=v{cap + 2}"
-
-
-def test_save_to_file_is_atomic_on_failure():
-    jar = CookieJar()
-    jar.add_cookie_header(canonical("http://x.example/p"), "sess=abc; Path=/")
-    target = os.path.join(tempfile.gettempdir(), "ck_atomic_test.json")
-    with open(target, "w", encoding="utf-8") as f:
-        f.write('{"old": true}')
-
-    class Boom(Exception):
-        pass
-
-    def boom(*args, **kwargs):
-        raise Boom("disk full")
-
-    try:
-        with patch("json.dumps", side_effect=boom):
-            with contextlib.suppress(Boom):
-                jar.export_to_file(target)
-        # On failure the original target must be untouched (atomic rename only happens after a successful
-        # write).
-        with open(target, encoding="utf-8") as f:
-            assert json.load(f) == {"old": True}
-    finally:
-        if os.path.exists(target):
-            os.unlink(target)
-
-
-def test_save_to_file_persists_and_no_temp_leftovers():
-    jar = CookieJar()
-    jar.add_cookie_header(canonical("http://x.example/p"), "sess=abc; Path=/")
-    with cookie_file(jar, "ck_persist_test.json") as target:
-        assert read_cookie_file(target) == {"x.example": {"sess": "abc"}}
-    # No leftover.tmp files in the directory.
-    leftovers = [n for n in os.listdir(tempfile.gettempdir()) if n.startswith(".cookiejar.")]
-    assert not leftovers
 
 
 def test_concurrent_set_and_delete_same_cookie_consistent():

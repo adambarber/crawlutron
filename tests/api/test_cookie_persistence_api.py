@@ -2,7 +2,6 @@
 
 import pytest
 
-from crawlutron.transport.cookie_jar import global_cookie_jar
 from tests._assertions import completed_crawl, wire_result
 from tests._fetcher_factories import make_crawl_payload
 from tests.helpers.server import WEBHOOK_RECEIVED
@@ -12,16 +11,11 @@ class TestCookiePersistenceApi:
     """Cookie persistence integration tests (real server, real cookie jar)."""
 
     @pytest.fixture(autouse=True)
-    def setup(self, async_client, base_url, tmp_path):
+    def setup(self, async_client, base_url):
         self.client = async_client
         self.base = base_url
-        self.cookie_file = tmp_path / "cookie_jar.json"
-        # ASGITransport doesn't run FastAPI lifespan, so manually manage the global cookie jar
-        global_cookie_jar().import_from_file(str(self.cookie_file))
         WEBHOOK_RECEIVED.clear()
         yield
-        # Save cookies on teardown
-        global_cookie_jar().export_to_file(str(self.cookie_file))
 
     async def test_cookie_persistence_across_requests(self):
         # First request: sets a cookie

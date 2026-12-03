@@ -1,7 +1,7 @@
 """The cookie jar's storage must be shared, not per-process.
 
-``save_to_file`` is atomic against truncation but not lost update; sharing
-must merge in a transaction, not last-writer-wins.
+A per-process plaintext file is last-writer-wins (and cannot hold attributes);
+sharing must merge in a transaction and encrypt at rest.
 """
 
 import pytest
@@ -115,20 +115,18 @@ def test_clear_all_removes_every_namespace(tmp_path):
     assert store.load("tenant-a", "shared.example") == {}
 
 
-def test_export_captures_what_a_sibling_wrote(store_path, tmp_path):
-    """Shutdown export must not discard a sibling's cookies.
+def test_a_worker_reads_a_sibling_write_through_the_shared_store(store_path):
+    """One worker's cookie is visible to another through the shared store.
 
-    This is the exact shape of the original data loss: one process exits with
-    the whole file to itself and drops everything the others held.
+    This is the exact shape of the original data loss: each process kept its own
+    in-memory view and dropped everything the others held.
     """
     first, second = _two_workers(store_path)
     first.add_cookie_header(canonical("http://example.com/"), "a=1; Path=/")
     second.add_cookie_header(canonical("http://other.com/"), "b=2; Path=/")
 
-    target = tmp_path / "export.json"
-    first.export_to_file(str(target))
-
-    assert CookieJar.import_from_file(str(target)).cookie_header_for(canonical("http://other.com/")) == "b=2"
+    assert first.cookie_header_for(canonical("http://other.com/")) == "b=2"
+    assert second.cookie_header_for(canonical("http://example.com/")) == "a=1"
 
 
 def test_a_worker_holding_no_store_keeps_the_in_memory_behavior():
