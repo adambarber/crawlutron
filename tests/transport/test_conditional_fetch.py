@@ -219,18 +219,24 @@ async def test_malformed_gzip_is_rejected_by_strategy():
         decompress_body(gzip.compress(b"x" * 4096), "gzip", max_output_bytes=8)
 
 
-class TestNotModifiedResponse:
-    async def test_http_strategy_not_modified(self):
+class TestStoredValidatorWithoutAReplayableBody:
+    async def test_a_stored_validator_is_not_replayed_without_a_cached_body(self):
+        """Body cache off: the second crawl returns a page, not a bodyless 304.
+
+        A 304 only means "the body you already hold is current"; with no cached
+        body the caller holds nothing, so the stored validator is not sent.
+        """
         from crawlutron.transport.cache import HttpCache
 
-        not_mod_fetcher = FetcherDouble(
-            lambda url, *_: {
-                "status": 304,
+        seen: list[dict[str, str]] = []
+        fetcher = FetcherDouble(
+            lambda url, headers, *_: {
+                "status": 200,
                 "headers": {"etag": "v1", "content-type": "text/html"},
-                "body": b"not modified",
-            }
+                "body": _html("page").encode(),
+            },
+            record_headers=seen,
         )
-
         cache = HttpCache()
         # The cache is value-keyed: seed it with the admitted value the strategy will read under, or the
         # conditional GET silently misses.
@@ -238,7 +244,33 @@ class TestNotModifiedResponse:
         result = await run_http_strategy(
             url="http://example.com/",
             policy=http_strategy_policy(),
-            http_fetcher=not_mod_fetcher,
+            http_fetcher=fetcher,
             cache=cache,
         )
-        assert result.classification == "not_modified"
+        assert "If-None-Match" not in seen[0]
+        assert result.classification == "rendered", result.classification
+        assert "page" in (result.text or "")
+
+    async def test_a_caller_validator_still_wins_over_a_seeded_store(self):
+        """The caller's own conditional headers are sent even when a store exists."""
+        from crawlutron.transport.cache import HttpCache
+
+        seen: list[dict[str, str]] = []
+        fetcher = FetcherDouble(
+            lambda url, headers, *_: {
+                "status": 200,
+                "headers": {"etag": "v1", "content-type": "text/html"},
+                "body": _html("page").encode(),
+            },
+            record_headers=seen,
+        )
+        cache = HttpCache()
+        cache.store(canonical("http://example.com/"), {"etag": "stored"})
+        await run_http_strategy(
+            url="http://example.com/",
+            policy=http_strategy_policy(),
+            http_fetcher=fetcher,
+            cache=cache,
+            caller_validators={"if_none_match": '"mine"'},
+        )
+        assert seen[0]["If-None-Match"] == '"mine"'
