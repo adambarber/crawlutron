@@ -11,10 +11,12 @@ import re
 
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.storage.migrations.manifest import LEGACY_COLUMNS, StoreSchema
+from tests._walk_assertions import assert_detector, assert_stays_clean
+from tests._walk_resolution import resolved_call_name
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import (
     SANCTIONED,
-    call_keyword_values,
+    call_nodes,
     calls_named,
     dict_displays,
     functions,
@@ -26,17 +28,17 @@ from tests.rules import Bites, Registry, Rule, Silent
 
 
 def _cache_envelope_literals(tree: ast.AST, path: pathlib.Path) -> list[str]:
-    """Flag any dict literal shaped like a content-cache envelope.
+    """Flag any dict literal carrying two or more envelope keys as an envelope;
 
-    Keyed on the stored key set so a third write path is caught too; it must
-    carry the whole contract, not just ``expires``."""
+    the full key set is required, so one dropping ``value`` still offends."""
     required = {"expires", "value", "cached_at"}
     offenders: list[str] = []
     for node in dict_displays(tree):
         keys = {
             key.value for key in node.keys if isinstance(key, ast.Constant) and isinstance(key.value, str)
         }
-        if required <= keys:
+        present = keys & required
+        if len(present) >= 2:
             offenders.append(offender_at(path, node, "cache-envelope"))
     return offenders
 
@@ -46,15 +48,23 @@ CACHE_ENVELOPE_IS_BUILT_BY_ONE_OWNER = Rule(
     find=_cache_envelope_literals,
     summary="the content-cache envelope is built outside its owner",
     excludes=SANCTIONED | {"content_cache.py"},  # owner: builds the envelope it stores
-    bite=lambda: Bites(
-        "def write(self, key, value, expires):\n"
-        '    return {"expires": expires, "value": value, "cached_at": expires}\n',
-        "cache-envelope",
+    bite=lambda: (
+        Bites(
+            "def write(self, key, value, expires):\n"
+            '    return {"expires": expires, "value": value, "cached_at": expires}\n',
+            "cache-envelope",
+        ),
+        # The blind shape: an envelope carrying expires + cached_at but dropping
+        # ``value`` is envelope-shaped (two keys) yet incomplete -- it must fire.
+        Bites(
+            'def write(self, key, expires):\n    return {"expires": expires, "cached_at": expires}\n',
+            "cache-envelope",
+        ),
     ),
     clean=lambda: (
-        # A dict that merely mentions one envelope key is not an envelope, and flagging it would make the
-        # guard something people route around.
-        'def f(expires, value):\n    return {"expires": expires, "value": value}\n',
+        # Fewer than two envelope keys is not envelope-shaped; flagging it would
+        # make the guard something people route around.
+        'def f(expires):\n    return {"expires": expires}\n',
     ),
 )
 
@@ -64,19 +74,18 @@ CACHE_ENVELOPE_IS_BUILT_BY_ONE_OWNER = Rule(
 
 
 def _crawl_response_construction_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
-    """Flag explicit ``UnifiedCrawlResponse(..., results=[...])`` outside response_shaping.
+    """Flag explicit ``UnifiedCrawlResponse(..., results=[...])`` outside response_shaping;
 
-    Callers must use ``build_unified_crawl_response`` so persisted/webhook/REST
-    payloads cannot drift; ``**stored`` splats have no explicit ``results=``."""
-    if path.name == "response_shaping.py":
+    callee names are import-resolved (alias-aware)."""
+    if relative_posix(path) == _ENVELOPE_OWNER_MODULE:
         return []
     offenders: list[str] = []
-    for node, _ in call_keyword_values(
-        tree,
-        function_names="UnifiedCrawlResponse",
-        keyword_names="results",
-    ):
-        offenders.append(offender_at(path, node, "explicit UnifiedCrawlResponse(results=...) build"))
+    for call in call_nodes(tree):
+        if resolved_call_name(tree, call).rsplit(".", 1)[-1] != "UnifiedCrawlResponse":
+            continue
+        if not any(keyword.arg == "results" for keyword in call.keywords):
+            continue
+        offenders.append(offender_at(path, call, "explicit UnifiedCrawlResponse(results=...) build"))
     return offenders
 
 
@@ -100,6 +109,9 @@ _ENVELOPE_OWNER_MODULE = "packages/core/src/crawlutron/service/response_shaping.
 
 
 _ENVELOPE_OWNER_FUNCTION = "_response_envelope"
+
+
+_RENDER_OPTIONS_OWNER = "packages/core/src/crawlutron/admission/render_options.py"
 
 
 _ENVELOPE_BUILDERS = ("abuild_unified_crawl_response", "build_unified_crawl_response")
@@ -175,13 +187,14 @@ CRAWL_RESPONSE_ENVELOPE_IS_ADAPTED_BY_ONE_OWNER = Rule(
 
 
 def _hand_rolled_envelope_fields_offenders(tree, path):
-    """Flag the unified envelope's scalar fields being passed outside their owner.
+    """Flag the unified envelope's scalar fields passed outside their owner;
 
-    Every field is REQUIRED, so a second spelling is a place to forget one --
-    dropped silently, as one shipped and was caught only by curling live."""
+    callee names are import-resolved (alias-aware)."""
     relative = relative_posix(path)
     offenders: list[str] = []
-    for call in calls_named(tree, "UnifiedCrawlResponse"):
+    for call in call_nodes(tree):
+        if resolved_call_name(tree, call).rsplit(".", 1)[-1] != "UnifiedCrawlResponse":
+            continue
         if not any(keyword.arg in _ENVELOPE_SCALAR_FIELDS for keyword in call.keywords):
             continue
         enclosing = next(
@@ -303,7 +316,7 @@ def _render_options_construction_offenders(tree: ast.AST, path: pathlib.Path) ->
 
     Hand-assembled per entry point, the options drifted (hardcoded capture
     knobs, dropped ``browser_profile``); only the resolver may decide the shape."""
-    if path.name == "render_options.py":
+    if relative_posix(path) == _RENDER_OPTIONS_OWNER:
         return []
     offenders: list[str] = []
     for node in calls_named(tree, "RenderOptions"):
@@ -328,7 +341,7 @@ RENDER_OPTIONS_BUILT_ONLY_BY_THE_RESOLVER = Rule(
         # exemption -- so it has to be proved at the real path.
         Silent(
             "def f(request, defaults):\n    return RenderOptions(**kwargs)\n",
-            at=APP_ROOT / "crawl" / "render_options.py",
+            at=APP_ROOT / "admission" / "render_options.py",
         ),
     ),
 )
@@ -348,3 +361,103 @@ RULES = Registry(
 
 def test_no_rule_violations():
     RULES.check_all_clean()
+
+
+# --------------------------------------------------------------------------- P1a: cache envelope blind shape
+
+_CACHE_ENVELOPE_PATH = REPO_ROOT / "service" / "rogue_cache.py"
+
+
+def test_cache_envelope_missing_value_fires():
+    """An envelope carrying expires + cached_at but dropping value must offend."""
+    source = 'def write(self, key, expires):\n    return {"expires": expires, "cached_at": expires}\n'
+    assert_detector(
+        _cache_envelope_literals,
+        path=_CACHE_ENVELOPE_PATH,
+        fires={source: "cache-envelope"},
+    )
+
+
+def test_cache_envelope_complete_offends_outside_owner():
+    """A complete envelope outside the sanctioned owner still offends (the decoy)."""
+    source = (
+        "def write(self, key, value, expires):\n"
+        '    return {"expires": expires, "value": value, "cached_at": expires}\n'
+    )
+    assert_detector(
+        _cache_envelope_literals,
+        path=_CACHE_ENVELOPE_PATH,
+        fires={source: "cache-envelope"},
+    )
+
+
+def test_cache_envelope_one_key_stays_clean():
+    """Fewer than two envelope keys is not envelope-shaped."""
+    source = 'def f(expires):\n    return {"expires": expires}\n'
+    assert_stays_clean(_cache_envelope_literals, (source,), _CACHE_ENVELOPE_PATH)
+
+
+# ----------------------------------------------------------------- P1b: aliased crawl-response build
+
+_ALIAS_PATH = REPO_ROOT / "api" / "rogue_shape.py"
+_SANCTIONED_PATH = REPO_ROOT / _ENVELOPE_OWNER_MODULE
+
+
+def test_alias_crawl_response_build_fires():
+    """An import-alias callee ``UCR(results=...)`` must offend."""
+    source = (
+        "from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse as UCR\n"
+        "def f(results):\n    return UCR(results=results)\n"
+    )
+    assert_detector(
+        _crawl_response_construction_offenders,
+        path=_ALIAS_PATH,
+        fires={source: "explicit UnifiedCrawlResponse(results=...) build"},
+    )
+
+
+def test_crawl_response_via_shaping_door_stays_clean():
+    """The sanctioned door through a non-owner module does not offend."""
+    source = "def f(results):\n    return build_unified_crawl_response(results)\n"
+    assert_stays_clean(
+        _crawl_response_construction_offenders, (source,), REPO_ROOT / "api" / "crawl_endpoint.py"
+    )
+
+
+def test_sanctioned_owner_crawl_response_stays_clean():
+    """The owner's own build is exempt by exact relative path."""
+    source = (
+        "def _response_envelope(results):\n    return UnifiedCrawlResponse(results=results, request_id='r')\n"
+    )
+    assert_stays_clean(_crawl_response_construction_offenders, (source,), _SANCTIONED_PATH)
+
+
+def test_alias_hand_rolled_envelope_fields_fires():
+    """P1b's second spelling: ``UCR(results=..., request_id=...)`` passes envelope fields."""
+    source = (
+        "from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse as UCR\n"
+        "def f(results, request_id):\n"
+        "    return UCR(results=results, request_id=request_id, success=True)\n"
+    )
+    assert_detector(
+        _hand_rolled_envelope_fields_offenders,
+        path=_ALIAS_PATH,
+        fires={source: "envelope fields are passed by _response_envelope only"},
+    )
+
+
+def test_sanctioned_envelope_fields_stay_clean():
+    """A **stored splat does not offend, and the owner's own field pass is exempt by path."""
+    assert_stays_clean(
+        _hand_rolled_envelope_fields_offenders,
+        ("def get_crawl_result(stored):\n    return UnifiedCrawlResponse(**stored)\n",),
+        REPO_ROOT / "api" / "crawl_endpoint.py",
+    )
+    assert_stays_clean(
+        _hand_rolled_envelope_fields_offenders,
+        (
+            "def _response_envelope(results, request_id):\n"
+            "    return UnifiedCrawlResponse(results=results, request_id=request_id, success=True)\n",
+        ),
+        _SANCTIONED_PATH,
+    )
