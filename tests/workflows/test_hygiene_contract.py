@@ -81,6 +81,56 @@ def test_an_added_gate_job_reds_the_aggregate_contract() -> None:
     assert "a-new-gate" in str(refusal.value)
 
 
+def test_a_killed_need_reddens_distinctly_from_a_failed_one() -> None:
+    """A killed need must read differently from a failed need; both red the gate.
+    Regression for #1720: a timeout in prepare looked like pin drift."""
+    text = read_file_text(CI_PATH)
+    script = contract._required_gate_script(text)
+    needs = contract._required_needs(text)
+
+    def run_with(**outcomes: str):
+        results = {job: "success" for job in needs}
+        results.update(outcomes)
+        return contract._run_script(contract._render_results(script, results))
+
+    cancelled = run_with(**{"pin-freshness": "cancelled"})
+    failed = run_with(**{"pin-freshness": "failure"})
+
+    cancelled_output = cancelled.stdout + cancelled.stderr
+    failed_output = failed.stdout + failed.stderr
+    assert cancelled.returncode != 0, cancelled_output
+    assert failed.returncode != 0, failed_output
+    assert cancelled_output != failed_output, "cancelled and failure must not print the same diagnostic"
+    assert "pin-freshness" in cancelled_output
+    assert "did not complete" in cancelled_output
+    assert "failed" in failed_output
+
+
+def test_a_timeout_bounded_job_never_steps_on_cancelled() -> None:
+    """A timeout-minutes job must not step on cancelled(). A job killed by
+    its own timeout never reaches a later step, and cancelled() means a
+    cancelled workflow run, not a job timeout (#1720).
+    """
+    document = _document(CI_PATH)
+    jobs = _jobs_of(document)
+    for name, job in jobs.items():
+        if not isinstance(job, dict) or job.get("timeout-minutes") is None:
+            continue
+        job_steps = job.get("steps")
+        if not isinstance(job_steps, list):
+            continue
+        for step in job_steps:
+            if not isinstance(step, dict):
+                continue
+            guard = str(step.get("if") or "")
+            normalized = guard.strip().removeprefix("${{").removesuffix("}}").strip()
+            assert normalized != "cancelled()", (
+                f"{CI_PATH.name} job {name} step {step.get('name')!r} gates on a "
+                f"bare cancelled() under timeout-minutes; the step never runs "
+                f"after a job timeout"
+            )
+
+
 def test_every_gate_job_in_the_aggregate_is_a_real_job() -> None:
     """The converse direction: a needs edge naming no job would never go green."""
     derived = contract.derived_required_needs(read_file_text(CI_PATH))

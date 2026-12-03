@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests._ci_contract import CONFIG_PATH, MAKEFILE_PATH, WORKFLOW_PATH
+from tests._ci_contract import CONFIG_PATH, MAKEFILE_PATH, WORKFLOW_PATH, _result_assertion
 from tests.makefile._model import Makefile, RecipeLine, parse_makefile
 from tests.makefile._policy import RuleId
 from tests.makefile._rules import (
@@ -141,7 +141,7 @@ def test_dropped_result_assertion_is_caught() -> None:
     base = _required_job()
     step = next(s for s in base.steps if str(s.run or "").strip())
     script = str(step.run or "")
-    assertion = 'test "${{ needs.battery.result }}" = "success"\n'
+    assertion = _result_assertion("battery") + "\n"
     assert assertion in script, "the battery assertion needle must be present"
     broken_step = step.model_copy(update={"run": script.replace(assertion, "", 1)})
     broken_job = _mutate_step_waived(base, "Require every gate to have succeeded", run=broken_step.run)
