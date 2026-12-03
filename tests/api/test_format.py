@@ -121,3 +121,42 @@ class TestFormatCrawlItemUnified:
         assert result.markdown is None
         assert result.metadata.title == "T"
         assert result.metadata.description == "d"
+
+
+def test_extract_carried_metadata_admits_every_field() -> None:
+    """A valid payload admits all seventeen PageMetadata fields unchanged."""
+    from crawlutron.service.unified_shaping import extract_carried_metadata
+
+    payload = {
+        "source_url": "http://example.com/",
+        "title": "T",
+        "description": "d",
+        "language": "en",
+        "og_title": "OT",
+        "og_description": "OD",
+        "og_image": "http://example.com/og.png",
+        "og_url": "http://example.com/",
+        "og_type": "website",
+        "og_site_name": "Example",
+        "twitter_card": "summary",
+        "twitter_title": "TT",
+        "twitter_description": "TD",
+        "twitter_image": "http://example.com/tw.png",
+        "canonical_url": "http://example.com/",
+        "favicon": "http://example.com/favicon.ico",
+        "json_ld": {"@context": "https://schema.org"},
+    }
+    assert extract_carried_metadata(payload) == payload
+
+
+def test_extract_carried_metadata_drops_junk() -> None:
+    """Unknown keys, wrong-typed values, and an invalid json_ld are dropped."""
+    from crawlutron.service.unified_shaping import extract_carried_metadata
+
+    payload = {
+        "source_url": "http://example.com/",
+        "title": 7,
+        "bogus": "dropped",
+        "json_ld": object(),
+    }
+    assert extract_carried_metadata(payload) == {"source_url": "http://example.com/"}

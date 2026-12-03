@@ -41,12 +41,9 @@ def _build_field_types() -> dict[str, type | tuple[type, ...]]:
         if _hint is JsonValue:
             field_types[_field] = _JSON_MEMBERSHIP
             continue
-        _members = getattr(_hint, "__args__", ()) or ()
-        if not _members:
-            field_types[_field] = _hint
-            continue
-        _live = tuple(arg for arg in _members if arg is not type(None))
-        field_types[_field] = _live[0] if len(_live) == 1 else _live
+        # PageMetadata hints are concrete types: every hint has zero __args__,
+        # so a Union/Optional field revisits this gate on the same change.
+        field_types[_field] = _hint
     return field_types
 
 
