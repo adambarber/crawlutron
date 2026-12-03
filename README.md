@@ -100,7 +100,7 @@ needed on localhost; keyless callers use a bounded shared identity.
 
 ```bash
 docker pull ghcr.io/adambarber/crawlutron:latest
-docker run -d --name crawlutron -p 8765:8765 ghcr.io/adambarber/crawlutron:latest
+docker run -d --name crawlutron -p 8765:8765 -e CRAWLUTRON_HOST=0.0.0.0 ghcr.io/adambarber/crawlutron:latest
 curl --retry-connrefused --retry 30 --retry-delay 1 -fsS http://127.0.0.1:8765/health > /dev/null
 
 curl -sS -X POST http://127.0.0.1:8765/v1/crawl \
@@ -125,7 +125,10 @@ The `200` response is a unified envelope. Trimmed to its top-level fields:
 ```
 
 Each entry in `results` carries the per-URL outcome: `status`, `classification`,
-and extracted `markdown`. The authoritative field and classification sets are
+and the extracted `text`. `markdown` is opt-in: set
+`policy.browser_profile.include_markdown` to `true` and it is returned beside
+`text` (default `false`, so a default crawl returns `markdown: null`). The
+authoritative field and classification sets are
 served by `GET /v1/capabilities`; the durable request/response contract is in
 `docs/references/crawlutron-agent-contract.md`.
 
@@ -269,12 +272,13 @@ Dockerfile owned by the service app (`apps/service/Dockerfile`), so it builds
 from a fresh clone without any parent monorepo.
 
 ```bash
-# `docker compose up -d crawlutron` builds the image on first run; this makes
-# the build explicit. The Camoufox binary is fetched once in an isolated stage.
+# `docker compose up -d` builds the image on first run; this makes the build
+# explicit. The Camoufox binary is fetched once in an isolated stage.
 docker compose build crawlutron
 
-# Run it (recreates only this service).
-docker compose up -d crawlutron
+# Run the stack. The app container publishes no ports; the api-ingress relay
+# owns the loopback host port, so start every service, not just `crawlutron`.
+docker compose up -d
 ```
 
 The image build fetches the Camoufox browser binary (~1.3 GB) in a dedicated
@@ -285,7 +289,9 @@ for JavaScript-dependent pages; direct HTTP strategies do not invoke it. The
 stage isolation means an unrelated change to `requirements.txt` (for example
 adding `h2`) no longer invalidates the multi-minute binary download.
 
-The container listens on `127.0.0.1:8765`. The served API docs (Swagger UI)
+The stack answers on `127.0.0.1:8765`: the `api-ingress` relay publishes that
+loopback port while the app container stays on the internal network. The served
+API docs (Swagger UI)
 are available at `/docs` and the machine-readable schema at `/openapi.json`.
 For local-hostname routing (e.g. `http://crawlutron.local`), front the
 container with Caddy or another reverse proxy that owns the `.local` zone.
@@ -427,7 +433,7 @@ exhausted.
 ### Extraction methods (`policy.extraction`)
 
 - `full` (default) — unified in-house pipeline (HTML main text, documents, plain text),
-  returning both `markdown` and `text`.
+  returning `text`; `markdown` is opt-in via `policy.browser_profile.include_markdown`.
 - `document` — document path for PDF/office/text bodies via `crawlutron-extract`.
 - `dom` — raw DOM / selected-element extraction (`css_selector` / `xpath`).
 

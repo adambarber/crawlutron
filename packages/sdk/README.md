@@ -8,11 +8,16 @@ schema by hand rather than importing `crawlutron`, so it stays installable besid
 any application and carries no crawler dependency.
 
 ```python
-from crawlutron_sdk import AsyncClient
+from crawlutron_sdk import CrawlRequest, CrawlutronClient
 
-async with AsyncClient("https://crawl.example.com", api_key="...") as client:
+async with CrawlutronClient(base_url="https://crawl.example.com", api_key="...") as client:
     capabilities = await client.capabilities()
+    accepted = await client.crawl_async(CrawlRequest(url="https://example.com/"))
+    result = await client.wait_for(accepted.request_id)
 ```
+
+`CrawlutronClientSync` takes the same keyword arguments (`base_url=`, `api_key=`)
+for synchronous use.
 
 ## License
 

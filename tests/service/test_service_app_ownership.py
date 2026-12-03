@@ -101,18 +101,52 @@ def test_the_service_app_serves_the_rest_library_app() -> None:
     assert callable(getattr(module, attribute, None)), f"{declared} does not resolve to a callable app"
 
 
-def test_the_runtime_contract_keeps_every_documented_default() -> None:
+def test_the_runtime_contract_keeps_every_documented_default(monkeypatch, tmp_path) -> None:
     """Host/port/workers/log-config/log-level are unchanged from the shell command."""
     from crawlutron.config.settings import CrawlerSettings
-    from crawlutron_service.runtime import runtime_from
+    from crawlutron_service import runtime as service_runtime
 
-    runtime = runtime_from(CrawlerSettings.from_mapping({}), workers=1)
+    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(tmp_path / "absent.json"))
+    runtime = service_runtime.runtime_from(CrawlerSettings.from_mapping({}), workers=1)
     assert runtime.host == "127.0.0.1"
     assert runtime.port == 8765
     assert runtime.workers == 1
-    assert runtime.log_config == "/app/uvicorn-log-config.json"
+    assert runtime.log_config is None
     assert runtime.log_level == "info"
     assert runtime.reload is False
+
+
+def test_a_missing_log_config_falls_back_to_uvicorn_defaults(tmp_path, monkeypatch) -> None:
+    """Outside the image the container path is absent: uvicorn's own logging applies."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service import runtime as service_runtime
+
+    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(tmp_path / "absent.json"))
+    assert service_runtime.runtime_from(CrawlerSettings.from_mapping({})).log_config is None
+
+
+def test_the_image_log_config_is_used_when_present(tmp_path, monkeypatch) -> None:
+    """Inside the image the file exists: uvicorn gets that path unchanged."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service import runtime as service_runtime
+
+    config = tmp_path / "uvicorn-log-config.json"
+    config.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(config))
+    resolved = service_runtime.runtime_from(CrawlerSettings.from_mapping({})).log_config
+    assert resolved == str(config)
+
+
+def test_an_explicit_log_config_flag_wins_over_the_image_default(tmp_path, monkeypatch) -> None:
+    """The caller's --log-config is authoritative even when the image file exists."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service import runtime as service_runtime
+
+    config = tmp_path / "uvicorn-log-config.json"
+    config.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(config))
+    resolved = service_runtime.runtime_from(CrawlerSettings.from_mapping({}), log_config="mine.json")
+    assert resolved.log_config == "mine.json"
 
 
 def test_the_runtime_contract_reads_the_operators_env_knobs() -> None:
@@ -164,11 +198,16 @@ def test_development_reload_pins_one_worker_and_debug_logging() -> None:
     assert runtime.log_level == "debug"
 
 
-def test_the_entry_point_starts_uvicorn_with_the_runtime_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_entry_point_starts_uvicorn_with_the_runtime_contract(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
     """`main` hands uvicorn exactly the resolved runtime, and returns its exit code."""
     import uvicorn
 
     from crawlutron_service import __main__ as service_main
+    from crawlutron_service import runtime as service_runtime
+
+    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(tmp_path / "absent.json"))
 
     recorded: dict[str, object] = {}
 
@@ -181,7 +220,7 @@ def test_the_entry_point_starts_uvicorn_with_the_runtime_contract(monkeypatch: p
     assert recorded["app"] == "crawlutron_rest.main:app"
     assert recorded["host"] == "127.0.0.1"
     assert recorded["port"] == 8765
-    assert recorded["log_config"] == "/app/uvicorn-log-config.json"
+    assert recorded["log_config"] is None  # absent outside the image: uvicorn defaults
     assert recorded["log_level"] == "info"
     assert recorded["reload"] is False
 

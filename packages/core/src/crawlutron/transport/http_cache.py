@@ -76,8 +76,8 @@ async def resolve_http_limits(ctx: HttpStrategyContext) -> None:
         profile=ctx.profile,
     )
     ctx.request_headers = dict(ctx.base_headers)
-    if ctx.cache is not None:
-        ctx.request_headers.update(ctx.cache.conditional_headers(ctx.normalized_url))
+    # A stored validator is replayed only where a cached body can answer the 304
+    # (revalidate_content_cache); sending it bodyless would report an empty page.
     ctx.request_headers.update(ctx.caller_conditional)
     ctx.extraction = ctx.policy.extraction
     ctx.include_html = policy_wants_html(ctx.policy)

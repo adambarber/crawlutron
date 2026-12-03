@@ -59,11 +59,12 @@ class TestEngineCrawlRequest:
         )
         assert "Example Org" in (result.markdown or "")
 
-    async def test_crawl_request_conditional_cache_304(self, base_url):
+    async def test_crawl_request_stored_validator_without_a_body_is_not_replayed(self, base_url):
         url = f"{base_url}/with_etag"
         result = await crawled_result(url, max_discovered_links=10, cache=cache_with_etag(url))
-        assert result.classification == "not_modified"
-        assert result.http_status == 304
+        assert result.http_status == 200
+        assert result.classification == "rendered"
+        assert result.text
 
     async def test_crawl_request_browser_strategy_without_worker_is_browser_crash(self, base_url):
         result = await crawled_result(f"{base_url}/", strategies=[BROWSER_HEADLESS], max_discovered_links=10)

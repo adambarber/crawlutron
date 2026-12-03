@@ -6,6 +6,7 @@ Knobs come from CrawlerSettings (the one env home); explicit flags from the cont
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from crawlutron.config.env import get_env_int
 from crawlutron.config.settings import CrawlerSettings
@@ -43,16 +44,18 @@ class Runtime:
     host: str
     port: int
     workers: int
-    log_config: str
+    log_config: str | None
     log_level: str
     reload: bool = False
 
 
-def default_log_config() -> str:
-    """The image's log config path: the runtime stage installs this file, so a
-    missing one is a broken image that must fail loudly at uvicorn startup.
+def default_log_config() -> str | None:
+    """The image's log config when the image installed it, else uvicorn's default logging.
+
+    The path is container-only: outside the image it does not exist, and a
+    requested-but-absent file must not stop the service from booting.
     """
-    return LOG_CONFIG_PATH
+    return LOG_CONFIG_PATH if Path(LOG_CONFIG_PATH).is_file() else None
 
 
 def _resolve_string(value: str | None, fallback: str) -> str:
@@ -61,6 +64,12 @@ def _resolve_string(value: str | None, fallback: str) -> str:
         return fallback
     stripped = value.strip()
     return stripped if stripped else fallback
+
+
+def _resolve_log_config(explicit: str | None) -> str | None:
+    """The caller's flag first, then the image's file, then uvicorn's own default."""
+    chosen = _resolve_string(explicit, "")
+    return chosen or default_log_config()
 
 
 def _resolve_workers(workers: int | None) -> int:
@@ -89,7 +98,7 @@ def runtime_from(
         host=_resolve_string(settings.host, "127.0.0.1"),
         port=port,
         workers=resolved_workers,
-        log_config=_resolve_string(log_config, default_log_config()),
+        log_config=_resolve_log_config(log_config),
         log_level=_resolve_string(log_level, _resolve_string(settings.log_level, DEFAULT_LOG_LEVEL)),
         reload=reload,
     )

@@ -189,6 +189,6 @@ async def test_an_entry_evicted_before_the_envelope_read_is_never_replayed(tmp_p
     second = await crawl()
     assert second.status == "success"  # not a TypeError crash misread as a network error
     body = second.text or second.markdown or second.html or ""
-    assert not body  # the evicted body must never be replayed
-    assert second.http_status == 304
-    assert second.classification == "not_modified"
+    assert "SEED" in body  # the entry is gone, so the page is fetched, never a bodyless 304
+    assert second.http_status == 200
+    assert second.classification == "rendered"
