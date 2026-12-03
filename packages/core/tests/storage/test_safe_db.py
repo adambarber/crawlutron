@@ -204,8 +204,15 @@ def test_poisoned_connection_refuses_next_read(tmp_path) -> None:
 
 
 def test_txn_write_raises_store_closed_on_closed_connection() -> None:
+    """Every attempt on a closed connection raises StoreClosed.
+
+    The second attempt proves the first left no phantom transaction state behind.
+    """
     conn = sqlite3.connect(":memory:", isolation_level=None)
     conn.close()
+    with pytest.raises(StoreClosed):
+        with txn_write(conn, owner="m"):
+            pass
     with pytest.raises(StoreClosed):
         with txn_write(conn, owner="m"):
             pass

@@ -162,14 +162,15 @@ def txn_write(conn: sqlite3.Connection, *, owner: str = "") -> Generator[None]:
     depth = getattr(_WRITE_TXN, "depth", 0)
     if depth > 0:
         raise WriteRejected("second concurrent write transaction on this thread")
+    # A leaked read-only flag must never wedge this connection: clear it here,
+    # before any state is set, so a failing PRAGMA leaves the state untouched.
+    _exec(conn, "PRAGMA query_only=OFF")
     state.active = True
     state.owner = owner
     state.statements = set()
     state.rows_written = 0
     state.size_written = 0
     state.poisoned = False
-    # A leaked read-only flag must never wedge this connection: clear it here.
-    _exec(conn, "PRAGMA query_only=OFF")
     _WRITE_TXN.depth = depth + 1
     try:
         with _transaction(conn, "BEGIN IMMEDIATE", state=state):
