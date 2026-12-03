@@ -12,7 +12,7 @@ import functools
 import html
 import inspect
 from bisect import bisect_right as _bisect_right
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import NamedTuple, cast
 
@@ -210,6 +210,36 @@ _LASTMOD_PATTERN = compile_bounded(r"(?i)<lastmod>([^<]+)</lastmod>")
 _COLLECT_OFFLOAD_MIN_BYTES = 262_144
 
 
+def admit_same_site_loc(base: NormalizedUrl, candidate: str) -> NormalizedUrl | None:
+    """Resolve one sitemap loc against ``base`` and admit it only on the same site.
+
+    ``resolve`` admits any public host on its own, so this site filter -- not the
+    resolve -- is the security boundary. None is a refusal or an unparseable loc.
+    """
+    admitted = base.resolve(candidate)
+    if admitted is None or admitted.site != base.site:
+        return None
+    return admitted
+
+
+def admit_same_site_locs(
+    base: NormalizedUrl, candidates: Iterable[str], *, limit: int | None = None
+) -> list[NormalizedUrl]:
+    """Every candidate that :func:`admit_same_site_loc` admits, up to ``limit``.
+
+    The cap bounds accepted locs, not raw lines, so a hostile body cannot spend
+    the budget on foreign or unparseable entries.
+    """
+    admitted: list[NormalizedUrl] = []
+    for candidate in candidates:
+        if limit is not None and len(admitted) >= limit:
+            break
+        loc = admit_same_site_loc(base, candidate)
+        if loc is not None:
+            admitted.append(loc)
+    return admitted
+
+
 def _collect_page_entries(
     text: str,
     current_url: NormalizedUrl,
@@ -236,7 +266,7 @@ def _collect_page_entries(
             if first < len(lastmod_positions) and lastmod_positions[first] < next_pos
             else None
         )
-        admitted = current_url.resolve(loc)
+        admitted = admit_same_site_loc(current_url, loc)
         if admitted is not None:
             page_urls.add((admitted, lastmod))
 
@@ -249,17 +279,24 @@ async def _fanout_sitemap_children(
         registry=NamedRegistry("process:sitemap-fanout", Count(SITEMAP_INDEX_FANOUT), Duration(0.25)),
         grace=Grace(1.0),
     )
+    # Admission first: a foreign child must not consume a fan-out slot or a wall
+    # clock second, and the page cap bounds what is left to walk.
+    admitted_children = [
+        child
+        for child in admit_same_site_locs(
+            current_url, children, limit=max(0, walk.max_urls - len(walk.page_urls))
+        )
+        if child not in walk.visited
+    ]
     try:
-        for offset in range(0, len(children), SITEMAP_INDEX_FANOUT):
+        for offset in range(0, len(admitted_children), SITEMAP_INDEX_FANOUT):
             if len(walk.page_urls) >= walk.max_urls:
                 break
-            chunk = children[offset : offset + SITEMAP_INDEX_FANOUT]
+            chunk = admitted_children[offset : offset + SITEMAP_INDEX_FANOUT]
             handles = []
             for child in chunk:
-                admitted = current_url.resolve(child)
-                if admitted is not None and admitted not in walk.visited:
-                    work = functools.partial(_recurse_sitemap, walk, admitted, depth + 1, None)
-                    handles.append(await scope.spawn(work))
+                work = functools.partial(_recurse_sitemap, walk, child, depth + 1, None)
+                handles.append(await scope.spawn(work))
             if handles:
                 tasks = [handle.task for handle in handles]
                 done, _ = await asyncio.wait(tasks, timeout=SITEMAP_FANOUT_TIMEOUT_SECONDS)
