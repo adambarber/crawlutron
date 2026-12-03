@@ -13,7 +13,8 @@ from tests._walk_resolution import resolved_call_name
 
 
 def conn_callee(call: ast.Call, methods: frozenset[str]) -> ast.Attribute | None:
-    """``call.func`` when it runs one of ``methods`` on ``conn`` or any ``... ._conn``."""
+    """``call.func`` when it runs one of ``methods`` on ``conn``, ``self.conn``,
+    or any ``... ._conn`` receiver."""
     func = call.func
     if not isinstance(func, ast.Attribute):
         return None
@@ -23,6 +24,13 @@ def conn_callee(call: ast.Call, methods: frozenset[str]) -> ast.Attribute | None
     if isinstance(receiver, ast.Name) and receiver.id == "conn":
         return func
     if isinstance(receiver, ast.Attribute) and receiver.attr == "_conn":
+        return func
+    if (
+        isinstance(receiver, ast.Attribute)
+        and isinstance(receiver.value, ast.Name)
+        and receiver.value.id == "self"
+        and receiver.attr == "conn"
+    ):
         return func
     return None
 

@@ -146,6 +146,11 @@ def _subject_detectors() -> tuple[ArmedHandRolled, ...]:
             "_atwin_executor_offenders",
         ),
         _subject_detector(
+            "test_atwin_store_executor.py",
+            "packages/core/src/crawlutron/storage/coordination_store.py",
+            "_store_offenders",
+        ),
+        _subject_detector(
             "test_cookie_load_read_only.py",
             "packages/core/src/crawlutron/storage/coordination_cookies.py",
             "_load_mutation_offenders",
