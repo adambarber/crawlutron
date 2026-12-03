@@ -61,15 +61,15 @@ def test_every_named_path_exists() -> None:
 def _gitignore_names() -> frozenset[str]:
     """Top-level names .gitignore tells git to ignore.
 
-    Comments, blanks, and negation lines are skipped; trailing slashes are
-    stripped so ``logs/`` matches ``logs``.
+    Comments, blanks, and negation lines are skipped; anchoring slashes are
+    stripped from both sides so ``/cache/`` and ``cache`` both name ``cache``.
     """
     names: set[str] = set()
     for raw in read_file_text(REPO_ROOT / ".gitignore").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or line.startswith("!"):
             continue
-        names.add(line.rstrip("/"))
+        names.add(line.strip("/"))
     return frozenset(names)
 
 
@@ -95,6 +95,19 @@ def test_every_top_level_path_is_named() -> None:
         + "; extra entries not on disk: "
         + repr(sorted((members | exceptions) - top_level))
     )
+
+
+def test_gitignore_anchoring_strips_both_sides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Anchoring slashes drop on both sides: ``/cache/``, ``cache/``, ``/cache``
+    and ``cache`` all name ``cache``.
+    """
+    monkeypatch.setattr(
+        "tests.invariants.test_project_layout_doc.read_file_text",
+        lambda _: "/cache/\ncache/\n/cache\ncache\n",
+    )
+    assert _gitignore_names() == {"cache"}
 
 
 def test_skip_names_all_appear_in_gitignore() -> None:

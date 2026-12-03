@@ -25,6 +25,12 @@ htmlcov/
 # up in the tree this service is extracted from.
 .cortexkit/
 logs/
+# Ephemeral tool output this service does not commit: skylos's analysis cache,
+# cortexkit dynamic-task logs, and the coverage report directory.
+.skylos/
+.dynamic-task-debug/
+.dynamic-task-logs/
+coverage_reports/
 # /cache/ anchors to the repo root: bare `cache/` would gitignore
 # .github/action-snapshots/actions/cache/, but vendored snapshots are tracked.
 /cache/
