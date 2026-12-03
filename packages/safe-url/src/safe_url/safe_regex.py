@@ -34,6 +34,8 @@ def _compile_validated(
     if not pattern or len(pattern) > max_len:
         raise UnsafePattern(f"pattern rejected: length {len(pattern)} > {max_len}")
     try:
+        if isinstance(pattern, bytes):
+            return regex.compile(pattern)
         return regex.compile(pattern)
     except regex.error as error:
         raise UnsafePattern(f"pattern rejected: {error}") from error
