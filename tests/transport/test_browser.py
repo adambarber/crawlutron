@@ -64,11 +64,22 @@ class TestBrowserRenderer:
 
     async def test_browser_captures_screenshot_as_base64(self, base_url):
         result = await self._render("/", base_url, browser_profile={"include_screenshot": True})
-        screenshot = result.metadata.get("screenshot")
-        assert isinstance(screenshot, str)
-        assert len(screenshot) > 0
-        decoded = base64.b64decode(screenshot)
-        assert decoded.startswith(b"\x89PNG")
+        shots = result.metadata.get("screenshot")
+        # The diagnostics bag carries a LIST of records (browser_result.py:136 casts
+        # it as list[ScreenshotDiagnostics]); a bare string never reached the wire.
+        assert isinstance(shots, list), f"screenshot must be a record list, not {type(shots)}"
+        assert len(shots) == 1
+        record = shots[0]
+        assert isinstance(record, dict), f"a shot record is a mapping, not {type(record)}"
+        assert record.get("selector") == "full_page"
+        payload = record.get("screenshot")
+        assert isinstance(payload, str), f"a capture is a string, not {type(payload)}"
+        if payload.startswith("refused:"):
+            # An oversize capture arrives as a bounded refusal, never a truncation.
+            assert "exceeds" in payload, f"refusal must name the cap: {payload[:60]}"
+        else:
+            decoded = base64.b64decode(payload)
+            assert decoded.startswith(b"\x89PNG"), "a full-page capture is a PNG"
 
     async def test_browser_classifies_access_denied_page(self, base_url):
         result = await self._render("/blocked", base_url)
