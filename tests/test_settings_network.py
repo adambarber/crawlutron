@@ -93,6 +93,7 @@ class TestTerminalRetentionKnob:
         refused = _refusals(caplog, "operator_terminal_retention_out_of_range")
         assert refused, "a zero window is a refused value, not a silent window"
         assert refused[0].env_name == TERMINAL_KNOB, "the refused knob is named"
+        assert refused[0].env_range == (1, 31536000), "the refused range is named"
 
     def test_negative_retention_is_refused(self, caplog):
         settings = _refused_retention(TERMINAL_KNOB, "-1", caplog)
@@ -115,6 +116,7 @@ class _RefusalRecord(Protocol):
     message: str
     env_name: str
     env_value: str
+    env_range: tuple[int | None, int | None]
 
 
 def _refusals(caplog, event: str) -> list[_RefusalRecord]:
