@@ -341,23 +341,18 @@ class JobStore(JobLease):
                     total += cur.rowcount
         return total
 
-    def _list_jobs(
-        self,
-        owner: str | None,
-        *,
-        limit: int | None = None,
-        offset: int = 0,
+    def list_jobs(
+        self, statuses: tuple[str, ...] = (), *, limit: int | None = None, offset: int = 0
     ) -> list[JobStatusView]:
+        """Only rows in ``statuses`` when given: the filter is SQL, never a scan."""
         with self._lock:
-            return read_job_list(self._conn, owner, limit=limit, offset=offset)
-
-    def list_jobs(self, *, limit: int | None = None, offset: int = 0) -> list[JobStatusView]:
-        return self._list_jobs(None, limit=limit, offset=offset)
+            return read_job_list(self._conn, None, statuses, limit=limit, offset=offset)
 
     def list_for_caller(
         self, caller_id: str, *, limit: int | None = None, offset: int = 0
     ) -> list[JobStatusView]:
-        return self._list_jobs(caller_id, limit=limit, offset=offset)
+        with self._lock:
+            return read_job_list(self._conn, caller_id, limit=limit, offset=offset)
 
     def count_jobs(self) -> int:
         return self._count_jobs(None)
