@@ -91,7 +91,7 @@ async def test_scale_probe_delta_path_never_materializes_the_whole_set(monkeypat
                 known=probe["known"],
                 frontier=frontier,
                 make_entry=lambda link: link.normalized_url,
-                scope_pattern=None,
+                scope=None,
                 want_document_bodies=False,
                 respect_robots=False,
                 robots_allows=_admit_all,

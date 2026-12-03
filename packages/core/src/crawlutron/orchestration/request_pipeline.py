@@ -46,21 +46,18 @@ from crawlutron.vocabulary.strategies import BROWSER_STRATEGIES
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import admit_or_none
-from safe_url.safe_regex import BoundedPattern
+from safe_url.normalized_url import NormalizedUrl, admit_or_none
 
 if TYPE_CHECKING:
     from crawlutron.models.http_fetcher import HttpFetcher
     from crawlutron.models.result_record import ProducerEnvelope
     from crawlutron.models.webhook_target import WebhookTarget
     from crawlutron.orchestration.engine import SeedCache
-    from safe_url.normalized_url import NormalizedUrl
 
 
 @dataclass(frozen=True)
 class PipelineDependencies:
     get_content_cache: Callable[[], ContentCache]
-    compile_scope_regex_safe: Callable[[str | None], BoundedPattern | None]
     fresh_seeds: Callable[
         [Iterable[tuple[NormalizedUrl, str | None]], SeedCache | None, CrawlPolicy],
         set[NormalizedUrl],
@@ -95,7 +92,7 @@ class PipelineState:
     respect_robots: bool = False
     include_html: bool = True
     want_document_bodies: bool = False
-    scope_pattern: BoundedPattern | None = None
+    scope: NormalizedUrl | None = None
     discovery: DiscoveryFlags = DiscoveryFlags(False, False, False)
     request_id: str = ""
     spill: CrawlSpillStore | None = None
@@ -257,7 +254,7 @@ async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[Normalize
     )
     candidates = normalize_sitemap_candidates(
         found,
-        scope_pattern=state.scope_pattern,
+        scope=state.scope,
     )
     fresh = (
         await asyncio.to_thread(
@@ -405,7 +402,7 @@ async def _run_recursive(state: PipelineState) -> None:
         respect_robots=state.respect_robots,
         include_html=state.include_html,
         want_document_bodies=state.want_document_bodies,
-        scope_pattern=state.scope_pattern,
+        scope=state.scope,
         global_concurrency=state.settings.global_concurrency,
         seed_sitemaps=state.discovery.sitemaps,
         resource_gate=state.dependencies.resource_gate,
@@ -442,7 +439,7 @@ async def _run(state: PipelineState) -> ProducerEnvelope:
     state.respect_robots = limits.respect_robots
     state.include_html = policy_wants_html(state.policy)
     state.discovery = discovery_flags(state.policy)
-    state.scope_pattern = state.dependencies.compile_scope_regex_safe(state.policy.scope_regex)
+    state.scope = admit_or_none(state.policy.scope, policy=state.host_policy) if state.policy.scope else None
     state.want_document_bodies = state.policy.extraction is CrawlExtractionMethod.DOCUMENT
     state.request_id = new_request_id()
     state.spill = state.spill_store

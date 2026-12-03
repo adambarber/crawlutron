@@ -14,7 +14,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
 from crawlutron._time import utc_timestamp
-from crawlutron.admission.admission_scope import compile_scope_pattern
 from crawlutron.admission.payload_helpers import checked_payload_urls, payload_policy
 from crawlutron.admission.policy import PolicyTier
 from crawlutron.config.env import get_env_int
@@ -268,7 +267,6 @@ def _pipeline_dependencies(
         install_resource_governor(build_resource_governor(resource_gate))
     return PipelineDependencies(
         get_content_cache=shared_content_cache,
-        compile_scope_regex_safe=compile_scope_pattern,
         fresh_seeds=fresh_seeds,
         fetch_and_decode=fetch_and_decode,
         shared_http_cache=shared_http_cache(),

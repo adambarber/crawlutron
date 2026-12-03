@@ -255,7 +255,7 @@ class TestWholeSiteJobExecution:
                 max_pages=50,
                 max_discovered_links=17,
                 max_rps=2.5,
-                scope_regex=r"^https://example\.test/",
+                scope="https://example.test/",
             )
 
         job = job_store.create(root, limits())

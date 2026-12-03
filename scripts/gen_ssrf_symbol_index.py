@@ -38,9 +38,9 @@ _INDEX_SYMBOL = re.compile(r"\| `([^`]+)` \|")
 #: Expected line content for safety-critical recursive.py citations. A shift in
 #: the cited line (e.g. an added import) reds the gate instead of silently passing.
 _CONTENT_PINS: dict[tuple[str, int], str] = {
-    ("packages/core/src/crawlutron/orchestration/recursive.py", 167): "async def admit_recursive_batch(",
-    ("packages/core/src/crawlutron/orchestration/recursive.py", 182): "async def _resource_admitted_batch(",
-    ("packages/core/src/crawlutron/orchestration/recursive.py", 321): "state.page_count += 1",
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 166): "async def admit_recursive_batch(",
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 181): "async def _resource_admitted_batch(",
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 320): "state.page_count += 1",
 }
 
 

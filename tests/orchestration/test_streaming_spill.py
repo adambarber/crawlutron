@@ -29,7 +29,7 @@ def _policy(scope=True):
     policy: dict[str, object] = {}
     if scope:
         # keep the crawl on the seed host so instagram stays recorded-but-unfetched
-        policy["scope_regex"] = r"^https?://example\.com(/|$)"
+        policy["scope"] = "https://example.com/"
     return {"max_depth": 1, "max_pages": 10}, policy
 
 

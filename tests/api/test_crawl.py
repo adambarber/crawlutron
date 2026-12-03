@@ -32,7 +32,7 @@ DISCOVERY_ALL: JsonValue = {"robots": True, "sitemaps": True, "feeds": True}
 
 #: A scope the loopback fixture cannot match -- the point of the scope tests is that the discovered links are
 #: *outside* it.
-EXAMPLE_SCOPE = r"^https://example\.com"
+EXAMPLE_SCOPE = "https://example.com/"
 
 #: Room for 100 links and one level of depth, so the scope is the only thing deciding what comes back.
 WIDE_LIMITS: JsonValue = {"max_discovered_links": 100, "max_depth": 1}
@@ -132,11 +132,11 @@ class TestCrawlApi(_AsgiEndpointTests):
         resp = await self.client.post("/v1/crawl", json={"policy": {"strategies": [HTTP_DECLARED_CRAWLER]}})
         assert resp.status_code == 422
 
-    async def test_v1_crawl_scope_regex_records_out_of_scope_links(self):
-        # The scope regex restricts frontier expansion only.
+    async def test_v1_crawl_scope_records_out_of_scope_links(self):
+        # The scope restricts frontier expansion only.
         payload = make_crawl_payload(
             f"{self.base}/",
-            policy=crawl_policy([HTTP_DECLARED_CRAWLER], scope_regex=EXAMPLE_SCOPE, limits=WIDE_LIMITS),
+            policy=crawl_policy([HTTP_DECLARED_CRAWLER], scope=EXAMPLE_SCOPE, limits=WIDE_LIMITS),
         )
         result = wire_result(await completed_crawl(self.client, payload))
         count = result["discovered_link_count"]

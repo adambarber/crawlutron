@@ -146,14 +146,6 @@ def _enclosing_calls(tree: ast.AST, target: str) -> list[tuple[ast.Call, str]]:
     ]
 
 
-# The scope-regex compiler: ONE definition of "compile a user-supplied scope pattern, fail closed, bound the
-# length". One definition, one bound, and the fail-closed arms of both.
-_SCOPE_COMPILER_NAMES = frozenset({"compile_scope_pattern", "_compile_scope_regex_safe"})
-
-
-_SCOPE_PATTERN_LENGTH_BOUND = "_MAX_SCOPE_PATTERN_LEN"
-
-
 def _declared_public_symbols(tree: ast.Module) -> set[str] | None:
     declarations = [
         node

@@ -28,7 +28,6 @@ from safe_url.host_policy import (
     default_egress_context,
     reset_private_target_memo,
 )
-from safe_url.safe_regex import compile_untrusted
 from tests._host_assert import host_in, host_of
 from tests._manifest_contract import safe_url_dependencies
 
@@ -160,10 +159,20 @@ def test_is_secret_name_vocabulary():
     assert is_secret_name("design") is False
 
 
-def test_scope_allows_matches_against_url_without_query():
-    compiled = compile_untrusted(r"example\.com/keep/")
-    assert scope_allows(compiled, "https://example.com/keep/page?x=1") is True
-    assert scope_allows(compiled, "https://example.com/drop/page") is False
+def test_scope_allows_matches_typed_components():
+    from safe_url.host_policy import HostPolicy
+    from safe_url.normalized_url import NormalizedUrl
+
+    scope = NormalizedUrl("https://example.com/", policy=HostPolicy.unrestricted())
+    keep = NormalizedUrl("https://example.com/keep/page", policy=HostPolicy.unrestricted())
+    drop = NormalizedUrl("https://example.com/drop/page", policy=HostPolicy.unrestricted())
+    sibling = NormalizedUrl("https://example.com.attacker.io/", policy=HostPolicy.unrestricted())
+    anywhere = NormalizedUrl("https://anywhere.example/", policy=HostPolicy.unrestricted())
+
+    assert scope_allows(scope, keep) is True
+    assert scope_allows(scope, drop) is True
+    assert scope_allows(scope, sibling) is False
+    assert scope_allows(None, anywhere) is True
 
 
 def test_manifest_declares_regex_and_psl_as_hard_dependencies():

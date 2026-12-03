@@ -55,7 +55,7 @@ class TestReadPolicyRepairsOnlyWhatFailed:
     def test_a_rejected_top_level_field_does_not_take_the_limits_with_it(self):
         resolved = read_policy({"scope_regex": "a" * 257, "limits": {"max_depth": 3, "max_pages": 500}})
 
-        assert resolved.scope_regex is None
+        assert resolved.scope is None
         assert (resolved.limits.max_depth, resolved.limits.max_pages) == (3, 500)
 
     def test_a_legacy_row_with_a_zero_bound_keeps_its_other_limits(self):

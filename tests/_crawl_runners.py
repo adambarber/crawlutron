@@ -139,15 +139,15 @@ _SCOPE_KEEP_DROP_PAGES = {
 }
 
 
-async def run_scoped_crawl(scope_regex=None, *, max_depth=1, max_pages=10, pages=None):
-    """Run a crawl bounded by ``scope_regex`` and report the crawled URL text set.
+async def run_scoped_crawl(scope=None, *, max_depth=1, max_pages=10, pages=None):
+    """Run a crawl bounded by ``scope`` and report the crawled URL text set.
 
-    A crawl driver, not a fetch double: the page table routes through the one
-    scripted-site funnel and the projection is all this adds."""
+    ``scope`` is a scope URL string (the wire form); the model parses it into a
+    ``NormalizedUrl`` at the admission door."""
     out = await crawled_results(
         pages if pages is not None else _SCOPE_KEEP_DROP_PAGES,
         limits={"max_depth": max_depth, "max_pages": max_pages},
-        policy={"scope_regex": scope_regex},
+        policy={"scope": scope},
     )
     return {r.normalized_url.raw for r in out["results"] if r.normalized_url is not None}
 

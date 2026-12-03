@@ -137,7 +137,7 @@ Values increment after crawl/render calls.
 
 Request shape: `{ "url" | "urls": [...], "policy": {...}, "webhook_url"?: "..." }`.
 `policy` fields: `schema_version`, `strategies[]`, `extraction`, `limits{}`, `headers{}`,
-`request_profile{}`, `browser_profile{}`, `discovery{}`, `scope_regex`, `css_selector`, `xpath`.
+`request_profile{}`, `browser_profile{}`, `discovery{}`, `scope`, `css_selector`, `xpath`.
 
 Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 `normalized_url`, `final_url`, `status`, `classification`, `selected_strategy`,
@@ -207,7 +207,7 @@ Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 ### 6.7 Scoped extraction
 | TC | Field | Expectation |
 |---|---|---|
-| TC-SCOPE-01 | `scope_regex` | Discovered links not matching regex are dropped. |
+| TC-SCOPE-01 | `scope` | Discovered links not matching scope are dropped. |
 | TC-CSS-01 | `css_selector` | Extraction targets matched DOM subtree → Markdown; full-page main-text/document paths bypassed. |
 | TC-XPATH-01 | `xpath` | Extraction targets matched nodes (lxml) → Markdown. |
 

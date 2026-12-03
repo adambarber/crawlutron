@@ -1,6 +1,6 @@
-"""Collect-but-don't-crawl contract (flipped scope semantics + skip hosts).
+"""Collect-but-don't-crawl contract (typed scope).
 
-``scope_regex`` gates expansion ONLY: out-of-scope links stay in
+``scope`` gates expansion ONLY: out-of-scope links stay in
 ``discovered_links`` but are never fetched.
 """
 
@@ -80,7 +80,7 @@ async def test_scope_records_out_of_scope_links_but_never_fetches_them():
     out, fetched = await _crawl_example_site(
         pages,
         limits={"max_depth": 1, "max_pages": 10},
-        scope_regex=r"^https?://example\.com(/|$)",
+        scope="https://example.com/",
     )
     crawled = _crawled_urls(out)
     # expansion stayed in scope...

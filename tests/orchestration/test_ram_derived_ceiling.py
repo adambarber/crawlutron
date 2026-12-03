@@ -64,7 +64,6 @@ def _never_read_dependencies() -> PipelineDependencies:
     # a textual clone of another test's (each consumer owns its own defaults).
     return PipelineDependencies(
         get_content_cache=lambda: ContentCache(""),  # the ceiling never reads it
-        compile_scope_regex_safe=lambda _compiled: None,
         fresh_seeds=lambda _seed, _cache, _policy: set(),
         fetch_and_decode=None,
         shared_http_cache=HttpCache(),

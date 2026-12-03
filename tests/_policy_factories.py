@@ -30,7 +30,7 @@ def wire_policy(
     strategies: list[str] | None = None,
     limits: dict[str, JsonValue] | None = None,
     discovery: dict[str, JsonValue] | None = None,
-    scope_regex: str | None = None,
+    scope: str | None = None,
     extraction: str | None = None,
 ) -> dict[str, JsonValue]:
     """The test-side wire shape: each block is a named keyword, so a typo'd name
@@ -43,8 +43,8 @@ def wire_policy(
     }
     if discovery is not None:
         policy["discovery"] = discovery
-    if scope_regex is not None:
-        policy["scope_regex"] = scope_regex
+    if scope is not None:
+        policy["scope"] = scope
     if extraction is not None:
         policy["extraction"] = extraction
     return policy
@@ -145,7 +145,7 @@ async def admit(
     source_depth: int = 0,
     known: set[NormalizedUrl] | None = None,
     make_entry=lambda link: link.normalized_url,
-    scope_pattern=None,
+    scope=None,
     want_document_bodies: bool = False,
     respect_robots: bool = True,
     robots_allows=None,
@@ -167,7 +167,7 @@ async def admit(
         known=set() if known is None else known,
         frontier=frontier,
         make_entry=make_entry,
-        scope_pattern=scope_pattern,
+        scope=scope,
         want_document_bodies=want_document_bodies,
         respect_robots=respect_robots,
         robots_allows=_robots_allow_all if robots_allows is None else robots_allows,

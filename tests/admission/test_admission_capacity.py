@@ -2,8 +2,6 @@
 
 from collections import deque
 
-import pytest
-
 from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from safe_url.normalized_url import NormalizedUrl
 from tests._admission_doubles import no_crawl_delay as _no_crawl_delay
@@ -193,26 +191,6 @@ async def test_candidate_duplicated_during_the_crawl_delay_await_is_counted():
     assert outcome.duplicates_skipped == 2, (
         "the post-await re-check dropped its duplicate without counting it"
     )
-
-
-class TestAPersistedScopeRestrictionFailsClosed:
-    """A stored scope restriction that cannot compile must not widen the crawl.
-
-    On resume an unparsable pattern read as "no restriction" and the crawl ran
-    unrestricted; an unusable restriction now raises loudly instead.
-    """
-
-    def test_a_declared_pattern_that_cannot_compile_raises(self):
-        from crawlutron.admission.admission_scope import compile_scope_pattern
-
-        with pytest.raises(ValueError, match="scope_regex"):
-            compile_scope_pattern("(((")
-
-    def test_an_undeclared_pattern_still_means_no_restriction(self):
-        from crawlutron.admission.admission_scope import compile_scope_pattern
-
-        assert compile_scope_pattern(None) is None
-        assert compile_scope_pattern("") is None
 
 
 async def test_a_pre_known_duplicate_is_counted_not_silently_dropped():

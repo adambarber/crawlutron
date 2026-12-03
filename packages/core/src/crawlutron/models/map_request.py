@@ -17,7 +17,7 @@ class MapRequest(BaseModel):
     url: str = Field(..., description="Root public HTTP(S) URL to map.")
     policy: CrawlPolicy = Field(
         default_factory=CrawlPolicy,
-        description="Optional crawl policy for the mapping crawl (strategies, limits, scope_regex). "
+        description="Optional crawl policy for the mapping crawl (strategies, limits, scope). "
         "Discovery "
         "is always enabled.",
     )

@@ -38,7 +38,7 @@ router = guarded_router(tags=["Crawler"])
     description=(
         "Map a root URL to the URLs reachable from it: in-page discovered links plus the "
         "URLs advertised via robots.txt sitemaps and feeds. Discovery is always enabled; the "
-        "caller controls the fetch policy (strategies, limits, scope_regex). The service returns "
+        "caller controls the fetch policy (strategies, limits, scope). The service returns "
         "the de-duplicated frontier but does not recursively enqueue it; callers own recursion, "
         "dedupe, persistence, and host-policy decisions."
     ),

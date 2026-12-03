@@ -16,7 +16,6 @@ from crawlutron.admission.admission_scope import (
     gather_robots_decisions,
     link_values,
 )
-from crawlutron.safety.safe_regex import BoundedPattern
 from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
@@ -223,7 +222,7 @@ async def admit_discovered_links[T](
     known: set[NormalizedUrl],
     frontier: MutableSequence[T],
     make_entry: Callable[[AdmittedLink], T],
-    scope_pattern: BoundedPattern | None,
+    scope: NormalizedUrl | None,
     want_document_bodies: bool,
     respect_robots: bool,
     robots_allows: RobotsAllows,
@@ -255,7 +254,7 @@ async def admit_discovered_links[T](
             links,
             next_depth=source_depth + 1,
             known=known,
-            scope_pattern=scope_pattern,
+            scope=scope,
             want_document_bodies=want_document_bodies,
             host_policy=host_policy,
             pass_=admission_pass,
@@ -291,7 +290,7 @@ def _candidate_stream[T](
     *,
     next_depth: int,
     known: set[NormalizedUrl],
-    scope_pattern: BoundedPattern | None,
+    scope: NormalizedUrl | None,
     want_document_bodies: bool,
     host_policy: HostPolicy,
     pass_: _AdmissionPass[T],
@@ -311,7 +310,7 @@ def _candidate_stream[T](
             continue
         if not want_document_bodies and normalized.is_document_url:
             continue
-        if scope_pattern is not None and not scope_allows(scope_pattern, normalized.raw):
+        if not scope_allows(scope, normalized):
             continue
         yield AdmittedLink(
             original_url=original,
