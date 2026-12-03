@@ -35,6 +35,14 @@ _AFTER_PATH = re.compile(r"^.{0,16}?(?P<tick>`?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)
 Citation = tuple[str, str, tuple[int, ...]]
 _INDEX_SYMBOL = re.compile(r"\| `([^`]+)` \|")
 
+#: Expected line content for safety-critical recursive.py citations. A shift in
+#: the cited line (e.g. an added import) reds the gate instead of silently passing.
+_CONTENT_PINS: dict[tuple[str, int], str] = {
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 167): "async def admit_recursive_batch(",
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 182): "async def _resource_admitted_batch(",
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 321): "state.page_count += 1",
+}
+
 
 def _live_document_names() -> list[str]:
     """Every live markdown document: derived, not enumerated (_live_documents)."""
@@ -226,6 +234,37 @@ def _shape_defects(document: str, body: str) -> list[str]:
     return out
 
 
+def _content_pin_defects(body: str) -> list[str]:
+    """Citations whose line content must match the pinned expectation.
+
+    Catches a ``path:line`` that is syntactically valid (file exists, line in
+    range) but semantically wrong: the statement at that line changed.
+    """
+    out: list[str] = []
+    _line_cache: dict[str, list[str]] = {}
+    for hit in _MENTION.finditer(body):
+        location, start, _end = hit.group(1), hit.group(2), hit.group(3)
+        if not start:
+            continue
+        matches = _tracked(location)
+        if len(matches) != 1:
+            continue
+        relative = matches[0]
+        if not relative.endswith("orchestration/recursive.py"):
+            continue
+        line = int(start)
+        pin = _CONTENT_PINS.get((relative, line))
+        if pin is None:
+            continue
+        if relative not in _line_cache:
+            _line_cache[relative] = read_file_text(REPO_ROOT / relative).splitlines()
+        lines = _line_cache[relative]
+        actual = lines[line - 1] if 1 <= line <= len(lines) else ""
+        if pin not in actual:
+            out.append(f"{relative}:{line} content {actual!r} does not contain pinned {pin!r}")
+    return out
+
+
 def defects(document: str) -> list[str]:
     """Every reason the doc's attributions cannot resolve to one file at the cited line."""
     body, problem = _fenced_body_safe(document)
@@ -233,6 +272,7 @@ def defects(document: str) -> list[str]:
         return [f"{DOC.name}: {problem}"]
     offenders = _shape_defects(document, body or document)
     offenders.extend(_mention_defects(body or document))
+    offenders.extend(_content_pin_defects(body or document))
     for citation in citations(document):
         offenders.extend(_citation_defects(citation))
     return offenders

@@ -16,6 +16,7 @@ from scripts.doc_blocks import bounds_or_problem, fenced_body, replace_fenced_bo
 from scripts.gen_ssrf_symbol_index import (
     DOC,
     citation_documents,
+    citations,
     defects,
     index_block,
     main,
@@ -387,3 +388,46 @@ def test_the_replace_door_keeps_every_line_outside_the_block() -> None:
     """Replacement touches the block's body only; the header and prose survive."""
     replaced = replace_fenced_body(_BLOCK, _HEADER, _FENCE, "| new |")
     assert replaced == f"{_HEADER}\n\n{_FENCE}\n| new |\n{_FENCE}\n\ntrailing prose\n"
+
+
+_CITATION_FLOORS: dict[str, int] = {
+    "docs/design/admission-library-v2.md": 16,
+    "docs/architecture-ssrf.md": 33,
+    "docs/architecture-governance.md": 5,
+}
+
+
+def test_citation_floor_table_covers_exactly_citation_documents() -> None:
+    """Pinned floors cover exactly citation_documents(); no doc escapes."""
+    docs = citation_documents()
+    assert set(_CITATION_FLOORS) == set(docs), f"floors {set(_CITATION_FLOORS)} != docs {set(docs)}"
+
+
+def test_citation_document_floor_is_pinned_count() -> None:
+    """Every doc keeps at least its pinned restored count; floor never moves."""
+    for doc in citation_documents():
+        floor = _CITATION_FLOORS[doc]
+        count = len(citations(read_file_text(REPO_ROOT / doc)))
+        assert count >= floor, f"{doc} keeps {count} citation(s), below the pinned floor of {floor}"
+
+
+def test_citation_floor_fires_on_partial_loss() -> None:
+    """One removed citation drops below the pinned floor."""
+    doc = "docs/design/admission-library-v2.md"
+    restored = read_file_text(REPO_ROOT / doc)
+    floor = _CITATION_FLOORS[doc]
+    base = len(citations(restored))
+    assert base >= floor, "restored document must be at or above its floor"
+    one_less = restored.replace("`admit_recursive_batch` (`recursive.py:167`)", "admit_recursive_batch", 1)
+    assert len(citations(one_less)) == base - 1, "exactly one citation removed"
+    assert len(citations(one_less)) < floor, "partial loss must fall below the floor"
+
+
+def test_content_pin_matches_live_recursive_line() -> None:
+    """Every pinned recursive.py line must still contain its pinned content."""
+    from scripts.gen_ssrf_symbol_index import _CONTENT_PINS
+
+    for (relative, line), pin in _CONTENT_PINS.items():
+        path = REPO_ROOT / relative
+        actual = read_file_text(path).splitlines()[line - 1]
+        assert pin in actual, f"{relative}:{line} is {actual!r}, expected to contain {pin!r}"
