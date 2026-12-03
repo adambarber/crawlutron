@@ -11,7 +11,7 @@ import tomllib
 
 import pytest
 
-from crawlutron.deployment import DockerStartError, run_up
+from crawlutron.deployment import DEFAULT_IMAGE, DockerStartError, run_up
 from crawlutron_cli.__main__ import (
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SUCCESS,
@@ -189,25 +189,68 @@ def test_run_up_unbracketed_ipv6_refuses(monkeypatch):
         run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://::1:8765"])
 
 
+def test_run_up_publishes_the_container_on_an_any_address_bind():
+    """The image binds loopback by default; a published port needs 0.0.0.0 inside."""
+    run = _docker_run_script()
+    _up_ok(run, ["--image", "img", "--tag", "1.2.3", "--yes"])
+    run_calls = [c for c in run.calls if c[0] == "docker" and len(c) > 1 and c[1] == "run"]
+    assert run_calls, "no docker run call recorded"
+    env_index = run_calls[0].index("-e")
+    assert run_calls[0][env_index + 1] == "CRAWLUTRON_HOST=0.0.0.0"
+
+
+def test_the_default_image_is_the_published_registry_path():
+    """crawlutron/crawlutron does not exist on Docker Hub; the default must resolve."""
+    assert DEFAULT_IMAGE == "ghcr.io/adambarber/crawlutron"
+
+
+def test_the_quickstart_docker_run_publishes_a_reachable_port():
+    """The image binds loopback by default, so the documented run must override it."""
+    path = REPO_ROOT / "README.md"
+    text = discovered_files(path.parent, path.name, include_content=True)[path]
+    line = next(row for row in text.splitlines() if row.startswith("docker run"))
+    assert "-p 8765:8765" in line, line
+    assert "-e CRAWLUTRON_HOST=0.0.0.0" in line, line
+
+
+def test_run_up_reports_why_the_image_could_not_be_pulled(capsys):
+    """The operator sees the pull cause, not only 'did not become healthy'."""
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        return subprocess.CompletedProcess(argv, 1, "", "manifest unknown")
+
+    code = run_up(["--image", "ghcr.io/adambarber/nope", "--tag", "1.2.3", "--yes"], run=run)
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    stderr = capsys.readouterr().err
+    assert "pull failed for ghcr.io/adambarber/nope:1.2.3" in stderr
+    assert "manifest unknown" in stderr
+    assert "did not become healthy" not in stderr
+
+
 def test_run_up_when_docker_is_missing_returns_usage(monkeypatch):
     """docker not on PATH reports usage without touching subprocess."""
     monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *a, **k: None)
     assert run_up(["--image", "img", "--tag", "1.2.3", "--yes"]) == EXIT_USAGE
 
 
-def test_run_up_when_docker_run_fails_raises(monkeypatch):
-    """A failing ``docker run`` raises DockerStartError via _run_or_fail."""
+def test_run_up_reports_a_failed_docker_run(monkeypatch, capsys):
+    """A failing ``docker run`` names its cause and exits as a transport error."""
 
     def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if argv[0] == "curl":
             return subprocess.CompletedProcess(argv, 0, "", "")
-        return subprocess.CompletedProcess(argv, 1, "", "")
+        return subprocess.CompletedProcess(argv, 1, "", "port is already allocated")
 
     monkeypatch.setattr("crawlutron.deployment.subprocess.run", run)
-    with pytest.raises(DockerStartError):
-        run_up(["--image", "img", "--tag", "1.2.3", "--yes"])
+    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes"])
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    stderr = capsys.readouterr().err
+    assert "docker run failed" in stderr
+    assert "port is already allocated" in stderr
 
 
 def test_run_up_uses_default_runner_when_run_not_given(monkeypatch):

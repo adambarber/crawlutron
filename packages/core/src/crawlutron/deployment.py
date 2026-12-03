@@ -28,7 +28,7 @@ __all__ = [
     "run_up",
 ]
 
-DEFAULT_IMAGE = "crawlutron/crawlutron"
+DEFAULT_IMAGE = "ghcr.io/adambarber/crawlutron"
 DEFAULT_BASE_URL = "http://127.0.0.1:8765"
 DEFAULT_HEALTH_TIMEOUT = 30.0
 DEFAULT_POLL_INTERVAL = 1.0
@@ -121,7 +121,17 @@ def _start_container(
 ) -> str:
     return (
         _run_or_fail(
-            ["docker", "run", "-d", "-p", f"127.0.0.1:{host_port}:8765", image_ref],
+            [
+                "docker",
+                "run",
+                "-d",
+                "-p",
+                f"127.0.0.1:{host_port}:8765",
+                # The image binds loopback by default; a published port needs 0.0.0.0 inside.
+                "-e",
+                "CRAWLUTRON_HOST=0.0.0.0",
+                image_ref,
+            ],
             run,
             DockerStartError,
             f"docker run failed for {image_ref}",
@@ -179,9 +189,17 @@ def run_up(
         if not (args.yes or args.pull):
             if not _confirm_pull(image_ref):
                 return EXIT_USAGE
-        _pull(image_ref, run)
+        try:
+            _pull(image_ref, run)
+        except ImageMissing as error:
+            sys.stderr.write(f"crawl up: {error}\n")
+            return EXIT_SERVER_OR_TRANSPORT
 
-    _start_container(image_ref, run, host_port)
+    try:
+        _start_container(image_ref, run, host_port)
+    except DockerStartError as error:
+        sys.stderr.write(f"crawl up: {error}\n")
+        return EXIT_SERVER_OR_TRANSPORT
 
     if args.no_wait_for_health:
         sys.stdout.write(f"service started: {image_ref}\n")
