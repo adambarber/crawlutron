@@ -476,6 +476,9 @@ def swap_pooled_builders(
             singleton.build = original
             if singleton.current is not installed:
                 substituted = singleton.current
-                singleton._set_current(installed)
-                if substituted is not None:
-                    singleton._supersede(substituted)
+                # A client the block closed mid-flight is a cleared slot; reinstalling it
+                # would hand every later caller a dead pooled client.
+                if installed is None or not singleton.is_closed(installed):
+                    singleton._set_current(installed)
+                    if substituted is not None:
+                        singleton._supersede(substituted)

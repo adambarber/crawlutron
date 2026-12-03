@@ -11,6 +11,8 @@ _OWNER = "crawlutron.transport.pooled_clients"
 class _Client:
     """The two members every pooled client answers to."""
 
+    is_closed = False
+
     def close(self) -> object:
         return None
 
@@ -37,6 +39,21 @@ def test_the_builder_swap_restores_the_client_installed_at_entry() -> None:
     with pc.swap_pooled_builders([(singleton, lambda settings: substitute)]):
         singleton._set_current(substitute)
     assert singleton.current is before, "the substituted client outlived its builder swap"
+
+
+def test_the_builder_swap_does_not_restore_a_client_that_closed_inside_it() -> None:
+    """Kills mutant: restoring a client a reset closed resurrects a dead slot."""
+    singleton = pc.http_singleton()
+    before = singleton.current
+    entry = _Client()
+    entry.is_closed = True
+    singleton._set_current(entry)
+    try:
+        with pc.swap_pooled_builders([(singleton, lambda settings: _Client())]):
+            singleton._set_current(None)
+        assert singleton.current is not entry, "a closed client was reinstalled as the pool's own"
+    finally:
+        singleton._set_current(before)
 
 
 def test_the_builder_swap_keeps_a_client_it_never_built() -> None:
