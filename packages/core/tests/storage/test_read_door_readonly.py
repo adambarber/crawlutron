@@ -10,7 +10,7 @@ import sqlite3
 
 import pytest
 
-from crawlutron.storage.safe_db import txn_read, txn_write
+from crawlutron.storage.safe_db import WriteRejected, txn_read, txn_write
 
 _REFUSED = (
     "INSERT INTO t (k, v) VALUES (2, 1)",
@@ -93,5 +93,34 @@ def test_a_write_transaction_still_creates_temp_tables(tmp_path) -> None:
         with txn_write(conn):
             conn.execute("CREATE TEMP TABLE gc (k INTEGER)")
         assert conn.execute("SELECT name FROM sqlite_temp_master").fetchall() == [("gc",)]
+    finally:
+        conn.close()
+
+
+def test_a_leaked_read_only_flag_refuses_the_next_write(tmp_path) -> None:
+    """A leaked flag is fail-closed: the write door refuses, it never clears it."""
+    conn = _seeded(tmp_path)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        with pytest.raises(WriteRejected, match="query_only"):
+            with txn_write(conn):
+                conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
+        assert conn.execute("PRAGMA query_only").fetchone() == (1,)
+        assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
+    finally:
+        conn.close()
+
+
+def test_a_write_door_attempt_inside_a_read_door_leaves_it_read_only(tmp_path) -> None:
+    """A refused write transaction must not drop the door's own read-only flag."""
+    conn = _seeded(tmp_path)
+    try:
+        with txn_read(conn):
+            with pytest.raises(WriteRejected, match="query_only"):
+                with txn_write(conn):
+                    conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
+        assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
     finally:
         conn.close()
