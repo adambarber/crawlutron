@@ -100,7 +100,7 @@ ADMISSION_USES_NO_CONCRETE_TIME_OR_SLEEP = Rule(
     # real-clock defaults), not decision surfaces; the core stays scanned.
     skip=frozenset(
         f"packages/crawlutron-admit/src/crawlutron_admit/sensing/{name}.py"
-        for name in ("cgroup_sense", "pressure_memory", "pressure_probes", "pressure_gates")
+        for name in ("cgroup_sense", "pressure_memory")
     ),
     proof_path=_SYNTHETIC,
     bite=lambda: (

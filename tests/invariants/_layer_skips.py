@@ -39,12 +39,7 @@ EGRESS_FAMILY = frozenset(
 
 SKIP_EGRESS = frozenset(
     {
-        "apps/cli/src/crawlutron_cli/__main__.py",
         "apps/cli/src/crawlutron_cli/client.py",
-        # The MCP app builds its own client to talk TO the service, like the CLI's.
-        "apps/mcp/src/crawlutron_mcp_app/http_transport.py",
-        "packages/core/src/crawlutron/transport/pooled_clients.py",
-        "packages/core/src/crawlutron/transport/pooled_cffi.py",
         "packages/sdk/src/crawlutron_sdk/client.py",
         # The SDK's one client-construction door: the clients and the relay apps all
         # dial the service from here, never the crawl egress path.
@@ -59,13 +54,10 @@ SKIP_SETTINGS = frozenset(
         "packages/core/src/crawlutron/search/providers_api.py",
         "packages/core/src/crawlutron/transport/browser.py",
         "packages/core/src/crawlutron/transport/browser_pool.py",
-        "packages/core/src/crawlutron/transport/content_cache.py",
-        "packages/core/src/crawlutron/transport/content_cache_key.py",
         "packages/core/src/crawlutron/transport/content_pipeline.py",
         "packages/core/src/crawlutron/config/settings_cache.py",
         "packages/core/src/crawlutron/transport/http.py",
         "packages/core/src/crawlutron/transport/http_response.py",
-        "packages/core/src/crawlutron/transport/pooled_clients.py",
     }
 )
 
