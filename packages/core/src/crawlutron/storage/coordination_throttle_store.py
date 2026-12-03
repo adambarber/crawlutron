@@ -269,6 +269,13 @@ class CoordinationThrottleStore(CoordinationStore):
                     (_KEY_VERIFY_KIND, now),
                 ).fetchone()
             if victim is None:
+                with in_txn(self._conn):
+                    victim = self._conn.execute(
+                        "SELECT bucket_key FROM coordination_throttle_buckets "
+                        "WHERE kind = ? ORDER BY cooldown_until ASC LIMIT 1",
+                        (_KEY_VERIFY_KIND,),
+                    ).fetchone()
+            if victim is None:
                 return
             with in_txn(self._conn):
                 self._conn.execute(

@@ -1,7 +1,7 @@
 """Key-bucket eviction: the store must stay bounded and evict the oldest non-cooling bucket first.
 
-Cooling buckets (cooldown_until in the future) are exempt; only non-cooling buckets are
-evicted, least-recently-touched first, down to capacity - 1.
+Cooling buckets are preferred against; when every bucket cools, the soonest-expiring
+cooldown is given up so the cap still binds.
 """
 
 from __future__ import annotations
@@ -91,16 +91,22 @@ def test_cooling_bucket_is_exempt_from_eviction(tmp_path: Path) -> None:
         store.close()
 
 
-def test_no_eviction_when_all_buckets_are_cooling(tmp_path: Path) -> None:
-    """If every bucket is cooling, eviction finds no victim and refuses rather than evicting live state."""
+def test_a_full_cooling_ledger_still_honours_its_cap(tmp_path: Path) -> None:
+    """With no non-cooling victim the soonest-expiring cooldown is given up.
+
+    The ledger's memory is attacker-controlled, so the cap binds even when every
+    bucket cools; the cooldowns that survive are the longest-lived.
+    """
     store = _store(tmp_path)
     try:
-        _fail(store, "a", now=10.0, max_failures=1, cooldown=1000.0)
-        _fail(store, "b", now=20.0, max_failures=1, cooldown=1000.0)
-        _fail(store, "c", now=30.0, max_failures=1, cooldown=1000.0)
-        _fail(store, "d", now=40.0, max_failures=1, cooldown=1000.0)  # triggers eviction
+        _fail(store, "soonest", now=10.0, max_failures=1, cooldown=900.0)  # until 910
+        _fail(store, "middle", now=20.0, max_failures=1, cooldown=1000.0)  # until 1020
+        _fail(store, "longest", now=30.0, max_failures=1, cooldown=1100.0)  # until 1130
+        _fail(store, "newcomer", now=40.0, max_failures=1, cooldown=1200.0)  # triggers eviction
 
         keys = {key for key, _ in _buckets(store)}
-        assert keys == {"a", "b", "c", "d"}, "no victim exists when all buckets are cooling"
+        assert store.count_buckets(_KIND) == _CAP, "the cap binds even with every bucket cooling"
+        assert "soonest" not in keys, "the soonest-expiring cooldown is the sacrifice"
+        assert {"middle", "longest", "newcomer"} <= keys
     finally:
         store.close()
