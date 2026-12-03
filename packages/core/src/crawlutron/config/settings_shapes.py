@@ -93,7 +93,7 @@ class SearchFields(TypedDict):
 
 
 class RetentionFields(TypedDict):
-    """The keys `_retention_fields` reads: tombstone grace and terminal retention."""
+    """The keys `retention_fields` reads: tombstone grace and terminal retention."""
 
     retention_sweep_grace_seconds: int
     terminal_job_retention_seconds: int
