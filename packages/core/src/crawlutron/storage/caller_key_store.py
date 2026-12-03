@@ -140,6 +140,13 @@ def _body_proof(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+def _proof_matches(proof: str | None, body: str) -> bool:
+    """The one constant-time proof compare; a missing proof never matches."""
+    if proof is None:
+        return False
+    return secrets.compare_digest(proof.encode("ascii"), _body_proof(body).encode("ascii"))
+
+
 class _AuditSink(Protocol):
     """The one operation this store needs from an attached audit trail."""
 
@@ -225,6 +232,9 @@ class CallerKeyStore(CoordinationStore):
         key_id = parsed[0] if parsed is not None else None
         body = parsed[1] if parsed is not None else ""
         row = self._reread_row(key_id)
+        # A proven body is the cheap door: recorded only for this row's current hash.
+        if row is not None and self._body_proof_holds(key_id, body):
+            return _record_from_row(row)
         # Current first: one PBKDF2; on a miss, ``previous`` inside the grace
         # window gets one more -- at most two derivations, body-independent timing.
         stored = row[2] if row is not None else _DUMMY_VERIFIER
@@ -249,6 +259,16 @@ class CallerKeyStore(CoordinationStore):
             if secrets.compare_digest(computed, previous_digest):
                 return _record_from_row(row)
         return None
+
+    def _body_proof_holds(self, key_id: str | None, body: str) -> bool:
+        """Whether a recorded proof matches ``body``, constant-time and cheap.
+
+        Recorded only after this body matched the row's current hash; rotate/revoke
+        discard it, and a hit skips the derivation without weakening it.
+        """
+        if key_id is None or not body:
+            return False
+        return _proof_matches(self._proven_bodies.get(key_id), body)
 
     def _record_body_proof(self, key_id: str | None, body: str, verified_hash: str) -> None:
         """Cache a body proof only if the row still carries the verified hash.
@@ -328,10 +348,7 @@ class CallerKeyStore(CoordinationStore):
         key_id, body = parsed
         if not self.exists_key(key_id):
             return False
-        proof = self._proven_bodies.get(key_id)
-        if proof is None:
-            return False
-        return secrets.compare_digest(proof.encode("ascii"), _body_proof(body).encode("ascii"))
+        return _proof_matches(self._proven_bodies.get(key_id), body)
 
     def exists_key(self, key_id: str) -> bool:
         """Whether a live key row for ``key_id`` exists, without materializing it.

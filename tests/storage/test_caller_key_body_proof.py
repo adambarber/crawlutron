@@ -95,3 +95,56 @@ def test_non_ascii_and_oversized_bodies_never_prove(tmp_path):
     prefix = issued.secret.split(".", 1)[0]
     assert store.key_body_proven(prefix + ".caf\xff") is False
     assert store.key_body_proven(prefix + "." + "x" * (100 * 1024)) is False
+
+
+class TestTheProofSkipsTheDerivation:
+    """A proven body skips the 210k-iteration PBKDF2; a miss still derives."""
+
+    def test_a_repeated_verified_body_derives_nothing(self, tmp_path):
+        """The cache is CONSULTED, not only written: the second verify is free."""
+        from crawlutron.storage import caller_key_store
+
+        store = CallerKeyStore(tmp_path / "keys.db")
+        issued = store.issue_key("agent-a")
+        first = store.verify_key(issued.secret)
+        assert first is not None
+        before = caller_key_store.pbkdf2_calls
+        second = store.verify_key(issued.secret)
+        assert second == first, "the cached path returned a different record"
+        assert caller_key_store.pbkdf2_calls - before == 0, (
+            "a repeated verified body re-derived; the recorded proof was never read"
+        )
+
+    def test_a_cold_cache_derives_once_and_still_verifies(self, tmp_path):
+        """A cache is never load-bearing: with no proof cached, one derivation verifies."""
+        from crawlutron.storage import caller_key_store
+
+        store = CallerKeyStore(tmp_path / "keys.db")
+        issued = store.issue_key("agent-a")
+        before = caller_key_store.pbkdf2_calls
+        assert store.verify_key(issued.secret) is not None
+        assert caller_key_store.pbkdf2_calls - before == 1
+
+    def test_a_wrong_body_still_derives_against_a_proven_sibling(self, tmp_path):
+        """A cache hit must not short-circuit the wrong-body path: it derives and refuses."""
+        from crawlutron.storage import caller_key_store
+
+        store = CallerKeyStore(tmp_path / "keys.db")
+        issued = store.issue_key("agent-a")
+        assert store.verify_key(issued.secret) is not None
+        wrong = f"ck_{issued.key_id[4:]}.wrong-body"
+        before = caller_key_store.pbkdf2_calls
+        assert store.verify_key(wrong) is None
+        assert caller_key_store.pbkdf2_calls - before == 1, (
+            "a wrong body skipped the derivation; a wrong key must cost the same as a missing one"
+        )
+        assert store.key_body_proven(wrong) is False
+        assert store.verify_key(issued.secret) is not None, "the wrong body evicted the real proof"
+
+    def test_a_revoked_key_refuses_even_with_a_cached_proof(self, tmp_path):
+        """A cached proof never outlives revocation."""
+        store = CallerKeyStore(tmp_path / "keys.db")
+        issued = store.issue_key("agent-a")
+        assert store.verify_key(issued.secret) is not None
+        assert store.revoke_key(issued.key_id) is True
+        assert store.verify_key(issued.secret) is None
