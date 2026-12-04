@@ -76,7 +76,8 @@ def test_the_gate_law(tmp_path, monkeypatch, bumped, expected):
         "_diff_paths",
         lambda: ["packages/core/src/crawlutron/models/crawl_policy.py", "msg.txt"],
     )
-    monkeypatch.setattr(gate, "_schema_bumped", lambda: bumped)
+    monkeypatch.setattr(gate, "_schema_bumped", lambda _patch: bumped)
+    monkeypatch.setattr(gate, "_policy_patch", lambda: "staged policy patch")
     msg_file = tmp_path / "COMMIT_EDITMSG"
     msg_file.write_text("feat(policy)!: break the wire\n\nCloses #561\n", encoding="utf-8")
     assert gate.main([str(msg_file)]) == expected
