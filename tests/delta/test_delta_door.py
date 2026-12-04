@@ -24,8 +24,6 @@ URL = "http://example.com/"
 ETAG_V1 = '"v1"'
 ALIAS_URL = "HTTP://EXAMPLE.COM/page"
 ALIAS_NORMALIZED = "http://example.com/page"
-ALIAS_URL = "HTTP://EXAMPLE.COM/page"
-ALIAS_NORMALIZED = "http://example.com/page"
 
 
 def _stores(tmpdir: str):
