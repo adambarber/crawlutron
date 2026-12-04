@@ -149,6 +149,10 @@ _MUTANT_SECONDS = 0.05
 #: Small enough to stay quick, large enough that a lazy tail is ten times the budget.
 _MUTANT_SIZE = 40_000
 
+#: Engine dial for the offset probes: the lazy tail must finish and yield offset 0,
+#: never a timeout, so this bound is generous by design and no row times anything.
+_DEADLINE_SECONDS = 2.0
+
 
 def _pattern(name: str) -> BoundedPattern:
     """The module-level compiled pattern ``name``, typed for match_bounded."""
