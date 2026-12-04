@@ -24,6 +24,7 @@ _GIB = 1024**3
 #: recomputed them from the module would agree with any mistake the module made.
 _WEIGHT_FLOOR = 64 * 1024 * 1024
 _WEIGHT_DEFAULT = 700 * 1024 * 1024
+_WEIGHT_CAP = 4 * 1024 * 1024 * 1024
 
 
 @dataclass
@@ -102,6 +103,29 @@ def test_an_unset_weight_keeps_the_documented_default(
     importlib.reload(rb)
     importlib.reload(rp)
     assert rb.BROWSER_RSS_BYTES == _WEIGHT_DEFAULT
+
+
+def test_an_over_cap_browser_ram_weight_clamps_to_the_cap(
+    browser_ram_weight: Callable[[str], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A 5 GiB weight clamps DOWN to the 4 GiB cap: falling back to 700 MiB would
+    derive a MORE permissive ceiling (5 renderers) than the cap allows (1)."""
+    with caplog.at_level("WARNING"):
+        browser_ram_weight(str(5 * _GIB))
+    assert rb.BROWSER_RSS_BYTES == _WEIGHT_CAP
+    assert "browser_ram_budget_clamped" in caplog.text
+    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=32.0) == 1
+
+
+def test_the_browser_ram_weight_cap_is_inclusive(
+    browser_ram_weight: Callable[[str], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The 4 GiB ceiling has a test of its own: exactly at the cap is not over it."""
+    with caplog.at_level("WARNING"):
+        browser_ram_weight(str(_WEIGHT_CAP))
+    assert rb.BROWSER_RSS_BYTES == _WEIGHT_CAP
+    assert "browser_ram_budget_clamped" not in caplog.text
+    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=32.0) == 1
 
 
 def test_a_normal_weight_is_unchanged(browser_ram_weight: Callable[[str], None]) -> None:

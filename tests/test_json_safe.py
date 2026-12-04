@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import types
 from dataclasses import dataclass, field
 
 import pytest
@@ -17,7 +18,6 @@ from crawlutron.safety.json_safe import (
     json_default,
     parse_json,
 )
-from safe_url.url_redaction import redacted_marker
 
 
 class TestJsonDefault:
@@ -57,16 +57,6 @@ class TestJsonDefault:
         assert set(rendered) == {"unserialized_object"}
         assert rendered["unserialized_object"].endswith(".P")
 
-    def test_a_redaction_door_is_consulted_before_the_refusal(self):
-        class Widget:
-            def __init__(self):
-                self.token = "tok"
-
-            def redacted_dict(self) -> dict[str, object]:
-                return {"token": redacted_marker()}
-
-        assert json_default(Widget()) == {"token": "[REDACTED]"}
-
     def test_a_dataclass_projection_keeps_identity_and_masks_repr_hidden_fields(self):
         """Content identities stay distinct (a stored batch digest is one), while a
         field the class already hides from ``repr`` never renders."""
@@ -78,6 +68,71 @@ class TestJsonDefault:
 
         assert json_default(Batch(name="w")) == {"name": "w", "token": "[REDACTED]"}
         assert json_default(Batch(name="w")) != json_default(Batch(name="x"))
+
+    def test_a_slotted_object_with_a_secret_is_refused_by_type(self):
+        """A ``__slots__`` object has no ``__dict__`` to drop, so the projection
+        never sees it; its repr prints the field, so the type must be refused."""
+
+        class SlottedRepr:
+            __slots__ = ("api_key",)
+
+            def __init__(self) -> None:
+                self.api_key = "SUPER-SECRET-ADMIN"
+
+            def __repr__(self) -> str:
+                return f"SlottedRepr(api_key={self.api_key!r})"
+
+        assert "SUPER-SECRET-ADMIN" in repr(SlottedRepr())
+        rendered = json.dumps(SlottedRepr(), default=json_default)
+        assert "SUPER-SECRET-ADMIN" not in rendered
+        assert json.loads(rendered)["unserialized_object"].endswith(".SlottedRepr")
+
+    def test_a_slotted_value_object_with_a_declared_string_renders_it(self):
+        """A slotted object that declares ``__str__`` is a value, not a bag of
+        fields: refusing it would break every persisted URL (``NormalizedUrl``)."""
+
+        class SlottedValue:
+            __slots__ = ("_value",)
+
+            def __init__(self, value: str) -> None:
+                self._value = value
+
+            def __str__(self) -> str:
+                return self._value
+
+        assert json.dumps(SlottedValue("abc"), default=json_default) == '"abc"'
+
+    def test_a_secret_shaped_dataclass_field_masks_without_repr_false(self):
+        """A field named for a secret is masked even when the class forgot
+        ``repr=False``: name vocabulary is the second, independent signal."""
+
+        @dataclass
+        class Snapshot:
+            origin: str
+            password: str
+
+        assert json_default(Snapshot(origin="example.test", password="hunter2")) == {
+            "origin": "example.test",
+            "password": "[REDACTED]",
+        }
+
+    def test_an_ordinary_dataclass_field_is_not_over_masked(self):
+        """The name classifier is not over-eager: a field called ``lemons`` is data."""
+
+        @dataclass
+        class Basket:
+            lemons: int
+
+        assert json_default(Basket(lemons=3)) == {"lemons": 3}
+
+    def test_two_distinct_named_objects_of_one_type_render_alike(self):
+        """The relocated collision: a no-door object reports only its type, so two
+        distinct blobs are indistinguishable here. Identity loss lives here, not a dump."""
+
+        first = types.SimpleNamespace(digest="a")
+        second = types.SimpleNamespace(digest="b")
+
+        assert json_default(first) == json_default(second)
 
     def test_fallback_is_str(self):
         assert json.dumps(object(), default=json_default).startswith('"')

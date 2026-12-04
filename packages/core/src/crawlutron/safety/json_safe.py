@@ -9,7 +9,7 @@ import datetime
 import json
 
 from crawlutron.models.json_value import JsonValue
-from safe_url.url_redaction import redacted_marker
+from safe_url.url_redaction import is_secret_name, redacted_marker
 
 
 class ParseRefused(Exception):
@@ -84,27 +84,28 @@ def _qualified_type_name(obj: object) -> str:
 
 
 def redacted_projection(obj: object) -> dict[str, object]:
-    """A dataclass's public fields, with its repr-hidden (secret) ones masked.
+    """A dataclass's public fields, with its secret ones masked.
 
-    ``repr=False`` is the one declaration of "this field is a secret", so the law
-    that keeps ``repr(settings)`` clean keeps its log projection clean too.
+    Two independent signals: the class hides the field from ``repr``, or its name
+    is secret vocabulary. Either suffices, and ``lemons`` is never touched.
     """
     specs = getattr(type(obj), "__dataclass_fields__", {})
     hidden = {name for name, spec in specs.items() if not spec.repr}
     return {
-        name: redacted_marker() if name in hidden else value
+        name: redacted_marker() if name in hidden or is_secret_name(name) else value
         for name, value in vars(obj).items()
         if not name.startswith("_")
     }
 
 
+def _has_declared_str(obj: object) -> bool:
+    """Whether the type declares a string form, rather than falling through
+    ``object.__str__`` to a ``repr`` that interpolates fields."""
+    return type(obj).__str__ is not object.__str__
+
+
 def json_default(obj: object) -> object:
     """Fallback for objects that are not natively JSON-serializable."""
-    # A redaction door is asked first: no reducer or attribute walk may reach
-    # past an object that declares how it wants to be logged.
-    door = getattr(obj, "redacted_dict", None)
-    if callable(door):
-        return door()
     # Secrets never surface through a generic serializer: redaction is the exit law.
     getter = getattr(obj, "get_secret_value", None)
     if callable(getter):
@@ -127,8 +128,12 @@ def json_default(obj: object) -> object:
         return list(obj)
     if isinstance(obj, Exception):
         return f"{type(obj).__name__}: {obj}"
-    # An object with no door is named, never attribute-dumped: a missing field is
-    # a gap in a log, while a dump puts a credential in the aggregator for good.
+    # Neither a dumped attribute nor a printed field may reach a sink: an object
+    # with state to hide is named, and its type is what a reader greps for.
     if hasattr(obj, "__dict__"):
+        return {"unserialized_object": _qualified_type_name(obj)}
+    # A ``__slots__`` object has no ``__dict__`` to drop, and ``str`` prints its
+    # fields unless the type declares a string form, so an undeclared one is named.
+    if hasattr(type(obj), "__slots__") and not _has_declared_str(obj):
         return {"unserialized_object": _qualified_type_name(obj)}
     return str(obj)
