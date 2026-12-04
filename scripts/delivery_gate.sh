@@ -15,11 +15,18 @@ import json
 import subprocess
 import sys
 
+#: The per-sweep item limit. Reaching it means the answer is truncated, not complete.
+LIMIT = 1000
+
 repo = sys.argv[1]
 
 
 class Unverifiable(Exception):
     """The delivery state could not be read; a clean report would be a lie."""
+
+
+class CapReached(Unverifiable):
+    """The sweep hit its item limit, so a PR past the cap would read as an orphan."""
 
 
 def sh(*args: str) -> str:
@@ -34,10 +41,40 @@ def sh(*args: str) -> str:
     return completed.stdout.strip()
 
 
+def sweep(fields: str, state: str) -> list[dict[str, object]]:
+    """One PR sweep; full history and the CI-bearing open set are deliberately separate queries."""
+    try:
+        rows = json.loads(
+            sh("gh", "pr", "list", "--state", state, "--limit", str(LIMIT), "--json", fields)
+        )
+    except ValueError as exc:
+        raise Unverifiable(f"gh printed unparseable JSON for --state {state}: {exc}") from exc
+    if not isinstance(rows, list):
+        raise Unverifiable(f"gh printed {type(rows).__name__}, not a list, for --state {state}")
+    if len(rows) >= LIMIT:
+        raise CapReached(
+            f"--state {state} returned {len(rows)} pull requests at the {LIMIT} query cap; "
+            "a PR past the cap would be reported as an orphan"
+        )
+    return rows
+
+
 def checks(pr: dict[str, object]) -> int:
     """The number of check runs GitHub reports for the pull request's current head."""
     rollup = pr.get("statusCheckRollup")
     return len(rollup) if isinstance(rollup, list) else 0
+
+
+def mergeability(pr: dict[str, object]) -> str:
+    """One PR's mergeability: the bulk sweep says UNKNOWN until GitHub computes it."""
+    try:
+        payload = json.loads(sh("gh", "pr", "view", str(pr["number"]), "--json", "mergeable"))
+    except ValueError as exc:
+        raise Unverifiable(f"gh pr view {pr['number']} printed unparseable JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise Unverifiable(f"gh pr view {pr['number']} printed {type(payload).__name__}, not an object")
+    value = payload.get("mergeable")
+    return value if isinstance(value, str) else "UNKNOWN"
 
 
 try:
@@ -51,69 +88,72 @@ except Unverifiable as exc:
     raise SystemExit(1) from exc
 
 try:
-    prs = json.loads(
-        sh(
-            "gh",
-            "pr",
-            "list",
-            "--state",
-            "all",
-            "--limit",
-            "400",
-            "--json",
-            "number,state,headRefName,mergeable,statusCheckRollup",
-        )
-    )
+    history = sweep("number,state,headRefName", "all")
+    open_prs = sweep("number,state,headRefName,mergeable,statusCheckRollup", "open")
 except Unverifiable as exc:
     print(f"delivery-gate: gh-unavailable — cannot sweep pull requests in {repo}: {exc}")
     raise SystemExit(2) from exc
-except ValueError as exc:
-    print(f"delivery-gate: gh-unavailable — gh printed unparseable JSON: {exc}")
-    raise SystemExit(2) from exc
 
-remote = sorted(head for head in heads if head.startswith("work/"))
-by_state: dict[str, set[str]] = {"OPEN": set(), "MERGED": set(), "CLOSED": set()}
-for pr in prs:
-    by_state.setdefault(pr["state"], set()).add(pr["headRefName"])
-open_prs = [pr for pr in prs if pr["state"] == "OPEN"]
-
-if not open_prs:
+if not history and not open_prs:
     print(
-        "delivery-gate: gh-unavailable — the sweep returned zero open pull requests; "
+        "delivery-gate: gh-unavailable — both sweeps returned zero pull requests; "
         "an empty answer cannot be told from a broken query"
     )
     raise SystemExit(2)
-# Positive control: some PR must show a check run, or the probe cannot prove it reads CI.
-if not any(checks(pr) for pr in open_prs):
+for pr in open_prs:
+    if pr.get("state") != "OPEN":
+        print(
+            f"delivery-gate: gh-unavailable — the --state open sweep returned state "
+            f"{pr.get('state')!r}; the state vocabulary drifted"
+        )
+        raise SystemExit(2)
+    if "statusCheckRollup" not in pr:
+        print(
+            f"delivery-gate: gh-unavailable — PR #{pr.get('number')} carried no "
+            "statusCheckRollup field; the CI projection is broken"
+        )
+        raise SystemExit(2)
+
+# The two sweeps are independent derivations of who is open; disagreement is truncation.
+history_open = {pr["headRefName"] for pr in history if pr.get("state") == "OPEN"}
+open_heads = {pr["headRefName"] for pr in open_prs}
+if history_open != open_heads:
     print(
-        f"delivery-gate: gh-unavailable — none of {len(open_prs)} open pull requests carries "
-        "a check run; the probe cannot prove it reads CI state at all"
+        "delivery-gate: gh-unavailable — the two sweeps disagree on open heads: "
+        f"{sorted(history_open ^ open_heads)}; one sweep is truncated or over-filtered"
     )
     raise SystemExit(2)
 
 holes: list[dict[str, object]] = []
 blocked: list[dict[str, object]] = []
 unresolved: list[dict[str, object]] = []
-for pr in open_prs:
-    if pr["headRefName"] not in heads or checks(pr):
-        continue
-    mergeable = pr.get("mergeable")
-    if mergeable == "MERGEABLE":
-        holes.append(pr)
-    elif mergeable == "CONFLICTING":
-        blocked.append(pr)
-    else:
-        unresolved.append(pr)
+try:
+    for pr in open_prs:
+        if pr["headRefName"] not in heads or checks(pr):
+            continue
+        mergeable = pr.get("mergeable")
+        if mergeable not in ("MERGEABLE", "CONFLICTING"):
+            mergeable = mergeability(pr)
+            pr["mergeable"] = mergeable
+        if mergeable == "MERGEABLE":
+            holes.append(pr)
+        elif mergeable == "CONFLICTING":
+            blocked.append(pr)
+        else:
+            unresolved.append(pr)
+except Unverifiable as exc:
+    print(f"delivery-gate: gh-unavailable — cannot classify pull requests in {repo}: {exc}")
+    raise SystemExit(2) from exc
 
-orphans = sorted(
-    b
-    for b in remote
-    if b not in by_state["OPEN"] and b not in by_state["MERGED"] and b not in by_state["CLOSED"]
-)
-abandoned = sorted(b for b in remote if b in by_state["CLOSED"])
+remote = sorted(head for head in heads if head.startswith("work/"))
+closed = {pr["headRefName"] for pr in history if pr.get("state") == "CLOSED"}
+# Any PR, whatever its state, covers its branch: only a branch with no PR at all is an orphan.
+covered = {pr["headRefName"] for pr in history}
+orphans = sorted(b for b in remote if b not in covered)
+abandoned = sorted(b for b in remote if b in closed)
 
 print(
-    f"delivery-gate: {len(remote)} pushed work branches · {len(by_state['OPEN'])} open PRs · "
+    f"delivery-gate: {len(remote)} pushed work branches · {len(open_prs)} open PRs · "
     f"{len(orphans)} orphaned · {len(abandoned)} abandoned · "
     f"{len(holes)} NO-CI-MERGEABLE · {len(blocked)} CI-BLOCKED-BY-CONFLICT · "
     f"{len(unresolved)} CI-UNVERIFIED"
