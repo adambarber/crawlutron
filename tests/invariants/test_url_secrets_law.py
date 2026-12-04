@@ -374,12 +374,102 @@ MANUAL_CREDENTIAL_MASKING_IS_BANNED = Rule(
     ),
 )
 
+# ============================================= clause 5: the projection's call shape
+
+_REDACT_URL_NAME = "redact_url"
+
+
+def _as_redact_url_call(node: ast.AST) -> ast.Call | None:
+    """``node`` as a ``redact_url(...)`` call, bare or through a module; None otherwise."""
+    if not isinstance(node, ast.Call):
+        return None
+    func = node.func
+    bare = isinstance(func, ast.Name) and func.id == _REDACT_URL_NAME
+    attribute = isinstance(func, ast.Attribute) and func.attr == _REDACT_URL_NAME
+    return node if bare or attribute else None
+
+
+def _masks_the_path(call: ast.Call) -> bool:
+    """True when the call passes a literal ``mask_path=True``."""
+    return any(
+        keyword.arg == "mask_path" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True
+        for keyword in call.keywords
+    )
+
+
+def _redacts_a_webhook(call: ast.Call, func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when the redacted value is a webhook: named so, or projected by its field serializer."""
+    arguments = (*call.args, *(keyword.value for keyword in call.keywords))
+    if any("webhook" in _argument_text(argument).lower() for argument in arguments):
+        return True
+    decorators = " ".join(_argument_text(decorator) for decorator in func.decorator_list)
+    return "field_serializer" in decorators and "webhook_url" in decorators
+
+
+def _webhook_redaction_without_the_path_mask_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
+    """Flag a ``redact_url`` call that masks a webhook value without ``mask_path=True``. The delivery
+    path IS the credential, so a query-only projection leaves it in the log and on the wire (#1815).
+    """
+    offenders: list[str] = []
+    seen: set[int] = set()
+    for func in functions(tree):
+        for node in nodes_of(func):
+            call = _as_redact_url_call(node)
+            if call is None or id(call) in seen:
+                continue
+            seen.add(id(call))
+            if _masks_the_path(call) or not _redacts_a_webhook(call, func):
+                continue
+            offenders.append(
+                offender_at(
+                    path,
+                    call,
+                    "redact_url() masks a webhook without mask_path=True -- "
+                    "the delivery path is the credential, not a location",
+                )
+            )
+    return offenders
+
+
+WEBHOOK_PROJECTIONS_MASK_THE_DELIVERY_PATH = Rule(
+    name="webhook-projections-mask-the-delivery-path",
+    find=_webhook_redaction_without_the_path_mask_offenders,
+    summary=(
+        "Every redact_url() over a webhook value -- named webhook_url, or inside the field "
+        "serializer that projects one -- passes mask_path=True, because the delivery path is "
+        "the credential. A webhook named nothing and redacted outside its serializer escapes."
+    ),
+    bite=lambda: (
+        Bites(
+            'from pydantic import field_serializer\n\n\n@field_serializer("webhook_url")\n'
+            "def _serialize(self, value: str) -> str:\n    return redact_url(value)\n",
+            "the delivery path is the credential",
+        ),
+        Bites(
+            "def project(self) -> str:\n    return redact_url(self.webhook_url)\n",
+            "the delivery path is the credential",
+        ),
+        Bites(
+            "def project(self) -> str:\n    return safe_url.url_redaction.redact_url(self.webhook_url)\n",
+            "the delivery path is the credential",
+        ),
+    ),
+    clean=lambda: (
+        # The page being watched is not a credential: its path is the identity.
+        "def redacted_url(self) -> str:\n    return redact_url(self.url)\n",
+        # The sanctioned projections name the mask at the call.
+        "def redacted(self) -> str:\n    return redact_url(self.webhook_url, mask_path=True)\n",
+        "def redacted(self) -> str:\n    return redact_url(url=self.target.raw, mask_path=True)\n",
+    ),
+)
+
 RULES = Registry(
     (
         RAW_WEBHOOK_URL_MOVES_THROUGH_THE_ADMITTED_TARGET,
         WEBHOOK_TARGET_IS_THE_BOUNDARY_TYPE,
         RAW_URL_ESCAPES_ONLY_THROUGH_THE_DELIVERY_DOOR,
         MANUAL_CREDENTIAL_MASKING_IS_BANNED,
+        WEBHOOK_PROJECTIONS_MASK_THE_DELIVERY_PATH,
     )
 )
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from crawlutron.models.watch_state import WatchState
 from crawlutron.models.webhook_target import WebhookTarget
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
@@ -27,21 +28,52 @@ SECRET_QUERY_URLS = [
     ("https://hooks.example.com/hook?api_key=KEYVAL", "KEYVAL"),
 ]
 
+DELIVERY_IDS = ["telegram", "ifttt", "twilio", "generic-notify"]
+
 
 def _target(url: str) -> WebhookTarget:
     """A target built past admission: the projection is the defence in depth."""
     return WebhookTarget(target=NormalizedUrl(url, policy=HostPolicy.unrestricted()))
 
 
-@pytest.mark.parametrize(
-    ("url", "secret"),
-    DELIVERY_URL_CASES,
-    ids=["telegram", "ifttt", "twilio", "generic-notify"],
-)
+@pytest.mark.parametrize(("url", "secret"), DELIVERY_URL_CASES, ids=DELIVERY_IDS)
 def test_the_projection_masks_the_whole_path(url, secret):
     """Whatever the vendor's path vocabulary, no path secret survives (#1815)."""
     redacted = _target(url).redacted()
     assert secret not in redacted, f"{secret} leaked verbatim: {redacted}"
+
+
+def _watch(webhook_url: str | None, url: str = "https://example.com/docs/services/pricing") -> WatchState:
+    """One durable watch row at the suite's fixed clock."""
+    return WatchState(
+        watch_id="w1",
+        url=url,
+        webhook_url=webhook_url,
+        interval_seconds=60,
+        next_check_at=1.0,
+        created_at=0.0,
+        updated_at=0.0,
+    )
+
+
+@pytest.mark.parametrize(("url", "secret"), DELIVERY_URL_CASES, ids=DELIVERY_IDS)
+def test_the_watch_state_row_masks_the_delivery_path(url, secret):
+    """The row's serializer is the ONE owner of the mask: dump, json and repr agree (#1815)."""
+    watch = _watch(url)
+
+    dumped = watch.model_dump()["webhook_url"]
+    assert secret not in dumped, f"{secret} leaked verbatim: {dumped}"
+    assert secret not in watch.model_dump_json()
+    assert secret not in repr(watch)
+    assert dumped == _target(url).redacted()
+
+
+def test_the_watch_state_row_keeps_the_page_path_and_the_raw_delivery_url():
+    """A watched page's path is its identity; only the delivery URL is a secret."""
+    watch = _watch(DELIVERY_URL_CASES[0][0])
+
+    assert watch.model_dump()["url"] == "https://example.com/docs/services/pricing"
+    assert watch.delivery_url() == DELIVERY_URL_CASES[0][0]
 
 
 def test_the_projection_keeps_the_host_and_drops_the_path():
