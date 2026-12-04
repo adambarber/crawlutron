@@ -15,6 +15,7 @@ from crawlutron_admit.task_scope import (
     ScopeRefused,
     TaskScope,
 )
+from tests._clocks import HANG_GUARD_SECONDS
 from tests._support._doors import _GENERAL_ONE, _finish, _live
 from tests._support._gate_factory import build_gate
 
@@ -63,10 +64,10 @@ def test_stop_timeout_keeps_slot_and_handle_registered():
         started = asyncio.Event()
         try:
             handle = await scope.spawn(lambda: _ignores_first_cancel(started))
-            await asyncio.wait_for(started.wait(), 1.0)
+            await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
             # stop times out, should raise ScopeRefused but keep slot
             with pytest.raises(ScopeRefused) as caught:
-                await asyncio.wait_for(scope.stop(handle, Grace(0.01)), 1.0)
+                await asyncio.wait_for(scope.stop(handle, Grace(0.01)), HANG_GUARD_SECONDS)
             assert caught.value.reason is RefusalReason.RESOURCE_PRESSURE
             # Slot should still be held
             assert scope.registry.active.value == 1
@@ -77,7 +78,7 @@ def test_stop_timeout_keeps_slot_and_handle_registered():
                 await scope.spawn(_never)
             # Now let the task complete
             handle.task.cancel()
-            await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), 1.0)
+            await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), HANG_GUARD_SECONDS)
             # After completion, slot should be free via done callback
             assert scope.registry.active.value == 0
         finally:
@@ -95,10 +96,10 @@ def test_stop_timeout_then_stop_now_no_double_release():
         started = asyncio.Event()
         try:
             handle = await scope.spawn(lambda: _ignores_first_cancel(started))
-            await asyncio.wait_for(started.wait(), 1.0)
+            await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
             # stop times out, schedules done callback, keeps slot
             with pytest.raises(ScopeRefused):
-                await asyncio.wait_for(scope.stop(handle, Grace(0.01)), 1.0)
+                await asyncio.wait_for(scope.stop(handle, Grace(0.01)), HANG_GUARD_SECONDS)
             assert scope.registry.active.value == 1
             assert handle.id in scope._handles
             # stop_now claims the handle and schedules a SECOND done callback
@@ -107,7 +108,7 @@ def test_stop_timeout_then_stop_now_no_double_release():
             assert handle.id in scope._stopped
             # Let the task complete - both done callbacks fire
             handle.task.cancel()
-            await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), 1.0)
+            await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), HANG_GUARD_SECONDS)
             # Idempotent release: no ValueError, slot released exactly once
             assert scope.registry.active.value == 0
         finally:
@@ -135,7 +136,7 @@ def test_stop_now_pending_task_keeps_active_count():
             with pytest.raises(ScopeRefused):
                 await scope.spawn(_never)
             # Wait for task to complete (it completes on cancel)
-            await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), 1.0)
+            await asyncio.wait_for(asyncio.gather(handle.task, return_exceptions=True), HANG_GUARD_SECONDS)
             # After task completes, slot should be released via done callback
             assert scope.registry.active.value == 0
         finally:
@@ -152,10 +153,10 @@ def test_aexit_with_timed_out_predecessor_joins_before_release():
         started = asyncio.Event()
         try:
             handle = await scope.spawn(lambda: _ignores_first_cancel(started))
-            await asyncio.wait_for(started.wait(), 1.0)
+            await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
             # stop times out - should raise but keep slot/handle
             with pytest.raises(ScopeRefused):
-                await asyncio.wait_for(scope.stop(handle, Grace(0.01)), 1.0)
+                await asyncio.wait_for(scope.stop(handle, Grace(0.01)), HANG_GUARD_SECONDS)
             # Before __aexit__, slot should still be held
             assert scope.registry.active.value == 1
             assert handle.id in scope._handles
@@ -189,7 +190,7 @@ def test_stop_idempotent_and_foreign_handle_refused():
             scope.stop_now(handle2)
             scope.stop_now(handle2)  # Should be no-op
             # Wait for task to complete so done callback fires
-            await asyncio.wait_for(asyncio.gather(handle2.task, return_exceptions=True), 1.0)
+            await asyncio.wait_for(asyncio.gather(handle2.task, return_exceptions=True), HANG_GUARD_SECONDS)
             assert scope.registry.active.value == 0
             # Foreign handle
             stray = asyncio.create_task(_never())
