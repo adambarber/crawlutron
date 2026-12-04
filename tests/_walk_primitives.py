@@ -94,15 +94,27 @@ def discovered_files(
 ) -> dict[pathlib.Path, str]: ...
 
 
-@cache
 def discovered_files(
     root: pathlib.Path, pattern: str, *, include_content: bool = False
 ) -> tuple[pathlib.Path, ...] | dict[pathlib.Path, str]:
     """Git-tracked files under ``root`` matching ``pattern``; skip dirs pruned.
 
-    ``include_content=True`` returns ``{path: text}`` instead of paths; cached
-    per ``(root, pattern, include_content)`` so discovery and reads share one door.
+    ``include_content=True`` returns ``{path: text}``; cached per ``(root, pattern,
+    include_content)``. ``run_git`` keeps ambient ``GIT_*`` state out of the answer.
     """
+    return _discovered_files(root, pattern, include_content=include_content)
+
+
+def clear_discovery_cache() -> None:
+    """Drop every memoized entry, so a row can poison ambient git state safely."""
+    _discovered_files.cache_clear()
+
+
+@cache
+def _discovered_files(
+    root: pathlib.Path, pattern: str, *, include_content: bool = False
+) -> tuple[pathlib.Path, ...] | dict[pathlib.Path, str]:
+    """Cached body behind the overloads; only ``clear_discovery_cache`` reaches it."""
     keep: list[pathlib.Path] = []
     for dirpath, dirnames, filenames in os.walk(root, topdown=True):
         dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRECTORIES]

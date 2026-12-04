@@ -10,6 +10,7 @@ import json
 import os
 import sys
 
+from scripts.git_files import run_git
 from scripts.release._common import _require_env, _run
 
 TAG_TREE_MISMATCH = "release tag does not point at HEAD: refusing to emit roster"
@@ -17,9 +18,8 @@ TAG_TREE_MISMATCH = "release tag does not point at HEAD: refusing to emit roster
 
 def _git_rev_parse(target: str) -> str | None:
     """The commit a ref names, or None when it cannot be resolved."""
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    result = _run(["git", "rev-parse", target], env=environment)
-    return result.stdout.strip() if result.returncode == 0 else None
+    resolved = run_git("rev-parse", target)
+    return resolved.decode().strip() if resolved is not None else None
 
 
 def main() -> int:

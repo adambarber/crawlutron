@@ -27,6 +27,7 @@ else:
         import review_registry as _registry
         import review_support as _support
 
+from scripts.git_files import run_git
 from tests._support._review_contract import ProbeArtifact, ProbeResultRecord, probe_exit_code
 
 SHA_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -128,17 +129,10 @@ def _run_command(
 
 def _changed_files(base_sha: str, head_sha: str) -> list[str]:
     """List files changed between two commits."""
-    completed = subprocess.run(
-        (_GIT, "diff", "--name-only", "-z", base_sha, head_sha, "--"),
-        cwd=_support.REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(f"could not list changed files: {completed.stderr.strip()}")
-    return [path for path in completed.stdout.split("\0") if path]
+    listing = run_git("diff", "--name-only", "-z", base_sha, head_sha, "--")
+    if listing is None:
+        raise RuntimeError(f"could not list changed files between {base_sha} and {head_sha}")
+    return [path for path in listing.decode().split("\0") if path]
 
 
 def probe_structural_diff(base_sha: str, head_sha: str, output_path: Path) -> ProbeArtifact:
