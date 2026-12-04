@@ -61,7 +61,7 @@ async def search(
             "search_request_completed",
             extra={
                 "provider": provider.name,
-                "query": redact_urls_in_text(payload.query),
+                "query": redact_urls_in_text(payload.query, mask_path=True),
                 "result_count": len(results),
             },
         )
