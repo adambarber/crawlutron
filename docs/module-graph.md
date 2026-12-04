@@ -402,6 +402,7 @@ graph LR
     runtime_cap_inventory_resource_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
     runtime_logging_config --> safety_json_safe
+    runtime_logging_config --> url_redaction
     runtime_metrics --> models_crawl_result
     runtime_metrics --> runtime_process_state
     runtime_metrics --> storage_safe_db
