@@ -24,13 +24,6 @@ _MASK_ABBREVIATIONS = ("***", "…")
 # Known blind shape (documented boundary, not closed): a marker built by
 # string concatenation ("REDA" + "CTED") is invisible to ast.Constant.
 _SPLIT_BOUNDS = ("?", "&", ";", "#")  # boundaries a branchless splitter cuts on
-#: Name fragments that make a function redaction surface.
-_NAME_PARTS = ("redact", "mask", "scrub")
-
-
-def _is_redaction_named(name: str) -> bool:
-    lowered = name.lower()
-    return any(part in lowered for part in _NAME_PARTS)
 
 
 def _masking_violations(path: Path, tree: ast.AST) -> list[str]:
@@ -41,26 +34,49 @@ def _masking_violations(path: Path, tree: ast.AST) -> list[str]:
         if _PARAM_SPAN_TOKEN in value and "=" in value:
             findings.append(f"{path}:{lineno} secret-param span pattern {value!r}")
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_redaction_named(node.name):
-            if _has_own_masking_logic(node):
-                findings.append(f"{path}:{node.lineno} {node.name}() carries its own masking logic")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _has_own_masking_logic(node):
+            findings.append(f"{path}:{node.lineno} {node.name}() carries its own masking logic")
     return findings
 
 
 def _has_own_masking_logic(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """True when the body masks itself: a branch, or a split-rebuild with mask abbreviation, no home call."""
+    """True when the body itself masks: returns/yields a mask, substitutes one,
+    or split-rebuilds with a mask abbreviation; delegating to the home is legal."""
     calls_home = any(
         "url_redaction" in ast.unparse(stmt) for stmt in ast.walk(ast.Module(body=func.body, type_ignores=[]))
     )
     if calls_home:
         return False
-    branches = [
-        node
-        for stmt in func.body
-        for node in ast.walk(stmt)
-        if isinstance(node, ast.If) and node.col_offset > func.col_offset
-    ]
-    return bool(branches) or _split_rebuild_mask(func)
+    return _returns_mask(func) or _split_rebuild_mask(func) or _substitutes_mask(func)
+
+
+def _returns_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when the body returns or yields a mask-abbreviation constant."""
+    for node in ast.walk(ast.Module(body=func.body, type_ignores=[])):
+        if (
+            isinstance(node, (ast.Return, ast.Yield))
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            and any(abbr in node.value.value for abbr in _MASK_ABBREVIATIONS)
+        ):
+            return True
+    return False
+
+
+def _substitutes_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when the body replaces a secret-bearing value with a mask abbreviation."""
+    for node in ast.walk(ast.Module(body=func.body, type_ignores=[])):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "replace"
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+            and any(abbr in node.args[1].value for abbr in _MASK_ABBREVIATIONS)
+        ):
+            return True
+    return False
 
 
 def _split_rebuild_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -111,4 +127,26 @@ def test_a_branchless_split_rebuild_mask_reds():
 
 def test_a_branchless_delegator_stays_green():
     src = "def mask_url(u):\n    return redact_url(u)\n"
+    assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_obscure_url_name_independent_reds():
+    """Behaviour, not nomenclature: an innocent-named masker must red (#1682)."""
+    src = 'def obscure_url(u):\n    return u.replace("secret", "***")\n'
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert any("obscure_url" in v for v in violations), "obscure_url() carries its own masking logic"
+
+
+def test_three_innocent_names_all_red():
+    """The same masking body under three innocent names all fire (name-independent, #1682)."""
+    body = '    return u.replace("secret", "***")\n'
+    for name in ("obscure_url", "hide_url", "cloak_url"):
+        src = f"def {name}(u):\n{body}"
+        violations = _masking_violations(Path("probe.py"), ast.parse(src))
+        assert any(name in v for v in violations), f"{name}() carries its own masking logic"
+
+
+def test_decoy_mention_only_stays_green():
+    """Merely mentioning a secret (pass-through) is not masking -> green (#1682)."""
+    src = "def pass_through(secret_value):\n    return secret_value\n"
     assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
