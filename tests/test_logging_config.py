@@ -5,7 +5,6 @@ dropped; the doc worker suppresses pdfminer chatter at its source.
 
 from __future__ import annotations
 
-import contextlib
 import datetime
 import json
 import logging
@@ -13,10 +12,10 @@ import logging
 import pytest
 
 from crawlutron.models.credential import Credential
-from crawlutron.runtime.logging_config import configure_service_logging
 from crawlutron.safety.json_safe import json_default
 from crawlutron_rest.api.exceptions import http_exception_handler
 from tests._asgi_request import make_request
+from tests._log_sink import last_record, service_json_sink
 from tests.chokepoint_paths import REPO_ROOT
 
 
@@ -27,26 +26,8 @@ def service_sink(tmp_path):
     Returns the path; root state is restored afterwards so the added handlers
     never leak into later tests.
     """
-    root = logging.getLogger()
-    saved_handlers = root.handlers[:]
-    saved_level = root.level
-    log_file = tmp_path / "service.jsonl"
-    root.handlers[:] = []
-    try:
-        configure_service_logging(service_name="crawlutron", log_level="info", log_file_path=str(log_file))
+    with service_json_sink(tmp_path / "service.jsonl") as log_file:
         yield log_file
-    finally:
-        for handler in root.handlers:
-            with contextlib.suppress(Exception):
-                handler.close()
-        root.handlers[:] = saved_handlers
-        root.setLevel(saved_level)
-
-
-def _last_record(log_file):
-    lines = [line for line in log_file.read_text().splitlines() if line.strip()]
-    assert lines, "no record reached the JSONL sink"
-    return json.loads(lines[-1])
 
 
 def test_module_logger_extras_serialize_to_json(service_sink):
@@ -54,7 +35,7 @@ def test_module_logger_extras_serialize_to_json(service_sink):
     logging.getLogger("crawlutron.transport.http").warning(
         "http_strategy_result_error", extra={"error_code": "boom", "error_detail": "bad"}
     )
-    record = _last_record(service_sink)
+    record = last_record(service_sink)
     assert record["message"] == "http_strategy_result_error"
     assert record["error_code"] == "boom"
     assert record["error_detail"] == "bad"
@@ -65,13 +46,13 @@ def test_module_logger_extras_serialize_to_json(service_sink):
 def test_info_records_from_app_loggers_reach_the_sink(service_sink):
     """INFO-level service events must not be dropped on the way out."""
     logging.getLogger("crawlutron.service.job_runner").info("job_submitted")
-    assert _last_record(service_sink)["message"] == "job_submitted"
+    assert last_record(service_sink)["message"] == "job_submitted"
 
 
 def test_third_party_loggers_route_through_the_json_sink(service_sink):
     """Third-party namespaces inherit the same sink via root propagation."""
     logging.getLogger("pdfminer").warning("noise")
-    assert _last_record(service_sink)["message"] == "noise"
+    assert last_record(service_sink)["message"] == "noise"
 
 
 def test_uvicorn_loggers_route_through_the_service_sink():
@@ -110,7 +91,7 @@ def test_uvicorn_loggers_route_through_the_service_sink():
 def test_native_extra_renders_identically(service_sink):
     """A natively serializable extra keeps its exact wire shape."""
     logging.getLogger("crawlutron").warning("native", extra={"count": 3})
-    record = _last_record(service_sink)
+    record = last_record(service_sink)
     assert record["count"] == 3
     assert record["message"] == "native"
 
@@ -119,7 +100,7 @@ def test_non_native_extra_renders_through_the_chokepoint(service_sink):
     """A non-native extra is serialized once by json_default, not repr-probed twice."""
     stamp = datetime.datetime(2024, 1, 2, 3, 4, 5)
     logging.getLogger("crawlutron").warning("stamped", extra={"stamp": stamp})
-    assert _last_record(service_sink)["stamp"] == "2024-01-02T03:04:05"
+    assert last_record(service_sink)["stamp"] == "2024-01-02T03:04:05"
 
 
 def test_secret_extra_stays_masked():
@@ -141,7 +122,7 @@ def _logged_exception(log_file, exc: BaseException) -> str:
         raise exc
     except type(exc):
         logging.getLogger("crawlutron.test").exception("probe_failed")
-    field = _last_record(log_file)["exception"]
+    field = last_record(log_file)["exception"]
     assert isinstance(field, str)
     return field
 
@@ -163,13 +144,18 @@ def test_exception_secret_query_value_is_masked(service_sink):
 
 
 def test_exception_url_path_secret_stays_visible_today(service_sink):
-    """Pinned today's behaviour: the shared door cannot classify a PATH secret.
-
-    Path vocabulary is unbounded, so this pins the gap rather than masking it.
+    """Pinned known gap, never a claim of safety: #1815 (the url-secrets detector and
+    path-masking hole) and #1820 (this sink fix). URL path secrets, non-URL text and
+    chained causes still reach the exception field verbatim.
     """
-    rendered = _logged_exception(service_sink, OSError("fetch failed for https://host/sk_live_abc123"))
+    path_url = "fetch failed for https://host/sk_live_abc123"
+    assert "/sk_live_abc123" in _logged_exception(service_sink, OSError(path_url))
 
-    assert "/sk_live_abc123" in rendered
+    assert "token=abc123" in _logged_exception(service_sink, OSError("retry token=abc123"))
+
+    raised = OSError("fetch failed")
+    raised.__cause__ = ValueError("token=abc123")
+    assert "token=abc123" in _logged_exception(service_sink, raised)
 
 
 def test_plain_traceback_renders_in_full(service_sink):
@@ -191,8 +177,8 @@ async def test_the_rest_unhandled_error_door_logs_a_masked_traceback(service_sin
     except ValueError as exc:
         response = await http_exception_handler(request, exc)
 
-    record = _last_record(service_sink)
+    record = last_record(service_sink)
     assert response.status_code == 500
     assert record["message"] == "unhandled_request_error"
-    assert "Traceback (most recent call last):" in record["exception"]
-    assert "hunter2" not in record["exception"]
+    assert "Traceback (most recent call last):" in str(record["exception"])
+    assert "hunter2" not in str(record["exception"])
