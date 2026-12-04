@@ -51,10 +51,11 @@ _HREF_ATTR_RE = compile_bounded(r'href="([^"]+)"')
 #: XLSX cell <v> values.
 _XLSX_V_RE = compile_bounded(r"<v>([^<]*)</v>")
 
-#: XML declaration / PI / comment / tag stripping patterns.
+#: XML declaration / PI / comment / tag stripping patterns. A body may hold a ``<``
+#: but not one opening nested markup -- which is also what keeps the floods linear.
 _XML_DECL_RE = compile_bounded(r"<\?xml[^<>]*\?>")
-_PI_RE = compile_bounded(r"<\?[^<>]*\?>")
-_COMMENT_RE = compile_bounded(r"<!--[^<>]*-->")
+_PI_RE = compile_bounded(r"<\?(?:[^<>]|<(?![?]))*\?>")
+_COMMENT_RE = compile_bounded(r"<!--(?:[^<>]|<(?!!))*-->")
 _TAG_RE = compile_bounded(r"<[^<>]*>")
 
 
@@ -133,7 +134,7 @@ def _check_no_dtd_or_entities(content: bytes, flags: list[str]) -> bool:
 
 
 def _strip_tags(xml_content: bytes) -> str:
-    """Strip XML declaration, processing instructions, comments, tags; collapse whitespace."""
+    """Strip the first declaration, instruction, comment and tag; collapse spaces."""
     text = xml_content.decode("utf-8", errors="replace")
     text = _XML_DECL_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
     text = _PI_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
@@ -202,8 +203,13 @@ def _docx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
     # content, so the body sweep below must skip the spans the table sweep reads.
     table_spans = [(start, end) for start, end, _span in _complete_spans(xml_str, "w:tbl")]
     parts: list[str] = []
+    table_cursor = 0
     for para_start, _para_end, para_xml in _complete_spans(xml_str, "w:p"):
-        if any(start <= para_start < end for start, end in table_spans):
+        # Spans and paragraphs both advance, so one cursor tests membership: O(P + T),
+        # where a per-paragraph scan of every span was O(P x T).
+        while table_cursor < len(table_spans) and table_spans[table_cursor][1] <= para_start:
+            table_cursor += 1
+        if table_cursor < len(table_spans) and table_spans[table_cursor][0] <= para_start:
             continue
         texts = match_bounded(_WT_TEXT_RE, para_xml, op="findall")
         if not texts:

@@ -19,7 +19,14 @@ import pytest
 import crawlutron_extract.office as office
 from crawlutron_extract import Quality, extract
 from safe_url.safe_regex import BoundedPattern, RegexTimeout, compile_bounded, match_bounded
-from tests._office_container_harnesses import DOCX_TYPE, EPUB_TYPE, _make_docx
+from tests._office_container_harnesses import (
+    DOCX_TYPE,
+    EPUB_TYPE,
+    PPTX_TYPE,
+    _content_types_xml,
+    _make_docx,
+    _make_zip,
+)
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
@@ -113,6 +120,30 @@ BASE_MUTANT: dict[str, str] = {
     "_PI_RE": r"<\?[^>]*\?>",
     "_COMMENT_RE": r"<!--[^>]*-->",
     "_TAG_RE": r"<[^>]*>",
+}
+
+#: Composite bodies: one table span plus one body paragraph per unit for the first
+#: shape. Only that pair can red; the tables-only shape is its linear control.
+COMPOSITE_UNIT: dict[str, bytes] = {
+    "paragraphs_and_tables": (
+        b"<w:tbl><w:tr><w:tc><w:p><w:t>cell</w:t></w:p></w:tc></w:tr></w:tbl><w:p><w:t>body</w:t></w:p>"
+    ),
+    "tables_only": b"<w:tbl><w:tr><w:tc><w:t>cell</w:t></w:tc></w:tr></w:tbl>",
+}
+
+#: Large enough that a quadratic scan costs seconds and a linear one milliseconds.
+_COMPOSITE_SIZE = 2_000
+
+#: Stripped text is exact. Five settled shapes plus the ``<``-in-comment rows the
+#: bracket class broke: the comment survives because ``[^<>]`` stops at the ``<``.
+STRIP_GOLDEN: dict[str, tuple[bytes, str]] = {
+    "declaration": (b'<?xml version="1.0"?>hello', "hello"),
+    "processing instruction": (b"<?pi a?>hello", "hello"),
+    "comment": (b"<!-- note -->hello", "hello"),
+    "tag": (b"<w:br/>hello", "hello"),
+    "whitespace": (b"  hello \n  world  ", "hello world"),
+    "comment with an angle bracket": (b"<!-- a <2003 -->hello", "hello"),
+    "processing instruction with an angle bracket": (b"<?pi a <2003 ?>hello", "hello"),
 }
 
 #: The honest cost of the largest cell, with 40x headroom for a slow host.
@@ -337,6 +368,52 @@ def _make_namespaced_epub() -> bytes:
         archive.writestr("OEBPS/content.opf", opf)
         archive.writestr("OEBPS/chapter1.xhtml", chapter)
     return buffer.getvalue()
+
+
+def _composite_costs(unit: bytes, size: int) -> tuple[float, float]:
+    """Time the product door at n and 2n; both containers are built before the clock."""
+    n_doc, double_doc = _make_docx(unit * size), _make_docx(unit * size * 2)
+    with _parked_collector():
+        n_cost = _fastest(lambda: extract(n_doc, DOCX_TYPE))
+        double_cost = _fastest(lambda: extract(double_doc, DOCX_TYPE))
+    return n_cost, double_cost
+
+
+@pytest.mark.parametrize("shape", sorted(COMPOSITE_UNIT))
+def test_a_document_with_paragraphs_and_tables_stays_linear(shape):
+    """A paragraph sweep that rescans every table span is O(P x T): 4x per doubling."""
+    unit = COMPOSITE_UNIT[shape]
+    result = extract(_make_docx(unit * 8), DOCX_TYPE)
+    assert "cell" in result.text, f"composite {shape}: the row measured an empty body"
+    n_cost, double_cost = _composite_costs(unit, _COMPOSITE_SIZE)
+    _assert_doubles_once(n_cost, double_cost, f"composite {shape}")
+
+
+@pytest.mark.parametrize("name", sorted(STRIP_GOLDEN))
+def test_each_strip_case_matches_its_golden(name):
+    """Stripped text is exact: a class that stops at ``<`` leaks the comment body."""
+    sample, expected = STRIP_GOLDEN[name]
+    assert office._strip_tags(sample) == expected
+
+
+def _make_pptx_with_notes(notes: bytes) -> bytes:
+    """A minimal PPTX whose one slide is empty and whose notes hold ``notes``."""
+    slide = b"<p:sld><p:cSld><p:sp><a:t>Slide Title</a:t></p:sp></p:cSld></p:sld>"
+    return _make_zip(
+        _content_types_xml([(b"/ppt/slides/slide1.xml", b"slide+xml")]),
+        b"",
+        slide,
+        extra=[("ppt/slides/notesSlide1-notes.xml", notes)],
+        main_path="ppt/slides/slide1.xml",
+    )
+
+
+@pytest.mark.parametrize("name", sorted(STRIP_GOLDEN))
+def test_each_strip_golden_reaches_the_notes_door(name):
+    """The product door, not just the pattern: the note text must match the golden."""
+    notes, expected = STRIP_GOLDEN[name]
+    result = extract(_make_pptx_with_notes(notes), PPTX_TYPE)
+    assert f"[Notes] {expected}" in result.text
 
 
 @pytest.fixture
