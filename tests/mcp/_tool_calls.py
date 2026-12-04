@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from typing_extensions import TypedDict
 
@@ -37,6 +37,7 @@ __all__ = [
     "PROTOCOL",
     "KeyedToolCaller",
     "ToolStructured",
+    "anonymous_tool_call",
     "issue_key",
     "tool_call",
     "tool_error_text",
@@ -97,6 +98,26 @@ async def tool_structured(client: AsyncClient, tool: str, arguments: dict[str, J
     result = await tool_call(client, tool, arguments, key=key)
     assert result["isError"] is False, result
     return result["structuredContent"]
+
+
+async def anonymous_tool_call(
+    client: AsyncClient, tool: str, arguments: dict[str, JsonValue] | None = None
+) -> dict[str, JsonValue]:
+    """One tools/call that carries no credential at all -- no ``X-API-Key`` header."""
+    headers = _mcp_headers(key="", tool=tool)
+    del headers["X-API-Key"]
+    response = await client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments or {}, "_meta": META},
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    return cast("dict[str, JsonValue]", response.json()["result"])
 
 
 async def tool_error_text(

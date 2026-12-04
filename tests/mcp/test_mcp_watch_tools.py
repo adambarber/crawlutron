@@ -84,14 +84,6 @@ class TestRegisterWatchTool:
         rest = await watch_harness.rest_json("get", f"/v1/watches/{structured['watch_id']}")
         assert rest == structured
 
-    async def test_the_tool_and_the_rest_door_create_the_same_shape(self, watch_harness):
-        structured = await _registered(watch_harness)
-
-        assert (
-            set(structured) == set(await watch_harness.rest_json("get", "/v1/watches"))
-            or structured["url"] == TARGET
-        )
-
 
 class TestListWatchesTool:
     async def test_the_tool_returns_the_same_listing_as_rest(self, watch_harness):

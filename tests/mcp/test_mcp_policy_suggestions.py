@@ -18,7 +18,7 @@ from tests._async_harnesses import issue_key
 from tests._policy_factories import canonical
 from tests._policy_harnesses import stored_trace
 from tests._quota_harness import keyed_result_client
-from tests.mcp._tool_calls import KeyedToolCaller
+from tests.mcp._tool_calls import KeyedToolCaller, anonymous_tool_call
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -121,44 +121,15 @@ class TestPolicySuggestionsCallerScoping:
 
 
 class TestPolicySuggestionsAuth:
-    async def test_an_anonymous_tools_call_is_refused(self, tmp_path: Path):
+    async def test_an_anonymous_tools_call_is_refused_by_the_tool_envelope(self, tmp_path: Path):
+        """A credentialless call gets the tool's own refusal, not an auth-layer failure."""
         async with _suggestion_app_client(tmp_path) as (client, _results, _keys):
-            text = await tool_error_text_anonymous(client)
+            result = await anonymous_tool_call(client, "policy_suggestions")
 
-        assert "API key" in text
-
-
-async def tool_error_text_anonymous(client: AsyncClient) -> str:
-    """One unauthenticated tools/call (no credential at all); returns the refusal text."""
-    from tests.mcp._tool_calls import META, tool_call
-
-    try:
-        result = await tool_call(client, "policy_suggestions", {}, key="anonymous-scope")
         assert result["isError"] is True, result
-        return str(result["content"][0]["text"])
-    except AssertionError as error:
-        if "Unknown or revoked API key" in str(error):
-            # Bogus credential refused at the auth layer -- that IS the anonymous refusal;
-            # re-send credentialless so the tool-level refusal is the thing asserted.
-            from tests.mcp._tool_calls import _mcp_headers
-
-            headers = _mcp_headers(key="x", tool="policy_suggestions")
-            del headers["X-API-Key"]
-            response = await client.post(
-                "/mcp",
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "tools/call",
-                    "params": {"name": "policy_suggestions", "arguments": {}, "_meta": META},
-                },
-                headers=headers,
-            )
-            assert response.status_code == 200, response.text
-            result = response.json()["result"]
-            assert result["isError"] is True, result
-            return str(result["content"][0]["text"])
-        raise
+        envelope = cast("dict[str, object]", result["structuredContent"])
+        assert envelope["code"] == "validation_error", result
+        assert str(envelope["message"]) == "an API key is required for policy_suggestions", result
 
 
 class TestPolicySuggestionsDiscovery:
