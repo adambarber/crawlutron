@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service import retention_sweep
+from crawlutron.service.job_lifecycle import start_tracked_task
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import allow_on_loop
 from tests._clocks import arrange_clock
@@ -47,6 +49,11 @@ def _one_tick_then_stop(loop: asyncio.AbstractEventLoop, stop: asyncio.Event, pa
     return one_pass
 
 
+def _never_claims(job_id, job_store, settings, shutdown_event):
+    """A runner seam that registers without claiming: this file tests the rewind."""
+    return start_tracked_task(job_id, lambda: asyncio.sleep(0))
+
+
 async def test_a_dead_runners_row_is_rewound_by_the_runtime_sweep(tmp_path, monkeypatch):
     """One sweep tick retires the stale claim through the recovery door."""
     job_store, result_store = stores(tmp_path)
@@ -64,6 +71,8 @@ async def test_a_dead_runners_row_is_rewound_by_the_runtime_sweep(tmp_path, monk
                 job_store,
                 result_store,
                 stop,
+                settings=CrawlerSettings.from_mapping({}),
+                start_runner=_never_claims,
                 interval_seconds=0.0,
                 clock=sweep_clock,
             ),
@@ -71,9 +80,9 @@ async def test_a_dead_runners_row_is_rewound_by_the_runtime_sweep(tmp_path, monk
         )
         assert passes == [sweep_state["now"]], "the sweep pass must read the loop's own clock"
         row = await job_store.aload(job.job_id)
-        assert row is not None and row.status is JobStatus.PENDING, (
+        assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None, (
             "a RUNNING row whose runner died must be rewound by the runtime sweep, "
-            f"not left wedged as {row.status if row else None}"
+            f"not left wedged as {row.status if row else None} under {row.claimed_by if row else None}"
         )
     finally:
         job_store.close()

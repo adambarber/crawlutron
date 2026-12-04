@@ -221,7 +221,7 @@ class WatchSweeper:
             ),
         ):
             classification, etag, last_modified = await self._revalidate(watch)
-        await self._store.arecord_check(
+        recorded = await self._store.arecord_check(
             watch.watch_id,
             outcome=classification,
             now=now,
@@ -230,45 +230,58 @@ class WatchSweeper:
             last_modified=last_modified,
             claimed_by=self._claim_token,
         )
-        # A robots-txt refusal is terminal: stop sweeping it rather than re-checking
-        # a host that declined us forever (same lifecycle as a revoked owner).
-        if status_for_classification(classification) == "skipped":
-            await self._store.adeactivate(
-                watch.watch_id,
-                now=now,
-                next_check_at=now + watch.interval_seconds,
-                reason=classification,
-                claimed_by=self._claim_token,
-            )
+        if not recorded:
+            # The reschedule lost the row: another sweeper owns it and will
+            # announce its own verdict, so this pass stays silent (#1782).
+            logger.info("watch_check_stale_verdict_dropped", extra={"watch_id": watch.watch_id})
             return classification
-        # A delivered change is what a webhook exists to say: any success-status
-        # classification except "not_modified" (target RE-admitted there).
-        if (
-            status_for_classification(classification) == "success"
-            and classification != CrawlClassification.not_modified
-            and watch.webhook_url is not None
-        ):
-            try:
-                target = watch.target(self._host_policy)
-            except ValueError:
-                logger.warning(
-                    "watch_webhook_admission_failed",
-                    extra={"watch_id": watch.watch_id, "url": watch.model_dump()["webhook_url"]},
-                )
-                return classification
-            if target is None:
-                return classification
-            # Delivery atomicity rides the RESCHEDULE above: record_check nulls the
-            # claim and pushes next_check_at out, so no sweeper re-claims mid-delivery.
-            if not await self._store.arenew_claim(watch.watch_id, self._claim_token, now=self._clock()):
-                return classification
-            # Backgrounded, not awaited: a slow receiver must not stall the pass;
-            # the delivery rides the tracked set and shutdown drains it.
-            start_webhook_delivery(
-                target,
-                _announcement(watch, outcome=classification, checked_at=now),
-            )
+        if status_for_classification(classification) == "skipped":
+            await self._retire_skipped(watch, classification, now=now)
+            return classification
+        await self._announce(watch, classification, now=now)
         return classification
+
+    async def _retire_skipped(
+        self, watch: WatchState, classification: CrawlClassification, *, now: float
+    ) -> None:
+        """A robots-txt refusal is terminal: stop sweeping a host that said no.
+
+        Same lifecycle as a revoked owner -- deactivate rather than re-check.
+        """
+        await self._store.adeactivate(
+            watch.watch_id,
+            now=now,
+            next_check_at=now + watch.interval_seconds,
+            reason=classification,
+            claimed_by=self._claim_token,
+        )
+
+    async def _announce(self, watch: WatchState, classification: CrawlClassification, *, now: float) -> None:
+        """Deliver a changed verdict; nothing else owes a webhook.
+
+        Delivery atomicity rides the reschedule: ``record_check`` released the
+        claim and pushed ``next_check_at`` out, so no sweeper re-claims mid-delivery.
+        """
+        if (
+            status_for_classification(classification) != "success"
+            or classification == CrawlClassification.not_modified
+            or watch.webhook_url is None
+        ):
+            return
+        try:
+            target = watch.target(self._host_policy)
+        except ValueError:
+            logger.warning(
+                "watch_webhook_admission_failed",
+                extra={"watch_id": watch.watch_id, "url": watch.model_dump()["webhook_url"]},
+            )
+            return
+        if target is None:
+            return
+        start_webhook_delivery(
+            target,
+            _announcement(watch, outcome=classification, checked_at=now),
+        )
 
     async def _revalidate(self, watch: WatchState) -> tuple[CrawlClassification, str | None, str | None]:
         """One conditional check: stored validators in, the row's new ones out.

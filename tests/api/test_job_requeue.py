@@ -310,7 +310,7 @@ class TestRunnerLifecycle:
         job = job_store.create(GRAPH_ROOT, CrawlPolicy())
         job_store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
 
-        recovered = await job_runner.recover_orphaned_running_jobs(job_store)
+        recovered = await job_runner.recover_orphaned_running_jobs(job_store, scan_limit=50)
         assert recovered == 1
         assert (await job_store.aload(job.job_id)).status == JobStatus.PENDING
 
@@ -321,7 +321,7 @@ class TestRunnerLifecycle:
         and was never handed to the whole-site runner; now it retires FAILED.
         """
         with single_shot_orphan(job_id="orphan-shot") as (store, job):
-            await job_runner.recover_orphaned_running_jobs(store)
+            await job_runner.recover_orphaned_running_jobs(store, scan_limit=50)
 
             assert (await store.aload(job.job_id)).status == JobStatus.FAILED, (
                 "a single-shot orphan is not resumable, so leaving it PENDING "
@@ -334,7 +334,7 @@ class TestRunnerLifecycle:
         If the FAILED write were the only thing missing, a single-shot row
         would still be PENDING when the startup scan reads it."""
         with single_shot_orphan(job_id="orphan-shot-2") as (store, job):
-            await job_runner.recover_orphaned_running_jobs(store)
+            await job_runner.recover_orphaned_running_jobs(store, scan_limit=50)
             started = await job_runner.recover_and_start_pending_jobs(
                 store, CrawlerSettings.from_mapping({}), asyncio.Event(), job_runner.start_job
             )

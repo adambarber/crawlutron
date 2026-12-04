@@ -260,6 +260,23 @@ async def test_a_late_verdict_from_a_sweeper_that_lost_the_row_records_nothing(
     assert reloaded.validators.etag == "v1"
 
 
+async def test_a_row_deleted_mid_check_is_neither_announced_nor_resurrected(
+    watch_store, etag_server, monkeypatch
+):
+    """A row deleted while its check runs must stay gone: the stale verdict is
+    dropped, so a deleted watch fires no webhook and is never written back."""
+    pass_one, parked, release, deliveries, _ = _parked_pass_setup(watch_store, monkeypatch, etag_server)
+    await asyncio.wait_for(parked.wait(), timeout=10)
+    watch_id = (await watch_store.alist_watches())[0].watch_id
+    assert watch_store.delete(watch_id) is True
+
+    outcomes, _ = await _release_and_await(release, pass_one)
+
+    assert outcomes == [CrawlClassification.rendered]
+    assert deliveries == [], f"announced a deleted watch: {deliveries}"
+    assert await watch_store.aget(watch_id) is None
+
+
 async def test_a_row_in_webhook_delivery_is_unclaimable_until_its_reschedule_matures(
     watch_store, etag_server, monkeypatch
 ):

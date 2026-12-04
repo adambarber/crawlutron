@@ -206,10 +206,15 @@ class TestJobControlOverRunner:
         assert cancel_resp.status_code == 200
         release.set()
 
-        # The in-flight batch is recorded before the runner honours the flip.
-        job = await _wait_until(job_store, job_id, lambda j: j.stats.get("total_crawled", 0) >= 1)
-        assert job.status.value == "cancelled"
-        assert job.visited == {canonical(GRAPH_ROOT)}
+        # Cancel stops the tracked runner too, as delete already did, so no batch
+        # runs after the row said cancelled (#1782).
+        await await_until(
+            lambda: not job_runner.is_running(job_id),
+            "the cancelled job is still registered as running",
+        )
+        job = await job_store.aload(job_id)
+        assert job is not None and job.status.value == "cancelled"
+        assert job.claimed_by is None, "a terminal row must not keep a claim"
 
     async def test_unknown_action_rejected(self, client, job_store):
         resp = await post_api_job(client, GRAPH_ROOT)

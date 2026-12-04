@@ -23,6 +23,7 @@ _SWEEP_GRACE_SECONDS = 5.0
 async def start_sweeps(app: FastAPI, settings: CrawlerSettings, shutdown_event: asyncio.Event) -> TaskScope:
     """Spawn the four sweeps under one process scope; keep task attrs for readers."""
     spill_store = _required_spill_store(app.state)  # fail-closed before spawning anything
+    from crawlutron.service import job_runner
     from crawlutron.service.cache_sweep import sweep_cache_forever
     from crawlutron.service.retention_sweep import sweep_retention_forever
     from crawlutron.service.spill_sweep import sweep_spills_forever
@@ -49,6 +50,8 @@ async def start_sweeps(app: FastAPI, settings: CrawlerSettings, shutdown_event: 
                 app.state.job_store,
                 app.state.result_store,
                 shutdown_event,
+                settings=settings,
+                start_runner=job_runner.start_job,
                 grace_seconds=settings.retention_sweep_grace_seconds,
                 terminal_retention_seconds=settings.terminal_job_retention_seconds,
             )
