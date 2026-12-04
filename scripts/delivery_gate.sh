@@ -2,8 +2,13 @@
 # Delivery gate: a pushed work branch with no PR is invisible to CI and to every
 # reviewer. An unverifiable state is a FAILED state, never a clean one.
 set -uo pipefail
-REPO="${REPO:-/Users/adambarber/Projects/crawlutron}"
+# The root is derived from the checkout under test, so the gate runs in any worktree.
+REPO="${REPO:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 PY="$(cd "$(dirname "$0")/.." && pwd)/.venv/bin/python"
+if [ -z "$REPO" ]; then
+  echo "delivery-gate: FAILED — cannot derive the repo root (git rev-parse --show-toplevel)"
+  exit 1
+fi
 
 "$PY" - "$REPO" <<'PYEOF'
 import json
@@ -39,7 +44,7 @@ try:
         sh("gh", "pr", "list", "--state", "all", "--limit", "400", "--json", "number,state,headRefName")
     )
 except Unverifiable as exc:
-    print(f"delivery-gate: FAILED — cannot verify delivery state: {exc}")
+    print(f"delivery-gate: FAILED — cannot verify delivery state in {repo}: {exc}")
     raise SystemExit(1) from exc
 except ValueError as exc:
     print(f"delivery-gate: FAILED — gh printed unparseable JSON: {exc}")
