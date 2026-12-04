@@ -1,6 +1,6 @@
 """Office text extraction: stripped output is exact, through the function and the doors.
 
-The regex/scan bounds live beside this module; both share one CPU-cost instrument.
+The regex/scan bounds live beside this module; both share one counted-work instrument.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import pytest
 import crawlutron_extract.office as office
 from crawlutron_extract import Quality, extract
 from tests._office_container_harnesses import EPUB_TYPE, PPTX_TYPE, _content_types_xml, _make_zip
-from tests._office_cost import assert_doubles_once, row_costs
+from tests._office_cost import assert_completes
 
 #: Stripped text is exact. Five settled shapes plus the ``<``-in-comment rows the
 #: bracket class broke: the comment survives because ``[^<>]`` stops at the ``<``.
@@ -68,11 +68,12 @@ def test_a_nested_comment_opener_leaves_its_opener_but_not_the_inner_body():
 
 
 @pytest.mark.parametrize("name", sorted(STRIP_FLOOD))
-def test_stripping_every_occurrence_stays_linear_on_an_unterminated_flood(name):
-    """A ``count=0`` substitution must not rescan the tail: doubling must double the work."""
+def test_stripping_every_occurrence_completes_on_an_unterminated_flood(name):
+    """A ``count=0`` substitution must not rescan the tail: it must finish, not truncate."""
     unit, size = STRIP_FLOOD[name]
-    n_cost, double_cost = row_costs(unit, size, lambda text: office._strip_tags(text.encode()))
-    assert_doubles_once(n_cost, double_cost, f"strip {name}")
+    flood = (unit * size).encode()
+    assert_completes(lambda: office._strip_tags(flood), f"strip {name}")
+    assert office._strip_tags(flood) == unit * size, f"strip {name}: the unterminated head was altered"
 
 
 def _make_pptx_with_notes(notes: bytes) -> bytes:

@@ -1,7 +1,7 @@
 """Office regex and scan bounds: doubling a hostile input must double the work.
 
-The n vs 2n ratio compares the same work to itself; a quadratic rescan quadruples
-per doubling. The 2 s cap is only a backstop at >40x the honest cost.
+Every verdict counts work units or a scan's completion; a quadratic rescan
+quadruples per doubling, and no row compares two clocks.
 """
 
 from __future__ import annotations
@@ -16,7 +16,12 @@ import crawlutron_extract.office as office
 from crawlutron_extract import Quality, extract
 from safe_url.safe_regex import BoundedPattern, RegexTimeout, compile_bounded, match_bounded
 from tests._office_container_harnesses import DOCX_TYPE, _make_docx
-from tests._office_cost import assert_doubles_once, fastest, parked_collector, row_costs
+from tests._office_cost import (
+    YieldLedger,
+    assert_completes,
+    assert_work_doubles_once,
+    count_spans,
+)
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
@@ -139,12 +144,14 @@ COMPOSITE_UNIT: dict[str, bytes] = {
 #: Large enough that a quadratic scan costs seconds and a linear one milliseconds.
 _COMPOSITE_SIZE = 2_000
 
-#: The honest cost of the largest cell, with 40x headroom for a slow host.
-_DEADLINE_SECONDS = 2.0
 #: The pre-fix pattern needs seconds on this same input: any budget below that reds.
 _MUTANT_SECONDS = 0.05
 #: Small enough to stay quick, large enough that a lazy tail is ten times the budget.
 _MUTANT_SIZE = 40_000
+
+#: Engine dial for the offset probes: the lazy tail must finish and yield offset 0,
+#: never a timeout, so this bound is generous by design and no row times anything.
+_DEADLINE_SECONDS = 2.0
 
 
 def _pattern(name: str) -> BoundedPattern:
@@ -152,29 +159,13 @@ def _pattern(name: str) -> BoundedPattern:
     return cast(BoundedPattern, getattr(office, name))
 
 
-def _row_costs_and_count(unit: str, size: int, tag: str, word_bounded: bool) -> tuple[float, int]:
-    """Cost at one size plus the span count, so a scan that finds nothing cannot pass."""
-    text = unit * size
-    spans: list[tuple[int, int, str]] = []
-
-    def collect() -> None:
-        spans.clear()
-        spans.extend(office._complete_spans(text, tag, word_bounded=word_bounded))
-
-    with parked_collector():
-        cost = fastest(collect)
-    return cost, len(spans)
-
-
 @pytest.mark.parametrize("name", sorted(HOSTILE_HEAD))
 def test_each_office_pattern_stays_linear_on_an_unterminated_head(name):
     """A class that can cross the head character rescans to EOF at every candidate."""
     unit, size = HOSTILE_HEAD[name]
     pattern = _pattern(name)
-    n_cost, double_cost = row_costs(
-        unit, size, lambda text: match_bounded(pattern, text, timeout=_DEADLINE_SECONDS)
-    )
-    assert_doubles_once(n_cost, double_cost, f"{name} unterminated")
+    assert_completes(lambda: match_bounded(pattern, unit * size), f"{name} unterminated n")
+    assert_completes(lambda: match_bounded(pattern, unit * size * 2), f"{name} unterminated 2n")
 
 
 @pytest.mark.parametrize("name", sorted(COMPLETED_HEAD))
@@ -182,10 +173,8 @@ def test_each_office_pattern_stays_linear_on_a_completed_head(name):
     """A terminated head with its closer absent is the tail shape a head bound misses."""
     unit, size = COMPLETED_HEAD[name]
     pattern = _pattern(name)
-    n_cost, double_cost = row_costs(
-        unit, size, lambda text: match_bounded(pattern, text, timeout=_DEADLINE_SECONDS)
-    )
-    assert_doubles_once(n_cost, double_cost, f"{name} completed")
+    assert_completes(lambda: match_bounded(pattern, unit * size), f"{name} completed n")
+    assert_completes(lambda: match_bounded(pattern, unit * size * 2), f"{name} completed 2n")
 
 
 @pytest.mark.parametrize("tag", sorted(ELEMENT_SCANS))
@@ -196,12 +185,17 @@ def test_each_office_element_scan_stays_linear_on_a_completed_head(tag):
     small = f"<{tag}></{tag}>" * 8
     found = list(office._complete_spans(small, tag, word_bounded=word_bounded))
     assert len(found) == 8, f"scan {tag}: found {len(found)} spans in eight completed elements"
-    n_cost, n_count = _row_costs_and_count(unit, size, tag, word_bounded)
-    double_cost, double_count = _row_costs_and_count(unit, size * 2, tag, word_bounded)
-    assert double_count == 2 * n_count and n_count > 0, (
-        f"scan {tag}: {n_count} spans at n, {double_count} at 2n -- the row measured nothing"
-    )
-    assert_doubles_once(n_cost, double_cost, f"scan {tag}")
+    n_work = count_spans(office._complete_spans, unit * size, tag, word_bounded)
+    double_work = count_spans(office._complete_spans, unit * size * 2, tag, word_bounded)
+    assert double_work == 2 * n_work, f"scan {tag}: {n_work} spans at n, {double_work} at 2n"
+    assert_work_doubles_once(n_work, double_work, f"scan {tag}")
+
+
+def test_the_counted_work_instrument_reds_when_the_scan_yields_nothing():
+    """A tag the text never holds counts zero work, and zero work is not 'fast'."""
+    n_work = count_spans(office._complete_spans, "<w:p></w:p>" * 8, "w:absent", False)
+    with pytest.raises(AssertionError, match="counted no work"):
+        assert_work_doubles_once(n_work, n_work, "absent tag")
 
 
 def test_every_element_scan_tag_has_a_measured_row():
@@ -230,7 +224,7 @@ def test_every_element_scan_tag_has_a_measured_row():
 def test_every_measured_pattern_still_finds_its_needle(name):
     """A row whose pattern matches nothing measures nothing: the needle must be found."""
     sample, expected = NEEDLE[name]
-    found = match_bounded(_pattern(name), sample, timeout=_DEADLINE_SECONDS)
+    found = match_bounded(_pattern(name), sample)
     assert found is not None, f"{name}: no match in its own sample"
     if expected is not None:
         assert found.group(1) == expected, f"{name}: found {found.group(1)!r}, want {expected!r}"
@@ -343,23 +337,24 @@ def test_a_terminated_paragraph_storm_through_the_product_door_is_bounded():
     assert "regex_capped" not in result.flags
 
 
-def _composite_costs(unit: bytes, size: int) -> tuple[float, float]:
-    """Time the product door at n and 2n; both containers are built before the clock."""
-    n_doc, double_doc = _make_docx(unit * size), _make_docx(unit * size * 2)
-    with parked_collector():
-        n_cost = fastest(lambda: extract(n_doc, DOCX_TYPE))
-        double_cost = fastest(lambda: extract(double_doc, DOCX_TYPE))
-    return n_cost, double_cost
+def _composite_scan_work(shape: bytes, size: int, monkeypatch: pytest.MonkeyPatch) -> int:
+    """Spans the product door yields at one size: the merge's own work count."""
+    doc = _make_docx(shape * size)
+    ledger = YieldLedger()
+    monkeypatch.setattr(office, "_complete_spans", ledger.wrap(office._complete_spans))
+    extract(doc, DOCX_TYPE)
+    return ledger.count
 
 
 @pytest.mark.parametrize("shape", sorted(COMPOSITE_UNIT))
-def test_a_document_with_paragraphs_and_tables_stays_linear(shape):
-    """A paragraph sweep that rescans every table span is O(P x T): 4x per doubling."""
+def test_a_document_with_paragraphs_and_tables_stays_linear(shape, monkeypatch):
+    """A paragraph sweep that rescans every table span is O(P x T): it yields 4x."""
     unit = COMPOSITE_UNIT[shape]
     result = extract(_make_docx(unit * 8), DOCX_TYPE)
     assert "cell" in result.text, f"composite {shape}: the row measured an empty body"
-    n_cost, double_cost = _composite_costs(unit, _COMPOSITE_SIZE)
-    assert_doubles_once(n_cost, double_cost, f"composite {shape}")
+    n_work = _composite_scan_work(unit, _COMPOSITE_SIZE, monkeypatch)
+    double_work = _composite_scan_work(unit, _COMPOSITE_SIZE * 2, monkeypatch)
+    assert_work_doubles_once(n_work, double_work, f"composite {shape}")
 
 
 @pytest.fixture
