@@ -12,6 +12,7 @@ import pytest
 
 from crawlutron.models.json_value import JsonValue
 from tests._assertions import one_search_result
+from tests._log_sink import last_record, service_json_sink
 from tests._mcp_wire_helpers import (
     _META,
     _PROTOCOL_VERSION,
@@ -350,10 +351,9 @@ async def _call_tool(
 class TestInternalErrorContract:
     """N-4: an unexpected tool exception must stay inside the JSON-RPC shape."""
 
-    async def test_unexpected_tool_exception_returns_internal_error(self, monkeypatch, caplog):
-        """The catch-all stays in the JSON-RPC shape and logs a redacted detail only."""
-        import logging
-
+    async def test_unexpected_tool_exception_returns_internal_error(self, monkeypatch, tmp_path):
+        """The catch-all stays in the JSON-RPC shape; the JSON sink renders the
+        traceback and masks the credential before the line is written."""
         import crawlutron_mcp.server as server_mod
         from crawlutron_mcp.server import handle_mcp_request
         from tests._host_assert import host_in_text
@@ -363,7 +363,8 @@ class TestInternalErrorContract:
 
         monkeypatch.setattr(server_mod, "call_tool", boom)
         body = _body("tools/call", params={"name": "search", "arguments": {}, "_meta": {**_META}})
-        with caplog.at_level(logging.ERROR, logger=server_mod.logger.name):
+        log_file = tmp_path / "service.jsonl"
+        with service_json_sink(log_file):
             status, payload = await handle_mcp_request(
                 body,
                 protocol_version_header=_PROTOCOL_VERSION,
@@ -372,18 +373,15 @@ class TestInternalErrorContract:
                 settings=None,
                 shutdown_event=None,
             )
+            record = last_record(log_file)
         assert status == 500 and payload and isinstance(payload, dict)
         assert _member(payload, "error")["code"] == -32603
         assert payload["id"] == 1
-        records = [r for r in caplog.records if r.getMessage() == "mcp_request_failed"]
-        assert len(records) == 1, caplog.text
-        rec = records[0]
-        assert rec.levelno == logging.ERROR
-        seen = " ".join(str(v) for v in vars(rec).values())
-        seen += " " + rec.getMessage() + " " + logging.Formatter().format(rec)
-        assert "s3cret" not in seen
-        assert rec.exc_info is None
-        assert host_in_text(rec.error_detail, "example.com")
+        assert record["message"] == "mcp_request_failed"
+        assert record["level"] == "ERROR"
+        assert "s3cret" not in json.dumps(record)
+        assert "Traceback (most recent call last):" in str(record["exception"])
+        assert host_in_text(str(record["error_detail"]), "example.com")
 
 
 class TestEnvelopeValidation:
