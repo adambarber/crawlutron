@@ -44,7 +44,7 @@ from crawlutron.transport.results import (
 from crawlutron.transport.robots import FetchAndDecode, RobotsRules
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_STRATEGIES
-from crawlutron_admit import AdmissionRefused
+from crawlutron_admit import AdmissionRefused, IdleReason
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from safe_url.host_policy import HostPolicy
@@ -312,13 +312,21 @@ def _bucket_tasks_by_tier(
     return http_jobs, browser_jobs
 
 
+async def _report_undispatched(
+    state: PipelineState, remaining: list[CrawlTask], reason: IdleReason | None
+) -> None:
+    """Report every page a batch never dispatched, naming what stopped it."""
+    for job in remaining:
+        await _spill_one(state, job.index, undispatched_result(job, reason=reason))
+
+
 async def _dispatch_paced(
     state: PipelineState,
     scheduler: DomainScheduler,
     jobs: list[CrawlTask],
 ) -> None:
     """Dispatch a sync batch in admission-sized chunks, tier-aware: browser jobs
-    are admitted against the browser capacity instead of being lumped into HTTP.
+    are admitted against browser capacity; a lane-less grant is reported, never raised.
     """
     admission = _build_admission(state)
     remaining = list(jobs)
@@ -342,10 +350,12 @@ async def _dispatch_paced(
                 take_http = http_jobs[:admit_http] if admit_http else []
                 take_browser = browser_jobs[:admit_browser] if admit_browser else []
                 chunk = take_http + take_browser
-                # A grant that permits nothing would spin this loop forever; the
-                # kernel promises floor >= 1, so the promise breaking is named.
                 if not chunk:
-                    raise RuntimeError("admission granted no unit for a non-empty want")
+                    # The floor law promises a granted want is never empty; a gate
+                    # breaking it stops the batch, and the rest is reported below.
+                    _logger.error("sync_batch_lane_less_grant", extra={"undispatched": len(remaining)})
+                    await _report_undispatched(state, remaining, None)
+                    break
                 remaining = http_jobs[len(take_http) :] + browser_jobs[len(take_browser) :]
                 await scheduler.run(
                     chunk,
@@ -365,8 +375,7 @@ async def _dispatch_paced(
                 "sync_batch_admission_refused",
                 extra={"reason": exc.reason.value, "undispatched": len(remaining)},
             )
-            for job in remaining:
-                await _spill_one(state, job.index, undispatched_result(job, reason=exc.reason))
+            await _report_undispatched(state, remaining, exc.reason)
             break
     state.delivery_failures = delivery_failures
 

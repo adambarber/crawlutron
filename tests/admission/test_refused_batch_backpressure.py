@@ -5,7 +5,8 @@ The sync path fabricated a grant on refusal, so twenty refusals dispatched twent
 
 from __future__ import annotations
 
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncGenerator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 import pytest
 
@@ -168,3 +169,34 @@ async def test_the_admission_door_never_yields_a_zero_grant():
             pytest.fail("a refused want yielded a grant instead of raising")
     with pytest.raises(ValueError, match="no empty Want"):
         Want.of(general=Count(0), heavy=Count(0))
+
+
+@asynccontextmanager
+async def _lane_less_grant(
+    governor: object, want_http: int, want_browser: int
+) -> AsyncGenerator[tuple[int, int], None]:
+    """A gate door that grants nothing at all for a want that asked for work."""
+    yield (0, 0)
+
+
+async def test_a_lane_less_grant_reports_the_batch_instead_of_crashing(monkeypatch):
+    """A gate granting nothing for a non-empty want reports the batch, never raises.
+
+    Kills the mutant: restore the mid-batch raise and the response is an exception
+    with the pages already dispatched stranded behind it.
+    """
+    monkeypatch.setattr("crawlutron.orchestration.request_pipeline.kernel_admit", _lane_less_grant)
+    fetcher = FetcherDouble(simple_page_route)
+
+    envelope = await run_sync_batch(
+        monkeypatch,
+        n_urls=3,
+        policy={"limits": {"max_depth": 0}},
+        fetcher=fetcher,
+    )
+
+    rows = envelope["results"]
+    assert _page_calls(fetcher) == [], "a lane-less grant dispatched pages anyway"
+    assert len(rows) == 3, "every stranded page needs its result row"
+    assert {row.classification for row in rows} == {"admission_stalled"}
+    assert {row.diagnostics["retryable"] for row in rows} == {True}
