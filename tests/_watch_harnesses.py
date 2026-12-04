@@ -72,10 +72,11 @@ def capture_announcements(monkeypatch):
     seam is stubbed so tests observe the completed delivery."""
     calls: list[tuple[str, dict[str, object]]] = []
 
-    async def _capture(target: object, payload: dict[str, object]) -> None:
-        calls.append((str(target), payload))
+    async def _capture(target: WebhookTarget, payload: dict[str, object]) -> None:
+        # The endpoint actually POSTed to, never the log projection.
+        calls.append((target.delivery_url(), payload))
 
-    def _spawn(target: object, payload: dict[str, object]):
+    def _spawn(target: WebhookTarget, payload: dict[str, object]):
         return asyncio.create_task(_capture(target, payload))
 
     monkeypatch.setattr(watch_sweep, "start_webhook_delivery", _spawn)

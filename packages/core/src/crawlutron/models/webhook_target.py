@@ -48,12 +48,12 @@ class WebhookTarget:
         return self.target.raw
 
     def redacted(self) -> str:
-        """The log/metric/wire form: userinfo and secret query values masked.
+        """The log/metric/wire form: the whole path masked, plus query and userinfo.
 
-        Userinfo never appears (admission refused it); this covers the residual
-        query-secret class on the canonical, public form.
+        A delivery URL's path IS its credential, and the word before the secret is
+        the vendor's -- so no vocabulary is consulted and no path ever survives.
         """
-        return redact_url(self.target.raw)
+        return redact_url(self.target.raw, mask_path=True)
 
     def __str__(self) -> str:
         return self.redacted()

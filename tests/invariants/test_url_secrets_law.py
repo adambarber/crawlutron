@@ -10,13 +10,11 @@ import pathlib
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import (
     app_trees,
-    enclosing_function,
     functions,
     nodes_of,
     offender_at,
-    parent_map,
-    resolved_expr_name,
 )
+from tests.invariants._webhook_url_doors import raw_webhook_url_read_offenders
 from tests.rules import Bites, Registry, Rule, Silent
 
 #: The rest package's api dir, for the path-keyed bite proofs that must prove
@@ -134,53 +132,9 @@ _RAW_ACCESSOR_READER_SITES = _SANCTIONED_RAW_STR_MODULES | {
 }
 
 
-#: Names whose ``.raw`` IS the webhook credential: the admitted target, any
-#: ``<holder>.target`` (the spelling inside WebhookTarget itself), and its type.
-_RAW_TARGET_HOLDERS = frozenset({"WebhookTarget", "target"})
-
-
-def _is_admitted_target_holder(tree: ast.AST, expr: ast.expr) -> bool:
-    """True when ``expr`` names the admitted target (``target``, ``self.target``)."""
-    name = resolved_expr_name(tree, expr)
-    return name in _RAW_TARGET_HOLDERS or name.endswith(".target")
-
-
-def _feeds_the_redaction_chokepoint(node: ast.Attribute, parents: dict[int, ast.AST]) -> bool:
-    """True when the raw read is an argument to a redaction call.
-
-    Reading the raw value in order to mask it is the sanctioned reason the value
-    exists: ``redact_url(target.raw)`` never emits the raw form.
-    """
-    owner = parents.get(id(node))
-    return (
-        isinstance(owner, ast.Call)
-        and any(arg is node for arg in owner.args)
-        and ast.unparse(owner.func).rsplit(".", 1)[-1] == "redact_url"
-    )
-
-
 def _raw_delivery_url_read_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
-    """Flag a read of the raw webhook URL accessor, or of ``.raw`` on the admitted
-    target, outside the sanctioned sites. Both are attribute READS -- the old walk
-    required an ``ast.Call``, so its ``.raw`` half could never fire (#1815).
-    """
-    if relative_posix(path) in _RAW_ACCESSOR_READER_SITES:
-        return []
-    offenders: list[str] = []
-    parents = parent_map(tree)
-    for node in nodes_of(tree):
-        if not isinstance(node, ast.Attribute):
-            continue
-        if node.attr == "delivery_url":
-            offenders.append(
-                offender_at(path, node, "delivery_url() read outside the delivery/persistence doors")
-            )
-        elif node.attr == "raw" and _is_admitted_target_holder(tree, node.value):
-            owner = enclosing_function(node, parents)
-            name = owner.name if isinstance(owner, ast.FunctionDef | ast.AsyncFunctionDef) else ""
-            if name != "delivery_url" and not _feeds_the_redaction_chokepoint(node, parents):
-                offenders.append(offender_at(path, node, "WebhookTarget raw read outside the delivery door"))
-    return offenders
+    """The resolver's findings, held to this gate's sanctioned-site policy."""
+    return raw_webhook_url_read_offenders(tree, path, exempt_sites=_RAW_ACCESSOR_READER_SITES)
 
 
 RAW_WEBHOOK_URL_MOVES_THROUGH_THE_ADMITTED_TARGET = Rule(
@@ -261,7 +215,9 @@ RAW_URL_ESCAPES_ONLY_THROUGH_THE_DELIVERY_DOOR = Rule(
     find=_raw_delivery_url_read_offenders,
     summary=(
         "The raw webhook URL leaves WebhookTarget only through delivery_url() at the "
-        "delivery/persistence sites; a new consumer anywhere else re-opens the secret"
+        "delivery/persistence sites; a new consumer anywhere else re-opens the secret. "
+        'Attribute chains and string subscripts are resolved; getattr(x, "raw") and '
+        'x.__dict__["raw"] are out of static reach and are NOT claimed.'
     ),
     bite=lambda: (
         Bites(
@@ -279,20 +235,47 @@ RAW_URL_ESCAPES_ONLY_THROUGH_THE_DELIVERY_DOOR = Rule(
             "def describe(self) -> str:\n    return message(self.target.raw)\n",
             "WebhookTarget raw read outside the delivery door",
         ),
+        # The receiver is resolved through the attribute chain and the subscript,
+        # so a renamed holder cannot slip past a name-only predicate.
+        Bites(
+            'def log_target(self) -> None:\n    logger.info("hook %s", self._target.raw)\n',
+            "WebhookTarget raw read outside the delivery door",
+        ),
+        Bites(
+            'def log_payload(payload: dict) -> None:\n    logger.info("hook %s", payload["target"].raw)\n',
+            "WebhookTarget raw read outside the delivery door",
+        ),
+        # A bare function NAMED delivery_url earns nothing: only the accessor on
+        # the class that owns the credential is sanctioned.
+        Bites(
+            'def delivery_url(target: WebhookTarget) -> None:\n    logger.info("%s", target.raw)\n',
+            "WebhookTarget raw read outside the delivery door",
+            at=APP_ROOT / "orchestration" / "request_pipeline.py",
+        ),
     ),
     clean=lambda: (
         Silent(
             "def show(target: WebhookTarget) -> None:\n    print(target.redacted())\n",
             at=APP_ROOT / "orchestration" / "request_pipeline.py",
         ),
-        # The delivery door's own `self.target.raw` is the sanctioned read.
+        # The delivery door's own `self.target.raw` is the sanctioned read, and it
+        # is the METHOD on the class -- the name alone sanctions nothing.
         Silent(
-            "def delivery_url(self) -> str:\n    return self.target.raw\n",
+            "class WebhookTarget:\n    def delivery_url(self) -> str:\n        return self.target.raw\n",
             at=APP_ROOT / "models" / "webhook_target.py",
         ),
         # Reading the raw value IN ORDER TO mask it is the value's whole purpose.
         Silent(
             "def redacted(self) -> str:\n    return redact_url(self.target.raw)\n",
+            at=APP_ROOT / "models" / "webhook_target.py",
+        ),
+        # Same purpose, spelled as a keyword argument or behind one str() wrap.
+        Silent(
+            "def redacted(self) -> str:\n    return redact_url(url=self.target.raw)\n",
+            at=APP_ROOT / "models" / "webhook_target.py",
+        ),
+        Silent(
+            "def redacted(self) -> str:\n    return redact_url(str(self.target.raw))\n",
             at=APP_ROOT / "models" / "webhook_target.py",
         ),
         # The path-keyed second half: a sanctioned reader stays quiet (this is
