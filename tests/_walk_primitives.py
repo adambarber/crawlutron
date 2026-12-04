@@ -155,11 +155,10 @@ def read_file_text(path: pathlib.Path) -> str:
 
 @dataclass(frozen=True)
 class CacheMetadata:
-    """Metadata attached to each cached AST copy."""
+    """The cache key's ingredients: which bytes, under which AST schema."""
 
     source_sha256: str
     ast_schema_version: str
-    validation_result: str
 
 
 def string_constants(tree: ast.AST) -> list[tuple[int, str]]:
@@ -202,17 +201,6 @@ _PARSE_CACHE: dict[tuple[str, str], tuple[ast.Module, CacheMetadata]] = {}
 _AST_SCHEMA_VERSION = "3.12"
 
 
-def _validate_ast(tree: ast.Module) -> str:
-    """Validate the parsed AST. Returns 'valid' or an error description."""
-    try:
-        # Basic validation: ensure it's a well-formed module
-        ast.fix_missing_locations(tree)
-        compile(tree, filename=tree.__dict__.get("filename", "<unknown>"), mode="exec")
-        return "valid"
-    except Exception as e:
-        return f"invalid: {e}"
-
-
 def parsed_source(source: str, filename: str = "<module>") -> ast.Module:
     """The single parse entry for source strings, including synthetic gate probes."""
     return ast.parse(source, filename=filename)
@@ -231,7 +219,6 @@ def _canonical_pair(path: pathlib.Path) -> tuple[ast.Module, CacheMetadata]:
         metadata = CacheMetadata(
             source_sha256=source_sha256,
             ast_schema_version=_AST_SCHEMA_VERSION,
-            validation_result=_validate_ast(tree),
         )
         object.__setattr__(
             tree,
@@ -239,7 +226,6 @@ def _canonical_pair(path: pathlib.Path) -> tuple[ast.Module, CacheMetadata]:
             {
                 "source_sha256": metadata.source_sha256,
                 "ast_schema_version": metadata.ast_schema_version,
-                "validation_result": metadata.validation_result,
             },
         )
         _PARSE_CACHE[key] = (tree, metadata)

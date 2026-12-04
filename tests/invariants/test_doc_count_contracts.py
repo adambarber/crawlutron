@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib
+import io
 import json
 import pathlib
 import re
-import subprocess
-import sys
 from functools import lru_cache
 
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
@@ -388,25 +389,34 @@ def _repair_command_offenders() -> list[str]:
     Crashes (traceback/import error without the drift verdict) are offenders;
     a plain drift verdict is the drift gate's job, not this test's.
     """
-    commands = [
-        ["-m", "scripts.gen_gate_exemptions"],
-        ["-m", "scripts.gen_ssrf_symbol_index"],
-        ["-m", "scripts.gen_project_layout"],
+    modules = [
+        "scripts.gen_gate_exemptions",
+        "scripts.gen_ssrf_symbol_index",
+        "scripts.gen_project_layout",
     ]
     doc = "docs/gate-exemption-live.md"
     before = _read(doc)
-    first_label = " ".join(commands[0])
-    offenders: list[str] = []
+    first_label = f"-m {modules[0]}"
+    # In-process through each generator's own main(argv): spawning paid the
+    # 465-module census cold, per generator (7.5s of a 48s suite).
     crash_markers = ("Traceback", "ModuleNotFoundError", "ImportError", "AttributeError")
-    for argv in commands:
-        label = " ".join(argv)
-        completed = subprocess.run([sys.executable, *argv], cwd=REPO_ROOT, capture_output=True)
-        output = (completed.stdout or b"") + (completed.stderr or b"")
-        text = output.decode("utf-8", errors="replace")
-        if completed.returncode != 0 and _DRIFT_VERDICT not in text:
+    offenders: list[str] = []
+    for module in modules:
+        entry = importlib.import_module(module)
+        captured = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+                status = entry.main([])
+        except SystemExit as stop:
+            status = stop.code if isinstance(stop.code, int) else 1
+        except Exception as error:
+            offenders.append(f"-m {module}: crash - {type(error).__name__}: {error}")
+            continue
+        text = captured.getvalue()
+        if status and _DRIFT_VERDICT not in text:
             crashed = any(marker in text for marker in crash_markers)
-            reason = text.splitlines()[0] if text else f"exit {completed.returncode}"
-            offenders.append(f"{label}: {'crash' if crashed else 'non-zero exit'} - {reason}")
+            reason = text.splitlines()[0] if text else f"exit {status}"
+            offenders.append(f"-m {module}: {'crash' if crashed else 'non-zero exit'} - {reason}")
     after = _read(doc)
     if before != after:
         offenders.append(f"{first_label} mutated {doc}")

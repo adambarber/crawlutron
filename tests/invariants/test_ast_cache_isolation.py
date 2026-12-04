@@ -1,7 +1,7 @@
 """Red-first test: AST cache returns isolated copies with metadata.
 
-Each caller receives an independent copy of the _parsed_copy AST carrying version +
-validation metadata (source SHA-256, AST schema version, validation result).
+Each caller receives an independent copy of the _parsed_copy AST carrying the
+cache key's ingredients: source SHA-256 and AST schema version.
 """
 
 import ast
@@ -33,18 +33,16 @@ def test_ast_cache_returns_isolated_copies_with_metadata():
     assert hasattr(tree1, "_cache_metadata"), "tree1 missing _cache_metadata"
     assert hasattr(tree2, "_cache_metadata"), "tree2 missing _cache_metadata"
 
-    # Metadata must include source_sha256, ast_schema_version, validation_result
+    # Metadata must identify the content and the AST schema it was parsed under
     meta1 = tree1._cache_metadata
     meta2 = tree2._cache_metadata
 
     assert "source_sha256" in meta1, "metadata missing source_sha256"
     assert "ast_schema_version" in meta1, "metadata missing ast_schema_version"
-    assert "validation_result" in meta1, "metadata missing validation_result"
 
     # Metadata must be equal for same source (same canonical tree)
     assert meta1["source_sha256"] == meta2["source_sha256"]
     assert meta1["ast_schema_version"] == meta2["ast_schema_version"]
-    assert meta1["validation_result"] == meta2["validation_result"]
 
     # Structural equality via ast.dump
     assert ast.dump(tree1) == ast.dump(tree2), "copies must be structurally identical"

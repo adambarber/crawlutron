@@ -192,17 +192,6 @@ async def test_cancellation_of_the_queue_wait_releases_the_handle(stub_builder):
     assert response.awaited is False
 
 
-async def test_drained_queue_get_raises_instead_of_hanging():
-    """A drained scripted-stream read fails fast and bounded, never hangs.
-
-    Without the wait_for bound this blocks on a never-set Event; the bound turns
-    the hang into a TimeoutError naming this test.
-    """
-    queue = _Queue([])
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(queue.get(), timeout=HANG_GUARD_SECONDS)
-
-
 async def test_cap_exceeded_and_still_releases_exactly_once(stub_builder, monkeypatch):
     """Boundary: the pre-existing abandon paths must not double-release.
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+from functools import cache
 
 import pytest
 
@@ -243,20 +244,28 @@ _DETECTORS = {
 _GROUPS = ("load_bearing", "removable")
 
 
-def _module_paths() -> list[pathlib.Path]:
-    return [
+@cache
+def _module_paths() -> tuple[pathlib.Path, ...]:
+    """Every module the lifecycle detectors walk, resolved once per session."""
+    return tuple(
         path
         for root in SCAN_ROOTS
         for path in sorted((REPO_ROOT / root).rglob("*.py"))
         if "__pycache__" not in path.parts
-    ]
+    )
 
 
 def _group(relative: str) -> str:
     return "load_bearing" if "/src/" in f"/{relative}" else "removable"
 
 
+@cache
 def _measured() -> dict[str, int]:
+    """All six ratchet rows in ONE walk: three detectors, six parametrized tests.
+
+    Each test previously re-walked every module and re-ran every detector, so a
+    six-row ratchet parsed and scanned the tree six times to answer six counts.
+    """
     counts = {f"{kind}.{group}": 0 for kind in _DETECTORS for group in _GROUPS}
     for path in _module_paths():
         tree = canonical_tree(path)
@@ -281,12 +290,11 @@ _RATCHET = {
 
 def _row_offenders(row: str) -> list[str]:
     kind, group = row.split(".")
-    detector = _DETECTORS[kind]
     return [
         offender
         for path in _module_paths()
         if _group(relative_posix(path)) == group
-        for offender in detector(canonical_tree(path), path)
+        for offender in _DETECTORS[kind](canonical_tree(path), path)
     ]
 
 

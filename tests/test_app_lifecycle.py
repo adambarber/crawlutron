@@ -144,6 +144,11 @@ class TestAppLifecycleEdges:
         import importlib
 
         import crawlutron_rest.main as main_mod
+        from tests.conftest import close_module_app_stores
+
+        # A reload resets the lazy singleton, so an app built earlier this session would
+        # be dropped with its seven store connections still open (#1717).
+        close_module_app_stores()
 
         class _BrokenFastAPI:
             def __getattr__(self, name):
