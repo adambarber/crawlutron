@@ -20,14 +20,34 @@ def _contains_screenshot_call(node: ast.AST) -> bool:
 
 
 def _screenshot_flow_names(tree: ast.AST) -> frozenset[str]:
-    """Plain names assigned from an expression containing a ``.screenshot(...)`` call."""
+    """Plain names bound from an expression containing a ``.screenshot(...)`` call.
+
+    A type annotation is not a defence (#1880): ``shot: bytes = await page.screenshot()``
+    binds the same bytes a bare assignment does.
+    """
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and _contains_screenshot_call(node.value):
-                    names.add(target.id)
+            targets = [target.id for target in node.targets if isinstance(target, ast.Name)]
+            value: ast.expr | None = node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target.id] if isinstance(node.target, ast.Name) else []
+            value = node.value
+        elif isinstance(node, ast.NamedExpr):
+            targets = [node.target.id] if isinstance(node.target, ast.Name) else []
+            value = node.value
+        else:
+            continue
+        if value is not None and _contains_screenshot_call(value):
+            names.update(targets)
     return frozenset(names)
+
+
+def _feeds_on_screenshot(argument: ast.expr, flow_names: frozenset[str]) -> bool:
+    """True when the encoded expression reads a screenshot-bound name, however nested."""
+    if _contains_screenshot_call(argument):
+        return True
+    return any(isinstance(node, ast.Name) and node.id in flow_names for node in ast.walk(argument))
 
 
 def _uncapped_screenshot_b64_offenders(
@@ -45,11 +65,7 @@ def _uncapped_screenshot_b64_offenders(
         if leaf != "b64encode":
             continue
         argument = call.args[0]
-        if isinstance(argument, ast.Name) and argument.id in flow_names:
-            offenders.append(
-                offender_at(path, call, "b64encode of a screenshot outside the shared screenshot_payload cap")
-            )
-        elif _contains_screenshot_call(argument):
+        if _feeds_on_screenshot(argument, flow_names):
             offenders.append(
                 offender_at(path, call, "b64encode of a screenshot outside the shared screenshot_payload cap")
             )
@@ -79,6 +95,22 @@ SCREENSHOT_PAYLOAD_ENCODED_ONCE = Rule(
             "    return base64.b64encode(shot).decode('ascii')\n",
             "b64encode",
         ),
+        # A type annotation is not a defence: the annotated binding bleeds too (#1880).
+        Bites(
+            "import base64\n"
+            "async def capture(page):\n"
+            "    shot: bytes = await page.screenshot()\n"
+            "    return base64.b64encode(shot).decode('ascii')\n",
+            "b64encode",
+        ),
+        # Nor is wrapping the bound name in another call.
+        Bites(
+            "import base64\n"
+            "async def capture(page):\n"
+            "    shot = await page.screenshot()\n"
+            "    return base64.b64encode(bytes(shot)).decode('ascii')\n",
+            "b64encode",
+        ),
     ),
     clean=lambda: (
         # The sanctioned helper base64-encodes a plain parameter, never screenshot bytes.
@@ -89,6 +121,8 @@ SCREENSHOT_PAYLOAD_ENCODED_ONCE = Rule(
         "    return 'refused'\n",
         # base64 of a non-screenshot value (wire body, auth header) is not this law.
         "import base64\ndef f(body):\n    return base64.b64encode(body[:10]).decode('ascii')\n",
+        # An annotated non-screenshot binding is not capture bytes either.
+        "import base64\nasync def f(page):\n    blob: bytes = b'x'\n    return base64.b64encode(blob)\n",
     ),
 )
 

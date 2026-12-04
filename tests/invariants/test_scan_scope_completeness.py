@@ -35,15 +35,22 @@ def _local_root_tuples(tree: ast.Module) -> list[tuple[int, ast.Tuple]]:
     return hits
 
 
+#: The one module whose job IS stating the scope law: its equality pin on the
+#: exact root tuple is the law declared, not a gate scope.
+_SCOPE_LAW_PIN = "tests/invariants/test_scan_roots.py"
+
+
 def _gate_files() -> list[pathlib.Path]:
-    """The gate population the invariant audits: the invariant suite itself,
-    minus the scope law's own declaration file (its equality pin on the exact
-    tuple is the law stated, not a gate scope)."""
-    return sorted(
-        p
-        for p in (REPO_ROOT / "tests" / "invariants").glob("*.py")
-        if p.name not in {"__pycache__", "test_scan_roots.py"}
-    )
+    """Every module of the declared test surface, minus the scope law's own pin.
+
+    The population is the derived ``tests`` tree, never the invariant suite alone:
+    a gate walking only its own directory left the other test modules unread.
+    """
+    return [
+        path
+        for path in declared_root_files("tests")
+        if path.relative_to(REPO_ROOT).as_posix() != _SCOPE_LAW_PIN
+    ]
 
 
 def _tuple_names(node: ast.Tuple) -> list[str]:
@@ -55,8 +62,8 @@ def _tuple_names(node: ast.Tuple) -> list[str]:
     return names
 
 
-def test_no_invariant_gate_carries_a_private_root_tuple() -> None:
-    """A local tuple of root names in a gate file is a hand list behind a green: a gate loops
+def test_no_test_module_carries_a_private_root_tuple() -> None:
+    """A local tuple of root names in any test module is a hand list behind a green: a gate loops
     ("crawlutron", "tests") while the repo holds a third tree and the new tree is scanned by
     nothing -- the defect class that landed twice (the app/ rename, crawlutron_sdk's arrival)."""
     offenders: list[str] = []
@@ -77,6 +84,17 @@ def test_the_completeness_audit_itself_spans_the_derived_surface() -> None:
     assert _local_root_tuples(probe), "audit lost the full-surface shape"
     subset = ast.parse("x = ('scripts', 'tests')\n")
     assert _local_root_tuples(subset), "audit lost the subset shape"
+
+
+def test_the_audit_population_is_the_declared_test_surface() -> None:
+    """The population is the derived test tree, not the suite that caught itself.
+
+    Reverting to ``tests/invariants/*.py`` leaves every sibling module unaudited;
+    this pins both halves, so the narrowing is a red rather than a quiet green.
+    """
+    population = {path.relative_to(REPO_ROOT).as_posix() for path in _gate_files()}
+    assert "tests/test_jscpd_cross_tree.py" in population, "the audit is back to the invariant suite alone"
+    assert _SCOPE_LAW_PIN not in population, "the scope law's own equality pin must stay out of the audit"
 
 
 #: The one sanctioned home of an app-root path literal: the APP_ROOT derivation.

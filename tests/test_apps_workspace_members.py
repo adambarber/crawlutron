@@ -14,7 +14,9 @@ from tests._walk_primitives import (
 )
 from tests.chokepoint_paths import APP_ROOTS, REPO_ROOT
 
-_APPS = ("apps/service", "apps/cli", "apps/mcp")
+#: Every app member the workspace declares, derived from the members glob so a
+#: fourth app lands in this suite instead of silently joining nothing.
+_APPS = tuple(path for path in workspace_package_dirs() if path.startswith("apps/"))
 
 #: Each app member and the import root its wheel ships; ``None`` is a declared
 #: stub that ships no python until its own wave fills it.
@@ -31,6 +33,7 @@ def test_the_workspace_manifest_declares_the_apps_split() -> None:
     assert members is not None, "pyproject.toml declares no [tool.uv.workspace].members"
     assert "apps/*" in members, f"workspace members must declare the apps glob, got {members}"
     expanded = set(workspace_package_dirs()) - {"."}
+    assert _APPS, "the members glob expands to no apps/* member"
     for app in _APPS:
         assert app in expanded, f"the members glob must expand to {app!r}, got {sorted(expanded)}"
 
@@ -50,7 +53,9 @@ def test_every_app_member_is_classified_by_its_own_manifest() -> None:
     """An app's manifest states which stage it is in: a stub ships no python and no
     wheel packages, a real app ships exactly its declared import root. The two halves
     are checked against the live tree, so an app cannot be in between."""
-    for app, expected in _APP_IMPORT_ROOT.items():
+    for app in _APPS:
+        assert app in _APP_IMPORT_ROOT, f"{app} is a workspace app member with no declared import root"
+        expected = _APP_IMPORT_ROOT[app]
         directory = REPO_ROOT / app
         holds_python = _holds_python(directory)
         shipped = [root for root in import_roots() if root.startswith(f"{app}/")]
