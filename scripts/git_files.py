@@ -16,14 +16,33 @@ from utils.paths import REPO_ROOT
 TIMEOUT_SECONDS = 30
 
 
-def run_git(*args: str, root: Path | None = None) -> bytes | None:
-    """Run one git command in ``root`` (default: the repository); None when git cannot answer."""
+def _usable_index(root: Path | None, value: str) -> str | None:
+    """The inherited index file when it names a readable index; a broken path is dropped.
+
+    ``git`` hands its hooks a real index path, while a stash helper may point at a path
+    that cannot be opened; honoring the latter would judge a tree nobody is committing.
+    """
+    base = REPO_ROOT if root is None else root
+    candidate = Path(value) if os.path.isabs(value) else base / value
+    return value if candidate.is_file() else None
+
+
+def run_git(*args: str, root: Path | None = None, keep_index: bool = False) -> bytes | None:
+    """Run one git command in ``root`` (default: the repository); None when git cannot answer.
+
+    ``keep_index`` preserves a usable ``GIT_INDEX_FILE``, so a caller reading the tree being
+    committed sees git's index instead of an empty one; an unusable value is discarded.
+    """
     git = shutil.which("git")
     if git is None:
         return None
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     environment["GIT_CONFIG_GLOBAL"] = os.devnull
     environment["GIT_CONFIG_NOSYSTEM"] = "1"
+    if keep_index and "GIT_INDEX_FILE" in os.environ:
+        inherited = _usable_index(root, os.environ["GIT_INDEX_FILE"])
+        if inherited is not None:
+            environment["GIT_INDEX_FILE"] = inherited
     try:
         completed = subprocess.run(
             [git, *args],

@@ -6,6 +6,8 @@ symbol is a module-level def (the tests-define-no-local-clocks rule governs thos
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -121,26 +123,60 @@ class FakeSignal:
 
 @dataclass
 class ThreadSafeSignal:
-    """A signal whose ``set`` is safe to call from another OS thread.
-    ``wait`` captures the running loop; a cross-thread ``set`` schedules the event via
-    ``call_soon_threadsafe`` (B-2). A waiter that wakes consumes the latch."""
+    """A Signal any OS thread may ``set`` and any event loop may ``wait`` on.
 
-    _event: asyncio.Event = field(default_factory=asyncio.Event)
-    _loop: asyncio.AbstractEventLoop | None = None
+    Waiters park on thread-safe futures, so no ``asyncio.Event`` deque is mutated by two
+    threads at once; a waiter that wakes consumes the latch.
+    """
+
+    _waiters: set[concurrent.futures.Future[bool]] = field(default_factory=set)
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _pending: bool = False
 
     async def wait(self, timeout: float | None = None) -> bool:
-        if self._loop is None:
-            self._loop = asyncio.get_running_loop()
-        return await _consume_on_wake(self._event, timeout)
+        with self._lock:
+            if self._pending:
+                self._pending = False
+                return True
+            waiter: concurrent.futures.Future[bool] = concurrent.futures.Future()
+            self._waiters.add(waiter)
+        try:
+            fired = await _await_future(waiter, timeout)
+        finally:
+            with self._lock:
+                self._waiters.discard(waiter)
+        if fired:
+            self.clear()
+        return fired
 
     def set(self) -> None:
-        if self._loop is None:
-            self._event.set()
-        else:
-            self._loop.call_soon_threadsafe(self._event.set)
+        with self._lock:
+            waiters = set(self._waiters)
+            self._waiters.clear()
+            if not waiters:
+                self._pending = True
+                return
+        for waiter in waiters:
+            _resolve(waiter)
 
     def clear(self) -> None:
-        self._event.clear()
+        with self._lock:
+            self._pending = False
+
+
+async def _await_future(waiter: concurrent.futures.Future[bool], timeout: float | None) -> bool:
+    """Await a thread-safe future on the running loop; False on timeout."""
+    try:
+        await asyncio.wait_for(asyncio.wrap_future(waiter), timeout)
+        return True
+    except TimeoutError:
+        return False
+
+
+def _resolve(waiter: concurrent.futures.Future[bool]) -> None:
+    """Resolve one parked waiter; one already cancelled is left alone."""
+    if waiter.set_running_or_notify_cancel():
+        waiter.set_result(True)
 
 
 async def _await_event(event: asyncio.Event, timeout: float | None) -> bool:
