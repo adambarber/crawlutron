@@ -307,7 +307,7 @@ def test_read_policy_does_not_call_model_validate_with_a_raw_model(shape) -> Non
     the job rather than the request; totality is the contract."""
     try:
         read_policy(shape)
-    except ValidationError:  # pragma: no cover - the assertion
+    except ValidationError:
         pytest.fail(f"read_policy raised ValidationError for {shape!r}")
 
 

@@ -88,3 +88,17 @@ async def test_crawl_request_threads_active_concurrency_to_fetcher():
     )
     assert len(result["results"]) == 1
     assert seen == [EXPECTED_SCALED]
+
+
+def test_a_settings_failure_falls_back_to_four_workers(monkeypatch):
+    """The documented fallback concurrency: 8 MiB over 4 workers is a 2 MiB cap."""
+    from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
+    from crawlutron.transport import content_cache_key
+
+    def explode():
+        raise RuntimeError("settings unparseable")
+
+    monkeypatch.setattr("crawlutron.config.settings_cache.get_cached_settings", explode)
+    monkeypatch.setattr(content_cache_key, "content_ram_budget_bytes", lambda: 8 * 1024 * 1024)
+    monkeypatch.setattr(content_cache_key, "worker_count", lambda: 1)
+    assert content_cache_key.effective_max_content_length(CrawlPolicyLimits()) == 2 * 1024 * 1024

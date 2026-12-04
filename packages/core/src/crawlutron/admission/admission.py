@@ -26,7 +26,7 @@ from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 from safe_url.scope_match import scope_allows
 
-if TYPE_CHECKING:  # pragma: no cover - import cycle guard
+if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
     from crawlutron.models.crawl_policy import CrawlPolicy
 

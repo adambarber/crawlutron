@@ -121,7 +121,7 @@ class _PooledFake:
         """Fail the fetch loop instantly with no network access."""
         return _BrokenStream()
 
-    def isclose(self) -> bool:  # pragma: no cover - parity with the real kind
+    def isclose(self) -> bool:
         return False
 
 

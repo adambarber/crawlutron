@@ -110,5 +110,5 @@ async def test_refusal_port_guard_lives_through_the_dial() -> None:
         _assert_pool_released()
 
 
-if __name__ == "__main__":  # pragma: no cover
+if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-n0"]))
