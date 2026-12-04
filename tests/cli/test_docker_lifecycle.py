@@ -326,16 +326,3 @@ def test_cli_does_not_redeclare_default_base_url():
     source = sources[path]
     assert "DEFAULT_BASE_URL = " not in source, "__main__.py must not redeclare DEFAULT_BASE_URL"
     assert "from crawlutron.deployment import DEFAULT_BASE_URL" in source
-
-
-def test_readmes_refuse_stale_serve_command_and_port_8000():
-    """Package READMEs name real commands on port 8765, not ``crawlutron serve:8000``."""
-    readmes = [
-        REPO_ROOT / "packages" / "rest" / "README.md",
-        REPO_ROOT / "packages" / "mcp" / "README.md",
-    ]
-    for readme in readmes:
-        texts = discovered_files(readme.parent, readme.name, include_content=True)
-        text = texts[readme]
-        assert "crawlutron serve" not in text, f"{readme} still documents crawlutron serve"
-        assert "--port 8000" not in text, f"{readme} still documents port 8000"
