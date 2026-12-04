@@ -12,8 +12,10 @@ __all__ = ["extract_sitemap_locs"]
 
 #: Entity declarations share the DTD refusal of the existing XML path.
 _ENTITY_RE = compile_bounded(r"(?i)<!ENTITY\s")
-_LOC_RE = compile_bounded(r"(?is)<loc\b[^>]*>(.*?)</loc>")
-_SITEMAP_OPEN_RE = compile_bounded(r"(?i)<sitemap\b[^>]*>")
+#: A tag body stops at ``<``: an unbounded ``[^>]*`` re-scans every byte after each
+#: candidate start, so a body with no ``>`` costs O(n^2) on untrusted input.
+_LOC_RE = compile_bounded(r"(?is)<loc\b[^<>]*>([^<]*)</loc>")
+_SITEMAP_OPEN_RE = compile_bounded(r"(?i)<sitemap\b[^<>]*>")
 _SITEMAP_CLOSE_RE = compile_bounded(r"(?i)</sitemap\s*>")
 _WHITESPACE_RE = compile_bounded(r"\s+")
 
