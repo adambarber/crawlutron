@@ -83,6 +83,22 @@
 repos:
   - repo: local
     hooks:
+      # An empty git index is the one state where the trigger below cannot fire:
+      # pre-commit skips every hook whose filenames match nothing, so the whole
+      # chain reported success having run nothing (#1876). `always_run` is what
+      # makes that state reachable, and this hook goes FIRST because a skipped
+      # gate suite is upstream of every verdict the hooks below would report.
+      - id: index
+        name: git index is populated
+        entry: >-
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          .venv/bin/python -m scripts.index_gate
+        language: system
+        files: &service_trigger ^(docker/browser-crawler/|(?!docker/))
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+
       # Generated documents are pure functions of the tree. This hook runs FIRST
       # and outside the fanout: the render must finish before any gate child starts,
       # or the battery reads a stale render and the first commit reds.
@@ -92,7 +108,7 @@ repos:
           bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.fix_generated_docs_hook
         language: system
-        files: &service_trigger ^(docker/browser-crawler/|(?!docker/))
+        files: *service_trigger
         pass_filenames: false
         stages: [pre-commit]
 
