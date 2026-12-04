@@ -1287,6 +1287,7 @@ graph LR
     _extract --> office
     _extract --> pdf_pass
     _extract --> text_format
+    _extract --> safe_regex
     _html_common --> limits
     charset --> safe_regex
     css_match --> css_select

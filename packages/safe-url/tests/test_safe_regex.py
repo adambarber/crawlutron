@@ -88,3 +88,18 @@ def test_match_bounded_timeout_is_raised_not_returned():
     compiled = compile_bounded(r"(a+)+$")
     with pytest.raises(RegexTimeout):
         match_bounded(compiled, "a" * 1000 + "b")
+
+
+def test_finditer_timeout_during_iteration_is_a_regex_timeout():
+    """finditer yields lazily, so its timeout fires in the consumer's loop."""
+    compiled = compile_bounded(r"(a+)+$")
+    with pytest.raises(RegexTimeout):
+        for _ in match_bounded(compiled, "a" * 1000 + "b", op="finditer"):
+            pass
+
+
+def test_finditer_yields_every_match_in_order():
+    """The bounded iterator preserves finditer's matches and their order."""
+    compiled = compile_bounded(r"<x>")
+    found = [m.group(0) for m in match_bounded(compiled, "<x>y<x><x>", op="finditer")]
+    assert found == ["<x>", "<x>", "<x>"]

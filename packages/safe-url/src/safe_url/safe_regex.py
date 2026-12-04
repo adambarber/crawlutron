@@ -6,6 +6,8 @@ The implementation lives once, here, in safe_url; core imports it from
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import regex
 
 type BoundedPattern = regex.Pattern[str]
@@ -49,6 +51,14 @@ def compile_bounded[P: (str, bytes)](
         raise UnsafePattern(f"pattern rejected: {error}") from error
 
 
+def _bounded_finditer[T](matches: Iterator[T]) -> Iterator[T]:
+    """Re-raise a mid-iteration timeout as RegexTimeout: finditer yields lazily."""
+    try:
+        yield from matches
+    except TimeoutError as error:
+        raise RegexTimeout(str(error)) from error
+
+
 def match_bounded(
     compiled: regex.Pattern,
     *args,
@@ -60,9 +70,10 @@ def match_bounded(
     (no-match), never hanging. Extra args pass through to the regex method."""
     fn = getattr(compiled, op)
     try:
-        return fn(*args, timeout=timeout, **kwargs)
+        found = fn(*args, timeout=timeout, **kwargs)
     except TimeoutError as error:
         raise RegexTimeout(str(error)) from error
+    return _bounded_finditer(found) if op == "finditer" else found
 
 
 __all__ = [
