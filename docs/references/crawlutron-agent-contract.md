@@ -232,6 +232,7 @@ policy decisions. Current diagnostics may include:
 - `content_metrics`: visible text length, HTML length, link count, frame count, form count, frameset presence, and text-to-HTML ratio.
 - `frames`: legacy `<frame>` / `<iframe>` URLs with normalized URLs, frame names, titles, source URL, host, and same-host flags.
 - `forms`: form method/action/target/name/id metadata and control summaries. Form actions are resolved to normalized URLs, but forms are not submitted automatically.
+- `admission_refusal`, `retryable`, `error_code`: present on every `admission_stalled` row, naming which admission refusal produced it and whether a retry can succeed.
 
 Agents should treat diagnostics as evidence for reviewable policy suggestions,
 not automatic host-policy mutation. A sparse frameset can return HTTP 200 and
@@ -258,6 +259,28 @@ Do not attempt to bypass these terminal or reviewable classifications:
 
 Treat `rendered` plus a useful `quality_score` and content metrics as content
 success. Do not treat HTTP 200 alone as success.
+
+`admission_stalled` is terminal too, for a different reason: the page was never
+dispatched, so there is no challenge to bypass — see below.
+
+### Refused batches (`admission_stalled`)
+
+When admission refuses a batch, every page in it is reported as `admission_stalled`
+instead of being dispatched or silently dropped: those pages were never fetched, so
+the rows ARE the response. Each row carries `diagnostics.admission_refusal`,
+`diagnostics.retryable`, and `diagnostics.error_code = "admission_stalled"`:
+
+- `admission_refusal: "oversize"` — the batch fits no admission lane and
+  `retryable` is `false`: retrying the same batch cannot succeed.
+- `admission_refusal: "stale"` — a resource sensor was stale when the batch was
+  offered and `retryable` is `true`: the gate rechecks, so a retry can be admitted.
+
+Diagnostics of one refused page per reason, measured on this service:
+
+```json
+[{"retryable": false, "error_code": "admission_stalled", "admission_refusal": "oversize"},
+ {"retryable": true, "error_code": "admission_stalled", "admission_refusal": "stale"}]
+```
 
 ## Link and Discovery Boundaries
 
