@@ -44,18 +44,6 @@ def _clock_parts(tree: ast.Module) -> tuple[frozenset[str], frozenset[str]]:
     )
 
 
-@cache
-def _clock_parts(tree: ast.Module) -> tuple[frozenset[str], frozenset[str]]:
-    """Clock roots and names for ``tree``, computed once per tree.
-
-    Roots and names are identical for every module scope; only ``elapsed`` is
-    per-function, so this avoids re-walking the module per function."""
-    return (
-        frozenset(module_roots(tree, "time")),
-        frozenset(from_imports(tree, frozenset({"time"}), ELAPSED_MEMBERS)),
-    )
-
-
 def _clocks(tree: ast.Module) -> Clocks:
     """The clock readings ``tree`` can make and the names it binds to a duration."""
     roots, names = _clock_parts(tree)
