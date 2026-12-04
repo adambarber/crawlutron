@@ -195,6 +195,14 @@ class TestResolveRenderOptions:
         profile = {key: ceiling}
         assert resolve_render_options({"browser_profile": profile}, {}).browser_profile == profile
 
+    @pytest.mark.parametrize("key", ["timeout_seconds", "max_retries"])
+    def test_a_boolean_numeric_knob_is_refused(self, key):
+        """``bool`` is an ``int`` subclass, so ``True`` would otherwise be admitted
+        as the number 1 for a knob that must be a count or a number of seconds.
+        """
+        with pytest.raises(ValueError, match=key):
+            resolve_render_options({key: True}, {})
+
 
 class TestRenderEndpointConsumesResolver:
     """``/v1/render`` is a resolver consumer, keeping its caller-controlled capture."""

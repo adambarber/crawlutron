@@ -7,6 +7,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import cast
 
+import pytest
+
 import crawlutron.admission.admission as admission
 from crawlutron.admission.admission import (
     JobAdmissionContext,
@@ -63,6 +65,17 @@ async def test_fetch_job_sitemap_candidates_delegates_to_container(monkeypatch):
 
     assert result == []
     assert container.calls == [("https://example.test/sitemap.xml", context.timeout_seconds)]
+
+
+@pytest.mark.parametrize("root", ["not a url", "ftp://example.test/root", "file:///etc/passwd"])
+async def test_an_invalid_root_is_refused_with_no_candidates(root):
+    """A garbage root is a refusal, never a raise: no ValueError escapes the door
+    and nothing reaches the container's FETCH bound."""
+    context = _context()
+    container = _FetchContainer(run_op=True)
+
+    assert await fetch_job_sitemap_candidates(root, context, container) == []
+    assert container.calls == []
 
 
 async def test_candidates_arrive_only_after_container_fetch_returns(monkeypatch):
