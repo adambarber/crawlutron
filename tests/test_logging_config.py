@@ -128,3 +128,54 @@ def test_secret_extra_stays_masked():
 
     assert "supersecret123" not in rendered
     assert "[REDACTED]" in rendered
+
+
+_CREDENTIAL_URL = "https://user:hunter2@host/x"
+
+
+def _logged_exception(log_file, exc: BaseException) -> str:
+    """Raise ``exc`` through the idiomatic door; return its rendered exception field."""
+    try:
+        raise exc
+    except type(exc):
+        logging.getLogger("crawlutron.test").exception("probe_failed")
+    field = _last_record(log_file)["exception"]
+    assert isinstance(field, str)
+    return field
+
+
+def test_exception_userinfo_is_masked(service_sink):
+    """A credential URL inside an exception never reaches the JSON exception field."""
+    rendered = _logged_exception(service_sink, ValueError(f"fetch failed for {_CREDENTIAL_URL}"))
+
+    assert "hunter2" not in rendered
+    assert "[REDACTED]@host" in rendered
+
+
+def test_exception_secret_query_value_is_masked(service_sink):
+    """A secret-named query value inside an exception is masked."""
+    rendered = _logged_exception(service_sink, OSError("fetch failed for https://host/x?token=abc123"))
+
+    assert "abc123" not in rendered
+    assert "token=[REDACTED]" in rendered
+
+
+def test_exception_url_path_secret_stays_visible_today(service_sink):
+    """Pinned today's behaviour: the shared door cannot classify a PATH secret.
+
+    Path vocabulary is unbounded, so this pins the gap rather than masking it.
+    """
+    rendered = _logged_exception(service_sink, OSError("fetch failed for https://host/sk_live_abc123"))
+
+    assert "/sk_live_abc123" in rendered
+
+
+def test_plain_traceback_renders_in_full(service_sink):
+    """No secret: newlines, file:line and the exception type all survive."""
+    rendered = _logged_exception(service_sink, KeyError("missing-key"))
+    lines = rendered.splitlines()
+
+    assert lines[0] == "Traceback (most recent call last):"
+    assert 'File "' in lines[1]
+    assert "line " in lines[1]
+    assert lines[-1] == "KeyError: 'missing-key'"

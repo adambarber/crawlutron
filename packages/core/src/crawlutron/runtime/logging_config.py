@@ -12,6 +12,7 @@ import os
 from datetime import UTC, datetime
 
 from crawlutron.safety.json_safe import json_default
+from safe_url.url_redaction import redact_urls_in_text
 
 _RESERVED_LOGRECORD_ATTRS = {
     "name",
@@ -52,7 +53,11 @@ class _JsonFormatter(logging.Formatter):
             "message": record.getMessage(),
         }
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+            # The same URL door the rest of the codebase logs through, applied per line
+            # so traceback structure (file:line, exception type) survives.
+            payload["exception"] = "\n".join(
+                redact_urls_in_text(line) for line in self.formatException(record.exc_info).split("\n")
+            )
         # Extras reach the one chokepoint below, never a per-extra probe.
         for key, value in record.__dict__.items():
             if key in _RESERVED_LOGRECORD_ATTRS or key.startswith("_"):
