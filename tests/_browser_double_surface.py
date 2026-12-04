@@ -16,6 +16,24 @@ from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
 _PROTOCOL_HOME = APP_ROOT / "transport" / "render_page.py"
 _PAGE_DOUBLE_HOME = REPO_ROOT / "tests" / "_browser_page_doubles.py"
 
+#: Browser-family stand-in law (#844): each fake carries every member of the production
+#: Protocol it stands in for; both table ends are read off the live AST by the callers.
+_FAKE_STANDINS = {
+    "BrowserFakePage": "RenderPage",
+    "ScriptedPage": "RenderPage",
+    "FakePageContext": "GuardContext",
+}
+
+#: Protocols no tests-side double covers completely, each with the evidence why; the
+#: roster is asserted disjoint from these rows, so landing a double retires one.
+_NO_DOUBLE = {
+    "PageElement": (
+        "no double declares all four members: test_browser_features.py FakeElement has "
+        "scroll_into_view_if_needed and screenshot, test_browser_blocking.py _Clickable has "
+        "is_visible and click; the two element fakes drive a verb each, never the Protocol"
+    ),
+}
+
 
 def _member_names(node: ast.ClassDef) -> frozenset[str]:
     """The members one class body declares: annotations, defs, and the ``self.X``
