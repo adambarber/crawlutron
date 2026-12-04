@@ -285,9 +285,8 @@ async def _dispatch_method(
 
 
 def _log_request_failure(method: JsonValue, request_id: int | str, exc: Exception) -> None:
-    """Log one redacted record for an unhandled request exception."""
-    # Plain call, not logger.exception: exc_info would log raw exception text (#1375).
-    logger.error(
+    """Log one redacted record, traceback included, for an unhandled request exception."""
+    logger.exception(
         "mcp_request_failed",
         extra={
             "method": redact_urls_in_text(str(method)),

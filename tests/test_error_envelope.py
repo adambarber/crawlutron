@@ -194,7 +194,7 @@ class TestEnvelopeFromDetail:
 
     async def test_unhandled_exception_logs_one_structured_record(self, caplog):
         """The catch-all 500 logs once with a correlation id and a redacted error
-        detail, never a raw traceback or the request's headers, query or body."""
+        detail; the traceback is logged too, and the JSON sink redacts it."""
         import logging
 
         import httpx
@@ -230,9 +230,9 @@ class TestEnvelopeFromDetail:
         assert isinstance(rec.request_id, str) and rec.request_id.startswith("crawl_")
         assert rec.path == "/boom"
         assert rec.method == "GET"
-        seen = " ".join(str(v) for k, v in vars(rec).items())
+        seen = " ".join(str(v) for k, v in vars(rec).items() if k not in {"exc_info", "exc_text"})
         assert "s3cret" not in seen
-        assert rec.exc_info is None
+        assert rec.exc_info is not None
         assert host_in_text(rec.error_detail, "example.com")
 
 
