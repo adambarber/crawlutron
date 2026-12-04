@@ -244,19 +244,27 @@ class LoopBoundPooledClient:
             return self._rebuild(settings, current)
 
     async def shutdown(self) -> None:
-        """Release the pooled client and the queued superseded clients: the
-        queue MUST empty here, or a sync reset later sees it non-empty and
-        tries to host a fresh loop on a thread whose loop still runs."""
+        """Release the pooled client and the queued superseded clients.
+
+        Each reference is cleared only after its close returns: a cancellation
+        lands inside the await, and the slot must still name what it did not close.
+        """
         while True:
             with PENDING_CLIENT_CLOSE_LOCK:
                 if not PENDING_CLIENT_CLOSE:
                     break
                 client = PENDING_CLIENT_CLOSE.pop(0)
-            await safe_aclose(client)
+            try:
+                await safe_aclose(client)
+            except BaseException:
+                with PENDING_CLIENT_CLOSE_LOCK:
+                    PENDING_CLIENT_CLOSE.insert(0, client)
+                raise
         current = self.current
-        self._set_current(None)
         if current is not None:
             await safe_aclose(current)
+            if self.current is current:
+                self._set_current(None)
 
 
 class _PooledHttpClient:
@@ -424,9 +432,7 @@ def _reset() -> None:
         discard_if_unowned_loop(close_async_http_client, "_DEFAULT_HTTP_CLIENT", globals(), reset=True)
     # Failed rebuild can leave current=None with a queued superseded client;
     # close it instead of dropping it (socket-leak family).
-    with PENDING_CLIENT_CLOSE_LOCK:
-        queued = bool(PENDING_CLIENT_CLOSE)
-    if queued:
+    if PENDING_CLIENT_CLOSE:
         try:
             running = asyncio.get_running_loop() is not None
         except RuntimeError:
@@ -457,14 +463,22 @@ def swap_pooled_builders(
 ) -> Generator[None]:
     """Rebind the given pooled singletons' builders, restored on the way out.
 
-    The builders are the one part of the pools a caller can legitimately
-    supply; the previous builder returns when the block exits, even on error.
+    The builders are the one part of the pools a caller can legitimately supply;
+    the builder and the client installed at entry both return when the block exits.
     """
-    saved = [(singleton, singleton.build) for singleton, _ in swaps]
+    saved = [(singleton, singleton.build, singleton.current) for singleton, _ in swaps]
     for singleton, builder in swaps:
         singleton.build = builder
     try:
         yield
     finally:
-        for singleton, original in saved:
+        for singleton, original, installed in saved:
             singleton.build = original
+            if singleton.current is not installed:
+                substituted = singleton.current
+                # A client the block closed mid-flight is a cleared slot; reinstalling it
+                # would hand every later caller a dead pooled client.
+                if installed is None or not singleton.is_closed(installed):
+                    singleton._set_current(installed)
+                    if substituted is not None:
+                        singleton._supersede(substituted)

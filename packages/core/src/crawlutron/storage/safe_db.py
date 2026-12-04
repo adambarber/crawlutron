@@ -6,7 +6,7 @@ import asyncio
 import sqlite3
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import cast
@@ -331,6 +331,18 @@ def read_txn_depth() -> int:
     return getattr(_READ_TXN, "depth", 0)
 
 
+def read_closed_as[T](read: Callable[[], T], closed: T) -> T:
+    """Run one probe read, answering ``closed`` when the store is already closed.
+
+    A teardown probe runs after the test that closed the store, so a closed
+    connection must read as empty instead of raising out of the reset sweep.
+    """
+    try:
+        return read()
+    except StoreClosed:
+        return closed
+
+
 def assert_data_version_stable(conn: sqlite3.Connection, before: int) -> None:
     """Raise ReadRejected if data_version changed since `before` was captured."""
     after = read_data_version(conn)
@@ -369,6 +381,7 @@ __all__ = [
     "assert_off_main_thread",
     "in_txn",
     "read_data_version",
+    "read_closed_as",
     "read_txn_depth",
     "txn_read",
     "txn_write",

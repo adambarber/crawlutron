@@ -42,20 +42,29 @@ async def _abort_handlers(server: ProxyServer) -> None:
 
 
 def reset_egress_proxy() -> None:
-    """Drop the listener; the dedicated loop stays reusable for the next build."""
-    global _loop, _server, _url
+    """Drop the listener once its close returned; the loop stays reusable.
+
+    The globals are cleared AFTER the close, so a drain still in flight keeps
+    the process's own sidecar visible to ``has_any_process_state`` (#1777).
+    """
+    global _server, _url
     with _lock:
         loop, server = _loop, _server
-        _server, _url = None, None
-    if server is None or loop is None or not server.is_live:
+    if server is None or loop is None:
+        with _lock:
+            _server, _url = None, None
         return
     try:
         asyncio.run_coroutine_threadsafe(server.aclose(), loop).result(timeout=_RESET_CLOSE_TIMEOUT)
     except TimeoutError:
         # The creating loop owns every socket; force the abort there, never
-        # from this thread, and never by swallowing the timeout.
+        # from this thread, and keep the sidecar installed until it drains.
         _LOGGER.warning("egress proxy reset aborted its handlers on the creating loop")
         asyncio.run_coroutine_threadsafe(_abort_handlers(server), loop)
+        return
+    with _lock:
+        if _server is server:
+            _server, _url = None, None
 
 
 def egress_proxy_url(policy: HostPolicy, settings: CrawlerSettings | None = None) -> str:
@@ -87,7 +96,7 @@ def has_egress_proxy() -> bool:
 
 
 def _has() -> bool:
-    """Whether the dedicated-loop listener is still held."""
+    """Whether the sidecar is held or still draining."""
     return _server is not None
 
 

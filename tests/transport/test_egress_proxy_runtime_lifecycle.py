@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import threading
 
+import pytest
+
 from crawlutron.runtime import process_state
 from crawlutron.transport import egress_proxy_runtime
+from crawlutron.transport.egress_proxy import ProxyServer
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
 _EGRESS_OWNER = "crawlutron.transport.egress_proxy"
@@ -79,3 +82,55 @@ def test_registry_sweep_closes_its_own_runtime_proxy(monkeypatch) -> None:
     assert not held
     assert not created[0].is_serving()
     _assert_closed_off_main(observed)
+
+
+def _start_captured(monkeypatch: pytest.MonkeyPatch) -> list[ProxyServer]:
+    """Start the real sidecar and return the server the runtime installed."""
+    captured: list[ProxyServer] = []
+    real_serve = egress_proxy_runtime.serve_proxy
+
+    async def capture(**kwargs) -> ProxyServer:
+        server = await real_serve(**kwargs)
+        captured.append(server)
+        return server
+
+    monkeypatch.setattr(egress_proxy_runtime, "serve_proxy", capture)
+    egress_proxy_runtime.egress_proxy_url(UNRESTRICTED_HOST_POLICY)
+    return captured
+
+
+def test_the_sidecar_is_cleared_only_after_its_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutant: clearing the globals first makes a mid-close sidecar invisible."""
+    seen: list[bool] = []
+    real_aclose = ProxyServer.aclose
+    captured = _start_captured(monkeypatch)
+    target = captured[0]
+
+    async def observing_aclose(self: ProxyServer) -> None:
+        if self is target:
+            seen.append(process_state.owner_has_state(_RUNTIME_OWNER))
+        await real_aclose(self)
+
+    monkeypatch.setattr(ProxyServer, "aclose", observing_aclose)
+    egress_proxy_runtime.reset_egress_proxy()
+    assert seen == [True], "the sidecar was cleared before its close returned"
+    assert not process_state.owner_has_state(_RUNTIME_OWNER)
+
+
+def test_a_reset_that_timed_out_leaves_the_sidecar_visible(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutant: a timed-out reset drops the sidecar and reports the process clean."""
+    real_aclose = ProxyServer.aclose
+    captured = _start_captured(monkeypatch)
+    target = captured[0]
+
+    async def failing_aclose(self: ProxyServer) -> None:
+        if self is target:
+            raise TimeoutError("the drain did not return in time")
+        await real_aclose(self)
+
+    monkeypatch.setattr(ProxyServer, "aclose", failing_aclose)
+    egress_proxy_runtime.reset_egress_proxy()
+    assert process_state.owner_has_state(_RUNTIME_OWNER), "a timed-out drain was reported clean"
+    monkeypatch.setattr(ProxyServer, "aclose", real_aclose)
+    egress_proxy_runtime.reset_egress_proxy()
+    assert not process_state.owner_has_state(_RUNTIME_OWNER), "the retried reset never cleared it"

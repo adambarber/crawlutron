@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from crawlutron.runtime import process_state
 from crawlutron.transport import egress_proxy_runtime
 from crawlutron.transport.egress_proxy import ProxyServer, serve_proxy
 from tests._assertions import resolves_in_sequence
@@ -187,3 +188,42 @@ def test_runtime_reset_reaps_a_live_tunnel(monkeypatch: pytest.MonkeyPatch) -> N
         client.close()
         listener.close()
         egress_proxy_runtime.reset_egress_proxy()
+
+
+_OWNER = "crawlutron.transport.egress_proxy"
+_RUNTIME = "crawlutron.transport.egress_proxy_runtime"
+
+
+async def test_the_guard_reports_a_relay_that_outlived_its_listener(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutant: a guard that reads only listeners calls a live relay clean."""
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    upstream: list[asyncio.StreamWriter] = []
+    async with _stalled_origin(upstream) as origin_port:
+        server = await serve_proxy(policy=UNRESTRICTED_HOST_POLICY, dial=_dial_to(origin_port))
+        reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
+        try:
+            writer.write(CONNECT)
+            await writer.drain()
+            assert (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)).startswith(b"HTTP/1.1 200")
+            await await_until(lambda: server.active_handlers == 1, "the relay to be tracked")
+            process_state.reset_all_process_state()
+            assert not server.is_live
+            assert server.active_handlers == 1, "the reset dropped a relay it did not close"
+            assert process_state.owner_has_state(_OWNER), "the guard called a live relay clean"
+            await await_until(lambda: server.active_handlers == 0, "the relay to drain after its abort")
+            assert not process_state.owner_has_state(_OWNER)
+        finally:
+            writer.close()
+            await server.aclose()
+
+
+async def test_the_guard_sees_the_process_sidecar() -> None:
+    """Kills mutant: a probe reading one owner calls a running sidecar clean."""
+    assert not process_state.owner_has_state(_RUNTIME)
+    egress_proxy_runtime.egress_proxy_url(UNRESTRICTED_HOST_POLICY)
+    try:
+        assert process_state.owner_has_state(_RUNTIME), "the sidecar the process runs was invisible"
+        assert not process_state.owner_has_state(_OWNER), "the proxy owner claimed a foreign-loop listener"
+    finally:
+        egress_proxy_runtime.reset_egress_proxy()
+    assert not process_state.owner_has_state(_RUNTIME), "a dropped sidecar stayed visible to the guard"
