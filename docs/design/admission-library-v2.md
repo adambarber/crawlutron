@@ -261,7 +261,8 @@ The floor and the hard memory ceiling can conflict. The decision, decisive:
   flight**. "Can fit" = `ceiling_lane >= 1 and free//cost_lane >= 1` (defined
   once above). A zero-want lane never satisfies the predicate — but the
   **wanted** lanes decide it. A HEAVY-only `Want` (`_bucket_tasks_by_tier`
-  yields `browser_jobs` with empty `http_jobs`, `request_pipeline.py:316-322`)
+  yields `browser_jobs` with empty `http_jobs`, `_bucket_tasks_by_tier`
+  (`request_pipeline.py:296`))
   at `free = 600 MiB` (HEAVY cost 700 MiB, GENERAL **not wanted**) **raises
   `AdmissionRefused(IdleReason.OVERSIZE)`**: GENERAL being un-wanted does not
   "fit" the request, and the one wanted lane, HEAVY, has `min(ceiling_heavy,
@@ -296,7 +297,7 @@ The floor and the hard memory ceiling can conflict. The decision, decisive:
   loop-lag dispatch-curve delta without changing its semantics.
 - `LaneId` — `GENERAL` (HTTP), `HEAVY` (browser). Closed `StrEnum`.
   Crawlutron maps HTTP→GENERAL, BROWSER→HEAVY *at the seam only*
-  (`_bucket_tasks_by_tier` (`request_pipeline.py:292-308`)), never inside the
+  (`_bucket_tasks_by_tier` (`request_pipeline.py:296`)), never inside the
   kernel.
 
 Both enums export `members()` / `from_value()` doors for the
@@ -757,8 +758,8 @@ bytes are summed across lanes against the one hard budget).
 
 ### 5.3 Per-lane split and the HEAVY minimum (P0-6, resolved)
 A total-only floor starves the expensive HEAVY lane (GENERAL 48 MiB vs HEAVY
-700 MiB; today `_dispatch_paced` gives saturated HEAVY only browser_jobs[:1]
-(`request_pipeline.py:348`). v2 makes the floor **per-lane**, not total-only:
+700 MiB; today `_dispatch_paced` (`request_pipeline.py:323`) gives saturated HEAVY
+only browser_jobs[:1]. v2 makes the floor **per-lane**, not total-only:
 
 - `LaneSpec.ceiling` is per-lane (GENERAL ceiling = `max_http_concurrency`,
   HEAVY ceiling = `max_browser_concurrency`, the legacy
@@ -1142,7 +1143,7 @@ and must stay green through the seam migration.
 | P0-3 lease/release | Every `Granted` carries a lease; exactly-once idempotent, scoped, cancellation-safe, wrong-gate rejected; no TTL/fencing in v1 | Fencing undefined → double accounting; idempotent scope handles success/exception/cancel |
 | P0-4 concurrency | `admit` sync/nonblocking/atomic under a state lock; no external code/I/O under lock; versioned wakeup closes lost-wakeup; `Idle` reasons retryable vs terminal | Stateless→stateful model must be pinned; threads safe, events before wait not lost |
 | P0-5 scale law | `scale()` = today's `batch_scale` as typed Ratio→Scale; `headroom` = `1-usage` (hard-relative); monotonicity gate-able | Legacy `batch_scale` (pressure_memory.py:81-97) is the law; `headroom` one definition, not two |
-| P0-6 per-lane split | Per-lane floors + HEAVY minimum ≥1 when one fits; floor-vs-want clamp `min(want,floor)` | the first HEAVY slot (`request_pipeline.py:346-348`) shows total-only floors starve HEAVY |
+| P0-6 per-lane split | Per-lane floors + HEAVY minimum ≥1 when one fits; floor-vs-want clamp `min(want,floor)` | the first HEAVY slot (`_dispatch_paced` (`request_pipeline.py:323`)) shows total-only floors starve HEAVY |
 | P0-7 capacity/cost | `capacity_lane = min(scale_slots, ceiling, want_lane, free//cost)`; free recomputed per admit; `Cost(memory_bytes: Bytes)` | Cost is a byte quantity; a unitless `int` is a category error |
 | P0-8 yield ownership | Gate-side, internal, one `_wait_for_progress()`; `paced`→telemetry | One wait site; caller never sleeps; no caller-side park |
 | P0-9 gauge failure | Raising gauge → hard-saturated (fail-closed); propagate nothing | Fail-closed doctrine; safe and recoverable |
