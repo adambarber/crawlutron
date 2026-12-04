@@ -42,6 +42,14 @@ run = "if [ -L .venv ]; then rm .venv; fi && uv sync --frozen --extra dev"
 # still looks green. Installs both stages explicitly (pre-commit install alone
 # covers only pre-commit, not commit-msg).
 
+# Every subagent works in a .hardstand/ worktree, and AGENTS.md is gitignored so
+# it never follows the checkout. Without this step a lane runs with ZERO project
+# doctrine -- measured: 0 of 70 worktrees had it. Symlink from the parent so an
+# edit to the doctrine reaches every worktree at once, no copy to drift.
+[[setup]]
+name = "link-agents-doctrine"
+run = "ln -sfn ../../AGENTS.md AGENTS.md"
+
 [[setup]]
 name = "install-git-hooks"
 run = ".venv/bin/pre-commit install --hook-type commit-msg --hook-type pre-commit"

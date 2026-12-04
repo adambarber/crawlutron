@@ -1,0 +1,2 @@
+# Generated documents are rendered by a pre-commit hook (generated-docs), not
+# merged by hand. See scripts/fix_generated_docs_hook.py.

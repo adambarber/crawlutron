@@ -606,6 +606,7 @@ with `422`.
 ├── packages/safe-url/src/safe_url/  # URL admission, host policy, SSRF classification
 ├── packages/sdk/src/crawlutron_sdk/  # client SDK mirroring the REST wire surface
 ├── .dockerignore  # paths excluded from the Docker build context
+├── .gitattributes  # declares no attributes; points at the generated-docs renderer
 ├── .dockerseed  # alternate Docker image build entrypoint
 ├── .env.example  # template for local environment variables
 ├── .github/  # CI, CodeQL and the repo's own workflow gates

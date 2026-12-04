@@ -18,6 +18,7 @@ FENCE = "```"
 #: appears here; set equality with the tree side is enforced by the layout doc test.
 _ROOT_ENTRIES: tuple[tuple[str, str], ...] = (
     (".dockerignore", "paths excluded from the Docker build context"),
+    (".gitattributes", "declares no attributes; points at the generated-docs renderer"),
     (".dockerseed", "alternate Docker image build entrypoint"),
     (".env.example", "template for local environment variables"),
     (".github/", "CI, CodeQL and the repo's own workflow gates"),
