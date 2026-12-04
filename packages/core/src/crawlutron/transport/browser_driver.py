@@ -295,9 +295,7 @@ class BrowserDriver:
                         raise
                     # Named here, at the one place a browser is brought up: the static
                     # text keeps host/path/credential detail off the classified error.
-                    raise BrowserLaunchFailed(
-                        f"browser launch failed: {type(error).__name__}"
-                    ) from error
+                    raise BrowserLaunchFailed(f"browser launch failed: {type(error).__name__}") from error
                 self._browser = browser
                 self._browser_cm = cm
                 self._browser_reused = False
