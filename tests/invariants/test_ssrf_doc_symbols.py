@@ -403,24 +403,46 @@ def test_citation_floor_table_covers_exactly_citation_documents() -> None:
     assert set(_CITATION_FLOORS) == set(docs), f"floors {set(_CITATION_FLOORS)} != docs {set(docs)}"
 
 
+def _below_floor(doc: str, text: str) -> int:
+    """How many attributions short of the doc's pinned floor the text stands."""
+    return _CITATION_FLOORS[doc] - len(citations(text))
+
+
 def test_citation_document_floor_is_pinned_count() -> None:
     """Every doc keeps at least its pinned restored count; floor never moves."""
     for doc in citation_documents():
-        floor = _CITATION_FLOORS[doc]
-        count = len(citations(read_file_text(REPO_ROOT / doc)))
-        assert count >= floor, f"{doc} keeps {count} citation(s), below the pinned floor of {floor}"
+        assert _below_floor(doc, read_file_text(REPO_ROOT / doc)) <= 0, (
+            f"{doc} is below its pinned floor of {_CITATION_FLOORS[doc]}"
+        )
+
+
+def _strip_attributions(text: str, wanted: int) -> str:
+    """The text with its first ``wanted`` attributions rewritten as bare symbols."""
+    kept = text
+    for symbol, location, span in citations(text):
+        if wanted == 0:
+            break
+        written = str(span[0]) if len(span) == 1 else f"{span[0]}-{span[-1]}"
+        form = f"`{symbol}` (`{location}:{written}`)"
+        if form not in kept:
+            continue
+        kept = kept.replace(form, symbol, 1)
+        wanted -= 1
+    assert wanted == 0, f"only stripped part of the evidence: {wanted} attribution(s) survived"
+    return kept
 
 
 def test_citation_floor_fires_on_partial_loss() -> None:
-    """One removed citation drops below the pinned floor."""
+    """Removal down to one below the pinned floor is the loss the floor must catch.
+
+    The floor bounds loss, never growth: an extra attribution is not a regression.
+    """
     doc = "docs/design/admission-library-v2.md"
     restored = read_file_text(REPO_ROOT / doc)
-    floor = _CITATION_FLOORS[doc]
     base = len(citations(restored))
-    assert base >= floor, "restored document must be at or above its floor"
-    one_less = restored.replace("`admit_recursive_batch` (`recursive.py:166`)", "admit_recursive_batch", 1)
-    assert len(citations(one_less)) == base - 1, "exactly one citation removed"
-    assert len(citations(one_less)) < floor, "partial loss must fall below the floor"
+    assert base >= _CITATION_FLOORS[doc], "restored document must be at or above its floor"
+    stripped = _strip_attributions(restored, base - _CITATION_FLOORS[doc] + 1)
+    assert _below_floor(doc, stripped) == 1, "partial loss must fall one below the floor"
 
 
 def test_content_pin_matches_live_recursive_line() -> None:
