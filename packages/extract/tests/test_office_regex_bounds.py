@@ -97,6 +97,21 @@ LAZY_TAIL_MUTANT: dict[str, str] = {
     "_XML_DECL_RE": r"(?s)<?xml.*?\?>",
 }
 
+#: Repeated unit, final complete unit, and the lazy tail that crosses every unit.
+CROSSING_UNIT: dict[str, tuple[str, str, str]] = {
+    "_MANIFEST_ITEM_RE": ("<item", " />", r"(?s)<item.*?/>"),
+    "_TAG_RE": ("<p", "<p>", r"(?s)<.*?>"),
+    "_SST_TEXT_RE": ("<t", "<t>x</t>", r"(?s)<t.*?</t>"),
+    "_WT_TEXT_RE": ("<w:t", "<w:t>x</w:t>", r"(?s)<w:t.*?</w:t>"),
+    "_SPINE_ITEMREF_RE": ("<itemref", '<idref="c1">', r'(?s)<itemref.*?idref="([^"]+)"'),
+}
+
+#: Rows whose honest body cannot match at all: the attribute must sit inside one tag.
+HONEST_NO_MATCH: frozenset[str] = frozenset({"_SPINE_ITEMREF_RE"})
+
+#: Long enough that a crossing tail leaves an offset far from the bound.
+_CROSSING_SIZE = 200
+
 #: Pre-fix pattern per row, kept as the instrument's own failing input (mutation proof).
 BASE_MUTANT: dict[str, str] = {
     "_WT_TEXT_RE": r"<w:t[^>]*>([^<]*)</w:t>",
@@ -242,6 +257,57 @@ def test_each_completed_head_row_reds_on_a_lazy_tail(name):
     unit, _size = COMPLETED_HEAD[name]
     with pytest.raises(RegexTimeout):
         match_bounded(compile_bounded(LAZY_TAIL_MUTANT[name]), unit * _MUTANT_SIZE, timeout=_MUTANT_SECONDS)
+
+
+def _assert_match_stays_in_final_unit(
+    name: str, pattern: BoundedPattern, text: str, unit: str, closer: str
+) -> None:
+    """The leftmost match may not reach back into an earlier unit.
+
+    Proves the body cannot consume a unit; lookarounds, backreferences and nested
+    quantifiers stay covered by the deadline proofs, not here.
+    """
+    found = match_bounded(pattern, text, timeout=_DEADLINE_SECONDS)
+    start = None if found is None else found.start()
+    if name in HONEST_NO_MATCH:
+        assert start is None, f"{name}: crossed a tag boundary at {start}"
+        return
+    assert start is not None, f"{name}: no match in a body whose final unit is complete"
+    bound = len(text) - len(unit) - len(closer)
+    assert start >= bound, f"{name}: leftmost match at {start} in a {len(text)}-char body, bound {bound}"
+
+
+@pytest.mark.parametrize("name", sorted(CROSSING_UNIT))
+def test_each_office_pattern_leaves_its_match_in_the_final_unit(name):
+    """A repeated unit cannot consume its neighbour: the match sits in the last one."""
+    unit, closer, _mutant = CROSSING_UNIT[name]
+    _assert_match_stays_in_final_unit(name, _pattern(name), unit * _CROSSING_SIZE + closer, unit, closer)
+
+
+@pytest.mark.parametrize("name", sorted(CROSSING_UNIT))
+def test_each_crossing_row_reds_on_the_offset_for_its_lazy_tail(name):
+    """Mutation proof: a ``.*?`` tail matches from offset 0 on the same body."""
+    unit, closer, mutant = CROSSING_UNIT[name]
+    text = unit * _CROSSING_SIZE + closer
+    with pytest.raises(AssertionError):
+        _assert_match_stays_in_final_unit(name, compile_bounded(mutant), text, unit, closer)
+
+
+def test_a_partial_or_absent_match_reds_the_offset_not_a_timeout():
+    """A prefix match reds the offset; a wrong closer reds the absent-match guard."""
+    unit, closer, _mutant = CROSSING_UNIT["_WT_TEXT_RE"]
+    text = unit * _CROSSING_SIZE + closer
+    with pytest.raises(AssertionError, match="leftmost match at 0"):
+        _assert_match_stays_in_final_unit("_WT_TEXT_RE", compile_bounded(r"<w:t"), text, unit, closer)
+    with pytest.raises(AssertionError, match="no match"):
+        _assert_match_stays_in_final_unit(
+            "_WT_TEXT_RE", compile_bounded(r"<w:t[^<>]*>([^<]*)</wt>"), text, unit, closer
+        )
+
+
+def test_the_no_match_row_is_a_crossing_row():
+    """A no-match expectation on an unmeasured row would be silently dead."""
+    assert HONEST_NO_MATCH <= set(CROSSING_UNIT)
 
 
 def test_the_flood_reds_on_the_regex_scan_the_cursor_replaced():
