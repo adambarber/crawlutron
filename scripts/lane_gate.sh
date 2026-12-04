@@ -21,8 +21,13 @@ TABLE, COLUMNS, FIELD = "kv", ("key", "value"), "state"
 TASK_KINDS = frozenset({"active", "retained"})
 #: Token kinds are delivery and intent bookkeeping, not tasks, so they carry no lifecycle.
 TOKEN_KINDS = frozenset({"delivered", "intent"})
+#: The kinds this gate understands; classification is membership, never an id's shape.
+KNOWN_KINDS = TASK_KINDS | TOKEN_KINDS
+#: What a key that names no known kind is reported as, so the failure states its meaning.
+NO_KIND = "<no kind segment>"
+#: What an active record with neither label column is reported as.
+NO_AGENT = "<unlabelled active task>"
 ACTIVE = frozenset({"active", "running"})
-HEXDIGITS = frozenset("0123456789abcdef")
 
 
 def fail(reason: str) -> int:
@@ -51,14 +56,23 @@ def _schema(conn: sqlite3.Connection) -> tuple[str, ...] | str:
     return columns
 
 
+def _grammar(segments: list[str]) -> int:
+    """Where a kind sits: 0 with no version segment, else 1 for v3 and 2 for v4 and up."""
+    head = segments[0] if segments else ""
+    digits = head[1:]
+    if not (head[:1] == "v" and digits.isascii() and digits.isdigit() and len(digits) <= 2):
+        return 0
+    return 1 if int(digits) < 4 else 2
+
+
 def _kind(key: str) -> str:
-    """The record kind, taken from its own segment rather than the key's whole shape."""
+    """The first segment naming a known kind; an unknown one is named where its grammar puts it."""
     segments = [segment for segment in key[len(LEDGER) :].split("/") if segment]
-    if segments and segments[0][:1] == "v" and segments[0][1:].isdigit():
-        segments = segments[1:]
-    if segments and len(segments[0]) >= 32 and set(segments[0]) <= HEXDIGITS:
-        segments = segments[1:]
-    return segments[0] if segments else "?"
+    known = next((segment for segment in segments if segment in KNOWN_KINDS), None)
+    if known is not None:
+        return known
+    offset = _grammar(segments)
+    return segments[offset] if len(segments) > offset else NO_KIND
 
 
 try:
@@ -102,7 +116,7 @@ for key, value in rows:
     tasks += 1
     state = record[FIELD]
     if isinstance(state, str) and state.strip().lower() in ACTIVE:
-        active.append(str(record.get("agentLabel") or record.get("agentName") or "?"))
+        active.append(str(record.get("agentLabel") or record.get("agentName") or NO_AGENT))
 
 shape = f"schema verified: {TABLE}[{', '.join(schema)}]"
 if not rows:

@@ -189,6 +189,71 @@ def test_lane_gate_names_a_missing_ledger_table(tmp_path: Path) -> None:
     assert "missing" in completed.stdout, completed.stdout
 
 
+def test_lane_gate_classifies_a_short_non_hex_id_segment(tmp_path: Path) -> None:
+    """A v4 key whose id segment is short and non-hex names its kind, never the id."""
+    database = _store(
+        tmp_path / "opencode.db",
+        {"v4/ses_ab12/active/ses_x": {"state": "active", "agentLabel": "x"}},
+    )
+    completed = _lane_gate(database)
+    assert "1/8 active" in completed.stdout, completed.stdout
+    assert "FAILED" not in completed.stdout, completed.stdout
+
+
+def test_lane_gate_classifies_an_id_segment_carrying_separators(tmp_path: Path) -> None:
+    """An id segment holding ``-`` or ``_`` is still not mistaken for the record kind."""
+    database = _store(
+        tmp_path / "opencode.db",
+        {"v4/run-42_a/active/ses_x": {"state": "active", "agentLabel": "x"}},
+    )
+    completed = _lane_gate(database)
+    assert "1/8 active" in completed.stdout, completed.stdout
+    assert "FAILED" not in completed.stdout, completed.stdout
+
+
+def test_lane_gate_reds_a_genuinely_unknown_kind(tmp_path: Path) -> None:
+    """A kind outside the gate's vocabulary is a schema fault and must be named as one."""
+    database = _store(
+        tmp_path / "opencode.db",
+        {f"v4/{'a' * 64}/queued/ses_x": {"state": "queued", "agentLabel": "x"}},
+    )
+    completed = _lane_gate(database)
+    assert completed.returncode == 1, completed.stdout
+    assert "unrecognised record kind 'queued'" in completed.stdout, completed.stdout
+
+
+def test_lane_gate_ignores_a_unicode_digit_version_segment(tmp_path: Path) -> None:
+    """Non-ASCII digits do not make a version segment, so the first segment is the kind slot."""
+    database = _store(
+        tmp_path / "opencode.db",
+        {f"v\u0664/{'a' * 64}/queued/ses_x": {"state": "queued", "agentLabel": "x"}},
+    )
+    completed = _lane_gate(database)
+    assert completed.returncode == 1, completed.stdout
+    assert "unrecognised record kind 'v\u0664'" in completed.stdout, completed.stdout
+    assert "record kind 'queued'" not in completed.stdout, completed.stdout
+
+
+def test_lane_gate_names_a_key_with_no_kind_segment(tmp_path: Path) -> None:
+    """A key too short to hold a kind is reported by the label that says exactly that."""
+    database = _store(tmp_path / "opencode.db", {"v4/ses_x": {"state": "active"}})
+    completed = _lane_gate(database)
+    assert completed.returncode == 1, completed.stdout
+    assert "unrecognised record kind '<no kind segment>'" in completed.stdout, completed.stdout
+
+
+def test_lane_gate_names_an_active_task_that_carries_no_label(tmp_path: Path) -> None:
+    """An unlabelled active record reads by a named placeholder, never a bare ``?``."""
+    database = _store(
+        tmp_path / "opencode.db",
+        {f"v4/{'a' * 64}/active/ses_x": {"state": "active"}},
+    )
+    completed = _lane_gate(database)
+    assert completed.returncode == 1, completed.stdout
+    assert "FREE SLOTS — <unlabelled active task>" in completed.stdout, completed.stdout
+    assert "none active" not in completed.stdout, completed.stdout
+
+
 def _scratch_repo(root: Path) -> Path:
     """A git repo whose ``origin`` cannot be reached, one level below ``root``."""
     repo = root / "scratch"
