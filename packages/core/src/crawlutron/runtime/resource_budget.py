@@ -6,6 +6,7 @@ named floor and ceiling, so a container and a large host both behave sanely.
 
 from __future__ import annotations
 
+import logging
 import os
 
 from crawlutron.config.env import get_env_float, get_env_int
@@ -30,8 +31,39 @@ __all__ = [
     "worker_count",
 ]
 
+#: One renderer's RSS is a bandwidth, not a free parameter: below the floor is a
+#: units mistake (700 meaning MB reads as 700 bytes), above it is no renderer.
+_BROWSER_RSS_FLOOR_BYTES = 64 * 1024 * 1024
+_BROWSER_RSS_CEILING_BYTES = 4 * 1024 * 1024 * 1024
+
+
+def _bounded_browser_rss(value: int) -> int | None:
+    """Refuse below the floor; clamp above the cap and name the clamp.
+
+    Falling back to the default for an over-cap value would be a silent downgrade:
+    700 MiB derives five renderers where the cap derives one.
+    """
+    if value < _BROWSER_RSS_FLOOR_BYTES:
+        return None
+    if value > _BROWSER_RSS_CEILING_BYTES:
+        logging.getLogger(__name__).warning(
+            "browser_ram_budget_clamped",
+            extra={"env_value": value, "clamped": _BROWSER_RSS_CEILING_BYTES},
+        )
+        return _BROWSER_RSS_CEILING_BYTES
+    return value
+
+
 #: One renderer's RSS: the pool's RAM weight (admission uses its own task weight).
-BROWSER_RSS_BYTES = get_env_int("CRAWLUTRON_BROWSER_RAM_BYTES", 700 * 1024 * 1024)
+#: Below the floor it is refused by name; above the cap it clamps down to it.
+BROWSER_RSS_BYTES = get_env_int(
+    "CRAWLUTRON_BROWSER_RAM_BYTES",
+    700 * 1024 * 1024,
+    lo=_BROWSER_RSS_FLOOR_BYTES,
+    hi=_BROWSER_RSS_CEILING_BYTES,
+    validate=_bounded_browser_rss,
+    validate_event="browser_ram_budget_out_of_range",
+)
 #: The share of the container limit the browser fleet may budget.
 BROWSER_RAM_FRACTION = get_env_float("CRAWLUTRON_BROWSER_RAM_FRACTION", 0.5, lo=0.0, hi=1.0)
 #: A browser fleet floor: one renderer is always affordable, never zero.

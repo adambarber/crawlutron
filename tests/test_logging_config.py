@@ -12,11 +12,12 @@ import sys
 
 import pytest
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.credential import Credential
 from crawlutron.safety.json_safe import json_default
 from crawlutron_rest.api.exceptions import http_exception_handler
 from tests._asgi_request import make_request
-from tests._log_sink import last_record, service_json_sink
+from tests._log_sink import last_record, service_json_sink, sink_text
 from tests.chokepoint_paths import REPO_ROOT
 
 
@@ -294,3 +295,20 @@ def test_plain_record_is_unchanged(service_sink):
         "error_detail": "bad",
         "service": "crawlutron",
     }
+
+
+def test_logging_the_settings_object_never_renders_a_secret(service_sink):
+    """A settings snapshot in an extra must not put a credential in the JSONL sink."""
+    settings = CrawlerSettings.from_mapping(
+        {
+            "CRAWLUTRON_WEBHOOK_SECRET": "webhook-secret-value",
+            "CRAWLUTRON_KEY_ADMIN_TOKEN": "admin-token-value",
+            "CRAWLUTRON_TAVILY_API_KEY": "tavily-key-value",
+        }
+    )
+    logging.getLogger("crawlutron").warning("settings_snapshot", extra={"settings": settings})
+    sink = sink_text(service_sink)
+    assert "webhook-secret-value" not in sink, "the webhook secret reached the log sink"
+    assert "admin-token-value" not in sink, "the admin token reached the log sink"
+    assert "tavily-key-value" not in sink, "the search key reached the log sink"
+    assert "settings_snapshot" in sink

@@ -33,9 +33,14 @@ def service_json_sink(log_file: Path) -> Generator[Path, None, None]:
         root.setLevel(saved_level)
 
 
+def sink_text(log_file: Path) -> str:
+    """The whole JSONL body, for assertions that a value appears nowhere in it."""
+    return log_file.read_text()
+
+
 def records(log_file: Path) -> list[dict[str, object]]:
     """Every JSON record written to ``log_file``, in order."""
-    lines = [line for line in log_file.read_text().splitlines() if line.strip()]
+    lines = [line for line in sink_text(log_file).splitlines() if line.strip()]
     return [json.loads(line) for line in lines]
 
 

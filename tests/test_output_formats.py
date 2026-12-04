@@ -235,9 +235,11 @@ class TestOutputFormatsEdges:
             def __init__(self):
                 self.attr = "value"
 
-        obj = CustomObj()
-        result = json_default(obj)
-        assert result == {"attr": "value"}
+        result = json_default(CustomObj())
+        assert result == {
+            "unserialized_object": "tests.test_output_formats.TestOutputFormatsEdges."
+            "test_serialize_default_fallback.<locals>.CustomObj"
+        }
 
     # One body per shape, named once.
     @pytest.mark.parametrize(
