@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-    "regex==2026.11.19",
+    "regex==2026.11.25",
     "publicsuffixlist==1.1.2.20261101",
 ]
 
