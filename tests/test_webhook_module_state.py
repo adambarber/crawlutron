@@ -6,10 +6,16 @@ apparatus here would recreate the island -- so its absence is pinned.
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable
+from pathlib import Path
 
 from crawlutron.service import webhooks as wm
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import nodes_of
+from tests.chokepoint_walks import calls_named_leaf, nodes_of, trees_under
+
+# The one delivery the POST funnel owns: a second caller means the size-cap and
+# validation story can drift from the funnel.
+PINNED_DELIVERY = frozenset({"deliver_pinned_webhook"})
 
 ISLAND_NAMES = (
     "run_and_deliver_webhook",
@@ -42,24 +48,39 @@ def test_webhook_module_has_no_dependency_wiring_state():
     }
 
 
+def _pinned_delivery_callers(trees: Iterable[tuple[Path, ast.Module]]) -> set[str]:
+    """Every ``file::function`` that calls the pinned delivery, either spelling.
+
+    A bare name and ``module.name(...)`` are the same call; a ``Call.func.id``
+    read sees only the first, so an aliased caller stayed invisible.
+    """
+    callers: set[str] = set()
+    for path, tree in trees:
+        for node in nodes_of(tree):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            if next(calls_named_leaf(node, PINNED_DELIVERY), None) is not None:
+                callers.add(f"{path.name}::{node.name}")
+    return callers
+
+
 def test_deliver_pinned_webhook_is_called_only_from_post_webhook():
     """One POST funnel: only ``post_webhook`` may invoke the pinned delivery -- the
     shape the deleted island violated by composing its own crawl; a second caller
     means the size-cap/validation story can drift from the funnel.
     """
-    repo_root = REPO_ROOT
-    callers: set[str] = set()
-    for path in sorted((repo_root / "packages" / "core" / "src" / "crawlutron").rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in nodes_of(tree):
-            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                continue
-            for inner in nodes_of(node):
-                if isinstance(inner, ast.Call) and getattr(inner.func, "id", "") in {
-                    "deliver_pinned_webhook"
-                }:
-                    callers.add(f"{path.name}::{node.name}")
-    assert callers == {"webhooks.py::post_webhook"}, callers
+    core = REPO_ROOT / "packages" / "core" / "src" / "crawlutron"
+    assert _pinned_delivery_callers(trees_under(core)) == {"webhooks.py::post_webhook"}
+
+
+def test_the_caller_scan_sees_both_a_bare_name_and_a_module_attribute() -> None:
+    """A caller spelled ``wm.deliver_pinned_webhook(x)`` is a caller: the alias was
+    the shape that hid one, and it is the shape ``Call.func.id`` cannot see.
+    """
+    bare = ast.parse("def funnel(x):\n    return deliver_pinned_webhook(x)\n")
+    aliased = ast.parse("def funnel(wm, x):\n    return wm.deliver_pinned_webhook(x)\n")
+    for name, tree in (("bare.py", bare), ("alias.py", aliased)):
+        assert _pinned_delivery_callers([(Path(name), tree)]) == {f"{name}::funnel"}
 
 
 def test_webhook_validation_has_only_the_async_twin():

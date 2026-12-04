@@ -144,14 +144,23 @@ def budget_is_tight(budgets: dict[str, int], read: Metrics, *, subject: str) -> 
 def collection_is_deterministic(
     budgets: dict[str, int], read: Metrics, *, subject: str
 ) -> Callable[[], None]:
-    """The numbers in the budgets came from somewhere; make that somewhere checkable."""
+    """Two doors, one count, and never a loop that iterates nothing.
+
+    An empty table is refused outright. Where a row's walk enumerates entries, the
+    count must equal that walk; an aggregate row (a maximum, not a list) has none.
+    """
     measurement, offenders = read
 
     def assertion_is_deterministic() -> None:
-        for metric in budgets:
-            assert offenders(metric) == offenders(metric), f"{subject}: {metric} offenders not deterministic"
-            assert measurement(metric) == measurement(metric), (
-                f"{subject}: {metric} measurement not deterministic"
+        assert budgets, f"{subject}: no budget rows, so nothing is measured -- the gate is hollow"
+        for metric in sorted(budgets):
+            shown = measurement(metric)
+            found = offenders(metric)
+            if not found:
+                continue  # an aggregate row measures a maximum; it has no list to compare
+            assert shown == len(found), (
+                f"{subject}: {metric}: the measurement says {shown} and the walk lists "
+                f"{len(found)}: " + "; ".join(str(item) for item in found[:5])
             )
 
     return assertion_is_deterministic

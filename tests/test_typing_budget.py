@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
+
 from tests._ratchet import (
     _read,
     budget_is_tight,
@@ -24,6 +26,7 @@ from tests._ratchet import (
 from tests._ratchet import (
     report as ratchet_report,
 )
+from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
 from tests.chokepoint_walks import nodes_of, trees_under
 
@@ -158,11 +161,6 @@ def report() -> None:
     ratchet_report({}, _read((measurement, offenders)), headline=headline)
 
 
-test_collection_is_deterministic = collection_is_deterministic(
-    {}, _read((measurement, offenders)), subject="typing"
-)
-
-
 _SCRIPTS_SEALED = (
     "undeclared record: the scripts tree is sealed at zero (#389) -- declare the "
     "record (TypedDict/model, see scripts/_jscpd_report_types.py) or name the "
@@ -225,6 +223,48 @@ test_tests_budget_is_tight = budget_is_tight(
 test_tests_collection_is_deterministic = collection_is_deterministic(
     _TEST_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests typing"
 )
+
+
+def _fresh_walk(root: Path) -> Iterator[tuple[str, str, str]]:
+    """The same sweep over freshly parsed files, independent of the shared AST cache."""
+    for path in discovered_files(root, "*.py"):
+        tree = ast.parse(read_file_text(path), filename=str(path))
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        yield from ((candidate, f"{relative}:{line}", source) for candidate, line, source in candidates(tree))
+
+
+def test_a_fresh_parse_counts_the_same_records_as_the_shared_walk() -> None:
+    """Two enumerations, one count: the cached canonical walk and a fresh parse of the
+    same tracked files must agree, or one of them is not reading tests/ at all.
+    """
+    for metric in (_METRIC, _ANY):
+        fresh = _offenders(_fresh_walk(REPO_ROOT / "tests"), metric)
+        assert suite_measurement(metric) == len(fresh), (
+            f"{metric}: the shared walk says {suite_measurement(metric)} and a fresh parse "
+            f"says {len(fresh)}: " + "; ".join(str(item) for item in fresh[:5])
+        )
+
+
+def test_the_determinism_gate_refuses_an_empty_budget_table() -> None:
+    """An empty table iterates nothing, so the gate would be satisfied by silence."""
+    read = _read((suite_measurement, suite_offenders))
+    empty = collection_is_deterministic({}, read, subject="tests typing")
+    with pytest.raises(AssertionError, match="hollow"):
+        empty()
+
+
+def test_a_constant_measurement_is_not_deterministic() -> None:
+    """A measurement that ignores its metric cannot agree with the rows the walk lists."""
+
+    def constant(metric: str) -> int:
+        return 0
+
+    def listed(metric: str) -> list[object]:
+        return ["an undeclared record"] if metric == _METRIC else []
+
+    gate = collection_is_deterministic({_METRIC: 1}, (constant, listed), subject="probe")
+    with pytest.raises(AssertionError, match="the walk lists 1"):
+        gate()
 
 
 def test_the_tests_typing_budget_reaches_tests() -> None:

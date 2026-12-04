@@ -5,7 +5,9 @@ PRAGMA statements confined to it (PRAGMAs are connection-scoped)."""
 
 import ast
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
+from pathlib import Path
 
 from crawlutron.storage.result_store import CrawlResultStore
 from tests._job_harnesses import make_job_store
@@ -18,10 +20,13 @@ from tests.chokepoint_walks import (
 )
 
 
-def _pragma_exec_offenders() -> list[str]:
-    """Any ``*.execute("...PRAGMA...")`` outside the sanctioned module."""
+def _pragma_exec_offenders(trees: Iterable[tuple[Path, ast.Module]] | None = None) -> list[str]:
+    """Any ``*.execute("...PRAGMA...")`` outside the sanctioned module.
+
+    ``trees`` defaults to the live app tree; a synthetic one drives the detector's own bite.
+    """
     found: list[str] = []
-    for path, tree in app_trees():
+    for path, tree in app_trees() if trees is None else trees:
         if path.name == "sqlite_store.py":
             continue
         for node, func in attribute_calls(tree):
@@ -193,20 +198,17 @@ def test_store_pragmas_are_confined_to_the_configurator():
 
 
 def test_pragma_confinement_detector_bites():
-    """The detector fires on the shape it bans (red-proof for the invariant)."""
+    """The detector fires on the shape it bans, driven through its own door."""
     bad = ast.parse('conn.execute("PRAGMA journal_mode=WAL")')
-    hits = [
-        f"{n.lineno}"
-        for n in nodes_of(bad)
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and n.func.attr == "execute"
-        and n.args
-        and isinstance(n.args[0], ast.Constant)
-        and isinstance(n.args[0].value, str)
-        and "pragma" in n.args[0].value.lower()
-    ]
-    assert hits == ["1"]
+    assert _pragma_exec_offenders([(Path("bad_store.py"), bad)]) == ["bad_store.py:1"]
+
+    quiet = ast.parse('conn.execute("SELECT 1")')
+    assert not _pragma_exec_offenders([(Path("quiet_store.py"), quiet)]), "a plain SELECT is not a PRAGMA"
+
+    sanctioned = ast.parse('conn.execute("PRAGMA journal_mode=WAL")')
+    assert not _pragma_exec_offenders([(Path("sqlite_store.py"), sanctioned)]), (
+        "the configurator is the one module allowed to issue a PRAGMA"
+    )
 
 
 def test_dynamic_pragma_identifiers_go_through_the_chokepoint():
