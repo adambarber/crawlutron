@@ -80,11 +80,13 @@ def default_document_text_extractor(url: NormalizedUrl, timeout_seconds: float |
 async def extract_document_text(url: NormalizedUrl, timeout_seconds: float | None = None) -> str:
     """One document's text, fetched and extracted inside a single admission slot.
 
-    The slot is taken before the fetch, so a waiting extraction pins no body bytes;
-    once the body reaches the parse worker that thread owns and releases the slot.
+    The slot is taken before the fetch, so a waiter pins no body bytes; a wait past
+    the acquire ceiling logs the named refusal and degrades to no text.
     """
 
     slot = await reserve_document_slot()
+    if slot is None:
+        return ""
     handed_off = False
     try:
         pdf_bytes = await _afetch_document_bytes(url, timeout_seconds=timeout_seconds)

@@ -13,7 +13,10 @@ from typing import Protocol, TypeVar, runtime_checkable
 _C = TypeVar("_C", contravariant=True)
 _T = TypeVar("_T")
 
-__all__ = ["AsyncPool", "SyncPool", "bounded_executor"]
+__all__ = ["AsyncPool", "SyncPool", "ThreadPool", "bounded_executor"]
+
+#: The concrete pool type, declared here so no other module names it.
+type ThreadPool = ThreadPoolExecutor
 
 
 def bounded_executor(max_workers: int, *, thread_name_prefix: str) -> ThreadPoolExecutor:

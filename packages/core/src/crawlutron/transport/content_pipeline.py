@@ -21,7 +21,7 @@ from crawlutron.models.classification_evidence import ClassificationEvidenceReco
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.page_metadata import PageMetadata
 from crawlutron.safety.validation import filter_js_endpoints
-from crawlutron.transport.extraction_offload import extract_off_loop_sync
+from crawlutron.transport.extraction_offload import extract_metadata_off_loop_sync, extract_off_loop_sync
 from crawlutron_extract.limits import ExtractLimits
 
 if TYPE_CHECKING:
@@ -57,6 +57,23 @@ def _extract_limits(settings: CrawlerSettings | None) -> ExtractLimits:
 def _deadline(settings: CrawlerSettings | None) -> float | None:
     """The document deadline this crawl resolved, or the operator knob when unset."""
     return settings.extraction_doc_timeout if settings is not None else None
+
+
+#: The content-type prefixes whose parse is the expensive document class.
+_DOCUMENT_TYPE_PREFIXES = (
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.",
+    "application/epub+zip",
+)
+
+
+def _is_document(content_type: str | None) -> bool:
+    """Whether this body is the document class the admission gate exists for.
+
+    An HTML body must never queue behind a PDF, and a PDF must never skip the gate.
+    """
+    ctype = (content_type or "").lower()
+    return any(ctype.startswith(prefix) for prefix in _DOCUMENT_TYPE_PREFIXES)
 
 
 @dataclass(frozen=True)
@@ -106,13 +123,16 @@ def extract_sync(job: ExtractionJob) -> ExtractedContent:
     payload = (
         job.content if isinstance(job.content, (bytes, bytearray)) else job.content.encode("utf-8", "replace")
     )
-    result = extract_off_loop_sync(
-        payload,
-        job.content_type or "",
-        url=job.final_url.raw if job.final_url is not None else None,
-        limits=_extract_limits(job.settings),
-        deadline_seconds=_deadline(job.settings),
-    )
+    url = job.final_url.raw if job.final_url is not None else None
+    limits = _extract_limits(job.settings)
+    deadline = _deadline(job.settings)
+    if _is_document(job.content_type):
+        result = extract_off_loop_sync(
+            payload, job.content_type or "", url=url, limits=limits, deadline_seconds=deadline
+        )
+    else:
+        # The document deadline governs documents; the hot path keeps its own pool.
+        result = extract_metadata_off_loop_sync(payload, job.content_type or "", url=url, limits=limits)
     text, extracted_markdown = normalized_extraction(result)
     if not text:
         # Unparseable input degrades to the already-decoded body so nothing is

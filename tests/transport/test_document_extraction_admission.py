@@ -13,11 +13,18 @@ import threading
 from collections.abc import Awaitable
 from unittest.mock import patch
 
+import pytest
+
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.transport import document as doc_mod
 from crawlutron.transport import extraction_offload as offload_mod
-from crawlutron.transport.extraction_offload import extract_off_loop
-from crawlutron_extract import Extraction
+from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync
+from crawlutron.transport.extraction_offload import (
+    EXTRACTION_ADMISSION_FLAG,
+    extract_off_loop,
+    extract_off_loop_sync,
+)
+from crawlutron_extract import Extraction, Quality
 from tests._clocks import HANG_GUARD_SECONDS, await_until
 from tests._extract_stubs import fast_parse, stalled_parse
 from tests._fetcher_factories import (
@@ -298,3 +305,113 @@ async def test_a_healthy_parse_leaves_no_in_flight_parse(monkeypatch):
         result = await extract_off_loop(b"%PDF-1.4 ok", "application/pdf", deadline_seconds=5.0)
     assert result.text == "kept text"
     assert offload_mod.document_extraction_in_flight() == 0
+
+
+#: A ceiling short enough that a parked wait crosses it while the test holds the gate.
+_SHORT_CEILING = "0.05"
+
+
+def _saturate(entered: list[int], release: asyncio.Event, capacity: int):
+    """Admit ``capacity`` documents and hold every slot at the stalled fetch."""
+    return patch(
+        "crawlutron.transport.http_client_pool.get_async_http_client",
+        return_value=_gated_client(entered, release),
+    )
+
+
+async def test_a_parked_submission_gives_up_at_the_configured_acquire_ceiling(monkeypatch, caplog):
+    """A saturated gate refuses while every slot is still held, instead of parking forever."""
+    _refuse_app_dns(monkeypatch)
+    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", _SHORT_CEILING)
+    capacity = document_extraction_concurrency()
+    entered: list[int] = []
+    release = asyncio.Event()
+    with _saturate(entered, release, capacity):
+        admitted = _batch(capacity)
+        await _spend_turns(lambda: len(entered) == capacity)
+        refused = await _finish(doc_mod.extract_document_text(canonical(_URL)), "the parked submission")
+        release.set()
+        assert list(await _finish(admitted, "the admitted extractions")) == [""] * capacity
+    assert refused == "", "a refused admission must not report document text"
+    assert EXTRACTION_ADMISSION_FLAG in caplog.text, "the refusal was silent: no named log line"
+
+
+async def test_the_sync_door_refuses_at_the_ceiling_instead_of_blocking(monkeypatch):
+    """The blocking door gives up at the same ceiling instead of pinning its thread."""
+    _refuse_app_dns(monkeypatch)
+    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", _SHORT_CEILING)
+    capacity = document_extraction_concurrency()
+    entered: list[int] = []
+    release = asyncio.Event()
+    with _saturate(entered, release, capacity):
+        admitted = _batch(capacity)
+        await _spend_turns(lambda: len(entered) == capacity)
+        refused = await _finish(
+            asyncio.to_thread(extract_off_loop_sync, b"%PDF-1.7 body", "application/pdf"),
+            "the blocking sync door",
+        )
+        release.set()
+        await _finish(admitted, "the admitted extractions")
+    assert refused.quality is Quality.FAILED, "a refused admission read as a parsed document"
+    assert refused.flags == [EXTRACTION_ADMISSION_FLAG], "the refusal carried no name"
+
+
+async def test_html_extraction_never_queues_behind_a_saturated_document_gate(monkeypatch):
+    """The HTML hot path parses on its own pool, so a PDF-saturated gate cannot defer it."""
+    _refuse_app_dns(monkeypatch)
+    capacity = document_extraction_concurrency()
+    entered: list[int] = []
+    release = asyncio.Event()
+    job = ExtractionJob(
+        content=b"<html><body><p>hot path</p></body></html>",
+        content_type="text/html",
+        decoded="hot path",
+        final_url=canonical("http://example.com/page"),
+        default_method="http_html",
+        markdown=False,
+    )
+    with _saturate(entered, release, capacity):
+        admitted = _batch(capacity)
+        await _spend_turns(lambda: len(entered) == capacity)
+        extracted = await _finish(asyncio.to_thread(extract_sync, job), "the HTML hot path")
+        release.set()
+        await _finish(admitted, "the admitted documents")
+    assert extracted.text, "the HTML body yielded no text through the hot path"
+
+
+@pytest.mark.parametrize("ceiling", ["0", "-1"])
+async def test_a_non_positive_ceiling_refuses_without_queueing(monkeypatch, ceiling):
+    """Zero and negative never queue; a positive ceiling is the only one that waits."""
+    _refuse_app_dns(monkeypatch)
+    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", ceiling)
+    capacity = document_extraction_concurrency()
+    entered: list[int] = []
+    release = asyncio.Event()
+    with _saturate(entered, release, capacity):
+        admitted = _batch(capacity)
+        await _spend_turns(lambda: len(entered) == capacity)
+        refused = await _finish(doc_mod.extract_document_text(canonical(_URL)), "the bounded submission")
+        release.set()
+        await _finish(admitted, "the admitted extractions")
+    assert refused == "", f"a {ceiling}s ceiling still admitted a document"
+
+
+async def test_parked_parse_threads_leave_the_default_pool_free(monkeypatch):
+    """Parses run on the document pool, so an unrelated to_thread caller still runs."""
+    capacity = document_extraction_concurrency()
+    release = threading.Event()
+    with patch("crawlutron_extract.extract", stalled_parse(release)):
+        parked = asyncio.gather(
+            *[
+                extract_off_loop(b"%PDF-1.4 body", "application/pdf", deadline_seconds=30.0)
+                for _ in range(capacity)
+            ]
+        )
+        await await_until(
+            lambda: offload_mod.document_extraction_in_flight() == capacity,
+            "the parked parses never reached their worker threads",
+        )
+        names = await asyncio.to_thread(lambda: threading.current_thread().name)
+        release.set()
+        await _finish(parked, "the parked parses")
+    assert not names.startswith("doc-parse"), "the unrelated caller ran on the document pool"
