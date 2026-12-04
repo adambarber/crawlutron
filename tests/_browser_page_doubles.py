@@ -131,7 +131,6 @@ class ScriptedPage(BrowserFakePage):
         self._html = DEFAULT_PAGE_HTML if html is None else html
         self._on_goto = on_goto
         self.evaluates: list[str] = []
-        self.closed = False
 
     async def goto(self, url, wait_until="load", **kwargs):
         # Unlike the base, this one *does* move: a scripted page stands in for a page that navigated, and the
@@ -150,13 +149,6 @@ class ScriptedPage(BrowserFakePage):
 
     async def content(self):
         return self._html
-
-    async def close(self):
-        self.closed = True
-
-    @property
-    def is_closed(self):
-        return self.closed
 
 
 class BrowserFakeContextManager:

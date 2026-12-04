@@ -312,11 +312,12 @@ class _FakeCffiResponse:
         # The fetcher consumes queue items directly (the aiter_content wrapper is bypassed because its aclose
         # wedges on aborted streams).
         self.queue = _FeedOnDemandQueue(body, chunk_size)
+        self._body = body
 
     @property
     def content(self):
-        # Emulates buffering: hands over the whole body at once.
-        return b""
+        """The buffered body, as a non-streaming read would hand it over."""
+        return self._body
 
     @property
     def chunks_yielded(self):

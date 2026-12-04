@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from typing import Protocol
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Literal, Protocol
 
 
 class GuardContext(Protocol):
     """The context surface the render uses: SSRF guard installs plus cookie harvest."""
 
-    async def route(self, pattern: str, handler: Callable[..., object]) -> object: ...
+    async def route(self, url: str, handler: Callable[..., object]) -> object: ...
 
-    def route_web_socket(self, pattern: str, handler: Callable[..., object]) -> object: ...
+    def route_web_socket(self, url: str, handler: Callable[..., object]) -> object: ...
 
     async def cookies(self, urls: str | list[str] | None = None) -> Sequence[Mapping[str, object]]: ...
 
@@ -29,18 +29,27 @@ class PageElement(Protocol):
 
 
 class RenderPage(Protocol):
-    """The page surface the render phases call; a double needs exactly this."""
+    """The page surface the render phases call; Playwright's ``Page`` satisfies it."""
 
-    url: str
-    context: GuardContext
+    @property
+    def url(self) -> str: ...
 
-    def on(self, event: str, handler: Callable[..., object]) -> object: ...
+    @property
+    def context(self) -> GuardContext: ...
 
-    async def goto(self, url: str, wait_until: str = "load", **kwargs: object) -> object: ...
+    def on(self, event: Literal["response"], f: Callable[..., Awaitable[None] | None]) -> None: ...
+
+    async def goto(
+        self,
+        url: str,
+        *,
+        wait_until: Literal["commit", "domcontentloaded", "load", "networkidle"] | None = None,
+        timeout: float | None = None,
+    ) -> object: ...
 
     async def set_extra_http_headers(self, headers: dict[str, str]) -> object: ...
 
-    async def evaluate(self, expression: str, *args: object, **kwargs: object) -> object: ...
+    async def evaluate(self, expression: str) -> object: ...
 
     async def screenshot(self, **kwargs: object) -> bytes: ...
 
@@ -56,6 +65,4 @@ class RenderPage(Protocol):
 
     async def hover(self, selector: str) -> object: ...
 
-    async def wait_for_selector(
-        self, selector: str, timeout: int | None = None, **kwargs: object
-    ) -> object: ...
+    async def wait_for_selector(self, selector: str, *, timeout: float | None = None) -> object: ...
