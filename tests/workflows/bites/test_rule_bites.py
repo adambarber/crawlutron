@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
+import pathlib
+import pkgutil
+import types
+
 import pytest
 
 from tests.workflows._model import (
@@ -392,58 +397,43 @@ def test_publish_ancestry_cache_restore_is_named() -> None:
     assert str(restore.line) in findings[0].message
 
 
-def test_every_job_rule_has_a_bite() -> None:
-    assert {rule.check.__name__.replace("_", "-") for rule in JOB_RULES} == {
-        "needs-resolve",
-        "no-event-splicing-in-run",
-        "no-bare-pytest",
-        "uses-tests-door",
-        "door-no-if",
-        "no-pip-install",
-        "no-heredoc",
-        "no-silent-uploads",
-        "unique-step-ids",
-        "codeql-security-events-write",
-        "codeql-registry-pin",
-        "codeql-security-extended",
-        "codeql-no-build-step",
-        "codeql-single-sarif-upload",
-        "nightly-door-call",
-        "nightly-coverage-reports",
-        "weekly-lowest-direct",
-        "ci-secret-scan-fetch-depth",
-        "ci-dependency-review-checkout",
-        "ci-dependency-review-refs",
-        "ci-real-pbkdf2-door",
-        "ci-actionlint-hook",
-        "ci-browser-fpgen-model",
-        "ci-browser-marker-selection",
-        "ci-bytecode-compileall",
-        "ci-coverage-needs",
-        "ci-coverage-if-always",
-        "ci-coverage-download-artifacts",
-        "ci-coverage-upload-hidden",
-        "ci-coverage-junit-upload",
-        "ci-coverage-distinct-junit-paths",
-        "ci-coverage-uploads-coverage-xml",
-        "ci-coverage-single-artifact",
-        "ci-gate-jobs-start-from-prepare",
-        "publish-no-cache-restore",
-    }
+_PACKAGE = __name__.rsplit(".", 1)[0]
 
 
-def test_every_workflow_rule_has_a_bite() -> None:
-    assert {rule.check.__name__.replace("_", "-") for rule in WORKFLOW_RULES} == {
-        "declares-permissions",
-        "has-trigger",
-        "codeql-triggers",
-        "nightly-triggers",
-        "nightly-name",
-        "nightly-concurrency",
-        "weekly-triggers",
-        "nightly-artifacts",
-        "weekly-artifacts",
-        "ci-packaging-read-only",
-        "ci-security-permissions",
-        "ci-release-gated-on-ci",
-    }
+def _bite_name(target: object) -> str | None:
+    """The rule name a table entry or module global names, when it is a check."""
+    check = getattr(target, "check", target)
+    return check.__name__.replace("_", "-") if isinstance(check, types.FunctionType) else None
+
+
+def _test_bites(test: types.FunctionType, module: types.ModuleType) -> set[str]:
+    """The rule names one test registers: its table entries and its body calls."""
+    found: set[str | None] = set()
+    for mark in getattr(test, "pytestmark", ()):
+        if mark.name == "parametrize" and len(mark.args) > 1:
+            found |= {_bite_name(entry[0] if isinstance(entry, tuple) else entry) for entry in mark.args[1]}
+    found |= {_bite_name(getattr(module, name, None)) for name in test.__code__.co_names}
+    return {name for name in found if name is not None}
+
+
+def _registered_bites() -> set[str]:
+    """Every rule an executing bite registers, derived from this package's modules.
+
+    A bite registers through a parametrized entry naming its check, or through a
+    body that calls it; deleting either removes the rule from this set.
+    """
+    registered: set[str] = set()
+    for info in pkgutil.iter_modules([str(pathlib.Path(__file__).parent)]):
+        module = importlib.import_module(f"{_PACKAGE}.{info.name}")
+        for name, test in vars(module).items():
+            if name.startswith("test_") and isinstance(test, types.FunctionType):
+                registered |= _test_bites(test, module)
+    return registered
+
+
+def test_every_rule_has_a_bite() -> None:
+    """Every declared rule is registered by an executing bite; losing one reds."""
+    declared = {rule.name for rule in (*JOB_RULES, *WORKFLOW_RULES)}
+    assert declared, "no rule is declared, so the census cannot be satisfied"
+    uncovered = declared - _registered_bites()
+    assert not uncovered, f"rules with no bite: {sorted(uncovered)}"

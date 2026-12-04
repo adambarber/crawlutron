@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from tests._ci_contract import service_dockerfile
-from tests._walk_primitives import discovered_files
+from tests._walk_primitives import discovered_files, workspace_package_dirs
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._script_loader import load_script
 
@@ -92,10 +92,48 @@ def _stage(alias: str) -> str:
     raise AssertionError(f"the Dockerfile declares no {alias} stage")
 
 
-def _syncing_stages() -> list[str]:
-    stages = [stage for stage in _stages() if "uv sync --locked" in stage]
-    assert stages, "no stage runs uv sync --locked; the gate would pass vacuously"
-    return stages
+def _syncing_stages(stages: list[str]) -> list[str]:
+    """Every stage that runs `uv sync --locked`, or a refusal when none does."""
+    syncing = [stage for stage in stages if "uv sync --locked" in stage]
+    assert syncing, "no stage runs uv sync --locked; the gate would pass vacuously"
+    return syncing
+
+
+def _copy_sources(stage: str) -> set[str]:
+    """The context paths one stage copies, read from each COPY's source arguments."""
+    sources: set[str] = set()
+    for line in stage.splitlines():
+        if not line.startswith("COPY "):
+            continue
+        words = [word for word in line.split() if not word.startswith("--")]
+        sources |= {word.rstrip("/") for word in words[1:-1]}
+    return sources
+
+
+def _member_trees() -> set[str]:
+    """The top-level trees holding declared workspace members, derived from the glob."""
+    return {member.split("/", 1)[0] for member in workspace_package_dirs() if "/" in member}
+
+
+def _uncopied_members(text: str) -> list[str]:
+    """Declared members a syncing stage copies no path for, as ``stage:member``."""
+    found: list[str] = []
+    for stage in _syncing_stages(text.split("\nFROM ")):
+        copied = _copy_sources(stage)
+        for member in sorted(workspace_package_dirs()):
+            if "/" in member and not any(
+                member == source or member.startswith(f"{source}/") for source in copied
+            ):
+                found.append(f"{_alias_of(stage) or 'pre-FROM'}:{member}")
+    return found
+
+
+def _per_member_copies(text: str, kept: set[str]) -> str:
+    """The text with the wholesale packages/ copy replaced by one copy per named member."""
+    lines = "\n".join(f"COPY {member}/ ./{member}/" for member in sorted(kept))
+    materialised = text.replace("COPY packages/ ./packages/\n", f"{lines}\n", 1)
+    assert materialised != text, "the Dockerfile no longer copies packages/ wholesale"
+    return materialised
 
 
 def _alias_of(stage: str) -> str | None:
@@ -187,21 +225,26 @@ def test_the_browser_stage_depends_only_on_the_camoufox_pin() -> None:
 
 
 def test_every_stage_that_syncs_the_workspace_first_copies_the_members() -> None:
-    """`uv sync --locked` resolves every member; a syncing stage must COPY and
-    allowlist both packages/ and apps/, or it dies resolving a workspace source.
-    """
-    for stage in _syncing_stages():
-        copies = [line for line in stage.splitlines() if line.startswith("COPY ")]
-        for tree in ("packages", "apps"):
-            assert any(f"COPY {tree}/" in line for line in copies), (
-                f"a stage runs `uv sync --locked` without copying {tree}/: the workspace "
-                f"members it resolves live there, and its COPY lines are {copies!r}"
-            )
+    """`uv sync --locked` resolves every declared member, so each must reach each stage."""
+    text = _read(DOCKERFILE_PATH)
+    missing = _uncopied_members(text)
+    assert not missing, f"a stage runs `uv sync --locked` and copies no path for these members: {missing}"
     ignore = _dockerignore()
-    for tree in ("packages", "apps"):
+    for tree in sorted(_member_trees()):
         assert f"!{tree}/" in ignore and f"!{tree}/**" in ignore, (
             f".dockerignore does not re-admit {tree}/ for the syncing stages"
         )
+
+
+def test_a_syncing_stage_that_leaves_a_member_uncopied_is_named() -> None:
+    """Kills the partial-COPY mutant: the uncopied member is named, not the tree."""
+    text = _read(DOCKERFILE_PATH)
+    members = [member for member in sorted(workspace_package_dirs()) if member.startswith("packages/")]
+    assert members, "the workspace declares no member under packages/ to leave out"
+    dropped = members[0]
+    planted = _per_member_copies(text, set(members) - {dropped})
+    missing = _uncopied_members(planted)
+    assert missing == [f"builder:{dropped}"], missing
 
 
 def test_builder_installs_root_so_the_image_reports_the_release_version() -> None:
