@@ -10,7 +10,7 @@ is a directory, not a tutorial — see `docs/testing.md` for the design "why").
 | --- | --- |
 | `_admission_doubles` | Admission test doubles shared by the capacity, scaling and policy gates. |
 | `_admission_runs` | Recursive-crawl admission/task doubles shared across orchestration tests. |
-| `_api_harnesses` | API test harnesses shared across the `api/` test modules. |
+| `_api_harnesses` | API test harnesses shared across the `tests/api/` test modules. |
 | `_app_factory` | The one way a test obtains the service's ASGI app (narrowing `main.app`). |
 | `_asgi_request` | The one ASGI Request builder the body-cap suites share. |
 | `_assertions` | DNS-resolver assertion helpers for the resolution tests. |
@@ -54,7 +54,7 @@ is a directory, not a tutorial — see `docs/testing.md` for the design "why").
 | `_policy_factories` | Crawl-policy defaults, and the one way a test admits discovered links. |
 | `_policy_harnesses` | An app over the crawl and policy routers with stores the test owns. |
 | `_pool_harnesses` | Adapt a zero-argument fake factory to the `build(settings)` builder contract. |
-| `_pool_ws_doubles` | Pool and websocket doubles shared across the `transport/` test modules. |
+| `_pool_ws_doubles` | Pool and websocket doubles shared across the `tests/transport/` test modules. |
 | `_process_doubles` | `multiprocessing.Process` stand-ins for the document-extraction pool. |
 | `_profile_doubles` | A request-profile double whose value set flips after its first resolution. |
 | `_quota_harness` | One keyed-service test client: per-request register, key admin, stores. |

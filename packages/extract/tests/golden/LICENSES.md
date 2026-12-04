@@ -6,7 +6,7 @@ licensed and the total is under 100 KB so the battery stays fast and offline.
 
 ## html5lib-tests (MIT)
 
-Source: https://github.com/html5lib/html5lib-tests, `tokenizer/` and `encoding/` trees.
+Source: https://github.com/html5lib/html5lib-tests, `tokenizer` and `encoding` trees.
 
 | File | Licence | Provenance |
 |---|---|---|
@@ -19,7 +19,7 @@ Source: https://github.com/html5lib/html5lib-tests, `tokenizer/` and `encoding/`
 
 ## pdfminer.six samples (MIT)
 
-Source: https://github.com/pdfminer/pdfminer.six, `samples/` tree. `jo.pdf`, `simple2.pdf` and
+Source: https://github.com/pdfminer/pdfminer.six, `samples` tree. `jo.pdf`, `simple2.pdf` and
 `zen_of_python_corrupted.pdf` are already shipped under `packages/extract/tests/fixtures/` and are not
 re-copied here.
 
