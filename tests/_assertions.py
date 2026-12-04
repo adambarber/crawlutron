@@ -116,6 +116,16 @@ def wire_result(body: dict[str, JsonValue], index: int = 0) -> dict[str, JsonVal
     return result
 
 
+def wire_verdict(body: dict[str, JsonValue], index: int = 0) -> dict[str, JsonValue]:
+    """One result of a crawl envelope, or the run's own verdict when it has none.
+
+    Indexing an empty envelope raised ``IndexError``, hiding that the run had
+    reported completion: "found nothing" and "the seed died" looked identical.
+    """
+    assert wire_results(body), f"the run reported completion with no results: {body}"
+    return wire_result(body, index)
+
+
 def wire_dict(value: JsonValue, key: str) -> dict[str, JsonValue]:
     """A dict-valued member of a wire payload, checked so indexing stays honest."""
     assert isinstance(value, dict), (key, value)

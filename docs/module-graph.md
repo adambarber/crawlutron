@@ -892,6 +892,7 @@ graph LR
     transport_browser --> config_settings
     transport_browser --> config_settings_cache
     transport_browser --> extraction_classify
+    transport_browser --> models_browser_launch_failed
     transport_browser --> models_crawl_policy_limits
     transport_browser --> models_crawl_result
     transport_browser --> models_result_factory
@@ -918,6 +919,7 @@ graph LR
     transport_browser_cookies --> normalized_url
     transport_browser_cookies --> url_redaction
     transport_browser_driver --> config_env
+    transport_browser_driver --> models_browser_launch_failed
     transport_browser_driver --> models_browser_profile_record
     transport_browser_driver --> models_screenshot_diagnostics
     transport_browser_driver --> transport_driver_config
@@ -985,6 +987,7 @@ graph LR
     transport_cffi_transport --> transport_timeouts
     transport_cffi_transport --> transport_transport
     transport_cffi_transport --> curl_cffi
+    transport_classification --> models_browser_launch_failed
     transport_classification --> models_browser_pool_exhausted
     transport_classification --> models_taxonomy
     transport_classification --> storage_safe_db

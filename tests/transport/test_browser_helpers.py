@@ -1,8 +1,12 @@
 """Real tests for the browser strategy's logic (no browser; inject failing factories)."""
 
+import pytest
+
+from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.render_options import RenderOptions
 from crawlutron.transport.browser import BrowserRenderer
 from crawlutron.transport.browser_driver import BrowserDriver
+from crawlutron.vocabulary.taxonomy import is_transient_classification
 from safe_url.normalized_url import NormalizedUrl
 from tests._browser_doubles import BrowserFakeContextManager, BrowserFakePage
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
@@ -80,6 +84,43 @@ class TestServiceWorkersBlocked:
         await driver.open_page({})
         assert browser.page_kwargs_seen, "open_page never reached new_page"
         assert browser.page_kwargs_seen[0].get("service_workers") == "block"
+
+
+class TestALaunchFailureIsNamedAtItsSource:
+    """The driver owns the one place a browser is brought up, so an install that
+    cannot launch must raise a fault the classifier can call terminal."""
+
+    async def test_a_launch_exception_becomes_a_launch_failure(self):
+        driver = BrowserDriver(browser_factory=lambda **_kw: _RefusedLaunch())
+
+        with pytest.raises(BrowserLaunchFailed) as raised:
+            await driver.open_page({})
+
+        assert isinstance(raised.value.__cause__, ConnectionError), raised.value.__cause__
+        assert driver.browser is None, "a failed launch left a handle behind"
+
+    async def test_the_render_verdict_for_a_launch_failure_is_terminal(self):
+        renderer = BrowserRenderer(driver=BrowserDriver(browser_factory=lambda **_kw: _RefusedLaunch()))
+
+        result = await renderer.render(
+            NormalizedUrl("http://example.com/", policy=UNRESTRICTED_HOST_POLICY),
+            RenderOptions(max_retries=3),
+            policy=UNRESTRICTED_HOST_POLICY,
+        )
+
+        assert result.status == "failed", result.status
+        assert result.classification == "value_error", result.classification
+        assert not is_transient_classification(result.classification), result.classification
+
+
+class _RefusedLaunch:
+    """The context manager a factory hands back when the download is refused."""
+
+    async def __aenter__(self):
+        raise ConnectionError("fpgen model download refused")
+
+    async def __aexit__(self, *_):
+        return None
 
 
 class TestBrowserKwargs:

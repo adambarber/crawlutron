@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
 from crawlutron.config.env import get_env_int
+from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
 from crawlutron.transport.driver_config import (
@@ -286,11 +287,15 @@ class BrowserDriver:
                 # the driver only calls new_page on it, so narrow to the handle here.
                 try:
                     browser = cast(BrowserHandle, await cm.__aenter__())
-                except BaseException:
+                except BaseException as error:
                     # A failed or cancelled enter may still have launched: the exit is
                     # the only remaining handle, so it runs before the error surfaces.
                     await exit_quietly(cm)
-                    raise
+                    if not isinstance(error, Exception):
+                        raise
+                    # Named here, at the one place a browser is brought up: the static
+                    # text keeps host/path/credential detail off the classified error.
+                    raise BrowserLaunchFailed(f"browser launch failed: {type(error).__name__}") from error
                 self._browser = browser
                 self._browser_cm = cm
                 self._browser_reused = False

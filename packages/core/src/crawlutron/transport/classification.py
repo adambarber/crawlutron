@@ -14,6 +14,7 @@ import httpx
 from curl_cffi.requests.exceptions import CertificateVerifyError
 from curl_cffi.requests.exceptions import SSLError as CffiSSLError
 
+from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_pool_exhausted import BrowserPoolExhaustedError
 from crawlutron.models.taxonomy import Classification, CrawlStrategyName
 from crawlutron.storage.safe_db import ReadRejected, WriteRejected
@@ -36,6 +37,9 @@ CLASSIFICATION_BY_EXCEPTION: tuple[tuple[tuple[type[BaseException], ...], Classi
     ((CircuitBreakerOpen,), Classification.circuit_breaker_open),
     # Admission refused the request before a renderer was ever assigned.
     ((AdmissionRefused,), Classification.admission_stalled),
+    # The renderer never started: our own machinery, not the page, so a retry buys
+    # a second failed launch and this takes the terminal pipeline-error verdict.
+    ((BrowserLaunchFailed,), Classification.value_error),
     # Storage read/write refusals are programming or capacity errors, never page
     # failures: they keep a named verdict instead of the network_error fallback.
     ((ReadRejected,), Classification.connection_error),

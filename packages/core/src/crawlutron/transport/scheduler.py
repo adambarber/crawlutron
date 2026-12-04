@@ -87,7 +87,7 @@ async def _skip_if_breaker_open[Job: ScheduledJob, Result: SchedulerResult](
     scheduler: DomainScheduler,
     job: Job,
     deliver: Callable[[int, Result], Awaitable[None]],
-    failed_result: Callable[[Job, BaseException], Result],
+    failed_result: Callable[[Job, Exception], Result],
 ) -> bool:
     """Park an open breaker (cooldown path), report whether the job is handled;
     past the cap the envelope is terminal. Shared by the pre-run check and the
@@ -104,6 +104,24 @@ async def _skip_if_breaker_open[Job: ScheduledJob, Result: SchedulerResult](
         await deliver(job.index, failed_result(job, skip))
         return True
     return False
+
+
+def _escaped_verdict[Job: ScheduledJob, Result: SchedulerResult](
+    job: Job,
+    outcome: object,
+    failed_result: Callable[[Job, Exception], Result],
+) -> Result:
+    """The verdict for a job whose ``run_one`` raised instead of delivering.
+    An interruption belongs to the caller -- classified it reads as a transient
+    ``network_error`` and re-queues forever -- so it propagates unchanged.
+    """
+    if isinstance(outcome, Exception):
+        return failed_result(job, outcome)
+    if isinstance(outcome, BaseException):
+        raise outcome
+    # Unreachable: ``run_one`` either delivers a result or raises, so an
+    # undelivered job always carries its own raise; None means the two disagree.
+    raise AssertionError(f"job {job.index} neither delivered a result nor raised")
 
 
 class DomainScheduler:
@@ -314,7 +332,7 @@ class DomainScheduler:
         worker: SchedulerWorker[_Job, _Result],
         on_result: Callable[[int, _Result], Awaitable[None]] | None = None,
         *,
-        failed_result: Callable[[_Job, BaseException], _Result],
+        failed_result: Callable[[_Job, Exception], _Result],
     ) -> dict[int, _Result] | None:
         """Run ``jobs``: with ``on_result`` nothing is retained; else every job's
         index is present in the returned mapping, filled by ``failed_result``.
@@ -327,10 +345,11 @@ class DomainScheduler:
         # Retain results in memory only when the caller needs them back;
         # with on_result set they spill per-job and never accumulate here.
         results: dict[int, _Result] = {}
+        delivered: set[int] = set()  # indices that already reached their channel
 
-        # on_result and the mapping are exclusive channels; one sink keeps them
-        # from drifting. A sink failure is logged+swallowed -- never a page verdict.
+        # on_result and the mapping are exclusive channels; a sink failure is never a verdict.
         async def deliver(index: int, result: _Result) -> None:
+            delivered.add(index)
             if on_result is None:
                 results[index] = result
                 return
@@ -351,13 +370,11 @@ class DomainScheduler:
 
         # return_exceptions=True: one job's failure must not cancel the others.
         outcomes = await asyncio.gather(*(run_one(job) for job in jobs), return_exceptions=True)
-        if on_result is not None:
-            return None
         for job, outcome in zip(jobs, outcomes, strict=True):
-            if job.index not in results:
-                cause = outcome if isinstance(outcome, BaseException) else RuntimeError("absent")
-                results[job.index] = failed_result(job, cause)
-        return results
+            if job.index in delivered:
+                continue
+            await deliver(job.index, _escaped_verdict(job, outcome, failed_result))
+        return None if on_result is not None else results
 
     def _reserve_fire(self, domain: str) -> float:
         """Reserve the domain's next fire slot; return seconds until it arrives.
@@ -396,7 +413,7 @@ class DomainScheduler:
         batch_gate: asyncio.Semaphore,
         deliver: Callable[[int, _Result], Awaitable[None]],
         worker: SchedulerWorker[_Job, _Result],
-        failed_result: Callable[[_Job, BaseException], _Result],
+        failed_result: Callable[[_Job, Exception], _Result],
     ) -> bool:
         """Breaker skip (True = handled) or the gated worker run; False = done."""
         # Circuit breaker FIRST: a parked job spends no tokens or reservations

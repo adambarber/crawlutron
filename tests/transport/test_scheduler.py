@@ -1,5 +1,7 @@
 """The run queue admits, throttles and breaks circuits per domain."""
 
+import asyncio
+
 import pytest
 
 from crawlutron.models.crawl_job import CrawlJob
@@ -12,6 +14,10 @@ from tests._policy_factories import canonical
 from tests._result_builders import engine_result, make_job
 from tests._scheduler_doubles import engine_envelope, make_scheduler, ok_worker, trip_circuit
 from tests._timing_harnesses import recorder
+
+
+class _LaunchFault(Exception):
+    """What a strategy raises when it cannot start: an ``Exception`` by definition."""
 
 
 def _adaptive_scheduler() -> DomainScheduler:
@@ -296,6 +302,83 @@ class TestCircuitBreakerSpillsOnResult:
         assert result.classification == "circuit_breaker_open", result
         assert result.error == "circuit_breaker_open", result
         assert result.diagnostics.get("circuit_breaker") is True, result.diagnostics
+
+
+class TestAnInterruptBelongsToTheCaller:
+    """Interruption is not a page verdict and must reach the caller unchanged.
+
+    Classified, a ``CancelledError`` reads as ``network_error`` -- transient, so a
+    retry-honoring frontier re-queues the interrupted URL forever.
+    """
+
+    async def test_a_cancelled_worker_propagates_instead_of_becoming_a_result(self):
+        scheduler = make_scheduler()
+        spilled: list[tuple[int, EngineCrawlResult]] = []
+
+        async def on_result(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result))
+
+        async def cancelled(job: CrawlJob) -> EngineCrawlResult:
+            raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            await scheduler.run(
+                [make_job(0, "http://example.com/")],
+                cancelled,
+                on_result=on_result,
+                failed_result=engine_envelope,
+            )
+
+        assert spilled == [], f"an interruption was reported as a page verdict: {spilled}"
+
+
+class TestADeadJobStillReachesTheSink:
+    """Every worker ``Exception`` owes its caller a verdict on the ``on_result`` channel."""
+
+    async def test_a_launch_fault_is_a_delivered_failure(self):
+        scheduler = make_scheduler()
+        spilled: list[tuple[int, EngineCrawlResult]] = []
+
+        async def on_result(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result))
+
+        async def dead_launcher(job: CrawlJob) -> EngineCrawlResult:
+            raise _LaunchFault("browser launch failed")
+
+        returned = await scheduler.run(
+            [make_job(0, "http://example.com/")],
+            dead_launcher,
+            on_result=on_result,
+            failed_result=engine_envelope,
+        )
+
+        assert returned is None, "on_result mode must return None"
+        assert len(spilled) == 1, f"the dead URL vanished from the sink: {spilled}"
+        index, result = spilled[0]
+        assert index == 0
+        assert result.status == "failed", result
+        assert result.classification == "network_error", result
+
+    async def test_a_dead_seed_and_a_live_seed_both_reach_the_sink(self):
+        """A partial batch keeps the failure visible beside the success."""
+        scheduler = make_scheduler()
+        spilled: list[tuple[int, EngineCrawlResult]] = []
+
+        async def on_result(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result))
+
+        async def half_dead(job: CrawlJob) -> EngineCrawlResult:
+            if job.index == 0:
+                raise _LaunchFault("browser launch failed")
+            return await ok_worker(job)
+
+        jobs = [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]
+        await scheduler.run(jobs, half_dead, on_result=on_result, failed_result=engine_envelope)
+
+        verdicts = dict(spilled)
+        assert set(verdicts) == {0, 1}, f"both indices owe a verdict, got {verdicts}"
+        assert verdicts[0].status == "failed", verdicts[0]
+        assert verdicts[1].status == "success", verdicts[1]
 
 
 class TestSchedulerDomainState:

@@ -57,7 +57,7 @@ async def ok_worker[EnvelopeJob: (CrawlJob, CrawlTask)](job: EnvelopeJob) -> Eng
 
 
 def engine_envelope[EnvelopeJob: (CrawlJob, CrawlTask)](
-    job: EnvelopeJob, error: BaseException
+    job: EnvelopeJob, error: Exception
 ) -> EngineCrawlResult:
     """The crawl pipeline's real failure envelope.
 
