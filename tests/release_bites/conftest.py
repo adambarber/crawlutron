@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._release_git import git_env
 from tests.chokepoint_paths import REPO_ROOT
 
 _SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -59,6 +60,7 @@ class PinTree:
             capture_output=True,
             text=True,
             cwd=str(self.root),
+            env=git_env(),
             check=False,
         )
 

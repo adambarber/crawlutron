@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import shlex
 import subprocess
@@ -27,11 +26,12 @@ from tests._ci_contract import (
     _hook_blocks,
     _jobs,
 )
+from tests._release_git import git_env
 from tests._walk_primitives import package_roots
 
 # pre-commit exports GIT_* env vars to hook processes; a git subprocess that
 # inherits them ignores -C and answers for THIS repo.
-_GIT_ENV = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+_GIT_ENV = git_env()
 
 
 def _git(*args: str, cwd: str | Path) -> subprocess.CompletedProcess[str]:
@@ -302,6 +302,7 @@ def _run_gate(gate_path: Path, args: list[str], cwd: Path) -> subprocess.Complet
     return subprocess.run(
         [require_executable("bash"), str(gate_path), *args],
         cwd=cwd,
+        env=_GIT_ENV,
         capture_output=True,
         text=True,
         check=False,

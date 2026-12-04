@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests._release_git import git_env
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -23,6 +24,7 @@ def _run(message: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "scripts.commit_citation_gate", str(msg_file)],
         cwd=SERVICE_ROOT,
+        env=git_env(),
         capture_output=True,
         text=True,
         check=False,
@@ -65,6 +67,7 @@ def test_a_missing_message_file_fails_loudly(tmp_path):
     completed = subprocess.run(
         [sys.executable, "-m", "scripts.commit_citation_gate", str(tmp_path / "absent")],
         cwd=SERVICE_ROOT,
+        env=git_env(),
         capture_output=True,
         text=True,
         check=False,
