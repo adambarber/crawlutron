@@ -214,7 +214,7 @@ async def _resource_admitted_batch(
     return _LeasedBatch(selected, stack)
 
 
-def _engine_envelope(job: CrawlTask, exc: BaseException) -> EngineCrawlResult:
+def _engine_envelope(job: CrawlTask, exc: Exception) -> EngineCrawlResult:
     """Crawl-pipeline failure envelope for the domain scheduler, which is generic
     over the result shape: this pipeline supplies how a broken job is represented,
     reporting via ``CrawlTask.original_url``.

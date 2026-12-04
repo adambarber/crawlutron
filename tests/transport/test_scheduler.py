@@ -1,5 +1,7 @@
 """The run queue admits, throttles and breaks circuits per domain."""
 
+import asyncio
+
 import pytest
 
 from crawlutron.models.crawl_job import CrawlJob
@@ -14,8 +16,8 @@ from tests._scheduler_doubles import engine_envelope, make_scheduler, ok_worker,
 from tests._timing_harnesses import recorder
 
 
-class _LauncherFault(BaseException):
-    """A launch failure that is not an ``Exception`` -- the observed shape."""
+class _LaunchFault(Exception):
+    """What a strategy raises when it cannot start: an ``Exception`` by definition."""
 
 
 def _adaptive_scheduler() -> DomainScheduler:
@@ -302,14 +304,38 @@ class TestCircuitBreakerSpillsOnResult:
         assert result.diagnostics.get("circuit_breaker") is True, result.diagnostics
 
 
-class TestADeadJobStillReachesTheSink:
-    """Every dispatched job owes its caller a verdict on the ``on_result`` channel.
+class TestAnInterruptBelongsToTheCaller:
+    """Interruption is not a page verdict and must reach the caller unchanged.
 
-    A worker raise outside ``Exception`` escapes ``run_one``, and ``on_result``
-    mode dropped it -- the run then reported completion with no results at all.
+    Classified, a ``CancelledError`` reads as ``network_error`` -- transient, so a
+    retry-honoring frontier re-queues the interrupted URL forever.
     """
 
-    async def test_a_launch_fault_outside_exception_is_a_delivered_failure(self):
+    async def test_a_cancelled_worker_propagates_instead_of_becoming_a_result(self):
+        scheduler = make_scheduler()
+        spilled: list[tuple[int, EngineCrawlResult]] = []
+
+        async def on_result(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result))
+
+        async def cancelled(job: CrawlJob) -> EngineCrawlResult:
+            raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            await scheduler.run(
+                [make_job(0, "http://example.com/")],
+                cancelled,
+                on_result=on_result,
+                failed_result=engine_envelope,
+            )
+
+        assert spilled == [], f"an interruption was reported as a page verdict: {spilled}"
+
+
+class TestADeadJobStillReachesTheSink:
+    """Every worker ``Exception`` owes its caller a verdict on the ``on_result`` channel."""
+
+    async def test_a_launch_fault_is_a_delivered_failure(self):
         scheduler = make_scheduler()
         spilled: list[tuple[int, EngineCrawlResult]] = []
 
@@ -317,7 +343,7 @@ class TestADeadJobStillReachesTheSink:
             spilled.append((index, result))
 
         async def dead_launcher(job: CrawlJob) -> EngineCrawlResult:
-            raise _LauncherFault("browser launch failed")
+            raise _LaunchFault("browser launch failed")
 
         returned = await scheduler.run(
             [make_job(0, "http://example.com/")],
@@ -343,7 +369,7 @@ class TestADeadJobStillReachesTheSink:
 
         async def half_dead(job: CrawlJob) -> EngineCrawlResult:
             if job.index == 0:
-                raise _LauncherFault("browser launch failed")
+                raise _LaunchFault("browser launch failed")
             return await ok_worker(job)
 
         jobs = [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]

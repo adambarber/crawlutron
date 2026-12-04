@@ -20,6 +20,7 @@ from crawlutron.config.env import get_env_float, get_env_int
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.extraction.classify import classify_page
+from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.models.crawl_result import CrawlResult
 from crawlutron.models.result_factory import terminal_crawl_result
@@ -86,6 +87,10 @@ def _render_classification(error: BaseException) -> Classification:
     the pin law working: tls_error, visibly classified."""
     if isinstance(error, ResolverBudgetExceeded):
         return Classification.dns_error
+    if isinstance(error, BrowserLaunchFailed):
+        # Our machinery, not the page: terminal, because the next attempt starts
+        # the same browser that just refused to start.
+        return Classification.value_error
     if _is_timeout_error(error):
         return Classification.navigation_timeout
     if "ERR_CERT_" in str(error) or "ERR_SSL" in str(error):

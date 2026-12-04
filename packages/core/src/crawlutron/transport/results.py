@@ -42,7 +42,7 @@ __all__ = [
 
 def engine_result_from_exception(
     *,
-    error: BaseException,
+    error: Exception,
     original_url: str,
     normalized_url: NormalizedUrl,
     strategy: CrawlStrategyName | None,
@@ -100,7 +100,7 @@ def _job_url_value(job: object) -> NormalizedUrl | None:
 
 def failed_result_for[JobT](
     job: JobT,
-    error: BaseException,
+    error: Exception,
     *,
     url_of: Callable[[JobT], str],
 ) -> EngineCrawlResult:
@@ -212,7 +212,7 @@ def crawl_result_from_engine_result(engine: EngineCrawlResult, *, url: Normalize
 
 def crawl_result_from_exception(
     *,
-    error: BaseException,
+    error: Exception,
     url: NormalizedUrl,
     domain: str,
     strategy: CrawlStrategyName | None,

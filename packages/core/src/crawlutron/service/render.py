@@ -106,7 +106,7 @@ async def _robots_allow_set(
     )
 
 
-def _failed_render_result(job: CrawlJob, exc: BaseException, *, submitted_url: str) -> CrawlResult:
+def _failed_render_result(job: CrawlJob, exc: Exception, *, submitted_url: str) -> CrawlResult:
     """Render-pipeline failure envelope for the domain scheduler.
 
     ``DomainScheduler.run`` is generic over result shape; this answers ``CrawlResult``,
@@ -140,7 +140,7 @@ async def render_request(
     robots_allowed = await _robots_allow_set(urls, options, active_settings, host_policy)
     jobs = _admitted_jobs(urls, robots_allowed, options, host_policy)
     by_index = _terminal_robot_refusals(urls, robots_allowed, started)
-    worker_errors: dict[int, BaseException] = {}
+    worker_errors: dict[int, Exception] = {}
 
     await _run_render_batch(
         jobs,
@@ -232,7 +232,7 @@ async def _run_render_batch(
     urls: list[NormalizedUrl],
     submitted: list[str],
     by_index: dict[int, CrawlResult],
-    worker_errors: dict[int, BaseException],
+    worker_errors: dict[int, Exception],
 ) -> None:
     """Run the admitted jobs; results carry the submitting job's index so
     duplicates keep their own slots, and per-index capture maps pool exhaustion
@@ -267,7 +267,7 @@ async def _run_render_batch(
 
 def _fill_missing_results(
     by_index: dict[int, CrawlResult],
-    worker_errors: dict[int, BaseException],
+    worker_errors: dict[int, Exception],
     urls: list[NormalizedUrl],
     started: float,
 ) -> None:
