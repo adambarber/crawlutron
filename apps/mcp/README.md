@@ -6,9 +6,12 @@ admission, policy, extraction, job state, and caller quota; this app relays
 `tools/call` to it and never substitutes an in-process copy.
 
 ```sh
-CRAWLUTRON_BASE_URL=http://127.0.0.1:8000 crawlutron-mcp   # serve MCP on stdio
-crawlutron-mcp --base-url http://localhost:8000 --api-key KEY
+CRAWLUTRON_BASE_URL=http://127.0.0.1:8765 crawlutron-mcp   # serve MCP on stdio
+crawlutron-mcp --base-url http://localhost:8765 --api-key KEY
 ```
+
+The port is the service's own (`SERVICE_PORT`, `8765`); `apps/service/README.md` states the
+same number, and `tests/invariants/test_readme_port_contract.py` holds every README to it.
 
 `server/discover` and `tools/list` are answered from the shared
 `crawlutron_mcp` library, so the tool contract is identical to the service's own
