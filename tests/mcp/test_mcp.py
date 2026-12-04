@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from crawlutron.models.json_value import JsonValue
+from crawlutron_mcp.registry import TOOL_SPECS
 from tests._assertions import one_search_result
 from tests._log_sink import last_record, service_json_sink
 from tests._mcp_wire_helpers import (
@@ -186,31 +187,13 @@ class TestDiscover:
         assert "instructions" in result
 
     async def test_tools_list_exposes_every_tool(self, async_client):
-        """The advertised set is the whole surface, composite included: an agent
-        reads this list and nothing else, so a tool that exists but is not
+        """The advertised list is the registry itself, in registry order.
+
+        An agent reads this list and nothing else, so a tool that exists but is not
         advertised is a tool no agent finds."""
         result = await _assert_complete(async_client, _body("tools/list"))
         tools = _items(result, "tools")
-        assert [_assert_dict_tool(tool) for tool in tools] == [
-            "admit",
-            "search",
-            "crawl",
-            "crawl_and_extract",
-            "map",
-            "render",
-            "read_crawl_result",
-            "read_crawl_trace",
-            "create_job",
-            "list_jobs",
-            "get_job",
-            "control_job",
-            "delete_job",
-            "policy_suggestions",
-            "register_watch",
-            "list_watches",
-            "get_watch",
-            "delete_watch",
-        ]
+        assert [_assert_dict_tool(tool) for tool in tools] == [spec.name for spec in TOOL_SPECS]
         ttl = result["ttlMs"]
         assert isinstance(ttl, int) and ttl > 0
         assert result["cacheScope"] == "public"

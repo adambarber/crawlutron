@@ -93,8 +93,8 @@ async def _mcp_client(tmp_path, *, fetch_width: int, render_width: int) -> Async
 @pytest.mark.real_sleeps
 async def test_concurrent_mcp_effects_bounded_by_container_width(tmp_path, monkeypatch):
     """Concurrent crawl/map/render effects stay within the container's per-kind
-    semaphore width; the quota slot is released after admission, so it never bounds
-    effect concurrency."""
+    semaphore width, and the crawl pair really overlaps: the quota slot is released
+    after admission, so it never bounds effect concurrency."""
     probe = _EffectProbe()
     _stub_effects(monkeypatch, probe, probe.render_stub)
 
@@ -111,8 +111,8 @@ async def test_concurrent_mcp_effects_bounded_by_container_width(tmp_path, monke
     for result in results:
         assert result["isError"] is False, result
 
-    assert probe.max[EffectKind.FETCH] <= 2
-    assert probe.max[EffectKind.RENDER] <= 1
+    assert probe.max[EffectKind.FETCH] == 2, probe.max
+    assert probe.max[EffectKind.RENDER] == 1, probe.max
 
 
 async def test_slow_render_holds_quota_slot_for_same_caller(tmp_path, monkeypatch):
