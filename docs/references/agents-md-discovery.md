@@ -35,10 +35,11 @@ Two rejected approaches, and why:
 
 ## Problem 2 — no subagent had ever loaded the project doctrine
 
-`AGENTS.md` is gitignored: it holds internal process and must not enter the repository.
-`hardstand up` builds a worktree from the branch, so a gitignored file is never copied.
+The repository-root agents file is gitignored: it holds internal process and must not enter
+the repository. `hardstand up` builds a worktree from the branch, so a gitignored file is
+never copied.
 
-**Measured: 0 of 70 `.hardstand/` worktrees contained `AGENTS.md`.**
+**Measured: 0 of 70 `.hardstand/` worktrees contained the doctrine file.**
 
 Every subagent therefore ran with zero project doctrine. Every owner ruling, gate law and
 defect provenance written into that file reached the parent session and nothing else. The
@@ -67,10 +68,11 @@ the repository. `AGENTS.md.example` remains the public template.
 
 From the OpenCode 2 instructions documentation:
 
-- `AGENTS.md` is discovered **from the workspace directory upward** to home or the project
-  root — a worktree elsewhere never sees the parent's copy. That is the bug.
+- The repository-root agents file is discovered **from the workspace directory upward** to
+  home or the project root — a worktree elsewhere never sees the parent's copy. That is the
+  bug.
 - `.gitignore` has no bearing on discovery; only location does.
-- An edit to a loaded `AGENTS.md` applies at the next model request.
+- An edit to a loaded doctrine file applies at the next model request.
 - `instructions = [...]` resolves relative entries from the workspace up to the project
   root, so a path outside that range never matches — a symlink at the workspace root is
   the only reliable form.
