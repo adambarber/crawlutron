@@ -46,11 +46,11 @@ _MAX_RECORDS = 500
 _MAX_SIGNATURES = 32
 
 
-def _host_of(url_text: str, *, host_policy: HostPolicy) -> str | None:
+def _host_of(url_text: str | None, *, host_policy: HostPolicy) -> str | None:
     """The registrable site of a stored URL, or None if this deployment refuses it.
 
-    Read through the admission chokepoint (never a hand-rolled ``NormalizedUrl`` in a ``try``):
-    refusing a URL is the constructor's call, and a second spelling diverges admission.
+    A page with no normalized URL (refused before normalization) has no site to
+    attribute, so it contributes nothing -- the same answer as a refused URL.
     """
     admitted = admit_or_none(url_text, policy=host_policy)
     return None if admitted is None else admitted.site
