@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 
 import pytest
 from yoyo import migrations as _yoyo
@@ -29,6 +30,8 @@ from crawlutron.storage.migrations.manifest import (
     create_index_sql,
     create_table_sql,
 )
+from crawlutron.storage.sqlite_store import table_columns
+from tests._job_store_doubles import make_job_store
 from tests.chokepoint_paths import REPO_ROOT
 
 MIGRATIONS_ROOT = REPO_ROOT / "packages" / "core" / "src" / "crawlutron" / "storage" / "migrations"
@@ -134,12 +137,40 @@ _BASE_TABLE_SQL: dict[str, str] = {
     "caller_keys": create_table_sql(CALLER_KEYS_SCHEMA),
 }
 
-#: Migrations this module does not pin, and why: the shared helpers never
-#: touched them, and each carries bespoke data movement.
+#: Migrations this module does not pin, and why, with the test that executes each:
+#: the identity tables above hold spelling, these hold data movement elsewhere.
 _UNPINNED: dict[str, str] = {
-    "0002_crawl_jobs_drop_canonicalized": "hand-written drop with a bespoke rollback",
-    "0003_crawl_jobs_split_accumulators": "carries history across into companion tables",
-    "0006_crawl_jobs_split_frontier": "carries the queue across into a companion table",
+    "0002_crawl_jobs_drop_canonicalized": "hand-written drop, executed by test_migrations.py",
+    "0006_crawl_jobs_split_frontier": "queue carry, executed by test_frontier_table.py",
+}
+
+#: A carry migration's pin: (legacy column, companion table, value column, the
+#: legacy JSON text, the values that must land in the companion table).
+Carry = tuple[str, str, str, str, tuple[str, ...]]
+
+#: Migrations that move rows into companion tables, pinned by what they carry:
+#: dropping every row instead of moving it reds here, not in a prose sentence.
+_CARRY_SQL: dict[str, tuple[Carry, ...]] = {
+    "0003_crawl_jobs_split_accumulators": (
+        (
+            "results",
+            "crawl_job_results",
+            "payload",
+            '[{"url": "https://legacy.test/r0", "status": "success"},'
+            ' {"url": "https://legacy.test/r1", "status": "success"}]',
+            (
+                '{"url":"https://legacy.test/r0","status":"success"}',
+                '{"url":"https://legacy.test/r1","status":"success"}',
+            ),
+        ),
+        (
+            "visited",
+            "crawl_job_visited",
+            "url",
+            '["https://legacy.test/v0", "https://legacy.test/v1"]',
+            ("https://legacy.test/v0", "https://legacy.test/v1"),
+        ),
+    ),
 }
 
 
@@ -238,8 +269,40 @@ def test_every_migration_is_pinned() -> None:
     A migration the pin tables do not name is a migration whose shape nothing
     holds, and the next refactor could move it without anything noticing."""
     on_disk = {path.stem for path in MIGRATIONS_ROOT.glob("0*.py")}
-    pinned = set(_EXPECTED_SQL) | set(_ADD_COLUMN_SQL) | set(_UNPINNED)
+    pinned = set(_EXPECTED_SQL) | set(_ADD_COLUMN_SQL) | set(_CARRY_SQL) | set(_UNPINNED)
     assert on_disk == pinned, (
         f"migrations not pinned by this module: {sorted(on_disk - pinned)}; "
         f"pinned but absent: {sorted(pinned - on_disk)}"
     )
+
+
+@pytest.mark.parametrize("migration_id", sorted(_CARRY_SQL))
+def test_carry_migration_moves_rows_into_their_companion_table(migration_id: str, tmp_path) -> None:
+    """A carry migration moves rows; deleting them instead reds on the landed values."""
+    apply_step, _rollback = _load_steps(migration_id)[0]
+    assert callable(apply_step), f"{migration_id} emits a statement, not a callable"
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("https://example.test/", {"limits": {"max_depth": 1}})
+        landed: dict[str, tuple[str, ...]] = {}
+        with closing(sqlite3.connect(store.db_path)) as conn:
+            for column, table, _value_column, legacy, _expected in _CARRY_SQL[migration_id]:
+                conn.execute(f"ALTER TABLE crawl_jobs ADD COLUMN \"{column}\" TEXT NOT NULL DEFAULT '[]'")
+                conn.execute(f'UPDATE crawl_jobs SET "{column}" = ? WHERE job_id = ?', (legacy, job.job_id))
+                conn.execute(f'DELETE FROM "{table}" WHERE job_id = ?', (job.job_id,))
+            apply_step(conn)
+            for _column, table, value_column, _legacy, _expected in _CARRY_SQL[migration_id]:
+                landed[table] = tuple(
+                    str(row[0])
+                    for row in conn.execute(
+                        f'SELECT "{value_column}" FROM "{table}" WHERE job_id = ? ORDER BY rowid',
+                        (job.job_id,),
+                    ).fetchall()
+                )
+            surviving = {column.name for column in table_columns(conn, "crawl_jobs")}
+    finally:
+        store.close()
+
+    for column, table, _value_column, _legacy, expected in _CARRY_SQL[migration_id]:
+        assert landed[table] == expected, f"{migration_id} lost {table} rows: {landed[table]}"
+        assert column not in surviving, f"{migration_id} left the {column} column behind"
