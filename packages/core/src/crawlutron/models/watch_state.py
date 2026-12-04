@@ -36,8 +36,8 @@ class WatchState(BaseModel):
         Field(description="Owner id (empty means the anonymous bucket)."),
     ] = ""
     url: str
-    # The change-notification target's durable text. Serialized, repr'd and
-    # logged REDACTED; the raw form escapes only through delivery_url().
+    # The change-notification target's durable text. Every projection masks
+    # userinfo, query AND the whole path; the raw form escapes only via delivery_url().
     webhook_url: Annotated[
         str | None,
         Field(description="Change-notification target; absent means a poll-only watch."),
@@ -45,8 +45,8 @@ class WatchState(BaseModel):
 
     @field_serializer("webhook_url", when_used="always")
     def _serialize_webhook_url(self, value: str | None) -> str | None:
-        """The serialized form is the log-safe form: the raw URL is delivery_url()."""
-        return None if value is None else redact_url(value)
+        """The ONE projection of the target: a delivery URL's path is its credential."""
+        return None if value is None else redact_url(value, mask_path=True)
 
     interval_seconds: IntervalSeconds
     status: WatchStatus = WatchStatus.ACTIVE
@@ -79,14 +79,10 @@ class WatchState(BaseModel):
         """The log/metric form of the watch's own URL: secrets masked."""
         return redact_url(self.url)
 
-    def redacted_webhook_url(self) -> str | None:
-        """The log/serial form of the notification target: secrets masked."""
-        return None if self.webhook_url is None else redact_url(self.webhook_url)
-
     def __repr__(self) -> str:
-        shown = self.redacted_webhook_url()
+        serialized = self.model_dump()
         fields = ", ".join(
-            f"{name}={self.redacted_url() if name == 'url' else shown if name == 'webhook_url' else value!r}"
-            for name, value in self.__dict__.items()
+            f"{name}={self.redacted_url() if name == 'url' else value!r}"
+            for name, value in serialized.items()
         )
         return f"WatchState({fields})"

@@ -14,6 +14,7 @@ from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import is_secret_name, redact_url
 from tests._host_assert import host_of
+from tests._log_payloads import emitted
 
 
 def _secret_target(url: str) -> WebhookTarget:
@@ -207,8 +208,10 @@ async def test_webhook_log_paths_never_emit_a_secret(caplog, monkeypatch):
 
         record_webhook_delivery(monkeypatch, status_code=400)
         await webhooks.post_webhook(target, {})
+    # Logging's own bookkeeping (pathname/filename) is metadata, never an emitted
+    # payload -- and a checkout path may legitimately hold a vocabulary word.
     for record in caplog.records:
-        assert "secret" not in str(record.__dict__), record.getMessage()
+        assert "secret" not in emitted(record), record.getMessage()
 
 
 def test_redaction_vocabulary_covers_credential_secret_fields():

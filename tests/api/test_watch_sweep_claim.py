@@ -153,7 +153,7 @@ def _delivery_buffer(monkeypatch):
 
     def _spawn(target, payload):
         async def _capture(t, p):
-            deliveries.append(str(t))
+            deliveries.append(t.delivery_url())
 
         return asyncio.create_task(_capture(target, payload))
 
@@ -271,7 +271,7 @@ async def test_a_row_in_webhook_delivery_is_unclaimable_until_its_reschedule_mat
     release = asyncio.Event()
 
     async def _parked(target, payload):
-        deliveries.append(str(target))
+        deliveries.append(target.delivery_url())
         delivery_started.set()
         await release.wait()
 

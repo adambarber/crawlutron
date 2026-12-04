@@ -253,7 +253,7 @@ class WatchSweeper:
             except ValueError:
                 logger.warning(
                     "watch_webhook_admission_failed",
-                    extra={"watch_id": watch.watch_id, "url": watch.redacted_webhook_url()},
+                    extra={"watch_id": watch.watch_id, "url": watch.model_dump()["webhook_url"]},
                 )
                 return classification
             if target is None:

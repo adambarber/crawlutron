@@ -110,11 +110,11 @@ def _masked_netloc(netloc: str) -> str:
     return f"{_REDACTED}@{hostport}"
 
 
-def redact_url(url: str) -> str:
+def redact_url(url: str, *, mask_path: bool = False) -> str:
     """The log-safe form of ``url``: userinfo and secret query values masked.
 
-    Total, never raising: a URL that cannot be split returns fully masked. The
-    fragment is dropped entirely: the client never sends it.
+    ``mask_path`` masks a non-empty path, for a URL whose path IS a credential.
+    An unparseable URL is masked whole; the fragment is dropped (never sent).
     """
     try:
         parts = urlsplit(url)
@@ -124,8 +124,9 @@ def redact_url(url: str) -> str:
         return "<unparseable-url>"
     masked_query = _redact_query(parts.query)
     netloc = _masked_netloc(parts.netloc)
+    path = f"/{_REDACTED}" if mask_path and parts.path.strip("/") else parts.path
     suffix = f"?{masked_query}" if masked_query else ""
-    return f"{parts.scheme}://{netloc}{parts.path}{suffix}"
+    return f"{parts.scheme}://{netloc}{path}{suffix}"
 
 
 def _log_safe(text: str) -> str:

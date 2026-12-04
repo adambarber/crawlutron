@@ -10,13 +10,11 @@ import pathlib
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import (
     app_trees,
-    enclosing_function,
     functions,
     nodes_of,
     offender_at,
-    parent_map,
-    resolved_expr_name,
 )
+from tests.invariants._webhook_url_doors import raw_webhook_url_read_offenders
 from tests.rules import Bites, Registry, Rule, Silent
 
 #: The rest package's api dir, for the path-keyed bite proofs that must prove
@@ -83,6 +81,27 @@ def _raw_webhook_url_param_offenders(tree: ast.AST, path: pathlib.Path) -> list[
 
 # The union ban (clause 4) is the same signature walk widened to every
 # parameter of every module: a union is a str door wearing the type's name.
+def _union_atoms(annotation: ast.expr | None) -> set[str]:
+    """The base type names one annotation spells, subscripts and ``|`` alike.
+
+    ``typing.Union[A, B]`` and ``A | B`` are the same annotation to a reader and
+    to the type checker, so the detector reads one shape (#1815).
+    """
+    if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+        return _union_atoms(annotation.left) | _union_atoms(annotation.right)
+    if isinstance(annotation, ast.Subscript):
+        if _annotation_text(annotation.value).rsplit(".", 1)[-1] not in {"Union", "Optional"}:
+            return set()
+        inner = annotation.slice
+        items = inner.elts if isinstance(inner, ast.Tuple) else [inner]
+        return set().union(*(_union_atoms(item) for item in items))
+    if isinstance(annotation, ast.Name):
+        return {annotation.id}
+    if isinstance(annotation, ast.Attribute):
+        return {annotation.attr}
+    return set()
+
+
 def _webhook_target_str_union_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
     """Flag a production signature spelling ``WebhookTarget | str`` (either order)."""
     offenders: list[str] = []
@@ -93,16 +112,16 @@ def _webhook_target_str_union_offenders(tree: ast.AST, path: pathlib.Path) -> li
         if func.args.kwarg is not None:
             args = (*args, func.args.kwarg)
         for arg in args:
-            parts = [part.strip() for part in _annotation_text(arg.annotation).split("|")]
-            if "WebhookTarget" in parts and "str" in parts:
-                offenders.append(
-                    offender_at(
-                        path,
-                        arg,
-                        f"{func.name}() declares a WebhookTarget | str union -- "
-                        "str converts to WebhookTarget only at the admission edge",
-                    )
+            if not {"WebhookTarget", "str"} <= _union_atoms(arg.annotation):
+                continue
+            offenders.append(
+                offender_at(
+                    path,
+                    arg,
+                    f"{func.name}() declares a WebhookTarget | str union -- "
+                    "str converts to WebhookTarget only at the admission edge",
                 )
+            )
     return offenders
 
 
@@ -114,27 +133,8 @@ _RAW_ACCESSOR_READER_SITES = _SANCTIONED_RAW_STR_MODULES | {
 
 
 def _raw_delivery_url_read_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
-    """Flag a read of the raw webhook URL accessor outside the sanctioned sites."""
-    if relative_posix(path) in _RAW_ACCESSOR_READER_SITES:
-        return []
-    offenders: list[str] = []
-    parents = parent_map(tree)
-    for node in nodes_of(tree):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-            continue
-        if node.func.attr == "delivery_url":
-            offenders.append(
-                offender_at(path, node, "delivery_url() read outside the delivery/persistence doors")
-            )
-        elif isinstance(node, ast.Attribute) and node.attr == "raw":
-            if resolved_expr_name(tree, node.value) in {"WebhookTarget", "target"}:
-                owner = enclosing_function(node, parents)
-                name = owner.name if isinstance(owner, ast.FunctionDef | ast.AsyncFunctionDef) else ""
-                if name != "delivery_url":
-                    offenders.append(
-                        offender_at(path, node, "WebhookTarget raw read outside the delivery door")
-                    )
-    return offenders
+    """The resolver's findings, held to this gate's sanctioned-site policy."""
+    return raw_webhook_url_read_offenders(tree, path, exempt_sites=_RAW_ACCESSOR_READER_SITES)
 
 
 RAW_WEBHOOK_URL_MOVES_THROUGH_THE_ADMITTED_TARGET = Rule(
@@ -192,13 +192,21 @@ WEBHOOK_TARGET_IS_THE_BOUNDARY_TYPE = Rule(
         "Zero WebhookTarget | str unions in production signatures: str->WebhookTarget "
         "conversion happens once at the outermost admission edge, never per caller"
     ),
-    bite=lambda: Bites(
-        "def post(target: WebhookTarget | str, payload: dict) -> None:\n    return None\n",
-        "WebhookTarget | str union",
+    bite=lambda: (
+        Bites(
+            "def post(target: WebhookTarget | str, payload: dict) -> None:\n    return None\n",
+            "WebhookTarget | str union",
+        ),
+        # #1815: the union was split on `|` only, so typing.Union[..] escaped.
+        Bites(
+            "def post(target: typing.Union[WebhookTarget, str], payload: dict) -> None:\n    return None\n",
+            "WebhookTarget | str union",
+        ),
     ),
     clean=lambda: (
         "def post(target: WebhookTarget, payload: dict) -> None:\n    return None\n",
         "def admit(raw: str | None) -> None:\n    return None\n",
+        "def post(target: typing.Optional[WebhookTarget], payload: dict) -> None:\n    return None\n",
     ),
 )
 
@@ -207,17 +215,68 @@ RAW_URL_ESCAPES_ONLY_THROUGH_THE_DELIVERY_DOOR = Rule(
     find=_raw_delivery_url_read_offenders,
     summary=(
         "The raw webhook URL leaves WebhookTarget only through delivery_url() at the "
-        "delivery/persistence sites; a new consumer anywhere else re-opens the secret"
+        "delivery/persistence sites; a new consumer anywhere else re-opens the secret. "
+        'Attribute chains and string subscripts are resolved; getattr(x, "raw") and '
+        'x.__dict__["raw"] are out of static reach and are NOT claimed.'
     ),
-    bite=lambda: Bites(
-        "def log_target(target: WebhookTarget) -> None:\n    print(target.delivery_url())\n",
-        "delivery_url() read outside the delivery/persistence doors",
-        at=APP_ROOT / "orchestration" / "request_pipeline.py",
+    bite=lambda: (
+        Bites(
+            "def log_target(target: WebhookTarget) -> None:\n    print(target.delivery_url())\n",
+            "delivery_url() read outside the delivery/persistence doors",
+            at=APP_ROOT / "orchestration" / "request_pipeline.py",
+        ),
+        # #1815: `node` was proven an ast.Call, so the ast.Attribute test at the
+        # `.raw` half was always False -- the branch had never run.
+        Bites(
+            'def log_target(target: WebhookTarget) -> None:\n    logger.info("hook %s", target.raw)\n',
+            "WebhookTarget raw read outside the delivery door",
+        ),
+        Bites(
+            "def describe(self) -> str:\n    return message(self.target.raw)\n",
+            "WebhookTarget raw read outside the delivery door",
+        ),
+        # The receiver is resolved through the attribute chain and the subscript,
+        # so a renamed holder cannot slip past a name-only predicate.
+        Bites(
+            'def log_target(self) -> None:\n    logger.info("hook %s", self._target.raw)\n',
+            "WebhookTarget raw read outside the delivery door",
+        ),
+        Bites(
+            'def log_payload(payload: dict) -> None:\n    logger.info("hook %s", payload["target"].raw)\n',
+            "WebhookTarget raw read outside the delivery door",
+        ),
+        # A bare function NAMED delivery_url earns nothing: only the accessor on
+        # the class that owns the credential is sanctioned.
+        Bites(
+            'def delivery_url(target: WebhookTarget) -> None:\n    logger.info("%s", target.raw)\n',
+            "WebhookTarget raw read outside the delivery door",
+            at=APP_ROOT / "orchestration" / "request_pipeline.py",
+        ),
     ),
     clean=lambda: (
         Silent(
             "def show(target: WebhookTarget) -> None:\n    print(target.redacted())\n",
             at=APP_ROOT / "orchestration" / "request_pipeline.py",
+        ),
+        # The delivery door's own `self.target.raw` is the sanctioned read, and it
+        # is the METHOD on the class -- the name alone sanctions nothing.
+        Silent(
+            "class WebhookTarget:\n    def delivery_url(self) -> str:\n        return self.target.raw\n",
+            at=APP_ROOT / "models" / "webhook_target.py",
+        ),
+        # Reading the raw value IN ORDER TO mask it is the value's whole purpose.
+        Silent(
+            "def redacted(self) -> str:\n    return redact_url(self.target.raw)\n",
+            at=APP_ROOT / "models" / "webhook_target.py",
+        ),
+        # Same purpose, spelled as a keyword argument or behind one str() wrap.
+        Silent(
+            "def redacted(self) -> str:\n    return redact_url(url=self.target.raw)\n",
+            at=APP_ROOT / "models" / "webhook_target.py",
+        ),
+        Silent(
+            "def redacted(self) -> str:\n    return redact_url(str(self.target.raw))\n",
+            at=APP_ROOT / "models" / "webhook_target.py",
         ),
         # The path-keyed second half: a sanctioned reader stays quiet (this is
         # the shape the doors actually spell, proved at the delivery edge).
@@ -235,12 +294,29 @@ _REDACTION_CHOKEPOINT = "packages/safe-url/src/safe_url/url_redaction.py"
 
 _SECRET_NAME_WORDS = ("token", "secret", "password", "passwd", "apikey", "api_key", "key=")
 _MASK_TOKENS = ("[redacted]", "***", "*****")
+_MASK_NAME_WORDS = ("mask", "redact", "scrub", "hidden")
+
+
+def _argument_text(expr: ast.expr) -> str:
+    """An argument as source text, for the shapes a literal cannot prove."""
+    return ast.unparse(expr)
+
+
+def _masks_credential(replacement: ast.expr) -> bool:
+    """True when the replacement spells a mask, by value or by identifier.
+
+    A literal is read by value; a named constant by name, because
+    ``url.replace(name, MASK)`` hides the mask from a Constant-only read (#1815).
+    """
+    if isinstance(replacement, ast.Constant) and isinstance(replacement.value, str):
+        return replacement.value.lower() in _MASK_TOKENS
+    lowered = _argument_text(replacement).rsplit(".", 1)[-1].lower()
+    return any(word in lowered for word in _MASK_NAME_WORDS)
 
 
 def _manual_masking_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
     """Flag hand-rolled credential masking outside the chokepoint: a two-arg ``.replace(...)`` whose
-    arguments read as a secret name or a mask token is per-site string munging -- the law says redact_url,
-    not a site-local mask.
+    arguments read as a secret name or a mask -- the law says redact_url, not a site-local mask.
     """
     if relative_posix(path) == _REDACTION_CHOKEPOINT:
         return []
@@ -250,21 +326,20 @@ def _manual_masking_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
             continue
         if node.func.attr != "replace" or len(node.args) != 2:
             continue
-        args = [a.value if isinstance(a, ast.Constant) else None for a in node.args]
-        if any(not isinstance(a, str) for a in args):
+        needle, replacement = node.args
+        needle_text = _argument_text(needle)
+        if not _masks_credential(replacement) and not any(
+            word in needle_text.lower() for word in _SECRET_NAME_WORDS
+        ):
             continue
-        needle, replacement = args
-        assert isinstance(needle, str) and isinstance(replacement, str)
-        lowered = needle.lower()
-        if any(word in lowered for word in _SECRET_NAME_WORDS) or replacement.lower() in _MASK_TOKENS:
-            offenders.append(
-                offender_at(
-                    path,
-                    node,
-                    f"manual credential masking {needle!r} -> {replacement!r} -- "
-                    "route every redaction through safe_url.url_redaction",
-                )
+        offenders.append(
+            offender_at(
+                path,
+                node,
+                f"manual credential masking {needle_text} -> {_argument_text(replacement)} -- "
+                "route every redaction through safe_url.url_redaction",
             )
+        )
     return offenders
 
 
@@ -285,10 +360,106 @@ MANUAL_CREDENTIAL_MASKING_IS_BANNED = Rule(
             'def scrub(url: str) -> str:\n    return url.replace("secret", "***")\n',
             "manual credential masking",
         ),
+        # #1815: a named mask constant hid the mask from the Constant-only read.
+        Bites(
+            'MASK = "[REDACTED]"\n\n\ndef scrub(url: str, name: str) -> str:\n'
+            "    return url.replace(name, MASK)\n",
+            "manual credential masking",
+        ),
     ),
     clean=lambda: (
         'def scrub(url: str) -> str:\n    return url.replace("http://", "https://")\n',
         'def rewrite(url: str) -> str:\n    return url.replace("old.example", "new.example")\n',
+        "def rewrite(url: str, host: str, NEW_HOST: str) -> str:\n    return url.replace(host, NEW_HOST)\n",
+    ),
+)
+
+# ============================================= clause 5: the projection's call shape
+
+_REDACT_URL_NAME = "redact_url"
+
+
+def _as_redact_url_call(node: ast.AST) -> ast.Call | None:
+    """``node`` as a ``redact_url(...)`` call, bare or through a module; None otherwise."""
+    if not isinstance(node, ast.Call):
+        return None
+    func = node.func
+    bare = isinstance(func, ast.Name) and func.id == _REDACT_URL_NAME
+    attribute = isinstance(func, ast.Attribute) and func.attr == _REDACT_URL_NAME
+    return node if bare or attribute else None
+
+
+def _masks_the_path(call: ast.Call) -> bool:
+    """True when the call passes a literal ``mask_path=True``."""
+    return any(
+        keyword.arg == "mask_path" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True
+        for keyword in call.keywords
+    )
+
+
+def _redacts_a_webhook(call: ast.Call, func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when the redacted value is a webhook: named so, or projected by its field serializer."""
+    arguments = (*call.args, *(keyword.value for keyword in call.keywords))
+    if any("webhook" in _argument_text(argument).lower() for argument in arguments):
+        return True
+    decorators = " ".join(_argument_text(decorator) for decorator in func.decorator_list)
+    return "field_serializer" in decorators and "webhook_url" in decorators
+
+
+def _webhook_redaction_without_the_path_mask_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
+    """Flag a ``redact_url`` call that masks a webhook value without ``mask_path=True``. The delivery
+    path IS the credential, so a query-only projection leaves it in the log and on the wire (#1815).
+    """
+    offenders: list[str] = []
+    seen: set[int] = set()
+    for func in functions(tree):
+        for node in nodes_of(func):
+            call = _as_redact_url_call(node)
+            if call is None or id(call) in seen:
+                continue
+            seen.add(id(call))
+            if _masks_the_path(call) or not _redacts_a_webhook(call, func):
+                continue
+            offenders.append(
+                offender_at(
+                    path,
+                    call,
+                    "redact_url() masks a webhook without mask_path=True -- "
+                    "the delivery path is the credential, not a location",
+                )
+            )
+    return offenders
+
+
+WEBHOOK_PROJECTIONS_MASK_THE_DELIVERY_PATH = Rule(
+    name="webhook-projections-mask-the-delivery-path",
+    find=_webhook_redaction_without_the_path_mask_offenders,
+    summary=(
+        "Every redact_url() over a webhook value -- named webhook_url, or inside the field "
+        "serializer that projects one -- passes mask_path=True, because the delivery path is "
+        "the credential. A webhook named nothing and redacted outside its serializer escapes."
+    ),
+    bite=lambda: (
+        Bites(
+            'from pydantic import field_serializer\n\n\n@field_serializer("webhook_url")\n'
+            "def _serialize(self, value: str) -> str:\n    return redact_url(value)\n",
+            "the delivery path is the credential",
+        ),
+        Bites(
+            "def project(self) -> str:\n    return redact_url(self.webhook_url)\n",
+            "the delivery path is the credential",
+        ),
+        Bites(
+            "def project(self) -> str:\n    return safe_url.url_redaction.redact_url(self.webhook_url)\n",
+            "the delivery path is the credential",
+        ),
+    ),
+    clean=lambda: (
+        # The page being watched is not a credential: its path is the identity.
+        "def redacted_url(self) -> str:\n    return redact_url(self.url)\n",
+        # The sanctioned projections name the mask at the call.
+        "def redacted(self) -> str:\n    return redact_url(self.webhook_url, mask_path=True)\n",
+        "def redacted(self) -> str:\n    return redact_url(url=self.target.raw, mask_path=True)\n",
     ),
 )
 
@@ -298,6 +469,7 @@ RULES = Registry(
         WEBHOOK_TARGET_IS_THE_BOUNDARY_TYPE,
         RAW_URL_ESCAPES_ONLY_THROUGH_THE_DELIVERY_DOOR,
         MANUAL_CREDENTIAL_MASKING_IS_BANNED,
+        WEBHOOK_PROJECTIONS_MASK_THE_DELIVERY_PATH,
     )
 )
 

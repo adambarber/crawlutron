@@ -112,6 +112,21 @@ def _premises() -> dict[str, Callable[[], None]]:
     }
 
 
+def _file_exists(source_rel: str) -> Callable[[], None]:
+    """Premise proving the subject source is present, without executing it.
+
+    Executing a product module through ``spec_from_file_location`` leaves its
+    dataclasses outside ``sys.modules`` and poisons later tests in that worker.
+    """
+
+    def premise() -> None:
+        from tests.chokepoint_paths import REPO_ROOT
+
+        assert (REPO_ROOT / source_rel).is_file(), f"{source_rel} is missing"
+
+    return premise
+
+
 def _subject_detector(test_module_rel: str, source_rel: str, function: str) -> ArmedHandRolled:
     """ArmedHandRolled whose premise is that the subject source module loads."""
     return ArmedHandRolled(
@@ -161,6 +176,12 @@ def _subject_detectors() -> tuple[ArmedHandRolled, ...]:
             "test_browser_cookie_host_scoping.py",
             "packages/core/src/crawlutron/transport/browser_cookies.py",
             "_site_key_offenders",
+        ),
+        ArmedHandRolled(
+            name="raw_webhook_url_read_offenders",
+            module=_INVARIANTS / "_webhook_url_doors.py",
+            function="raw_webhook_url_read_offenders",
+            premise=_file_exists("packages/core/src/crawlutron/models/webhook_target.py"),
         ),
     )
 

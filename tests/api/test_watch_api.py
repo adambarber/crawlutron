@@ -16,6 +16,8 @@ from tests._watch_harnesses import keyed_watches_client, watch_client
 TARGET = "http://example.com/feed.xml"
 INTERVAL = 900
 WEBHOOK = "https://127.0.0.1:9/hook"
+#: A delivery URL whose credential is the PATH itself (#1815): no vendor list sees it.
+PATH_SECRET_WEBHOOK = "https://api.telegram.org/bot123456:AAHsecretTOKEN/sendMessage"
 
 
 async def _register(watch_store, **payload) -> Response:
@@ -31,7 +33,7 @@ async def test_registration_admits_the_url_and_schedules_the_first_check(watch_s
     body = response.json()
     assert body["url"] == TARGET
     assert body["interval_seconds"] == INTERVAL
-    assert body["webhook_url"] == WEBHOOK
+    assert body["webhook_url"] == "https://127.0.0.1:9/[REDACTED]"
     assert body["status"] == "active"
     assert body["last_outcome"] is None
     assert body["validators"] == {"etag": None, "last_modified": None}
@@ -45,6 +47,29 @@ async def test_a_poll_only_watch_registers_with_no_webhook(watch_store):
 
     assert response.status_code == 201, response.text
     assert response.json()["webhook_url"] is None
+
+
+async def test_a_stored_path_secret_is_masked_on_every_read_door(watch_store):
+    """Both read doors return the row, so the projection is the only thing on the wire (#1815)."""
+    registered = watch_store.create(
+        canonical(TARGET),
+        interval_seconds=INTERVAL,
+        now=0.0,
+        webhook_url=WebhookTarget.admit(PATH_SECRET_WEBHOOK, host_policy=HostPolicy.unrestricted()),
+    )
+
+    async with watch_client(watch_store) as client:
+        one = await client.get(f"/v1/watches/{registered.watch_id}")
+    async with keyed_watches_client(watch_store) as client:
+        listed = await client.get("/v1/watches")
+
+    assert one.status_code == 200, one.text
+    assert "AAHsecretTOKEN" not in one.text, one.text
+    assert one.json()["webhook_url"] == "https://api.telegram.org/[REDACTED]"
+    assert listed.status_code == 200, listed.text
+    assert "AAHsecretTOKEN" not in listed.text, listed.text
+    # The row still delivers: only the projections are masked.
+    assert registered.delivery_url() == PATH_SECRET_WEBHOOK
 
 
 async def test_a_url_this_deployment_will_not_crawl_is_refused(watch_store, monkeypatch):
