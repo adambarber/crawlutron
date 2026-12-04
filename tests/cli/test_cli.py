@@ -152,6 +152,8 @@ def test_exit_code_401_returns_two(capsys):
     transport = _transport(_json_handler(401, envelope))
     code = _run([], [DEFAULT_URL], transport=transport)
     assert code == EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "unauthenticated" in err, "a 401 must be distinguishable from an argv error"
 
 
 def test_exit_code_500_returns_three(capsys):
