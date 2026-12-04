@@ -16,6 +16,7 @@ from crawlutron_extract.office import extract_office
 from crawlutron_extract.pdf_pass import extract_pdf
 from crawlutron_extract.text_format import extract_text_format
 from safe_url import HostPolicy, NormalizedUrl
+from safe_url.safe_regex import RegexTimeout
 
 __all__ = ["DEFAULT_LIMITS", "extract"]
 
@@ -481,4 +482,8 @@ def extract(
         return Extraction(quality=Quality.FAILED, flags=["input_refused"])
     metadata = _metadata(content_type, url)
     flags: list[str] = []
-    return _extract_body(content, content_type, url, limits, metadata, flags)
+    try:
+        return _extract_body(content, content_type, url, limits, metadata, flags)
+    except RegexTimeout:
+        # A bound that is hit is a reported refusal, never a raised exception.
+        return Extraction(quality=Quality.FAILED, flags=[*flags, "regex_capped"])

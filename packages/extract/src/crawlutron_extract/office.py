@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import io
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from crawlutron_extract.limits import ExtractLimits, apply_caps, empty_result
 from safe_url.safe_regex import (
@@ -18,6 +18,7 @@ from safe_url.safe_regex import (
 
 __all__ = ["extract_office"]
 
+
 #: DOCTYPE must be refused: never expand external entities (XML bomb).
 _DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
 
@@ -25,34 +26,25 @@ _DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
 _ENTITY_DECL_RE = compile_bounded(r"(?i)<!ENTITY\s")
 
 #: WordprocessingML text elements.
-_WT_TEXT_RE = compile_bounded(r"<w:t[^>]*>([^<]*)</w:t>")
-_WT_PARA_RE = compile_bounded(r"(?s)<w:p[^>]*>.*?</w:p>")
+_WT_TEXT_RE = compile_bounded(r"<w:t[^<>]*>([^<]*)</w:t>")
 _WT_PSTYLE_RE = compile_bounded(r'<w:pStyle w:val="([^"]+)"')
-_WT_TBL_RE = compile_bounded(r"(?s)<w:tbl[^>]*>.*?</w:tbl>")
-_WT_TR_RE = compile_bounded(r"(?s)<w:tr[^>]*>.*?</w:tr>")
-_WT_TC_RE = compile_bounded(r"(?s)<w:tc[^>]*>.*?</w:tc>")
 
 #: DrawingML text elements.
-_DRAWING_TEXT_RE = compile_bounded(r"<a:t[^>]*>([^<]*)</a:t>")
+_DRAWING_TEXT_RE = compile_bounded(r"<a:t[^<>]*>([^<]*)</a:t>")
 
 #: SpreadsheetML inline strings and shared strings.
-_SST_TEXT_RE = compile_bounded(r"<t[^>]*>([^<]*)</t>")
-_SI_TEXT_RE = compile_bounded(r"(?s)<si[^>]*>(.*?)</si>")
+_SST_TEXT_RE = compile_bounded(r"<t[^<>]*>([^<]*)</t>")
 
 #: SpreadsheetML cells: the t attribute decides what <v> means.
-_CELL_RE = compile_bounded(r"(?s)<c\b([^>]*)>(.*?)</c>")
 _CELL_TYPE_RE = compile_bounded(r'\bt="([^"]*)"')
-_CELL_TEXT_RE = compile_bounded(r"<t[^>]*>([^<]*)</t>")
+_CELL_TEXT_RE = compile_bounded(r"<t[^<>]*>([^<]*)</t>")
 
-#: XHTML text extraction (for EPUB).
-_XHTML_TEXT_RE = compile_bounded(r">([^<]*)<")
-
-#: EPUB container OPF rootfile path.
-_OPF_ROOTFILE_RE = compile_bounded(r'rootfile[^>]+full-path="([^"]+)"')
+#: EPUB container OPF rootfile path: an optional namespace prefix, then a bounded span.
+_OPF_ROOTFILE_RE = compile_bounded(r'(?:<\w+:)?rootfile[^<>]{0,512}full-path="([^"]+)"')
 #: EPUB spine itemref idrefs.
-_SPINE_ITEMREF_RE = compile_bounded(r'<itemref[^>]+idref="([^"]+)"')
+_SPINE_ITEMREF_RE = compile_bounded(r'<itemref[^<>]+idref="([^"]+)"')
 #: EPUB manifest item tags.
-_MANIFEST_ITEM_RE = compile_bounded(r"<item\b[^>]*/?>")
+_MANIFEST_ITEM_RE = compile_bounded(r"<item\b[^<>]*/?>")
 #: Manifest id and href attributes.
 _ID_ATTR_RE = compile_bounded(r'id="([^"]+)"')
 _HREF_ATTR_RE = compile_bounded(r'href="([^"]+)"')
@@ -60,10 +52,10 @@ _HREF_ATTR_RE = compile_bounded(r'href="([^"]+)"')
 _XLSX_V_RE = compile_bounded(r"<v>([^<]*)</v>")
 
 #: XML declaration / PI / comment / tag stripping patterns.
-_XML_DECL_RE = compile_bounded(r"<\?xml[^>]*\?>")
-_PI_RE = compile_bounded(r"<\?[^>]*\?>")
-_COMMENT_RE = compile_bounded(r"<!--[^>]*-->")
-_TAG_RE = compile_bounded(r"<[^>]*>")
+_XML_DECL_RE = compile_bounded(r"<\?xml[^<>]*\?>")
+_PI_RE = compile_bounded(r"<\?[^<>]*\?>")
+_COMMENT_RE = compile_bounded(r"<!--[^<>]*-->")
+_TAG_RE = compile_bounded(r"<[^<>]*>")
 
 
 def _open_zip(content: bytes) -> zipfile.ZipFile | None:
@@ -96,6 +88,34 @@ def _read_zip_member(
     if budget["used"] > limits.max_zip_inflated_bytes:
         raise _ZipMemberRefused("zip_inflated_exceeds_cumulative_cap")
     return inflated
+
+
+def _complete_spans(text: str, tag: str, *, word_bounded: bool = False) -> Iterator[tuple[int, int, str]]:
+    """Yield ``(start, end, span)`` for each complete ``<tag ...>...</tag>``.
+
+    The cursor advances past each span, so no candidate rescans the tail: linear.
+    """
+    open_marker = f"<{tag}"
+    close_marker = f"</{tag}>"
+    cursor = 0
+    while True:
+        start = text.find(open_marker, cursor)
+        if start < 0:
+            return
+        after = start + len(open_marker)
+        if word_bounded and after < len(text):
+            next_char = text[after]
+            if next_char.isalnum() or next_char == "_":
+                cursor = after
+                continue
+        head_end = text.find(">", start)
+        if head_end < 0:
+            return
+        close_at = text.find(close_marker, head_end)
+        if close_at < 0:
+            return
+        yield start, close_at + len(close_marker), text[start : close_at + len(close_marker)]
+        cursor = close_at + len(close_marker)
 
 
 def _has_dtd_or_entities(content: bytes) -> bool:
@@ -180,14 +200,11 @@ def _docx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
     xml_str = xml.decode("utf-8", errors="replace")
     # The table sweep owns every paragraph inside a w:tbl: a cell's w:p is table
     # content, so the body sweep below must skip the spans the table sweep reads.
-    table_spans = [
-        (match.start(), match.end()) for match in match_bounded(_WT_TBL_RE, xml_str, op="finditer")
-    ]
+    table_spans = [(start, end) for start, end, _span in _complete_spans(xml_str, "w:tbl")]
     parts: list[str] = []
-    for para_match in match_bounded(_WT_PARA_RE, xml_str, op="finditer"):
-        if any(start <= para_match.start() < end for start, end in table_spans):
+    for para_start, _para_end, para_xml in _complete_spans(xml_str, "w:p"):
+        if any(start <= para_start < end for start, end in table_spans):
             continue
-        para_xml = para_match.group(0)
         texts = match_bounded(_WT_TEXT_RE, para_xml, op="findall")
         if not texts:
             continue
@@ -206,14 +223,11 @@ def _docx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
         else:
             parts.append(para_text)
     # Extract tables
-    for tbl_match in match_bounded(_WT_TBL_RE, xml_str, op="finditer"):
-        tbl_xml = tbl_match.group(0)
+    for _tbl_start, _tbl_end, tbl_xml in _complete_spans(xml_str, "w:tbl"):
         table_rows: list[str] = []
-        for tr_match in match_bounded(_WT_TR_RE, tbl_xml, op="finditer"):
-            tr_xml = tr_match.group(0)
+        for _tr_start, _tr_end, tr_xml in _complete_spans(tbl_xml, "w:tr"):
             cell_texts: list[str] = []
-            for tc_match in match_bounded(_WT_TC_RE, tr_xml, op="finditer"):
-                tc_xml = tc_match.group(0)
+            for _tc_start, _tc_end, tc_xml in _complete_spans(tr_xml, "w:tc"):
                 tc_texts = match_bounded(_WT_TEXT_RE, tc_xml, op="findall")
                 cell_texts.append(" ".join(tc_texts))
             if cell_texts:
@@ -292,9 +306,11 @@ def _xlsx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
                 return None
             sheet_text = sheet_xml.decode("utf-8", errors="replace")
             cell_values: list[str] = []
-            for attrs, body in match_bounded(_CELL_RE, sheet_text, op="findall"):
-                match = match_bounded(_CELL_TYPE_RE, attrs)
+            for _cell_start, _cell_end, cell_span in _complete_spans(sheet_text, "c", word_bounded=True):
+                head_end = cell_span.index(">")
+                match = match_bounded(_CELL_TYPE_RE, cell_span[:head_end])
                 cell_type = match.group(1) if match else ""
+                body = cell_span[head_end + 1 : len(cell_span) - len("</c>")]
                 cell_values.extend(_cell_values(body, cell_type, shared_strings))
             if cell_values:
                 text_parts.append(" ".join(cell_values))
@@ -362,10 +378,10 @@ def extract_office(
     content_type: str,
     limits: ExtractLimits,
 ) -> dict:
-    """Extract text from office containers (DOCX/PPTX/XLSX/EPUB). Never raises.
+    """Extract text from office containers (DOCX/PPTX/XLSX/EPUB).
 
-    Returns a dict with text, markdown, metadata, links, frames, forms,
-    tables, truncated, found_main, quality_flags, _quality.
+    A hit regex bound raises ``RegexTimeout`` for the ``extract()`` boundary to
+    report; every other input returns a result dict.
     """
     ctype = content_type.lower()
     flags: list[str] = []

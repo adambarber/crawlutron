@@ -215,6 +215,7 @@ derived from the package's own declarations and checked row for row.
 | `pdf_table_degraded` | tier-2 columns did not align into a grid |
 | `pdf_tier2` | the pdfminer tier-2 re-read produced the returned text |
 | `records_truncated` | the record list hit `max_records` |
+| `regex_capped` | a bounded regex hit its timeout; that sweep was refused |
 | `schema_dom_cap` | the DOM caps prevented schema extraction |
 | `schema_required_missing` | a required schema field was absent |
 | `selector_invalid` | a schema selector was outside the supported subset |
