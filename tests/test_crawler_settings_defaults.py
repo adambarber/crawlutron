@@ -136,7 +136,10 @@ def test_the_extraction_deadlines_are_settings_rather_than_module_snapshots():
     defaults = CrawlerSettings.from_mapping()
     assert defaults.extraction_doc_timeout == 10.0
     assert defaults.extraction_selector_timeout == 2.0
-    assert defaults.extraction_doc_acquire_timeout == 90.0
+    assert defaults.extraction_doc_acquire_timeout == 8.0
+    assert defaults.extraction_doc_acquire_timeout < defaults.extraction_doc_timeout, (
+        "the acquire ceiling must bind first: admission and the parse share one budget"
+    )
 
     with patch.dict(
         os.environ,

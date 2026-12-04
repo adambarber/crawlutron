@@ -143,11 +143,17 @@ DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS: float = 5.0
 # worker acquisition. Change via CrawlerSettings/env, never by editing these.
 DEFAULT_EXTRACTION_DOC_TIMEOUT: float = 10.0
 DEFAULT_EXTRACTION_SELECTOR_TIMEOUT: float = 2.0
-DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT: float = 90.0
+# Below the document deadline on purpose: admission and the parse share one budget,
+# so a ceiling at or above it can never bind first and the parse gets nothing.
+DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT: float = 8.0
 
 # Largest markdown one document may contribute: a pathological file otherwise
 # sizes every link, content-hash and SQLite row downstream.
 DEFAULT_EXTRACTION_MAX_MARKDOWN: int = 5 * 1024 * 1024
+
+# Characters walked per PDF page on the tier-2 layout pass; the sibling of
+# DEFAULT_EXTRACTION_MAX_MARKDOWN for a format whose page count is already capped.
+DEFAULT_EXTRACTION_PDF_PAGE_CHARS: int = 50_000
 
 # Persistent browsers per worker fallback lives in derive_browser_pool_size
 # (pressure_sizing.py): sizing is RAM-derived, not a fixed constant.

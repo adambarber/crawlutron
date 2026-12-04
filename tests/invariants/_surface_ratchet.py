@@ -14,6 +14,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # gather_deadline_bounded is public (#323): render admission reuses the crawl-path gather.
     # LOWERED (13,6) -> (4,2): scope/robots utilities moved to admission_scope.py (#788).
     "packages/core/src/crawlutron/admission/admission_links.py": (4, 2),
+    # #1672: the one extraction offload door, plus (8, 6) EXTRACTION_ADMISSION_FLAG,
+    # the refusal a gate saturated past the operator's acquire ceiling yields.
+    "packages/core/src/crawlutron/transport/extraction_offload.py": (8, 6),
     # RAISED to (14, 11) then LOWERED to (7, 6), (5, 5), (4, 4), then (2, 2): HostPolicy and
     # registrable_domain moved to safe_url (#998).
     "packages/core/src/crawlutron/safety/validation.py": (2, 2),
@@ -63,8 +66,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # delta loader. #849: the cores moved to service.crawl_endpoint_cores.
     "packages/rest/src/crawlutron_rest/api/crawl_endpoint.py": (4, 4),
     # #127: the pool concept splits on a real async/sync axis -- AsyncPool for
-    # BrowserPool, SyncPool for DocExtractionPool -- so the surface is two protocols.
-    "packages/core/src/crawlutron/runtime/pool.py": (2, 2),
+    # BrowserPool, SyncPool for DocExtractionPool -- plus ThreadPool, the one pool type (#1672).
+    "packages/core/src/crawlutron/runtime/pool.py": (4, 3),
     # CookieJar transport module with equivalence pin for contributor derivation (#418).
     # #1777: read_closed_as is imported here, not defined, so the surface is unchanged.
     "packages/core/src/crawlutron/transport/cookie_jar.py": (11, 6),
@@ -327,8 +330,8 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/browser_cookies.py": (6, 3),
     "packages/core/src/crawlutron/transport/browser_result.py": (1, 1),
     # #1753: extract_sync is the worker-side core run_extraction offloads, so the HTTP
-    # phase can fold decode + extract + measure into one hop.
-    "packages/core/src/crawlutron/transport/content_pipeline.py": (8, 5),
+    # phase folds decode+extract+measure in one hop; #1672 adds the shared document doors.
+    "packages/core/src/crawlutron/transport/content_pipeline.py": (10, 7),
     "packages/core/src/crawlutron/transport/http_client_pool.py": (1, 1),
     "packages/core/src/crawlutron/transport/strategy_request.py": (1, 0),
     # Issue #710: crawl CLI facade. Counts derived by running the gate, not

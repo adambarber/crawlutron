@@ -75,6 +75,7 @@ class ExtractionFields(TypedDict):
     extraction_selector_timeout: float
     extraction_doc_acquire_timeout: float
     extraction_max_markdown: int
+    extraction_pdf_page_chars: int
 
 
 class SearchFields(TypedDict):

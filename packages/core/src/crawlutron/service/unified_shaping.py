@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping, Sequence
 from typing import cast, get_type_hints
 
@@ -21,9 +22,12 @@ from crawlutron.models.strategy_attempt import StrategyAttempt
 from crawlutron.models.taxonomy import CrawlStrategyName
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
 from crawlutron.safety.json_safe import ParseRefused, parse_json
+from crawlutron.transport.extraction_offload import extract_metadata_off_loop_sync
 from crawlutron.vocabulary.taxonomy import CrawlClassification
-from crawlutron_extract import extract as _package_extract
+from crawlutron_extract import Extraction, Quality
 from safe_url.normalized_url import NormalizedUrl
+
+_logger = logging.getLogger(__name__)
 
 #: The batch shaper is generic over its result shape so ``adapt`` and ``results``
 #: agree; browser results with an engine adapter are no longer expressible.
@@ -65,15 +69,26 @@ def extract_carried_metadata(value: object) -> PageMetadata:
     return cast(PageMetadata, admitted)
 
 
+def _reported_refusal(extraction: Extraction) -> None:
+    """Name a refused metadata parse: its ``refusal`` key is not a PageMetadata field.
+
+    A content-less page is FAILED with no flags and is ordinary; a refusal always
+    carries one, so flags separate "nothing to take" from "the parse was cut".
+    """
+    if extraction.quality is Quality.FAILED and extraction.flags:
+        _logger.warning("HTML metadata refused: %s", ", ".join(extraction.flags))
+
+
 def extract_llm_metadata(html: str, url: NormalizedUrl | None) -> PageMetadata:
     """Extract Page metadata from HTML via one crawlutron_extract pass. The package's
     metadata collector mirrors PageMetadata's key set (title, description, og/twitter
     fields, canonical, favicon, language, json_ld).
     """
     metadata: dict[str, object] = {"source_url": url.raw if url is not None else ""}
-    extraction = _package_extract(
+    extraction = extract_metadata_off_loop_sync(
         html.encode("utf-8", "replace"), "text/html", url=url.raw if url is not None else None
     )
+    _reported_refusal(extraction)
     metadata.update(extraction.metadata)
     raw_json_ld = metadata.get("json_ld")
     if isinstance(raw_json_ld, str):

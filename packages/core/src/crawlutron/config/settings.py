@@ -30,6 +30,7 @@ from crawlutron.vocabulary.limits import (
     DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT,
     DEFAULT_EXTRACTION_DOC_TIMEOUT,
     DEFAULT_EXTRACTION_MAX_MARKDOWN,
+    DEFAULT_EXTRACTION_PDF_PAGE_CHARS,
     DEFAULT_EXTRACTION_SELECTOR_TIMEOUT,
     DEFAULT_LAZY_SCROLL_DELAY_SECONDS,
     DEFAULT_LAZY_SCROLL_STEPS,
@@ -136,6 +137,7 @@ class CrawlerSettings:
     extraction_selector_timeout: float = DEFAULT_EXTRACTION_SELECTOR_TIMEOUT
     extraction_doc_acquire_timeout: float = DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT
     extraction_max_markdown: int = DEFAULT_EXTRACTION_MAX_MARKDOWN
+    extraction_pdf_page_chars: int = DEFAULT_EXTRACTION_PDF_PAGE_CHARS
     # Search provider configuration (POST /v1/search): "auto" picks the first
     # configured keyed provider, falling back to keyless DuckDuckGo HTML.
     search_provider: str = "auto"
@@ -408,6 +410,9 @@ def _extraction_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) ->
         ),
         "extraction_max_markdown": get_mapping_int(
             source, "CRAWLUTRON_EXTRACTION_MAX_MARKDOWN", cls.extraction_max_markdown, lo=1
+        ),
+        "extraction_pdf_page_chars": get_mapping_int(
+            source, "CRAWLUTRON_EXTRACTION_PDF_PAGE_CHARS", cls.extraction_pdf_page_chars, lo=1
         ),
     }
 
