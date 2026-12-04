@@ -4,8 +4,11 @@ Every clock in here is injected: the store takes ``now`` on every mutating
 call, so no test (and no production path) depends on wall time.
 """
 
+from dataclasses import replace
+
 import pytest
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.watch_status import WatchStatus
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.vocabulary.taxonomy import CrawlClassification
@@ -325,3 +328,56 @@ def test_deactivate_respects_the_claim_token(watch_store, token, expected):
         claimed_by=token,
     )
     assert watch_store.get(state.watch_id).status is expected
+
+
+def test_due_caps_at_one_sweep_tick(watch_store):
+    """due returns at most one sweep batch size: one sweep cannot
+    materialize the whole watches table (#1087)."""
+    limit = watch_store.sweep_batch_size()
+    for i in range(limit + 3):
+        watch_store.create(canonical(f"https://example.com/{i}"), interval_seconds=INTERVAL, now=0.0)
+    due_now = NOW + INTERVAL
+
+    first = watch_store.due(due_now)
+    assert len(first) <= limit
+
+    # due is read-only: the same capped set is still due on the next call.
+    second = watch_store.due(due_now)
+    assert len(second) == len(first)
+    assert [row.watch_id for row in first] == [row.watch_id for row in second]
+
+
+def test_claim_due_caps_at_one_sweep_tick(watch_store):
+    """claim_due returns at most one sweep batch size per pass; the
+    remainder stays claimable on the next call (#1087)."""
+    limit = watch_store.sweep_batch_size()
+    for i in range(limit + 3):
+        watch_store.create(canonical(f"https://example.com/{i}"), interval_seconds=INTERVAL, now=0.0)
+    due_now = NOW + INTERVAL
+
+    first = watch_store.claim_due(due_now, "sweeper-a", claim_seconds=300.0)
+    assert len(first) <= limit
+
+    # A different sweeper's token claims the remainder.
+    second = watch_store.claim_due(due_now, "sweeper-b", claim_seconds=300.0)
+    assert len(second) > 0
+    assert len(first) + len(second) == limit + 3
+
+    # Nothing left to claim.
+    third = watch_store.claim_due(due_now, "sweeper-c", claim_seconds=300.0)
+    assert third == []
+
+
+def test_sweep_batch_size_is_independent_of_max_batch_size(watch_store, monkeypatch):
+    """The sweep batch is its own operator knob, not a derivative of the crawl
+    batch: moving max_batch_size must not move sweep_batch_size (#1087)."""
+    from crawlutron.config import settings_cache
+
+    monkeypatch.delenv("CRAWLUTRON_WATCH_SWEEP_BATCH_SIZE", raising=False)
+    assert watch_store.sweep_batch_size() == 50
+    # Every settings door a future derivation could reach: a frozen dataclass
+    # ignores a class-attribute patch, so replace the cached accessor itself.
+    resized = replace(CrawlerSettings.from_mapping(), max_batch_size=999)
+    monkeypatch.setattr(settings_cache, "get_cached_settings", lambda: resized)
+    assert settings_cache.get_cached_settings().max_batch_size == 999
+    assert watch_store.sweep_batch_size() == 50

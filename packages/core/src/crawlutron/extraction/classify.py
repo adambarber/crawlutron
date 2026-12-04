@@ -137,16 +137,6 @@ STRONG_CLASSIFICATION_MARKERS: tuple[tuple[Classification, tuple[str, ...]], ...
     ),
 )
 
-# Prose signatures that are common English phrases ("too many requests", "we
-# value our privacy"): a single hit must be corroborated or benign pages flip.
-SOFT_SINGLE_SIGNAL_CLASSIFICATIONS = frozenset(
-    {
-        Classification.rate_limited,
-        Classification.cookie_consent_required,
-        Classification.paywall_detected,
-    }
-)
-
 
 def classify_page_with_evidence(
     html: str | None, text: str | None, *, title: str | None = None
@@ -232,7 +222,11 @@ def _prose_signature_matches(visible_haystack: str, html_haystack: str) -> list[
 def _verdict_from_matches(
     matches: list[_ProseMatch],
 ) -> tuple[Classification, list[ClassificationEvidenceRecord]]:
-    """Reduce the prose matches: none -> rendered; soft signals need corroboration."""
+    """Reduce prose matches: none -> rendered; prose needs corroboration.
+
+    A second independent signal is a differently-worded match or a hit of a
+    different classification.
+    """
     if not matches:
         return _RENDERED, []
 
@@ -246,11 +240,17 @@ def _verdict_from_matches(
     # type instead of widening to ``str`` off an ``Any`` dict at the return.
     classification = chosen.classification
 
-    # Corroboration: >= 2 independent signals anywhere on the page (either two
-    # different block classifications, or two distinct phrases of the same one).
-    corroborated = len(distinct_classifications) >= 2 or len(matches) >= 2
-    if classification in SOFT_SINGLE_SIGNAL_CLASSIFICATIONS and not corroborated:
-        return _RENDERED, []
+    # Corroboration: a second independent signal -- a differently-worded match,
+    # or any hit of another block classification.
+    distinct_signatures = {match.signature for match in matches}
+    corroborated = len(distinct_classifications) >= 2 or len(distinct_signatures) >= 2
+    if not corroborated:
+        # The one signal seen rides an evidence row, so a reader can tell a clean
+        # render from a single signal we chose not to trust.
+        distrusted = _evidence(
+            _RENDERED, chosen.signature, "uncorroborated_prose", chosen.haystack, chosen.offset
+        )
+        return _RENDERED, [distrusted]
 
     return classification, [
         _evidence(

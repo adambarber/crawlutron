@@ -233,7 +233,7 @@ class _ChallengePage:
         return (
             "<html><body>Normal page content</body></html>"
             if self._normal
-            else "<html><body>Just a moment...</body></html>"
+            else "<html><body>Just a moment... checking your browser</body></html>"
         )
 
     async def evaluate(self, js: str, *args, **kwargs) -> str:
@@ -243,7 +243,7 @@ class _ChallengePage:
             return "complete" if self._normal else "loading"
         if "document.title" in js:
             return "Normal" if self._normal else "Just a moment..."
-        return "Normal page content" if self._normal else "Just a moment..."
+        return "Normal page content" if self._normal else "Just a moment... checking your browser"
 
 
 def _sleeps() -> tuple[list[float], Callable[[float], None]]:

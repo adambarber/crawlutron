@@ -246,9 +246,10 @@ to defeat:
 - **SSRF tests** (`tests/test_ssrf_route_subresources.py`, `tests/transport/test_dns_cache.py`, `tests/transport/test_redirect_target.py`, `tests/transport/test_browser_target_stability.py`) — DNS
   pinning, route-level interception, WebSocket guard, hostname pinning
   even after a redirect chain, IPv6 private range blocking.
-- **Classification corroboration tests** — soft phrases (e.g. "blocked")
-  require ≥2 independent signals; the test asserts a single soft signal
-  is NOT enough to trigger a defensive classification.
+- **Classification corroboration tests** — all 14 prose signature classes
+  require ≥2 independent signals; the test derives that number from
+  `CLASSIFICATION_SIGNATURES` and asserts a single signal is NOT enough to
+  trigger a defensive classification.
 - **Resource admission control** — fake cgroup gates verify the
   two-tier weighted admission policy kills stop-the-world pauses under
   saturation.

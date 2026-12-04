@@ -1,12 +1,20 @@
 """Page classification: phrases, structural markers, taxonomy, status resolution and memory bounds."""
 
-from crawlutron.extraction.classify import classify_page, classify_page_with_evidence
+import pytest
+
+from crawlutron.extraction.classify import (
+    CLASSIFICATION_SIGNATURES,
+    classify_page,
+    classify_page_with_evidence,
+)
 from crawlutron.vocabulary.taxonomy import (
     BROWSER_BLOCKED_CLASSIFICATIONS,
     FAILED_CLASSIFICATIONS,
     HTTP_BLOCKED_CLASSIFICATIONS,
     CrawlClassification,
 )
+from tests._walk_primitives import read_file_text
+from tests.chokepoint_paths import REPO_ROOT
 
 
 async def test_single_soft_phrase_does_not_classify():
@@ -55,8 +63,14 @@ async def test_classify_unchanged_after_refactor():
         await classify_page("<!-- access denied --><body>Welcome to our site</body>", "Welcome to our site")
         == "rendered"
     )
-    # visible block phrase (hard classification) detected
-    assert await classify_page("<body>access denied</body>", "access denied") == "access_denied"
+    # one hard phrase alone no longer classifies; two independent signals do
+    assert await classify_page("<body>access denied</body>", "access denied") == "rendered"
+    assert (
+        await classify_page(
+            "<body>Access denied. 403 forbidden.</body></html>", "Access denied. 403 forbidden."
+        )
+        == "access_denied"
+    )
 
 
 _GROUPINGS = (
@@ -76,10 +90,10 @@ class TestClassificationComments:
 
     def test_html_visible_signal_detected(self):
         # Visible (non-comment) block signals in the extracted text are detected via the
-        # visible-text haystack (classify consumes Extraction.text, not a re-parse of markup).
+        # visible-text haystack (classify consumes Extraction.text); one phrase stays rendered.
         classification, evidence = classify_page_with_evidence(
-            "<html><body>access denied</body></html>",
-            "access denied",
+            "<html><body>Access denied. 403 forbidden.</body></html>",
+            "Access denied. 403 forbidden.",
         )
         assert classification == "access_denied"
         assert evidence[0]["source"] == "visible_text"
@@ -109,9 +123,11 @@ class TestClassifyHtmlComments:
         assert await classify_page(html, "Welcome to our site") == "rendered"
 
     async def test_visible_signal_still_classified(self):
-        # Regression guard: signals in VISIBLE text must still be detected.
-        html = "<html><body>access denied</body></html>"
-        assert await classify_page(html, "access denied") == "access_denied"
+        # Regression guard: signals in VISIBLE text must still be detected -- with
+        # corroboration; one phrase alone stays rendered.
+        html = "<html><body>Access denied. 403 forbidden.</body></html>"
+        assert await classify_page("<html><body>access denied</body></html>", "access denied") == "rendered"
+        assert await classify_page(html, "Access denied. 403 forbidden.") == "access_denied"
 
 
 def test_wire_classification_literal_matches_the_enum():
@@ -124,3 +140,35 @@ def test_wire_classification_literal_matches_the_enum():
 
     assert Classification is CrawlClassification
     assert {member.value for member in Classification} == {m.value for m in CrawlClassification}
+
+
+def test_no_single_signal_decides_any_declared_class():
+    decided_by_one_signal = set()
+    for classification, phrases in CLASSIFICATION_SIGNATURES:
+        verdict, _ = classify_page_with_evidence(f"<html><body>{phrases[0]}</body></html>", phrases[0])
+        if verdict == classification:
+            decided_by_one_signal.add(classification)
+    assert not decided_by_one_signal, decided_by_one_signal
+
+
+@pytest.mark.parametrize(
+    ("signature",),
+    [(phrases[0],) for _classification, phrases in CLASSIFICATION_SIGNATURES],
+    ids=lambda value: value.replace(" ", "-"),
+)
+def test_one_uncorroborated_signal_of_any_declared_class_stays_rendered(signature):
+    verdict, evidence = classify_page_with_evidence(f"<html><body>{signature}</body></html>", signature)
+    assert verdict == "rendered"
+    assert evidence and evidence[0]["source"] == "uncorroborated_prose"
+    assert evidence[0]["signature"] == signature
+
+
+def test_a_clean_render_carries_no_evidence():
+    verdict, evidence = classify_page_with_evidence("<html><body>Welcome to our site</body></html>", "")
+    assert verdict == "rendered"
+    assert evidence == []
+
+
+def test_the_readme_states_the_derived_count():
+    readme = read_file_text(REPO_ROOT / "README.md")
+    assert f"all {len(CLASSIFICATION_SIGNATURES)} prose signature classes" in readme

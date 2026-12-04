@@ -8,6 +8,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from crawlutron.config.env import get_env_int
 from crawlutron.models.content_validators import ContentValidators
 from crawlutron.models.watch_state import WatchState
 from crawlutron.models.watch_status import WatchStatus
@@ -23,6 +24,10 @@ from crawlutron.vocabulary.taxonomy import (
 from safe_url.normalized_url import NormalizedUrl
 
 __all__ = ["WatchStore"]
+
+# One sweep tick claims at most this many due watches. Independent operator knob,
+# default 50 (matches the crawl batch default for familiarity; the two never move together).
+_WATCH_SWEEP_BATCH_SIZE = get_env_int("CRAWLUTRON_WATCH_SWEEP_BATCH_SIZE", 50, lo=1)
 
 
 class WatchStore(CoordinationStore):
@@ -128,6 +133,11 @@ class WatchStore(CoordinationStore):
                 ).fetchone()
         return int(row[0])
 
+    def sweep_batch_size(self) -> int:
+        """How many due watches one sweep pass may claim at most. Independent
+        operator knob, default 50, bounded >= 1; never derived from max_batch_size."""
+        return _WATCH_SWEEP_BATCH_SIZE
+
     def delete(self, watch_id: str) -> bool:
         """Remove a watch; ``False`` means no such watch existed."""
         with self._lock:
@@ -145,7 +155,9 @@ class WatchStore(CoordinationStore):
         return cursor.rowcount == 1
 
     def due(self, now: float) -> list[WatchState]:
-        """Active watches whose next check is at or before ``now``, earliest first."""
+        """Active watches whose next check is at or before ``now``, earliest first,
+        capped at one sweep tick so a single pass cannot materialize the whole table.
+        """
         with self._lock:
             with txn_read(self._conn, owner="watch_store.due"):
                 rows = self._conn.execute(
@@ -153,33 +165,46 @@ class WatchStore(CoordinationStore):
                     SELECT * FROM watches
                     WHERE status = ? AND next_check_at <= ?
                     ORDER BY next_check_at
+                    LIMIT ?
                     """,
-                    (WatchStatus.ACTIVE, now),
+                    (WatchStatus.ACTIVE, now, _WATCH_SWEEP_BATCH_SIZE),
                 ).fetchall()
         return [_row_to_state(row) for row in rows]
 
     def claim_due(self, now: float, token: str, *, claim_seconds: float) -> list[WatchState]:
-        """Atomically claim the due watches for one sweep pass: an UPDATE stamps
-        ``token``/``claimed_at`` on every due, unclaimed (or stale-claimed) row and
-        the claimed rows are returned; a second sweeper's CAS loses and skips.
+        """Claim at most one sweep tick of due watches; the remainder waits for
+        the next tick. CAS losers are skipped, never reworked.
         """
         with self._lock:
             with txn_write(self._conn, owner="watch_store.claim_due"):
                 self._conn.execute(
                     """
                     UPDATE watches SET claimed_by = ?, claimed_at = ?
-                    WHERE status = ? AND next_check_at <= ?
-                      AND (claimed_at IS NULL OR claimed_at < ?)
+                    WHERE rowid IN (
+                        SELECT rowid FROM watches
+                        WHERE status = ? AND next_check_at <= ?
+                          AND (claimed_at IS NULL OR claimed_at < ?)
+                        ORDER BY next_check_at
+                        LIMIT ?
+                    )
                     """,
-                    (token, now, WatchStatus.ACTIVE, now, now - claim_seconds),
+                    (
+                        token,
+                        now,
+                        WatchStatus.ACTIVE,
+                        now,
+                        now - claim_seconds,
+                        _WATCH_SWEEP_BATCH_SIZE,
+                    ),
                 )
                 rows = self._conn.execute(
                     """
                     SELECT * FROM watches
                     WHERE status = ? AND next_check_at <= ? AND claimed_by = ?
                     ORDER BY next_check_at
+                    LIMIT ?
                     """,
-                    (WatchStatus.ACTIVE, now, token),
+                    (WatchStatus.ACTIVE, now, token, _WATCH_SWEEP_BATCH_SIZE),
                 ).fetchall()
         return [_row_to_state(row) for row in rows]
 

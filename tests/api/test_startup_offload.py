@@ -348,47 +348,84 @@ def test_the_guard_itself_bites():
         asyncio.run(call_the_sync_surface())
 
 
-def _sync_surface(store_class: type) -> set[str]:
-    """The store's public SYNCHRONOUS methods -- the ones the guard must cover.
+_SYNC_ESCAPES: dict[type, frozenset[str]] = {WatchStore: frozenset({"sweep_batch_size"})}
 
-    The ``a``-prefixed twins are the compliant path; covering them would be
-    covering the fix instead of the hazard."""
+
+def _sync_surface(store_class: type) -> set[str]:
+    """Every public synchronous method, so a new one cannot hide.
+
+    Filtering by body shape dropped an escaping method from both sides of the
+    equality, which made the check vacuous."""
     return {
         name
         for name in dir(store_class)
         if not name.startswith("_")
-        and callable(getattr(store_class, name, None))
-        and not inspect.iscoroutinefunction(getattr(store_class, name))
+        and callable(method := getattr(store_class, name, None))
+        and not inspect.iscoroutinefunction(method)
     }
+
+
+def _allowed_escapes(store_class: type) -> frozenset[str]:
+    """The exemptions declared for this store, including an inherited one."""
+    for base in store_class.__mro__:
+        if base in _SYNC_ESCAPES:
+            return _SYNC_ESCAPES[base]
+    return frozenset()
+
+
+def _unguarded_sync_methods(store_class: type, guard_class: type) -> tuple[set[str], set[str]]:
+    """The public sync methods no guard overrides, and exemptions gone stale."""
+    guarded = {
+        name for name, value in vars(guard_class).items() if callable(value) and not name.startswith("_")
+    }
+    allowed = _allowed_escapes(store_class)
+    surface = _sync_surface(store_class)
+    return surface - guarded - allowed, set(allowed) - surface
+
+
+def test_the_allow_list_names_the_only_escape() -> None:
+    """One named escape, asserted to be one, and the sampler really sees it."""
+    assert len(_SYNC_ESCAPES) == 1
+    allowed = _SYNC_ESCAPES[WatchStore]
+    assert len(allowed) == 1
+    assert _sync_surface(WatchStore) >= allowed
+
+
+def test_a_new_escaping_method_is_named_by_the_guard() -> None:
+    """Decoy: a body that never names ``self`` still belongs to the surface."""
+
+    class PlantedEscape(WatchStore):
+        def peek_any_row_here(this) -> object:
+            return this._conn.execute("select 1")
+
+    escaped, _ = _unguarded_sync_methods(PlantedEscape, LoopGuardWatchStore)
+    assert escaped == {"peek_any_row_here"}, f"escaped methods: {sorted(escaped)}"
+
+
+def test_a_second_escaping_method_is_named_not_hidden_by_the_first() -> None:
+    """Two plants must both be named: the equality covers the whole surface."""
+
+    class PlantedEscapes(WatchStore):
+        def peek_any_row_here(this) -> object:
+            return this._conn.execute("select 1")
+
+        def peek_any_row_there(this) -> object:
+            return this._conn.execute("select 2")
+
+    escaped, _ = _unguarded_sync_methods(PlantedEscapes, LoopGuardWatchStore)
+    assert escaped == {"peek_any_row_here", "peek_any_row_there"}, f"escaped methods: {sorted(escaped)}"
 
 
 def test_the_stores_live_where_the_guard_expects() -> None:
-    """The guard overrides the methods the twins delegate to.
+    """The guard overrides every public sync method except the named exemption.
 
-    If a store method is renamed the guard silently stops covering it; assert
-    the override set against the store's own public surface instead."""
-    guarded = {
-        name
-        for name, value in vars(LoopGuardJobStore).items()
-        if callable(value) and not name.startswith("_")
-    }
-    sync_surface = _sync_surface(JobStore)
-    assert guarded == sync_surface, f"unguarded JobStore methods: {sync_surface - guarded}"
-
-    guarded_result = {
-        name
-        for name, value in vars(LoopGuardResultStore).items()
-        if callable(value) and not name.startswith("_")
-    }
-    result_surface = _sync_surface(CrawlResultStore)
-    assert guarded_result == result_surface, (
-        f"unguarded CrawlResultStore methods: {result_surface - guarded_result}"
-    )
-
-    guarded_watch = {
-        name
-        for name, value in vars(LoopGuardWatchStore).items()
-        if callable(value) and not name.startswith("_")
-    }
-    watch_surface = _sync_surface(WatchStore)
-    assert guarded_watch == watch_surface, f"unguarded WatchStore methods: {watch_surface - guarded_watch}"
+    A renamed or new store method would otherwise silently escape the guard."""
+    for store_class, guard_class in (
+        (JobStore, LoopGuardJobStore),
+        (CrawlResultStore, LoopGuardResultStore),
+        (WatchStore, LoopGuardWatchStore),
+    ):
+        escaped, stale = _unguarded_sync_methods(store_class, guard_class)
+        assert not escaped and not stale, (
+            f"unguarded {store_class.__name__} methods: {sorted(escaped)}; stale exemptions: {sorted(stale)}"
+        )

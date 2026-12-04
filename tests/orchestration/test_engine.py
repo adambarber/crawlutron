@@ -417,14 +417,16 @@ class TestEngineScopeEdges:
         assert result.status == status_for_classification("robots_disallowed")
 
     async def test_crawl_chain_continue_on_skip(self):
-        # HTTP returns access_denied (blocked), browser_worker is None -> browser_crash
+        # HTTP returns login_required (blocked: two prose signals corroborate), and
+        # browser_worker is None -> browser_crash.
         result = await run_chain(
             "http://example.com/page",
             FetcherDouble(
                 lambda url, *_: {
                     "status": 200,
                     "ctype": "text/html",
-                    "body": b"<html><title>Access Denied</title>bot challenge</html>",
+                    "body": b"<html><title>Access Denied</title>"
+                    b"access denied - please sign in to continue</html>",
                 }
             ),
             policy=http_policy(HTTP_DECLARED_CRAWLER, BROWSER_HEADLESS),

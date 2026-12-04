@@ -14,6 +14,7 @@ from crawlutron_admit.values import (
     Duration,
     FloorDivisor,
     Multiplier,
+    Ratio,
     ScaleSource,
 )
 
@@ -40,11 +41,25 @@ class _RefusesZeroColdProbe:
 
     __slots__ = ()
     cold_probe: Count
+    ramp_floor: Count
+    ramp_max: Count
+    stale_bound: Duration
 
     def __post_init__(self) -> None:
         if self.cold_probe.value < 1:
             raise ValueError(
                 f"cold_probe must be >= 1, got {self.cold_probe.value}: zero permanently parks cold admission"
+            )
+        if self.ramp_floor.value > self.ramp_max.value:
+            raise ValueError(
+                "ramp_floor must be <= ramp_max: "
+                f"floor={self.ramp_floor.value} max={self.ramp_max.value}. "
+                "The ramp would oscillate between a low growth cap and a high decay floor."
+            )
+        if self.stale_bound.value == 0:
+            raise ValueError(
+                "stale_bound must be > 0: "
+                f"got {self.stale_bound.value}; zero cancels the park wait before its body runs"
             )
 
 
@@ -62,4 +77,5 @@ class PacingPolicy(_RefusesZeroColdProbe):
     ramp_growth_window: Count = Count(3)
     cold_probe: Count = Count(1)
     stale_bound: Duration = Duration(30.0)
+    eps: Ratio = Ratio(0.001)
     initial_ramp: Count | None = None
