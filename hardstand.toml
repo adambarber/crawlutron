@@ -120,6 +120,31 @@ timeout = "300s"
 run = ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report= && .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate && git push --force-with-lease origin HEAD"
 
 [[actions]]
+name = "refresh"
+kind = "exec"
+env = ["PATH", "PYTHONPATH"]
+timeout = "600s"
+# THE delivery lane's whole stop-point in one action: absorb main, regenerate
+# the two generated documents, commit them, then re-measure coverage and hold
+# both floors. A rebase rewrites mtimes and voids any clearance, so doing the
+# rebase and the measurement in ONE step is what binds the clearance to the
+# head that actually gets pushed. Exits 2 when a conflict needs a writer, 3
+# when the regenerated documents need one -- a lane can tell those apart from
+# a measurement failure without reading the log.
+run = "bash scripts/refresh_branch.sh"
+
+[[actions]]
+name = "publish"
+kind = "exec"
+env = ["PATH", "PYTHONPATH"]
+timeout = "600s"
+# refresh + push in one action, for a lane that has been cleared to deliver.
+# The push is `--force-with-lease`, which refuses when the remote moved under
+# us rather than clobbering a sibling's push. Use `refresh` alone when the lane
+# must stop before publishing.
+run = "bash scripts/refresh_branch.sh && git push --force-with-lease origin HEAD"
+
+[[actions]]
 name = "commit"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
