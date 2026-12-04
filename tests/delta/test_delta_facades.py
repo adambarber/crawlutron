@@ -13,13 +13,12 @@ import httpx
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_request import CrawlRequest
-from crawlutron.storage.safe_db import allow_on_loop
 from crawlutron_mcp.handlers import dispatch as tool_dispatch
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from crawlutron_rest.discovery.capabilities import OUTPUT_FIELDS, capabilities_payload
 from tests._job_harnesses import ScriptedExecute, make_job_store, scripted_engine
 from tests._result_builders import engine_result
-from tests.delta._door_harness import assert_removed_summary, delta_stores
+from tests.delta._door_harness import assert_removed_summary, baseline_row, delta_stores, seed_baseline_row
 
 URL = "http://example.com/"
 CHANGED_SINCE = 1_735_689_600.0
@@ -44,40 +43,6 @@ def test_mcp_crawl_schema_advertises_delta_knobs():
     assert "baseline_request_id" in properties
 
 
-def _stores(tmpdir: str):
-    return delta_stores(tmpdir)
-
-
-def _seed_baseline(result_store, request_id: str, markdown: str, *, extra_urls=()) -> None:
-    results = [
-        {
-            "original_url": URL,
-            "normalized_url": URL,
-            "validators": {"etag": '"v1"'},
-            "markdown": markdown,
-            "html": markdown,
-            "text": markdown,
-        }
-    ]
-    results.extend(
-        {
-            "original_url": url,
-            "normalized_url": url,
-            "validators": {"etag": '"v1"'},
-            "markdown": markdown,
-            "html": markdown,
-            "text": markdown,
-        }
-        for url in extra_urls
-    )
-    with allow_on_loop():
-        result_store.put(
-            request_id,
-            {"request_id": request_id, "results": results},
-            owner="",
-        )
-
-
 def _mcp_engine(monkeypatch, scripted: ScriptedExecute) -> None:
     """The MCP door's patch target: handlers owns the gated engine seam."""
     import crawlutron_mcp.handlers as handlers_mod
@@ -90,9 +55,14 @@ async def _mcp_crawl(
 ) -> dict[str, object]:
     """Run the MCP crawl tool dispatch over real stores with a scripted engine."""
     if result_store is None:
-        result_store, _ = _stores(tmpdir)
+        result_store, _ = delta_stores(tmpdir)
         if payload.baseline_request_id is not None:
-            _seed_baseline(result_store, payload.baseline_request_id, "one")
+            seed_baseline_row(
+                result_store,
+                payload.baseline_request_id,
+                owner="",
+                results=[baseline_row((URL, URL), markdown="one")],
+            )
     scripted = ScriptedExecute(
         results=[engine_result(URL, "not_modified", http_status=304, markdown="one", validators={})]
     )
@@ -141,8 +111,16 @@ async def test_mcp_crawl_reports_removed_baseline_url(monkeypatch, tmp_path):
     the REST door's removed semantics (one shared shaping home)."""
     tmpdir = str(tmp_path)
     removed_url = "http://example.com/gone/"
-    result_store, _ = _stores(tmpdir)
-    _seed_baseline(result_store, "baseline-1", "one", extra_urls=(removed_url,))
+    result_store, _ = delta_stores(tmpdir)
+    seed_baseline_row(
+        result_store,
+        "baseline-1",
+        owner="",
+        results=[
+            baseline_row((URL, URL), markdown="one"),
+            baseline_row((removed_url, removed_url), markdown="one"),
+        ],
+    )
     response = await _mcp_crawl(
         monkeypatch,
         tmpdir,

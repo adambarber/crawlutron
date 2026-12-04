@@ -12,34 +12,20 @@ from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.service.async_crawl_runner import run_async_crawl
 from tests._job_harnesses import make_job_store
 from tests._result_builders import engine_result
-from tests.delta._door_harness import assert_removed_summary, delta_stores
+from tests.delta._door_harness import assert_removed_summary, baseline_row, delta_stores
 
 URL = "http://example.com/"
 REMOVED_URL = "http://example.com/gone/"
 
 
-def _stores(tmpdir: str):
-    return delta_stores(tmpdir)
-
-
 async def test_async_run_reports_baseline_url_absent_from_run(monkeypatch, tmp_path) -> None:
     tmpdir = str(tmp_path)
-    result_store, spill_store = _stores(tmpdir)
+    result_store, spill_store = delta_stores(tmpdir)
     stored: dict[str, object] = {
         "request_id": "baseline-1",
         "results": [
-            {
-                "original_url": URL,
-                "normalized_url": URL,
-                "validators": {"etag": '"v1"'},
-                "markdown": "one",
-            },
-            {
-                "original_url": REMOVED_URL,
-                "normalized_url": REMOVED_URL,
-                "validators": {"etag": '"v1"'},
-                "markdown": "two",
-            },
+            baseline_row((URL, URL), markdown="one"),
+            baseline_row((REMOVED_URL, REMOVED_URL), markdown="two"),
         ],
     }
     baseline = DeltaContext(

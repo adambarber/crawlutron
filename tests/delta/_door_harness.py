@@ -9,13 +9,19 @@ from crawlutron.storage.result_store import CrawlResultStore, CrawlSpillStore
 from crawlutron.storage.safe_db import allow_on_loop
 
 
+def delta_result_store(tmpdir: str) -> CrawlResultStore:
+    """The real result store over one throwaway directory."""
+    return CrawlResultStore(pathlib.Path(tmpdir) / "results.db")
+
+
+def delta_spill_store(tmpdir: str) -> CrawlSpillStore:
+    """The real spill store over one throwaway directory."""
+    return CrawlSpillStore(pathlib.Path(tmpdir) / "spills.db")
+
+
 def delta_stores(tmpdir: str) -> tuple[CrawlResultStore, CrawlSpillStore]:
     """Real result/spill stores over one throwaway directory."""
-    root = pathlib.Path(tmpdir)
-    return (
-        CrawlResultStore(root / "results.db"),
-        CrawlSpillStore(root / "spills.db"),
-    )
+    return (delta_result_store(tmpdir), delta_spill_store(tmpdir))
 
 
 def assert_removed_summary(summary: object, removed_url: str) -> dict[str, JsonValue]:
@@ -57,4 +63,11 @@ def baseline_row(
     }
 
 
-__all__ = ["assert_removed_summary", "baseline_row", "delta_stores", "seed_baseline_row"]
+__all__ = [
+    "assert_removed_summary",
+    "baseline_row",
+    "delta_result_store",
+    "delta_spill_store",
+    "delta_stores",
+    "seed_baseline_row",
+]
