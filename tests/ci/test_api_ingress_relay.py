@@ -9,7 +9,7 @@ import socket
 
 import pytest
 
-from crawlutron_admit.task_scope import Grace
+from crawlutron_admit.task_scope import Grace, ScopeRefused, TaskScope
 from tests._clocks import HANG_GUARD_SECONDS
 from tests._fetcher_factories import reserved_loopback_socket, reserved_refusal_socket
 
@@ -115,33 +115,52 @@ async def test_failed_upstream_dial_closes_client_and_releases_slot(
         serving = scope.spawn_now(lambda: serve_forever(server, scope))
         baseline = scope.registry.active.value
         before_tasks = set(asyncio.all_tasks())
+        caplog.set_level(logging.WARNING, logger="scripts.api_ingress_sidecar")
+        timed_out = False
+        refused: ScopeRefused | None = None
         try:
-            with caplog.at_level(logging.WARNING, logger="scripts.api_ingress_sidecar"):
-                reader, writer = await asyncio.open_connection("127.0.0.1", port)
-                try:
-                    assert await asyncio.wait_for(reader.read(1), timeout=HANG_GUARD_SECONDS) == b"", (
-                        "client socket left open on failed dial"
-                    )
-                    reasons = [
-                        r.getMessage() for r in caplog.records if r.name == "scripts.api_ingress_sidecar"
-                    ]
-                    assert any("could not reach the fixed upstream" in reason for reason in reasons), reasons
-                    assert all("127.0.0.1" not in reason for reason in reasons), "target echoed in refusal"
-                    for _ in range(200):
-                        if scope.registry.active.value == baseline:
-                            break
-                        await asyncio.sleep(0.01)
-                    assert scope.registry.active.value == baseline, "failed relay leaked its registry slot"
-                    leaked = [
-                        task for task in asyncio.all_tasks() if task not in before_tasks and not task.done()
-                    ]
-                    assert leaked == [], "failed relay left a pending task"
-                finally:
-                    writer.close()
-                    await writer.wait_closed()
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                # Unbounded, the leaked relay task survives cancel(), leaving select()
+                # with no timer: it hangs past 200s instead of failing at the 120s alarm.
+                await asyncio.wait_for(reader.read(1), timeout=HANG_GUARD_SECONDS)
+            except TimeoutError:
+                timed_out = True
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            if not timed_out:
+                await _assert_failed_dial_did_not_leak(caplog, scope, baseline, before_tasks)
         finally:
-            await scope.stop(serving, Grace(2))
+            try:
+                await scope.stop(serving, Grace(2))
+            except ScopeRefused as exc:
+                refused = exc
+        if timed_out:
+            pytest.fail("client socket left open on failed dial")
+        assert refused is None, "the relay scope refused to stop: a task outlived the grace"
         assert not server.is_serving()
+
+
+async def _assert_failed_dial_did_not_leak(
+    caplog: pytest.LogCaptureFixture,
+    scope: TaskScope,
+    baseline: int,
+    before_tasks: set[asyncio.Task[object]],
+) -> None:
+    """A failed dial logs a redacted reason, frees its slot and leaves no task."""
+    logger_name = "scripts.api_ingress_sidecar"
+    reasons = [record.getMessage() for record in caplog.records if record.name == logger_name]
+    assert any("could not reach the fixed upstream" in reason for reason in reasons), reasons
+    assert all("127.0.0.1" not in reason for reason in reasons), "target echoed in refusal"
+    for _ in range(200):
+        active = scope.registry.active.value
+        if active == baseline:
+            break
+        await asyncio.sleep(0.01)
+    assert active == baseline, "failed relay leaked its registry slot"
+    leaked = [task for task in asyncio.all_tasks() if task not in before_tasks and not task.done()]
+    assert leaked == [], "failed relay left a pending task"
 
 
 async def test_relay_ignores_client_selected_upstream() -> None:
