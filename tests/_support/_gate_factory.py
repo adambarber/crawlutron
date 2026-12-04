@@ -89,32 +89,26 @@ class GateHandles:
         return self.now + (time.monotonic() - self._anchor)
 
 
-async def _consume_on_wake(event: asyncio.Event, timeout: float | None) -> bool:
-    """Wait on ``event`` and consume the latch once a waiter is woken.
-
-    Consuming the latch means a later waiter genuinely suspends instead of
-    inheriting a stale latch. One shared helper avoids duplicating the wait body.
-    """
-    fired = await _await_event(event, timeout)
-    if fired:
-        event.clear()
-    return fired
-
-
 @dataclass
 class FakeSignal:
     """An asyncio-backed signal the gate awaits; ``set`` wakes parked admits.
 
-    A waiter that wakes consumes the latch, so no stale latch is inherited by a
-    later waiter.
+    A wake clears only the latch it consumed: a ``set`` that lands while the woken
+    waiter resumes stays set for the next waiter.
     """
 
     _event: asyncio.Event = field(default_factory=asyncio.Event)
+    _sets: int = 0
 
     async def wait(self, timeout: float | None = None) -> bool:
-        return await _consume_on_wake(self._event, timeout)
+        target = self._sets if self._event.is_set() else self._sets + 1
+        fired = await _await_event(self._event, timeout)
+        if fired and self._sets == target:
+            self._event.clear()
+        return fired
 
     def set(self) -> None:
+        self._sets += 1
         self._event.set()
 
     def clear(self) -> None:
@@ -125,8 +119,8 @@ class FakeSignal:
 class ThreadSafeSignal:
     """A Signal any OS thread may ``set`` and any event loop may ``wait`` on.
 
-    Waiters park on thread-safe futures, so no ``asyncio.Event`` deque is mutated by two
-    threads at once; a waiter that wakes consumes the latch.
+    Waiters park on thread-safe futures; ``_pending`` is only ever set by a
+    ``set`` that found no waiter, so a woken waiter owns no latch to clear.
     """
 
     _waiters: set[concurrent.futures.Future[bool]] = field(default_factory=set)
@@ -141,13 +135,10 @@ class ThreadSafeSignal:
             waiter: concurrent.futures.Future[bool] = concurrent.futures.Future()
             self._waiters.add(waiter)
         try:
-            fired = await _await_future(waiter, timeout)
+            return await _await_future(waiter, timeout)
         finally:
             with self._lock:
                 self._waiters.discard(waiter)
-        if fired:
-            self.clear()
-        return fired
 
     def set(self) -> None:
         with self._lock:

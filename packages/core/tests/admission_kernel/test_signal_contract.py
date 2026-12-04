@@ -7,6 +7,8 @@ import threading
 
 import pytest
 
+from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
+from crawlutron_admit.values import Count, Duration
 from tests._support._gate_factory import FakeSignal, ThreadSafeSignal
 
 
@@ -59,6 +61,20 @@ async def test_waiter_after_consumed_set_does_not_inherit_stale_latch(signal) ->
     signal.set()
     await w2
     assert woke
+
+
+@pytest.mark.parametrize("signal", [FakeSignal(), ThreadSafeSignal()], ids=["fake", "thread-safe"])
+async def test_a_set_landing_as_a_waiter_resumes_is_not_dropped(signal) -> None:
+    """Two sets with a waiter resuming between must leave the second wake observed (#1810)."""
+    registry = NamedRegistry("test:signal-contract", Count(4), Duration(1.0))
+    task_scope = TaskScope.process(registry=registry, grace=Grace(1.0))
+    async with task_scope:
+        parked = task_scope.spawn_now(lambda: signal.wait(1.0))
+        await asyncio.sleep(0)  # the waiter is parked
+        signal.set()
+        signal.set()  # lands while the woken waiter is resuming, before it clears
+        assert await parked.task is True
+        assert await signal.wait(1.0) is True, "the set that landed during the wake was dropped"
 
 
 async def test_cross_thread_set_wakes_parked_waiter() -> None:

@@ -123,7 +123,7 @@ class InterleavingOracle:
     def observe(
         self,
         *,
-        tasks: tuple[asyncio.Task[None], ...] = (),
+        tasks: tuple[asyncio.Task[object], ...] = (),
         clients: tuple[_Client, ...] = (),
     ) -> tuple[HarnessViolation, ...]:
         """Snapshot all four channels; empty means the lifecycle is clean."""
@@ -170,13 +170,37 @@ def _start_step(
 
 def _drain_step(
     loop: asyncio.AbstractEventLoop, scope: TaskScope, handles: list[Handle], guard: float
-) -> None:
+) -> tuple[Handle, ...]:
+    """Stop every registered handle and return them, so the drain can be observed."""
+    stopping = tuple(handles)
+
     async def drain() -> None:
-        for handle in handles:
+        for handle in stopping:
             await scope.stop(handle, Grace(guard))
 
     loop.run_until_complete(asyncio.wait_for(drain(), guard))
     handles.clear()
+    return stopping
+
+
+def _live_tasks(loop: asyncio.AbstractEventLoop) -> frozenset[asyncio.Task[object]]:
+    """Every task still unfinished on ``loop``."""
+    return frozenset(task for task in asyncio.all_tasks(loop) if not task.done())
+
+
+def _survivors(
+    loop: asyncio.AbstractEventLoop,
+    stopped: tuple[Handle, ...],
+    before: frozenset[asyncio.Task[object]],
+) -> tuple[asyncio.Task[object], ...]:
+    """What a drain failed to finish: its own unfinished handles, plus any it created.
+
+    A handle's task is named because the drain was ASKED to stop it; a task that did
+    not exist before the drain is named because the drain is the only thing that made it.
+    """
+    surviving: list[asyncio.Task[object]] = [handle.task for handle in stopped if not handle.task.done()]
+    surviving.extend(task for task in _live_tasks(loop) - before)
+    return tuple(dict.fromkeys(surviving))
 
 
 def _rebind_step(loop: asyncio.AbstractEventLoop, guard: float) -> None:
@@ -189,20 +213,33 @@ def _apply(
     action: Action,
     scope: TaskScope,
     handles: list[Handle],
-    release: Callable[[], None],
     guard: float,
-) -> None:
+) -> tuple[Handle, ...]:
     if action is Action.BUILD:
         _build_step(loop, guard)
     elif action is Action.START:
         _start_step(loop, scope, handles, guard)
     elif action is Action.DRAIN:
-        _drain_step(loop, scope, handles, guard)
-    elif action is Action.RESET:
-        _drain_step(loop, scope, handles, guard)
-        release()
+        return _drain_step(loop, scope, handles, guard)
     elif action is Action.REBIND:
         _rebind_step(loop, guard)
+    return ()
+
+
+def _observe_after_drain(
+    oracle: InterleavingOracle,
+    loop: asyncio.AbstractEventLoop,
+    scope: TaskScope,
+    handles: list[Handle],
+    before: frozenset[asyncio.Task[object]],
+    release: Callable[[], None],
+    built: list[_Client],
+    guard: float,
+) -> tuple[HarnessViolation, ...]:
+    """Drain, release, then observe what the drain was asked to finish."""
+    stopped = _drain_step(loop, scope, handles, guard)
+    release()
+    return oracle.observe(tasks=_survivors(loop, stopped, before), clients=tuple(built))
 
 
 def drive(
@@ -224,6 +261,7 @@ def drive(
         with http_client_pool.pooled_client_builders(http=_builder(built)):
             loop = asyncio.new_event_loop()
             loops = [loop]
+            baseline = _live_tasks(loop)
             try:
                 for _ in range(min(steps, _MAX_STEPS)):
                     action = rng.choice(_ACTIONS)
@@ -233,15 +271,18 @@ def drive(
                         loop.close()
                         loop = asyncio.new_event_loop()
                         loops.append(loop)
-                    else:
-                        _apply(loop, action, scope, handles, release, guard)
-                    if action is Action.RESET:
+                        baseline = _live_tasks(loop)
+                    elif action is Action.RESET:
                         violations.extend(
-                            oracle.observe(tasks=tuple(h.task for h in handles), clients=tuple(built))
+                            _observe_after_drain(
+                                oracle, loop, scope, handles, _live_tasks(loop), release, built, guard
+                            )
                         )
-                _drain_step(loop, scope, handles, guard)
-                release()
-                violations.extend(oracle.observe(tasks=tuple(h.task for h in handles), clients=tuple(built)))
+                    else:
+                        _apply(loop, action, scope, handles, guard)
+                violations.extend(
+                    _observe_after_drain(oracle, loop, scope, handles, baseline, release, built, guard)
+                )
             finally:
                 for client in built:
                     client.dispose()
