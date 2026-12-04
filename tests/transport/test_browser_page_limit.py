@@ -48,9 +48,8 @@ class _FakeBrowser:
     async def new_page(self, **kwargs):
         return _capped_page(self._tracker, self._saturated)
 
-    @property
-    def is_closed(self):
-        return False
+    def is_connected(self) -> bool:
+        return True
 
 
 async def test_concurrent_page_renders_capped(monkeypatch):

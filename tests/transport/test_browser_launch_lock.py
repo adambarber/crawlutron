@@ -6,11 +6,14 @@ from crawlutron.transport.browser_driver import BrowserDriver
 
 
 class _BrowserDouble:
-    """A browser double whose ``is_closed`` the test flips to simulate an
+    """A browser double whose liveness the test flips to simulate an
     external close; ``new_page`` hands out a stub page."""
 
     def __init__(self):
-        self.is_closed = False
+        self.connected = True
+
+    def is_connected(self) -> bool:
+        return self.connected
 
     async def new_page(self, **_kwargs):
         return _StubPage()
@@ -92,9 +95,9 @@ async def test_closed_browser_relaunches_exactly_once():
     driver, launches, latest = _counting_driver()
     await driver.open_page({})
     assert len(launches) == 1
-    latest[-1].is_closed = True  # the browser died underneath the driver
+    latest[-1].connected = False  # the browser died underneath the driver
     await asyncio.gather(driver.open_page({}), driver.open_page({}))
     assert len(launches) == 2, "exactly one relaunch after an external close"
     assert driver.browser is not None
-    assert latest[-1].is_closed is False
+    assert latest[-1].connected is True
     await driver.close()

@@ -240,7 +240,11 @@ async def attach_screenshots(
     """Optional full-page screenshot plus targeted element screenshots."""
     if _profile_bool(profile, "include_screenshot"):
         screenshot_bytes = await page.screenshot(full_page=True)
-        metadata["screenshot"] = screenshot_payload(screenshot_bytes)
+        # The diagnostics bag carries a LIST of records; a bare string here was
+        # dropped at the boundary, so the capture never reached the wire.
+        metadata["screenshot"] = [
+            {"selector": "full_page", "screenshot": screenshot_payload(screenshot_bytes)}
+        ]
     element_shots = _profile_selectors(profile)
     if element_shots:
         # The shots are bounded JSON records (selector + base64 string).
@@ -254,15 +258,23 @@ async def release_page(
     close_page: Callable[[RenderPage], Awaitable[None]],
     note_render: Callable[[], None],
 ) -> None:
-    """Harvest cookies (bounded, best-effort), close the page, count the render."""
+    """Harvest cookies (bounded), close the page, count the render.
+
+    Unconditional: a cancelled harvest or a raising close must not leak the page.
+    """
     try:
         await asyncio.wait_for(harvest_session_cookies(plan.page, plan.url), timeout=harvest_timeout)
     except TimeoutError:
         record_declined_close("harvest_timeout", type(plan.page).__name__)
-    await close_page(plan.page)
-    # Increment render count for ALL attempts (success or failure) so
-    # browser recycle logic bounds total attempts per browser instance.
-    note_render()
+    finally:
+        # Every path closes and counts: the shield keeps a second cancel from
+        # cutting a half-closed protocol page out from under the teardown.
+        try:
+            await asyncio.shield(close_page(plan.page))
+        finally:
+            # Increment render count for ALL attempts (success, failure or cancel)
+            # so browser recycle logic bounds total attempts per instance.
+            note_render()
 
 
 class RenderCollaborators(NamedTuple):

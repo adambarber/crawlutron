@@ -74,6 +74,8 @@ class BrowserPool:
         # Acquires suspended on the queue: close() wakes each with a clean
         # refusal instead of letting one starve or take a swept renderer (#590).
         self._closing = asyncio.Event()
+        #: A closed pool stays closed until an explicit initialize() reopens it.
+        self._closed = False
 
     @property
     def pool_size(self) -> int:
@@ -105,6 +107,7 @@ class BrowserPool:
                 await self._available.put(renderer)
                 logger.info("browser_pool_renderer_created", extra={"index": i})
             self._initialized = True
+            self._closed = False
             logger.info(
                 "browser_pool_initialized",
                 extra={"pool_size": self._pool_size, "ram_fraction": BROWSER_RAM_FRACTION},
@@ -116,6 +119,9 @@ class BrowserPool:
         shrinks capacity loudly. ``timeout=None`` only when the caller owns a deadline.
         A suspended acquire re-checks under the lock after a close() wake (#590).
         """
+        if self._closed:
+            # A closed pool refuses rather than silently rebuilding a fresh generation.
+            raise BrowserPoolExhaustedError("The pool is closed; acquire refuses rather than rebuild it.")
         if not self._initialized:
             await self.initialize()
         if timeout is None:
@@ -255,6 +261,7 @@ class BrowserPool:
             # _retired is deliberately NOT cleared: entries parked here owe their
             # close to a LATER release (the #C6 leak path survives pool death).
             self._initialized = False
+            self._closed = True
             await self._retired_closes.drain()
             logger.info("browser_pool_closed", extra={"available": self._available.qsize()})
 

@@ -25,6 +25,7 @@ from crawlutron.transport.driver_config import (
     async_sleep,
     browser_kwargs,
     create_camoufox_browser,
+    exit_quietly,
     harvest_timeout_for,
     headless_enabled,
     page_kwargs,
@@ -54,14 +55,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Absent-attribute sentinel: ``None`` is a legal value for a liveness probe.
+_UNKNOWN_LIVENESS = object()
+
 
 class BrowserHandle(Protocol):
-    """What the driver does with a launched browser: open pages. Closure is
-    probed duck-typed (:func:`_browser_closed`), because the real Playwright
-    ``Browser`` publishes no ``is_closed`` and a double may.
+    """What the driver does with a launched browser: open pages, report liveness.
+
+    ``Browser.is_connected`` is the real liveness API; a double must publish it too.
     """
 
     async def new_page(self, **kwargs: object) -> RenderPage: ...
+
+    def is_connected(self) -> bool: ...
 
 
 class BrowserContextManager(Protocol):
@@ -277,7 +283,13 @@ class BrowserDriver:
                 cm = self._browser_factory(**launch_kwargs)
                 # The yielded handle is object-typed in the wild (Browser|BrowserContext);
                 # the driver only calls new_page on it, so narrow to the handle here.
-                browser = cast(BrowserHandle, await cm.__aenter__())
+                try:
+                    browser = cast(BrowserHandle, await cm.__aenter__())
+                except BaseException:
+                    # A failed or cancelled enter may still have launched: the exit is
+                    # the only remaining handle, so it runs before the error surfaces.
+                    await exit_quietly(cm)
+                    raise
                 self._browser = browser
                 self._browser_cm = cm
                 self._browser_reused = False
@@ -291,21 +303,29 @@ class BrowserDriver:
             return browser
 
     async def _release_browser(self) -> None:
-        """Take the cached context manager and tear it down, best-effort.
-        The single owner of "forget the browser": both reset and close paths must
-        clear the same fields, and clearing them once here keeps that true.
+        """Tear down the cached context manager, then forget it.
+
+        The single owner of "forget the browser", clearing only after a COMPLETED
+        teardown: a cancelled or failed close keeps the handle for the retry (#1778).
         """
         cm = self._browser_cm
+        if cm is None:
+            self._browser = None
+            self._browser_reused = False
+            return
+        try:
+            await cm.__aexit__(None, None, None)
+        except Exception:
+            # The handle stays set: release was not completed, and the caller's
+            # next close (or shutdown) is the only thing that can still reach it.
+            logger.warning("browser_release_failed", exc_info=True)
+            return
+        except BaseException:
+            # Cancellation is not a completed close; re-raise with the handles intact.
+            raise
         self._browser_cm = None
         self._browser = None
         self._browser_reused = False
-        if cm is not None:
-            try:
-                await cm.__aexit__(None, None, None)
-            except Exception:
-                # Never silent: a failed exit leaves the browser and its asyncio
-                # pipes to the GC, surfacing later as an unraisable ResourceWarning.
-                logger.warning("browser_release_failed", exc_info=True)
 
     async def wait_for_ready_state(self, page: RenderPage) -> None:
         for _ in range(10):
@@ -460,11 +480,12 @@ def _launch_key(kwargs: dict[str, object]) -> tuple:
     return tuple(frozen)
 
 
-def _browser_closed(browser: object) -> bool:
-    """Whether ``browser`` is closed, calling an ``is_closed`` method (Playwright)
-    or reading a bool attribute/property, and defaulting to open when it publishes none.
+def _browser_closed(browser: BrowserHandle) -> bool:
+    """Whether ``browser`` can no longer serve pages.
+
+    Probes Playwright's real ``Browser.is_connected``; an unknown shape stays unusable, not healthy.
     """
-    probe = getattr(browser, "is_closed", False)
-    if callable(probe):
-        return bool(probe())
-    return bool(probe)
+    probe = getattr(browser, "is_connected", _UNKNOWN_LIVENESS)
+    if probe is _UNKNOWN_LIVENESS:
+        return True
+    return not bool(probe() if callable(probe) else probe)

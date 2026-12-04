@@ -66,7 +66,10 @@ class _BrowserDouble:
     """The minimum a driver needs from a browser: one page, per open."""
 
     def __init__(self):
-        self.is_closed = False
+        self.connected = True
+
+    def is_connected(self) -> bool:
+        return self.connected
 
     async def new_page(self, **_kwargs):
         return _page()
@@ -181,12 +184,7 @@ def _driver_with_exploding_cm(*, max_browser_renders: int = 1):
         browser_factory=lambda **_kwargs: context_manager,
         max_browser_renders=max_browser_renders,
     )
-
-    def assert_cleanly_released() -> None:
-        assert driver.browser is None
-        assert context_manager.exits == 1
-
-    return driver, context_manager, assert_cleanly_released
+    return driver, context_manager
 
 
 def _bare_renderer(**overrides):
@@ -277,17 +275,19 @@ class TestWorkerExtractorErrorDegrades:
         A distinct entry point from shutdown: the driver releases the old context
         manager en route to a replacement, and a raise there breaks every recycle.
         """
-        driver, cm, _ = _driver_with_exploding_cm(max_browser_renders=1)
+        driver, cm = _driver_with_exploding_cm(max_browser_renders=1)
         await driver.open_page({})
         driver.note_render()
         await driver.open_page({})
         assert cm.exits == 1, "the recycle path did not release the browser it replaced"
 
-    async def test_close_releases_browser_when_teardown_raises(self):
-        driver, _cm, assert_released = _driver_with_exploding_cm()
+    async def test_close_keeps_the_handle_when_teardown_raises(self):
+        """A raise is not a completed close, so the handle stays reachable (#1778)."""
+        driver, cm = _driver_with_exploding_cm()
         await driver.open_page({})
         await driver.close()
-        assert_released()
+        assert cm.exits == 1, "the close never attempted the teardown"
+        assert driver.browser is not None, "a raising teardown forgot the handle it never released"
 
     def test_browser_renderer_pdf_text_extractor_error(self):
         text = _bare_renderer().pdf_text_extractor(canonical("http://127.0.0.1:1/nonexistent.pdf"))
@@ -364,18 +364,17 @@ class TestWorkerExtractorErrorDegrades:
         assert result
 
 
-class _MethodClosedBrowserDouble:
-    """Playwright-shaped: ``is_closed`` is a METHOD (bound = always truthy);
-    ``force_closed`` lets a test flip the answer the method returns, instead of
-    rebinding the method itself."""
+class _MethodConnectedBrowserDouble:
+    """Playwright-shaped: ``is_connected`` is a METHOD returning a bool;
+    ``force_disconnected`` lets a test flip the answer the method returns."""
 
     def __init__(self):
-        self.is_closed_calls = 0
-        self.force_closed = False
+        self.is_connected_calls = 0
+        self.force_disconnected = False
 
-    def is_closed(self) -> bool:
-        self.is_closed_calls += 1
-        return self.force_closed
+    def is_connected(self) -> bool:
+        self.is_connected_calls += 1
+        return not self.force_disconnected
 
     async def new_page(self, **_kwargs):
         return _page()
@@ -386,18 +385,18 @@ class _ReusingContextManager(BrowserFakeContextManager):
 
 
 class _ClosedBrowserScenario:
-    """Driver + browser double whose ``is_closed`` the test can flip."""
+    """Driver + browser double whose liveness the test can flip."""
 
     def __init__(self, *, max_browser_renders: int = 5):
-        self.browser = _MethodClosedBrowserDouble()
+        self.browser = _MethodConnectedBrowserDouble()
         self.cm = _ReusingContextManager(self.browser)
         self.driver = BrowserDriver(
             browser_factory=lambda **_kwargs: self.cm, max_browser_renders=max_browser_renders
         )
 
 
-async def test_a_method_shaped_is_closed_probe_does_not_relaunch_every_render():
-    """#516: a bound ``is_closed`` is always truthy, so it relaunches every render."""
+async def test_a_method_shaped_is_connected_probe_does_not_relaunch_every_render():
+    """#516: the probe is CALLED, so a bound method's truthiness never forces a relaunch."""
     scenario = _ClosedBrowserScenario()
 
     await scenario.driver.open_page({})
@@ -405,16 +404,16 @@ async def test_a_method_shaped_is_closed_probe_does_not_relaunch_every_render():
     await scenario.driver.open_page({})
 
     assert scenario.cm.enters == 1, "the second render relaunched the browser"
-    assert scenario.browser.is_closed_calls == 1, "the closed probe was not consulted"
+    assert scenario.browser.is_connected_calls == 1, "the liveness probe was not consulted"
 
 
-async def test_a_closed_browser_is_replaced_not_reused():
-    """#516: a closed browser is released and replaced, never reused."""
+async def test_a_disconnected_browser_is_replaced_not_reused():
+    """#516: a browser that reports itself disconnected is released and replaced."""
     scenario = _ClosedBrowserScenario()
 
     await scenario.driver.open_page({})
     scenario.driver.note_render()
-    scenario.browser.force_closed = True  # the browser was closed underneath us
+    scenario.browser.force_disconnected = True  # the browser died underneath us
     await scenario.driver.open_page({})
 
     assert scenario.cm.enters == 2, "a closed browser was reused"

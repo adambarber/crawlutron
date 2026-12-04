@@ -72,9 +72,8 @@ class TestServiceWorkersBlocked:
                 self.page_kwargs_seen.append(kwargs)
                 return BrowserFakePage()
 
-            @property
-            def is_closed(self):
-                return False
+            def is_connected(self) -> bool:
+                return True
 
         browser = _RecordingBrowser()
         driver = BrowserDriver(browser_factory=lambda **_kw: BrowserFakeContextManager(browser))

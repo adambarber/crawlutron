@@ -7,7 +7,7 @@ import contextlib
 import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TypeVar
+from typing import Protocol, TypeVar
 
 from camoufox.async_api import AsyncCamoufox
 
@@ -109,6 +109,12 @@ def _refuse_storage_state_without_cache_dir(storage_state: str) -> None:
     return None
 
 
+class Closable(Protocol):
+    """The only member a failed launch still needs: the context manager's exit."""
+
+    async def __aexit__(self, *exc: object) -> object: ...
+
+
 async def async_sleep(sleep: Callable[[float], None], seconds: float) -> None:
     """Sleep without blocking the event loop, through an injected clock -- both
     render halves wait (renderer between retries, driver between scroll steps),
@@ -122,6 +128,16 @@ async def async_sleep(sleep: Callable[[float], None], seconds: float) -> None:
 def create_camoufox_browser(**kwargs: object) -> AsyncCamoufox:
     """Factory for AsyncCamoufox browser."""
     return AsyncCamoufox(**kwargs)
+
+
+async def exit_quietly(cm: Closable) -> None:
+    """Best-effort teardown of an enter that failed or was cancelled.
+
+    Shielded so the cancellation propagating here cannot cut the exit in half: the
+    browser is already launched, and this is the last handle to it.
+    """
+    with contextlib.suppress(Exception, asyncio.CancelledError):
+        await asyncio.shield(cm.__aexit__(None, None, None))
 
 
 def headless_enabled() -> bool:
