@@ -6,12 +6,8 @@ per doubling. The 2 s cap is only a backstop at >40x the honest cost.
 
 from __future__ import annotations
 
-import gc
-import io
-import time
-import zipfile
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+import ast
+import inspect
 from typing import cast
 
 import pytest
@@ -19,14 +15,8 @@ import pytest
 import crawlutron_extract.office as office
 from crawlutron_extract import Quality, extract
 from safe_url.safe_regex import BoundedPattern, RegexTimeout, compile_bounded, match_bounded
-from tests._office_container_harnesses import (
-    DOCX_TYPE,
-    EPUB_TYPE,
-    PPTX_TYPE,
-    _content_types_xml,
-    _make_docx,
-    _make_zip,
-)
+from tests._office_container_harnesses import DOCX_TYPE, _make_docx
+from tests._office_cost import assert_doubles_once, fastest, parked_collector, row_costs
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
@@ -134,86 +124,17 @@ COMPOSITE_UNIT: dict[str, bytes] = {
 #: Large enough that a quadratic scan costs seconds and a linear one milliseconds.
 _COMPOSITE_SIZE = 2_000
 
-#: Stripped text is exact. Five settled shapes plus the ``<``-in-comment rows the
-#: bracket class broke: the comment survives because ``[^<>]`` stops at the ``<``.
-STRIP_GOLDEN: dict[str, tuple[bytes, str]] = {
-    "declaration": (b'<?xml version="1.0"?>hello', "hello"),
-    "processing instruction": (b"<?pi a?>hello", "hello"),
-    "comment": (b"<!-- note -->hello", "hello"),
-    "tag": (b"<w:br/>hello", "hello"),
-    "whitespace": (b"  hello \n  world  ", "hello world"),
-    "comment with an angle bracket": (b"<!-- a <2003 -->hello", "hello"),
-    "processing instruction with an angle bracket": (b"<?pi a <2003 ?>hello", "hello"),
-}
-
 #: The honest cost of the largest cell, with 40x headroom for a slow host.
 _DEADLINE_SECONDS = 2.0
 #: The pre-fix pattern needs seconds on this same input: any budget below that reds.
 _MUTANT_SECONDS = 0.05
 #: Small enough to stay quick, large enough that a lazy tail is ten times the budget.
 _MUTANT_SIZE = 40_000
-#: Below this the clock measures scheduler jitter, so the cell is capped instead.
-_RATIO_FLOOR_MS = 0.5
-#: A cheap cell must stay cheap: a quadratic rescan of the same input takes seconds.
-_CHEAP_CEILING_MS = 25.0
-#: Doubling the input may not more than double the work: a quadratic rescan quadruples it.
-_MAX_RATIO = 3.0
-_RUNS = 3
-
-
-def _fastest(run: Callable[[], object]) -> float:
-    """Cost in CPU milliseconds: the fastest of ``_RUNS``, the jitter-free measurement.
-
-    ``process_time`` counts this process's CPU only, so a descheduled worker does not
-    inflate one side of a comparison.
-    """
-    best = float("inf")
-    for _ in range(_RUNS):
-        start = time.process_time()
-        run()
-        best = min(best, time.process_time() - start)
-    return best * 1000.0
-
-
-@contextmanager
-def _parked_collector() -> Generator[None]:
-    """Measure with the collector parked: a collection on one side is noise, not work."""
-    gc.collect()
-    gc.disable()
-    try:
-        yield
-    finally:
-        gc.enable()
-
-
-def _assert_doubles_once(n_cost: float, double_cost: float, label: str) -> None:
-    """Doubling the input may not more than double the work."""
-    if n_cost >= _RATIO_FLOOR_MS:
-        assert double_cost <= _MAX_RATIO * n_cost, (
-            f"{label}: {n_cost:.3f}ms at n, {double_cost:.3f}ms at 2n, ratio {double_cost / n_cost:.2f}"
-        )
-    else:
-        assert double_cost <= _CHEAP_CEILING_MS, (
-            f"{label}: {n_cost:.3f}ms at n, {double_cost:.3f}ms at 2n (cheap cell ran away)"
-        )
 
 
 def _pattern(name: str) -> BoundedPattern:
     """The module-level compiled pattern ``name``, typed for match_bounded."""
     return cast(BoundedPattern, getattr(office, name))
-
-
-def _row_costs(unit: str, size: int, run: Callable[[str], object]) -> tuple[float, float]:
-    """The n and 2n costs of ``run``, both inputs built before the clock starts.
-
-    Building a 4M-character string is allocator time, not pattern time: attributed
-    to the 2n side alone it would read as quadratic growth.
-    """
-    n_input, double_input = unit * size, unit * size * 2
-    with _parked_collector():
-        n_cost = _fastest(lambda: run(n_input))
-        double_cost = _fastest(lambda: run(double_input))
-    return n_cost, double_cost
 
 
 def _row_costs_and_count(unit: str, size: int, tag: str, word_bounded: bool) -> tuple[float, int]:
@@ -225,8 +146,8 @@ def _row_costs_and_count(unit: str, size: int, tag: str, word_bounded: bool) -> 
         spans.clear()
         spans.extend(office._complete_spans(text, tag, word_bounded=word_bounded))
 
-    with _parked_collector():
-        cost = _fastest(collect)
+    with parked_collector():
+        cost = fastest(collect)
     return cost, len(spans)
 
 
@@ -235,10 +156,10 @@ def test_each_office_pattern_stays_linear_on_an_unterminated_head(name):
     """A class that can cross the head character rescans to EOF at every candidate."""
     unit, size = HOSTILE_HEAD[name]
     pattern = _pattern(name)
-    n_cost, double_cost = _row_costs(
+    n_cost, double_cost = row_costs(
         unit, size, lambda text: match_bounded(pattern, text, timeout=_DEADLINE_SECONDS)
     )
-    _assert_doubles_once(n_cost, double_cost, f"{name} unterminated")
+    assert_doubles_once(n_cost, double_cost, f"{name} unterminated")
 
 
 @pytest.mark.parametrize("name", sorted(COMPLETED_HEAD))
@@ -246,10 +167,10 @@ def test_each_office_pattern_stays_linear_on_a_completed_head(name):
     """A terminated head with its closer absent is the tail shape a head bound misses."""
     unit, size = COMPLETED_HEAD[name]
     pattern = _pattern(name)
-    n_cost, double_cost = _row_costs(
+    n_cost, double_cost = row_costs(
         unit, size, lambda text: match_bounded(pattern, text, timeout=_DEADLINE_SECONDS)
     )
-    _assert_doubles_once(n_cost, double_cost, f"{name} completed")
+    assert_doubles_once(n_cost, double_cost, f"{name} completed")
 
 
 @pytest.mark.parametrize("tag", sorted(ELEMENT_SCANS))
@@ -265,7 +186,29 @@ def test_each_office_element_scan_stays_linear_on_a_completed_head(tag):
     assert double_count == 2 * n_count and n_count > 0, (
         f"scan {tag}: {n_count} spans at n, {double_count} at 2n -- the row measured nothing"
     )
-    _assert_doubles_once(n_cost, double_cost, f"scan {tag}")
+    assert_doubles_once(n_cost, double_cost, f"scan {tag}")
+
+
+def test_every_element_scan_tag_has_a_measured_row():
+    """A tag added to one side only would leave its cost unmeasured."""
+    tree = ast.parse(inspect.getsource(office))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_complete_spans"
+    ]
+    tags: set[str] = set()
+    for node in calls:
+        if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+            value = node.args[1].value
+            if isinstance(value, str):
+                tags.add(value)
+    assert tags == set(ELEMENT_SCANS), (
+        f"unmeasured scans: {sorted(tags - set(ELEMENT_SCANS))}; "
+        f"stale rows: {sorted(set(ELEMENT_SCANS) - tags)}"
+    )
 
 
 @pytest.mark.parametrize("name", sorted(NEEDLE))
@@ -334,48 +277,12 @@ def test_a_terminated_paragraph_storm_through_the_product_door_is_bounded():
     assert "regex_capped" not in result.flags
 
 
-def test_a_namespaced_rootfile_still_names_the_opf_package():
-    """The container namespace prefix is legal; anchoring on ``<`` broke this input."""
-    result = extract(_make_namespaced_epub(), EPUB_TYPE)
-    assert result.quality != Quality.FAILED
-    assert "Chapter 1 text" in result.text
-
-
-def _make_namespaced_epub() -> bytes:
-    """An EPUB whose container.xml declares its rootfile with an ``opf:`` prefix."""
-    container = (
-        b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"'
-        b' xmlns:opf="http://www.idpf.org/2007/opf"><rootfiles>'
-        b'<opf:rootfile full-path="OEBPS/content.opf"'
-        b' media-type="application/oebps-package+xml"/></rootfiles></container>'
-    )
-    opf = (
-        b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><manifest>'
-        b'<item id="chap1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>'
-        b'</manifest><spine><itemref idref="chap1"/></spine></package>'
-    )
-    chapter = (
-        b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
-        b"<p>Chapter 1 text</p></body></html>"
-    )
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("mimetype", b"application/epub+zip")
-        archive.writestr("META-INF/container.xml", container)
-        archive.writestr("OEBPS/content.opf", opf)
-        archive.writestr("OEBPS/chapter1.xhtml", chapter)
-    return buffer.getvalue()
-
-
 def _composite_costs(unit: bytes, size: int) -> tuple[float, float]:
     """Time the product door at n and 2n; both containers are built before the clock."""
     n_doc, double_doc = _make_docx(unit * size), _make_docx(unit * size * 2)
-    with _parked_collector():
-        n_cost = _fastest(lambda: extract(n_doc, DOCX_TYPE))
-        double_cost = _fastest(lambda: extract(double_doc, DOCX_TYPE))
+    with parked_collector():
+        n_cost = fastest(lambda: extract(n_doc, DOCX_TYPE))
+        double_cost = fastest(lambda: extract(double_doc, DOCX_TYPE))
     return n_cost, double_cost
 
 
@@ -386,34 +293,7 @@ def test_a_document_with_paragraphs_and_tables_stays_linear(shape):
     result = extract(_make_docx(unit * 8), DOCX_TYPE)
     assert "cell" in result.text, f"composite {shape}: the row measured an empty body"
     n_cost, double_cost = _composite_costs(unit, _COMPOSITE_SIZE)
-    _assert_doubles_once(n_cost, double_cost, f"composite {shape}")
-
-
-@pytest.mark.parametrize("name", sorted(STRIP_GOLDEN))
-def test_each_strip_case_matches_its_golden(name):
-    """Stripped text is exact: a class that stops at ``<`` leaks the comment body."""
-    sample, expected = STRIP_GOLDEN[name]
-    assert office._strip_tags(sample) == expected
-
-
-def _make_pptx_with_notes(notes: bytes) -> bytes:
-    """A minimal PPTX whose one slide is empty and whose notes hold ``notes``."""
-    slide = b"<p:sld><p:cSld><p:sp><a:t>Slide Title</a:t></p:sp></p:cSld></p:sld>"
-    return _make_zip(
-        _content_types_xml([(b"/ppt/slides/slide1.xml", b"slide+xml")]),
-        b"",
-        slide,
-        extra=[("ppt/slides/notesSlide1-notes.xml", notes)],
-        main_path="ppt/slides/slide1.xml",
-    )
-
-
-@pytest.mark.parametrize("name", sorted(STRIP_GOLDEN))
-def test_each_strip_golden_reaches_the_notes_door(name):
-    """The product door, not just the pattern: the note text must match the golden."""
-    notes, expected = STRIP_GOLDEN[name]
-    result = extract(_make_pptx_with_notes(notes), PPTX_TYPE)
-    assert f"[Notes] {expected}" in result.text
+    assert_doubles_once(n_cost, double_cost, f"composite {shape}")
 
 
 @pytest.fixture

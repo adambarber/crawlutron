@@ -134,12 +134,12 @@ def _check_no_dtd_or_entities(content: bytes, flags: list[str]) -> bool:
 
 
 def _strip_tags(xml_content: bytes) -> str:
-    """Strip the first declaration, instruction, comment and tag; collapse spaces."""
+    """Strip every declaration, instruction, comment and tag; collapse spaces."""
     text = xml_content.decode("utf-8", errors="replace")
-    text = _XML_DECL_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
-    text = _PI_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
-    text = _COMMENT_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
-    text = _TAG_RE.sub(" ", text, count=1, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+    text = _XML_DECL_RE.sub(" ", text, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+    text = _PI_RE.sub(" ", text, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+    text = _COMMENT_RE.sub(" ", text, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+    text = _TAG_RE.sub(" ", text, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
     return " ".join(text.split())
 
 
