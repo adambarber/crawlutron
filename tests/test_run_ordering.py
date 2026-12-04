@@ -100,7 +100,9 @@ def _subprocess_gate_run(tmp_path, pin) -> str:
     )
     probe = tmp_path / "probe_test.py"
     probe.write_text(gate)
-    environ = dict(os.environ, PYTHONPATH=str(REPO_ROOT))
+    # A parent's PYTEST_ADDOPTS would decide this probe's channel, so drop it (#1857).
+    environ = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
+    environ["PYTHONPATH"] = str(REPO_ROOT)
     if isinstance(pin, tuple) and pin[0] == "env":
         environ["PYTEST_ADDOPTS"] = pin[1]
         pin = None

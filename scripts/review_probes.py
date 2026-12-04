@@ -98,6 +98,11 @@ def _result_record(
     }
 
 
+def _probe_env() -> dict[str, str]:
+    """Drop PYTEST_ADDOPTS so a parent's order pin cannot decide a probe's run (#1857)."""
+    return {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
+
+
 def _run_command(
     name: str,
     argv: tuple[str, ...],
@@ -114,6 +119,7 @@ def _run_command(
             completed = subprocess.run(
                 argv,
                 cwd=_support.REPO_ROOT,
+                env=_probe_env(),
                 stdout=stdout_file,
                 stderr=stderr_file,
                 check=False,
