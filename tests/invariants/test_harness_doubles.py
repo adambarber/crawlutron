@@ -63,6 +63,16 @@ _FAKE_STANDINS = {
     "FakePageContext": "GuardContext",
 }
 
+#: Protocols no tests-side double covers completely, each with the evidence why.
+#: Asserted disjoint from `_FAKE_STANDINS`, so landing a double retires the row.
+_NO_DOUBLE = {
+    "PageElement": (
+        "no double declares all four members: test_browser_features.py FakeElement has "
+        "scroll_into_view_if_needed and screenshot, test_browser_blocking.py _Clickable has "
+        "is_visible and click; the two element fakes drive a verb each, never the Protocol"
+    ),
+}
+
 
 def _base_name(base: ast.expr) -> str:
     """The bare name a class base resolves to (``pydantic.BaseModel`` too)."""
@@ -370,23 +380,48 @@ def test_the_result_builder_declares_the_record_s_url_union() -> None:
     )
 
 
-def test_the_browser_page_fakes_carry_the_production_protocol_surface() -> None:
-    """The browser-family extension of the superset-or-equal law: a page or context double standing in for a
-    ``crawlutron.transport.render_page`` Protocol must declare every member -- a fake that DROPPED one
-    would fail inside a render phase instead of at this gate.
+def test_every_production_protocol_has_a_complete_double_or_a_pinned_absence() -> None:
+    """The roster is checked against the CENSUS, never against itself: every Protocol
+    ``render_page.py`` declares is stood in for by fakes carrying every member, or
+    pinned in ``_NO_DOUBLE`` with a reason -- and the two sets are disjoint.
     """
-    from tests._browser_double_surface import _protocol_members, _standin_members
+    from tests._browser_double_surface import _protocol_members, _roster_findings, _standin_members
 
     protocols = _protocol_members()
-    assert "RenderPage" in protocols and "GuardContext" in protocols, (
-        "the protocol census came back empty; the gate would govern nothing"
-    )
-    findings: list[str] = []
+    assert protocols, "the protocol census came back empty; the gate would govern nothing"
+    findings = _roster_findings(protocols, _FAKE_STANDINS, _NO_DOUBLE)
     for fake, protocol in sorted(_FAKE_STANDINS.items()):
-        missing = protocols[protocol] - _standin_members(fake)
+        missing = protocols.get(protocol, frozenset()) - _standin_members(fake)
         if missing:
             findings.append(f"{fake} drops {sorted(missing)} of {protocol}")
-    assert not findings, f"browser doubles missing production protocol members: {findings}"
+    assert not findings, f"production Protocols with no governed double: {findings}"
+
+
+def test_a_fourth_protocol_with_no_double_and_no_row_reds() -> None:
+    """A Protocol the roster has never heard of must be named, not silently tolerated."""
+    from tests._browser_double_surface import (
+        _PROTOCOL_HOME,
+        _protocol_census,
+        _protocol_members,
+        _roster_findings,
+    )
+    from tests._walk_primitives import canonical_tree
+
+    planted = ast.parse("class FourthProtocol(Protocol):\n    def act(self): ...\n").body
+    planted_census = _protocol_census([*canonical_tree(_PROTOCOL_HOME).body, *planted])
+    assert set(planted_census) == {*_protocol_members(), "FourthProtocol"}, planted_census
+    findings = _roster_findings(planted_census, _FAKE_STANDINS, _NO_DOUBLE)
+    assert findings == ["FourthProtocol: no stand-in and no _NO_DOUBLE row"], findings
+
+
+def test_a_pinned_absence_that_has_a_standin_reds() -> None:
+    """Disjointness: a double that lands for a pinned protocol must retire its row."""
+    from tests._browser_double_surface import _protocol_members, _roster_findings
+
+    standins = {**_FAKE_STANDINS, "CompletePageElement": "PageElement"}
+    findings = _roster_findings(_protocol_members(), standins, _NO_DOUBLE)
+    assert findings and all(finding.startswith("PageElement:") for finding in findings), findings
+    assert "CompletePageElement" in findings[0], findings
 
 
 def test_a_browser_fake_that_drops_a_production_member_reds() -> None:

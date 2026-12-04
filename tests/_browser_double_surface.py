@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import ast
 import pathlib
+from collections.abc import Iterable
 
+from tests._walk_primitives import canonical_tree
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
 
 _PROTOCOL_HOME = APP_ROOT / "transport" / "render_page.py"
@@ -44,9 +46,14 @@ def _member_names(node: ast.ClassDef) -> frozenset[str]:
 
 
 def _protocol_members() -> dict[str, frozenset[str]]:
-    """Every Protocol class in render_page.py, mapped to its member set."""
+    """Every Protocol class ``render_page.py`` declares, mapped to its member set."""
+    return _protocol_census(canonical_tree(_PROTOCOL_HOME).body)
+
+
+def _protocol_census(body: Iterable[ast.stmt]) -> dict[str, frozenset[str]]:
+    """The Protocol classes among these module statements, mapped to member sets."""
     out: dict[str, frozenset[str]] = {}
-    for node in ast.parse(_PROTOCOL_HOME.read_text(encoding="utf-8")).body:
+    for node in body:
         if isinstance(node, ast.ClassDef) and any(
             (isinstance(b, ast.Name) and b.id == "Protocol") for b in node.bases
         ):
@@ -75,3 +82,26 @@ def _standin_members(fake: str, home: pathlib.Path = _PAGE_DOUBLE_HOME) -> froze
             if isinstance(base, ast.Name) and base.id in classes:
                 stack.append(classes[base.id])
     return frozenset(seen)
+
+
+def _roster_findings(
+    protocols: dict[str, frozenset[str]],
+    standins: dict[str, str],
+    no_double: dict[str, str],
+) -> list[str]:
+    """Disagreements between the stand-in roster and the live protocol census, both
+    ways: a protocol nothing governs, a stale row, and a row plus a double at once.
+    The roster never supplies the census it is checked against.
+    """
+    covered = set(standins.values())
+    pinned = set(no_double)
+    ungoverned = set(protocols) - covered - pinned
+    stale = (covered | pinned) - set(protocols)
+    findings = [f"{name}: no stand-in and no _NO_DOUBLE row" for name in sorted(ungoverned)]
+    findings += [
+        f"{name}: a row in the roster, but production declares no such Protocol" for name in sorted(stale)
+    ]
+    for name in sorted(covered & pinned):
+        doubles = sorted(fake for fake, protocol in standins.items() if protocol == name)
+        findings.append(f"{name}: a _NO_DOUBLE row, but {doubles} stand in for it")
+    return findings
