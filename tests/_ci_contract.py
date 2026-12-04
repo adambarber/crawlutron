@@ -86,6 +86,9 @@ _ENFORCEMENT_BASE_INPUTS = (
     # The duplication gate's own implementation.
     "scripts/jscpd_gate.py",
     "scripts/module_graph.py",
+    "scripts/gen_gate_exemptions.py",
+    "scripts/gen_project_layout.py",
+    "scripts/fix_generated_docs_hook.py",
     "scripts/pin_verify.py",
     # The Makefile is a gate entry point: `make lint` and `make typecheck` run hooks out of the config.
     "Makefile",

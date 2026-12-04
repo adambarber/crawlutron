@@ -53,6 +53,8 @@ BRIEF*.md
 FIX*.md
 
 # Local operating doctrine; AGENTS.md.example is the public template (#1196).
+# Ignored so internal process stays out of the repo, AND never blocks a checkout
+# that a worktree symlink points at (hardstand links it in via a setup step).
 AGENTS.md
 
 
