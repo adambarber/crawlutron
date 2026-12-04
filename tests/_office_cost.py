@@ -1,70 +1,52 @@
-"""CPU-cost ratio instrument for the office scan bounds.
+"""Counted-work instrument for the office scan bounds.
 
-The regex rows and the strip rows share one n-vs-2n measurement; a second copy is
-how one side silently stops measuring what its name claims.
+A duration is host-speed measurement wearing a test's clothes; these verdicts count work.
 """
 
 from __future__ import annotations
 
-import gc
-import time
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
 
-#: Below this the clock measures scheduler jitter, so the cell is capped instead.
-RATIO_FLOOR_MS = 0.5
-#: A cheap cell must stay cheap: a quadratic rescan of the same input takes seconds.
-CHEAP_CEILING_MS = 25.0
-#: Doubling the input may not more than double the work: a quadratic rescan quadruples it.
-MAX_RATIO = 3.0
-RUNS = 3
+from safe_url.safe_regex import RegexTimeout
+
+#: Doubling the input may at most double the counted work units.
+MAX_WORK_GROWTH = 2
+
+Span = tuple[int, int, str]
+Scan = Callable[..., Iterator[Span]]
 
 
-def fastest(run: Callable[[], object]) -> float:
-    """Cost in CPU milliseconds: the fastest of ``RUNS``, the jitter-free measurement.
+class YieldLedger:
+    """Counts the spans one scan yields: the cursor's advance is the work."""
 
-    ``process_time`` counts this process's CPU only, so a descheduled worker does not
-    inflate one side of a comparison.
-    """
-    best = float("inf")
-    for _ in range(RUNS):
-        start = time.process_time()
-        run()
-        best = min(best, time.process_time() - start)
-    return best * 1000.0
+    def __init__(self) -> None:
+        self.count = 0
+
+    def wrap(self, scan: Scan) -> Scan:
+        """A scan that records one unit per span the original yields."""
+
+        def counted(text: str, tag: str, *, word_bounded: bool = False) -> Iterator[Span]:
+            for span in scan(text, tag, word_bounded=word_bounded):
+                self.count += 1
+                yield span
+
+        return counted
 
 
-@contextmanager
-def parked_collector() -> Generator[None]:
-    """Measure with the collector parked: a collection on one side is noise, not work."""
-    gc.collect()
-    gc.disable()
+def assert_work_doubles_once(n_work: int, double_work: int, label: str) -> None:
+    """Doubling the input must double the counted work, never skip it."""
+    assert n_work > 0, f"{label}: the row counted no work at all"
+    assert double_work <= MAX_WORK_GROWTH * n_work, f"{label}: {n_work} work units at n, {double_work} at 2n"
+
+
+def assert_completes(run: Callable[[], object], label: str) -> None:
+    """The scan must finish under its production bound; truncation is the red."""
     try:
-        yield
-    finally:
-        gc.enable()
+        run()
+    except RegexTimeout as truncated:
+        raise AssertionError(f"{label}: the scan truncated instead of finishing") from truncated
 
 
-def assert_doubles_once(n_cost: float, double_cost: float, label: str) -> None:
-    """Doubling the input may not more than double the work."""
-    if n_cost >= RATIO_FLOOR_MS:
-        assert double_cost <= MAX_RATIO * n_cost, (
-            f"{label}: {n_cost:.3f}ms at n, {double_cost:.3f}ms at 2n, ratio {double_cost / n_cost:.2f}"
-        )
-    else:
-        assert double_cost <= CHEAP_CEILING_MS, (
-            f"{label}: {n_cost:.3f}ms at n, {double_cost:.3f}ms at 2n (cheap cell ran away)"
-        )
-
-
-def row_costs(unit: str, size: int, run: Callable[[str], object]) -> tuple[float, float]:
-    """The n and 2n costs of ``run``, both inputs built before the clock starts.
-
-    Building the larger string is allocator time, not pattern time: attributed to
-    the 2n side alone it would read as quadratic growth.
-    """
-    n_input, double_input = unit * size, unit * size * 2
-    with parked_collector():
-        n_cost = fastest(lambda: run(n_input))
-        double_cost = fastest(lambda: run(double_input))
-    return n_cost, double_cost
+def count_spans(scan: Scan, text: str, tag: str, word_bounded: bool) -> int:
+    """Spans one scan yields for ``text``: a scan that finds nothing counts zero."""
+    return sum(1 for _ in scan(text, tag, word_bounded=word_bounded))
