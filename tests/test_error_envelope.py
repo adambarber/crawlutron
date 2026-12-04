@@ -13,6 +13,7 @@ from starlette.requests import Request
 from crawlutron.service.errors import QuotaRefusal
 from crawlutron_rest.api.exceptions import error_envelope, http_error
 from tests._host_assert import host_in_text
+from tests._log_sink import records, service_json_sink
 
 
 def _bare_request() -> Request:
@@ -192,11 +193,9 @@ class TestEnvelopeFromDetail:
             "details": {},
         }
 
-    async def test_unhandled_exception_logs_one_structured_record(self, caplog):
-        """The catch-all 500 logs once with a correlation id and a redacted error
-        detail; the traceback is logged too, and the JSON sink redacts it."""
-        import logging
-
+    async def test_unhandled_exception_logs_one_structured_record(self, tmp_path):
+        """The catch-all 500 renders one JSON sink record: the traceback survives,
+        redacted by the sink, and never carries the request's secret fields."""
         import httpx
         from fastapi import FastAPI
 
@@ -209,9 +208,10 @@ class TestEnvelopeFromDetail:
         async def _boom():
             raise RuntimeError("failed GET https://example.com/x?token=s3cret")
 
-        async with httpx.ASGITransport(app=app, raise_app_exceptions=False) as transport:
-            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                with caplog.at_level(logging.ERROR, logger="crawlutron_rest.api.exceptions"):
+        log_file = tmp_path / "service.jsonl"
+        with service_json_sink(log_file):
+            async with httpx.ASGITransport(app=app, raise_app_exceptions=False) as transport:
+                async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                     resp = await client.get(
                         "/boom?token=s3cret",
                         headers={"X-Secret": "s3cret"},
@@ -223,17 +223,17 @@ class TestEnvelopeFromDetail:
             "message": "Unhandled exception in request handling",
             "details": {},
         }
-        records = [r for r in caplog.records if r.getMessage() == "unhandled_request_error"]
-        assert len(records) == 1, caplog.text
-        rec = records[0]
-        assert rec.levelno == logging.ERROR
-        assert isinstance(rec.request_id, str) and rec.request_id.startswith("crawl_")
-        assert rec.path == "/boom"
-        assert rec.method == "GET"
-        seen = " ".join(str(v) for k, v in vars(rec).items() if k not in {"exc_info", "exc_text"})
-        assert "s3cret" not in seen
-        assert rec.exc_info is not None
-        assert host_in_text(rec.error_detail, "example.com")
+        lines = records(log_file)
+        records_for_door = [line for line in lines if line["message"] == "unhandled_request_error"]
+        assert len(records_for_door) == 1, [line["message"] for line in lines]
+        record = records_for_door[0]
+        assert record["level"] == "ERROR"
+        assert str(record["request_id"]).startswith("crawl_")
+        assert record["path"] == "/boom"
+        assert record["method"] == "GET"
+        assert "s3cret" not in json.dumps(record)
+        assert "Traceback (most recent call last):" in str(record["exception"])
+        assert host_in_text(str(record["error_detail"]), "example.com")
 
 
 class TestCrossDoorErrorParity:
