@@ -68,17 +68,38 @@ __all__ = [
 
 # --- Two-tier weighted admission ---
 
-_HTTP_TASK_RAM_BYTES = get_env_int("CRAWLUTRON_HTTP_TASK_RAM_BYTES", 48 * 1024 * 1024, lo=0)
+
+def _task_ram_weight(value: int) -> int | None:
+    """Refuse a weight that is not one: zero would leave the lane enforcing nothing (#1899)."""
+    return value if value > 0 else None
+
+
+_HTTP_TASK_RAM_BYTES = get_env_int(
+    "CRAWLUTRON_HTTP_TASK_RAM_BYTES",
+    48 * 1024 * 1024,
+    validate=_task_ram_weight,
+    validate_event="task_ram_weight_out_of_range",
+)
 
 
 # Deliberately below the measured 600-900 MiB renderer RSS (see browser_pool.py):
 # it is the admission weight per browser task, so raising it lowers concurrency.
-_BROWSER_TASK_RAM_BYTES = get_env_int("CRAWLUTRON_BROWSER_TASK_RAM_BYTES", 700 * 1024 * 1024, lo=0)
+_BROWSER_TASK_RAM_BYTES = get_env_int(
+    "CRAWLUTRON_BROWSER_TASK_RAM_BYTES",
+    700 * 1024 * 1024,
+    validate=_task_ram_weight,
+    validate_event="task_ram_weight_out_of_range",
+)
 
 
 # Fixed per-process reservation (markitdown + parsers load once, live forever);
 # conservative end of the measured 100-300 MiB because the ceiling OOM-kills.
-_DOC_TASK_RAM_BYTES = get_env_int("CRAWLUTRON_DOC_TASK_RAM_BYTES", 300 * 1024 * 1024, lo=0)
+_DOC_TASK_RAM_BYTES = get_env_int(
+    "CRAWLUTRON_DOC_TASK_RAM_BYTES",
+    300 * 1024 * 1024,
+    validate=_task_ram_weight,
+    validate_event="task_ram_weight_out_of_range",
+)
 
 
 # The shared asyncio.to_thread pool: the interpreter's implicit default is
