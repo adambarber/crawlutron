@@ -17,7 +17,7 @@ class WatchCreateRequest(BaseModel):
     this deployment's policy), so a refused URL returns 422, not a field error.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid")
 
     url: str = Field(..., description="Public HTTP(S) URL to revalidate.")
     interval_seconds: IntervalSeconds = Field(
