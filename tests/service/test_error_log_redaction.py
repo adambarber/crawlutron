@@ -24,13 +24,15 @@ result_store = loop_permitted_store(lambda path: CrawlResultStore(path / "result
 LEAK = "s3cret-value"
 USERINFO = "user:pass"
 RAW = f"https://{USERINFO}@evil.example/x?token={LEAK}"
+PATH_SECRET = "s3cret-path"
+PATH_RAW = f"https://evil.example/{PATH_SECRET}/report"
 ROOT = "http://example.test/root"
 POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 0, "respect_robots": False}}
 
 
-def _leaked(record: logging.LogRecord) -> bool:
+def _leaked(record: logging.LogRecord, *secrets: str) -> bool:
     seen = " ".join(str(value) for value in vars(record).values())
-    return LEAK in seen or USERINFO in seen
+    return any(secret in seen for secret in (LEAK, USERINFO, *secrets))
 
 
 async def test_async_crawl_failed_log_never_emits_a_credentialed_url(job_store, result_store, caplog):
@@ -55,6 +57,32 @@ async def test_async_crawl_failed_log_never_emits_a_credentialed_url(job_store, 
     assert records
     assert not any(_leaked(r) for r in records)
     assert "evil.example" in " ".join(str(r.error) for r in records)
+
+
+async def test_async_crawl_failed_log_masks_a_credential_in_the_path(job_store, result_store, caplog):
+    """A crawl target's path can be the credential, so the failure sink masks it."""
+    job_store.create_single_shot("req-path", ROOT, {"url": ROOT})
+
+    async def failing_crawl(*args, **kwargs):
+        raise RuntimeError(PATH_RAW)
+
+    with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=failing_crawl):
+        with caplog.at_level(logging.ERROR, logger="crawlutron.service.async_crawl_runner"):
+            await async_crawl_runner.run_async_crawl(
+                "req-path",
+                CrawlRequest.model_validate({"url": ROOT}),
+                None,
+                CrawlerSettings.from_mapping({}),
+                job_store,
+                result_store,
+                asyncio.Event(),
+            )
+    records = [r for r in caplog.records if r.getMessage() == "async_crawl_failed"]
+    assert records
+    assert not any(_leaked(r, PATH_SECRET) for r in records)
+    logged = " ".join(str(r.error) for r in records)
+    assert "evil.example" in logged
+    assert "[REDACTED]" in logged
 
 
 async def test_job_runner_failed_log_never_emits_a_credentialed_url(job_store, caplog, monkeypatch):
