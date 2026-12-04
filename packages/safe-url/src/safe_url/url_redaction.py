@@ -173,8 +173,8 @@ def _redact_secret_params_in_text(text: str) -> str:
 def redact_urls_in_text(text: str, *, mask_path: bool = False) -> str:
     """Every URL's log-safe form inside free exception text (#660).
 
-    ``mask_path`` masks each whole path (text whose URL is itself a credential);
-    one linear scan, so error prose passes through untouched (#1414).
+    One linear scan rewrites only ``scheme://`` spans, so error prose passes
+    through untouched (#1414); ``mask_path`` masks a whole path credential.
     """
     pieces: list[str] = []
     pos = 0

@@ -206,6 +206,10 @@ def _endpoint_source() -> str:
     return next(iter(sources.values()))
 
 
+#: The two calls that spend the paid provider: its resolution and its search.
+_PROVIDER_CALLS = frozenset({"get_search_provider", "search"})
+
+
 def _admit_block(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AsyncWith | None:
     """The endpoint's caller-quota admission block, when the function enters one."""
     for node in ast.walk(fn):
@@ -217,21 +221,31 @@ def _admit_block(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AsyncWith | 
     return None
 
 
-def _call_names(fn: ast.AST) -> set[str]:
-    names: set[str] = set()
+def _parents(fn: ast.AST) -> dict[int, ast.AST]:
+    """Every node's parent, keyed by identity, so a call can be traced outward."""
+    parents: dict[int, ast.AST] = {}
     for node in ast.walk(fn):
-        if not isinstance(node, ast.Call):
-            continue
-        target = node.func
-        if isinstance(target, ast.Attribute):
-            names.add(target.attr)
-        elif isinstance(target, ast.Name):
-            names.add(target.id)
-    return names
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    return parents
+
+
+def _callee_name(call: ast.Call) -> str | None:
+    """The last name of a call's callee: the attribute, or the bare binding."""
+    target = call.func
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    if isinstance(target, ast.Name):
+        return target.id
+    return None
 
 
 def test_the_provider_is_reached_only_inside_the_admission_block():
-    """Both provider call sites (the resolution and the search) sit inside the admit block."""
+    """Every provider call ANYWHERE in ``search`` sits inside the one admit block.
+
+    Scanning the whole function, not only the block: a call added *outside* the
+    block is the defect this gate exists for, and a block-only scan cannot see it.
+    """
     tree = ast.parse(_endpoint_source())
     search_fn = next(
         node
@@ -242,6 +256,27 @@ def test_the_provider_is_reached_only_inside_the_admission_block():
     assert block is not None, (
         "packages/core/src/crawlutron/search/endpoint.py: search must enter the caller-quota admission"
     )
-    guarded = _call_names(block)
-    assert "get_search_provider" in guarded, "the provider resolves outside the admission block"
-    assert "search" in guarded, "provider.search runs outside the admission block"
+    parents = _parents(search_fn)
+    found: dict[str, list[str]] = {}
+    unguarded: list[str] = []
+    for node in ast.walk(search_fn):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _callee_name(node)
+        if name not in _PROVIDER_CALLS:
+            continue
+        found.setdefault(name, []).append(f"line {node.lineno}: {ast.unparse(node)}")
+        cursor = parents.get(id(node))
+        inside = False
+        while cursor is not None:
+            inside = inside or cursor is block
+            cursor = parents.get(id(cursor))
+        if not inside:
+            unguarded.append(f"line {node.lineno}: {ast.unparse(node)}")
+    assert set(found) == _PROVIDER_CALLS, (
+        "the endpoint walk stopped finding the provider calls, so the guard proves nothing: "
+        f"found {sorted(found)}"
+    )
+    assert not unguarded, "provider calls reached outside the caller-quota admission block: " + "; ".join(
+        unguarded
+    )
