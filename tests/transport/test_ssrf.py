@@ -351,10 +351,6 @@ def test_ssrf_fixture_fails_when_opt_out_missing(monkeypatch):
         http_mod.resolve_and_pin_host(canonical("http://example.invalid/"))
 
 
-# Note: a test that requests ``ssrf_guard_required`` but never touches
-# ``resolve_and_pin_host`` simply passes without exercising the SSRF path.
-
-
 def test_allow_private_returns_original_hostname_not_loopback(monkeypatch):
     monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "1")
     hostname, pinned = resolve_and_pin_host(canonical("http://example.com/"))
