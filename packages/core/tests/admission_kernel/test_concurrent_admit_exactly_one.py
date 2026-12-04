@@ -18,7 +18,11 @@ _ROUNDS = 250
 
 
 def _race_peak(gate) -> int:
-    """Race several admit threads; return the peak real in-flight GENERAL count."""
+    """Race several admit threads; return the peak real in-flight GENERAL count.
+
+    Each thread owns its own event loop, so the signal must be the cross-loop one: a
+    loop-bound ``asyncio.Event`` aborts a foreign-loop park and the race never happens.
+    """
     switch = sys.getswitchinterval()
     sys.setswitchinterval(1e-5)  # a tiny switch interval widens the decide window
     stop = threading.Event()
@@ -39,7 +43,7 @@ def _race_peak(gate) -> int:
             cm = gate.admit(_GENERAL_ONE)
             try:
                 granted = await asyncio.wait_for(cm.__aenter__(), timeout=0.5)
-            except (TimeoutError, asyncio.CancelledError, RuntimeError):
+            except (TimeoutError, asyncio.CancelledError):
                 continue  # the admit parked; an earlier holder released the slot
             granted.lease.release(work_completed=True)
             await cm.__aexit__(None, None, None)
@@ -55,6 +59,8 @@ def _race_peak(gate) -> int:
             t.start()
         for t in threads:
             t.join(timeout=30.0)
+        stranded = [t.name for t in threads if t.is_alive()]
+        assert not stranded, f"race threads never finished: {stranded}"
     finally:
         stop.set()
         sys.setswitchinterval(switch)
@@ -63,7 +69,7 @@ def _race_peak(gate) -> int:
 
 def test_two_concurrent_admits_capacity_one_exactly_one_grants() -> None:
     """The in-flight count never crosses the ceiling under racing concurrent admits."""
-    gate, _ = build_gate(dataclasses.replace(GateSpec(), general_ceiling=1))
+    gate, _ = build_gate(dataclasses.replace(GateSpec(general_ceiling=1), thread_safe_signal=True))
     peak = _race_peak(gate)
     # Mutant (two-lock decide/commit): both decides see in_flight=0 before either
     # commits and both commit -- in_flight spikes above the ceiling -> red.
