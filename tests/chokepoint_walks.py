@@ -19,6 +19,7 @@ from tests._walk_membership import (
 from tests._walk_primitives import (
     attribute_call_on,
     canonical_tree,
+    clear_discovery_cache,
     discovered_files,
     enclosing_function,
     file_tree,
@@ -107,6 +108,7 @@ __all__ = [
     "calls_named_leaf",
     "calls_to_any",
     "class_defs",
+    "clear_discovery_cache",
     "comprehensions",
     "dict_displays",
     "discovered_files",

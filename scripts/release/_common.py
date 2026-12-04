@@ -8,6 +8,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+from scripts.git_files import run_git
 from utils.paths import REPO_ROOT
 
 UV = "uv"
@@ -112,19 +113,11 @@ def roster(root: Path = REPO_ROOT) -> list[dict[str, str]]:
 
 
 def _tags_at_head(root: Path = REPO_ROOT) -> frozenset[str]:
-    import shutil
-
-    git = shutil.which("git") or "git"
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    done = subprocess.run(
-        [git, "tag", "--points-at", "HEAD"],
-        cwd=str(root),
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return frozenset(done.stdout.split())
+    """Tags pointing at ``root``'s HEAD through the hermetic git door."""
+    listing = run_git("tag", "--points-at", "HEAD", root=root)
+    if listing is None:
+        raise RuntimeError("could not read the tags at HEAD")
+    return frozenset(listing.decode().split())
 
 
 def released(root: Path = REPO_ROOT, tag: str | None = None) -> list[dict[str, str]]:

@@ -13,7 +13,14 @@ from tests._release_git import git_env
 from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import SCAN_ROOTS, member_src_roots
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import discovered_files, nodes_of, offender_at, parsed_source, trees_under
+from tests.chokepoint_walks import (
+    clear_discovery_cache,
+    discovered_files,
+    nodes_of,
+    offender_at,
+    parsed_source,
+    trees_under,
+)
 
 _OWNED = frozenset(
     {
@@ -323,21 +330,28 @@ def test_discovery_ignores_ambient_git_state(monkeypatch: pytest.MonkeyPatch, tm
     """A partial commit hands the hook a one-entry index; the walk must not inherit it.
 
     Ambient `GIT_DIR` is the same class: poisoned, it must not shrink or empty the walk.
+    The cache is cleared on both sides so a warm sibling key cannot answer for this row.
     """
-    git = require_executable(GIT)
-    narrow = tmp_path / "narrow.index"
-    commit_env = {**git_env(), "GIT_INDEX_FILE": str(narrow)}
-    run_cmd([git, "read-tree", "--empty"], cwd=REPO_ROOT, env=commit_env, check=True)
-    run_cmd([git, "add", "--", "pyproject.toml"], cwd=REPO_ROOT, env=commit_env, check=True)
-    hermetic = run_cmd([git, "ls-files", "*.py"], cwd=REPO_ROOT, env=git_env(), check=True)
-    tracked = sorted(hermetic.stdout.splitlines())
-    assert tracked, "the hermetic answer must name the tracked modules"
-    monkeypatch.setenv("GIT_INDEX_FILE", str(narrow))
-    found = [path.relative_to(REPO_ROOT).as_posix() for path in discovered_files(REPO_ROOT, "*.py")]
-    assert found == tracked, f"a one-entry index hid {len(tracked) - len(found)} of {len(tracked)} modules"
-    monkeypatch.delenv("GIT_INDEX_FILE")
-    monkeypatch.setenv("GIT_DIR", str(tmp_path / "not-a-repo"))
-    assert discovered_files(REPO_ROOT, "pyproject.toml") == (REPO_ROOT / "pyproject.toml",)
+    clear_discovery_cache()
+    try:
+        git = require_executable(GIT)
+        narrow = tmp_path / "narrow.index"
+        commit_env = {**git_env(), "GIT_INDEX_FILE": str(narrow)}
+        run_cmd([git, "read-tree", "--empty"], cwd=REPO_ROOT, env=commit_env, check=True)
+        run_cmd([git, "add", "--", "pyproject.toml"], cwd=REPO_ROOT, env=commit_env, check=True)
+        hermetic = run_cmd([git, "ls-files", "*.py"], cwd=REPO_ROOT, env=git_env(), check=True)
+        tracked = sorted(hermetic.stdout.splitlines())
+        assert tracked, "the hermetic answer must name the tracked modules"
+        monkeypatch.setenv("GIT_INDEX_FILE", str(narrow))
+        found = [path.relative_to(REPO_ROOT).as_posix() for path in discovered_files(REPO_ROOT, "*.py")]
+        assert found == tracked, (
+            f"a one-entry index hid {len(tracked) - len(found)} of {len(tracked)} modules"
+        )
+        monkeypatch.delenv("GIT_INDEX_FILE")
+        monkeypatch.setenv("GIT_DIR", str(tmp_path / "not-a-repo"))
+        assert discovered_files(REPO_ROOT, "pyproject.toml") == (REPO_ROOT / "pyproject.toml",)
+    finally:
+        clear_discovery_cache()
 
 
 def test_root_is_independent_of_the_callers_cwd() -> None:

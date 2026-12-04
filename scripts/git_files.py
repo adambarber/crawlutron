@@ -1,7 +1,7 @@
-"""One git invocation door for the derived file lists every script reads.
+"""One git invocation door for every derived file list and script.
 
-Two scripts used to hold their own `subprocess.run` git site; this is the single
-site they share. A hermetic environment keeps a caller's `GIT_DIR` out of the answer.
+The single `subprocess.run` git site: scripts and the walk door pass their tree as
+`root`. A hermetic environment keeps a caller's `GIT_DIR` out of the answer.
 """
 
 from __future__ import annotations
