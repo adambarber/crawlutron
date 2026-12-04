@@ -161,8 +161,8 @@ def test_run_up_curl_attempt_carries_bounded_max_time():
     assert "--max-time" in curl_calls[0], f"curl call missing --max-time: {curl_calls[0]}"
 
 
-def test_run_up_curl_max_time_is_bounded_by_short_health_timeout():
-    """With a short health timeout, --max-time is the remaining budget, not 2.0s."""
+def test_run_up_curl_max_time_is_the_remaining_budget_not_the_default():
+    """--max-time is the health budget, so it is positive and never exceeds it."""
     calls: list[list[str]] = []
 
     def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -178,7 +178,7 @@ def test_run_up_curl_max_time_is_bounded_by_short_health_timeout():
     assert curl_calls, "no curl call recorded"
     mt_index = curl_calls[0].index("--max-time")
     max_time = float(curl_calls[0][mt_index + 1])
-    assert max_time < 2.0, f"--max-time not bounded by short timeout: {max_time}"
+    assert 0.0 < max_time <= 0.5, f"--max-time must be the remaining budget, not a default: {max_time}"
 
 
 def test_run_up_unbracketed_ipv6_refuses(monkeypatch):
