@@ -52,6 +52,10 @@ _SECRET_NAME_SUBSTRINGS = (
 
 _REDACTED = "[REDACTED]"
 
+#: Characters a match needs: ``://`` carries ``/``, a query pair carries ``?`` or
+#: ``&``. A string carrying none of them cannot change, so it returns unread.
+_MATCH_MARKERS = ("/", "?", "&")
+
 
 def redacted_marker() -> str:
     """The one mask literal, as a delegation door for serializers (#660)."""
@@ -175,6 +179,8 @@ def redact_urls_in_text(text: str) -> str:
     One linear scan replaces a backtracking regex (#1414); only ``scheme://``
     spans are rewritten, so error prose passes through untouched.
     """
+    if text.isprintable() and not any(marker in text for marker in _MATCH_MARKERS):
+        return text
     pieces: list[str] = []
     pos = 0
     length = len(text)

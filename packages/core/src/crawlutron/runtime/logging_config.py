@@ -40,21 +40,24 @@ _RESERVED_LOGRECORD_ATTRS = {
 }
 
 
-def _walk(value: object) -> object:
+def _walk(value: object, path: frozenset[int] = frozenset()) -> object:
     """One rendering path for any payload value, ending in the redaction home.
 
-    Containers recurse; anything json cannot serialize is rendered exactly once by
-    ``json_default`` and then walked, so no rendering escapes the single door.
+    Containers recurse; a container already on the path is a cycle rendered as
+    ``<cycle>``; anything json cannot serialize is rendered once by ``json_default``.
     """
     if isinstance(value, str):
         return url_redaction.redact_urls_in_text(value)
-    if isinstance(value, dict):
-        return {key: _walk(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return [_walk(item) for item in value]
     if value is None or isinstance(value, (bool, int, float)):
         return value
-    return _walk(json_default(value))
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        if id(value) in path:
+            return "<cycle>"
+        nested = path | {id(value)}
+        if isinstance(value, dict):
+            return {key: _walk(item, nested) for key, item in value.items()}
+        return [_walk(item, nested) for item in value]
+    return _walk(json_default(value), path)
 
 
 def _walk_traceback(text: str) -> str:
@@ -86,7 +89,7 @@ class _JsonFormatter(logging.Formatter):
         exception = payload.get("exception")
         if isinstance(exception, str):
             body["exception"] = _walk_traceback(exception)
-        return json.dumps(body, ensure_ascii=False, default=json_default)
+        return json.dumps(body, ensure_ascii=False)
 
 
 class _ServiceFieldFilter(logging.Filter):

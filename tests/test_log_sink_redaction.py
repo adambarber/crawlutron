@@ -1,4 +1,4 @@
-"""The service JSON sink owns redaction for EVERY field it writes: ``message``
+"""The service JSON sink redacts URL-shaped credentials in EVERY field: ``message``
 (httpx/uvicorn lines included), extras at any depth, and values ``json_default``
 renders. One door, applied once, so no call site has to pre-redact.
 """
@@ -109,7 +109,7 @@ def test_a_long_traceback_still_renders_in_full(service_sink):
 
 
 def test_a_large_message_and_extras_are_still_redacted(service_sink):
-    """A 2 KB message plus five extras keeps its length and loses only the secret."""
+    """A 2 KB message plus five extras keeps its length and loses only the URL secret."""
     body = ("processed page " + "x" * 40 + " ") * 40
     extras = {f"field{index}": f"{body}?token=SEKRET123" for index in range(5)}
     record = _record(service_sink, f"{body}{_CREDENTIAL_URL}", **extras)
@@ -121,3 +121,33 @@ def test_a_large_message_and_extras_are_still_redacted(service_sink):
     assert body in message
     fields = [record[f"field{index}"] for index in range(5)]
     assert all("SEKRET123" not in str(value) for value in fields)
+
+
+def test_a_cyclic_dict_in_extra_still_writes_its_record(service_sink):
+    """Losing the line is worse than an unredacted one: a cycle renders as ``<cycle>``."""
+    cyclic: dict[str, object] = {"name": "loop"}
+    cyclic["self"] = cyclic
+    record = _record(service_sink, "cyclic_extra", cyclic=cyclic)
+    assert record["message"] == "cyclic_extra"
+    nested = record["cyclic"]
+    assert isinstance(nested, dict)
+    assert nested["name"] == "loop"
+    assert nested["self"] == "<cycle>"
+
+
+def test_a_cyclic_list_in_extra_still_writes_its_record(service_sink):
+    """A self-referencing list is renderable too; the record is never dropped."""
+    loop: list[object] = ["ok"]
+    loop.append(loop)
+    record = _record(service_sink, "cyclic_list", looped=loop)
+    assert record["message"] == "cyclic_list"
+    assert record["looped"] == ["ok", "<cycle>"]
+
+
+def test_a_shared_branch_of_the_payload_is_not_a_cycle(service_sink):
+    """Only a container on its own path is cyclic; a sibling reuse renders twice."""
+    shared = {"u": _CREDENTIAL_URL}
+    record = _record(service_sink, "shared_extra", first=shared, second=shared)
+    assert record["first"] == record["second"]
+    assert "hunter2" not in str(record["first"])
+    assert record["first"] != "<cycle>"

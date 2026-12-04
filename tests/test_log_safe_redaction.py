@@ -70,6 +70,36 @@ def test_url_span_scan_leaves_a_scheme_run_untouched():
     assert redact_urls_in_text(payload) == payload
 
 
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("a://alice:hunter2@example.test/p", "hunter2"),
+        ("?token=SEKRET", "SEKRET"),
+        ("&token=SEKRET", "SEKRET"),
+    ],
+    ids=["scheme-opener", "query-opener", "query-joiner"],
+)
+def test_every_marker_a_match_needs_still_masks(text: str, secret: str):
+    """Each marker is the ONLY marker in its row: the fast path may never skip it."""
+    assert secret not in redact_urls_in_text(text)
+
+
+def test_marker_free_text_is_returned_without_a_rebuild():
+    """No scheme/query marker means nothing can match: byte-identical, same object."""
+    payload = ("processed page " + "x" * 40 + " ") * 40
+    assert redact_urls_in_text(payload) is payload
+
+
+def test_a_control_character_is_still_escaped_without_a_url_marker():
+    """Escape work is not marker work: a newline must still become visible text."""
+    assert redact_urls_in_text("a\nb") == "a\\nb"
+
+
+def test_a_bare_assignment_with_no_query_opener_is_not_url_shaped():
+    """The masked class is URL-shaped, not 'secrets': ``k=v`` outside a query passes."""
+    assert redact_urls_in_text("token=SWORD") == "token=SWORD"
+
+
 @pytest.mark.parametrize("size", [1_000, 10_000, 40_000])
 def test_marker_run_output_is_identical_at_every_size(size: int):
     """Structural equality across sizes: 4x the input is the same output shape,
