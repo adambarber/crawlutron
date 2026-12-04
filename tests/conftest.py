@@ -30,7 +30,7 @@ try:
     from crawlutron.storage import caller_key_store as _caller_key_store
 
     _REAL_PBKDF2_ITERATIONS = _caller_key_store.PBKDF2_ITERATIONS
-except ImportError:  # pragma: no cover
+except ImportError:
     pass
 
 # Fixtures live one-per-file in ``tests/fixtures/``: one legible contract each, never welded to a first user.

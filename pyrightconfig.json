@@ -54,9 +54,8 @@
     //
     // It also catches prose: a comment that quotes a suppression directive IS a
     // suppression directive, so an explanatory comment can silently mute the
-    // line it sits on. The only live suppressions are in `extraction/doc_pool.py`
-    // and `transport/cookie_jar.py`, each carrying the stdlib-over-narrow reason
-    // for why it is there.
+    // line it sits on. The tree carries none of them: the invariant detector in
+    // `tests/invariants/test_no_inline_suppressions.py` reds on every dialect.
     "reportUnnecessaryTypeIgnoreComment": "error",
 
     "reportMissingTypeStubs": "none",

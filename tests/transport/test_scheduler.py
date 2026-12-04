@@ -276,7 +276,7 @@ class TestCircuitBreakerSpillsOnResult:
         async def on_result(index: int, result: EngineCrawlResult) -> None:
             spilled.append((index, result))
 
-        async def worker(job: CrawlTask) -> EngineCrawlResult:  # pragma: no cover - must never run
+        async def worker(job: CrawlTask) -> EngineCrawlResult:
             raise AssertionError("worker must not run while the circuit is open")
 
         job = CrawlTask(

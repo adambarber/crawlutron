@@ -59,7 +59,7 @@ def _default_global_concurrency() -> int:
 
     try:
         return max(1, int(get_cached_settings().global_concurrency))
-    except Exception:  # pragma: no cover - settings should always parse
+    except Exception:
         return 4
 
 

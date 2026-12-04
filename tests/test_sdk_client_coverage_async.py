@@ -257,7 +257,7 @@ async def test_async_methods_return_typed_responses(method, path, model, body):
             response = await client.agent_hints()
         elif method == "GET" and path == "/health":
             response = await client.health()
-        else:  # pragma: no cover - guard only
+        else:
             raise AssertionError(f"unhandled {method} {path}")
     finally:
         await client.aclose()

@@ -38,8 +38,6 @@ def serialize_results(results: list[dict[str, JsonValue]], fmt: str | None) -> t
     Raises ``ValueError("unsupported_output_format")`` for unknown formats.
     """
     fmt = (fmt or "json").lower()
-    if fmt not in SUPPORTED_OUTPUT_FORMATS:
-        raise ValueError(f"unsupported_output_format: {fmt}")
     if fmt == "json":
         return (
             json.dumps(results, ensure_ascii=False, indent=2, default=json_default),
@@ -52,7 +50,7 @@ def serialize_results(results: list[dict[str, JsonValue]], fmt: str | None) -> t
         return _to_markdown(results), "text/markdown; charset=utf-8"
     if fmt == "csv":
         return _to_csv(results), "text/csv; charset=utf-8"
-    raise ValueError(f"unsupported_output_format: {fmt}")  # pragma: no cover
+    raise ValueError(f"unsupported_output_format: {fmt}")
 
 
 def _to_markdown(results: list[dict[str, JsonValue]]) -> str:

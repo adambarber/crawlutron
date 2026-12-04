@@ -146,7 +146,7 @@ async def test_shared_body_too_large_keeps_session_open(monkeypatch, stub_builde
         await transport.fetch(request, max_bytes=50)
     except BodyTooLarge:
         pass
-    else:  # pragma: no cover - the cap must breach
+    else:
         raise AssertionError("BodyTooLarge was not raised over the capped stream")
 
     assert session.close_count == 0

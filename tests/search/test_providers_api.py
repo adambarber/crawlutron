@@ -210,5 +210,5 @@ def test_folded_base_validates_and_normalizes_the_same_for_every_provider(fake_p
     except SearchProviderError as error:
         assert "HTTP 401" in str(error)
         assert "bad" in str(error)
-    else:  # pragma: no cover - the plain-return path is the assertion's inverse
+    else:
         raise AssertionError("non-2xx status did not raise")

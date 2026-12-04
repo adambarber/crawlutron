@@ -15,7 +15,7 @@ from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.models.json_value import JsonValue
 from safe_url import url_redaction
 
-if TYPE_CHECKING:  # pragma: no cover - import cycle guard
+if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
 
 __all__ = [
