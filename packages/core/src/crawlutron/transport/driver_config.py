@@ -7,7 +7,7 @@ import contextlib
 import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypedDict, TypeVar
 
 from camoufox.async_api import AsyncCamoufox
 
@@ -194,7 +194,21 @@ def browser_kwargs(
     return kwargs
 
 
-def page_kwargs(browser_profile: BrowserProfileRecord | None) -> dict[str, object]:
+class ViewportSize(TypedDict):
+    """A page viewport the policy can request."""
+
+    width: int
+    height: int
+
+
+class PageKwargs(TypedDict):
+    """Exactly the kwargs ``page_kwargs`` produces, keyed as Playwright's ``new_page``."""
+
+    service_workers: Literal["allow", "block"]
+    viewport: ViewportSize
+
+
+def page_kwargs(browser_profile: BrowserProfileRecord | None) -> PageKwargs:
     """Page/context kwargs, applied at ``browser.new_page`` time."""
     profile = browser_profile or {}
     viewport = profile.get("viewport")

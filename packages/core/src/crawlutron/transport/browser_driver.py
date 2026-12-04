@@ -22,6 +22,7 @@ from crawlutron.transport.driver_config import (
     LAZY_SCROLL_DELAY_SECONDS,
     LAZY_SCROLL_STEPS,
     MAX_ACTION_WAIT_SECONDS,
+    PageKwargs,
     async_sleep,
     browser_kwargs,
     create_camoufox_browser,
@@ -260,7 +261,7 @@ class BrowserDriver:
         """Launch kwargs for Camoufox; includes loopback egress proxy when configured."""
         return browser_kwargs(browser_profile, self._cache_dir, self._egress_proxy_url())
 
-    def page_kwargs(self, browser_profile: BrowserProfileRecord | None) -> dict[str, object]:
+    def page_kwargs(self, browser_profile: BrowserProfileRecord | None) -> PageKwargs:
         """Page/context kwargs, applied at ``browser.new_page`` time."""
         return page_kwargs(browser_profile)
 
