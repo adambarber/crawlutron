@@ -85,3 +85,17 @@ async def test_a_second_close_after_a_successful_one_does_not_re_exit() -> None:
     await driver.close()
     await driver.close()
     assert cm.exit_calls == 1, f"a second close re-entered a finished teardown: {cm.exit_calls}"
+
+
+async def test_an_acquire_after_a_cancelled_close_does_not_launch_again() -> None:
+    launches: list[_SignalledCM] = []
+
+    def factory(**kwargs: object) -> _SignalledCM:
+        launches.append(_SignalledCM(_Handle()))
+        return launches[-1]
+
+    driver = BrowserDriver(browser_factory=factory)
+    await driver.open_page(None)
+    await _close_and_cancel(driver, launches[0])
+    await driver.open_page(None)
+    assert len(launches) == 1, f"an acquire after a cancelled close launched again: {len(launches)}"
