@@ -9,22 +9,14 @@ from __future__ import annotations
 import sys
 
 from scripts.gen_gate_exemptions import render as render_exemptions
+from scripts.git_files import run_git
 from scripts.module_graph import build_graph, mermaid
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
-_DOCS = ("docs/gate-exemption-live.md", "docs/module-graph.md")
-
-
-def _render_graph() -> str:
-    """The module graph document exactly as its generator writes it."""
-    modules, _importers = build_graph()
-    return f"```mermaid\n{mermaid(modules)}\n```\n"
-
-
 _RENDERERS = {
     "docs/gate-exemption-live.md": render_exemptions,
-    "docs/module-graph.md": _render_graph,
+    "docs/module-graph.md": lambda: f"```mermaid\n{mermaid(build_graph()[0])}\n```\n",
 }
 
 
@@ -42,14 +34,25 @@ def _render_all() -> list[str]:
     return drifted
 
 
+def _stage(drifted: list[str]) -> None:
+    """Stage the repairs: pre-commit refuses an unstaged one, so the tree must carry it."""
+    if run_git("add", "--", *drifted) is None:
+        raise RuntimeError("git add failed: the regenerated documents stay unstaged")
+
+
 def main(argv: list[str]) -> int:
-    """Render, then fail naming each document that had drifted."""
+    """Render, then stage each document that had drifted."""
     del argv
     drifted = _render_all()
-    if drifted:
-        print("generated documents regenerated: " + ", ".join(drifted))
+    if not drifted:
+        print("generated documents match the tree")
+        return 0
+    try:
+        _stage(drifted)
+    except (OSError, RuntimeError) as exc:
+        print(f"generated documents regenerated but not staged: {exc}")
         return 1
-    print("generated documents match the tree")
+    print("generated documents regenerated and staged: " + ", ".join(drifted))
     return 0
 
 

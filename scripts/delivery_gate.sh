@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Delivery gate: a pushed work branch with no PR is invisible to CI and to every
-# reviewer. Reports orphans (never opened a PR) separately from abandoned
-# branches (PR closed unmerged), and fails only on orphans and open PRs.
+# reviewer. An unverifiable state is a FAILED state, never a clean one.
 set -uo pipefail
 REPO="${REPO:-/Users/adambarber/Projects/crawlutron}"
-PY="$REPO/.venv/bin/python"
+PY="$(cd "$(dirname "$0")/.." && pwd)/.venv/bin/python"
 
 "$PY" - "$REPO" <<'PYEOF'
 import json
@@ -14,16 +13,38 @@ import sys
 repo = sys.argv[1]
 
 
+class Unverifiable(Exception):
+    """The delivery state could not be read; a clean report would be a lie."""
+
+
 def sh(*args: str) -> str:
-    return subprocess.run(args, cwd=repo, capture_output=True, text=True).stdout.strip()
+    """A read-only query whose non-zero exit is a failed verification, never empty output."""
+    try:
+        completed = subprocess.run(args, cwd=repo, capture_output=True, text=True)
+    except OSError as exc:
+        raise Unverifiable(f"{' '.join(args)} could not run: {exc}") from exc
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip() or "no diagnostic output"
+        raise Unverifiable(f"{' '.join(args)} exited {completed.returncode}: {detail}")
+    return completed.stdout.strip()
 
 
-remote = [
-    line.split("refs/heads/", 1)[1]
-    for line in sh("git", "ls-remote", "--heads", "origin", "refs/heads/work/*").splitlines()
-    if "refs/heads/work/" in line
-]
-prs = json.loads(sh("gh", "pr", "list", "--state", "all", "--limit", "400", "--json", "number,state,headRefName") or "[]")
+try:
+    remote = [
+        line.split("refs/heads/", 1)[1]
+        for line in sh("git", "ls-remote", "--heads", "origin", "refs/heads/work/*").splitlines()
+        if "refs/heads/work/" in line
+    ]
+    prs = json.loads(
+        sh("gh", "pr", "list", "--state", "all", "--limit", "400", "--json", "number,state,headRefName")
+    )
+except Unverifiable as exc:
+    print(f"delivery-gate: FAILED — cannot verify delivery state: {exc}")
+    raise SystemExit(1) from exc
+except ValueError as exc:
+    print(f"delivery-gate: FAILED — gh printed unparseable JSON: {exc}")
+    raise SystemExit(1) from exc
+
 by_state: dict[str, set[str]] = {"OPEN": set(), "MERGED": set(), "CLOSED": set()}
 for pr in prs:
     by_state.setdefault(pr["state"], set()).add(pr["headRefName"])
@@ -38,5 +59,7 @@ for branch in orphans:
     print(f"  ORPHAN     {branch} — pushed, never had a PR, CI never ran")
 for branch in abandoned:
     print(f"  ABANDONED  {branch} — PR closed unmerged")
+# Any open PR reds this gate by design: it is a delivery-stall detector, so a
+# cohort sitting unmerged is a failure even when every branch has a PR.
 raise SystemExit(1 if orphans or by_state["OPEN"] else 0)
 PYEOF
