@@ -14,6 +14,12 @@ base_branch = "main"
 # the child's CWD = the workspace), so tool-resolution via shutil.which and
 # bare `python`/`git` find the venv's tools (#557).
 PATH = ".venv/bin:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
+# The pre-commit fan-out kills every gate child at 60s; the full battery now
+# runs ~70-100s warm on a loaded host, so the default is BELOW the work it
+# guards. Declared here once so commit and push hooks both inherit it --
+# `hardstand run` forwards only the keys listed in an action's `env`, which is
+# why three lanes tonight lost two batteries each to the 60s wall.
+GATE_FANOUT_WALL_SECONDS = "420"
 # Workspace source packages first so hardstand exec/run resolves the workspace
 # tree, not the shared venv's editable install pointing at the main checkout.
 PYTHONPATH = "packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src"

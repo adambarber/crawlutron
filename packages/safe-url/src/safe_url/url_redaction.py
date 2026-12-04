@@ -170,11 +170,11 @@ def _redact_secret_params_in_text(text: str) -> str:
     return "".join(pieces)
 
 
-def redact_urls_in_text(text: str) -> str:
+def redact_urls_in_text(text: str, *, mask_path: bool = False) -> str:
     """Every URL's log-safe form inside free exception text (#660).
 
-    One linear scan replaces a backtracking regex (#1414); only ``scheme://``
-    spans are rewritten, so error prose passes through untouched.
+    One linear scan rewrites only ``scheme://`` spans, so error prose passes
+    through untouched (#1414); ``mask_path`` masks a whole path credential.
     """
     pieces: list[str] = []
     pos = 0
@@ -195,7 +195,7 @@ def redact_urls_in_text(text: str) -> str:
         end = scan + 3
         while end < length and not text[end].isspace():
             end += 1
-        pieces.append(redact_url(text[pos:end]))
+        pieces.append(redact_url(text[pos:end], mask_path=mask_path))
         pos = end
     return _log_safe(_redact_secret_params_in_text("".join(pieces)))
 

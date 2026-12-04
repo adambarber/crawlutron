@@ -20,7 +20,13 @@ class PageTrace(BaseModel):
     spans reusing the crawl's own attempts/evidence), with only the page body omitted.
     """
 
-    normalized_url: str = Field(description="Canonical URL of the page this trace describes.")
+    normalized_url: Annotated[
+        str | None,
+        Field(
+            description="Canonical URL of the page this trace describes; null when the page "
+            "failed before normalization, which is exactly the failure the trace exists to show."
+        ),
+    ] = None
     status: CrawlStatus = Field(description="Page-level status.")
     classification: CrawlClassification = Field(description="Page-level classification.")
     selected_strategy: Annotated[

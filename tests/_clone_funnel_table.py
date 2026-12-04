@@ -88,7 +88,7 @@ FUNNELS = [
     ),
     (
         "ssrf-resolution",
-        "_with_private_resolution",
+        "host_resolves_to",
         'def f(monkeypatch):\n block_private_targets(monkeypatch)\n with patch("socket.getaddrinfo", '
         'return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))]):\n  return call()',
     ),
@@ -113,23 +113,8 @@ FUNNELS = [
     ),
     (
         "lifespan-teardown",
-        "_stub_teardown",
+        "stub_heavy_teardown",
         'def f(monkeypatch):\n monkeypatch.setattr(http_mod, "close_async_http_client", _noop)\n '
         'monkeypatch.setattr(main_mod, "close_browser_pool", _noop)',
     ),
 ]
-
-
-# Modules that are allowed to *implement* a funnel rather than route through it.
-FUNNEL_HOME_MODULES = frozenset(
-    {
-        "_fetcher_factories.py",
-        "_fetch_doubles.py",
-        "_crawl_runners.py",
-        # The fetchers, the crawls and the doubles are declared once, in the modules that own them. A copy in
-        # any other module re-asserts the contract, and that is the drift these detectors exist to catch.
-        "_assertions.py",
-        "_process_doubles.py",
-        "_lifespan_doubles.py",
-    }
-)

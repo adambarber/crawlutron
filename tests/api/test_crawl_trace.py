@@ -6,9 +6,13 @@ describes; the interesting failure is a projection drifting from the shape.
 import pytest
 from fastapi import HTTPException
 
+from crawlutron.models.crawl_status import CrawlStatus
+from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
+from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
+from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_rest.api.crawl_endpoint import get_crawl_trace
 from tests._assertions import completed_crawl
 from tests._fetcher_factories import make_crawl_payload
@@ -119,3 +123,34 @@ async def test_a_finished_single_shot_job_answers_its_trace_from_the_job_row(job
 
     assert trace.request_id == "crawl_done"
     assert trace.results[0].attempted_strategies[0].elapsed_ms == 7
+
+
+async def test_a_failed_page_answers_its_trace_instead_of_raising(job_store, result_store):
+    """#727: a page refused before normalization stores no URL, and the trace exists
+    to show exactly that failure, so the projection must not reject the record."""
+    envelope = UnifiedCrawlResponse(
+        request_id="crawl_failed",
+        submitted_count=1,
+        policy_schema_version="",
+        success=True,
+        results=[
+            UnifiedCrawlResult(
+                original_url="http://example.com/",
+                status=CrawlStatus.failed,
+                classification=CrawlClassification.invalid_url,
+                error="invalid_url",
+            )
+        ],
+    )
+    await job_store.acreate_single_shot("crawl_failed", "http://example.com/", {})
+    failed = await job_store.aload("crawl_failed")
+    failed.results = [envelope.model_dump(mode="json")]
+    await job_store.asave(failed)
+    await job_store.aset_status("crawl_failed", JobStatus.COMPLETED, expected=JobStatus.PENDING)
+
+    trace = await get_crawl_trace("crawl_failed", job_store, result_store)
+
+    page = trace.results[0]
+    assert page.normalized_url is None
+    assert page.status == CrawlStatus.failed
+    assert page.classification == CrawlClassification.invalid_url
