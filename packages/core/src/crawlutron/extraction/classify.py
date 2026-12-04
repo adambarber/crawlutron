@@ -224,8 +224,8 @@ def _verdict_from_matches(
 ) -> tuple[Classification, list[ClassificationEvidenceRecord]]:
     """Reduce prose matches: none -> rendered; prose needs corroboration.
 
-    A second independent signal is a differently-worded match, or any hit of
-    another block classification; membership is declared per class above.
+    A second independent signal is a differently-worded match or a hit of a
+    different classification.
     """
     if not matches:
         return _RENDERED, []
