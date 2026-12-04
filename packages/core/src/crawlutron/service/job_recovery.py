@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from typing import NamedTuple
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.job_lifecycle import start_tracked_task
@@ -32,17 +33,20 @@ def _is_resumable_kind(kind: str) -> bool:
 async def recover_orphaned_running_jobs(
     job_store: JobStore,
     *,
+    scan_limit: int | None = None,
     now: float | None = None,
     claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
 ) -> int:
     """Retire crash orphans: rewind the resumable, fail the rest.
 
-    A RUNNING row with a fresh lease is a live foreign worker and is left alone.
-    Only unclaimed or stale-claimed rows are retired.
+    A RUNNING row with a fresh lease is a live foreign worker and is left alone. A one-shot
+    boot scan may pass ``scan_limit=None``; the recurring tick always binds the pass.
     """
     recovered = 0
     at = time.time() if now is None else now
-    for summary in await job_store.alist_jobs(statuses=(JobStatus.RUNNING.value,)):
+    running = await job_store.alist_jobs(statuses=(JobStatus.RUNNING.value,), limit=scan_limit)
+    _warn_if_saturated("running", len(running), scan_limit)
+    for summary in running:
         if await job_store.ais_job_claim_fresh(summary["job_id"], now=at, claim_seconds=claim_seconds):
             continue
         retired = JobStatus.PENDING if _is_resumable_kind(summary["kind"]) else JobStatus.FAILED
@@ -51,6 +55,12 @@ async def recover_orphaned_running_jobs(
         ):
             recovered += 1
     return recovered
+
+
+def _warn_if_saturated(status: str, scanned: int, limit: int | None) -> None:
+    """A scan that hit its bound says so: a truncated pass is not a clean pass."""
+    if limit is not None and scanned >= limit:
+        _logger.warning(f"recovery_{status}_scan_saturated", extra={"scanned": scanned, "limit": limit})
 
 
 def recovery_start_limit(settings: CrawlerSettings) -> int:
@@ -79,6 +89,53 @@ async def _drain_backlog(
         await asyncio.wait(live)
 
 
+async def _retire_unresumable_pending(job_store: JobStore, job_id: str) -> None:
+    """Fail a PENDING row of an unresumable kind: nothing else can pick it up."""
+    if not await job_store.aset_status(job_id, JobStatus.FAILED, expected=JobStatus.PENDING):
+        _logger.warning("recovery_cas_lost", extra={"job_id": job_id})
+
+
+class _PendingPass(NamedTuple):
+    """What one PENDING scan did: started rows, the backlog, and what it left."""
+
+    started: int
+    backlog: list[str]
+    live: set[asyncio.Task]
+    scanned: int
+    skipped: int
+
+
+async def _start_pending(
+    job_store: JobStore,
+    settings: CrawlerSettings,
+    shutdown_event: asyncio.Event,
+    start_runner: _StartRunner,
+    *,
+    limit: int,
+    retire_unresumable: bool,
+) -> _PendingPass:
+    """Start resumable PENDING rows up to ``limit``; queue the rest for the drain."""
+    started = 0
+    skipped = 0
+    live: set[asyncio.Task] = set()
+    backlog: list[str] = []
+    pending = await job_store.alist_jobs(statuses=(JobStatus.PENDING.value,), limit=limit)
+    _warn_if_saturated("pending", len(pending), limit)
+    for summary in pending:
+        if not _is_resumable_kind(summary["kind"]):
+            if retire_unresumable:
+                await _retire_unresumable_pending(job_store, summary["job_id"])
+            else:
+                skipped += 1
+            continue
+        if len(live) >= limit:
+            backlog.append(summary["job_id"])
+            continue
+        live.add(start_runner(summary["job_id"], job_store, settings, shutdown_event))
+        started += 1
+    return _PendingPass(started=started, backlog=backlog, live=live, scanned=len(pending), skipped=skipped)
+
+
 async def recover_and_start_pending_jobs(
     job_store: JobStore,
     settings: CrawlerSettings,
@@ -87,47 +144,47 @@ async def recover_and_start_pending_jobs(
     *,
     now: float | None = None,
     claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
+    retire_unresumable_pending: bool = True,
 ) -> int:
-    """Lifespan startup: retire crash orphans, then run every PENDING job.
+    """Retire crash orphans, then start resumable PENDING rows.
 
-    ``start_runner`` is injected by the caller (usually ``job_runner.start_job``)
-    so recovery never imports the runner; the bound is the runner-cap rule.
+    ``start_runner`` is injected so recovery never imports the runner; the scan bound
+    is the runner cap, and the return value counts runners spawned, not rows queued.
     """
-    await recover_orphaned_running_jobs(job_store, now=now, claim_seconds=claim_seconds)
     limit = recovery_start_limit(settings)
-    started = 0
-    live: set[asyncio.Task] = set()
-    backlog: list[str] = []
-    for summary in await job_store.alist_jobs(statuses=(JobStatus.PENDING.value,)):
-        # A PENDING row of an unresumable kind can never be picked up by
-        # anything else -- retire it terminal instead of leaving it pending forever.
-        if not _is_resumable_kind(summary["kind"]):
-            # Retire terminal via CAS; a lost CAS means it moved meanwhile.
-            claimed = await job_store.aset_status(
-                summary["job_id"], JobStatus.FAILED, expected=JobStatus.PENDING
-            )
-            if not claimed:
-                _logger.warning(
-                    "recovery_cas_lost",
-                    extra={"job_id": summary["job_id"]},
-                )
-            continue
-        if await job_store.aload(summary["job_id"]) is None:
-            continue
-        if len(live) >= limit:
-            backlog.append(summary["job_id"])
-            continue
-        live.add(start_runner(summary["job_id"], job_store, settings, shutdown_event))
-        started += 1
-    if backlog:
-        # Queued rows wait for a slot instead of each spawning a
-        # runner at boot; the drain rides the task registry so shutdown drains it.
+    rewound = await recover_orphaned_running_jobs(
+        job_store, scan_limit=limit, now=now, claim_seconds=claim_seconds
+    )
+    pending = await _start_pending(
+        job_store,
+        settings,
+        shutdown_event,
+        start_runner,
+        limit=limit,
+        retire_unresumable=retire_unresumable_pending,
+    )
+    if pending.backlog:
+        # Queued rows wait for a slot instead of each spawning a runner now; the
+        # drain rides the task registry so shutdown drains it.
         start_tracked_task(
             _DRAIN_TASK_ID,
-            lambda: _drain_backlog(backlog, live, limit, job_store, settings, shutdown_event, start_runner),
+            lambda: _drain_backlog(
+                pending.backlog, pending.live, limit, job_store, settings, shutdown_event, start_runner
+            ),
         )
-        started += len(backlog)
-    return started
+    # Visibility for the row nobody can start: a pass that starts nothing while
+    # rows wait is a claim gap, not a quiet tick.
+    _logger.info(
+        "recovery_pass",
+        extra={
+            "rewound": rewound,
+            "started": pending.started,
+            "queued": len(pending.backlog),
+            "unresumable_left": pending.skipped,
+            "scanned": pending.scanned,
+        },
+    )
+    return pending.started
 
 
 async def recover_at_startup(

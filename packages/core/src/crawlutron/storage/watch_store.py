@@ -44,6 +44,36 @@ class WatchStore(CoordinationStore):
         # indexing would couple the read path to ALTER ordering.
         self._conn.row_factory = sqlite3.Row
 
+    def _insert_watch(self, state: WatchState, *, limit: int | None) -> int:
+        """Insert ``state``; with a limit, only while its owner is still under it."""
+        with self._lock:
+            with txn_write(self._conn, owner="watch_store.insert"):
+                cursor = self._conn.execute(
+                    """
+                    INSERT INTO watches (
+                        watch_id, owner, url, webhook_url, interval_seconds, status,
+                        validators, next_check_at, created_at, updated_at
+                    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    WHERE ? IS NULL OR (SELECT COUNT(*) FROM watches WHERE owner = ?) < ?
+                    """,
+                    (
+                        state.watch_id,
+                        state.owner,
+                        state.url,
+                        state.webhook_url,
+                        state.interval_seconds,
+                        state.status,
+                        state.validators.model_dump_json(exclude_none=True),
+                        state.next_check_at,
+                        state.created_at,
+                        state.updated_at,
+                        limit,
+                        state.owner,
+                        limit,
+                    ),
+                )
+        return cursor.rowcount
+
     def create(
         self,
         url: NormalizedUrl,
@@ -58,39 +88,32 @@ class WatchStore(CoordinationStore):
         state model gates a non-positive interval; ``owner`` is the anonymity
         bucket ("") or the keyed caller's id.
         """
-        state = WatchState(
-            watch_id=new_watch_id(),
-            owner=owner,
-            url=url.raw,
-            webhook_url=None if webhook_url is None else webhook_url.delivery_url(),
-            interval_seconds=interval_seconds,
-            next_check_at=now + interval_seconds,
-            created_at=now,
-            updated_at=now,
+        state = _new_watch_state(
+            url, interval_seconds=interval_seconds, now=now, webhook_url=webhook_url, owner=owner
         )
-        with self._lock:
-            with txn_write(self._conn, owner="watch_store.create"):
-                self._conn.execute(
-                    """
-                    INSERT INTO watches (
-                        watch_id, owner, url, webhook_url, interval_seconds, status,
-                        validators, next_check_at, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        state.watch_id,
-                        state.owner,
-                        state.url,
-                        webhook_url.delivery_url() if webhook_url is not None else None,
-                        state.interval_seconds,
-                        state.status,
-                        state.validators.model_dump_json(exclude_none=True),
-                        state.next_check_at,
-                        state.created_at,
-                        state.updated_at,
-                    ),
-                )
+        self._insert_watch(state, limit=None)
         return state
+
+    def create_within_limit(
+        self,
+        url: NormalizedUrl,
+        /,
+        *,
+        interval_seconds: int,
+        now: float,
+        limit: int,
+        webhook_url: WebhookTarget | None = None,
+        owner: str = "",
+    ) -> WatchState | None:
+        """Register a watch iff ``owner`` still has room, decided inside the write.
+
+        The count and the insert share one BEGIN IMMEDIATE transaction, so two
+        concurrent registrations cannot both pass a count they each read stale.
+        """
+        state = _new_watch_state(
+            url, interval_seconds=interval_seconds, now=now, webhook_url=webhook_url, owner=owner
+        )
+        return state if self._insert_watch(state, limit=limit) == 1 else None
 
     def get(self, watch_id: str) -> WatchState | None:
         with self._lock:
@@ -295,8 +318,8 @@ class WatchStore(CoordinationStore):
         """
         with self._lock:
             with txn_write(self._conn, owner="watch_store.deactivate"):
-                # ``claimed_by = NULL`` matches nothing: without a token the first
-                # disjunct is true, so any row matches (pre-fix behavior).
+                # A NULL token makes the first disjunct true, so every row matches;
+                # a token narrows the UPDATE to the sweeper that still holds the claim.
                 self._conn.execute(
                     """
                     UPDATE watches SET
@@ -325,6 +348,7 @@ class WatchStore(CoordinationStore):
     # sync method, and an async caller never holds the loop while the lock is.
 
     acreate = atwin(create)
+    acreate_within_limit = atwin(create_within_limit)
     arecord_check = atwin(record_check)
     aclaim_due = atwin(claim_due)
     arenew_claim = atwin(renew_claim)
@@ -337,6 +361,27 @@ class WatchStore(CoordinationStore):
     adelete = atwin(delete)
     adelete_for_caller = atwin(delete_for_caller)
     adue = atwin(due)
+
+
+def _new_watch_state(
+    url: NormalizedUrl,
+    *,
+    interval_seconds: int,
+    now: float,
+    webhook_url: WebhookTarget | None,
+    owner: str,
+) -> WatchState:
+    """The row a registration writes, scheduled one interval out."""
+    return WatchState(
+        watch_id=new_watch_id(),
+        owner=owner,
+        url=url.raw,
+        webhook_url=None if webhook_url is None else webhook_url.delivery_url(),
+        interval_seconds=interval_seconds,
+        next_check_at=now + interval_seconds,
+        created_at=now,
+        updated_at=now,
+    )
 
 
 def _row_to_state(row: sqlite3.Row) -> WatchState:
