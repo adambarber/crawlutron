@@ -1,7 +1,7 @@
-"""No packaged member may declare a readme/license-files path whose file is absent.
+"""No member may declare a readme/license-files path whose file is absent.
 
-Hatchling fails a wheel build when a declared path is missing, and no gate builds
-a wheel; every uv workspace member's pyproject is checked here instead.
+Hatchling fails a wheel build on a missing path and no gate builds one, so every uv
+member is checked; an empty manifest dies in conftest, so that guard is monkeypatch-only.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 
 from tests._walk_primitives import workspace_package_dirs
 
-#: Fields whose value is a repo-relative path (or list of paths) hatch requires to exist.
+#: Fields whose value names repo-relative paths hatch requires to exist.
 _PATH_FIELDS = ("readme", "license-files")
 
 
@@ -34,34 +34,42 @@ def _member_pyprojects() -> tuple[tuple[str, pathlib.Path, dict[str, object]], .
     return tuple(found)
 
 
+def _declared_paths(value: object) -> list[str]:
+    """The repo-relative paths one field names: a string, a list, or a table's ``file``."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        named = value.get("file")
+        return [named] if isinstance(named, str) else []
+    if isinstance(value, list):
+        return [name for name in value if isinstance(name, str)]
+    return []
+
+
 def _missing_path_fields(pyproject: dict[str, object], package_dir: pathlib.Path) -> list[str]:
     missing: list[str] = []
     project = pyproject.get("project")
     if not isinstance(project, dict):
         return missing
     for field in _PATH_FIELDS:
-        value = project.get(field)
-        if isinstance(value, str):
-            value = [value]
-        if not isinstance(value, list):
-            continue
-        for name in value:
-            if not isinstance(name, str) or not (package_dir / name).exists():
-                missing.append(field)
+        for name in _declared_paths(project.get(field)):
+            if not (package_dir / name).exists():
+                missing.append(f"{field} {name}")
     return missing
 
 
 def _planted_derivation(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, bodies: dict[str, str]
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, members: dict[str, dict[str, str]]
 ) -> None:
-    """Plant each ``member -> pyproject`` under ``tmp_path`` and point the gate there."""
-    members: dict[str, pathlib.Path] = {}
-    for name, body in bodies.items():
+    """Plant ``member -> {relative file: text}`` under ``tmp_path`` and point the gate there."""
+    roots: dict[str, pathlib.Path] = {}
+    for name, files in members.items():
         directory = tmp_path / name
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "pyproject.toml").write_text(body, encoding="utf-8")
-        members[name] = directory
-    monkeypatch.setattr(sys.modules[__name__], "workspace_package_dirs", lambda: {".": tmp_path, **members})
+        for relative, text in files.items():
+            (directory / relative).write_text(text, encoding="utf-8")
+        roots[name] = directory
+    monkeypatch.setattr(sys.modules[__name__], "workspace_package_dirs", lambda: {".": tmp_path, **roots})
 
 
 def test_every_member_pyproject_path_field_resolves() -> None:
@@ -77,25 +85,76 @@ def test_a_missing_readme_in_any_member_root_reds(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An app member's missing readme reds, naming it: the hole the packages glob left."""
-    _planted_derivation(tmp_path, monkeypatch, {"apps/planted": '[project]\nreadme = "README.md"\n'})
-    with pytest.raises(AssertionError, match="apps/planted: readme"):
-        test_every_member_pyproject_path_field_resolves()
-
-
-def test_a_missing_license_file_entry_reds(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A license-files entry naming an absent file reds for that member."""
     _planted_derivation(
-        tmp_path, monkeypatch, {"packages/planted": '[project]\nlicense-files = ["LICENSE"]\n'}
+        tmp_path, monkeypatch, {"apps/planted": {"pyproject.toml": '[project]\nreadme = "README.md"\n'}}
     )
-    with pytest.raises(AssertionError, match="packages/planted: license-files"):
+    with pytest.raises(AssertionError, match="apps/planted: readme README.md"):
         test_every_member_pyproject_path_field_resolves()
+
+
+def test_a_missing_license_file_entry_names_that_entry(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One absent entry in a list reds naming the entry, not just the member."""
+    _planted_derivation(
+        tmp_path,
+        monkeypatch,
+        {
+            "packages/planted": {
+                "pyproject.toml": '[project]\nlicense-files = ["LICENSE", "NOTICE"]\n',
+                "LICENSE": "MIT\n",
+            }
+        },
+    )
+    with pytest.raises(AssertionError, match="license-files NOTICE"):
+        test_every_member_pyproject_path_field_resolves()
+
+
+def test_a_table_form_readme_naming_a_missing_file_reds(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PEP 621 allows ``readme = {file = ...}``; a missing file there reds too."""
+    _planted_derivation(
+        tmp_path,
+        monkeypatch,
+        {
+            "packages/table": {
+                "pyproject.toml": (
+                    '[project]\nreadme = {file = "README.md", content-type = "text/markdown"}\n'
+                )
+            }
+        },
+    )
+    with pytest.raises(AssertionError, match="packages/table: readme README.md"):
+        test_every_member_pyproject_path_field_resolves()
+
+
+def test_a_table_form_readme_whose_file_exists_is_quiet(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A table-form readme whose file is present is not an offender."""
+    _planted_derivation(
+        tmp_path,
+        monkeypatch,
+        {
+            "packages/table": {
+                "pyproject.toml": (
+                    '[project]\nreadme = {file = "README.md", content-type = "text/markdown"}\n'
+                ),
+                "README.md": "# planted\n",
+            }
+        },
+    )
+    test_every_member_pyproject_path_field_resolves()
 
 
 def test_a_member_declaring_no_path_fields_is_quiet(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A member declaring neither field is not an offender."""
-    _planted_derivation(tmp_path, monkeypatch, {"packages/planted": '[project]\nname = "planted"\n'})
+    _planted_derivation(
+        tmp_path, monkeypatch, {"packages/planted": {"pyproject.toml": '[project]\nname = "planted"\n'}}
+    )
     test_every_member_pyproject_path_field_resolves()
 
 
