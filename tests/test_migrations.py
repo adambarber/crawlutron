@@ -25,6 +25,7 @@ from crawlutron.storage.migrations import (
     ColumnSchema,
     StoreSchema,
     TableSchema,
+    create_index_sql,
     create_table_sql,
     rollback_store,
     schema_drift,
@@ -377,6 +378,13 @@ def test_store_accepts_reordered_columns_at_startup(tmp_path):
     store.close()
     reordered = replace(table, columns=tuple(reversed(table.columns)))
     _rewrite_store_table(db_path, reordered)
+    # Recreate declared indexes so reopen's drift check sees the declared shape;
+    # only column order is under test here (#1027).
+    conn = sqlite3.connect(db_path)
+    for index in table.indexes:
+        conn.execute(create_index_sql(table, index))
+    conn.commit()
+    conn.close()
 
     reopened = job_store(db_path)
     reopened.close()

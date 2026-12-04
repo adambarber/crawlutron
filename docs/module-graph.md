@@ -823,8 +823,8 @@ graph LR
     storage_migrations_0001_coordination_sync_slots_initial --> storage_migrations_manifest
     storage_migrations_0001_coordination_throttle_buckets_initial --> storage_migrations_ddl
     storage_migrations_0001_coordination_throttle_buckets_initial --> storage_migrations_manifest
-    storage_migrations_0001_crawl_jobs_initial --> storage_migrations_ddl
     storage_migrations_0001_crawl_jobs_initial --> storage_migrations_manifest
+    storage_migrations_0001_crawl_jobs_initial --> yoyo
     storage_migrations_0001_crawl_spills_initial --> storage_migrations_ddl
     storage_migrations_0001_crawl_spills_initial --> storage_migrations_manifest
     storage_migrations_0001_key_admin_events_initial --> storage_migrations_ddl
@@ -854,6 +854,8 @@ graph LR
     storage_migrations_0006_crawl_jobs_split_frontier --> storage_sqlite_store
     storage_migrations_0007_crawl_jobs_add_runner_claim --> storage_migrations_ddl
     storage_migrations_0008_crawl_jobs_add_generation --> storage_migrations_ddl
+    storage_migrations_0009_crawl_jobs_add_indexes --> storage_migrations_manifest
+    storage_migrations_0009_crawl_jobs_add_indexes --> yoyo
     storage_migrations___main__ --> storage_migrations_runner
     storage_migrations_ddl --> storage_migrations_manifest
     storage_migrations_ddl --> storage_migrations_runner
