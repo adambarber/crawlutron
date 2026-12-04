@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
+from tests.workflows._cache_keys import CACHE_ENDPOINTS
 from tests.workflows._ci_rules import (
     ci_actionlint_hook,
     ci_browser_fpgen_model,
@@ -241,12 +242,7 @@ def door_no_if(workflow: Workflow, job: Job) -> Iterator[Finding]:
 _PUBLISH_ACTION = "gh-action-pypi-publish"
 
 # Actions whose sole purpose is restoring or saving a build cache.
-_CACHE_ACTIONS = (
-    "actions/cache@",
-    "actions/cache/restore@",
-    "actions/cache/save@",
-    "/actions/prepare",
-)
+_CACHE_ACTIONS = (*CACHE_ENDPOINTS, "/actions/prepare")
 
 
 def _publishes(job: Job) -> bool:
