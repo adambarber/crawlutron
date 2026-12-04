@@ -110,6 +110,12 @@ def clear_discovery_cache() -> None:
     _discovered_files.cache_clear()
 
 
+def _index_is_empty(root: pathlib.Path) -> bool:
+    """True only when git lists no path at all: a pathspec miss is not an empty index."""
+    listed = run_git("ls-files", "-z", root=root)
+    return listed is not None and not [name for name in listed.split(b"\0") if name]
+
+
 @cache
 def _discovered_files(
     root: pathlib.Path, pattern: str, *, include_content: bool = False
@@ -130,6 +136,12 @@ def _discovered_files(
             selected = tuple(sorted(keep))
         else:
             tracked = set(listed.decode().splitlines())
+            if keep and not tracked and _index_is_empty(root):
+                raise RuntimeError(
+                    f"git index enumerates nothing under {root}: {len(keep)} matching file(s) are on "
+                    "disk but git tracks no path at all, so every derived scan would judge an empty "
+                    "set and report success (#1876)"
+                )
             selected = tuple(sorted(p for p in keep if p.relative_to(root).as_posix() in tracked))
     if include_content:
         return {path: path.read_text(encoding="utf-8") for path in selected}
