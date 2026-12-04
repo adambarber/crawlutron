@@ -261,5 +261,7 @@ def test_request_model_docs_no_longer_call_delta_a_future_knob():
     schema = CrawlRequest.model_json_schema()
     changed = str(schema["properties"]["changed_since"]["description"])
     baseline = str(schema["properties"]["baseline_request_id"]["description"])
-    assert "changes nothing yet" not in changed
-    assert "changes nothing yet" not in baseline
+    assert "delta classification" in changed
+    assert "fail open toward change" in changed
+    assert "baseline_expired" in baseline
+    assert "delta_summary" in baseline

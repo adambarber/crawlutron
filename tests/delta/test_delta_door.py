@@ -230,11 +230,8 @@ async def test_shape_change_between_baseline_and_recrawl_is_not_fingerprint_chan
     )
     result = response.results[0]
     evidence = result.delta_evidence
-    assert not (
-        result.delta_classification == CHANGED
-        and evidence is not None
-        and evidence["why"] == "fingerprint_diff"
-    )
+    assert evidence is not None
+    assert (result.delta_classification, evidence["why"]) == (UNCHANGED, "same_fingerprint")
 
 
 def _seeded_request(tmpdir: str) -> CrawlRequest:
@@ -360,14 +357,16 @@ async def test_baseline_alias_spelling_answered_is_not_removed(monkeypatch, tmp_
         monkeypatch,
         CrawlRequest(url=ALIAS_NORMALIZED, baseline_request_id="baseline-1"),
         tmpdir,
-        results=[_result(markdown="one")],
+        results=[_result(markdown="one", url=ALIAS_NORMALIZED)],
         result_store=result_store,
     )
     summary = response.delta_summary
     assert summary is not None
-    assert summary["removed"] == 0
-    skipped = summary["skipped"]
-    assert isinstance(skipped, list)
-    removals = [row for row in skipped if row.get("why") == "not_in_admitted_set"]
-    assert removals == []
-    assert len([row for row in skipped if row.get("url") in (ALIAS_URL, ALIAS_NORMALIZED)]) <= 1
+    assert [str(row.normalized_url) for row in response.results] == [ALIAS_NORMALIZED]
+    answered = response.results[0]
+    assert (answered.delta_classification, (answered.delta_evidence or {}).get("why")) == (
+        UNCHANGED,
+        "same_fingerprint",
+    )
+    assert (summary["considered"], summary["unchanged"], summary["removed"]) == (1, 1, 0)
+    assert summary["skipped"] == [{"url": str(ALIAS_NORMALIZED), "why": "same_fingerprint"}]
