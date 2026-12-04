@@ -96,8 +96,7 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
     (a Starlette child) stay on the unwrap; anything else is a 500 envelope.
     """
     if not isinstance(exc, StarletteHTTPException):
-        # Plain call, not logger.exception: exc_info would log raw exception text (#1375).
-        logger.error(
+        logger.exception(
             "unhandled_request_error",
             extra={
                 "request_id": new_request_id(),

@@ -15,6 +15,8 @@ import pytest
 from crawlutron.models.credential import Credential
 from crawlutron.runtime.logging_config import configure_service_logging
 from crawlutron.safety.json_safe import json_default
+from crawlutron_rest.api.exceptions import http_exception_handler
+from tests._asgi_request import make_request
 from tests.chokepoint_paths import REPO_ROOT
 
 
@@ -179,3 +181,18 @@ def test_plain_traceback_renders_in_full(service_sink):
     assert 'File "' in lines[1]
     assert "line " in lines[1]
     assert lines[-1] == "KeyError: 'missing-key'"
+
+
+async def test_the_rest_unhandled_error_door_logs_a_masked_traceback(service_sink):
+    """The production 500 door logs a full traceback with its credentials masked."""
+    request = make_request([{"type": "http.request", "body": b"", "more_body": False}])
+    try:
+        raise ValueError(f"boom {_CREDENTIAL_URL}")
+    except ValueError as exc:
+        response = await http_exception_handler(request, exc)
+
+    record = _last_record(service_sink)
+    assert response.status_code == 500
+    assert record["message"] == "unhandled_request_error"
+    assert "Traceback (most recent call last):" in record["exception"]
+    assert "hunter2" not in record["exception"]

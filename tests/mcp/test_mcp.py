@@ -351,7 +351,8 @@ class TestInternalErrorContract:
     """N-4: an unexpected tool exception must stay inside the JSON-RPC shape."""
 
     async def test_unexpected_tool_exception_returns_internal_error(self, monkeypatch, caplog):
-        """The catch-all stays in the JSON-RPC shape and logs a redacted detail only."""
+        """The catch-all stays in the JSON-RPC shape and logs a redacted line,
+        traceback included; the JSON sink, not the record, redacts it."""
         import logging
 
         import crawlutron_mcp.server as server_mod
@@ -379,10 +380,10 @@ class TestInternalErrorContract:
         assert len(records) == 1, caplog.text
         rec = records[0]
         assert rec.levelno == logging.ERROR
-        seen = " ".join(str(v) for v in vars(rec).values())
-        seen += " " + rec.getMessage() + " " + logging.Formatter().format(rec)
+        seen = " ".join(str(v) for k, v in vars(rec).items() if k not in {"exc_info", "exc_text"})
+        seen += " " + rec.getMessage()
         assert "s3cret" not in seen
-        assert rec.exc_info is None
+        assert rec.exc_info is not None
         assert host_in_text(rec.error_detail, "example.com")
 
 
