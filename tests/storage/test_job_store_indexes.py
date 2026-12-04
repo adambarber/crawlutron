@@ -70,8 +70,7 @@ def test_count_jobs_uses_covering_index(tmp_path: Path) -> None:
     conn = sqlite3.connect(db_path)
     try:
         plan = _plan(conn, COUNT_SQL)
-        assert "crawl_jobs_listing" in plan or "crawl_jobs_owner" in plan, plan
-        assert "SEARCH" in plan or "SCAN crawl_jobs USING COVERING INDEX" in plan, plan
+        assert "SEARCH crawl_jobs USING COVERING INDEX crawl_jobs_listing" in plan, plan
     finally:
         conn.close()
 

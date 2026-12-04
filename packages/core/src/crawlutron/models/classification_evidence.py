@@ -19,8 +19,9 @@ class ClassificationEvidence(BaseModel):
     classification: str = Field(description="Classification selected by this matched evidence.")
     signature: str = Field(description="Signature that matched the selected source bucket.")
     source: str = Field(
-        description="Evidence source bucket, such as extracted_text, html_without_scripts_styles, or "
-        "http_status."
+        description="Evidence source bucket: visible_text, html_without_script_style, "
+        "structural_marker, or http_status; uncorroborated_prose marks a lone prose "
+        "signal that was seen and distrusted, never a verdict."
     )
     context: Annotated[
         str,

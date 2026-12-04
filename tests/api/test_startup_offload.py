@@ -1,8 +1,10 @@
 """Startup, recovery and terminal answers stay off the loop."""
 
 import asyncio
+import dis
 import inspect
 import json
+from collections.abc import Callable
 from typing import cast
 
 import pytest
@@ -348,8 +350,34 @@ def test_the_guard_itself_bites():
         asyncio.run(call_the_sync_surface())
 
 
+def _can_park_the_loop(method: Callable[..., object]) -> bool:
+    """A body that never names ``self`` cannot reach store state or a transaction,
+    so only an operator knob escapes it; anything else can park the loop."""
+    if not inspect.isfunction(method):
+        return True
+    names = {instruction.argval for instruction in dis.get_instructions(method)}
+    return "self" in names or any(isinstance(name, str) and name.startswith("txn_") for name in names)
+
+
+def test_the_park_predicate_sees_a_method_that_only_forwards_its_instance() -> None:
+    """The predicate reads the compiled body, so forwarding ``self`` to a helper
+    still counts as reachable state while a pure knob still escapes."""
+
+    def park(value: object) -> object:
+        return value
+
+    def list_everything(self: object) -> object:
+        return park(self)
+
+    def sweep_batch_size() -> int:
+        return 50
+
+    assert _can_park_the_loop(list_everything)
+    assert not _can_park_the_loop(sweep_batch_size)
+
+
 def _sync_surface(store_class: type) -> set[str]:
-    """The store's public SYNCHRONOUS methods -- the ones the guard must cover.
+    """The store's public synchronous methods that can park the loop.
 
     The ``a``-prefixed twins are the compliant path; covering them would be
     covering the fix instead of the hazard."""
@@ -357,8 +385,9 @@ def _sync_surface(store_class: type) -> set[str]:
         name
         for name in dir(store_class)
         if not name.startswith("_")
-        and callable(getattr(store_class, name, None))
-        and not inspect.iscoroutinefunction(getattr(store_class, name))
+        and callable(method := getattr(store_class, name, None))
+        and not inspect.iscoroutinefunction(method)
+        and _can_park_the_loop(method)
     }
 
 

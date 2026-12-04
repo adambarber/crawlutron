@@ -137,27 +137,6 @@ STRONG_CLASSIFICATION_MARKERS: tuple[tuple[Classification, tuple[str, ...]], ...
     ),
 )
 
-# One prose hit is a hint, not a verdict: every prose-signature classification
-# needs a second independent signal, declared once per class below.
-PROSE_CLASSIFICATIONS_REQUIRING_CORROBORATION: frozenset[Classification] = frozenset(
-    {
-        Classification.login_required,
-        Classification.captcha_detected,
-        Classification.bot_challenge_detected,
-        Classification.javascript_required,
-        Classification.unsupported_browser,
-        Classification.geolocation_blocked,
-        Classification.waf_challenge_detected,
-        Classification.access_denied,
-        Classification.not_found,
-        Classification.site_error,
-        Classification.gone,
-        Classification.rate_limited,
-        Classification.cookie_consent_required,
-        Classification.paywall_detected,
-    }
-)
-
 
 def classify_page_with_evidence(
     html: str | None, text: str | None, *, title: str | None = None
@@ -265,8 +244,13 @@ def _verdict_from_matches(
     # or any hit of another block classification.
     distinct_signatures = {match.signature for match in matches}
     corroborated = len(distinct_classifications) >= 2 or len(distinct_signatures) >= 2
-    if classification in PROSE_CLASSIFICATIONS_REQUIRING_CORROBORATION and not corroborated:
-        return _RENDERED, []
+    if not corroborated:
+        # The one signal seen rides an evidence row, so a reader can tell a clean
+        # render from a single signal we chose not to trust.
+        distrusted = _evidence(
+            _RENDERED, chosen.signature, "uncorroborated_prose", chosen.haystack, chosen.offset
+        )
+        return _RENDERED, [distrusted]
 
     return classification, [
         _evidence(
