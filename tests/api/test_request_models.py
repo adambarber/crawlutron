@@ -106,6 +106,7 @@ class TestWebhookUrlValidation:
 _BOUND_REQUEST_BODIES = (
     "AdmitRequest",
     "CrawlRequest",
+    "CrawlResultRequest",
     "JobCreateRequest",
     "JobControlRequest",
     "JobControlToolRequest",
@@ -117,10 +118,28 @@ _BOUND_REQUEST_BODIES = (
     "PolicySuggestionsRequest",
     "RenderRequest",
     "SearchRequest",
+    "WatchCreateRequest",
     "WatchIdRequest",
     "WatchListRequest",
     "DiscoveryConfig",
 )
+
+
+# Derived from the live doors, so a model is covered the day a door binds it.
+def _door_bound_bodies() -> set[str]:
+    """Every model a door takes a caller payload as: REST request bodies and MCP tool requests."""
+    spec = service_app().openapi()
+    rest = {
+        media["schema"]["$ref"].rsplit("/", 1)[-1]
+        for operations in spec["paths"].values()
+        for operation in operations.values()
+        if (body := operation.get("requestBody")) is not None
+        for media in body["content"].values()
+        if "$ref" in media.get("schema", {})
+    }
+    from crawlutron_mcp.registry import TOOL_SPECS
+
+    return rest | {tool.request_model.__name__ for tool in TOOL_SPECS}
 
 
 #: Derived from the package, so a model is covered the day its file is written.
@@ -204,11 +223,13 @@ class TestExtraKeysAreRefusedOnTheInputSide:
             "CrawlRequest",
             "CrawlPolicy",
             "CrawlPolicyLimits",
+            "CrawlResultRequest",
             "Credential",
             "FetchValidators",
             "JobCreateRequest",
             "MapRequest",
             "RenderOptionsRequest",
+            "WatchCreateRequest",
         ],
     )
     def test_the_error_names_the_offending_field(self, model_name):
@@ -251,6 +272,26 @@ class TestExtraKeysAreRefusedOnTheInputSide:
         assert checkable, "no output model is constructible with no arguments; the premise is void"
         for name in checkable:
             assert models[name](not_a_real_setting=1) is not None, name
+
+
+class TestTheBoundBodyRosterIsExhaustive:
+    """A roster no door checks is how ``WatchCreateRequest`` shipped mutable (#723).
+
+    The model was bound to ``POST /v1/watches`` while absent here, so the refusal
+    gate never asked it a question; the inventory is now derived, not only kept.
+    """
+
+    def test_the_derivation_finds_the_doors(self):
+        derived = _door_bound_bodies()
+        assert len(derived) >= 15, f"door walk found too little: {sorted(derived)}"
+        assert {"CrawlRequest", "WatchCreateRequest"} <= derived
+
+    def test_the_kept_roster_covers_every_door_bound_body(self):
+        missing = sorted(_door_bound_bodies() - set(_BOUND_REQUEST_BODIES))
+        assert not missing, (
+            "these models are bound to a live door but absent from _BOUND_REQUEST_BODIES, so the "
+            f"extra-key gate never examines them: {missing}"
+        )
 
 
 def test_validator_values_honor_the_header_value_law():
@@ -299,6 +340,7 @@ def _sample_field(model: type[BaseModel]) -> dict[str, object]:
     small enough that a literal reads cheaper than a generated instance."""
     fixtures: dict[str, dict[str, object]] = {
         "CrawlRequest": {"url": "https://example.com/"},
+        "CrawlResultRequest": {"request_id": "abc"},
         "CrawlPolicy": {"limits": {"max_pages": 5}},
         "CrawlPolicyLimits": {"max_pages": 5},
         "Credential": {"kind": "bearer", "token": "t"},
@@ -309,6 +351,7 @@ def _sample_field(model: type[BaseModel]) -> dict[str, object]:
         "RenderRequest": {"url": "https://example.com/"},
         "RenderOptionsRequest": {"timeout_seconds": 5},
         "SearchRequest": {"query": "x"},
+        "WatchCreateRequest": {"url": "https://example.com/", "interval_seconds": 900},
         "DiscoveryConfig": {},
     }
     return dict(fixtures[model.__name__])

@@ -216,3 +216,17 @@ async def test_a_watch_url_with_a_credential_shaped_query_param_is_refused(watch
     assert response.status_code == 422, response.text
     assert "token" in response.text, response.text
     assert await watch_store.alist_watches() == []
+
+
+async def test_a_mistyped_field_is_refused_rather_than_dropped(watch_store):
+    """#723: a typo'd key was silently discarded, registering a watch that never notifies."""
+    response = await _register(
+        watch_store,
+        url=TARGET,
+        interval_seconds=INTERVAL,
+        webhok_url=WEBHOOK,
+    )
+
+    assert response.status_code == 422, response.text
+    assert "webhok_url" in response.text, response.text
+    assert await watch_store.alist_watches() == []
