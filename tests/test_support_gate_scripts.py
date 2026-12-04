@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -281,3 +282,137 @@ def test_delivery_gate_reds_when_it_cannot_derive_the_root(tmp_path: Path) -> No
     completed = _run_gate(DELIVERY_GATE, cwd=tmp_path)
     assert completed.returncode == 1, completed.stdout
     assert "cannot derive the repo root" in completed.stdout, completed.stdout
+
+
+def _shim_path(root: Path, payload: list[dict[str, object]] | None) -> str:
+    """A PATH holding only git, dirname, and a ``gh`` that prints ``payload``."""
+    bindir = root / "shims"
+    bindir.mkdir()
+    for name in ("git", "dirname"):
+        (bindir / name).symlink_to(require_executable(name))
+    if payload is None:
+        assert shutil.which("gh", path=str(bindir)) is None, "a gh leaked into the shim PATH"
+        return str(bindir)
+    served = bindir / "gh-payload.json"
+    served.write_text(json.dumps(payload))
+    gh = bindir / "gh"
+    gh.write_text(f"#!/bin/sh\nexec {require_executable('cat')} {served}\n")
+    gh.chmod(0o755)
+    return str(bindir)
+
+
+def _pushed_repo(root: Path, branches: list[str]) -> Path:
+    """A checkout whose ``origin`` holds one branch per name in ``branches``."""
+    git = require_executable("git")
+    origin = root / "origin.git"
+    repo = root / "scratch"
+    repo.mkdir()
+    run_cmd([git, "init", "-q", "--bare", str(origin)], env=_env())
+    run_cmd([git, "init", "-q", "-b", "main", str(repo)], env=_env())
+    identity = ["-c", "user.name=gate", "-c", "user.email=gate@example.invalid"]
+    seed = ["-C", str(repo), *identity, "commit", "-q", "--allow-empty", "-m", "seed"]
+    run_cmd([git, *seed], env=_env())
+    for branch in branches:
+        run_cmd([git, "-C", str(repo), "update-ref", f"refs/heads/{branch}", "HEAD"], env=_env())
+    run_cmd([git, "-C", str(repo), "remote", "add", "origin", str(origin)], env=_env())
+    run_cmd([git, "-C", str(repo), "push", "-q", "origin", "--all"], env=_env())
+    return repo
+
+
+def _pr(number: int, *, head: str, mergeable: str = "MERGEABLE", checks: int = 1) -> dict[str, object]:
+    """One ``gh pr list --json`` record carrying ``checks`` successful check runs."""
+    rollup = [{"__typename": "CheckRun", "conclusion": "SUCCESS"} for _ in range(checks)]
+    return {
+        "number": number,
+        "state": "OPEN",
+        "headRefName": head,
+        "mergeable": mergeable,
+        "statusCheckRollup": rollup,
+    }
+
+
+def _delivery_gate(repo: Path, payload: list[dict[str, object]] | None) -> subprocess.CompletedProcess[str]:
+    """Run the delivery gate against a fake gh serving ``payload`` (none: no gh at all)."""
+    return _run_gate(DELIVERY_GATE, cwd=repo, PATH=_shim_path(repo.parent, payload))
+
+
+def test_delivery_gate_reds_a_mergeable_pr_that_never_ran_ci(tmp_path: Path) -> None:
+    """A mergeable open PR with zero check runs is a proven CI hole and sets exit 1."""
+    repo = _pushed_repo(tmp_path, ["work/hole", "work/live"])
+    completed = _delivery_gate(repo, [_pr(7, head="work/hole", checks=0), _pr(8, head="work/live", checks=3)])
+    assert completed.returncode == 1, completed.stdout
+    assert "NO-CI-MERGEABLE #7" in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_reports_a_conflicted_pr_without_reding(tmp_path: Path) -> None:
+    """A conflicted zero-check PR is reported by name and does not set exit 1."""
+    repo = _pushed_repo(tmp_path, ["work/snag", "work/live"])
+    completed = _delivery_gate(
+        repo,
+        [_pr(9, head="work/snag", mergeable="CONFLICTING", checks=0), _pr(8, head="work/live")],
+    )
+    assert completed.returncode == 0, completed.stdout
+    assert "CI-BLOCKED-BY-CONFLICT #9" in completed.stdout, completed.stdout
+    assert "NO-CI-MERGEABLE #" not in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_is_quiet_about_a_pr_whose_checks_ran(tmp_path: Path) -> None:
+    """Any PR with check runs is in flight, so the gate says nothing about it."""
+    repo = _pushed_repo(tmp_path, ["work/live"])
+    completed = _delivery_gate(repo, [_pr(3, head="work/live", checks=2)])
+    assert completed.returncode == 0, completed.stdout
+    assert "NO-CI-MERGEABLE #" not in completed.stdout, completed.stdout
+    assert "CI-BLOCKED-BY-CONFLICT #" not in completed.stdout, completed.stdout
+    assert "CI-UNVERIFIED #" not in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_ignores_a_pr_whose_head_left_origin(tmp_path: Path) -> None:
+    """A head absent from origin is the orphan class, not a CI hole about a pushed branch."""
+    repo = _pushed_repo(tmp_path, ["work/landed"])
+    completed = _delivery_gate(repo, [_pr(4, head="work/never-pushed", checks=0), _pr(5, head="work/landed")])
+    assert completed.returncode == 0, completed.stdout
+    assert "NO-CI-MERGEABLE #" not in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_refuses_an_empty_pr_sweep(tmp_path: Path) -> None:
+    """An empty sweep is unverifiable, never a clean zero-hole verdict."""
+    repo = _pushed_repo(tmp_path, ["work/hole"])
+    completed = _delivery_gate(repo, [])
+    assert completed.returncode == 2, completed.stdout
+    assert "gh-unavailable" in completed.stdout, completed.stdout
+    assert "NO-CI-MERGEABLE" not in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_refuses_a_sweep_holding_no_check_runs(tmp_path: Path) -> None:
+    """With zero check runs anywhere the probe cannot prove it reads checks: exit 2."""
+    repo = _pushed_repo(tmp_path, ["work/hole", "work/snag"])
+    completed = _delivery_gate(
+        repo,
+        [
+            _pr(7, head="work/hole", checks=0),
+            _pr(9, head="work/snag", mergeable="CONFLICTING", checks=0),
+        ],
+    )
+    assert completed.returncode == 2, completed.stdout
+    assert "gh-unavailable" in completed.stdout, completed.stdout
+    assert "NO-CI-MERGEABLE" not in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_names_a_missing_gh(tmp_path: Path) -> None:
+    """A gh absent from PATH is named and exits 2, not reported as zero holes."""
+    repo = _pushed_repo(tmp_path, ["work/hole"])
+    completed = _delivery_gate(repo, None)
+    assert completed.returncode == 2, completed.stdout
+    assert "gh-unavailable" in completed.stdout, completed.stdout
+    assert "gh" in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_reports_an_unresolved_mergeability(tmp_path: Path) -> None:
+    """An UNKNOWN mergeability is reported as unclassified and never reds as a hole."""
+    repo = _pushed_repo(tmp_path, ["work/hole", "work/live"])
+    completed = _delivery_gate(
+        repo, [_pr(6, head="work/hole", mergeable="UNKNOWN", checks=0), _pr(2, head="work/live")]
+    )
+    assert completed.returncode == 0, completed.stdout
+    assert "CI-UNVERIFIED #6" in completed.stdout, completed.stdout
+    assert "NO-CI-MERGEABLE #" not in completed.stdout, completed.stdout
