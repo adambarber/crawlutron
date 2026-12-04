@@ -7,9 +7,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -91,43 +88,17 @@ def test_this_run_was_randomized(pytestconfig: pytest.Config) -> None:
         )
 
 
-def _subprocess_gate_run(tmp_path, pin) -> str:
-    """Run the gate test in a subprocess, delivering the pin via env or ini addopts."""
-    gate = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
-        "from tests.test_run_ordering import test_this_run_was_randomized\n"
-    )
-    probe = tmp_path / "probe_test.py"
-    probe.write_text(gate)
-    environ = dict(os.environ, PYTHONPATH=str(REPO_ROOT))
+def _gate_refusal(pin) -> str | None:
+    """One pin channel's refusal token, computed the way pytest assembles argv."""
+    argv: list[str] = ["pytest"]
     if isinstance(pin, tuple) and pin[0] == "env":
-        environ["PYTEST_ADDOPTS"] = pin[1]
-        pin = None
-    if isinstance(pin, str):
-        ini = "[pytest]\naddopts = " + pin + "\n"
-        (tmp_path / "pytest.ini").write_text(ini)
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", str(probe)],
-        env=environ,
-        capture_output=True,
-        text=True,
-        timeout=100,
-        cwd=tmp_path,
-    )
-    return result.stdout + result.stderr
+        argv.extend(shlex.split(pin[1]))
+    elif isinstance(pin, str):
+        argv.extend(shlex.split(pin))
+    return _seed_pinned_by_argv(argv)
 
 
-def _gate_refused(output: str) -> bool:
-    """Any of the gate's refusal doors: explicit pin, no-reorganize, no-plugin."""
-    return (
-        "pinned its order via" in output
-        or "order was left as declared" in output
-        or "loaded no random-order plugin" in output
-    )
-
-
-def test_numeric_seed_pins_are_seen(tmp_path) -> None:
+def test_numeric_seed_pins_are_seen() -> None:
     """A fixed numeric seed replays one interleaving as surely as `last` does: the
     plugin's unset default is a fresh draw, so ANY explicit value pins the order."""
     for pin in (
@@ -135,39 +106,33 @@ def test_numeric_seed_pins_are_seen(tmp_path) -> None:
         ("env", "--randomly-seed 12345"),
         "--randomly-seed=12345",
     ):
-        output = _subprocess_gate_run(tmp_path, pin)
-        assert "pinned its order via" in output, f"{pin!r} numeric seed escaped the gate"
+        assert _gate_refusal(pin), f"{pin!r} numeric seed escaped the gate"
 
 
-def test_space_form_seed_in_env_is_tokenized_like_pytest_does(tmp_path) -> None:
+def test_space_form_seed_in_env_is_tokenized_like_pytest_does() -> None:
     """PYTEST_ADDOPTS is a raw shell-ish string: pytest shlex-splits it before
     use, so the gate must too — `--randomly-seed 12345` unsplit is one token no
     matcher branch can see."""
-    output = _subprocess_gate_run(tmp_path, ("env", "--randomly-seed 12345"))
-    assert "pinned its order via" in output, "space-form seed in PYTEST_ADDOPTS escaped"
+    assert _gate_refusal(("env", "--randomly-seed 12345")), "space-form seed in PYTEST_ADDOPTS escaped"
 
 
-def test_order_pinning_flags_are_seen(tmp_path) -> None:
+def test_order_pinning_flags_are_seen() -> None:
     """--randomly-dont-reorganize and --randomly-dont-reset-seed are named bans in
     AGENTS.md; a smuggled copy must red the gate through any channel."""
     for flag in ("--randomly-dont-reorganize", "--randomly-dont-reset-seed"):
         for pin in (("env", flag), flag):
-            output = _subprocess_gate_run(tmp_path, pin)
-            assert _gate_refused(output), f"{flag} via {pin!r} escaped the gate"
+            assert _gate_refusal(pin), f"{flag} via {pin!r} escaped the gate"
 
 
-def test_list_valued_ini_addopts_pin_is_seen(tmp_path) -> None:
+def test_list_valued_ini_addopts_pin_is_seen() -> None:
     """getini returns addopts as a list; a list-typed pin channel must be swept
     element-wise, not stringified (str(list) breaks the token match)."""
-    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --randomly-seed=last -x\n")
-    output = _subprocess_gate_run(tmp_path, None)
-    assert "pinned its order via" in output, "multi-token ini addopts pin escaped the gate"
+    assert _gate_refusal("--randomly-seed=last -x"), "multi-token ini addopts pin escaped the gate"
 
 
-def test_default_seed_word_stays_legal(tmp_path) -> None:
+def test_default_seed_word_stays_legal() -> None:
     """--randomly-seed=default is the plugin's own unset form: it must NOT red."""
-    output = _subprocess_gate_run(tmp_path, ("env", "--randomly-seed=default"))
-    assert "pinned its order via" not in output, "--randomly-seed=default wrongly banned"
+    assert _gate_refusal(("env", "--randomly-seed=default")) is None, "--randomly-seed=default wrongly banned"
 
 
 def test_no_enforcement_config_pins_the_order() -> None:

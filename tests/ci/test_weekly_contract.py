@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import shlex
+import tempfile
 from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 
 from tests._manifest_contract import mutmut_dev_pin
@@ -132,6 +134,17 @@ def _mutmut_cli_surface(scratch: Path) -> tuple[frozenset[str], dict[str, frozen
     return commands, flags
 
 
+@cache
+def _pinned_mutmut_surface() -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    """The pinned CLI's commands and flags, probed once per session.
+
+    The surface is a property of the installed pin, not of any test: without this
+    cache, four tests booted the CLI eleven times each to re-derive one dict.
+    """
+    scratch = Path(tempfile.mkdtemp(prefix="mutmut-cli-probe-"))
+    return _mutmut_cli_surface(scratch)
+
+
 def _click_commands(help_text: str) -> list[str]:
     """Parse command names from click's 'Commands:' section."""
     commands: list[str] = []
@@ -213,7 +226,7 @@ def _mutmut_flag_offenders(
 
 def test_weekly_invokes_only_flags_from_the_pinned_mutmut_cli(tmp_path: Path) -> None:
     """No mutmut call in weekly.yml may use a flag or command the pin lacks."""
-    commands, flags = _mutmut_cli_surface(tmp_path)
+    commands, flags = _pinned_mutmut_surface()
     document = workflow_document()
     assert list(_mutmut_argument_lists(document)), "weekly.yml must invoke mutmut (non-empty set)"
     offenders = _mutmut_flag_offenders(document, commands, flags)
@@ -225,7 +238,7 @@ def test_mutmut_guard_names_a_reintroduced_two_x_flag_and_command(tmp_path: Path
     planted_flag = {
         "jobs": {"weekly": {"steps": [{"run": ".venv/bin/mutmut run --paths-to-mutate tests/invariants"}]}}
     }
-    commands, flags = _mutmut_cli_surface(tmp_path)
+    commands, flags = _pinned_mutmut_surface()
     assert list(_mutmut_argument_lists(planted_flag)) == [["run", "--paths-to-mutate", "tests/invariants"]]
     assert "run" in commands and "--paths-to-mutate" not in flags["run"]
     offenders = _mutmut_flag_offenders(planted_flag, commands, flags)

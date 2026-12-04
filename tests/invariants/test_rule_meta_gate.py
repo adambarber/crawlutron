@@ -10,6 +10,7 @@ import dataclasses
 import importlib
 import pathlib
 from collections.abc import Iterable, Sequence
+from functools import cache
 from typing import Protocol
 
 from tests._error_door_trees import error_door_trees
@@ -54,8 +55,9 @@ def _import_module(path: pathlib.Path) -> object:
     return importlib.import_module(".".join(parts[:-1] + [path.stem]))
 
 
+@cache
 def _all_rules() -> list[Rule]:
-    """Every :class:`Rule` declared in the invariant suites, de-duplicated by identity."""
+    """Every :class:`Rule` in the invariant suites, cached: the walk imports 465 modules."""
     rules: list[Rule] = []
     seen: set[int] = set()
     for path in discovered_files(INVARIANTS, "test_*.py"):

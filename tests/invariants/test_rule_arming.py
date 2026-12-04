@@ -9,6 +9,7 @@ import ast
 import importlib
 import re
 from collections.abc import Iterator, Sequence
+from functools import cache
 
 from tests._walk_primitives import _narrow
 from tests.chokepoint_paths import REPO_ROOT
@@ -215,10 +216,9 @@ def test_a_hand_rolled_detector_that_spares_private_names_is_not_reported() -> N
     assert not missing_armings(hand_rolled=planted)
 
 
+@cache
 def _rules() -> list[tuple[str, Rule]]:
-    """Every rule the invariants suite declares, derived by import.
-
-    Registries and standalone ``Rule`` constants both; enumeration mirrors ``declared_rules``."""
+    """Every rule the invariant suite declares, by import; cached at module level."""
     found: dict[str, Rule] = {}
     for path in sorted((REPO_ROOT / "tests" / "invariants").glob("test_*.py")):
         module = importlib.import_module(f"tests.invariants.{path.stem}")

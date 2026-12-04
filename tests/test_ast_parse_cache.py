@@ -4,6 +4,7 @@ size and mtime identical (the same-size-same-mtime stale hole).
 """
 
 import ast
+import builtins
 import os
 
 from tests._walk_primitives import _parsed_copy, canonical_tree
@@ -68,6 +69,40 @@ def test_same_size_same_mtime_rewrite_is_reparsed(tmp_path) -> None:
 
     value = _assigned_constant(_parsed_copy(path), "BODY")
     assert value == 20, f"stale source served after same-size-same-mtime rewrite: got {value}"
+
+
+def test_a_fresh_parse_neither_compiles_nor_relocates_the_tree(tmp_path, monkeypatch) -> None:
+    """A parse is a parse: no compiling, no location repair.
+
+    `ast.parse` already returns a fully-located, compilable module; measured over
+    1577 files the pair cost 0.79s per walk and changed nothing.
+    """
+    path = tmp_path / "compile_free.py"
+    path.write_text("COMPILED = 1\n", encoding="utf-8")
+    compiled_trees: list[object] = []
+    relocated: list[object] = []
+    real_compile = builtins.compile
+    real_fix = ast.fix_missing_locations
+
+    def counting_compile(source, *args, **kwargs):
+        if not isinstance(source, str):
+            compiled_trees.append(source)
+        return real_compile(source, *args, **kwargs)
+
+    def counting_fix(tree):
+        relocated.append(tree)
+        return real_fix(tree)
+
+    monkeypatch.setattr(builtins, "compile", counting_compile)
+    monkeypatch.setattr(ast, "fix_missing_locations", counting_fix)
+    canonical_tree(path)
+
+    assert compiled_trees == [], (
+        f"parsing compiled {len(compiled_trees)} tree(s); ast.parse output is already compilable"
+    )
+    assert relocated == [], (
+        f"parsing relocated {len(relocated)} tree(s); ast.parse already sets every location"
+    )
 
 
 def test_parsed_copies_are_mutation_isolated(tmp_path) -> None:
