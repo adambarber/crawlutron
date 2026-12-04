@@ -9,25 +9,12 @@ import datetime
 import json
 import logging
 
-import pytest
-
 from crawlutron.models.credential import Credential
 from crawlutron.safety.json_safe import json_default
 from crawlutron_rest.api.exceptions import http_exception_handler
 from tests._asgi_request import make_request
-from tests._log_sink import last_record, service_json_sink
+from tests._log_sink import last_record
 from tests.chokepoint_paths import REPO_ROOT
-
-
-@pytest.fixture
-def service_sink(tmp_path):
-    """Attach service logging to a rotating JSONL file for one test.
-
-    Returns the path; root state is restored afterwards so the added handlers
-    never leak into later tests.
-    """
-    with service_json_sink(tmp_path / "service.jsonl") as log_file:
-        yield log_file
 
 
 def test_module_logger_extras_serialize_to_json(service_sink):

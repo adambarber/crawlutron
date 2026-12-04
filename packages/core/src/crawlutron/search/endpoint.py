@@ -15,7 +15,6 @@ from crawlutron.search.providers_api import get_search_provider
 from crawlutron.service.caller_auth import CALLER_QUOTA_ADMISSION, CallerQuotaAdmission, Tracking
 from crawlutron.service.errors import SearchProviderError as DomainProviderError
 from crawlutron.service.errors import SearchProviderUnavailable as DomainProviderUnavailable
-from safe_url.url_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +49,7 @@ async def search(
             await get_metrics().observe_search(provider=provider.name, errors=1, caller_id=caller_id)
             logger.warning(
                 "search_request_provider_error",
-                extra={"provider": provider.name, "error": redact_urls_in_text(str(error))},
+                extra={"provider": provider.name, "error": str(error)},
             )
             raise DomainProviderError(str(error)) from error
         elapsed_ms = (time.monotonic() - started) * 1000
@@ -61,7 +60,7 @@ async def search(
             "search_request_completed",
             extra={
                 "provider": provider.name,
-                "query": redact_urls_in_text(payload.query),
+                "query": payload.query,
                 "result_count": len(results),
             },
         )

@@ -343,7 +343,7 @@ async def run_job(
     except Exception as exc:
         logger.error(
             "job_runner_failed",
-            extra={"job_id": job_id, "error": redact_urls_in_text(str(exc))},
+            extra={"job_id": job_id, "error": str(exc)},
         )
         await arecord_terminal_failure(job_store, job_id, str(exc), claimed_by=token)
 
@@ -431,7 +431,7 @@ async def resume_job(
                         "resume_paused_revert_failed",
                         extra={
                             "job_id": job_id.replace("\n", "?").replace("\r", "?"),
-                            "error": redact_urls_in_text(str(revert_failure)),
+                            "error": str(revert_failure),
                         },
                     )
                 raise

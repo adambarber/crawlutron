@@ -47,7 +47,7 @@ from crawlutron.vocabulary.limits import (
     DEFAULT_MAX_BROWSER_RENDERS,
 )
 from safe_url.host_policy import HostPolicy
-from safe_url.url_redaction import redact_url, redact_urls_in_text
+from safe_url.url_redaction import redact_url
 
 if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
@@ -397,7 +397,7 @@ class BrowserDriver:
                         "action": action_type,
                         "selector": action.get("selector"),
                         "wait_ms": action.get("timeout"),
-                        "error": redact_urls_in_text(str(error)),
+                        "error": str(error),
                     },
                 )
 

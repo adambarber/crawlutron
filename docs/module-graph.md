@@ -442,7 +442,6 @@ graph LR
     search_endpoint --> search_providers_api
     search_endpoint --> service_caller_auth
     search_endpoint --> service_errors
-    search_endpoint --> url_redaction
     search_providers --> safety_bounded_io
     search_providers --> safety_json_safe
     search_providers --> transport_http_client_pool
@@ -486,7 +485,6 @@ graph LR
     service_async_crawl_runner --> storage_result_store
     service_async_crawl_runner --> transport_timeouts
     service_async_crawl_runner --> normalized_url
-    service_async_crawl_runner --> url_redaction
     service_cache_sweep --> orchestration_engine
     service_cache_sweep --> service_sweep_loop
     service_cache_sweep --> transport_content_cache
@@ -623,7 +621,6 @@ graph LR
     service_policy_suggestions --> pydantic
     service_policy_suggestions --> host_policy
     service_policy_suggestions --> normalized_url
-    service_policy_suggestions --> url_redaction
     service_render --> admission_admission_scope
     service_render --> admission_payload_helpers
     service_render --> admission_render_options
@@ -754,7 +751,6 @@ graph LR
     service_webhooks --> httpx
     service_webhooks --> host_policy
     service_webhooks --> normalized_url
-    service_webhooks --> url_redaction
     storage_admin_audit_store --> storage_coordination_store
     storage_admin_audit_store --> storage_migrations_manifest
     storage_admin_audit_store --> storage_safe_db
@@ -911,7 +907,6 @@ graph LR
     transport_browser_cookies --> transport_render_page
     transport_browser_cookies --> host_policy
     transport_browser_cookies --> normalized_url
-    transport_browser_cookies --> url_redaction
     transport_browser_driver --> config_env
     transport_browser_driver --> models_browser_profile_record
     transport_browser_driver --> models_screenshot_diagnostics
@@ -989,7 +984,6 @@ graph LR
     transport_classification --> vocabulary_taxonomy
     transport_classification --> curl_cffi
     transport_classification --> httpx
-    transport_classification --> url_redaction
     transport_content_cache --> config_settings_cache
     transport_content_cache --> models_cache_envelope
     transport_content_cache --> models_json_value

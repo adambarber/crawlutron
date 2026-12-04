@@ -289,9 +289,9 @@ def _log_request_failure(method: JsonValue, request_id: int | str, exc: Exceptio
     logger.exception(
         "mcp_request_failed",
         extra={
-            "method": redact_urls_in_text(str(method)),
-            "request_id": redact_urls_in_text(str(request_id)),
-            "error_detail": redact_urls_in_text(str(exc)),
+            "method": str(method),
+            "request_id": str(request_id),
+            "error_detail": str(exc),
         },
     )
 

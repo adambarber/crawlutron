@@ -40,7 +40,6 @@ from crawlutron.storage.job_store import (
 from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport.timeouts import Timeouts
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -406,7 +405,7 @@ async def _record_shutdown_cancel(
         if failure is not None:
             logger.warning(
                 "async_crawl_terminal_write_lost",
-                extra={"request_id": request_id, "error": redact_urls_in_text(str(failure))},
+                extra={"request_id": request_id, "error": str(failure)},
             )
 
     recorded = await shielded_with_naming(
@@ -449,7 +448,7 @@ async def _record_failure(
     """
     logger.error(
         "async_crawl_failed",
-        extra={"request_id": request_id, "error": redact_urls_in_text(error)},
+        extra={"request_id": request_id, "error": error},
     )
     if not shielded:
         recorded = await arecord_terminal_failure(job_store, request_id, error, claimed_by=claim_token)

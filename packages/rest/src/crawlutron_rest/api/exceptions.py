@@ -18,7 +18,6 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.service.error_rendering import (
     ErrorDoor,
     error_envelope,
-    redact_urls_in_text,
     render_error,
 )
 from crawlutron.service.errors import (
@@ -100,9 +99,9 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
             "unhandled_request_error",
             extra={
                 "request_id": new_request_id(),
-                "path": redact_urls_in_text(str(request.url.path)),
+                "path": str(request.url.path),
                 "method": request.method,
-                "error_detail": redact_urls_in_text(str(exc)),
+                "error_detail": str(exc),
             },
         )
         return JSONResponse(

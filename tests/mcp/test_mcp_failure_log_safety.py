@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 
 import crawlutron_mcp.server as server_mod
 from crawlutron.models.json_value import JsonValue
@@ -16,8 +15,8 @@ def _raise_unhandled(*args, **kwargs):
     raise RuntimeError("unhandled")
 
 
-async def test_malformed_method_cannot_forge_a_log_line(monkeypatch, caplog):
-    """The logged method is escaped; the raw newline never reaches the sink."""
+async def test_malformed_method_cannot_forge_a_log_line(monkeypatch, tmp_path):
+    """A newline in the method is escaped by the sink, never written raw."""
     monkeypatch.setattr(server_mod, "validate_meta", _raise_unhandled)
     forged = "tools/call\nINJECTED ERROR"
     body: dict[str, JsonValue] = {
@@ -26,7 +25,8 @@ async def test_malformed_method_cannot_forge_a_log_line(monkeypatch, caplog):
         "method": forged,
         "params": {"_meta": {**_META}},
     }
-    with caplog.at_level(logging.ERROR, logger=server_mod.logger.name):
+    log_file = tmp_path / "service.jsonl"
+    with service_json_sink(log_file):
         status, _payload = await handle_mcp_request(
             body,
             protocol_version_header=_PROTOCOL_VERSION,
@@ -35,16 +35,16 @@ async def test_malformed_method_cannot_forge_a_log_line(monkeypatch, caplog):
             settings=None,
             shutdown_event=None,
         )
+        record = last_record(log_file)
     assert status == 500
-    records = [r for r in caplog.records if r.getMessage() == "mcp_request_failed"]
-    assert len(records) == 1, caplog.text
-    logged = records[0].__dict__["method"]
+    assert record["message"] == "mcp_request_failed"
+    logged = str(record["method"])
     assert "\n" not in logged and "\r" not in logged
     assert logged == "tools/call\\nINJECTED ERROR"
 
 
-async def test_malformed_request_id_cannot_forge_a_log_line(monkeypatch, caplog):
-    """A string id carrying a newline is escaped in the log extra."""
+async def test_malformed_request_id_cannot_forge_a_log_line(monkeypatch, tmp_path):
+    """A string id carrying a newline is escaped by the sink, never written raw."""
     monkeypatch.setattr(server_mod, "validate_meta", _raise_unhandled)
     forged_id = "7\r\nINJECTED ERROR"
     body: dict[str, JsonValue] = {
@@ -53,7 +53,8 @@ async def test_malformed_request_id_cannot_forge_a_log_line(monkeypatch, caplog)
         "method": "server/discover",
         "params": {"_meta": {**_META}},
     }
-    with caplog.at_level(logging.ERROR, logger=server_mod.logger.name):
+    log_file = tmp_path / "service.jsonl"
+    with service_json_sink(log_file):
         status, _payload = await handle_mcp_request(
             body,
             protocol_version_header=_PROTOCOL_VERSION,
@@ -62,10 +63,10 @@ async def test_malformed_request_id_cannot_forge_a_log_line(monkeypatch, caplog)
             settings=None,
             shutdown_event=None,
         )
+        record = last_record(log_file)
     assert status == 500
-    records = [r for r in caplog.records if r.getMessage() == "mcp_request_failed"]
-    assert len(records) == 1, caplog.text
-    logged = records[0].__dict__["request_id"]
+    assert record["message"] == "mcp_request_failed"
+    logged = str(record["request_id"])
     assert "\n" not in logged and "\r" not in logged
     assert logged == "7\\r\\nINJECTED ERROR"
 

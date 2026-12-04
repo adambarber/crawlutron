@@ -78,10 +78,10 @@ rather than reading the redirect body as page content
 
 On a cross-origin hop, caller credentials are stripped before the hop by
 `_stripped_credentials` (`pinned_transport.py:62`); within one origin they are
-kept (`tests/transport/test_redirect_target.py:90-100`).
+kept (`tests/transport/test_redirect_target.py:74-84`).
 The boundary is the **origin** (scheme+host+port), not the host — a port change
 or scheme downgrade scrubs credentials
-(`tests/transport/test_redirect_target.py:103-129`). The canonical origin
+(`tests/transport/test_redirect_target.py:87-126`). The canonical origin
 spelling is `origin_of`
 (`packages/core/src/crawlutron/admission/credentials.py:19`), which raises on
 non-HTTP schemes, userinfo, and any host admission refuses, and
@@ -89,8 +89,8 @@ non-HTTP schemes, userinfo, and any host admission refuses, and
 attaches `Authorization` iff the URL's origin holds a credential, by exact
 canonical-origin equality: a credential for origin A can never attach to origin B.
 
-Proof: `tests/transport/test_redirect_target.py:78-85` (cross-host credential
-stripping) and `:90-100` (same-origin credentials kept).
+Proof: `tests/transport/test_redirect_target.py:62-71` (cross-host credential
+stripping) and `:74-84` (same-origin credentials kept).
 
 ## Browser proxy-mediated egress (browser_targets.py, driver_config.py)
 
@@ -153,7 +153,7 @@ admitted and the SSRF boundary is intentionally relaxed.
 |---|---|---|
 | Address classification incl. IPv4-mapped/6to4/Teredo, resolver-numeric forms | `classify` (`packages/safe-url/src/safe_url/address_class.py:134`) | `tests/test_addresses.py:14-31`, `tests/transport/test_ssrf.py:62` |
 | Per-fetch fresh pin; validation cached, pin never cached | `resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:187`), `_resolve_ips` (`packages/core/src/crawlutron/transport/pinned_dns.py:123`) | `tests/transport/test_dns_cache.py:25-35` |
-| Redirect re-anchor, hop budget, credential strip | `redirect_target` (`packages/core/src/crawlutron/transport/pinned_transport.py:33`), `MAX_REDIRECT_HOPS` (`packages/core/src/crawlutron/transport/pinned_transport.py:28`), `_stripped_credentials` (`packages/core/src/crawlutron/transport/pinned_transport.py:62`), `RedirectWalker` (`packages/core/src/crawlutron/transport/redirect_walker.py:34`) | `tests/transport/test_redirect_target.py:61-142` |
+| Redirect re-anchor, hop budget, credential strip | `redirect_target` (`packages/core/src/crawlutron/transport/pinned_transport.py:33`), `MAX_REDIRECT_HOPS` (`packages/core/src/crawlutron/transport/pinned_transport.py:28`), `_stripped_credentials` (`packages/core/src/crawlutron/transport/pinned_transport.py:62`), `RedirectWalker` (`packages/core/src/crawlutron/transport/redirect_walker.py:34`) | `tests/transport/test_redirect_target.py:39-126` |
 | Browser proxy-mediated egress, no browser DNS resolve | `make_ssrf_route_handler` (`packages/core/src/crawlutron/transport/browser_targets.py:48`), `browser_kwargs` (`packages/core/src/crawlutron/transport/driver_config.py:165`) | `tests/transport/test_browser_target_stability.py`, `tests/transport/test_browser_ssrf.py` |
 | MCP Origin check, non-loopback → 403, Origin never echoed | `reject_hostile_origin` (`packages/rest/src/crawlutron_rest/api/middleware.py:54`), `origin_allowed` (`packages/mcp/src/crawlutron_mcp/server.py:44`) | `tests/api/test_origin_guard.py:9-43` |
 | Private-target guard; warned once per enabled value at first use | `allow_private_targets` (`packages/safe-url/src/safe_url/host_policy.py:168`) | `tests/transport/test_ssrf.py:128` |

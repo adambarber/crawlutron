@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
@@ -477,3 +478,12 @@ def assert_no_live_session_connections() -> None:
         f"{len(leaked)} sqlite3.Connection object(s) opened by this session were never "
         f"closed at: {leaked} — close the owning store in fixture teardown (or at app shutdown)"
     )
+
+
+@pytest.fixture
+def service_sink(tmp_path: Path) -> Iterator[Path]:
+    """Attach the real JSONL sink to a temp file; root handlers restore on exit."""
+    from tests._log_sink import service_json_sink
+
+    with service_json_sink(tmp_path / "service.jsonl") as log_file:
+        yield log_file

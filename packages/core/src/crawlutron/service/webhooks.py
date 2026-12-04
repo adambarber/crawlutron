@@ -31,7 +31,6 @@ from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, Handle, NamedRegistry, ScopeRefused, TaskScope
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -234,7 +233,7 @@ async def drain_webhook_deliveries() -> None:
                 pass
             except Exception as exc:
                 # The delivery already logged its loss; a re-raised error is drained.
-                logger.warning("webhook_drain_error", extra={"error": redact_urls_in_text(str(exc))})
+                logger.warning("webhook_drain_error", extra={"error": str(exc)})
 
 
 def _should_retry(delivery_exc: Exception, attempt: int, attempts: int) -> bool:
@@ -283,7 +282,7 @@ async def post_webhook(
     except (TypeError, ValueError) as exc:
         logger.warning(
             "webhook_payload_serialization_failed",
-            extra={"url": target.redacted(), "error": redact_urls_in_text(str(exc))},
+            extra={"url": target.redacted(), "error": str(exc)},
         )
         return
     if payload_bytes is None:
@@ -310,7 +309,7 @@ async def post_webhook(
                     "webhook_delivery_failed",
                     extra={
                         "url": target.redacted(),
-                        "error": redact_urls_in_text(str(exc)),
+                        "error": str(exc),
                         "attempt": attempt + 1,
                     },
                 )

@@ -12,7 +12,7 @@ import os
 from datetime import UTC, datetime
 
 from crawlutron.safety.json_safe import json_default
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url import url_redaction
 
 _RESERVED_LOGRECORD_ATTRS = {
     "name",
@@ -40,6 +40,28 @@ _RESERVED_LOGRECORD_ATTRS = {
 }
 
 
+def _walk(value: object) -> object:
+    """One rendering path for any payload value, ending in the redaction home.
+
+    Containers recurse; anything json cannot serialize is rendered exactly once by
+    ``json_default`` and then walked, so no rendering escapes the single door.
+    """
+    if isinstance(value, str):
+        return url_redaction.redact_urls_in_text(value)
+    if isinstance(value, dict):
+        return {key: _walk(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_walk(item) for item in value]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return _walk(json_default(value))
+
+
+def _walk_traceback(text: str) -> str:
+    """Walk a traceback line by line so its frame structure survives."""
+    return "\n".join(url_redaction.redact_urls_in_text(line) for line in text.split("\n"))
+
+
 class _JsonFormatter(logging.Formatter):
     """Emit each record as a single-line JSON object, keeping the ``service`` field
     and any ``extra`` kwargs so the structured fields reach downstream tooling.
@@ -53,17 +75,18 @@ class _JsonFormatter(logging.Formatter):
             "message": record.getMessage(),
         }
         if record.exc_info:
-            # The same URL door the rest of the codebase logs through, applied per line
-            # so traceback structure (file:line, exception type) survives.
-            payload["exception"] = "\n".join(
-                redact_urls_in_text(line) for line in self.formatException(record.exc_info).split("\n")
-            )
-        # Extras reach the one chokepoint below, never a per-extra probe.
+            payload["exception"] = self.formatException(record.exc_info)
+        # Every field goes through the one door below, never a per-field probe: the
+        # sink owns the property, so no call site has to pre-redact a log value.
         for key, value in record.__dict__.items():
             if key in _RESERVED_LOGRECORD_ATTRS or key.startswith("_"):
                 continue
             payload[key] = value
-        return json.dumps(payload, ensure_ascii=False, default=json_default)
+        body = {key: _walk(value) for key, value in payload.items()}
+        exception = payload.get("exception")
+        if isinstance(exception, str):
+            body["exception"] = _walk_traceback(exception)
+        return json.dumps(body, ensure_ascii=False, default=json_default)
 
 
 class _ServiceFieldFilter(logging.Filter):

@@ -44,3 +44,8 @@ def last_record(log_file: Path) -> dict[str, object]:
     parsed = records(log_file)
     assert parsed, "no record reached the JSONL sink"
     return parsed[-1]
+
+
+def records_for(log_file: Path, message: str) -> list[dict[str, object]]:
+    """Every rendered record whose message starts with ``message``, in order."""
+    return [record for record in records(log_file) if str(record.get("message", "")).startswith(message)]

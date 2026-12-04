@@ -13,7 +13,6 @@ from crawlutron.transport.cookie_store import InMemoryCookieStore
 from crawlutron.transport.render_page import RenderPage
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -167,5 +166,5 @@ async def harvest_session_cookies(
         record_declined_close("harvest_failed", type(error).__name__)
         logger.warning(
             "browser_cookies_harvest_failed",
-            extra={"error": redact_urls_in_text(str(error))},
+            extra={"error": str(error)},
         )

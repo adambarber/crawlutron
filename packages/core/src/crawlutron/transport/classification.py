@@ -22,7 +22,6 @@ from crawlutron.transport.pinned_dns import ResolverBudgetExceeded
 from crawlutron.transport.scheduler_exceptions import CircuitBreakerOpen
 from crawlutron.vocabulary.taxonomy import is_transient_classification
 from crawlutron_admit import AdmissionRefused
-from safe_url.url_redaction import redact_urls_in_text
 
 _logger = logging.getLogger(__name__)
 
@@ -111,7 +110,7 @@ def classify_and_log(
         extra={
             "strategy": strategy,
             "error_code": classification,
-            "error_detail": redact_urls_in_text(str(error)),
+            "error_detail": str(error),
         },
     )
     return classification, is_transient_classification(classification)
