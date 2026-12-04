@@ -131,14 +131,15 @@ process_state.register(__name__, _registered_reset, _registered_has_state)
 class DocumentSlot:
     """One admission slot whose release is owned exactly once.
 
-    The reserving coroutine holds it until the parse is handed to a worker; the
-    worker then releases it in its ``finally``, so a timed-out parse keeps it.
+    The slot carries the instant its whole budget ends, so a holder that waited
+    for it cannot hand the parse a fresh one; the worker releases it in ``finally``.
     """
 
-    __slots__ = ("_gate", "_lock", "_released")
+    __slots__ = ("_expires", "_gate", "_lock", "_released")
 
-    def __init__(self, gate: _Gate) -> None:
+    def __init__(self, gate: _Gate, expires: float) -> None:
         self._gate = gate
+        self._expires = expires
         self._lock = threading.Lock()
         self._released = False
 
@@ -150,26 +151,36 @@ class DocumentSlot:
             self._released = True
         self._gate.release()
 
+    def remaining(self) -> float:
+        """What is left of the budget this slot was admitted under, in seconds."""
+        return self._expires - time.monotonic()
 
-async def reserve_document_slot() -> DocumentSlot | None:
-    """Take one admission slot; a saturated gate gives up at the operator's ceiling."""
-    ceiling = _admission_ceiling()
-    expires = time.monotonic() + max(ceiling, 0.0)
+
+async def reserve_document_slot(deadline_seconds: float | None = None) -> DocumentSlot | None:
+    """Take one admission slot; the wait ends at the ceiling or the caller's budget."""
+    return await _reserve_slot_until(_document_deadline(deadline_seconds))
+
+
+async def _reserve_slot_until(expires: float) -> DocumentSlot | None:
+    """The admission wait for one budget: the ceiling capped by the time it has left."""
+    allowance = _admission_allowance(expires)
+    end = time.monotonic() + allowance
     while not _GATE.try_acquire():
-        if time.monotonic() >= expires:
-            _admission_denied(ceiling)
+        left = end - time.monotonic()
+        if left <= 0:
+            _admission_denied(allowance)
             return None
-        await asyncio.sleep(_ADMISSION_POLL_SECONDS)
-    return DocumentSlot(_GATE)
+        await asyncio.sleep(min(_ADMISSION_POLL_SECONDS, left))
+    return DocumentSlot(_GATE, expires)
 
 
-def _reserve_slot_blocking() -> DocumentSlot | None:
+def _reserve_slot_blocking(expires: float) -> DocumentSlot | None:
     """The same reservation for a caller already off the loop, bounded the same way."""
-    ceiling = _admission_ceiling()
-    if not _GATE.acquire_within(ceiling):
-        _admission_denied(ceiling)
+    allowance = _admission_allowance(expires)
+    if not _GATE.acquire_within(allowance):
+        _admission_denied(allowance)
         return None
-    return DocumentSlot(_GATE)
+    return DocumentSlot(_GATE, expires)
 
 
 def document_extraction_in_flight() -> int:
@@ -182,14 +193,29 @@ def _deadline_seconds(explicit: float | None) -> float:
     return float(explicit if explicit is not None else get_cached_settings().extraction_doc_timeout)
 
 
+def _document_deadline(explicit: float | None) -> float:
+    """The instant one document's budget ends: admission, fetch and parse share it."""
+    return time.monotonic() + _deadline_seconds(explicit)
+
+
+def _remaining(expires: float) -> float:
+    """What is left of a budget that started at ``expires``, in seconds."""
+    return expires - time.monotonic()
+
+
 def _admission_ceiling() -> float:
     """The operator's bound on waiting for a document slot; non-positive never queues."""
     return float(get_cached_settings().extraction_doc_acquire_timeout)
 
 
-def _admission_denied(ceiling: float) -> None:
+def _admission_allowance(expires: float) -> float:
+    """The wait: the ceiling capped by what is left of the caller's own budget."""
+    return max(0.0, min(_admission_ceiling(), _remaining(expires)))
+
+
+def _admission_denied(allowance: float) -> None:
     """Declare the refusal in the log, so no caller's degradation stays silent."""
-    _logger.warning("%s: no document slot within %.3g s", EXTRACTION_ADMISSION_FLAG, ceiling)
+    _logger.warning("%s: no document slot within %.3g s", EXTRACTION_ADMISSION_FLAG, allowance)
 
 
 def _refusal(flag: str) -> Extraction:
@@ -207,14 +233,22 @@ def _admission_refusal() -> Extraction:
     return _refusal(EXTRACTION_ADMISSION_FLAG)
 
 
+def _budget_spent() -> Extraction:
+    """The refusal when admission used the whole budget: no parse may start on nothing."""
+    _logger.warning("%s: admission used up the document budget", EXTRACTION_ADMISSION_FLAG)
+    return _admission_refusal()
+
+
 def _parse_owned(
     payload: bytes,
     content_type: str,
     url: str | None,
     limits: ExtractLimits,
     slot: DocumentSlot | None,
+    started: threading.Event,
 ) -> Extraction:
     """The worker body: the parse and its slot both end when this thread ends."""
+    started.set()
     _GATE.begin_parse()
     try:
         return crawlutron_extract.extract(payload, content_type, url=url, limits=limits)
@@ -246,11 +280,18 @@ def _worker_timeout(future: _Settled) -> TimeoutError | None:
     return error if isinstance(error, TimeoutError) else None
 
 
-def _bounded_outcome(future: _Settled) -> Extraction:
-    """A timeout is the worker's own when it raised it; otherwise it is our bound."""
+def _bounded_outcome(future: _Settled, started: threading.Event | None = None) -> Extraction:
+    """A timeout is the worker's own when it raised it; otherwise it is our bound.
+
+    A worker that never reached its body was never admitted, so its refusal names
+    the saturated gate; only a started parse breached a deadline.
+    """
     worker_failure = _worker_timeout(future)
     if worker_failure is not None:
         raise worker_failure
+    if started is not None and not started.is_set():
+        _logger.warning("%s: a queued document never reached its parse", EXTRACTION_ADMISSION_FLAG)
+        return _admission_refusal()
     _logger.warning("document extraction breached its deadline; refusing the parse")
     return _deadline_refusal()
 
@@ -273,24 +314,37 @@ async def extract_off_loop(
     deadline_seconds: float | None = None,
     slot: DocumentSlot | None = None,
 ) -> Extraction:
-    """Parse one body off the loop under the document deadline; the slot is the worker's."""
-    timeout, refusal = _bounded_timeout(deadline_seconds)
-    if refusal is not None:
-        if slot is not None:
-            slot.release()
-        return refusal
+    """Parse one body off the loop; a slot carries the budget it was admitted under.
+
+    Without a slot this door reserves its own under ``deadline_seconds``.
+    """
+    if slot is not None:
+        remaining = slot.remaining()
+    else:
+        timeout, refusal = _bounded_timeout(deadline_seconds)
+        if refusal is not None:
+            return refusal
+        slot = await _reserve_slot_until(time.monotonic() + timeout)
+        if slot is None:
+            return _admission_refusal()
+        remaining = slot.remaining()
+    if remaining <= 0:
+        slot.release()
+        return _budget_spent()
+    started = threading.Event()
     loop = asyncio.get_running_loop()
     try:
-        submitted = loop.run_in_executor(_EXECUTOR, _parse_owned, payload, content_type, url, limits, slot)
+        submitted = loop.run_in_executor(
+            _EXECUTOR, _parse_owned, payload, content_type, url, limits, slot, started
+        )
     except BaseException:
-        if slot is not None:
-            slot.release()
+        slot.release()
         raise
     future: asyncio.Future[Extraction] = submitted
     try:
-        return await asyncio.wait_for(asyncio.shield(future), timeout=timeout)
+        return await asyncio.wait_for(asyncio.shield(future), timeout=remaining)
     except TimeoutError:
-        return _bounded_outcome(future)
+        return _bounded_outcome(future, started)
 
 
 def _metadata_parse(payload: bytes, content_type: str, url: str | None, limits: ExtractLimits) -> Extraction:
@@ -304,6 +358,7 @@ def _submit_bounded(
     *,
     timeout: float | None,
     slot: DocumentSlot | None = None,
+    started: threading.Event | None = None,
 ) -> Extraction:
     """Submit one parse off the loop and wait at most ``timeout``; a slot releases on failure."""
     try:
@@ -315,7 +370,7 @@ def _submit_bounded(
     try:
         return future.result(timeout=timeout)
     except TimeoutError:
-        return _bounded_outcome(future)
+        return _bounded_outcome(future, started)
 
 
 def extract_metadata_off_loop_sync(
@@ -345,16 +400,23 @@ def extract_off_loop_sync(
     limits: ExtractLimits = DEFAULT_LIMITS,
     deadline_seconds: float | None = None,
 ) -> Extraction:
-    """The sync door for a caller already off the loop: same pool, slot and deadline."""
+    """The sync door for a caller already off the loop: one budget, admission then parse."""
     timeout, refusal = _bounded_timeout(deadline_seconds)
     if refusal is not None:
         return refusal
-    slot = _reserve_slot_blocking()
+    expires = time.monotonic() + timeout
+    slot = _reserve_slot_blocking(expires)
     if slot is None:
         return _admission_refusal()
+    remaining = _remaining(expires)
+    if remaining <= 0:
+        slot.release()
+        return _budget_spent()
+    started = threading.Event()
     return _submit_bounded(
         _EXECUTOR,
-        lambda: _parse_owned(payload, content_type, url, limits, slot),
-        timeout=timeout,
+        lambda: _parse_owned(payload, content_type, url, limits, slot, started),
+        timeout=remaining,
         slot=slot,
+        started=started,
     )

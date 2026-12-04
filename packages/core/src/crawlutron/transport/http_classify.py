@@ -12,7 +12,7 @@ from crawlutron.models.classification_evidence import ClassificationEvidenceReco
 from crawlutron.models.request_profile_diagnostics import RequestProfileDiagnostics
 from crawlutron.models.taxonomy import Classification
 from crawlutron.transport import body_decode
-from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync
+from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync, is_document_body, run_job
 from crawlutron.transport.decompression import decompress_body as _decompress_body
 from crawlutron.transport.http_response import ExtractedHttpContent, FetchedResponse, HttpStrategyContext
 from crawlutron.vocabulary.extraction import EXTRACTION_METHOD_HTTP_BODY, EXTRACTION_METHOD_HTTP_HTML
@@ -38,6 +38,30 @@ def _is_html_body(content_type: str | None, body: str) -> bool:
     return body.lstrip().lower().startswith(("<html", "<!doctype html>"))
 
 
+def _html_body(content_type: str | None, body_text: str) -> str | None:
+    """The decoded body when it is HTML, else ``None``: one sniff for both hops."""
+    return body_text if _is_html_body(content_type, body_text) else None
+
+
+def _extraction_job(
+    *, content: bytes, body_text: str, ctx: HttpStrategyContext, resp: FetchedResponse
+) -> ExtractionJob:
+    """The job one decoded body becomes, so both hops build the same shape."""
+    return ExtractionJob(
+        content=content,
+        content_type=resp.content_type,
+        decoded=body_text,
+        final_url=resp.final_url,
+        default_method=(
+            EXTRACTION_METHOD_HTTP_HTML
+            if _is_html_body(resp.content_type, body_text)
+            else EXTRACTION_METHOD_HTTP_BODY
+        ),
+        markdown=policy_wants_markdown(ctx.policy),
+        settings=ctx.settings,
+    )
+
+
 def _decode_extract_measure(
     *, content: bytes, ctx: HttpStrategyContext, resp: FetchedResponse
 ) -> tuple[str, str | None, ExtractedContent, ContentMetrics]:
@@ -47,19 +71,26 @@ def _decode_extract_measure(
     into one hop leaves no step a future caller can run inline by accident.
     """
     body_text = body_decode.decode_body(content, resp.content_type)
-    html = body_text if _is_html_body(resp.content_type, body_text) else None
-    extracted = extract_sync(
-        ExtractionJob(
-            content=content,
-            content_type=resp.content_type,
-            decoded=body_text,
-            final_url=resp.final_url,
-            default_method=EXTRACTION_METHOD_HTTP_HTML if html is not None else EXTRACTION_METHOD_HTTP_BODY,
-            markdown=policy_wants_markdown(ctx.policy),
-            settings=ctx.settings,
-        )
-    )
+    html = _html_body(resp.content_type, body_text)
+    extracted = extract_sync(_extraction_job(content=content, body_text=body_text, ctx=ctx, resp=resp))
     return body_text, html, extracted, body_decode.content_metrics(extracted.text, html)
+
+
+async def _measure_body(
+    content: bytes, ctx: HttpStrategyContext, resp: FetchedResponse
+) -> tuple[str, str | None, ExtractedContent, ContentMetrics]:
+    """Decode, extract, and measure one body on the profile its content type owns.
+
+    A document takes its decode hop and awaits its slot before the parse; anything
+    else folds all three into one worker hop.
+    """
+    if is_document_body(resp.content_type):
+        body_text = await asyncio.to_thread(body_decode.decode_body, content, resp.content_type)
+        job = _extraction_job(content=content, body_text=body_text, ctx=ctx, resp=resp)
+        extracted = await run_job(job)
+        html = _html_body(resp.content_type, body_text)
+        return body_text, html, extracted, body_decode.content_metrics(extracted.text, html)
+    return await asyncio.to_thread(_decode_extract_measure, content=content, ctx=ctx, resp=resp)
 
 
 async def extract_http_phase(ctx: HttpStrategyContext, resp: FetchedResponse) -> ExtractedHttpContent:
@@ -76,9 +107,7 @@ async def extract_http_phase(ctx: HttpStrategyContext, resp: FetchedResponse) ->
         decompressed = resp.body
         strategy_decompression_failed = resp.decompression_failed
 
-    body_decoded, html, extracted, metrics = await asyncio.to_thread(
-        _decode_extract_measure, content=decompressed, ctx=ctx, resp=resp
-    )
+    body_decoded, html, extracted, metrics = await _measure_body(decompressed, ctx, resp)
 
     return ExtractedHttpContent(
         decompressed=decompressed,

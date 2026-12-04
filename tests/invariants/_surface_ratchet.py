@@ -330,8 +330,8 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/browser_cookies.py": (6, 3),
     "packages/core/src/crawlutron/transport/browser_result.py": (1, 1),
     # #1753: extract_sync is the worker-side core run_extraction offloads, so the HTTP
-    # phase can fold decode + extract + measure into one hop.
-    "packages/core/src/crawlutron/transport/content_pipeline.py": (8, 5),
+    # phase folds decode+extract+measure in one hop; #1672 adds the shared document doors.
+    "packages/core/src/crawlutron/transport/content_pipeline.py": (10, 7),
     "packages/core/src/crawlutron/transport/http_client_pool.py": (1, 1),
     "packages/core/src/crawlutron/transport/strategy_request.py": (1, 0),
     # Issue #710: crawl CLI facade. Counts derived by running the gate, not

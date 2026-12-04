@@ -143,7 +143,9 @@ DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS: float = 5.0
 # worker acquisition. Change via CrawlerSettings/env, never by editing these.
 DEFAULT_EXTRACTION_DOC_TIMEOUT: float = 10.0
 DEFAULT_EXTRACTION_SELECTOR_TIMEOUT: float = 2.0
-DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT: float = 90.0
+# Below the document deadline on purpose: admission and the parse share one budget,
+# so a ceiling at or above it can never bind first and the parse gets nothing.
+DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT: float = 8.0
 
 # Largest markdown one document may contribute: a pathological file otherwise
 # sizes every link, content-hash and SQLite row downstream.

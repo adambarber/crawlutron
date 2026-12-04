@@ -21,7 +21,12 @@ from crawlutron.models.classification_evidence import ClassificationEvidenceReco
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.page_metadata import PageMetadata
 from crawlutron.safety.validation import filter_js_endpoints
-from crawlutron.transport.extraction_offload import extract_metadata_off_loop_sync, extract_off_loop_sync
+from crawlutron.transport.extraction_offload import (
+    extract_metadata_off_loop_sync,
+    extract_off_loop,
+    extract_off_loop_sync,
+)
+from crawlutron_extract import Extraction
 from crawlutron_extract.limits import ExtractLimits
 
 if TYPE_CHECKING:
@@ -67,7 +72,7 @@ _DOCUMENT_TYPE_PREFIXES = (
 )
 
 
-def _is_document(content_type: str | None) -> bool:
+def is_document_body(content_type: str | None) -> bool:
     """Whether this body is the document class the admission gate exists for.
 
     An HTML body must never queue behind a PDF, and a PDF must never skip the gate.
@@ -99,18 +104,65 @@ async def run_extraction(
     markdown: bool,
     settings: CrawlerSettings | None = None,
 ) -> ExtractedContent:
-    """Run extraction once off the loop through ``extract_sync``."""
-    return await asyncio.to_thread(
-        extract_sync,
-        ExtractionJob(
-            content=content,
-            content_type=content_type,
-            decoded=decoded,
-            final_url=final_url,
-            default_method=default_method,
-            markdown=markdown,
-            settings=settings,
-        ),
+    """Run extraction once off the loop: a document awaits its slot, a body takes a thread."""
+    job = ExtractionJob(
+        content=content,
+        content_type=content_type,
+        decoded=decoded,
+        final_url=final_url,
+        default_method=default_method,
+        markdown=markdown,
+        settings=settings,
+    )
+    return await run_job(job)
+
+
+async def run_job(job: ExtractionJob) -> ExtractedContent:
+    """The async door for a job already built: a document awaits, everything else hops."""
+    if is_document_body(job.content_type):
+        return await _document_extraction(job)
+    return await asyncio.to_thread(extract_sync, job)
+
+
+async def _document_extraction(job: ExtractionJob) -> ExtractedContent:
+    """The document class through the gated door: its admission wait parks no worker."""
+    result = await extract_off_loop(
+        _payload(job),
+        job.content_type or "",
+        url=_raw_url(job),
+        limits=_extract_limits(job.settings),
+        deadline_seconds=_deadline(job.settings),
+    )
+    return _assembled(result, job)
+
+
+def _payload(job: ExtractionJob) -> bytes:
+    """The job's body as bytes: a str body encodes, a byte body is taken as it is."""
+    if isinstance(job.content, str):
+        return job.content.encode("utf-8", "replace")
+    return bytes(job.content)
+
+
+def _raw_url(job: ExtractionJob) -> str | None:
+    """The final URL the parse echoes for attribution, when the fetch resolved one."""
+    return job.final_url.raw if job.final_url is not None else None
+
+
+def _assembled(result: Extraction, job: ExtractionJob) -> ExtractedContent:
+    """The result every strategy sees: the text, the retained markdown, the stamp."""
+    text, extracted_markdown = normalized_extraction(result)
+    if not text:
+        # Unparseable input degrades to the already-decoded body so nothing is
+        # silently lost; the package's quality floor still marks it low/failed.
+        text = job.decoded.strip() or ""
+        extracted_markdown = text
+    if not job.markdown:
+        # Not requested: carry nothing (no retention, no wire).
+        return ExtractedContent(text=text, markdown=None, extraction_method=job.default_method)
+    return ExtractedContent(
+        text=text,
+        markdown=extracted_markdown or text,
+        extraction_method=job.default_method,
     )
 
 
@@ -120,31 +172,17 @@ def extract_sync(job: ExtractionJob) -> ExtractedContent:
     ``job.default_method`` stamps the result and ``job.settings`` maps onto
     ``ExtractLimits``; ``job.markdown`` gates retention of the package's markdown.
     """
-    payload = (
-        job.content if isinstance(job.content, (bytes, bytearray)) else job.content.encode("utf-8", "replace")
-    )
-    url = job.final_url.raw if job.final_url is not None else None
+    payload = _payload(job)
+    url = _raw_url(job)
     limits = _extract_limits(job.settings)
-    deadline = _deadline(job.settings)
-    if _is_document(job.content_type):
+    if is_document_body(job.content_type):
         result = extract_off_loop_sync(
-            payload, job.content_type or "", url=url, limits=limits, deadline_seconds=deadline
+            payload, job.content_type or "", url=url, limits=limits, deadline_seconds=_deadline(job.settings)
         )
     else:
         # The document deadline governs documents; the hot path keeps its own pool.
         result = extract_metadata_off_loop_sync(payload, job.content_type or "", url=url, limits=limits)
-    text, extracted_markdown = normalized_extraction(result)
-    if not text:
-        # Unparseable input degrades to the already-decoded body so nothing is
-        # silently lost; the package's quality floor still marks it low/failed.
-        text = job.decoded.strip() or ""
-        extracted_markdown = text
-    if not job.markdown:
-        # Not requested: carry nothing (no retention, no wire).
-        extracted_markdown = None
-    elif not extracted_markdown:
-        extracted_markdown = text
-    return ExtractedContent(text=text, markdown=extracted_markdown, extraction_method=job.default_method)
+    return _assembled(result, job)
 
 
 async def discover_after_fetch(

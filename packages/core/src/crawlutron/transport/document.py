@@ -6,6 +6,7 @@ A slot is taken before the fetch and handed to the parse worker, which owns it.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 
@@ -17,7 +18,10 @@ from crawlutron.transport.extraction_offload import (
 from crawlutron.transport.httpx_transport import HttpxTransport
 from crawlutron.transport.redirect_walker import RedirectWalker
 from crawlutron.transport.timeouts import Timeouts
+from crawlutron_extract import Extraction
 from safe_url.normalized_url import NormalizedUrl
+
+_logger = logging.getLogger(__name__)
 
 #: Ceiling on document input bytes fed to the package extractor.
 _DOC_EXTRACTION_MAX_BYTES = 20 * 1024 * 1024
@@ -50,7 +54,10 @@ async def _afetch_document_bytes(
 
 
 async def _extract_document_body(
-    pdf_bytes: bytes, content_type: str | None, url: NormalizedUrl | None, slot: DocumentSlot
+    pdf_bytes: bytes,
+    content_type: str | None,
+    url: NormalizedUrl | None,
+    slot: DocumentSlot,
 ) -> str:
     """Extract Markdown text from an admitted document body via the package."""
     result = await extract_off_loop(
@@ -59,7 +66,15 @@ async def _extract_document_body(
         url=url.raw if url is not None else None,
         slot=slot,
     )
-    return result.markdown or result.text or ""
+    return _text_or_refusal(result)
+
+
+def _text_or_refusal(result: Extraction) -> str:
+    """The extraction's text, or the named reason it was refused, never a silent empty."""
+    text = result.markdown or result.text or ""
+    if not text and result.flags:
+        _logger.warning("document extraction produced no text: %s", ", ".join(result.flags))
+    return text
 
 
 def default_document_text_extractor(url: NormalizedUrl, timeout_seconds: float | None = None) -> str:
@@ -80,11 +95,11 @@ def default_document_text_extractor(url: NormalizedUrl, timeout_seconds: float |
 async def extract_document_text(url: NormalizedUrl, timeout_seconds: float | None = None) -> str:
     """One document's text, fetched and extracted inside a single admission slot.
 
-    The slot is taken before the fetch, so a waiter pins no body bytes; a wait past
-    the acquire ceiling logs the named refusal and degrades to no text.
+    The slot is taken before the fetch, so a waiter pins no body bytes; the slot also
+    carries the deadline, so the parse inherits what admission and the fetch left.
     """
 
-    slot = await reserve_document_slot()
+    slot = await reserve_document_slot(timeout_seconds)
     if slot is None:
         return ""
     handed_off = False
