@@ -21,7 +21,7 @@ from crawlutron.models.classification_evidence import ClassificationEvidenceReco
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.page_metadata import PageMetadata
 from crawlutron.safety.validation import filter_js_endpoints
-from crawlutron_extract import extract as _package_extract
+from crawlutron.transport.extraction_offload import extract_off_loop_sync
 from crawlutron_extract.limits import ExtractLimits
 
 if TYPE_CHECKING:
@@ -52,6 +52,11 @@ def _extract_limits(settings: CrawlerSettings | None) -> ExtractLimits:
         max_markdown_chars=settings.extraction_max_markdown,
         max_pdf_page_chars=settings.extraction_pdf_page_chars,
     )
+
+
+def _deadline(settings: CrawlerSettings | None) -> float | None:
+    """The document deadline this crawl resolved, or the operator knob when unset."""
+    return settings.extraction_doc_timeout if settings is not None else None
 
 
 @dataclass(frozen=True)
@@ -101,11 +106,12 @@ def extract_sync(job: ExtractionJob) -> ExtractedContent:
     payload = (
         job.content if isinstance(job.content, (bytes, bytearray)) else job.content.encode("utf-8", "replace")
     )
-    result = _package_extract(
+    result = extract_off_loop_sync(
         payload,
         job.content_type or "",
         url=job.final_url.raw if job.final_url is not None else None,
         limits=_extract_limits(job.settings),
+        deadline_seconds=_deadline(job.settings),
     )
     text, extracted_markdown = normalized_extraction(result)
     if not text:

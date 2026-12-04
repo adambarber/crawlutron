@@ -143,6 +143,17 @@ async def reserve_document_slot() -> DocumentSlot:
     return DocumentSlot(_GATE)
 
 
+#: Blocking poll interval for a caller already off the loop; no clock read.
+_POLL = threading.Event()
+
+
+def _reserve_slot_blocking() -> DocumentSlot:
+    """The same reservation for a caller that is already off the loop."""
+    while not _GATE.try_acquire():
+        _POLL.wait(_ADMISSION_POLL_SECONDS)
+    return DocumentSlot(_GATE)
+
+
 def document_extraction_in_flight() -> int:
     """Parses running now: a wedged document reads above zero after its refusal."""
     return _GATE.in_flight()
@@ -261,12 +272,24 @@ def extract_metadata_off_loop_sync(payload: bytes, content_type: str, url: str |
     return _METADATA_EXECUTOR.submit(_metadata_parse, payload, content_type, url).result()
 
 
-def extract_off_loop_sync(payload: bytes, content_type: str, url: str | None = None) -> Extraction:
-    """The sync door for a caller already off the loop: same pool, same deadline."""
-    timeout, refusal = _bounded_timeout(None)
+def extract_off_loop_sync(
+    payload: bytes,
+    content_type: str,
+    url: str | None = None,
+    *,
+    limits: ExtractLimits = DEFAULT_LIMITS,
+    deadline_seconds: float | None = None,
+) -> Extraction:
+    """The sync door for a caller already off the loop: same pool, slot and deadline."""
+    timeout, refusal = _bounded_timeout(deadline_seconds)
     if refusal is not None:
         return refusal
-    future = _EXECUTOR.submit(_parse_owned, payload, content_type, url, DEFAULT_LIMITS, None)
+    slot = _reserve_slot_blocking()
+    try:
+        future = _EXECUTOR.submit(_parse_owned, payload, content_type, url, limits, slot)
+    except BaseException:
+        slot.release()
+        raise
     try:
         return future.result(timeout=timeout)
     except TimeoutError:
