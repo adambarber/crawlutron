@@ -14,7 +14,7 @@ from tests.workflows._model import WORKFLOW_DIR, parse_document
 from tests.workflows._names import ExpressionText
 from tests.workflows._policy import Finding
 
-_CACHE_USES = "actions/cache@"
+CACHE_ENDPOINTS = ("actions/cache@", "actions/cache/restore@", "actions/cache/save@")
 _EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
 _RENDERED = "rendered"
 _FIELDS = ("key", "restore-keys")
@@ -44,12 +44,16 @@ def cache_documents() -> tuple[Path, ...]:
     return workflow_files(WORKFLOW_DIR) + tuple(sorted(actions.glob("*/action.yml")))
 
 
+def _is_cache_step(uses: object) -> bool:
+    """True when a step uses a declared cache endpoint."""
+    return isinstance(uses, str) and any(uses.startswith(item) for item in CACHE_ENDPOINTS)
+
+
 def _cache_steps(
     node: object, path: tuple[str, ...]
 ) -> Iterator[tuple[tuple[str, ...], Mapping[str, object]]]:
     if isinstance(node, Mapping):
-        uses = node.get("uses")
-        if isinstance(uses, str) and uses.startswith(_CACHE_USES):
+        if _is_cache_step(node.get("uses")):
             yield path, node
         for key, value in node.items():
             yield from _cache_steps(value, (*path, str(key)))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.workflows._cache_keys import find_unrendered_cache_keys
+from tests.workflows._cache_keys import CACHE_ENDPOINTS, find_unrendered_cache_keys
 from tests.workflows._model import Job, parent_workflow, workflow
 from tests.workflows._rules import (
     ci_actionlint_hook,
@@ -123,19 +123,6 @@ def _ci_coverage() -> Job:
                         if step.run and ".venv/bin/pre-commit run actionlint --all-files" in step.run
                         else step
                         for step in _ci_actionlint().steps
-                    )
-                }
-            ),
-        ),
-        (
-            ci_browser_fpgen_model,
-            _ci_test_browser().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"uses": None})
-                        if step.uses and "run-tests" in step.uses
-                        else step
-                        for step in _ci_test_browser().steps
                     )
                 }
             ),
@@ -327,13 +314,76 @@ def test_release_gating_names_a_publish_job_detached_from_ci() -> None:
 
 def test_the_old_missing_dollar_cache_key_is_named_at_its_line(tmp_path, monkeypatch) -> None:
     ghost = tmp_path / "ghost.yml"
-    ghost.write_text(
-        "name: Ghost\non: push\njobs:\n  j:\n    runs-on: ubuntu-24.04\n"
-        "    steps:\n      - uses: actions/cache@" + "a" * 40 + "\n"
-        "        with:\n          key: camoufox-${{ runner.os }}-{{ hashFiles('pyproject.toml') }}\n",
-        encoding="utf-8",
-    )
+    _ghost_cache(ghost, "actions/cache@", _UNRENDERED_KEY)
     expected = next(i for i, line in enumerate(ghost.read_text().splitlines(), 1) if "key: camoufox" in line)
     monkeypatch.setattr("tests.workflows._cache_keys.cache_documents", lambda: (ghost,))
     findings = list(find_unrendered_cache_keys())
     assert any(item.line == expected and ghost.name in item.message for item in findings), findings
+
+
+_COMPOSITE_WITHOUT_FPGEN = "runs:\n  using: composite\n  steps:\n    - run: echo ready\n"
+_COMPOSITE_WITH_FPGEN = (
+    "runs:\n  using: composite\n  steps:\n    - run: .venv/bin/python -c "
+    '"from camoufox.fpgen_model import ensure_fpgen_model; ensure_fpgen_model()"\n'
+)
+
+
+def test_a_door_action_without_the_fpgen_install_is_named(tmp_path, monkeypatch) -> None:
+    """Deleting the fpgen step from the door action reds, naming the action file."""
+    action = tmp_path / "action.yml"
+    action.write_text(_COMPOSITE_WITHOUT_FPGEN, encoding="utf-8")
+    monkeypatch.setattr("tests.workflows._ci_rules._door_action_path", lambda _uses: action)
+    findings = list(ci_browser_fpgen_model(workflow("ci"), _ci_test_browser()))
+    assert findings
+    assert findings[0].rule == "ci-browser-fpgen-model"
+    assert "action.yml" in findings[0].message
+
+
+def test_a_door_action_with_the_fpgen_install_is_quiet(tmp_path, monkeypatch) -> None:
+    """The same action with the install step present is accepted."""
+    action = tmp_path / "action.yml"
+    action.write_text(_COMPOSITE_WITH_FPGEN, encoding="utf-8")
+    monkeypatch.setattr("tests.workflows._ci_rules._door_action_path", lambda _uses: action)
+    assert not list(ci_browser_fpgen_model(workflow("ci"), _ci_test_browser()))
+
+
+def test_a_remote_door_is_refused_rather_than_assumed_clean(tmp_path, monkeypatch) -> None:
+    """A door that is not the local composite action cannot be verified."""
+    monkeypatch.setattr("tests.workflows._ci_rules._door_action_path", lambda _uses: None)
+    findings = list(ci_browser_fpgen_model(workflow("ci"), _ci_test_browser()))
+    assert findings
+    assert "local composite action" in findings[0].message
+
+
+_CACHE_ENDPOINTS_PINNED = ("actions/cache@", "actions/cache/restore@", "actions/cache/save@")
+_UNRENDERED_KEY = "camoufox-${{ runner.os }}-{{ hashFiles('pyproject.toml') }}"
+_RENDERED_KEY = "camoufox-${{ runner.os }}-${{ steps.browser-asset.outputs.digest }}"
+
+
+def _ghost_cache(path, endpoint: str, key: str) -> None:
+    path.write_text(
+        "name: Ghost\non: push\njobs:\n  j:\n    runs-on: ubuntu-24.04\n"
+        f"    steps:\n      - uses: {endpoint}" + "a" * 40 + "\n"
+        f"        with:\n          key: {key}\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("endpoint", _CACHE_ENDPOINTS_PINNED)
+def test_an_unrendered_key_is_refused_on_every_cache_endpoint(tmp_path, monkeypatch, endpoint: str) -> None:
+    """A restore-only or save-only step is validated exactly like a combined cache step."""
+    assert endpoint in CACHE_ENDPOINTS, "the endpoint declaration must cover this pinned endpoint"
+    ghost = tmp_path / "ghost.yml"
+    _ghost_cache(ghost, endpoint, _UNRENDERED_KEY)
+    monkeypatch.setattr("tests.workflows._cache_keys.cache_documents", lambda: (ghost,))
+    findings = list(find_unrendered_cache_keys())
+    assert any("malformed cache expression in key" in f.message for f in findings), findings
+
+
+@pytest.mark.parametrize("endpoint", _CACHE_ENDPOINTS_PINNED)
+def test_a_rendered_key_is_quiet_on_every_cache_endpoint(tmp_path, monkeypatch, endpoint: str) -> None:
+    """The same endpoint with a rendered key stays quiet, so the rule is not blanket."""
+    ghost = tmp_path / "ghost.yml"
+    _ghost_cache(ghost, endpoint, _RENDERED_KEY)
+    monkeypatch.setattr("tests.workflows._cache_keys.cache_documents", lambda: (ghost,))
+    assert not list(find_unrendered_cache_keys())

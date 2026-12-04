@@ -2,11 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from pathlib import Path
 
 from tests._ci_contract import REPORTING_JOBS
-from tests.workflows._model import Job, Step, Workflow
+from tests.workflows._model import WORKFLOW_DIR, Job, Step, Workflow, parse_document
 from tests.workflows._policy import Finding, RuleId
+
+_DOOR_PREFIX = "$/"
+_FPGEN_INSTALL = "ensure_fpgen_model()"
+
+
+def _door_action_path(uses: str) -> Path | None:
+    """The composite action file a `$/.github/...` door step names, else None."""
+    if not uses.startswith(_DOOR_PREFIX):
+        return None
+    return WORKFLOW_DIR.parent.parent / uses[len(_DOOR_PREFIX) :] / "action.yml"
+
+
+def _installs_fpgen(action: Path) -> bool:
+    """True when the composite action still calls ensure_fpgen_model()."""
+    if not action.is_file():
+        return False
+    document, _ = parse_document(action)
+    runs = document.get("runs", {}) if isinstance(document, Mapping) else {}
+    steps = runs.get("steps", ()) if isinstance(runs, Mapping) else ()
+    return any(isinstance(step, Mapping) and _FPGEN_INSTALL in str(step.get("run") or "") for step in steps)
 
 
 def _checkout_steps(job: Job) -> list[Step]:
@@ -158,15 +179,30 @@ def ci_actionlint_hook(workflow: Workflow, job: Job) -> Iterator[Finding]:
 
 
 def ci_browser_fpgen_model(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """The run-tests door installs the pinned fpgen model before a browser run."""
     if workflow.stem != "ci" or job.key != "test-browser":
         return
-    if not any(step.uses and "run-tests" in step.uses for step in job.steps):
+    doors = [step for step in job.steps if step.uses and "run-tests" in str(step.uses)]
+    if len(doors) != 1:
+        return
+    door = doors[0]
+    action = _door_action_path(str(door.uses))
+    if action is None:
+        yield Finding(
+            RuleId.CI_BROWSER_FPGEN_MODEL.value,
+            workflow.stem,
+            job.key,
+            door.line,
+            f"{workflow.path}:{door.line}: test-browser door must be the local composite action",
+        )
+        return
+    if not _installs_fpgen(action):
         yield Finding(
             RuleId.CI_BROWSER_FPGEN_MODEL.value,
             workflow.stem,
             job.key,
             job.line,
-            f"{workflow.path}:{job.line}: test-browser job must call the run-tests door",
+            f"{action.parent.name}/{action.name}: the run-tests door never installs the pinned fpgen model",
         )
 
 
