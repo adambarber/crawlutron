@@ -23,6 +23,7 @@ from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.runtime import process_state
 from crawlutron.safety.bounded_io import BodyTooLarge, read_capped_async
+from crawlutron.storage.ids import new_handle_hex
 from crawlutron.transport.http_client_pool import get_async_http_client
 from crawlutron.transport.timeouts import Timeouts
 from crawlutron.transport.transport import FetchRequest
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 _SIGNATURE_HEADER = "X-Crawlutron-Webhook-Signature"
 _TIMESTAMP_HEADER = "X-Crawlutron-Webhook-Timestamp"
+_DELIVERY_HEADER = "X-Crawlutron-Webhook-Delivery"
 
 _WEBHOOK_MAX_ATTEMPTS_DEFAULT = 3
 _WEBHOOK_BACKOFF_MS_DEFAULT = 200
@@ -122,14 +124,20 @@ async def deliver_pinned_webhook(
     payload_bytes: bytes,
     *,
     host_policy: HostPolicy,
+    delivery_id: str | None = None,
 ) -> None:
     """POST ``payload_bytes`` to ``webhook_url`` with DNS-rebinding safety.
+
     Raises :class:`DeliveryFailed` on a non-2xx so the retry loop can act on it.
+    The delivery id is stable across retries: minted once by the funnel.
     """
     # one place) rather than urlparse/check inline -- manual composition is the
     # shape that produced the redirect findings, and this closes validation's window.
     normalized = NormalizedUrl(webhook_url, policy=host_policy)
-    request_headers = {"Content-Type": "application/json"}
+    request_headers = {
+        "Content-Type": "application/json",
+        _DELIVERY_HEADER: delivery_id or new_handle_hex(),
+    }
     secret = webhook_secret()
     if secret:
         # wall: the HMAC replay window is the receiver's wall clock.
@@ -259,8 +267,9 @@ async def post_webhook(
     payload: Mapping[str, object],
 ) -> None:
     """POST a webhook (admitted, HMAC-signed, size-capped) with backoff retries.
-    Best-effort: nothing raises -- a lost callback is logged, so it cannot corrupt
-    an already-recorded outcome; admission lived in the target's constructor.
+
+    At-least-once: a retry re-sends one delivery with the same id; a lost callback
+    is logged rather than raised, so it cannot corrupt an already-recorded outcome.
     """
     webhook_url = target.delivery_url()
     try:
@@ -285,9 +294,15 @@ async def post_webhook(
         )
         return
     attempts = webhook_max_attempts()
+    delivery_id = new_handle_hex()
     for attempt in range(attempts):
         try:
-            await deliver_pinned_webhook(webhook_url, payload_bytes, host_policy=target.target.policy)
+            await deliver_pinned_webhook(
+                webhook_url,
+                payload_bytes,
+                host_policy=target.target.policy,
+                delivery_id=delivery_id,
+            )
             return
         except Exception as exc:
             if not _should_retry(exc, attempt, attempts):

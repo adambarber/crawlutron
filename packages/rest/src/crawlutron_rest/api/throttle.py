@@ -305,7 +305,9 @@ class Throttle(MeterLedger):
                 None,
             )
             if lru is None:
-                return
+                # Every bucket still cools: the cap still binds, so give up the
+                # soonest-expiring cooldown rather than grow an attacker-driven map.
+                lru = min(self._kv_buckets, key=lambda k: self._kv_buckets[k].cooldown_until)
             del self._kv_buckets[lru]
 
     def _kv_record_into(self, bucket: _KeyBucket, now: float) -> None:

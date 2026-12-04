@@ -62,3 +62,25 @@ async def test_the_robots_arm_meters_a_live_caller_without_refusing(monkeypatch)
     body = response.json()
     assert response.status_code == 200, response.text
     assert body["checks"]["robots"] is None, body
+
+
+async def test_a_bare_app_answers_the_pure_arm_without_a_quota_port():
+    """The pure arm resolves no store: an app missing the quota port answers it.
+
+    The metered arm still fails closed on the missing port, so the lazy resolve
+    narrows nothing beyond the arm that actually needs the seams.
+    """
+    from httpx import ASGITransport, AsyncClient
+
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_rest.api.admit_router import router as admit_router
+    from crawlutron_rest.api.dependencies import get_settings
+    from tests._app_harnesses import harness_app
+
+    app = harness_app(admit_router)
+    del app.state.caller_quota_admission
+    app.dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping({})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/v1/admit", json={"url": "https://example.com/"})
+    assert response.status_code == 200, response.text
+    assert response.json()["admitted"] is True

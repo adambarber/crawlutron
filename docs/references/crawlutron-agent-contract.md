@@ -210,6 +210,13 @@ logical request. Configure `CRAWLUTRON_WEBHOOK_SECRET` in every deployment so ha
 are not predictable. There is no server-side token state and no retention window: the
 caller owns the token and keeps it for as long as a retry remains possible.
 
+## Webhook Delivery Guarantee
+
+Webhook callbacks are **at-least-once**: a transient status or transport error is
+retried, so a receiver may see the same payload more than once. Every attempt of
+one delivery carries the same `X-Crawlutron-Webhook-Delivery` header (32 hex
+characters, minted once per delivery) — dedupe on that header, not on the payload.
+
 ## Diagnostics Interpretation
 
 `diagnostics` is structured metadata for operators and caller-owned crawl

@@ -745,6 +745,7 @@ graph LR
     service_webhooks --> models_webhook_target
     service_webhooks --> runtime_process_state
     service_webhooks --> safety_bounded_io
+    service_webhooks --> storage_ids
     service_webhooks --> transport_http_client_pool
     service_webhooks --> transport_timeouts
     service_webhooks --> transport_transport
@@ -1440,7 +1441,9 @@ graph LR
     api_admit_router --> service_admit_endpoint
     api_admit_router --> api__depends_singletons
     api_admit_router --> api_caller_auth
+    api_admit_router --> api_dependencies
     api_admit_router --> api_route_layer
+    api_admit_router --> fastapi
     api_caller_auth --> models_caller_identity
     api_caller_auth --> models_error_response
     api_caller_auth --> runtime_metrics

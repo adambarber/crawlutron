@@ -10,18 +10,16 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
 from crawlutron_rest.api.route_layer import (
-    ADMIN_GUARD_NAME,
-    GUARD_NAME,
     LAYER_EXEMPT_RATCHET,
-    OPERATOR_GUARD_NAME,
+    LAYER_GUARDS,
 )
 from tests.invariants._route_layer_helpers import _offender_module
 
-_LAYER_GUARDS = frozenset({GUARD_NAME, ADMIN_GUARD_NAME, OPERATOR_GUARD_NAME})
 _IDENTITY_DOOR = "get_caller_identity"
 
-#: Declared-exempt (method, path) doors, ratified by the boot validator.
-_EXEMPT_DOORS = frozenset((row.method, row.path.split(":")[0]) for row in LAYER_EXEMPT_RATCHET)
+#: Declared-exempt (method, path) doors, ratified by the boot validator. A
+#: conditioned row keeps its condition, so it can never exempt a whole route.
+_EXEMPT_DOORS = frozenset((row.method, row.path) for row in LAYER_EXEMPT_RATCHET)
 
 
 def _guard_names(route: APIRoute) -> set[str]:
@@ -35,7 +33,7 @@ def _guard_names(route: APIRoute) -> set[str]:
 
 def _route_is_layer_guarded(route: APIRoute) -> bool:
     """Whether the route's dependency set includes a layer guard."""
-    return bool(_guard_names(route) & _LAYER_GUARDS)
+    return bool(_guard_names(route) & LAYER_GUARDS)
 
 
 def _route_authenticates_in_handler(route: APIRoute) -> bool:

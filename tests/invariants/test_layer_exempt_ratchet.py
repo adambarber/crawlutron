@@ -91,13 +91,8 @@ def _walk_served(visit: Callable[[object], None], *, include_foreign: bool = Fal
     walk(app.router.routes)
 
 
-async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: ExemptRow) -> RuntimeError:
-    """Boot with `row` added to the ratchet and close the stores the refusal opened."""
-    monkeypatch.setattr(
-        _route_layer_module,
-        "LAYER_EXEMPT_RATCHET",
-        LAYER_EXEMPT_RATCHET + (row,),
-    )
+async def _refuse_boot(monkeypatch: pytest.MonkeyPatch) -> RuntimeError:
+    """Boot under the applied monkeypatch expecting a refusal; close what it opened."""
     built: list[FastAPI] = []
     validate = _boot_module.validate_exempt_routes
 
@@ -113,19 +108,33 @@ async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: Exe
     return exc_info.value
 
 
+async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: ExemptRow) -> RuntimeError:
+    """Boot with `row` added to the ratchet and close the stores the refusal opened."""
+    monkeypatch.setattr(
+        _route_layer_module,
+        "LAYER_EXEMPT_RATCHET",
+        LAYER_EXEMPT_RATCHET + (row,),
+    )
+    return await _refuse_boot(monkeypatch)
+
+
+def _route_key(row: ExemptRow) -> tuple[str, str]:
+    """The (method, path) a row names; the condition half is never discarded."""
+    return row.method, row.path
+
+
 def test_exempt_rows_match_real_routes():
     """A stale exemption row (renamed or deleted route) fails the gate."""
     routes = _guarded_keys() | _served_routes()
     for row in LAYER_EXEMPT_RATCHET:
-        path = row.path.split(":")[0]
-        key = (row.method, path)
+        key = (row.method, row.path.partition(":")[0])
         assert key in routes, f"exempt row {key} no longer matches a served route"
 
 
 def test_exempt_ratchet_never_increases():
     """The pinned literal only moves down, in the commit that earns it."""
-    assert len(LAYER_EXEMPT_RATCHET) == 6, (
-        "LAYER_EXEMPT_RATCHET is pinned at 6; adding a row demands the owner "
+    assert len(LAYER_EXEMPT_RATCHET) == 5, (
+        "LAYER_EXEMPT_RATCHET is pinned at 5; adding a row demands the owner "
         "accept the row's justification in the same commit and lower/raise this "
         "literal deliberately -- an uncommented bump is the evasion this test exists for"
     )
@@ -137,7 +146,7 @@ def test_every_served_route_is_guarded_or_exempt():
     through the anonymous bucket, so this unconditional assertion is the converse guard.
     """
     guarded = _guarded_keys()
-    exempt = {(row.method, row.path.split(":")[0]) for row in LAYER_EXEMPT_RATCHET}
+    exempt = {_route_key(row) for row in LAYER_EXEMPT_RATCHET}
     anonymous = {(row.method, row.path) for row in ANONYMOUS_METERED}
     # Starlette derives HEAD from every GET route, so HEAD mirrors GET here.
     raw = _served_routes()
@@ -236,7 +245,7 @@ async def test_declared_exempt_routes_are_credential_free():
     """Every declared exemption row answers without a caller credential."""
     async with serve_fresh_app() as (_, client):
         for row in LAYER_EXEMPT_RATCHET:
-            path = row.path.split(":")[0]
+            path = row.path.partition(":")[0]
             if row.method == "post":
                 response = await client.post(path, json={"url": "https://example.com/"})
             else:
@@ -249,3 +258,42 @@ async def test_non_exempt_served_route_refuses_anonymous_callers():
     async with serve_fresh_app() as (_, client):
         response = await client.post("/v1/keys")
     assert response.status_code == 401, response.text
+
+
+async def test_boot_refuses_an_operator_condition_on_the_metrics_door(monkeypatch):
+    """The soft operator gate refuses a credential-free caller, so naming it is
+    no exemption: `/metrics` declares no row and planting one refuses boot."""
+    row = ExemptRow(
+        "get",
+        "/metrics:operator_guard",
+        "the metrics door behind the soft operator gate, planted to prove the carve-out is gone",
+    )
+    exc = await _declare_exempt_row_and_boot(monkeypatch, row)
+    message = str(exc)
+    assert "GET /metrics" in message, message
+    assert "a condition cannot narrow an exemption" in message, message
+
+
+async def test_boot_refuses_a_layer_guard_name_the_module_does_not_export(monkeypatch):
+    """A typo'd LAYER_GUARDS entry cannot silently drop that guard's refusal power."""
+    names = frozenset({*_route_layer_module.LAYER_GUARDS, "no_such_guard"})
+    monkeypatch.setattr(_route_layer_module, "LAYER_GUARDS", names)
+    exc = await _refuse_boot(monkeypatch)
+    assert "no_such_guard" in str(exc)
+
+
+async def test_boot_refuses_a_conditional_exemption_on_a_guarded_route(monkeypatch):
+    """A row that narrows a hard guard by condition is judged against the WHOLE route.
+
+    `/v1/admit:guard_request` names the guard the route actually carries; the
+    condition cannot narrow it into an exemption.
+    """
+    row = ExemptRow(
+        "post",
+        "/v1/admit:guard_request",
+        "the PURE base check is I/O-free by construction; the robots arm meters",
+    )
+    exc = await _declare_exempt_row_and_boot(monkeypatch, row)
+    message = str(exc)
+    assert "POST /v1/admit:guard_request" in message, message
+    assert "a condition cannot narrow an exemption" in message, message

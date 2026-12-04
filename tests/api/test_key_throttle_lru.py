@@ -69,3 +69,23 @@ def test_red_quiescent_garbage_evicts_before_an_active_victim():
     # The fresh bucket was the eviction victim (re-record needs full ladder).
     throttle.record_failure(fresh)
     throttle.check(fresh)
+
+
+def test_red_the_ledger_never_exceeds_its_cap_when_every_bucket_cools():
+    """A cap is a cap: at 1024 cooling buckets the ledger still mints in place.
+
+    The scan skips cooling buckets on purpose, so with every bucket cooling the
+    soonest-expiring cooldown is given up and the mint never grows the map.
+    """
+    throttle = Throttle()
+
+    for index in range(1024):
+        key = f"ck_{index:016x}.cooling"
+        for _ in range(Throttle.MAX_FAILURES):
+            throttle.record_failure(key)
+    assert throttle.residence() == 1024
+
+    for index in range(200):
+        throttle.record_failure(f"ck_{4000 + index:016x}.flood-{index}")
+
+    assert throttle.residence() == 1024, f"the ledger grew to {throttle.residence()} past its cap"

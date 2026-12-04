@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
-__all__ = ["harness_app", "mount_concurrency_tracker", "mounted_app"]
+__all__ = ["admit_app", "harness_app", "mount_concurrency_tracker", "mounted_app"]
 
 
 def harness_app(*routers, safety_stack: bool = True) -> FastAPI:
@@ -33,6 +33,17 @@ def mounted_app(client) -> FastAPI:
     """The ASGI app behind an httpx client built over an ASGI transport."""
     app = getattr(client._transport, "app", None)
     assert app is not None, "the client must ride an ASGI transport carrying an app"
+    return app
+
+
+def admit_app(settings=None) -> FastAPI:
+    """The /v1/admit-only harness app: the admit router over the safety stack."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_rest.api.admit_router import router as admit_router
+    from crawlutron_rest.api.dependencies import get_settings
+
+    app = harness_app(admit_router)
+    app.dependency_overrides[get_settings] = lambda: settings or CrawlerSettings.from_mapping({})
     return app
 
 

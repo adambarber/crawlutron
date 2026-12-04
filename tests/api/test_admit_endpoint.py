@@ -19,7 +19,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from crawlutron.config.settings import CrawlerSettings
-from tests._app_harnesses import harness_app
+from tests._app_harnesses import admit_app
 from tests.chokepoint_paths import SAFE_URL_ROOT
 
 if TYPE_CHECKING:
@@ -35,12 +35,7 @@ async def serve_admit(app: FastAPI) -> AsyncGenerator[AsyncClient]:
 
 
 def _admit_app(settings: CrawlerSettings | None = None) -> FastAPI:
-    from crawlutron_rest.api.admit_router import router as admit_router
-    from crawlutron_rest.api.dependencies import get_settings
-
-    app = harness_app(admit_router)
-    app.dependency_overrides[get_settings] = lambda: settings or CrawlerSettings.from_mapping({})
-    return app
+    return admit_app(settings)
 
 
 @pytest.fixture
