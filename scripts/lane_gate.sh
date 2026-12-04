@@ -17,7 +17,12 @@ db, target = sys.argv[1], int(sys.argv[2])
 LEDGER = "plugin:" + "dynamic-task".encode("utf-16-be").hex() + ":ledger/"
 #: The store shape this gate understands: the kv door and the record field it counts on.
 TABLE, COLUMNS, FIELD = "kv", ("key", "value"), "state"
+#: Lifecycle kinds describe a task and must carry the lifecycle column.
+TASK_KINDS = frozenset({"active", "retained"})
+#: Token kinds are delivery and intent bookkeeping, not tasks, so they carry no lifecycle.
+TOKEN_KINDS = frozenset({"delivered", "intent"})
 ACTIVE = frozenset({"active", "running"})
+HEXDIGITS = frozenset("0123456789abcdef")
 
 
 def fail(reason: str) -> int:
@@ -46,6 +51,16 @@ def _schema(conn: sqlite3.Connection) -> tuple[str, ...] | str:
     return columns
 
 
+def _kind(key: str) -> str:
+    """The record kind, taken from its own segment rather than the key's whole shape."""
+    segments = [segment for segment in key[len(LEDGER) :].split("/") if segment]
+    if segments and segments[0][:1] == "v" and segments[0][1:].isdigit():
+        segments = segments[1:]
+    if segments and len(segments[0]) >= 32 and set(segments[0]) <= HEXDIGITS:
+        segments = segments[1:]
+    return segments[0] if segments else "?"
+
+
 try:
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5.0)
     schema = _schema(conn)
@@ -59,7 +74,7 @@ except (sqlite3.Error, OSError) as exc:
     raise SystemExit(fail(f"cannot read the task ledger in {db}: {exc}")) from exc
 
 active: list[str] = []
-fields: set[str] = set()
+tasks = 0
 for key, value in rows:
     try:
         record = _record(value)
@@ -67,29 +82,35 @@ for key, value in rows:
         record = None
     if record is None:
         raise SystemExit(fail(f"unreadable ledger record {key.rsplit('/', 1)[-1]}"))
-    fields.update(record)
-    if "/active/" not in key:
+    kind = _kind(key)
+    if kind in TOKEN_KINDS:
         continue
+    if kind not in TASK_KINDS:
+        raise SystemExit(
+            fail(
+                f"ledger record {key.rsplit('/', 1)[-1]} is not an active task: "
+                f"unrecognised record kind {kind!r}; it carries columns {sorted(record)}"
+            )
+        )
     if FIELD not in record:
         raise SystemExit(
             fail(
-                f"expected the {FIELD!r} column in ledger record "
-                f"{key.rsplit('/', 1)[-1]}; found columns {sorted(record)}"
+                f"ledger record {key.rsplit('/', 1)[-1]} is not an active task: "
+                f"kind {kind!r} carries columns {sorted(record)} and no {FIELD!r} column"
             )
         )
-    if record[FIELD] in ACTIVE:
+    tasks += 1
+    state = record[FIELD]
+    if isinstance(state, str) and state.strip().lower() in ACTIVE:
         active.append(str(record.get("agentLabel") or record.get("agentName") or "?"))
 
-if rows and FIELD not in fields:
-    raise SystemExit(
-        fail(f"expected the {FIELD!r} column in the ledger records; found columns {sorted(fields)}")
-    )
-
 shape = f"schema verified: {TABLE}[{', '.join(schema)}]"
-if rows:
-    shape += f" · lifecycle column {FIELD!r} · {len(rows)} ledger rows"
-else:
+if not rows:
     shape += " · 0 ledger rows (nothing to check the lifecycle column on)"
+elif tasks:
+    shape += f" · lifecycle column {FIELD!r} · {tasks} task records"
+else:
+    shape += f" · {len(rows)} ledger rows, none of them task records"
 print(f"lane-gate: {len(active)}/{target} active ({shape})")
 if len(active) < target:
     print("lane-gate: FREE SLOTS — " + (", ".join(sorted(active)) or "none active"))
