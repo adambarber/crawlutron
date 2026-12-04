@@ -63,12 +63,12 @@ pytest a second time. Coverage is a
 gate, not the safety boundary; the boundary stays the invariant suite and
 the fail-closed SSRF/auth guards.
 
-## Migration coverage discount (#1715)
+## Migration coverage is measured (#1785)
 
-Yoyo loads each migration via `importlib.util.spec_from_file_location` plus
-`spec.loader.exec_module`, outside the tracer, so ~103 genuinely-executed
-migration statements sit outside the global coverage figure and are excluded
-from every floor. `tests/invariants/test_migration_coverage_discount.py`
-pins this: measured migration coverage is 0%, and it reds if the migrations
-directory empties or `tests/test_migrations.py` stops applying schemas. If a
-future change makes migrations measurable, delete this discount and the gate.
+Yoyo names each migration module after its absolute path, so a package-name source
+never matched one and migrations measured 0% while reading like unexecuted code.
+`[tool.coverage.run].source` now carries the migration dir, derived from the uv
+members by `scripts/coverage_source_pkgs.py` and pinned by a config rule.
+`tests/invariants/test_migration_coverage_measured.py` holds the line: an applied
+migration reports its real lines, a partly-applied one reports a value strictly
+between 0 and 100, and a migration the run never applied still reports 0%.

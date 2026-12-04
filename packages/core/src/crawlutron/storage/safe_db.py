@@ -162,6 +162,11 @@ def txn_write(conn: sqlite3.Connection, *, owner: str = "") -> Generator[None]:
     depth = getattr(_WRITE_TXN, "depth", 0)
     if depth > 0:
         raise WriteRejected("second concurrent write transaction on this thread")
+    # A leaked read-only flag is fail-closed: refuse the write rather than clear
+    # it, so a write can never defeat a read door that still holds the connection.
+    flag = cast(tuple[int], _exec(conn, "PRAGMA query_only").fetchone())
+    if flag[0] != 0:
+        raise WriteRejected(f"connection {conn!r} is read-only; PRAGMA query_only leaked on")
     state.active = True
     state.owner = owner
     state.statements = set()
@@ -269,6 +274,20 @@ def txn_read(
 
 
 @contextmanager
+def _read_only(conn: sqlite3.Connection) -> Generator[None]:
+    """Refuse writes on this connection for one read transaction.
+
+    The flag is cleared on every exit path, so a refused write or a raising body
+    can never leave the connection read-only.
+    """
+    _exec(conn, "PRAGMA query_only=ON")
+    try:
+        yield
+    finally:
+        _exec(conn, "PRAGMA query_only=OFF")
+
+
+@contextmanager
 def _read_fresh(
     conn: sqlite3.Connection,
     owner: str,
@@ -290,7 +309,7 @@ def _read_fresh(
     if context is not None:
         conn.row_factory = counting_row_factory
     try:
-        with _transaction(conn, "BEGIN DEFERRED", state=None):
+        with _read_only(conn), _transaction(conn, "BEGIN DEFERRED", state=None):
             yield
     finally:
         if context is not None:

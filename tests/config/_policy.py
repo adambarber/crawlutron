@@ -10,6 +10,7 @@ class RuleId(StrEnum):
     CODECOV_COMPONENTS = "codecov-components"
     CODECOV_INFORMATIONAL = "codecov-informational"
     COVERAGE_SOURCE_PKGS = "coverage-source-pkgs"
+    COVERAGE_SOURCE_DIRS = "coverage-source-dirs"
     COVERAGE_MEASURE_ONCE = "coverage-measure-once"
     RUFF_KNOWN_FIRST_PARTY = "ruff-known-first-party"
     PRECOMMIT_HOOK_SURFACE = "precommit-hook-surface"
