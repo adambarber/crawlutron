@@ -52,6 +52,12 @@ _SECRET_NAME_SUBSTRINGS = (
 
 _REDACTED = "[REDACTED]"
 
+#: Path segments naming a webhook endpoint; everything after one is the credential
+#: (#1815): Slack /services, Discord /api/webhooks, Teams /webhookb2, Mattermost /hooks.
+_WEBHOOK_PATH_MARKERS = frozenset(
+    {"services", "hooks", "webhook", "webhooks", "webhookb2", "incomingwebhook"}
+)
+
 
 def redacted_marker() -> str:
     """The one mask literal, as a delegation door for serializers (#660)."""
@@ -110,11 +116,24 @@ def _masked_netloc(netloc: str) -> str:
     return f"{_REDACTED}@{hostport}"
 
 
-def redact_url(url: str) -> str:
-    """The log-safe form of ``url``: userinfo and secret query values masked.
+def _masked_path(path: str) -> str:
+    """The path with every segment after a webhook-endpoint marker masked.
 
-    Total, never raising: a URL that cannot be split returns fully masked. The
-    fragment is dropped entirely: the client never sends it.
+    A webhook's credential is in the PATH, which the query vocabulary never
+    reaches; the marker segment survives so the log stays diagnosable.
+    """
+    segments = path.split("/")
+    for index, segment in enumerate(segments[:-1]):
+        if segment.split(";")[0].lower() in _WEBHOOK_PATH_MARKERS:
+            return "/".join([*segments[: index + 1], _REDACTED])
+    return path
+
+
+def redact_url(url: str) -> str:
+    """The log-safe form: userinfo, secret query values and webhook path masked.
+
+    Total, never raising: a URL that cannot be split returns fully masked, and the
+    fragment is dropped because the client never sends it.
     """
     try:
         parts = urlsplit(url)
@@ -125,7 +144,7 @@ def redact_url(url: str) -> str:
     masked_query = _redact_query(parts.query)
     netloc = _masked_netloc(parts.netloc)
     suffix = f"?{masked_query}" if masked_query else ""
-    return f"{parts.scheme}://{netloc}{parts.path}{suffix}"
+    return f"{parts.scheme}://{netloc}{_masked_path(parts.path)}{suffix}"
 
 
 def _log_safe(text: str) -> str:

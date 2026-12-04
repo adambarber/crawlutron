@@ -32,9 +32,12 @@ async def _raise(*args, **kwargs):
     raise RuntimeError("the crawl raised")
 
 
+from tests._log_payloads import emitted
+
+
 def _assert_no_secret_in_any_record(caplog):
     for record in caplog.records:
-        assert "secret" not in str(record.__dict__), record.getMessage()
+        assert "secret" not in emitted(record), record.getMessage()
 
 
 async def test_the_check_failure_sink_emits_the_redacted_url(caplog, watch_store, monkeypatch):
