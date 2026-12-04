@@ -4,6 +4,7 @@ stays legal, so caller growth cannot red -- the only red is a second implementat
 """
 
 import ast
+from functools import cache
 from pathlib import Path
 
 from tests._walk_primitives import string_constants
@@ -11,6 +12,9 @@ from tests.chokepoint_paths import APP_ROOTS, REPO_ROOT
 
 #: The one sanctioned home for masking implementation (safe_url owns redaction).
 HOME = Path("packages/safe-url/src/safe_url/url_redaction.py")
+
+#: The import name callers reach the home module by (``safe_url.url_redaction``).
+HOME_MODULE = f"{HOME.parent.name}.{HOME.stem}"
 
 #: String-literal markers that betray a masking implementation.
 MASKING_MARKERS = ("[REDACTED]", "[unparseable-webhook-url]")
@@ -27,6 +31,7 @@ _SPLIT_BOUNDS = ("?", "&", ";", "#")  # boundaries a branchless splitter cuts on
 
 
 def _masking_violations(path: Path, tree: ast.AST) -> list[str]:
+    bindings = _home_bindings(tree)
     findings: list[str] = []
     for lineno, value in string_constants(tree):
         if any(marker in value for marker in MASKING_MARKERS):
@@ -34,18 +39,67 @@ def _masking_violations(path: Path, tree: ast.AST) -> list[str]:
         if _PARAM_SPAN_TOKEN in value and "=" in value:
             findings.append(f"{path}:{lineno} secret-param span pattern {value!r}")
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _has_own_masking_logic(node):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _has_own_masking_logic(
+            node, bindings
+        ):
             findings.append(f"{path}:{node.lineno} {node.name}() carries its own masking logic")
     return findings
 
 
-def _has_own_masking_logic(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+@cache
+def _home_function_names() -> frozenset[str]:
+    """The function names the home module itself defines: a delegate is an identity."""
+    module = ast.parse((REPO_ROOT / HOME).read_text(encoding="utf-8"))
+    return frozenset(
+        node.name for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    )
+
+
+def _home_bindings(tree: ast.AST) -> tuple[frozenset[str], frozenset[str]]:
+    """``(module handles, function names)`` this module binds to the home module."""
+    modules: set[str] = set()
+    functions: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == HOME_MODULE:
+            functions.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module == HOME.parent.name:
+            modules.update(alias.asname or alias.name for alias in node.names if alias.name == HOME.stem)
+        elif isinstance(node, ast.Import):
+            modules.update(
+                alias.asname or alias.name.split(".", 1)[0]
+                for alias in node.names
+                if alias.name == HOME_MODULE
+            )
+    return frozenset(modules), frozenset(functions)
+
+
+def _delegates_to_home(
+    func: ast.FunctionDef | ast.AsyncFunctionDef, bindings: tuple[frozenset[str], frozenset[str]]
+) -> bool:
+    """True when the body CALLS a home function; a mere mention excuses nothing."""
+    modules, bound = bindings
+    shipped = _home_function_names()
+    for node in ast.walk(ast.Module(body=func.body, type_ignores=[])):
+        if not isinstance(node, ast.Call):
+            continue
+        callee = node.func
+        if isinstance(callee, ast.Name) and callee.id in bound:
+            return True
+        if isinstance(callee, ast.Attribute) and callee.attr in shipped:
+            root: ast.expr = callee.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if isinstance(root, ast.Name) and root.id in modules:
+                return True
+    return False
+
+
+def _has_own_masking_logic(
+    func: ast.FunctionDef | ast.AsyncFunctionDef, bindings: tuple[frozenset[str], frozenset[str]]
+) -> bool:
     """True when the body itself masks: returns/yields a mask, substitutes one,
     or split-rebuilds with a mask abbreviation; delegating to the home is legal."""
-    calls_home = any(
-        "url_redaction" in ast.unparse(stmt) for stmt in ast.walk(ast.Module(body=func.body, type_ignores=[]))
-    )
-    if calls_home:
+    if _delegates_to_home(func, bindings):
         return False
     return _returns_mask(func) or _split_rebuild_mask(func) or _substitutes_mask(func)
 
@@ -149,4 +203,23 @@ def test_three_innocent_names_all_red():
 def test_decoy_mention_only_stays_green():
     """Merely mentioning a secret (pass-through) is not masking -> green (#1682)."""
     src = "def pass_through(secret_value):\n    return secret_value\n"
+    assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_a_home_mention_beside_a_mask_still_reds() -> None:
+    """Importing the home is not delegating to it (#1880): the body still masks in place."""
+    src = 'def mask_url(u):\n    import safe_url.url_redaction\n    return u.replace("secret", "***")\n'
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert any("mask_url" in v for v in violations), "a home import must not excuse an in-place mask"
+
+
+def test_a_qualified_delegate_stays_green() -> None:
+    """A module-handle call into the home is pure delegation, so it stays green."""
+    src = "from safe_url import url_redaction\ndef mask_url(u):\n    return url_redaction.redact_url(u)\n"
+    assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_an_aliased_delegate_stays_green() -> None:
+    """A function imported under another name is still the home function by identity."""
+    src = "from safe_url.url_redaction import redact_url as scrub\ndef mask_url(u):\n    return scrub(u)\n"
     assert _masking_violations(Path("probe.py"), ast.parse(src)) == []

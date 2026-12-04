@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+from functools import cache
 
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
@@ -46,8 +47,8 @@ def _module_strings(tree: ast.Module) -> dict[str, str]:
 def _skip_paths(tree: ast.Module) -> list[tuple[int, str]]:
     """``(line, path)`` for every path a rule's ``skip``/``excludes`` spells.
 
-    Inline literals and module-level constants both resolve, so a hand-built row
-    cannot hide behind a name.
+    Inline literals, module-level constants and f-string rows all resolve, so a
+    hand-built row cannot hide behind a name; no row is dropped by its shape.
     """
     constants = _module_strings(tree)
     rows: list[tuple[int, str]] = []
@@ -55,14 +56,86 @@ def _skip_paths(tree: ast.Module) -> list[tuple[int, str]]:
         if not isinstance(node, ast.Call):
             continue
         for keyword in node.keywords:
-            if keyword.arg not in _SKIP_KEYWORDS:
-                continue
-            for inner in ast.walk(keyword.value):
-                if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
-                    rows.append((keyword.value.lineno, inner.value))
-                elif isinstance(inner, ast.Name) and inner.id in constants:
-                    rows.append((keyword.value.lineno, constants[inner.id]))
-    return [(line, entry) for line, entry in rows if "/" in entry]
+            if keyword.arg in _SKIP_KEYWORDS:
+                rows.extend(_rows_from(keyword.value, constants))
+    return rows
+
+
+def _rows_from(value: ast.expr, constants: dict[str, str]) -> list[tuple[int, str]]:
+    """Every row one ``skip``/``excludes`` value spells, one per comprehension item."""
+    rows: list[tuple[int, str]] = []
+    for binding in _comprehension_bindings(value):
+        stack: list[ast.expr] = [value]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.JoinedStr):
+                rows.extend(_joined_rows(node, {**constants, **binding}))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                rows.append((node.lineno, node.value))
+            elif isinstance(node, ast.Name) and node.id in {**constants, **binding}:
+                rows.append((node.lineno, {**constants, **binding}[node.id]))
+            else:
+                stack.extend(child for child in ast.iter_child_nodes(node) if isinstance(child, ast.expr))
+    return rows
+
+
+def _comprehension_bindings(value: ast.expr) -> list[dict[str, str]]:
+    """The literal values a comprehension binds, one mapping per iteration."""
+    bindings: list[dict[str, str]] = [{}]
+    for node in ast.walk(value):
+        if not isinstance(node, ast.comprehension) or not isinstance(node.target, ast.Name):
+            continue
+        items = [
+            element.value
+            for element in ast.walk(node.iter)
+            if isinstance(element, ast.Constant) and isinstance(element.value, str)
+        ]
+        if items:
+            bindings = [{**binding, node.target.id: item} for binding in bindings for item in items]
+    return bindings
+
+
+def _joined_rows(value: ast.JoinedStr, constants: dict[str, str]) -> list[tuple[int, str]]:
+    """An f-string is ONE row per format hole; an unresolvable hole is refused, never
+    dropped -- a row this sweep cannot name would be an unchecked exemption.
+    """
+    rows: list[tuple[int, str]] = []
+    prefix = ""
+    for index, part in enumerate(value.values):
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            prefix += part.value
+        elif isinstance(part, ast.FormattedValue):
+            hole = part.value
+            name = constants.get(hole.id) if isinstance(hole, ast.Name) else None
+            if name is None:
+                raise AssertionError(
+                    f"line {value.lineno}: an f-string exemption row has a hole "
+                    f"({ast.unparse(hole)}) this sweep cannot resolve to a literal"
+                )
+            tail = value.values[index + 1] if index + 1 < len(value.values) else None
+            after = tail.value if isinstance(tail, ast.Constant) and isinstance(tail.value, str) else ""
+            rows.append((value.lineno, f"{prefix}{name}{after}"))
+    return rows
+
+
+def _resolves(entry: str, root: pathlib.Path) -> bool:
+    """A row names a real target: repo-relative with a separator, else a basename.
+
+    A basename row is still an exemption (``skip={"gone.py"}``), so it is
+    existence-checked against the tree rather than dropped (#1880).
+    """
+    target = entry.rstrip("/")
+    if (root / target).exists():
+        return True
+    if "/" in entry:
+        return False
+    return target in _basenames(root)
+
+
+@cache
+def _basenames(root: pathlib.Path) -> frozenset[str]:
+    """Every python file name under ``root``: what a basename-only row may name."""
+    return frozenset(path.name for path in discovered_files(root, "*.py"))
 
 
 def _rule_modules() -> tuple[pathlib.Path, ...]:
@@ -72,7 +145,7 @@ def _rule_modules() -> tuple[pathlib.Path, ...]:
 
 def _missing(entries: tuple[str, ...], root: pathlib.Path) -> list[str]:
     """Entries naming a path that does not exist under ``root``."""
-    return [entry for entry in entries if not (root / entry.rstrip("/")).exists()]
+    return [entry for entry in entries if not _resolves(entry, root)]
 
 
 def test_layer_exemptions_name_real_files() -> None:
@@ -89,7 +162,7 @@ def test_every_rule_skip_names_a_real_path() -> None:
         f"{path.relative_to(REPO_ROOT).as_posix()}:{line}: {entry}"
         for path in _rule_modules()
         for line, entry in _skip_paths(ast.parse(read_file_text(path)))
-        if not (REPO_ROOT / entry.rstrip("/")).exists()
+        if not _resolves(entry, REPO_ROOT)
     ]
     assert not offenders, "rule skips name paths that no longer exist:\n" + "\n".join(offenders)
 
@@ -98,6 +171,33 @@ def test_the_rule_sweep_reads_rows() -> None:
     """A sweep that finds nothing would pass vacuously; the live tree holds rows."""
     rows = [row for path in _rule_modules() for row in _skip_paths(ast.parse(read_file_text(path)))]
     assert len(rows) >= 5, f"the rule-skip sweep found {len(rows)} row(s); it must read the live rows"
+
+
+def test_the_sweep_reads_basename_rows_too() -> None:
+    """Both spellings are rows: a slashless exemption was dropped before the check."""
+    rows = [entry for path in _rule_modules() for _, entry in _skip_paths(ast.parse(read_file_text(path)))]
+    assert any("/" in entry for entry in rows), "no repo-relative row was read"
+    assert any("/" not in entry for entry in rows), "no basename row was read; the sweep dropped them"
+
+
+def test_a_phantom_basename_row_is_flagged(tmp_path: pathlib.Path) -> None:
+    """The bite: ``skip={"gone.py"}`` is an exemption too, and a phantom one reds."""
+    (tmp_path / "real.py").write_text("")
+    assert _missing(("real.py", "gone.py"), tmp_path) == ["gone.py"]
+
+
+def test_an_f_string_row_is_read_per_hole() -> None:
+    """The bite: an f-string row is one row per hole, not its literal fragments."""
+    source = (
+        'Rule(name="x", find=None, skip=frozenset(f"pkg/{name}.py" for name in ("a", "b")), summary="s")\n'
+    )
+    assert _skip_paths(ast.parse(source)) == [(1, "pkg/a.py"), (1, "pkg/b.py")]
+
+
+def test_a_basename_rule_skip_is_read() -> None:
+    """The bite: a slashless ``skip=`` row reaches the existence check."""
+    source = 'Rule(name="x", find=None, skip=frozenset({"gone.py"}), summary="s")\n'
+    assert _skip_paths(ast.parse(source)) == [(1, "gone.py")]
 
 
 def test_the_tables_are_read_not_empty() -> None:

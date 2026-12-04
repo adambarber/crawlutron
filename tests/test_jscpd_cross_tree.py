@@ -75,7 +75,10 @@ def test_jscpd_command_resolves_the_service_copy(monkeypatch) -> None:
         assert command[command.index("--threshold") + 1] == "0"
 
 
-@pytest.mark.parametrize("directory", ("packages/core", "tests", "scripts"))
+_CROSS_TREE_DIRS = tuple(dict.fromkeys(root for roots in gate.TREE_ROOTS.values() for root in roots))
+
+
+@pytest.mark.parametrize("directory", _CROSS_TREE_DIRS)
 def test_duplicate_in_each_service_tree_fails(monkeypatch, directory):
     _stub_report(
         monkeypatch,
