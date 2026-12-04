@@ -65,7 +65,7 @@ the repository. `AGENTS.md.example` remains the public template.
 
 ## Discovery rules this relies on (OpenCode 2)
 
-From `opencode.ai/docs/rules/`:
+From the OpenCode 2 instructions documentation:
 
 - `AGENTS.md` is discovered **from the workspace directory upward** to home or the project
   root — a worktree elsewhere never sees the parent's copy. That is the bug.
