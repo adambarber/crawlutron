@@ -6,8 +6,6 @@ import hashlib
 import io
 import os
 import pathlib
-import shutil
-import subprocess
 import tokenize
 import weakref
 from collections.abc import Callable, Sequence
@@ -15,6 +13,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Literal, overload
 
+from scripts.git_files import run_git
 from utils.paths import (
     ADMISSION_ROOT,
     APP_ROOT,
@@ -114,16 +113,11 @@ def discovered_files(
     if not (root / ".git").exists():
         selected = tuple(sorted(keep))
     else:
-        git = shutil.which("git") or "git"
-        result = subprocess.run(
-            [git, "-C", str(root), "ls-files", pattern],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
+        listed = run_git("ls-files", pattern, root=root)
+        if listed is None:
             selected = tuple(sorted(keep))
         else:
-            tracked = set(result.stdout.splitlines())
+            tracked = set(listed.decode().splitlines())
             selected = tuple(sorted(p for p in keep if p.relative_to(root).as_posix() in tracked))
     if include_content:
         return {path: path.read_text(encoding="utf-8") for path in selected}

@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import ast
-import json
 import pathlib
 import re
 import tempfile
 
 import pytest
-from pydantic import BaseModel
 
-from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.models.crawl_request import CrawlRequest
-from crawlutron.models.json_value import JsonValue
-from crawlutron.models.render_request import RenderRequest
+from scripts.git_files import run_git, tracked_paths
 from tests._workflow_documents import (
     _DOC_REFERENCE_EXCLUSIONS,
     _live_documents,
@@ -22,13 +17,14 @@ from tests._workflow_documents import (
 )
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree, discovered_files
+from tests.invariants._doc_json_examples import _doc_example_offenders
 from tests.invariants._env_knobs import _KNOB_PATTERN, _consumed_knobs
 from tests.rules import Direct, Rule
 
 _BACKTICKED_PATH = re.compile(
     # A directory must carry its trailing slash: an optional one would let bare prose such as ``and/or`` read
     # as a path claim, and a gate that reports noise gets disabled rather than obeyed.
-    r"^[\w][\w./-]*/[\w./-]*(?:/|(?:\.(?:py|md|toml|json|ya?ml|ini|cfg|txt|in|sh)(?::[\w.]+)?))$"
+    r"^[\w][\w./-]*/(?:[\w./-]*\.(?:py|md|toml|json|ya?ml|ini|cfg|txt|in|sh)(?::[\w.-]+)?)?$"
 )
 
 
@@ -38,18 +34,29 @@ _BACKTICKED_REPO_DOCUMENT = re.compile(r"^[\w][\w-]*\.md$")
 def _is_tree_path_claim(candidate: str) -> bool:
     """Whether a backticked span claims something exists in this repository.
 
-    A slash claims the tree; a bare basename does not. Bare ``.md`` is the
-    exception -- a renamed-document hole turned the gate's clean report false."""
+    A slash claims the tree; a bare basename does not; bare ``.md`` is the exception
+    (a renamed-document hole). A dot-prefixed span (``.venv/``) is a named known gap."""
     return bool(_BACKTICKED_PATH.match(candidate) or _BACKTICKED_REPO_DOCUMENT.match(candidate))
+
+
+def _claim_is_tracked(path: str, tracked: set[str]) -> bool:
+    """Whether a claim names a tracked file, or a directory holding at least one."""
+    if path.endswith("/"):
+        return any(name.startswith(path) for name in tracked)
+    return path in tracked
 
 
 def _broken_doc_reference_offenders(
     root: pathlib.Path = REPO_ROOT, documents: list[str] | None = None
 ) -> list[str]:
-    """Every repo path a live document tells a reader to open must exist.
+    """Every repo path a live document tells a reader to open must be git-tracked.
 
     Records of what was true legitimately cite deleted files -- exempted BY
-    NAME. The span must claim this tree's layout; the params enable a copy bite."""
+    NAME. The params enable a copy bite against a real scratch repository."""
+    tracked = set(tracked_paths(root))
+    if not tracked:
+        # An empty oracle would report every claim broken; say the oracle failed instead.
+        return [f"git tracks nothing under {root}, so no path claim can be checked"]
     offenders: list[str] = []
     contents = discovered_files(root, "*.md", include_content=True)
     for name in _live_documents() if documents is None else documents:
@@ -61,8 +68,9 @@ def _broken_doc_reference_offenders(
                 continue
             if not _is_tree_path_claim(candidate):
                 continue
-            if not (root / candidate.split(":")[0]).exists():
-                offenders.append(f"{name} points at `{candidate}`, which does not exist")
+            path = candidate.split(":")[0]
+            if not _claim_is_tracked(path, tracked):
+                offenders.append(f"{name} points at `{candidate}`, which git does not track")
     return offenders
 
 
@@ -305,45 +313,6 @@ DOC_SYMBOLS_RESOLVE_TO_DEFINITIONS = Rule(
 )
 
 
-_FENCED_JSON = re.compile(r"```json\n(.*?)```", re.DOTALL)
-
-
-def _classify_request_shape(payload: dict[str, JsonValue]) -> type[BaseModel] | None:
-    """The live model a JSON object claims to be, or None when it is not a request."""
-    if "strategies" in payload:
-        return CrawlPolicy
-    if "options" in payload and ("url" in payload or "urls" in payload):
-        return RenderRequest
-    if "url" in payload or "urls" in payload:
-        return CrawlRequest
-    return None
-
-
-def _doc_example_offenders(root: pathlib.Path = REPO_ROOT, documents: list[str] | None = None) -> list[str]:
-    """Every fenced request-payload example in a live doc must validate against its model.
-
-    Blocks that do not parse or do not name a request shape are skipped.
-    """
-    offenders: list[str] = []
-    contents = discovered_files(root, "*.md", include_content=True)
-    for name in _live_documents() if documents is None else documents:
-        document = root / name
-        for index, block in enumerate(_FENCED_JSON.findall(contents[document]), start=1):
-            try:
-                payload = json.loads(block)
-            except json.JSONDecodeError:
-                continue
-            model = _classify_request_shape(payload)
-            if model is None:
-                continue
-            try:
-                model.model_validate(payload)
-            except Exception as error:
-                first = str(error).split("\n")[0]
-                offenders.append(f"{name} json example #{index} is rejected by {model.__name__}: {first}")
-    return offenders
-
-
 def test_live_doc_json_request_examples_validate():
     assert not (failures := _doc_example_offenders()), "; ".join(failures)
 
@@ -435,6 +404,43 @@ def test_live_documents_are_derived_not_enumerated():
 
 def test_live_docs_point_at_paths_that_exist():
     assert not (failures := _broken_doc_reference_offenders()), "; ".join(failures)
+
+
+_CLAIM_MATRIX = (
+    # cited span, files on disk, gitignore globs, must the gate red?
+    ("AGENTS.md", ("AGENTS.md",), ("AGENTS.md",), True),
+    ("cache/", ("cache/block.bin",), ("cache/",), True),
+    ("scripts/git_files.py", ("scripts/git_files.py",), (), False),
+    ("scripts/", ("scripts/git_files.py",), (), False),
+    ("empty_dir/", ("empty_dir/block.bin",), ("empty_dir/",), True),
+    ("ghost/module.py:42-50", (), (), True),
+    ("scripts/git_files.py:42-50", ("scripts/git_files.py",), (), False),
+    ("Docs/README.md", ("docs/README.md",), (), True),
+    (".venv/", (), (), False),
+)
+
+
+def _scratch_doc_repo(root: pathlib.Path, present: tuple[str, ...], ignored: tuple[str, ...]) -> None:
+    """A real git repository: a tracked-path claim has no honest stand-in oracle."""
+    (root / ".gitignore").write_text("\n".join(ignored) + "\n", encoding="utf-8")
+    for name in present:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+    run_git("init", "--quiet", root=root)
+    run_git("add", "-A", root=root)
+
+
+@pytest.mark.parametrize(("cited", "present", "ignored", "must_red"), _CLAIM_MATRIX)
+def test_a_doc_claim_is_judged_by_the_tree_not_the_disk(tmp_path, cited, present, ignored, must_red):
+    """A cited path must be tracked: a gitignored file exists on a laptop and nowhere in CI."""
+    _scratch_doc_repo(tmp_path, present, ignored)
+    (tmp_path / "probe.md").write_text(f"See `{cited}`.\n", encoding="utf-8")
+    run_git("add", "-A", root=tmp_path)
+    offenders = _broken_doc_reference_offenders(root=tmp_path, documents=["probe.md"])
+    assert bool(offenders) is must_red, offenders
+    if must_red:
+        assert "probe.md" in offenders[0] and cited.split(":")[0] in offenders[0], offenders
 
 
 def test_doc_symbols_resolve_to_definitions():
