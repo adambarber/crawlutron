@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import sys
 
 import pytest
 
@@ -182,3 +183,114 @@ async def test_the_rest_unhandled_error_door_logs_a_masked_traceback(service_sin
     assert record["message"] == "unhandled_request_error"
     assert "Traceback (most recent call last):" in str(record["exception"])
     assert "hunter2" not in str(record["exception"])
+
+
+_LEAKY_URL = "https://alice:hunter2@127.0.0.1:63650/page?token=SEKRET123"
+_SINK_LOGGER = "crawlutron.test.sink"
+
+
+class _HostileStr:
+    """A value whose only string form raises, like a broken third-party object."""
+
+    __slots__ = ()
+
+    def __str__(self) -> str:
+        raise RuntimeError("hostile __str__")
+
+
+def test_message_credential_url_is_masked(service_sink):
+    """The real httpx INFO shape: userinfo and query token masked in ``message``."""
+    logging.getLogger("httpx").info('HTTP Request: GET %s "HTTP/1.0 200 OK"', _LEAKY_URL)
+    message = str(last_record(service_sink)["message"])
+
+    assert "hunter2" not in message
+    assert "SEKRET123" not in message
+    assert "[REDACTED]@127.0.0.1:63650" in message
+    assert "token=[REDACTED]" in message
+
+
+def test_extra_string_credential_url_is_masked(service_sink):
+    """A credential URL passed as an extra string is masked at the sink."""
+    logging.getLogger(_SINK_LOGGER).warning("fetched", extra={"url": _LEAKY_URL})
+    rendered = str(last_record(service_sink)["url"])
+
+    assert "hunter2" not in rendered
+    assert "token=[REDACTED]" in rendered
+
+
+def test_nested_dict_and_list_extras_are_masked(service_sink):
+    """Credentials inside nested containers never reach the payload."""
+    logging.getLogger(_SINK_LOGGER).warning(
+        "batch", extra={"nested": {"url": _LEAKY_URL, "items": [_LEAKY_URL]}}
+    )
+    rendered = json.dumps(last_record(service_sink)["nested"])
+
+    assert "hunter2" not in rendered
+    assert rendered.count("token=[REDACTED]") == 2
+
+
+def test_exception_extra_is_masked(service_sink):
+    """An Exception passed through ``json_default`` has its ``str()`` masked."""
+    logging.getLogger(_SINK_LOGGER).warning("failed", extra={"error": OSError(f"boom {_LEAKY_URL}")})
+    rendered = str(last_record(service_sink)["error"])
+
+    assert "hunter2" not in rendered
+    assert "token=[REDACTED]" in rendered
+
+
+def test_self_referential_extra_renders_a_cycle_marker(service_sink):
+    """A cyclic extra renders a marker instead of recursing forever."""
+    cyclic: dict[str, object] = {"url": _LEAKY_URL}
+    cyclic["self"] = cyclic
+    logging.getLogger(_SINK_LOGGER).warning("cyclic", extra={"cyclic": cyclic})
+    rendered = json.dumps(last_record(service_sink)["cyclic"])
+
+    assert "<cycle>" in rendered
+    assert "hunter2" not in rendered
+
+
+def test_deeply_nested_extra_is_bounded(service_sink):
+    """A chain deeper than the interpreter's stack budget stops at the depth cap."""
+    deep: dict[str, object] = {"leaf": "unreachable-leaf"}
+    for _ in range(sys.getrecursionlimit()):
+        deep = {"down": deep}
+    logging.getLogger(_SINK_LOGGER).warning("deep", extra={"deep": deep})
+    rendered = json.dumps(last_record(service_sink)["deep"])
+
+    assert "<depth-limit>" in rendered
+    assert "unreachable-leaf" not in rendered
+
+
+def test_hostile_str_extra_falls_back(service_sink):
+    """An extra whose ``__str__`` raises renders a marker instead of breaking the sink."""
+    logging.getLogger(_SINK_LOGGER).warning("hostile", extra={"hostile": _HostileStr()})
+
+    assert last_record(service_sink)["hostile"] == "<unrenderable>"
+
+
+def test_plain_record_is_unchanged(service_sink):
+    """A record with no URL keeps today's exact fields, values and order."""
+    logging.getLogger("crawlutron.transport.http").warning(
+        "http_strategy_result_error", extra={"error_code": "boom", "error_detail": "bad"}
+    )
+    record = last_record(service_sink)
+    record.pop("timestamp")
+
+    assert list(record) == [
+        "level",
+        "logger",
+        "message",
+        "taskName",
+        "error_code",
+        "error_detail",
+        "service",
+    ]
+    assert record == {
+        "level": "WARNING",
+        "logger": "crawlutron.transport.http",
+        "message": "http_strategy_result_error",
+        "taskName": None,
+        "error_code": "boom",
+        "error_detail": "bad",
+        "service": "crawlutron",
+    }

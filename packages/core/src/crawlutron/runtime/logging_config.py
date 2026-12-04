@@ -9,6 +9,7 @@ import json
 import logging
 import logging.handlers
 import os
+import sys
 from datetime import UTC, datetime
 
 from crawlutron.safety.json_safe import json_default
@@ -39,6 +40,43 @@ _RESERVED_LOGRECORD_ATTRS = {
     "asctime",
 }
 
+# Extras are walked under one bound, a sixteenth of the interpreter's recursion
+# budget, so a hostile chain cannot exhaust the stack the encoder also needs.
+_MAX_EXTRA_DEPTH = max(4, sys.getrecursionlimit() // 16)
+_JSON_PRIMITIVES = (bool, float, int, type(None))
+_CYCLE_MARKER = "<cycle>"
+_DEPTH_MARKER = "<depth-limit>"
+_UNRENDERABLE = "<unrenderable>"
+
+
+def _redact_extra(value: object, depth: int, seen: frozenset[int]) -> object:
+    """Redact one extra value: strings at the URL door, containers walked with a bound.
+
+    Identity tracking turns a cycle into a marker; the depth cap stops a long chain.
+    A value the shared serializer cannot render becomes ``<unrenderable>``, never a crash.
+    """
+    if isinstance(value, str):
+        return redact_urls_in_text(value)
+    if isinstance(value, _JSON_PRIMITIVES):
+        return value
+    if depth <= 0:
+        return _DEPTH_MARKER
+    if isinstance(value, dict):
+        if id(value) in seen:
+            return _CYCLE_MARKER
+        inner = seen | {id(value)}
+        return {key: _redact_extra(item, depth - 1, inner) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        if id(value) in seen:
+            return _CYCLE_MARKER
+        inner = seen | {id(value)}
+        return [_redact_extra(item, depth - 1, inner) for item in value]
+    try:
+        rendered = json_default(value)
+    except Exception:
+        return _UNRENDERABLE
+    return _redact_extra(rendered, depth - 1, seen)
+
 
 class _JsonFormatter(logging.Formatter):
     """Emit each record as a single-line JSON object, keeping the ``service`` field
@@ -50,7 +88,7 @@ class _JsonFormatter(logging.Formatter):
             "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_urls_in_text(record.getMessage()),
         }
         if record.exc_info:
             # The same URL door the rest of the codebase logs through, applied per line
@@ -62,7 +100,7 @@ class _JsonFormatter(logging.Formatter):
         for key, value in record.__dict__.items():
             if key in _RESERVED_LOGRECORD_ATTRS or key.startswith("_"):
                 continue
-            payload[key] = value
+            payload[key] = _redact_extra(value, _MAX_EXTRA_DEPTH, frozenset())
         return json.dumps(payload, ensure_ascii=False, default=json_default)
 
 
