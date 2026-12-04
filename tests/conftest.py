@@ -6,6 +6,7 @@ no longer referenced -- the logging helper lives at :mod:`crawlutron.runtime.log
 import asyncio
 import logging
 import os
+import pkgutil
 import shutil
 import sqlite3
 import sys
@@ -34,22 +35,15 @@ except ImportError:
     pass
 
 # Fixtures live one-per-file in ``tests/fixtures/``: one legible contract each, never welded to a first user.
+# The roster is the directory itself, so a new fixture module wires itself in and the two cannot drift.
+_FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 pytest_plugins = (
-    "tests.fixtures.stub_builder",
-    "tests.fixtures.factory",
-    "tests.fixtures.four_worker_selector_pool",
-    "tests.fixtures.test_server_fixture",
-    "tests.fixtures.base_url",
-    "tests.fixtures.async_client",
-    "tests.fixtures.override_settings",
-    "tests.fixtures.ssrf_guard_required",
-    "tests.fixtures.fake_provider_http",
-    "tests.fixtures.recording_worker",
-    "tests.fixtures.watch_store",
-    "tests.fixtures.client",
-    "tests.fixtures.real_http_servers",
+    *(
+        f"tests.fixtures.{found.name}"
+        for found in sorted(pkgutil.iter_modules([str(_FIXTURES_DIR)]), key=lambda module: module.name)
+        if not found.name.startswith("_")
+    ),
     "tests.network_guard",
-    "tests.fixtures.time_test_helpers",
 )
 
 # The real asyncio.sleep, captured before any test module or fixture patch binds it.

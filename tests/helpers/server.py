@@ -177,22 +177,28 @@ def _build_routes() -> dict[str, RouteEntry]:
 WEBHOOK_RECEIVED: list[bytes] = []
 
 
+def write_response(
+    handler: BaseHTTPRequestHandler, status: int, headers: dict[str, str], body: bytes
+) -> None:
+    """Send one complete response, skipping the body for a HEAD.
+
+    Every handler reaches this door, so a copy of the four calls cannot lose the guard.
+    """
+    handler.send_response(status)
+    for name, value in headers.items():
+        handler.send_header(name, value)
+    handler.send_header("content-length", str(len(body)))
+    handler.end_headers()
+    if handler.command != "HEAD":
+        handler.wfile.write(body)
+
+
 class _Handler(BaseHTTPRequestHandler):
     routes = _build_routes()
 
     def _respond(self, status: int, headers: dict[str, str], body: bytes) -> None:
-        """Send one complete response, skipping the body for a HEAD.
-
-        Every branch is the same four calls, and each copy is a place the HEAD guard or
-        content-length goes missing; the 304 branch is deliberately NOT this -- no body, no length.
-        """
-        self.send_response(status)
-        for key, value in headers.items():
-            self.send_header(key, value)
-        self.send_header("content-length", str(len(body)))
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
+        """Answer through the one door; the 304 branch is deliberately not this -- no body, no length."""
+        write_response(self, status, headers, body)
 
     def _handle(self) -> None:
         path = self.path.split("?", 1)[0]
@@ -268,17 +274,19 @@ def spawn_server() -> TestServer:
 
 class SilentHandler(BaseHTTPRequestHandler):
     """A request handler that answers with one body and says nothing in the log:
-    ``send_body`` writes status, named headers, a content-length that matches the
-    body (a mismatch was invisible), and ``log_message`` keeps one copy of the silence.
+    ``send_body`` reaches the shared response door, ``log_message`` keeps the silence.
     """
 
     def send_body(self, status: int, body: bytes, **headers: str) -> None:
-        self.send_response(status)
-        for name, value in headers.items():
-            self.send_header(name, value)
-        self.send_header("content-length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        write_response(self, status, headers, body)
+
+    def do_HEAD(self) -> None:
+        """A HEAD is the GET answer minus its body, counted like any other request."""
+        self.do_GET()
+
+    def do_GET(self) -> None:
+        """The route a subclass answers; reaching the base means a subclass forgot one."""
+        raise NotImplementedError(f"{type(self).__name__} declares no route of its own")
 
     def log_message(self, *args: object) -> None:  # silence
         return
