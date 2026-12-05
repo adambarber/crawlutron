@@ -148,9 +148,10 @@ def _srcdoc_iframes(count: int) -> bytes:
 
 
 def test_frame_cap_applies_on_the_main_html_path():
-    """150 iframes through the main parse path yield exactly max_frames frames."""
-    frames = extract(_iframes(150), "text/html").frames
-    assert len(frames) == 100
+    """150 iframes cap at max_frames and report the drop as truncation."""
+    result = extract(_iframes(150), "text/html")
+    assert len(result.frames) == 100
+    assert result.truncated is True
 
 
 def test_frame_cap_boundary_is_exact():
