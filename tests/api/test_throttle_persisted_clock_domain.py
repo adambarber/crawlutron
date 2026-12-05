@@ -87,15 +87,16 @@ def test_the_persisted_cooldown_is_stamped_in_the_wall_domain(tmp_path: Path) ->
 def test_the_default_wall_clock_persists_a_wall_stamp(tmp_path: Path) -> None:
     """No injected clock: the production default must already persist the wall domain.
 
-    The band excludes both a near-zero boot origin and a nanosecond-scale reading.
+    The band excludes a near-zero boot origin and any sub-second-scaled reading.
     """
     db = tmp_path / "default.db"
     throttle = Throttle(shared_db_path=db)
     try:
         _arm_cooldown(throttle)
         stamped = _persisted_cooldown(throttle, _SECRET)
-        # Wall-epoch seconds fall in 2001..5138; boot seconds and monotonic_ns do not.
-        assert 1_000_000_000.0 < stamped < 100_000_000_000.0, (
+        # Wall-epoch seconds fall in 2001..2286; boot seconds, monotonic_ns and a
+        # decisecond-scale slip all fall outside it.
+        assert 1_000_000_000.0 < stamped < 10_000_000_000.0, (
             f"persisted cooldown {stamped} is outside the wall-epoch band"
         )
     finally:
@@ -236,13 +237,21 @@ def test_a_nan_cooldown_expiry_cools_instead_of_admitting(tmp_path: Path) -> Non
         ledger.close()
 
 
-def test_a_non_finite_wall_clock_refuses_instead_of_binding_a_stamp(tmp_path: Path) -> None:
-    """A nan wall reading raises at the door, so no non-finite stamp reaches the store."""
+_NON_FINITE_DOORS = [
+    pytest.param(lambda throttle: throttle.check_anon(_REMOTE), id="anonymous-reservation"),
+    pytest.param(lambda throttle: throttle.check(_SECRET), id="key-verify-check"),
+    pytest.param(lambda throttle: throttle.record_failure(_SECRET), id="key-verify-record-failure"),
+]
+
+
+@pytest.mark.parametrize("door", _NON_FINITE_DOORS)
+def test_a_non_finite_wall_clock_refuses_at_every_store_door(tmp_path: Path, door) -> None:
+    """Each store-bound door reads the guarded clock, so none binds a non-finite stamp."""
     db = tmp_path / "nan-clock.db"
     throttle = Throttle(wall_clock=lambda: float("nan"), shared_db_path=db)
     try:
         with pytest.raises(ValueError, match="finite wall-epoch"):
-            throttle.check_anon(_REMOTE)
+            door(throttle)
         assert throttle.residence() == 0, "a non-finite reading minted a bucket"
     finally:
         throttle.unbind_shared_db()

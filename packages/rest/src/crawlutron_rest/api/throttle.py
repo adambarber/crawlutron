@@ -88,12 +88,16 @@ def _throttled() -> DomainError:
     return KeyVerifyThrottled()
 
 
-def _wall_now(read: Callable[[], float]) -> float:
-    """Read the wall clock, refusing a stamp no persisted comparison can order."""
-    now = read()
-    if not math.isfinite(now):
-        raise ValueError(f"throttle wall clock must be a finite wall-epoch instant, got {now!r}")
-    return now
+def _finite_wall(read: Callable[[], float]) -> Callable[[], float]:
+    """Wrap a wall clock so no non-finite stamp can reach a persisted comparison."""
+
+    def finite() -> float:
+        now = read()
+        if not math.isfinite(now):
+            raise ValueError(f"throttle wall clock must be a finite wall-epoch instant, got {now!r}")
+        return now
+
+    return finite
 
 
 class Throttle(MeterLedger):
@@ -118,7 +122,8 @@ class Throttle(MeterLedger):
         shared_db_path: str | Path | None = None,
     ) -> None:
         super().__init__(clock=clock)
-        self._wall_clock = wall_clock
+        # Guarded once here: every store-bound door reads the same finite clock.
+        self._wall_clock = _finite_wall(wall_clock)
         self._kv_buckets: OrderedDict[str, _KeyBucket] = self._buckets
         self._anon_buckets: OrderedDict[str, _AnonBucket] = OrderedDict()
         self._store: CoordinationThrottleStore | None = None
@@ -222,7 +227,7 @@ class Throttle(MeterLedger):
         store = self._require_store()
         granted, _, res = store.reserve_anonymous(
             key,
-            now=_wall_now(self._wall_clock),
+            now=self._wall_clock(),
             window_seconds=_ANON_WINDOW,
             max_requests=ANON_MAX_REQUESTS,
         )
@@ -266,7 +271,7 @@ class Throttle(MeterLedger):
         store = self._store
         if store is not None:
             # The persisted cooldown is shared across boots: wall against wall.
-            cooling, _ = store.check_key_bucket(key, now=_wall_now(self._wall_clock))
+            cooling, _ = store.check_key_bucket(key, now=self._wall_clock())
             if cooling:
                 self._trip_kv()
             return
@@ -276,7 +281,8 @@ class Throttle(MeterLedger):
                 return
             self._kv_buckets.move_to_end(key)
             now = self._clock()
-        if bucket.cooldown_until > now:
+        # Fail closed like the store: not-yet-expired OR unordered reads as cooling.
+        if not (bucket.cooldown_until <= now):
             self._trip_kv()
 
     def _trip_kv(self) -> None:
@@ -289,7 +295,7 @@ class Throttle(MeterLedger):
         if self._store is not None:
             self._store.record_key_failure(
                 key,
-                now=_wall_now(self._wall_clock),
+                now=self._wall_clock(),
                 max_failures=max_failures,
                 failure_window_seconds=_KV_WINDOW,
                 cooldown_seconds=_KV_COOLDOWN,
