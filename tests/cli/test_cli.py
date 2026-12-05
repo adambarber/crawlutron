@@ -7,8 +7,10 @@ scripted for ``crawl up``. No real Docker daemon, no network, no SSRF/policy imp
 from __future__ import annotations
 
 import ast
+import io
 import json
 import os
+import sys
 from pathlib import Path
 
 import httpx
@@ -395,6 +397,25 @@ def test_trace_prints_trace_after_crawl(capsys):
         code = run_crawl([DEFAULT_URL, "--trace"], client=client)
     assert code == EXIT_SUCCESS
     assert trace_capture
+
+
+def test_trace_separator_precedes_the_trace_body_in_bytes(monkeypatch, tmp_path):
+    """The blank-line separator is a byte written immediately before the trace body."""
+    crawl_body = b'{"request_id":"r1","success":true,"results":[]}'
+    trace_body = b'{"strategies":[{"name":"x"}]}'
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = trace_body if "/trace" in request.url.path else crawl_body
+        return httpx.Response(200, content=body, headers={"content-type": "application/json"})
+
+    path = tmp_path / "stdout.bin"
+    with path.open("wb") as raw:
+        monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="utf-8", newline=None))
+        with _crawl_client(_transport(handle)) as client:
+            code = run_crawl([DEFAULT_URL, "--trace"], client=client)
+        sys.stdout.flush()
+    assert code == EXIT_SUCCESS
+    assert path.read_bytes() == crawl_body + b"\n" + b"\n" + trace_body + b"\n"
 
 
 def test_main_with_no_args_returns_usage():
