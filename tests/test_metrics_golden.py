@@ -169,7 +169,7 @@ async def test_the_full_exposition_matches_the_golden():
 
 def test_every_plain_counter_family_is_declared_in_the_registry():
     """Each bare counter series in the golden is a registry entry, in golden order."""
-    from crawlutron.runtime.metrics import COUNTER_FAMILIES
+    from crawlutron.runtime.metrics_exposition import COUNTER_FAMILIES
 
     expected = [
         "crawler_crawl_requests_total",
