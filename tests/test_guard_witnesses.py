@@ -11,6 +11,7 @@ import json
 import pathlib
 from collections.abc import Sequence
 
+from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT, TESTS_DIR
 
 _REGISTRY = TESTS_DIR / "_guard_witnesses.json"
@@ -37,14 +38,14 @@ _PLANT = """{"witnesses": [
 
 def _load(path: pathlib.Path) -> list[object]:
     """The registered witnesses, read fresh so a planted entry is seen."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(read_file_text(path))
     entries = payload.get("witnesses") if isinstance(payload, dict) else None
     return list(entries) if isinstance(entries, list) else []
 
 
 def _defined_functions(path: pathlib.Path) -> frozenset[str]:
     """Every function name this module defines, nested definitions included."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = ast.parse(read_file_text(path))
     return frozenset(
         node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
     )

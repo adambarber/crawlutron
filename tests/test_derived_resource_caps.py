@@ -18,6 +18,7 @@ import pytest
 import crawlutron.runtime.pressure_sizing as rp
 import crawlutron.runtime.resource_budget as rb
 from crawlutron.config.settings import CrawlerSettings
+from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 _GIB = 1024**3
@@ -170,7 +171,7 @@ def _stated(doc: str, probe: re.Pattern[str]) -> tuple[tuple[int, ...], ...]:
     path = REPO_ROOT / doc
     if not path.is_file():
         return ()
-    prose = _prose(path.read_text(encoding="utf-8"))
+    prose = _prose(read_file_text(path))
     return tuple(tuple(int(group) for group in match.groups()) for match in probe.finditer(prose))
 
 
