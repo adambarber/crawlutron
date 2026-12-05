@@ -11,9 +11,12 @@ from tests._subprocess_helpers import run_cmd
 
 
 def gate_env(**overrides: str) -> dict[str, str]:
-    """A hermetic environment: no inherited git state, no ambient gate override."""
-    environment = git_env(**overrides)
+    """No inherited git plumbing, no GATE_* ambient override, no suite names; the rest inherits."""
+    environment = {
+        name: value for name, value in git_env(**overrides).items() if not name.startswith("GATE_")
+    }
     environment.setdefault("HOME", str(Path.home()))
+    # Harness names, not gate overrides: the GATE_ prefix test cannot derive these.
     for name in ("REPO", "OPENCODE_DB", "LANE_TARGET", "OPENCODE_STATE_DIR"):
         environment.pop(name, None)
     environment.update(overrides)

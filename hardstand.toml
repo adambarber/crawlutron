@@ -14,12 +14,6 @@ base_branch = "main"
 # the child's CWD = the workspace), so tool-resolution via shutil.which and
 # bare `python`/`git` find the venv's tools (#557).
 PATH = ".venv/bin:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
-# The pre-commit fan-out kills every gate child at 60s; the full battery now
-# runs ~70-100s warm on a loaded host, so the default is BELOW the work it
-# guards. Declared here once so commit and push hooks both inherit it --
-# `hardstand run` forwards only the keys listed in an action's `env`, which is
-# why three lanes tonight lost two batteries each to the 60s wall.
-GATE_FANOUT_WALL_SECONDS = "420"
 # Workspace source packages first so hardstand exec/run resolves the workspace
 # tree, not the shared venv's editable install pointing at the main checkout.
 PYTHONPATH = "packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src"
@@ -95,10 +89,12 @@ run = "git fetch origin && git rebase origin/main"
 name = "gates"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "240s"
+timeout = "480s"
 # THE admission control: every hook in .pre-commit-config.yaml, including the
 # full randomized battery. Replaces eleven separate tool invocations. The
-# configuration is read from the repo, so this never drifts from CI.
+# configuration is read from the repo, so this never drifts from CI. The budget
+# sits ABOVE the door's fan-out wall on purpose: a shorter one kills the action
+# before the wall can name a hung gate child.
 run = ".venv/bin/pre-commit run --all-files"
 
 [[actions]]
@@ -154,11 +150,12 @@ run = "bash scripts/refresh_branch.sh && git push --force-with-lease origin HEAD
 name = "commit"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "180s"
+timeout = "480s"
 # #1213: the message is read from .git/ so no tracking artifact or .gitignore
 # surface is added. The battery runs INSIDE the hook chain, so this action's
-# budget covers the battery plus every static gate; 180s is measured headroom
-# for a contended host, not a relaxed gate.
+# budget covers the battery plus every static gate; it sits above the door's
+# fan-out wall so the wall, not the action, names a hung child. Being above the
+# wall is not a relaxed gate: the wall still kills the child at its own bound.
 run = 'git commit -F "$(git rev-parse --git-dir)/commit-message"'
 
 [[actions]]
@@ -196,23 +193,23 @@ env = ["PATH", "PYTHONPATH"]
 timeout = "120s"
 run = ".venv/bin/basedpyright --pythonpath .venv/bin/python"
 
-# `lint` and `typecheck` are the single-gate doors by hook id, kept because
-# AGENTS.md and the onboarding skill name them by name. They delegate to the
-# hook config rather than restating a command, so they cannot drift from CI.
-# For everything at once, use `gates`.
+# `lint` and `typecheck` are the single-gate doors by hook id, named by
+# AGENTS.md and the onboarding skill. They still run through the hook runner,
+# and gate_fanout starts EVERY gate child (battery included) on the first
+# invocation, so their budgets sit above the door's wall exactly like `gates`.
 
 [[actions]]
 name = "lint"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "60s"
+timeout = "480s"
 run = ".venv/bin/pre-commit run ruff --all-files"
 
 [[actions]]
 name = "typecheck"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "120s"
+timeout = "480s"
 run = ".venv/bin/pre-commit run mypy --all-files"
 
 [[actions]]

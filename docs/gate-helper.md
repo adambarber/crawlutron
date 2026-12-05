@@ -49,3 +49,18 @@ extra).
 A gate that runs nothing confirms nothing: `exec "$@"` with an empty list is a
 bash no-op, so a zero-argument call is a dropped hook command, not a valid run.
 The helper fails such a call loudly.
+
+## The fan-out wall
+
+Every hook runs whole-tree through `scripts/gate_fanout`, which kills each gate
+child at `GATE_FANOUT_WALL_SECONDS`. That default belongs here, at the door every
+hook already runs through, and a caller's value still wins: the helper exports
+`"${GATE_FANOUT_WALL_SECONDS:-420}"` after the interpreter guard. The default is
+420s rather than the engine's own 60s because the full battery runs 70-100s warm
+on a loaded host, so a 60s wall kills the work it guards.
+
+The value had been declared a second time in `hardstand.toml` and spread into
+action `env` lists (#1956). That declaration made every `hardstand` command
+refuse to load, and it made one value have two owners. `tests/test_hardstand_wall.py`
+executes this door to prove the default and the override, and refuses the literal
+in `hardstand.toml`.

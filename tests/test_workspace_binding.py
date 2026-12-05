@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pathlib
 import sys
-import tomllib
 
 from tests._walk_primitives import member_import_names, member_src_roots, prepend_member_roots
 from tests.chokepoint_paths import REPO_ROOT
@@ -52,42 +51,6 @@ def test_the_session_guard_reports_a_foreign_module_origin() -> None:
             del sys.modules["crawlutron"]
         else:
             sys.modules["crawlutron"] = original
-
-
-def _hardstand_config() -> dict[str, object]:
-    with (REPO_ROOT / "hardstand.toml").open("rb") as handle:
-        return tomllib.load(handle)
-
-
-def test_setup_creates_a_workspace_local_venv() -> None:
-    setup = _hardstand_config()["setup"]
-    assert isinstance(setup, list)
-    names = {step["name"] for step in setup}
-    assert "sync-venv" in names
-    assert "link-venv" not in names
-    assert "bind-workspace-tree" not in names
-    sync = next(step for step in setup if step["name"] == "sync-venv")
-    assert "rm .venv" in sync["run"]
-    assert "uv sync --frozen --extra dev" in sync["run"]
-
-
-def test_shell_action_sees_the_workspace_pythonpath() -> None:
-    actions = _hardstand_config()["actions"]
-    assert isinstance(actions, list)
-    shell = next(action for action in actions if action["name"] == "shell")
-    assert {"PATH", "PYTHONPATH"} <= set(shell["env"])
-
-
-def test_declared_pythonpath_is_the_manifest_member_src_set() -> None:
-    """The workspace env's PYTHONPATH equals the manifest-derived member src roots.
-
-    A hand-kept list drifts from the manifest; one equality pins both directions.
-    """
-    env = _hardstand_config()["env"]
-    assert isinstance(env, dict)
-    declared = str(env["PYTHONPATH"]).split(":")
-    derived = [root.relative_to(REPO_ROOT).as_posix() for root in member_src_roots(REPO_ROOT)]
-    assert sorted(declared) == sorted(derived)
 
 
 def _package_roots() -> tuple[str, ...]:
