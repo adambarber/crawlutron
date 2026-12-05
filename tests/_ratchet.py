@@ -6,7 +6,7 @@ and a whole-tree proof -- written once, not five copies. ``Offender`` stays per-
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from typing import Protocol
 
 import pytest
@@ -146,11 +146,11 @@ def collection_is_deterministic(
     read: Metrics,
     *,
     subject: str,
-    aggregate: Mapping[str, Callable[[list[OffenderLike]], int]],
 ) -> Callable[[], None]:
-    """Two doors, one count: a listed row must equal the budget it was declared with
-    (a walk count can only restate itself), an aggregate row the size its own walk
-    reports. An empty table is refused; ``aggregate`` is required (#1942).
+    """One door, one count: every metric must measure exactly the budget it declared.
+
+    A walk count can only restate itself, so the declared literal is the only independent
+    side; an empty table is refused, never silently satisfied (#1942).
     """
     measurement, offenders = read
 
@@ -159,17 +159,10 @@ def collection_is_deterministic(
         for metric in sorted(budgets):
             shown = measurement(metric)
             found = offenders(metric)
-            if metric in aggregate:
-                walked = aggregate[metric](found)
-                described = f"reports {walked}" if found else f"lists nothing (maximum {walked})"
-                assert shown == walked, (
-                    f"{subject}: {metric}: the measurement says {shown} and the walk {described}"
-                )
-            else:
-                assert shown == budgets[metric], (
-                    f"{subject}: {metric}: the measurement says {shown} and the declared "
-                    f"budget says {budgets[metric]}; the walk lists {len(found)}"
-                )
+            assert shown == budgets[metric], (
+                f"{subject}: {metric}: the measurement says {shown} and the declared "
+                f"budget says {budgets[metric]}; the walk lists {len(found)}"
+            )
 
     return assertion_is_deterministic
 

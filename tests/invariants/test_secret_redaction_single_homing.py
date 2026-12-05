@@ -1,6 +1,6 @@
-"""Invariant: every secret-redaction implementation lives in one module (#660). Direction analysis: the gate
-seals the dangerous direction only -- masking implementation appearing OUTSIDE the home; a body whose returns
-only call the home stays quiet, so caller growth cannot red -- the only red is a second implementation.
+"""Masking outside the one home is the only red (#660), in the shapes read below: returns,
+``.replace``/``re.sub``, split-rebuilds and f-string value slots; delegation stays quiet, and
+``.format``/``%`` masks are recorded blind shapes this gate does not claim (#1943).
 """
 
 import ast
@@ -25,6 +25,9 @@ _MASK_ABBREVIATIONS = ("***", "…")
 
 #: Characters a mask is spelled with; an f-string literal made only of these is a mask.
 _MASK_CHARS = frozenset("".join(_MASK_ABBREVIATIONS))
+
+#: Separators that introduce a value slot: ``k=***`` masks a value, ``k=v***`` decorates one.
+_VALUE_SLOT_SEPARATORS = ("=", ":")
 
 #: Every call shape that substitutes a mask for a secret: `.replace`, `re.sub`, `re.subn`.
 #: The value says where the replacement sits -- `re.sub(pattern, mask, s)` but `pattern.sub(mask, s)`.
@@ -52,15 +55,31 @@ def _masking_violations(path: Path, tree: ast.AST) -> list[str]:
 
 
 def _nodes_outside_nested_scopes(body: list[ast.stmt]) -> Iterator[ast.AST]:
-    """Every node in these statements; a nested ``def``/``class`` is its own scope and
-    is skipped, while a lambda body belongs to the function that writes it."""
+    """Every node in these statements; a nested ``def``/``class`` BODY is its own scope and is
+    skipped, while its defaults, decorators and bases are evaluated here and are walked."""
     pending: list[ast.AST] = list(body)
     while pending:
         node = pending.pop()
         yield node
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            pending.extend(_enclosing_scope_children(node))
             continue
         pending.extend(ast.iter_child_nodes(node))
+
+
+def _enclosing_scope_children(node: ast.AST) -> Iterator[ast.AST]:
+    """Sub-expressions a nested scope evaluates in the scope that writes it, not its own body."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        yield from node.decorator_list
+        yield from node.args.defaults
+        for default in node.args.kw_defaults:
+            if default is not None:
+                yield default
+    elif isinstance(node, ast.ClassDef):
+        yield from node.decorator_list
+        yield from node.bases
+        for keyword in node.keywords:
+            yield keyword.value
 
 
 def _own_scope_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
@@ -80,6 +99,21 @@ def _is_mask_literal(text: str) -> bool:
     return bool(stripped) and all(char in _MASK_CHARS for char in stripped)
 
 
+def _is_value_slot_mask(text: str) -> bool:
+    """True when a literal puts a mask where a value belongs (``=***``, ``token: ***``).
+
+    A separator followed by a field is prose; the same separator followed by the mask
+    is a value slot, which is the canonical ``key=***`` redaction shape.
+    """
+    cut = max(text.rfind(separator) for separator in _VALUE_SLOT_SEPARATORS)
+    return cut >= 0 and _is_mask_literal(text[cut + 1 :])
+
+
+def _carries_mask(text: str) -> bool:
+    """True when a literal is a mask itself, or a mask in a value slot after a separator."""
+    return _is_mask_literal(text) or _is_value_slot_mask(text)
+
+
 def _is_mask_value(value: ast.expr | None) -> bool:
     """True for a mask constant, or an f-string built from mask parts and fields only.
 
@@ -93,8 +127,8 @@ def _is_mask_value(value: ast.expr | None) -> bool:
             for part in value.values
             if isinstance(part, ast.Constant) and isinstance(part.value, str)
         ]
-        masks = [text for text in literals if _is_mask_literal(text)]
-        prose = [text for text in literals if text.strip() and not _is_mask_literal(text)]
+        masks = [text for text in literals if _carries_mask(text)]
+        prose = [text for text in literals if text.strip() and not _carries_mask(text)]
         return bool(masks) and not prose
     return False
 
@@ -302,6 +336,43 @@ def test_a_nested_masker_reds_on_the_inner_function_only() -> None:
     assert violations == ["probe.py:2 inner() carries its own masking logic"], violations
 
 
+def test_a_mask_in_a_nested_default_reds_the_enclosing_function() -> None:
+    """A default expression is evaluated in the ENCLOSING scope, so its mask is the outer's (#1943)."""
+    src = (
+        "def mask_url(u):\n"
+        "    def inner(x=lambda: u.replace('secret', '***')):\n"
+        "        return x\n"
+        "    return inner()\n"
+    )
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:1 mask_url() carries its own masking logic"], violations
+
+
+def test_a_mask_in_a_nested_decorator_reds_the_enclosing_function() -> None:
+    """A decorator expression is evaluated in the enclosing scope too (#1943)."""
+    src = (
+        "def mask_url(u):\n"
+        "    @guard(u.replace('secret', '***'))\n"
+        "    def inner():\n"
+        "        return u\n"
+        "    return inner()\n"
+    )
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:1 mask_url() carries its own masking logic"], violations
+
+
+def test_a_mask_in_a_nested_class_base_reds_the_enclosing_function() -> None:
+    """A class base expression is evaluated in the enclosing scope too (#1943)."""
+    src = (
+        "def mask_url(u):\n"
+        "    class Inner(Base(u.replace('secret', '***'))):\n"
+        "        pass\n"
+        "    return Inner\n"
+    )
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:1 mask_url() carries its own masking logic"], violations
+
+
 def test_a_regex_substitution_mask_reds() -> None:
     """``re.sub`` masks a secret exactly as ``.replace`` does, so it reds the same way."""
     src = 'import re\ndef mask_url(u):\n    return re.sub("secret=[^&]+", "secret=***", u)\n'
@@ -330,6 +401,13 @@ def test_an_fstring_mask_return_reds() -> None:
         violations = _masking_violations(Path("probe.py"), ast.parse(src))
         expected = ["probe.py:1 mask_url() carries its own masking logic"]
         assert violations == expected, (body, violations)
+
+
+def test_a_key_equals_mask_fstring_reds() -> None:
+    """The mask sits in the value slot after ``=``, so ``f"{k}=***"`` masks (#1943)."""
+    src = 'def mask_url(k):\n    return f"{k}=***"\n'
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:1 mask_url() carries its own masking logic"], violations
 
 
 def test_a_non_masking_fstring_return_stays_quiet() -> None:

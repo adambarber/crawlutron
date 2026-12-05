@@ -13,12 +13,9 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from scripts.ast_scopes import is_scope_opener
 from scripts.jscpd_sweep import COMPOUND_NODES
 from tests._ratchet import (
-    OffenderLike,
     _read,
     budget_is_tight,
     budget_not_exceeded,
@@ -224,70 +221,6 @@ def _assert_overlong_fn() -> None:
     ), "a 65-statement function must be an over-length offender"
 
 
-def _walked_worst(found: list[OffenderLike]) -> int:
-    """The aggregate walk's own worst size; a tree with no classes has none."""
-    # Both sides walk the same trees with the same _span, so this row is a smoke check, not a
-    # discriminator: the tightness assertion (budget_is_tight) is what actually bites here.
-    sizes = [item.size for item in found if isinstance(item, Offender)]
-    return max(sizes, default=0)
-
-
-def test_an_aggregate_row_disagreement_reds_naming_the_row() -> None:
-    """The worst class the walk lists and the measurement must agree (#1942)."""
-
-    def drifted(metric: str) -> int:
-        return 300
-
-    def listed(metric: str) -> list[Offender]:
-        return [Offender("largest class", "pkg/x.py:9", "Big", 290)]
-
-    gate = collection_is_deterministic(
-        {"largest class": 345},
-        _read((drifted, listed)),
-        subject="probe",
-        aggregate={"largest class": _walked_worst},
-    )
-    with pytest.raises(AssertionError, match="largest class: the measurement says 300.*290"):
-        gate()
-
-
-def test_an_aggregate_row_that_agrees_with_its_own_walk_stays_quiet() -> None:
-    """The aggregate row is independent: agreeing with its own walk passes (#1942)."""
-
-    def measured(metric: str) -> int:
-        return 291
-
-    def listed(metric: str) -> list[Offender]:
-        return [Offender("largest class", "pkg/x.py:9", "Big", 291)]
-
-    gate = collection_is_deterministic(
-        {"largest class": 291},
-        _read((measured, listed)),
-        subject="probe",
-        aggregate={"largest class": _walked_worst},
-    )
-    gate()
-
-
-def test_an_aggregate_row_whose_walk_lists_nothing_reds_when_measured_nonzero() -> None:
-    """An empty walk must measure zero; skipping it hid the old disagreement (#1942)."""
-
-    def drifted(metric: str) -> int:
-        return 300
-
-    def nothing(metric: str) -> list[Offender]:
-        return []
-
-    gate = collection_is_deterministic(
-        {"largest class": 345},
-        _read((drifted, nothing)),
-        subject="probe",
-        aggregate={"largest class": _walked_worst},
-    )
-    with pytest.raises(AssertionError, match="largest class: the measurement says 300.*lists nothing"):
-        gate()
-
-
 def test_the_tests_budget_measurement_reaches_tests() -> None:
     """The H1 reach: the complexity ceiling now sweeps tests/, which had none.
     The real tree shows it, and the shared collector fires on a synthetic
@@ -329,7 +262,6 @@ test_collection_is_deterministic = collection_is_deterministic(
     _BUDGETS,
     _read((measurement, offenders)),
     subject="metrics",
-    aggregate={"largest class": _walked_worst},
 )
 
 
@@ -383,7 +315,6 @@ test_scripts_collection_is_deterministic = collection_is_deterministic(
     _SCRIPTS_BUDGETS,
     _read((scripts_measurement, scripts_offenders)),
     subject="scripts metrics",
-    aggregate={"largest class": _walked_worst},
 )
 
 
@@ -409,7 +340,6 @@ test_tests_collection_is_deterministic = collection_is_deterministic(
     _TESTS_BUDGETS,
     _read((suite_measurement, suite_offenders)),
     subject="tests metrics",
-    aggregate={"largest class": _walked_worst},
 )
 
 
