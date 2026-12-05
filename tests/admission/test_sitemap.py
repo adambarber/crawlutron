@@ -9,7 +9,11 @@ from crawlutron.transport.content_cache import ContentCache
 from crawlutron.transport.content_cache_key import build_content_cache_key
 from crawlutron.transport.fetch_helpers import SITEMAP_CACHE, fetch_sitemap_urls
 from crawlutron.transport.request_profile import cookie_namespace_for, headers_for_strategy
-from crawlutron.vocabulary.limits import SITEMAP_CACHE_TTL_SECONDS, SITEMAP_FAILURE_TTL_SECONDS
+from crawlutron.vocabulary.limits import (
+    SITEMAP_CACHE_TTL_SECONDS,
+    SITEMAP_FAILURE_TTL_SECONDS,
+    SITEMAP_INDEX_FANOUT,
+)
 from safe_url.normalized_url import NormalizedUrl
 from tests._assertions import install_to_thread_spy
 from tests._fetch_doubles import FetcherDouble, make_fetch
@@ -172,6 +176,9 @@ class TestSitemapFanoutBound:
             if fetched.raw == url.raw:
                 return _resp_test_sitemap_fanout(index_body)
             child_fetches += 1
+            # One scheduling yield: without it every child fetch completes inside its
+            # first step and the widest overlap is indistinguishable from serial.
+            await asyncio.sleep(0)
             return _resp_test_sitemap_fanout(_child_xml(int(fetched.raw.split("child")[1].split(".")[0])))
 
         # The probe records the largest set of children in flight at once by
@@ -191,12 +198,13 @@ class TestSitemapFanoutBound:
         finally:
             SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
         assert len(out) == 20
-        # Enqueue-time cap: never schedule more children than still needed.
-        assert child_fetches <= 20
-        assert tasks_created <= 20
-        # Bounded concurrency: chunks, not one task per child, as the harness counted the overlap rather than
-        # this test restating it.
-        assert fetcher.peak() <= 16
+        # Enqueue-time cap, both directions: exactly one scheduled walk and one fetch
+        # per admitted child -- 20 is the max_urls this test asks for, never fewer.
+        assert child_fetches == 20
+        assert tasks_created == 20
+        # Bounded concurrency: chunks, not one task per child -- the first chunk is
+        # SITEMAP_INDEX_FANOUT wide, so the widest overlap equals the chunk bound.
+        assert fetcher.peak() == SITEMAP_INDEX_FANOUT
 
 
 def _sitemap_fetcher(xml: str):
@@ -264,7 +272,9 @@ async def test_failed_sitemap_fetch_is_cached_on_the_short_clock():
         out = await fetch_sitemap_urls(fetcher, url, 10, host_policy=UNRESTRICTED_HOST_POLICY)
         assert out == set()
         delta = SITEMAP_CACHE.time_until_expiry((url.raw, UNRESTRICTED_HOST_POLICY))
-        assert delta is not None and delta <= SITEMAP_FAILURE_TTL_SECONDS
+        # A band, not a ceiling: a near-zero TTL is an entry that was never really
+        # cached, and "short" means the short clock, not a tenth of it.
+        assert delta is not None and SITEMAP_FAILURE_TTL_SECONDS / 2 < delta <= SITEMAP_FAILURE_TTL_SECONDS
     finally:
         SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
 

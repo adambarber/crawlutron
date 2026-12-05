@@ -7,6 +7,7 @@ from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.json_value import JsonValue
 from safe_url.host_policy import HostPolicy as HostPolicy
 from safe_url.normalized_url import NormalizedUrl
+from tests._policy_factories import canonical
 
 
 def _run(links: list[DiscoveredLink | dict[str, JsonValue] | str]) -> AdmissionOutcome:
@@ -48,3 +49,6 @@ def test_a_link_that_fails_url_admission_is_counted():
     outcome = _run(["https://example.com/a", broken])
     assert outcome.accepted == 1
     assert outcome.invalid_skipped == 1
+    # Counts alone also hold with the branches inverted; the reserved identity
+    # says which of the two was admitted, not merely that one was.
+    assert outcome.known_delta == frozenset({canonical("https://example.com/a")})

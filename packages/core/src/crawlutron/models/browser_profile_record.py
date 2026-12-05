@@ -3,6 +3,7 @@
 from typing import Literal, TypedDict
 
 from crawlutron.models.json_value import JsonValue
+from crawlutron.models.numeric_knob import NumericFloat, NumericInt
 
 
 class BrowserProfileRecord(TypedDict, total=False):
@@ -20,6 +21,6 @@ class BrowserProfileRecord(TypedDict, total=False):
     include_screenshot: bool
     screenshot_selectors: list[str]
     auto_accept_cookie_consent: bool
-    lazy_scroll_steps: int
-    lazy_scroll_delay_seconds: int | float
-    cookie_harvest_timeout_seconds: int | float
+    lazy_scroll_steps: NumericInt
+    lazy_scroll_delay_seconds: NumericInt | NumericFloat
+    cookie_harvest_timeout_seconds: NumericInt | NumericFloat

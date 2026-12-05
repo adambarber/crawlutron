@@ -144,8 +144,8 @@ def test_property_owner_public_surface_budgets_are_tight():
 _MODELS_ROOT = APP_ROOT / "models"
 
 
-# The two modules here that hold a concern rather than a type.
-_MODELS_CONCERN_MODULES = frozenset({"taxonomy.py", "serialization.py"})
+# The modules here that hold a concern rather than a type.
+_MODELS_CONCERN_MODULES = frozenset({"taxonomy.py", "serialization.py", "numeric_knob.py"})
 
 
 def _declared_types(tree: ast.Module) -> set[str]:

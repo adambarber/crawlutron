@@ -13,6 +13,7 @@ from crawlutron.models.crawl_policy_vocabulary import (
     close_browser_profile_vocabulary,
 )
 from crawlutron.models.json_value import JsonValue
+from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.models.render_options import RenderOptions
 from crawlutron.vocabulary.limits import MAX_HTTP_TIMEOUT_SECONDS, MAX_RETRIES
 
@@ -64,7 +65,7 @@ def resolve_render_options(
     kwargs: RenderOptionsWire = {}
     # The clamp binds the CALLER's side only -- the defaults side is
     # operator/policy-owned and ceilinged by its own validators already.
-    timeout = request.get("timeout_seconds")
+    timeout = refuse_boolean_numeric(request.get("timeout_seconds"))
     if isinstance(timeout, (int, float, str)):
         seconds = int(timeout)
         if seconds < 1:
@@ -72,7 +73,7 @@ def resolve_render_options(
         kwargs["timeout_seconds"] = min(seconds, MAX_HTTP_TIMEOUT_SECONDS)
     elif isinstance(base_timeout := base.get("timeout_seconds"), (int, float, str)):
         kwargs["timeout_seconds"] = int(base_timeout)
-    retries = request.get("max_retries")
+    retries = refuse_boolean_numeric(request.get("max_retries"))
     if isinstance(retries, (int, float, str)):
         count = int(retries)
         if count < 0:

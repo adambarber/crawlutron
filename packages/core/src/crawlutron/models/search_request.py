@@ -4,6 +4,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from crawlutron.models.numeric_knob import NumericInt
+
 
 class SearchRequest(BaseModel):
     """Request body for ``POST /v1/search``.
@@ -16,7 +18,7 @@ class SearchRequest(BaseModel):
 
     query: str = Field(..., min_length=1, max_length=500, description="Web search query.")
     limit: Annotated[
-        int | None,
+        NumericInt | None,
         Field(
             ge=1,
             le=100,

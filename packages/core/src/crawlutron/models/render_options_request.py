@@ -6,6 +6,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from crawlutron.models.numeric_knob import NumericInt
 from crawlutron.vocabulary.limits import MAX_HTTP_TIMEOUT_SECONDS, MAX_RETRIES
 
 
@@ -15,7 +16,7 @@ class RenderOptionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout_seconds: Annotated[
-        int | None,
+        NumericInt | None,
         Field(
             ge=1,
             description=(
@@ -25,7 +26,7 @@ class RenderOptionsRequest(BaseModel):
         ),
     ] = None
     max_retries: Annotated[
-        int | None,
+        NumericInt | None,
         Field(
             ge=0,
             description=(
