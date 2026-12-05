@@ -7,6 +7,13 @@ from __future__ import annotations
 
 from crawlutron_extract.limits import ExtractLimits
 
+SECRET_CONTROL_TYPES = frozenset({"hidden", "password"})
+
+
+def is_secret_control_type(control_type: str) -> bool:
+    """True when a control's value must never be copied to caller-visible output."""
+    return (control_type or "").strip().lower() in SECRET_CONTROL_TYPES
+
 
 class FormFrameCollector:
     """Collects forms and frames during one parse pass.
@@ -85,9 +92,10 @@ class FormFrameCollector:
         field: dict = {
             "type": attrs.get("type", ""),
             "name": attrs.get("name", ""),
-            "value": attrs.get("value", ""),
             "required": "true" if attrs.get("required") is not None else "false",
         }
+        if not is_secret_control_type(attrs.get("type", "")):
+            field["value"] = attrs.get("value", "")
         if not self.add_field(field):
             return
         if tag == "textarea":

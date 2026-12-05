@@ -8,6 +8,7 @@ from html import unescape
 from typing import TypedDict
 
 from crawlutron_extract.html_dom import DOMNode, build_dom
+from crawlutron_extract.html_forms_frames import is_secret_control_type
 from crawlutron_extract.limits import ExtractLimits
 from safe_url.normalized_url import NormalizedUrl
 
@@ -211,15 +212,15 @@ def forms_from(
             control_type = (
                 (cattrs.get("type") or "text").lower() if tag == "input" else cattrs.get("type", "")
             )
-            controls.append(
-                {
-                    "tag": tag,
-                    "type": control_type,
-                    "name": _cap_attr(cattrs.get("name", ""), limits),
-                    "id": _cap_attr(cattrs.get("id", ""), limits),
-                    "value": _cap_attr(cattrs.get("value", ""), limits),
-                }
-            )
+            control = {
+                "tag": tag,
+                "type": control_type,
+                "name": _cap_attr(cattrs.get("name", ""), limits),
+                "id": _cap_attr(cattrs.get("id", ""), limits),
+            }
+            if not is_secret_control_type(control_type):
+                control["value"] = _cap_attr(cattrs.get("value", ""), limits)
+            controls.append(control)
         forms.append(
             {
                 "method": (attrs.get("method") or "GET").upper(),
