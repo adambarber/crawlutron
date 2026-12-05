@@ -6,6 +6,7 @@ through :func:`redact_url`. Names are decoded ONCE (#659): double-encoded pass.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 # Query parameters whose values are secrets by name (#659): a DECODED name
@@ -170,34 +171,50 @@ def _redact_secret_params_in_text(text: str) -> str:
     return "".join(pieces)
 
 
-def redact_urls_in_text(text: str, *, mask_path: bool = False) -> str:
-    """Every URL's log-safe form inside free exception text (#660).
+def _url_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Every ``scheme://`` span in free text, as a half-open slice range.
 
-    One linear scan rewrites only ``scheme://`` spans, so error prose passes
-    through untouched (#1414); ``mask_path`` masks a whole path credential.
+    One linear scan so error prose passes through untouched (#1414) and both doors
+    share the single tokenizer rather than growing a second one.
     """
-    pieces: list[str] = []
     pos = 0
     length = len(text)
     while pos < length:
         char = text[pos]
         if not (char.isascii() and char.isalpha()):
-            pieces.append(char)
             pos += 1
             continue
         scan = pos + 1
         while scan < length and text[scan].isascii() and (text[scan].isalnum() or text[scan] in "+.-"):
             scan += 1
         if text[scan : scan + 3] != "://" or scan + 3 >= length:
-            pieces.append(text[pos:scan])
             pos = scan
             continue
         end = scan + 3
         while end < length and not text[end].isspace():
             end += 1
-        pieces.append(redact_url(text[pos:end], mask_path=mask_path))
+        yield (pos, end)
         pos = end
-    return _log_safe(_redact_secret_params_in_text("".join(pieces)))
+
+
+def _rewrite_url_spans(text: str, *, mask_path: bool) -> str:
+    """Rewrite every ``scheme://`` span through ``redact_url``, leaving all else alone."""
+    pieces: list[str] = []
+    pos = 0
+    for start, end_at in _url_spans(text):
+        pieces.append(text[pos:start])
+        pieces.append(redact_url(text[start:end_at], mask_path=mask_path))
+        pos = end_at
+    pieces.append(text[pos:])
+    return "".join(pieces)
+
+
+def redact_urls_in_text(text: str, *, mask_path: bool = False, log: bool = True) -> str:
+    """Every URL's redacted form inside free text (#660, #1947).
+
+    ``log`` picks the escaping: never let a newline forge a log line."""
+    rewritten = _redact_secret_params_in_text(_rewrite_url_spans(text, mask_path=mask_path))
+    return _log_safe(rewritten) if log else rewritten
 
 
 __all__ = [

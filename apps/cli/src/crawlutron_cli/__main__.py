@@ -247,9 +247,12 @@ def _read_body(response: httpx.Response, cap: int = _CLIENT_BODY_CAP) -> bytes:
 
 
 def _handle_status(code: int, response: httpx.Response) -> int:
-    """Convert a non-200 service response to an exit code, surfacing the envelope."""
-    # Echoed verbatim is #1947's requirement: the service never sees the caller's userinfo.
-    _report(_read_body(response))
+    """Convert a non-200 service response to an exit code, echoing its envelope.
+
+    Verbatim per #1947, except a URL span, whose credential never reaches the terminal."""
+    # surrogateescape round-trips invalid UTF-8; `log` off keeps every byte but the URL span.
+    echoed = _read_body(response).decode("utf-8", errors="surrogateescape")
+    _report(redact_urls_in_text(echoed, log=False).encode("utf-8", errors="surrogateescape"))
     if 400 <= code < 500:
         return EXIT_USAGE
     return EXIT_SERVER_OR_TRANSPORT

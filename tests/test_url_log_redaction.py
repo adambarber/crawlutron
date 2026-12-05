@@ -12,7 +12,7 @@ import pytest
 from crawlutron.models.webhook_target import WebhookTarget
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import is_secret_name, redact_url
+from safe_url.url_redaction import is_secret_name, redact_url, redact_urls_in_text
 from tests._host_assert import host_of
 from tests._log_payloads import emitted
 
@@ -457,3 +457,10 @@ class TestMcpErrorFieldsNeverReflectCredentials:
         assert "[REDACTED]" in result.text
         wire = json.dumps(result.structured)
         assert '"code": "validation_error"' in wire
+
+
+def test_the_escaping_is_the_only_difference_between_a_log_line_and_a_caller_echo():
+    """A log line flattens a newline; a caller-visible echo keeps it and masks the URL."""
+    plain = "line one\nhttp://alice:hunter2@h/\nline two"
+    assert redact_urls_in_text(plain) == "line one\\nhttp://[REDACTED]@h/\\nline two"
+    assert redact_urls_in_text(plain, log=False) == "line one\nhttp://[REDACTED]@h/\nline two"
