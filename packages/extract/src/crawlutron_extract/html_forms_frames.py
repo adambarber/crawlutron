@@ -98,7 +98,7 @@ class FormFrameCollector:
             field["value"] = attrs.get("value", "")
         if not self.add_field(field):
             return
-        if tag == "textarea":
+        if tag == "textarea" and "value" in field:
             self._textarea_field = field
 
     def _handle_frame_start(self, attrs: dict[str, str]) -> None:
