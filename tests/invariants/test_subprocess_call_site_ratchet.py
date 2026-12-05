@@ -42,7 +42,7 @@ def _sites_from_source(source: str) -> list[ast.Call]:
 
 def test_call_site_counts_never_grow() -> None:
     """A new subprocess call site must be paid for by deleting an old one."""
-    assert sum(len(_sites(tree)) for _, tree in _modules_with_trees()) <= 46
+    assert sum(len(_sites(tree)) for _, tree in _modules_with_trees()) <= 41
 
 
 def test_call_sites_inside_loops_never_grow() -> None:

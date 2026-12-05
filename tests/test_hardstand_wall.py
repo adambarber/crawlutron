@@ -78,8 +78,18 @@ def test_the_door_defaults_the_wall_and_a_caller_override_wins() -> None:
     assert _door_wall(**{WALL_KEY: "100"}) == "100"
 
 
-def test_the_shipped_budgets_sit_above_the_wall() -> None:
-    """The live config, not a mutated copy: a budget at or under the wall is named here.
+def test_an_ambient_wall_override_never_reaches_the_door(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The harness supplies nothing it asserts: an ambient key must not win.
+
+    AGENTS.md's sanctioned commit form exports the key, so a leaking environment
+    made the default check pass without the door's own export.
+    """
+    monkeypatch.setenv(WALL_KEY, "900")
+    assert _door_wall() == "420"
+
+
+def test_the_shipped_roster_budgets_sit_above_the_wall() -> None:
+    """The live config, not a mutated copy: a roster budget at or under the wall is named here.
 
     Every other wall test mutates a copy, so without this row an action lowered
     below the wall survives unless some unrelated test happens to notice.
@@ -210,7 +220,7 @@ def _hardstand_config() -> dict[str, object]:
 
 
 def _config_source() -> str:
-    """The config's text through one read door, so the traversal-site count stays flat."""
+    """The config's text through one read door, so every message can cite a line."""
     return CONFIG_PATH.read_text(encoding="utf-8")
 
 
