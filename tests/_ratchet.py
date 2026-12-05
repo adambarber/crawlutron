@@ -146,29 +146,33 @@ def collection_is_deterministic(
     read: Metrics,
     *,
     subject: str,
-    aggregate: Mapping[str, Callable[[list[OffenderLike]], int]] | None = None,
+    aggregate: Mapping[str, Callable[[list[OffenderLike]], int]],
 ) -> Callable[[], None]:
     """Two doors, one count: a listed row must equal the budget it was declared
     with, an aggregate row the size its own walk reports. An empty table is refused.
+    ``aggregate`` is required (#1942): omitting it used to skip every aggregate row.
     """
     measurement, offenders = read
-    totals = aggregate or {}
 
     def assertion_is_deterministic() -> None:
         assert budgets, f"{subject}: no budget rows, so nothing is measured -- the gate is hollow"
         for metric in sorted(budgets):
             shown = measurement(metric)
             found = offenders(metric)
-            if metric in totals:
-                walked = totals[metric](found)
-                described = f"reports {walked}" if found else "lists nothing (maximum 0)"
+            if metric in aggregate:
+                walked = aggregate[metric](found)
+                described = f"reports {walked}" if found else f"lists nothing (maximum {walked})"
                 assert shown == walked, (
                     f"{subject}: {metric}: the measurement says {shown} and the walk {described}"
                 )
             else:
+                listed = len(found)
                 assert shown == budgets[metric], (
                     f"{subject}: {metric}: the measurement says {shown} and the declared "
-                    f"budget says {budgets[metric]}; the walk lists {len(found)}"
+                    f"budget says {budgets[metric]}"
+                )
+                assert shown == listed, (
+                    f"{subject}: {metric}: the measurement says {shown} and the walk lists {listed}"
                 )
 
     return assertion_is_deterministic

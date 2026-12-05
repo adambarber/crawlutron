@@ -187,13 +187,8 @@ def _root_candidates(root: Path) -> Iterator[tuple[str, str, tuple[int, str]]]:
             yield metric, f"{relative}:{line}", detail
 
 
-def _root_gate(
-    root: Path, *, exclude_class_trees: frozenset[str] = frozenset()
-) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
-    """The offenders/measurement pair one root gate builds, written once.
-
-    ``exclude_class_trees`` names module paths whose classes are not counted
-    (classless gate-tooling modules living beside the scripts tree)."""
+def _root_gate(root: Path) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
+    """The offenders/measurement pair one root gate builds, written once."""
 
     def candidates() -> Iterator[tuple[str, str, tuple[int, str]]]:
         return _root_candidates(root)
@@ -202,14 +197,12 @@ def _root_gate(
         return dict(trees_under(root))
 
     def class_trees() -> Iterator[tuple[Path, ast.Module]]:
-        return iter((p, t) for p, t in trees().items() if p.name not in exclude_class_trees)
+        return iter(trees().items())
 
     return _build_gate(candidates, class_trees)
 
 
-scripts_offenders, scripts_measurement = _root_gate(
-    REPO_ROOT / "scripts", exclude_class_trees=frozenset({"_jscpd_report_types.py"})
-)
+scripts_offenders, scripts_measurement = _root_gate(REPO_ROOT / "scripts")
 
 
 #: The tests/ tree: baseline first (value-ratchet rule); fn-len SEALED at zero

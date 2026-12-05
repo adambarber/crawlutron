@@ -1,10 +1,10 @@
 """Invariant: every secret-redaction implementation lives in one module (#660). Direction analysis: the gate
-seals the dangerous direction only -- masking implementation appearing OUTSIDE the home; pure delegation
-stays legal, so caller growth cannot red -- the only red is a second implementation.
+seals the dangerous direction only -- masking implementation appearing OUTSIDE the home; a body whose returns
+only call the home stays quiet, so caller growth cannot red -- the only red is a second implementation.
 """
 
 import ast
-from functools import cache
+from collections.abc import Iterator
 from pathlib import Path
 
 from tests._walk_primitives import string_constants
@@ -13,10 +13,8 @@ from tests.chokepoint_paths import APP_ROOTS, REPO_ROOT
 #: The one sanctioned home for masking implementation (safe_url owns redaction).
 HOME = Path("packages/safe-url/src/safe_url/url_redaction.py")
 
-#: The import name callers reach the home module by (``safe_url.url_redaction``).
-HOME_MODULE = f"{HOME.parent.name}.{HOME.stem}"
-
-#: String-literal markers that betray a masking implementation.
+#: String-literal markers that betray a masking implementation. Known blind shape,
+#: documented and not closed: a marker built as ("REDA" + "CTED") is no ast.Constant.
 MASKING_MARKERS = ("[REDACTED]", "[unparseable-webhook-url]")
 
 #: A query-secret regex span shape, e.g. the [?&]name=value matcher.
@@ -25,13 +23,19 @@ _PARAM_SPAN_TOKEN = "[?&]"
 #: Mask abbreviations a branchless implementation might reach for.
 _MASK_ABBREVIATIONS = ("***", "…")
 
-# Known blind shape (documented boundary, not closed): a marker built by
-# string concatenation ("REDA" + "CTED") is invisible to ast.Constant.
-_SPLIT_BOUNDS = ("?", "&", ";", "#")  # boundaries a branchless splitter cuts on
+#: Every call shape that substitutes a mask for a secret: `.replace`, `re.sub`, `re.subn`.
+#: The value says where the replacement sits -- `re.sub(pattern, mask, s)` but `pattern.sub(mask, s)`.
+_MASK_ARG_POSITIONS: dict[str, tuple[int, ...]] = {
+    "replace": (1,),
+    "sub": (0, 1),
+    "subn": (0, 1),
+}
+
+#: Boundaries a branchless splitter cuts on.
+_SPLIT_BOUNDS = ("?", "&", ";", "#")
 
 
 def _masking_violations(path: Path, tree: ast.AST) -> list[str]:
-    bindings = _home_bindings(tree)
     findings: list[str] = []
     for lineno, value in string_constants(tree):
         if any(marker in value for marker in MASKING_MARKERS):
@@ -39,95 +43,36 @@ def _masking_violations(path: Path, tree: ast.AST) -> list[str]:
         if _PARAM_SPAN_TOKEN in value and "=" in value:
             findings.append(f"{path}:{lineno} secret-param span pattern {value!r}")
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _has_own_masking_logic(
-            node, bindings
-        ):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _has_own_masking_logic(node):
             findings.append(f"{path}:{node.lineno} {node.name}() carries its own masking logic")
     return findings
 
 
-@cache
-def _home_function_names() -> frozenset[str]:
-    """The function names the home module itself defines: a delegate is an identity."""
-    module = ast.parse((REPO_ROOT / HOME).read_text(encoding="utf-8"))
-    return frozenset(
-        node.name for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    )
-
-
-def _home_bindings(tree: ast.AST) -> tuple[frozenset[str], frozenset[str]]:
-    """``(module handles, function names)`` this module binds to the home module."""
-    modules: set[str] = set()
-    functions: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == HOME_MODULE:
-            functions.update(alias.asname or alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module == HOME.parent.name:
-            modules.update(alias.asname or alias.name for alias in node.names if alias.name == HOME.stem)
-        elif isinstance(node, ast.Import):
-            modules.update(
-                alias.asname or alias.name.split(".", 1)[0]
-                for alias in node.names
-                if alias.name == HOME_MODULE
-            )
-    return frozenset(modules), frozenset(functions)
-
-
-def _own_return_values(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
-    """The values this function itself returns or yields; nested scopes excluded."""
-    values: list[ast.expr] = []
-    pending: list[ast.AST] = list(func.body)
+def _nodes_outside_nested_scopes(body: list[ast.stmt]) -> Iterator[ast.AST]:
+    """Every node in these statements; a nested scope is its own function, not this body."""
+    pending: list[ast.AST] = list(body)
     while pending:
         node = pending.pop()
+        yield node
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
             continue
-        if isinstance(node, (ast.Return, ast.Yield)) and node.value is not None:
-            values.append(node.value)
         pending.extend(ast.iter_child_nodes(node))
-    return values
 
 
-def _calls_home(callee: ast.expr, bindings: tuple[frozenset[str], frozenset[str]]) -> bool:
-    """True when this callee expression names a function imported from the home."""
-    modules, bound = bindings
-    if isinstance(callee, ast.Name):
-        return callee.id in bound
-    if isinstance(callee, ast.Attribute) and callee.attr in _home_function_names():
-        root: ast.expr = callee.value
-        while isinstance(root, ast.Attribute):
-            root = root.value
-        return isinstance(root, ast.Name) and root.id in modules
-    return False
+def _own_scope_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
+    """Every node in this function's own body, nested scopes excluded."""
+    return _nodes_outside_nested_scopes(func.body)
 
 
-def _delegates_to_home(
-    func: ast.FunctionDef | ast.AsyncFunctionDef, bindings: tuple[frozenset[str], frozenset[str]]
-) -> bool:
-    """True only when EVERY value the body returns is a home call (#1943): one
-    delegating branch cannot excuse a hand-rolled mask on another path."""
-    values = _own_return_values(func)
-    home_values = 0
-    for value in values:
-        while isinstance(value, ast.Await):
-            value = value.value
-        if isinstance(value, ast.Call) and _calls_home(value.func, bindings):
-            home_values += 1
-    return bool(values) and home_values == len(values)
-
-
-def _has_own_masking_logic(
-    func: ast.FunctionDef | ast.AsyncFunctionDef, bindings: tuple[frozenset[str], frozenset[str]]
-) -> bool:
-    """True when the body itself masks: returns/yields a mask, substitutes one,
-    or split-rebuilds with a mask abbreviation; delegating to the home is legal."""
-    if _delegates_to_home(func, bindings):
-        return False
+def _has_own_masking_logic(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when the body itself masks: returns/yields a mask, substitutes one, or
+    split-rebuilds with a mask abbreviation. A home call is no excuse (#1943)."""
     return _returns_mask(func) or _split_rebuild_mask(func) or _substitutes_mask(func)
 
 
 def _returns_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """True when the body returns or yields a mask-abbreviation constant."""
-    for node in ast.walk(ast.Module(body=func.body, type_ignores=[])):
+    for node in _own_scope_nodes(func):
         if (
             isinstance(node, (ast.Return, ast.Yield))
             and isinstance(node.value, ast.Constant)
@@ -138,20 +83,29 @@ def _returns_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return False
 
 
-def _substitutes_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """True when the body replaces a secret-bearing value with a mask abbreviation."""
-    for node in ast.walk(ast.Module(body=func.body, type_ignores=[])):
+def _is_mask_substitution(node: ast.AST) -> bool:
+    """True for ``.replace(old, mask)``, ``re.sub(pattern, mask, s)`` and ``pattern.sub(mask, s)``."""
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        return False
+    positions = _MASK_ARG_POSITIONS.get(node.func.attr)
+    if positions is None:
+        return False
+    for position in positions:
+        if position >= len(node.args):
+            continue
+        argument = node.args[position]
         if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "replace"
-            and len(node.args) >= 2
-            and isinstance(node.args[1], ast.Constant)
-            and isinstance(node.args[1].value, str)
-            and any(abbr in node.args[1].value for abbr in _MASK_ABBREVIATIONS)
+            isinstance(argument, ast.Constant)
+            and isinstance(argument.value, str)
+            and any(abbr in argument.value for abbr in _MASK_ABBREVIATIONS)
         ):
             return True
     return False
+
+
+def _substitutes_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when the body replaces a secret-bearing value with a mask abbreviation."""
+    return any(_is_mask_substitution(node) for node in _own_scope_nodes(func))
 
 
 def _split_rebuild_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -160,12 +114,12 @@ def _split_rebuild_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
         body = body[1:]
     splits = literals = False
-    for node in ast.walk(ast.Module(body=body, type_ignores=[])):
+    for node in _nodes_outside_nested_scopes(body):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "split"
-            and any(isinstance(a, ast.Constant) and a.value in _SPLIT_BOUNDS for a in node.args)
+            and any(isinstance(arg, ast.Constant) and arg.value in _SPLIT_BOUNDS for arg in node.args)
         ):
             splits = True
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -259,6 +213,18 @@ def test_a_mixed_delegate_and_hand_rolled_mask_reds_naming_the_function() -> Non
     assert violations == ["probe.py:2 mask_url() carries its own masking logic"], violations
 
 
+def test_a_delegated_body_beside_its_own_mask_reds() -> None:
+    """Every return delegating is still no excuse when the body masks on the way (#1943)."""
+    src = (
+        "from safe_url import url_redaction\n"
+        "def mask_url(u):\n"
+        "    masked = u.replace('secret', '***')\n"
+        "    return url_redaction.redact_url(masked)\n"
+    )
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:2 mask_url() carries its own masking logic"], violations
+
+
 def test_every_return_delegating_stays_green() -> None:
     """Every branch returning the home call is pure delegation, not masking."""
     src = (
@@ -281,3 +247,46 @@ def test_a_delegating_branch_beside_an_innocent_return_stays_green() -> None:
         "    return url_redaction.redact_url(u)\n"
     )
     assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_an_awaited_delegate_stays_green() -> None:
+    """An ``await`` of the home call is the same delegation; nothing is hidden by the await."""
+    src = (
+        "from safe_url import url_redaction\n"
+        "async def mask_url(u):\n"
+        "    return await url_redaction.redact_url(u)\n"
+    )
+    assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_a_mask_reached_through_await_reds() -> None:
+    """A mask in an awaited call's arguments is still this function's own masking."""
+    src = "async def mask_url(u, sink):\n    return await sink(u.replace('secret', '***'))\n"
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:1 mask_url() carries its own masking logic"], violations
+
+
+def test_a_nested_masker_reds_on_the_inner_function_only() -> None:
+    """A nested scope is its own function: its mask reds it, and the outer body stays quiet."""
+    src = (
+        "def mask_url(u):\n"
+        "    def inner(value):\n"
+        "        return value.replace('secret', '***')\n"
+        "    return inner(u)\n"
+    )
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:2 inner() carries its own masking logic"], violations
+
+
+def test_a_regex_substitution_mask_reds() -> None:
+    """``re.sub`` masks a secret exactly as ``.replace`` does, so it reds the same way."""
+    src = 'import re\ndef mask_url(u):\n    return re.sub("secret=[^&]+", "secret=***", u)\n'
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:2 mask_url() carries its own masking logic"], violations
+
+
+def test_a_compiled_pattern_substitution_mask_reds() -> None:
+    """A pre-compiled pattern's ``.sub`` is the same substitution, reached by attribute."""
+    src = "def mask_url(pattern, u):\n    return pattern.sub('***', u)\n"
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:1 mask_url() carries its own masking logic"], violations

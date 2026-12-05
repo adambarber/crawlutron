@@ -163,7 +163,7 @@ def report() -> None:
 
 _SCRIPTS_SEALED = (
     "undeclared record: the scripts tree is sealed at zero (#389) -- declare the "
-    "record (TypedDict/model, see scripts/_jscpd_report_types.py) or name the "
+    "record (a TypedDict or the model it mirrors) or name the "
     "system type it honestly is: "
 )
 
@@ -221,7 +221,10 @@ test_tests_budget_is_tight = budget_is_tight(
     _TEST_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests typing"
 )
 test_tests_collection_is_deterministic = collection_is_deterministic(
-    _TEST_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests typing"
+    _TEST_BUDGETS,
+    _read((suite_measurement, suite_offenders)),
+    subject="tests typing",
+    aggregate={},
 )
 
 
@@ -248,9 +251,20 @@ def test_a_fresh_parse_counts_the_same_records_as_the_shared_walk() -> None:
 def test_the_determinism_gate_refuses_an_empty_budget_table() -> None:
     """An empty table iterates nothing, so the gate would be satisfied by silence."""
     read = _read((suite_measurement, suite_offenders))
-    empty = collection_is_deterministic({}, read, subject="tests typing")
+    empty = collection_is_deterministic({}, read, subject="tests typing", aggregate={})
     with pytest.raises(AssertionError, match="hollow"):
         empty()
+
+
+def test_the_determinism_gate_refuses_an_omitted_aggregate_argument() -> None:
+    """Omitting ``aggregate`` used to skip every aggregate row in silence (#1942).
+
+    The parameter carries no default, so the omission is a refusal, not a shrug.
+    """
+    broad: Callable[..., Callable[[], None]] = collection_is_deterministic
+    read = _read((suite_measurement, suite_offenders))
+    with pytest.raises(TypeError):
+        broad({_METRIC: 0}, read, subject="probe")
 
 
 def _listed(metric: str) -> list[object]:
@@ -265,7 +279,7 @@ def test_a_measurement_equal_to_its_walk_but_off_its_budget_reds() -> None:
     def measure(metric: str) -> int:
         return len(_listed(metric))
 
-    gate = collection_is_deterministic({_METRIC: 5}, (measure, _listed), subject="probe")
+    gate = collection_is_deterministic({_METRIC: 5}, (measure, _listed), subject="probe", aggregate={})
     with pytest.raises(
         AssertionError, match=f"{_METRIC}: the measurement says 1 and the declared budget says 5"
     ):
@@ -278,7 +292,7 @@ def test_a_measurement_that_drifts_from_its_row_reds_naming_the_row() -> None:
     def drifted(metric: str) -> int:
         return 300
 
-    gate = collection_is_deterministic({_METRIC: 1}, (drifted, _listed), subject="probe")
+    gate = collection_is_deterministic({_METRIC: 1}, (drifted, _listed), subject="probe", aggregate={})
     with pytest.raises(AssertionError, match=f"{_METRIC}: the measurement says 300"):
         gate()
 
