@@ -23,6 +23,7 @@ from tests.chokepoint_paths import REPO_ROOT
 
 CONFIG_PATH = REPO_ROOT / "hardstand.toml"
 DOOR_PATH = REPO_ROOT / "scripts" / "gate"
+ENGINE_PATH = REPO_ROOT / "scripts" / "gate_fanout.py"
 HOOK_CONFIG_PATH = REPO_ROOT / ".pre-commit-config.yaml"
 WALL_KEY = "GATE_FANOUT_WALL_SECONDS"
 
@@ -91,12 +92,39 @@ def test_an_ambient_wall_override_never_reaches_the_door(monkeypatch: pytest.Mon
 def test_any_gate_named_variable_is_ambient_state_the_harness_drops(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The strip is by namespace, not by one key: any GATE_* name is ambient, not input."""
-    monkeypatch.setenv("GATE_FANOUT_PROBE", "7")
-    monkeypatch.setenv("UNRELATED_KNOB", "8")
+    """The strip is by namespace, not by one key.
+
+    Two probes: one inside the wall key's own family and one outside it, so a
+    strip narrowed to ``GATE_FANOUT_`` cannot pass by matching the first only.
+    """
+    for probe in ("GATE_FANOUT_PROBE", "GATE_PROBE", "UNRELATED_KNOB"):
+        monkeypatch.setenv(probe, "7")
     environment = gate_env()
     assert "GATE_FANOUT_PROBE" not in environment
-    assert environment["UNRELATED_KNOB"] == "8"
+    assert "GATE_PROBE" not in environment
+    assert environment["UNRELATED_KNOB"] == "7"
+
+
+def test_the_harness_never_inherits_the_suite_own_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """REPO and friends describe the suite's target, so an ambient one must not win."""
+    names = ("REPO", "OPENCODE_DB", "LANE_TARGET", "OPENCODE_STATE_DIR")
+    for name in names:
+        monkeypatch.setenv(name, "leaked")
+    environment = gate_env()
+    assert [name for name in names if name in environment] == []
+
+
+def test_the_door_and_the_engine_declare_the_same_default() -> None:
+    """One fact, one value: a direct engine invocation must not fall back to 60s."""
+    door = re.search(r"GATE_FANOUT_WALL_SECONDS:-(\d+)", read_file_text(DOOR_PATH))
+    engine = re.search(r'GATE_FANOUT_WALL_SECONDS", "(\d+)"', read_file_text(ENGINE_PATH))
+    assert door is not None and engine is not None
+    assert door.group(1) == engine.group(1), (
+        f"scripts/gate defaults the wall to {door.group(1)}s but scripts/gate_fanout.py "
+        f"falls back to {engine.group(1)}s: a path that bypasses the door gets the other value"
+    )
 
 
 def test_the_shipped_roster_budgets_sit_above_the_wall() -> None:

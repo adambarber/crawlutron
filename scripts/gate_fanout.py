@@ -26,9 +26,9 @@ ENGINE_MODULE = "scripts.gate_fanout"
 #: A hook never names a path literal -- a move/landing scans by construction.
 SCAN_ROOTS_MARKER = "{{SCAN_ROOTS}}"
 
-#: Seconds a gate child may hold the run before its session is killed.
-#: CI overrides via GATE_FANOUT_WALL_SECONDS; default 60s guards commit-admission.
-WALL_SECONDS = float(os.environ.get("GATE_FANOUT_WALL_SECONDS", "60"))
+#: Seconds a gate child may hold the run before its session is killed; the door
+#: exports the same default, and this fallback mirrors it so one fact has one value.
+WALL_SECONDS = float(os.environ.get("GATE_FANOUT_WALL_SECONDS", "420"))
 #: Any status artifact this old is a dead run's residue: discard it.
 STALE_SECONDS = 600.0
 #: Distinct failure modes — an agent must tell a crash from a wall kill.
