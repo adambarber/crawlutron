@@ -73,25 +73,46 @@ def _home_bindings(tree: ast.AST) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(modules), frozenset(functions)
 
 
+def _own_return_values(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
+    """The values this function itself returns or yields; nested scopes excluded."""
+    values: list[ast.expr] = []
+    pending: list[ast.AST] = list(func.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(node, (ast.Return, ast.Yield)) and node.value is not None:
+            values.append(node.value)
+        pending.extend(ast.iter_child_nodes(node))
+    return values
+
+
+def _calls_home(callee: ast.expr, bindings: tuple[frozenset[str], frozenset[str]]) -> bool:
+    """True when this callee expression names a function imported from the home."""
+    modules, bound = bindings
+    if isinstance(callee, ast.Name):
+        return callee.id in bound
+    if isinstance(callee, ast.Attribute) and callee.attr in _home_function_names():
+        root: ast.expr = callee.value
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        return isinstance(root, ast.Name) and root.id in modules
+    return False
+
+
 def _delegates_to_home(
     func: ast.FunctionDef | ast.AsyncFunctionDef, bindings: tuple[frozenset[str], frozenset[str]]
 ) -> bool:
-    """True when the body CALLS a home function; a mere mention excuses nothing."""
-    modules, bound = bindings
-    shipped = _home_function_names()
-    for node in ast.walk(ast.Module(body=func.body, type_ignores=[])):
-        if not isinstance(node, ast.Call):
-            continue
-        callee = node.func
-        if isinstance(callee, ast.Name) and callee.id in bound:
-            return True
-        if isinstance(callee, ast.Attribute) and callee.attr in shipped:
-            root: ast.expr = callee.value
-            while isinstance(root, ast.Attribute):
-                root = root.value
-            if isinstance(root, ast.Name) and root.id in modules:
-                return True
-    return False
+    """True only when EVERY value the body returns is a home call (#1943): one
+    delegating branch cannot excuse a hand-rolled mask on another path."""
+    values = _own_return_values(func)
+    home_values = 0
+    for value in values:
+        while isinstance(value, ast.Await):
+            value = value.value
+        if isinstance(value, ast.Call) and _calls_home(value.func, bindings):
+            home_values += 1
+    return bool(values) and home_values == len(values)
 
 
 def _has_own_masking_logic(
@@ -222,4 +243,41 @@ def test_a_qualified_delegate_stays_green() -> None:
 def test_an_aliased_delegate_stays_green() -> None:
     """A function imported under another name is still the home function by identity."""
     src = "from safe_url.url_redaction import redact_url as scrub\ndef mask_url(u):\n    return scrub(u)\n"
+    assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_a_mixed_delegate_and_hand_rolled_mask_reds_naming_the_function() -> None:
+    """One delegating branch does not excuse a second, hand-rolled mask (#1943)."""
+    src = (
+        "from safe_url import url_redaction\n"
+        "def mask_url(u, ok):\n"
+        "    if ok:\n"
+        "        return url_redaction.redact_url(u)\n"
+        "    return u.replace('secret', '***')\n"
+    )
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:2 mask_url() carries its own masking logic"], violations
+
+
+def test_every_return_delegating_stays_green() -> None:
+    """Every branch returning the home call is pure delegation, not masking."""
+    src = (
+        "from safe_url import url_redaction\n"
+        "def mask_url(u, ok):\n"
+        "    if ok:\n"
+        "        return url_redaction.redact_url(u)\n"
+        "    return url_redaction.redact_url(u, mask_path=True)\n"
+    )
+    assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_a_delegating_branch_beside_an_innocent_return_stays_green() -> None:
+    """A pass-through return beside a delegating one carries no masking logic."""
+    src = (
+        "from safe_url import url_redaction\n"
+        "def mask_url(u, ok):\n"
+        "    if not ok:\n"
+        "        return u\n"
+        "    return url_redaction.redact_url(u)\n"
+    )
     assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
