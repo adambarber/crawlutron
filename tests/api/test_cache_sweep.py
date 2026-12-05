@@ -10,7 +10,7 @@ import os
 import pytest
 
 from crawlutron_admit import Count, Duration
-from tests._clocks import advance_clock, arrange_clock, await_until
+from tests._clocks import advance_clock, arrange_clock, await_until, bounded_join
 from tests.chokepoint_paths import REPO_ROOT
 
 
@@ -119,8 +119,8 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
             robots.put(key, value, ttl=ttl)
         assert len(robots) == len(ttls)
 
-        # The tick's observable is the shared cache's expired envelope: only the
-        # shipped pass prunes it, so its disappearance proves the tick ran.
+        # The tick's start observable is the shared cache's expired envelope: only the
+        # shipped pass prunes it, so a tick that never ran cannot read as one that purged nothing.
         content = ContentCache(tmp_path, clock=clock, max_total_bytes=None)
         content.set("tick-witness", {"v": 1}, ttl=10)
         assert len(list(tmp_path.glob("*.json"))) == 1, "the witness envelope must exist before the tick"
@@ -136,7 +136,9 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
                     lambda: not list(tmp_path.glob("*.json")), "the sweep tick never pruned its envelope"
                 )
             finally:
-                stop.set()
+                # The pass runs in a worker thread and prunes content before it purges robots;
+                # only joining it proves the purge landed, so the read cannot race the sibling.
+                await bounded_join(stop, handle.task)
                 await scope.stop(handle, Grace(10.0))
 
         assert len(robots) == expected, f"one tick left {len(robots)} robots entries, expected {expected}"
