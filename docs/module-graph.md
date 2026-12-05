@@ -1331,6 +1331,7 @@ graph LR
     html_pass --> html_tables
     html_pass --> html_text
     html_pass --> limits
+    html_pass --> url_redaction
     html_tables --> limits
     html_text --> html_dom
     html_text --> url_carrier

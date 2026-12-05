@@ -74,12 +74,35 @@ def test_iframe_sandbox_stored():
     assert result.frames[0]["sandbox"] == "allow-scripts"
 
 
-def test_iframe_srcdoc_is_not_carried_raw():
-    """The raw srcdoc sub-document is not recorded; its nested text still arrives."""
+def test_iframe_srcdoc_is_carried_redacted():
+    """The srcdoc sub-document is restored to the frame row, with its value masked."""
     html = b'<iframe srcdoc="<p>inline</p>"></iframe>'
     result = extract(html, "text/html")
-    assert "srcdoc" not in result.frames[0]
+    assert result.frames[0]["srcdoc"] == "<p>inline</p>"
     assert "inline" in result.text
+
+
+def test_a_plain_frame_carries_no_srcdoc_key():
+    """Quiet row: a frame without the attribute gains no srcdoc field."""
+    result = extract(b'<iframe src="https://example.com/x"></iframe>', "text/html")
+    assert "srcdoc" not in result.frames[0]
+
+
+def test_a_secret_control_in_srcdoc_ships_the_marker_not_the_markup():
+    """A sub-document holding a withheld value cannot ship its raw markup."""
+    html = b'<iframe srcdoc="<input type=hidden name=csrf value=TOK>"></iframe>'
+    result = extract(html, "text/html")
+    assert result.frames[0]["srcdoc"] == "[REDACTED]"
+    assert "TOK" not in json.dumps(result.frames)
+
+
+def test_a_query_token_in_srcdoc_masks_only_the_value():
+    """A caller-visible srcdoc keeps a harmless parameter and masks a secret one."""
+    html = b"<iframe srcdoc=\"<a href='https://e.test/x?token=TOK&zipcode=90210'>x</a>\"></iframe>"
+    result = extract(html, "text/html")
+    carried = json.dumps(result.frames)
+    assert "TOK" not in carried
+    assert "zipcode=90210" in carried
 
 
 def test_secret_control_inside_srcdoc_never_reaches_output():
