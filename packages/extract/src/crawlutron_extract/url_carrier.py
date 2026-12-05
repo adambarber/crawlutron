@@ -7,8 +7,6 @@ from safe_url.normalized_url import NormalizedUrl
 from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import redact_urls_in_text
 
-_PROBE_SCHEME = "https:"
-
 
 def _encode_controls(text: str) -> str:
     """Percent-encode C0/DEL so an attribute value cannot break a markdown line."""
@@ -16,18 +14,20 @@ def _encode_controls(text: str) -> str:
 
 
 def caller_visible_url(raw: str, *, keep_fragment: bool = True) -> str:
-    """Mask pairs in attribute text; a schemeless ``//u:p@host`` gets a probe scheme.
+    """Mask an attribute value's URL and pairs, then encode its controls.
 
-    The free-text door rewrites only a URL and passes a relative href, fragment or
-    name; the probe scheme's userinfo masking survives after the scheme is dropped.
+    A relative href, fragment or name passes through, and a schemeless ``//user:pass@host``
+    is masked by the door itself; controls are encoded after masking so a span still ends.
     """
-    flattened = _encode_controls(raw)
-    protocol_relative = flattened.startswith("//")
-    probe = f"{_PROBE_SCHEME}{flattened}" if protocol_relative else flattened
     masked = redact_urls_in_text(
-        probe, escape_controls=False, keep_fragment=keep_fragment, sink=NameSink.CALLER_VISIBLE
+        raw, escape_controls=False, keep_fragment=keep_fragment, sink=NameSink.CALLER_VISIBLE
     )
-    return masked.removeprefix(_PROBE_SCHEME) if protocol_relative else masked
+    return _encode_controls(masked)
+
+
+def caller_visible_text(raw: str) -> str:
+    """Caller-visible attribute text that is not a URL: only its controls are encoded."""
+    return _encode_controls(raw)
 
 
 def caller_visible_normalized(url: NormalizedUrl, *, policy: HostPolicy) -> NormalizedUrl:

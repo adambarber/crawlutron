@@ -92,14 +92,15 @@ def _log_safe(text: str) -> str:
 
 _PAIR_MARKERS = frozenset("?&#")  # a fragment's pairs are pairs too (`#token=x`)
 
-#: Characters that end a pair's value; ``,`` is absent on purpose, since a value may
-#: contain one (``#session=abc,def``) and truncating it would leak the suffix.
+#: A value may contain ``,`` (``#session=abc,def``), so it never ends one; a space does.
 _PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
 
 
 def _ends_a_pair_value(char: str) -> bool:
     """True for a character that ends a pair's value rather than continuing it."""
-    return char in "&#" or char in _PAIR_VALUE_TERMINATORS or ord(char) < 32 or ord(char) == 127
+    if char.isspace() or char == ">" or char in "&#" or char in _PAIR_VALUE_TERMINATORS:
+        return True
+    return ord(char) < 32 or ord(char) == 127
 
 
 def _ends_a_pair_name(char: str) -> bool:
@@ -142,7 +143,7 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
     return "".join(pieces)
 
 
-_URL_TERMINATORS = frozenset("\"'<>,|`{}\\^")  # never part of a URL, so they end a span
+_URL_TERMINATORS = frozenset("\"'<|`{}\\^")  # never part of a URL, so they end a span
 
 
 def _scheme_run_end(text: str, start: int) -> int:
@@ -173,6 +174,45 @@ def _starts_a_nested_link(text: str, index: int) -> bool:
     return run_end > index and text[run_end : run_end + 3] == "://" and run_end + 3 < len(text)
 
 
+def _starts_protocol_relative(text: str, index: int) -> bool:
+    """True when a schemeless ``//authority`` begins at ``index`` at a run boundary.
+
+    A protocol-relative URL carries userinfo just like an absolute one, and the free-text
+    door is the only place that knows what follows the ``//`` (#1951).
+    """
+    if not text.startswith("//", index) or index + 2 >= len(text):
+        return False
+    if _ends_a_url_span(text[index + 2]):
+        return False
+    if index == 0:
+        return True
+    previous = text[index - 1]
+    return not (previous.isascii() and (previous.isalnum() or previous in "+.-"))
+
+
+def _span_must_stop(text: str, index: int) -> bool:
+    """True when the URL span under scan ends at ``index`` (#660).
+
+    A span ends at a character no URL carries, or where a nested ``scheme://`` starts.
+    """
+    if _ends_a_url_span(text[index]):
+        return True
+    return index > 0 and _starts_a_nested_link(text, index)
+
+
+_PROBE_SCHEME = "https:"
+
+
+def _masked_relative_span(span: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> str:
+    """A schemeless ``//authority`` span masked as a URL, returned still schemeless.
+
+    The probe scheme makes the authority parseable so ``_masked_netloc`` applies; a
+    span the door cannot parse comes back as its own literal marker, which leaks nothing.
+    """
+    masked = redact_url(f"{_PROBE_SCHEME}{span}", mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+    return masked.removeprefix(_PROBE_SCHEME)
+
+
 def redact_urls_in_text(
     text: str,
     *,
@@ -183,22 +223,29 @@ def redact_urls_in_text(
 ) -> str:
     """Every URL's safe form inside free exception text (#660).
 
-    One linear scan rewrites only ``scheme://`` spans; caller-visible fields keep the
-    fragment and pass ``escape_controls=False`` with the caller-visible sink (#1951).
+    One linear scan rewrites only URL spans: a ``scheme://`` run, or a schemeless
+    ``//authority`` at a run boundary; caller-visible fields keep the fragment (#1951).
     """
     pieces: list[str] = []
     pos = 0
     length = len(text)
     while pos < length:
         run_end = _scheme_run_end(text, pos)
-        if run_end == pos or text[run_end : run_end + 3] != "://" or run_end + 3 >= length:
+        relative = _starts_protocol_relative(text, pos)
+        if not relative and (run_end == pos or text[run_end : run_end + 3] != "://" or run_end + 3 >= length):
             pieces.append(text[pos:run_end] or text[pos])
             pos = max(run_end, pos + 1)
             continue
-        end = run_end + 3
-        while end < length and not _ends_a_url_span(text[end]) and not _starts_a_nested_link(text, end):
+        end = pos if relative else run_end + 3
+        while end < length and not _span_must_stop(text, end):
             end += 1
-        pieces.append(redact_url(text[pos:end], mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
+        span = text[pos:end]
+        if relative:
+            pieces.append(
+                _masked_relative_span(span, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+            )
+        else:
+            pieces.append(redact_url(span, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
         pos = end
     masked = _mask_pairs_in_text("".join(pieces), sink=sink)
     return _log_safe(masked) if escape_controls else masked

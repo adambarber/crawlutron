@@ -5,7 +5,7 @@ code, lists, blockquotes, images, <hr>.
 from __future__ import annotations
 
 from crawlutron_extract.html_dom import DOMNode
-from crawlutron_extract.url_carrier import caller_visible_url
+from crawlutron_extract.url_carrier import caller_visible_text, caller_visible_url
 
 _HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _LIST_TAGS = frozenset({"ul", "ol"})
@@ -45,7 +45,8 @@ class TextSink:
             self._link_href = attrs.get("href", "") or ""
             self._link_text_parts = []
         elif tag == "img":
-            self.append_md(f"![{attrs.get('alt', '')}]({caller_visible_url(attrs.get('src', ''))})")
+            alt = caller_visible_text(attrs.get("alt", ""))
+            self.append_md(f"![{alt}]({caller_visible_url(attrs.get('src', ''))})")
         elif tag == "hr":
             self.append_md("\n---\n")
             self._block_break()

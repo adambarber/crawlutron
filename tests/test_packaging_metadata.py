@@ -6,9 +6,9 @@ import pathlib
 import tomllib
 
 from packaging.requirements import InvalidRequirement, Requirement
-from packaging.specifiers import SpecifierSet
+from packaging.specifiers import Specifier, SpecifierSet
 from packaging.utils import canonicalize_name
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from tests._walk_primitives import member_src_roots, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
@@ -96,10 +96,24 @@ def _pin_names_the_member(specifier: SpecifierSet, version: Version) -> bool:
     """
     if not specifier:
         return False
-    return all(
-        comparison.operator in _PIN_OPERATORS and Version(comparison.version) == version
-        for comparison in specifier
-    )
+    return all(_comparison_names_the_member(comparison, version) for comparison in specifier)
+
+
+def _comparison_names_the_member(comparison: Specifier, version: Version) -> bool:
+    """True when one comparison pins exactly ``version``, never a range around it.
+
+    ``~=0.5`` parses equal to ``0.5.0`` yet admits ``0.4.9``, so a compatible release must
+    spell the whole release tuple; ``==0.5.*`` names no version at all and is a skew.
+    """
+    if comparison.operator not in _PIN_OPERATORS:
+        return False
+    try:
+        named = Version(comparison.version)
+    except InvalidVersion:
+        return False
+    if comparison.operator == "~=" and len(named.release) != len(version.release):
+        return False
+    return named == version
 
 
 def test_every_internal_pin_agrees_with_the_member_version() -> None:
@@ -174,6 +188,18 @@ def test_exact_and_compatible_pins_are_read_not_skipped(tmp_path) -> None:
     assert _internal_pin_skew(tmp_path / "compatible") == {}
     _write_workspace(tmp_path / "wide", ("sample-extract~=0.6.0",))
     assert _internal_pin_skew(tmp_path / "wide") == {"pyproject.toml:sample-extract": ("~=0.6.0", "0.5.0")}
+
+
+def test_a_compatible_pin_shorter_than_the_member_is_a_skew(tmp_path) -> None:
+    """``~=0.5`` parses equal to ``0.5.0`` but admits ``0.4.9``: a range, not a pin (#1948)."""
+    _write_workspace(tmp_path, ("sample-extract~=0.5",))
+    assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": ("~=0.5", "0.5.0")}
+
+
+def test_a_wildcard_pin_is_a_skew_rather_than_a_crash(tmp_path) -> None:
+    """``==0.5.*`` names no version, and unparsed it would raise instead of verdict (#1948)."""
+    _write_workspace(tmp_path, ("sample-extract==0.5.*",))
+    assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": ("==0.5.*", "0.5.0")}
 
 
 def test_a_pin_naming_an_extra_is_matched_to_its_member(tmp_path) -> None:

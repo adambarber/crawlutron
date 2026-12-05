@@ -159,14 +159,13 @@ def test_a_nested_url_inside_a_query_is_masked():
     assert redact_urls_in_text(line) == "see https://h/?next=https://[REDACTED]@h2/path"
 
 
-def test_prose_around_a_url_survives_the_wider_terminator_set():
-    """A quiet row: a URL's neighbours survive, so no terminator may swallow them.
+def test_a_closing_quote_ends_a_masked_pair_so_the_text_after_it_survives():
+    """A quoted URL's closing quote ends the masked value instead of joining it (#1948).
 
-    Prose with no `://` never consults a terminator, so the quiet input must carry a
-    URL and assert the punctuation around it comes back verbatim.
+    Dropping ``"`` from the terminators makes the value swallow ``",`` and the prose.
     """
-    line = 'see "https://h/x", done <b>ok</b>'
-    assert redact_urls_in_text(line) == line
+    line = '"https://h/?token=s3cret", done'
+    assert redact_urls_in_text(line) == '"https://h/?token=[REDACTED]", done'
 
 
 def test_a_pair_value_containing_a_comma_is_masked_whole():
@@ -174,6 +173,30 @@ def test_a_pair_value_containing_a_comma_is_masked_whole():
     redacted = redact_urls_in_text("https://h/x#session=abc,def", keep_fragment=True)
     assert redacted == "https://h/x#session=[REDACTED]"
     assert "def" not in redacted
+
+
+def test_a_dropped_fragment_never_leaves_its_value_tail_in_the_text():
+    """Cutting the span at the comma re-emitted the fragment value's tail (#1948)."""
+    assert redact_urls_in_text("see https://h/x#session=abc,def now") == "see https://h/x now"
+
+
+def test_a_space_ends_a_masked_pair_so_the_prose_after_it_survives():
+    """A masked value must stop at a space, or it swallows the rest of the line (#1948)."""
+    assert redact_urls_in_text("https://h/?token=s3cret then") == "https://h/?token=[REDACTED] then"
+
+
+def test_a_protocol_relative_url_is_masked_in_free_text():
+    """A leading space or tab does not stop `//authority` being a URL (#1948)."""
+    for line in ("//u:p@h/x", " //u:p@h/x", "\t//u:p@h/x", "see //u:p@h/x now"):
+        redacted = redact_urls_in_text(line)
+        assert "u:p" not in redacted, line
+        assert "//[REDACTED]@h/x" in redacted, line
+
+
+def test_a_relative_span_keeps_the_envelope_closing_it():
+    """A masked relative query must not swallow the delimiter that closes the field."""
+    line = '{"a":"//u:p@h/x?token=s"}'
+    assert redact_urls_in_text(line) == '{"a":"//[REDACTED]@h/x?token=[REDACTED]"}'
 
 
 def test_the_target_masks_every_bypass_shape():

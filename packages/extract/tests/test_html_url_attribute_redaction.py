@@ -88,14 +88,21 @@ def test_a_relative_fragment_secret_masks_in_markdown():
 
 
 def test_protocol_relative_userinfo_never_reaches_markdown():
-    """`//user:pass@host` has no scheme, so it needs the probe that recognizes it (#1948)."""
+    """`//user:pass@host` has no scheme, so the free-text door must open a span on it (#1948)."""
     for html, expected in (
         (b'<a href="//u:p@h/x">l</a>', "[l](//[REDACTED]@h/x)"),
+        (b'<a href=" //u:p@h/x">l</a>', "[l]( //[REDACTED]@h/x)"),
         (b'<img src="//u:p@h/i.png" alt="i">', "![i](//[REDACTED]@h/i.png)"),
     ):
         result = extract(html, "text/html")
         assert result.markdown == expected, html
         assert "u:p" not in json.dumps(_carriers(result)), html
+
+
+def test_an_alt_control_character_cannot_break_the_markdown_line():
+    """Alt text is free text too, so an embedded newline is encoded, not emitted (#1948)."""
+    result = extract(b'<img alt="a\nb" src="/i.png">', "text/html")
+    assert result.markdown == "![a%0Ab](/i.png)", result.markdown
 
 
 def test_a_control_character_cannot_break_the_markdown_line():
