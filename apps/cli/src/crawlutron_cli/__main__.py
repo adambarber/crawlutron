@@ -18,7 +18,7 @@ from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 
 from .client import CrawlClient, CrawlClientError
-from .output import _write_verbatim, write_body
+from .output import _ensure_trailing_newline, _write_verbatim, write_body
 
 __all__ = ["main"]
 
@@ -227,9 +227,7 @@ def _read_body(response: httpx.Response, cap: int = _CLIENT_BODY_CAP) -> bytes:
 
 def _handle_status(code: int, response: httpx.Response) -> int:
     """Convert a non-200 service response to an exit code, surfacing the envelope."""
-    payload = _read_body(response)
-    if not payload.endswith(b"\n"):
-        payload += b"\n"
+    payload = _ensure_trailing_newline(_read_body(response))
     _write_verbatim(sys.stderr, payload)
     if 400 <= code < 500:
         return EXIT_USAGE
@@ -308,7 +306,7 @@ def _handle_sync(client: CrawlClient, response: httpx.Response, args: argparse.N
         if request_id:
             trace_response = client.trace(request_id)
             if trace_response.status_code == 200:
-                sys.stdout.write("\n")
+                _write_verbatim(sys.stdout, b"\n")
                 write_body(_read_body(trace_response))
             else:
                 return _handle_status(trace_response.status_code, trace_response)
@@ -352,6 +350,7 @@ def run_crawl(
             return _wait_and_print(client, request_id, args)
         return _handle_sync(client, response, args)
     except CrawlClientError as exc:
+        # A message may carry an unpaired surrogate; escape it so reporting never raises.
         _write_verbatim(sys.stderr, (str(exc) + "\n").encode("utf-8", errors="backslashreplace"))
         return EXIT_SERVER_OR_TRANSPORT
     except KeyboardInterrupt:

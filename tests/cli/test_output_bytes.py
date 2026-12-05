@@ -17,7 +17,7 @@ from crawlutron_cli.output import write_body
 def _ascii_stdout(monkeypatch):
     """Replace stdout with an ASCII-locale text stream; return its raw buffer."""
     raw = io.BytesIO()
-    stream = io.TextIOWrapper(raw, encoding="ascii", newline="")
+    stream = io.TextIOWrapper(raw, encoding="ascii", newline=None)
     monkeypatch.setattr(sys, "stdout", stream)
     return raw
 
@@ -76,3 +76,12 @@ def test_an_existing_trailing_newline_is_not_doubled(monkeypatch):
     """A body already ending in ``\\n`` gains no second one."""
     body = b'{"a":1}\n'
     assert _written(monkeypatch, body) == body
+
+
+def test_a_bufferless_stdout_is_refused_rather_than_mangled(monkeypatch):
+    """A text-only sink cannot carry service bytes, so it is refused, never lossily decoded."""
+    sink = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", sink)
+    with pytest.raises(AttributeError):
+        write_body(b'{"raw":"\xff\xfe"}')
+    assert sink.getvalue() == ""

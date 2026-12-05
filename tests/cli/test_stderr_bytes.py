@@ -17,7 +17,7 @@ from crawlutron_cli.__main__ import (
     EXIT_USAGE,
     run_crawl,
 )
-from crawlutron_cli.client import CrawlClient
+from crawlutron_cli.client import CrawlClient, CrawlClientError
 
 DEFAULT_URL = "http://127.0.0.1/page"
 
@@ -25,7 +25,7 @@ DEFAULT_URL = "http://127.0.0.1/page"
 def _ascii_stream(monkeypatch, name: str) -> io.BytesIO:
     """Replace ``sys.<name>`` with an ASCII-locale stream; return its raw buffer."""
     raw = io.BytesIO()
-    stream = io.TextIOWrapper(raw, encoding="ascii", errors="backslashreplace", newline="")
+    stream = io.TextIOWrapper(raw, encoding="ascii", errors="backslashreplace", newline=None)
     monkeypatch.setattr(sys, name, stream)
     return raw
 
@@ -33,13 +33,18 @@ def _ascii_stream(monkeypatch, name: str) -> io.BytesIO:
 def _strict_ascii_stream(monkeypatch, name: str) -> io.BytesIO:
     """Replace ``sys.<name>`` with a strict ASCII-locale stream; return its raw buffer."""
     raw = io.BytesIO()
-    monkeypatch.setattr(sys, name, io.TextIOWrapper(raw, encoding="ascii", newline=""))
+    monkeypatch.setattr(sys, name, io.TextIOWrapper(raw, encoding="ascii", newline=None))
     return raw
 
 
 def _unreachable(request: httpx.Request) -> httpx.Response:
     """A transport that always refuses, as an unreachable service does."""
     raise httpx.ConnectError("unreachable", request=request)
+
+
+def _raise_client_error(request: httpx.Request) -> httpx.Response:
+    """A transport that fails with an error message carrying a lone surrogate."""
+    raise CrawlClientError("bad \ud800 name")
 
 
 def _run(argv: list[str], code: int, body: bytes) -> int:
@@ -86,31 +91,6 @@ def test_ascii_error_body_prints_once_with_one_newline(monkeypatch):
     assert written == body + b"\n"
 
 
-def test_an_existing_trailing_newline_is_not_doubled(monkeypatch):
-    """A body already ending in a newline gains no second one."""
-    body = b'{"error":"bad input"}\n'
-    _, written = _error_exit_bytes(monkeypatch, 400, body)
-    assert written == body
-
-
-def test_a_text_only_stderr_still_prints_the_envelope(monkeypatch):
-    """A stderr without a byte buffer prints the envelope instead of raising."""
-    stream = io.StringIO()
-    monkeypatch.setattr(sys, "stderr", stream)
-    body = b'{"error":"bad input"}'
-    assert _run([DEFAULT_URL], 400, body) == EXIT_USAGE
-    assert stream.getvalue() == body.decode() + "\n"
-
-
-def test_a_text_only_stderr_replaces_undecodable_bytes(monkeypatch):
-    """A text-only stderr cannot carry invalid bytes, so each becomes U+FFFD."""
-    stream = io.StringIO()
-    monkeypatch.setattr(sys, "stderr", stream)
-    body = b'{"error":"\xff\xfe"}'
-    assert _run([DEFAULT_URL], 400, body) == EXIT_USAGE
-    assert stream.getvalue() == '{"error":"\ufffd\ufffd"}\n'
-
-
 def test_a_transport_error_naming_a_non_ascii_url_never_raises(monkeypatch):
     """An unreachable non-ASCII service URL exits, naming it, with no encode raise."""
     raw = _strict_ascii_stream(monkeypatch, "stderr")
@@ -124,6 +104,20 @@ def test_a_transport_error_naming_a_non_ascii_url_never_raises(monkeypatch):
     sys.stderr.flush()
     assert code == EXIT_SERVER_OR_TRANSPORT
     assert raw.getvalue().decode("utf-8") == f"cannot reach crawl service at {base_url}: unreachable\n"
+
+
+def test_a_client_error_naming_a_lone_surrogate_is_escaped_not_raised(monkeypatch):
+    """An error string that cannot encode to UTF-8 is escaped, never allowed to raise."""
+    raw = _ascii_stream(monkeypatch, "stderr")
+    http_client = httpx.Client(transport=httpx.MockTransport(_raise_client_error))
+    client = CrawlClient(base_url="http://service.example", api_key=None, timeout=5.0, client=http_client)
+    try:
+        code = run_crawl([DEFAULT_URL], client=client)
+    finally:
+        client.close()
+    sys.stderr.flush()
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert raw.getvalue() == b"bad \\ud800 name\n"
 
 
 def test_a_200_response_writes_nothing_to_stderr(monkeypatch):

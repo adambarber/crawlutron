@@ -9,14 +9,23 @@ from typing import TextIO
 __all__ = ["write_body"]
 
 
+def _ensure_trailing_newline(payload: bytes) -> bytes:
+    """Return ``payload`` ending in exactly one newline."""
+    if payload.endswith(b"\n"):
+        return payload
+    return payload + b"\n"
+
+
 def _write_verbatim(stream: TextIO, payload: bytes) -> None:
-    """Write ``payload`` to ``stream``'s byte buffer, or as text when it has none."""
-    stream.flush()
+    """Write ``payload`` to ``stream``'s byte buffer, bypassing the locale encoder.
+
+    A sink with no byte buffer cannot carry arbitrary service bytes, so it is
+    refused; a text fallback would have to mangle them.
+    """
     buffer = getattr(stream, "buffer", None)
     if buffer is None:
-        stream.write(payload.decode("utf-8", errors="replace"))
-        stream.flush()
-        return
+        raise AttributeError("stream has no byte buffer; cannot write service bytes verbatim")
+    stream.flush()
     buffer.write(payload)
     buffer.flush()
 
@@ -35,6 +44,4 @@ def write_body(body: bytes, output: str = "json", pretty: bool = False) -> None:
             )
         except (UnicodeDecodeError, ValueError):
             payload = body
-    if not payload.endswith(b"\n"):
-        payload += b"\n"
-    _write_verbatim(sys.stdout, payload)
+    _write_verbatim(sys.stdout, _ensure_trailing_newline(payload))
