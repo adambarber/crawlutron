@@ -326,3 +326,41 @@ def test_hidden_control_without_value_stays_absent():
     field = _field_from_html(b'<input type="hidden" name="csrf">')
     assert field["type"] == "hidden"
     assert "value" not in field
+
+
+def test_secret_textarea_value_is_dropped():
+    """A secret-typed textarea body yields a record with no value, never raising."""
+    result = extract(b'<textarea type="hidden" name="csrf">tok</textarea>', "text/html")
+    field = result.forms[0]["fields"][0]
+    assert field["type"] == "hidden"
+    assert field["name"] == "csrf"
+    assert "value" not in field
+
+
+def test_secret_textarea_mixed_case_value_is_dropped():
+    """Secret-type matching covers a mixed-case, padded textarea type."""
+    result = extract(b'<textarea type=" Hidden " name="csrf">tok</textarea>', "text/html")
+    field = result.forms[0]["fields"][0]
+    assert "value" not in field
+
+
+def test_untyped_textarea_accumulates_chunks():
+    """An untyped textarea joins every data chunk into its value."""
+    collector = FormFrameCollector(ExtractLimits())
+    collector.handle_starttag("textarea", {"name": "msg"})
+    collector.handle_data("hel")
+    collector.handle_data("lo")
+    collector.handle_endtag("textarea")
+    forms, _ = collector.result()
+    assert forms[0]["fields"][0]["value"] == "hello"
+
+
+def test_text_textarea_accumulates_chunks():
+    """A type=text textarea joins every data chunk into its value."""
+    collector = FormFrameCollector(ExtractLimits())
+    collector.handle_starttag("textarea", {"type": "text", "name": "msg"})
+    collector.handle_data("hel")
+    collector.handle_data("lo")
+    collector.handle_endtag("textarea")
+    forms, _ = collector.result()
+    assert forms[0]["fields"][0]["value"] == "hello"
