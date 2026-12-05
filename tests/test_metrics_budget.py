@@ -13,9 +13,12 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from scripts.ast_scopes import is_scope_opener
 from scripts.jscpd_sweep import COMPOUND_NODES
 from tests._ratchet import (
+    OffenderLike,
     _read,
     budget_is_tight,
     budget_not_exceeded,
@@ -142,25 +145,23 @@ def _candidates(tree: ast.AST) -> list[tuple[str, int, tuple[int, str]]]:
 def _build_gate(
     candidates: Callable[[], Iterator[tuple[str, str, Any]]],
     trees: Callable[[], Iterable[tuple[Path, ast.Module]]],
-    budgets: dict[str, int],
 ) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
-    """(offenders, measurement) for one walk + budget pair, written once.
-    The app and scripts halves differ only in tree and table; the work-list
-    filter and worse-class scan are shared, not duplicated per root."""
+    """(offenders, measurement) for one walk, written once: the app and scripts
+    halves differ only in tree, and the worse-class scan is shared, not duplicated."""
 
     def offenders(metric: str) -> list[Offender]:
         limit = _METRIC_LIMITS.get(metric)
-        # A sealed metric has no budget row; it is measured against its limit only.
-        budget = budgets.get(metric)
+        # ``largest class`` has no limit: every class is a candidate and the worst one
+        # is always listed, so its size is the value the aggregate row compares.
         found: list[Offender] = []
         for candidate_metric, where, detail in candidates():
             if candidate_metric != metric:
                 continue
             size, label = detail
-            if size > (budget if metric == "largest class" else limit):
+            if limit is None or size > limit:
                 found.append(Offender(metric, where, label, size))
         found.sort(key=lambda item: (-item.size, item.where))
-        return found[:1] if metric == "largest class" else found
+        return found[:1] if limit is None else found
 
     def measurement(metric: str) -> int:
         if metric != "largest class":
@@ -175,11 +176,7 @@ def _build_gate(
     return offenders, measurement
 
 
-offenders, measurement = _build_gate(
-    lambda: walk(_candidates),
-    lambda: app_trees(exclude=_ALL_APP),
-    _BUDGETS,
-)
+offenders, measurement = _build_gate(lambda: walk(_candidates), lambda: app_trees(exclude=_ALL_APP))
 
 
 def _root_candidates(root: Path) -> Iterator[tuple[str, str, tuple[int, str]]]:
@@ -191,7 +188,7 @@ def _root_candidates(root: Path) -> Iterator[tuple[str, str, tuple[int, str]]]:
 
 
 def _root_gate(
-    root: Path, budgets: dict[str, int], *, exclude_class_trees: frozenset[str] = frozenset()
+    root: Path, *, exclude_class_trees: frozenset[str] = frozenset()
 ) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
     """The offenders/measurement pair one root gate builds, written once.
 
@@ -207,11 +204,11 @@ def _root_gate(
     def class_trees() -> Iterator[tuple[Path, ast.Module]]:
         return iter((p, t) for p, t in trees().items() if p.name not in exclude_class_trees)
 
-    return _build_gate(candidates, class_trees, budgets)
+    return _build_gate(candidates, class_trees)
 
 
 scripts_offenders, scripts_measurement = _root_gate(
-    REPO_ROOT / "scripts", _SCRIPTS_BUDGETS, exclude_class_trees=frozenset({"_jscpd_report_types.py"})
+    REPO_ROOT / "scripts", exclude_class_trees=frozenset({"_jscpd_report_types.py"})
 )
 
 
@@ -223,7 +220,7 @@ _TESTS_BUDGETS = {
     "block length": 0,
 }
 
-suite_offenders, suite_measurement = _root_gate(REPO_ROOT / "tests", _TESTS_BUDGETS)
+suite_offenders, suite_measurement = _root_gate(REPO_ROOT / "tests")
 
 
 def _assert_overlong_fn() -> None:
@@ -232,6 +229,50 @@ def _assert_overlong_fn() -> None:
         m == "function length" and size > FUNCTION_LENGTH
         for m, _w, (size, _n) in _candidates(ast.parse("def runner():\n" + "    x = 1\n" * 65))
     ), "a 65-statement function must be an over-length offender"
+
+
+def _walked_worst(found: list[OffenderLike]) -> int:
+    """The aggregate walk's own worst size; a tree with no classes has none."""
+    sizes = [item.size for item in found if isinstance(item, Offender)]
+    return max(sizes, default=0)
+
+
+def test_an_aggregate_row_disagreement_reds_naming_the_row() -> None:
+    """The worst class the walk lists and the measurement must agree (#1942)."""
+
+    def drifted(metric: str) -> int:
+        return 300
+
+    def listed(metric: str) -> list[Offender]:
+        return [Offender("largest class", "pkg/x.py:9", "Big", 290)]
+
+    gate = collection_is_deterministic(
+        {"largest class": 345},
+        _read((drifted, listed)),
+        subject="probe",
+        aggregate={"largest class": _walked_worst},
+    )
+    with pytest.raises(AssertionError, match="largest class: the measurement says 300.*290"):
+        gate()
+
+
+def test_an_aggregate_row_whose_walk_lists_nothing_reds_when_measured_nonzero() -> None:
+    """An empty walk must measure zero; skipping it hid the old disagreement (#1942)."""
+
+    def drifted(metric: str) -> int:
+        return 300
+
+    def nothing(metric: str) -> list[Offender]:
+        return []
+
+    gate = collection_is_deterministic(
+        {"largest class": 345},
+        _read((drifted, nothing)),
+        subject="probe",
+        aggregate={"largest class": _walked_worst},
+    )
+    with pytest.raises(AssertionError, match="largest class: the measurement says 300.*lists nothing"):
+        gate()
 
 
 def test_the_tests_budget_measurement_reaches_tests() -> None:
@@ -272,7 +313,10 @@ test_budget_is_not_exceeded = budget_not_exceeded(
 )
 test_budget_is_tight = budget_is_tight(_BUDGETS, _read((measurement, offenders)), subject="metrics")
 test_collection_is_deterministic = collection_is_deterministic(
-    _BUDGETS, _read((measurement, offenders)), subject="metrics"
+    _BUDGETS,
+    _read((measurement, offenders)),
+    subject="metrics",
+    aggregate={"largest class": _walked_worst},
 )
 
 
@@ -323,7 +367,10 @@ test_scripts_budget_is_tight = budget_is_tight(
     _SCRIPTS_BUDGETS, _read((scripts_measurement, scripts_offenders)), subject="scripts metrics"
 )
 test_scripts_collection_is_deterministic = collection_is_deterministic(
-    _SCRIPTS_BUDGETS, _read((scripts_measurement, scripts_offenders)), subject="scripts metrics"
+    _SCRIPTS_BUDGETS,
+    _read((scripts_measurement, scripts_offenders)),
+    subject="scripts metrics",
+    aggregate={"largest class": _walked_worst},
 )
 
 
@@ -346,7 +393,10 @@ test_tests_budget_is_tight = budget_is_tight(
     _TESTS_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests metrics"
 )
 test_tests_collection_is_deterministic = collection_is_deterministic(
-    _TESTS_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests metrics"
+    _TESTS_BUDGETS,
+    _read((suite_measurement, suite_offenders)),
+    subject="tests metrics",
+    aggregate={"largest class": _walked_worst},
 )
 
 

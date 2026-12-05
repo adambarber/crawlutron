@@ -6,7 +6,7 @@ and a whole-tree proof -- written once, not five copies. ``Offender`` stays per-
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from typing import Protocol
 
 import pytest
@@ -142,26 +142,34 @@ def budget_is_tight(budgets: dict[str, int], read: Metrics, *, subject: str) -> 
 
 
 def collection_is_deterministic(
-    budgets: dict[str, int], read: Metrics, *, subject: str
+    budgets: dict[str, int],
+    read: Metrics,
+    *,
+    subject: str,
+    aggregate: Mapping[str, Callable[[list[OffenderLike]], int]] | None = None,
 ) -> Callable[[], None]:
-    """Two doors, one count, and never a loop that iterates nothing.
-
-    An empty table is refused outright. Where a row's walk enumerates entries, the
-    count must equal that walk; an aggregate row (a maximum, not a list) has none.
+    """Two doors, one count: a listed row must equal the budget it was declared
+    with, an aggregate row the size its own walk reports. An empty table is refused.
     """
     measurement, offenders = read
+    totals = aggregate or {}
 
     def assertion_is_deterministic() -> None:
         assert budgets, f"{subject}: no budget rows, so nothing is measured -- the gate is hollow"
         for metric in sorted(budgets):
             shown = measurement(metric)
             found = offenders(metric)
-            if not found:
-                continue  # an aggregate row measures a maximum; it has no list to compare
-            assert shown == len(found), (
-                f"{subject}: {metric}: the measurement says {shown} and the walk lists "
-                f"{len(found)}: " + "; ".join(str(item) for item in found[:5])
-            )
+            if metric in totals:
+                walked = totals[metric](found)
+                described = f"reports {walked}" if found else "lists nothing (maximum 0)"
+                assert shown == walked, (
+                    f"{subject}: {metric}: the measurement says {shown} and the walk {described}"
+                )
+            else:
+                assert shown == budgets[metric], (
+                    f"{subject}: {metric}: the measurement says {shown} and the declared "
+                    f"budget says {budgets[metric]}; the walk lists {len(found)}"
+                )
 
     return assertion_is_deterministic
 

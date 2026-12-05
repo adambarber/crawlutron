@@ -253,17 +253,33 @@ def test_the_determinism_gate_refuses_an_empty_budget_table() -> None:
         empty()
 
 
-def test_a_constant_measurement_is_not_deterministic() -> None:
-    """A measurement that ignores its metric cannot agree with the rows the walk lists."""
+def _listed(metric: str) -> list[object]:
+    """One walked row for the record metric, so a drift probe has something to count."""
+    return ["an undeclared record"] if metric == _METRIC else []
 
-    def constant(metric: str) -> int:
-        return 0
 
-    def listed(metric: str) -> list[object]:
-        return ["an undeclared record"] if metric == _METRIC else []
+def test_a_measurement_equal_to_its_walk_but_off_its_budget_reds() -> None:
+    """The tautology's falsifier: a measurement defined as its own walk count
+    agrees with the walk and still disagrees with the declared budget (#1942)."""
 
-    gate = collection_is_deterministic({_METRIC: 1}, (constant, listed), subject="probe")
-    with pytest.raises(AssertionError, match="the walk lists 1"):
+    def measure(metric: str) -> int:
+        return len(_listed(metric))
+
+    gate = collection_is_deterministic({_METRIC: 5}, (measure, _listed), subject="probe")
+    with pytest.raises(
+        AssertionError, match=f"{_METRIC}: the measurement says 1 and the declared budget says 5"
+    ):
+        gate()
+
+
+def test_a_measurement_that_drifts_from_its_row_reds_naming_the_row() -> None:
+    """A measurement disagreeing with a non-empty walked row reds, naming the row."""
+
+    def drifted(metric: str) -> int:
+        return 300
+
+    gate = collection_is_deterministic({_METRIC: 1}, (drifted, _listed), subject="probe")
+    with pytest.raises(AssertionError, match=f"{_METRIC}: the measurement says 300"):
         gate()
 
 
