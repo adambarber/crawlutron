@@ -80,7 +80,7 @@ def redact_url(
     suffix = f"?{masked_query}" if masked_query else ""
     fragment = ""
     if keep_fragment and parts.fragment:
-        fragment = f"#{_scan_secret_pairs('&' + parts.fragment, sink=sink)[1:]}"
+        fragment = f"#{_mask_pairs_in_text('&' + parts.fragment, sink=sink)[1:]}"
     return f"{parts.scheme}://{netloc}{path}{suffix}{fragment}"
 
 
@@ -90,20 +90,11 @@ def _log_safe(text: str) -> str:
     return "".join(f"\\x{ord(ch):02x}" if ord(ch) < 32 or ord(ch) == 127 else ch for ch in flat)
 
 
-def _redact_secret_params_in_text(text: str, *, sink: NameSink = NameSink.LOG) -> str:
-    """Free text with every secret-named query value masked (#660).
+def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
+    """``text`` with every ``?``/``&``-delimited secret-named pair's value masked.
 
-    One linear scan replaces a backtracking regex (#1414); the leading ``&`` makes
-    a fragment's first pair look delimited, so one scan serves text and fragments.
-    """
-    return _scan_secret_pairs(text, sink=sink)
-
-
-def _scan_secret_pairs(text: str, *, sink: NameSink) -> str:
-    """Mask every ``?``/``&``-delimited ``name=value`` pair whose name is secret.
-
-    One linear scan replaces a backtracking regex (#1414): the same decoded-name
-    door decides, so prose is never masked.
+    One linear scan (no backtracking regex, #1414); the leading ``&`` makes a
+    fragment's first pair look delimited, so text and fragments share it.
     """
     pieces: list[str] = []
     pos = 0
@@ -173,7 +164,7 @@ def redact_urls_in_text(
             end += 1
         pieces.append(redact_url(text[pos:end], mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
         pos = end
-    masked = _redact_secret_params_in_text("".join(pieces), sink=sink)
+    masked = _mask_pairs_in_text("".join(pieces), sink=sink)
     return _log_safe(masked) if escape_controls else masked
 
 
