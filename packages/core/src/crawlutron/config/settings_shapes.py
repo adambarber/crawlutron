@@ -47,6 +47,7 @@ class PersistenceFields(TypedDict):
     adaptive_latency_factor: float
     cookie_persistence_enabled: bool
     cookie_jar_path: str
+    cookie_encryption_key: str
 
 
 class TransportFields(TypedDict):
