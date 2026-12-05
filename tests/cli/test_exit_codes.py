@@ -119,7 +119,11 @@ def test_exit_protocol_is_next_free_code():
 
 
 def test_the_three_outcomes_carry_distinct_exit_codes():
-    """Success, a transport failure and a text-only sink are three distinct codes."""
+    """Success, a transport failure and a text-only sink are three distinct codes.
+
+    The literals are the contract: the help table documents them, and the sink code
+    stays private so no caller grows a dependency on it.
+    """
     assert (EXIT_SUCCESS, EXIT_SERVER_OR_TRANSPORT, 5) == (0, 3, 5)
 
 

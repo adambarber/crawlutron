@@ -113,6 +113,24 @@ def test_non_utf8_server_error_body_is_written_verbatim(monkeypatch):
     assert written == body + b"\n"
 
 
+def test_a_service_error_body_naming_a_credential_url_is_redacted(monkeypatch):
+    """A service body quoting an operator URL must not print its credential."""
+    body = b'{"error":"cannot reach http://alice:hunter2@127.0.0.1:9/?token=s3cret"}'
+    code, written = _error_exit_bytes(monkeypatch, 400, body)
+    assert code == EXIT_USAGE
+    assert b"hunter2" not in written
+    assert b"s3cret" not in written
+    assert b"[REDACTED]@127.0.0.1:9" in written
+
+
+def test_a_service_error_body_keeps_every_non_url_byte(monkeypatch):
+    """Redacting a URL span leaves a non-ASCII and an invalid byte untouched."""
+    body = b'{"error":"caf\xc3\xa9 \xff http://alice:hunter2@h/?q=1"}'
+    _, written = _error_exit_bytes(monkeypatch, 400, body)
+    assert b"caf\xc3\xa9 \xff " in written
+    assert b"hunter2" not in written
+
+
 def test_ascii_error_body_prints_once_with_one_newline(monkeypatch):
     """A plain ASCII envelope prints exactly once with a single trailing newline."""
     body = b'{"error":"bad input"}'
