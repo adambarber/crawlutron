@@ -10,6 +10,7 @@ import io
 import sys
 
 import httpx
+import pytest
 
 from crawlutron_cli.__main__ import (
     EXIT_SERVER_OR_TRANSPORT,
@@ -89,6 +90,22 @@ def test_ascii_error_body_prints_once_with_one_newline(monkeypatch):
     body = b'{"error":"bad input"}'
     _, written = _error_exit_bytes(monkeypatch, 422, body)
     assert written == body + b"\n"
+
+
+def test_an_error_body_already_ending_in_a_newline_gains_none(monkeypatch):
+    """A service envelope that already ends in a newline is not given a second one."""
+    body = b'{"error":"bad input"}\n'
+    _, written = _error_exit_bytes(monkeypatch, 422, body)
+    assert written == body
+
+
+def test_a_bufferless_stderr_is_refused_rather_than_mangled(monkeypatch):
+    """A text-only stderr cannot carry service bytes, so it is refused, never lossily decoded."""
+    sink = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", sink)
+    with pytest.raises(AttributeError, match="byte buffer"):
+        _run([DEFAULT_URL], 500, b'{"error":"\xff\xfe"}')
+    assert sink.getvalue() == ""
 
 
 def test_a_transport_error_naming_a_non_ascii_url_never_raises(monkeypatch):
