@@ -148,9 +148,13 @@ def _discovered_files(
     return selected
 
 
-def read_file_text(path: pathlib.Path) -> str:
-    """Read a file's text through the sanctioned door (tests._walk_primitives)."""
-    return path.read_text(encoding="utf-8")
+def read_file_text(path: pathlib.Path, *, errors: str = "strict") -> str:
+    """Read a file's text through the sanctioned door (tests._walk_primitives).
+
+    A sweep that must survive one undecodable byte passes ``errors="replace"``
+    and says so at the call site; the default stays loud.
+    """
+    return path.read_text(encoding="utf-8", errors=errors)
 
 
 @dataclass(frozen=True)

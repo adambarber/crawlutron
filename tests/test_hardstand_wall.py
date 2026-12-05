@@ -355,7 +355,7 @@ def _command_texts(run: str) -> list[str]:
             if (token.endswith(".sh") or token.startswith("scripts/")) and script.is_file():
                 if script not in seen:
                     seen.add(script)
-                    texts.append(read_file_text(script))
+                    texts.append(read_file_text(script, errors="replace"))
         index += 1
     return texts
 
