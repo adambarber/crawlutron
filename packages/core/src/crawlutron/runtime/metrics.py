@@ -492,7 +492,7 @@ def get_metrics() -> MetricsStore:
 
 
 def unbind_metric_counters() -> None:
-    """Close the bound shared counters and detach them; reset then uses the process-local arm."""
+    """Close (which flushes the batch), then detach: a failed flush keeps the counters bound."""
     counters = metrics.counters
     if counters is not None:
         counters.close()

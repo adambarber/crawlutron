@@ -5,14 +5,49 @@ single SQLite upsert; counters are not per-process summed at read time.
 
 from __future__ import annotations
 
+import functools
 import math
+import sqlite3
+import threading
 from collections.abc import Mapping
+from pathlib import Path
 
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.migrations.manifest import StoreSchema
-from crawlutron.storage.safe_db import txn_read, txn_write
+from crawlutron.storage.safe_db import allow_on_loop, txn_read, txn_write
+from crawlutron.storage.sqlite_store import bind_conn_lifecycle
 
 __all__ = ["CoordinationCounters"]
+
+
+def _finite_params(deltas: Mapping[str, float]) -> list[tuple[str, float]]:
+    """Validate every delta before any row is written: no partial batch commits."""
+    params: list[tuple[str, float]] = []
+    for name, value in deltas.items():
+        fv = float(value)
+        if not math.isfinite(fv):
+            raise ValueError(f"counter delta must be finite, got {value!r}")
+        params.append((name, fv))
+    return params
+
+
+def _write_deltas(conn: sqlite3.Connection, params: list[tuple[str, float]], owner: str) -> None:
+    """Apply a validated batch in one ``BEGIN IMMEDIATE … COMMIT``."""
+    with txn_write(conn, owner=owner):
+        conn.executemany(
+            "INSERT INTO coordination_counters (name, value) VALUES (?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET value = value + excluded.value",
+            params,
+        )
+
+
+def _persist_then_close(pending: dict[str, float], lock: threading.RLock, conn: sqlite3.Connection) -> None:
+    """The GC-path teardown door: persist what the batch still holds, then close."""
+    with allow_on_loop():
+        if pending:
+            with lock:
+                _write_deltas(conn, _finite_params(pending), "coordination_counters.finalize")
+    conn.close()
 
 
 class CoordinationCounters(CoordinationStore):
@@ -25,7 +60,21 @@ class CoordinationCounters(CoordinationStore):
     schema = StoreSchema.COORDINATION_COUNTERS
 
     # Increments land here first so one crawl costs one transaction.
-    _pending: dict[str, float] | None = None
+    _pending: dict[str, float]
+
+    def __init__(self, db_path: str | Path) -> None:
+        # Created before the base binds its GC door, which holds this very dict:
+        # the batch must outlive the store for a finalizer to persist it.
+        self._pending = {}
+        super().__init__(db_path)
+
+    def _bind_lifecycle(self) -> None:
+        """GC closes through the store's own teardown: flush the batch, then close.
+
+        The door holds the BATCH, never the store: a bound method would keep the
+        store alive and the finalizer would never run.
+        """
+        bind_conn_lifecycle(self, door=functools.partial(_persist_then_close, self._pending, self._lock))
 
     def add_pending(self, name: str, delta: float = 1.0) -> None:
         """Accumulate one increment; ``flush`` commits the batch."""
@@ -33,18 +82,31 @@ class CoordinationCounters(CoordinationStore):
         if not math.isfinite(value):
             raise ValueError(f"counter delta must be finite, got {delta!r}")
         with self._lock:
-            pending = self._pending
-            if pending is None:
-                pending = self._pending = {}
-            pending[name] = pending.get(name, 0.0) + value
+            self._pending[name] = self._pending.get(name, 0.0) + value
 
     def flush(self) -> None:
-        """Commit every pending increment in one transaction: swap, commit and
-        clear hold ``_lock`` across the whole handoff so a concurrent
-        snapshot() never observes the batch in neither place."""
+        """Commit the batch under ``_lock`` (swap, commit, restore), clearing the dict
+        in place: the GC door holds this object, and a failed commit stays retryable.
+        """
         with self._lock:
-            batch, self._pending = self._pending or {}, None
-            self.add_many(batch)
+            if not self._pending:
+                return
+            batch = dict(self._pending)
+            self._pending.clear()
+            try:
+                self.add_many(batch)
+            except BaseException:
+                # Un-written: hand the batch back so the next close retries it.
+                self._pending.update(batch)
+                raise
+
+    def _before_close(self) -> None:
+        """Persist the buffered batch before the connection closes: an increment
+        queued just before shutdown would otherwise vanish. A raising flush
+        propagates and leaves the connection open, so the batch stays retryable.
+        """
+        with allow_on_loop():
+            self.flush()
 
     def add_many(self, deltas: Mapping[str, float]) -> None:
         """Apply every ``delta`` in one ``BEGIN IMMEDIATE … COMMIT``.
@@ -52,21 +114,11 @@ class CoordinationCounters(CoordinationStore):
         A non-finite value is refused and nothing is written: the guard fires
         before any row touches the database, so no partial batch commits.
         """
-        params: list[tuple[str, float]] = []
-        for name, value in deltas.items():
-            fv = float(value)
-            if not math.isfinite(fv):
-                raise ValueError(f"counter delta must be finite, got {value!r}")
-            params.append((name, fv))
+        params = _finite_params(deltas)
         if not params:
             return
         with self._lock:
-            with txn_write(self._conn, owner="coordination_counters.add_many"):
-                self._conn.executemany(
-                    "INSERT INTO coordination_counters (name, value) VALUES (?, ?) "
-                    "ON CONFLICT(name) DO UPDATE SET value = value + excluded.value",
-                    params,
-                )
+            _write_deltas(self._conn, params, "coordination_counters.add_many")
 
     def add(self, name: str, delta: float = 1.0) -> None:
         """Add ``delta`` to ``name``, creating the counter at zero if new.
@@ -94,7 +146,7 @@ class CoordinationCounters(CoordinationStore):
         with self._lock:
             with txn_read(self._conn, owner="coordination_counters.snapshot"):
                 rows = self._conn.execute("SELECT name, value FROM coordination_counters").fetchall()
-            pending = dict(self._pending or {})
+            pending = dict(self._pending)
         merged = {str(name): float(value) for name, value in rows}
         for name, value in pending.items():
             merged[name] = merged.get(name, 0.0) + value
@@ -108,7 +160,7 @@ class CoordinationCounters(CoordinationStore):
     def reset(self) -> None:
         """Drop every counter. Test isolation and operator reset."""
         with self._lock:
-            self._pending = None
+            self._pending.clear()
             with txn_write(self._conn, owner="coordination_counters.reset"):
                 self._conn.execute("DELETE FROM coordination_counters")
 
