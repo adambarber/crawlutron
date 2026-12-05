@@ -121,12 +121,6 @@ class _HTMLExtractor(html_parser.HTMLParser):
 
     def _handle_frame_start(self, attrs: dict[str, str]) -> None:
         srcdoc = attrs.get("srcdoc", "")
-        frame_entry: dict = {
-            "src": attrs.get("src", ""),
-            "srcdoc": srcdoc,
-            "name": attrs.get("name", ""),
-            "sandbox": attrs.get("sandbox", ""),
-        }
         if srcdoc and self._srcdoc_depth < 5:
             self._srcdoc_depth += 1
             nested = _HTMLExtractor(
@@ -157,7 +151,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         elif srcdoc:
             self._truncated = True
             self._srcdoc_refused = True
-        if not self._forms_frames.add_frame(frame_entry):
+        if not self._forms_frames.handle_frame_start(attrs):
             self._truncated = True
 
     def handle_endtag(self, tag) -> None:
@@ -171,11 +165,12 @@ class _HTMLExtractor(html_parser.HTMLParser):
         if tag == "a":
             self._links.handle_endtag(tag)
         self._meta.handle_endtag(tag)
+        # Form state closes even inside boilerplate: its start tags are always seen.
+        self._forms_frames.handle_endtag(tag)
         if self._in_boilerplate:
             return
         self._text.handle_endtag(tag)
         self._tables.handle_endtag(tag)
-        self._forms_frames.handle_endtag(tag)
 
     def handle_data(self, data) -> None:
         self._meta.handle_data(data)
