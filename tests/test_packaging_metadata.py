@@ -5,6 +5,10 @@ from __future__ import annotations
 import pathlib
 import tomllib
 
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import Version
+
 from tests._walk_primitives import member_src_roots, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -31,6 +35,14 @@ def _manifests(base: pathlib.Path = REPO_ROOT) -> tuple[tuple[pathlib.Path, str,
     return tuple((path, *_read_manifest(path)) for path in paths)
 
 
+def _internal_requirement(dependency: str) -> Requirement | None:
+    """The requirement for ``dependency`` when it names a specifier, else ``None``."""
+    try:
+        return Requirement(dependency)
+    except InvalidRequirement:
+        return None
+
+
 def test_license_is_an_spdx_expression_not_a_table() -> None:
     """The legacy ``{ text = ... }`` table emits a License: field; PEP 639 wants
     a License-Expression, which hatchling writes only for the string form."""
@@ -47,21 +59,28 @@ def test_no_license_classifier_accompanies_the_expression() -> None:
 
 
 def _internal_pin_skew(base: pathlib.Path = REPO_ROOT) -> dict[str, tuple[str, str]]:
-    """Every internal pin whose floor is not the pinned member's declared version.
+    """Every internal pin the pinned member's declared version does not satisfy.
 
     A pin names another workspace member when its requirement name is a member
     name; every manifest is read, not only the root (a member pin rotted before).
     """
     manifests = _manifests(base)
-    versions = {name: version for _, name, version, _ in manifests}
+    versions = {canonicalize_name(name): Version(version) for _, name, version, _ in manifests}
     assert versions, "no workspace members discovered; the pin check would green vacuously"
     skew: dict[str, tuple[str, str]] = {}
     for path, _, _, dependencies in manifests:
         for dependency in dependencies:
-            name, _, floor = dependency.partition(">=")
-            if name in versions and floor != versions[name]:
-                label = f"{path.relative_to(base).as_posix()}:{name}"
-                skew[label] = (floor, versions[name])
+            requirement = _internal_requirement(dependency)
+            if requirement is None:
+                continue
+            member = canonicalize_name(requirement.name)
+            if member not in versions:
+                continue
+            pinned = versions[member]
+            if requirement.specifier.contains(pinned, prereleases=True):
+                continue
+            label = f"{path.relative_to(base).as_posix()}:{requirement.name}"
+            skew[label] = (str(requirement.specifier), str(pinned))
     return skew
 
 
@@ -73,6 +92,7 @@ def test_every_internal_pin_agrees_with_the_member_version() -> None:
 
 def _write_workspace(base: pathlib.Path, pins: tuple[str, ...]) -> None:
     pinned = ", ".join(f'"{pin}"' for pin in pins)
+    base.mkdir(parents=True, exist_ok=True)
     (base / "pyproject.toml").write_text(
         '[project]\nname = "sample"\nversion = "1.0.0"\n'
         f"dependencies = [{pinned}]\n"
@@ -93,9 +113,46 @@ def test_an_internal_pin_skew_is_detected_in_a_member_manifest(tmp_path) -> None
     _write_workspace(tmp_path, ("sample-extract>=0.5.0",))
     member = tmp_path / "packages" / "core" / "pyproject.toml"
     member.write_text(
-        '[project]\nname = "sample-core"\nversion = "1.2.3"\ndependencies = ["sample-extract>=0.4.0.dev0"]\n',
+        '[project]\nname = "sample-core"\nversion = "1.2.3"\ndependencies = ["sample-extract>=0.6.0"]\n',
         encoding="utf-8",
     )
     assert _internal_pin_skew(tmp_path) == {
-        "packages/core/pyproject.toml:sample-extract": ("0.4.0.dev0", "0.5.0")
+        "packages/core/pyproject.toml:sample-extract": (">=0.6.0", "0.5.0")
     }
+
+
+def test_a_patch_bump_above_a_floor_pin_keeps_the_pin_quiet(tmp_path) -> None:
+    """A floor is a minimum: a newer member version satisfies it, so release PRs stay green."""
+    _write_workspace(tmp_path, ())
+    extract = tmp_path / "packages" / "extract" / "pyproject.toml"
+    extract.write_text(
+        '[project]\nname = "sample-extract"\nversion = "0.5.0"\ndependencies = ["sample-core>=1.2.3"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "packages" / "core" / "pyproject.toml").write_text(
+        '[project]\nname = "sample-core"\nversion = "1.2.4"\ndependencies = []\n',
+        encoding="utf-8",
+    )
+    assert _internal_pin_skew(tmp_path) == {}
+
+
+def test_a_floor_above_the_member_version_is_a_skew(tmp_path) -> None:
+    """The qualifying direction still bites: a pin the member version cannot meet."""
+    _write_workspace(tmp_path, ("sample-extract>=0.6.0",))
+    assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": (">=0.6.0", "0.5.0")}
+
+
+def test_exact_and_compatible_pins_are_read_not_skipped(tmp_path) -> None:
+    """A specifier-only pin is an internal pin; leaving it unparsed is a silent hole."""
+    _write_workspace(tmp_path / "exact", ("sample-extract==0.5.0",))
+    assert _internal_pin_skew(tmp_path / "exact") == {}
+    _write_workspace(tmp_path / "compatible", ("sample-extract~=0.6.0",))
+    assert _internal_pin_skew(tmp_path / "compatible") == {
+        "pyproject.toml:sample-extract": ("~=0.6.0", "0.5.0")
+    }
+
+
+def test_a_pin_naming_an_extra_is_matched_to_its_member(tmp_path) -> None:
+    """``pkg[extra]>=x`` names the member ``pkg``: the extra must not hide the pin."""
+    _write_workspace(tmp_path, ("sample-extract[cli]>=0.6.0",))
+    assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": (">=0.6.0", "0.5.0")}

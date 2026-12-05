@@ -98,6 +98,9 @@ dev = [
     # Coverage engine itself, pinned so the gate surface doesn't float. The
     # dev extra installs it; CI's enforcement job builds from -e .[dev].
     "coverage==7.17.5",
+    # PEP 440 requirement and version parsing for the packaging-metadata test,
+    # which reads internal pins instead of hand-splitting them on a separator.
+    "packaging==26.3",
     "ruff==0.17.6",
     "jscpd==5.4.3",
     "pre-commit==4.7.0",
