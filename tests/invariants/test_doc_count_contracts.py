@@ -3,26 +3,17 @@
 from __future__ import annotations
 
 import json
-import os
 import pathlib
 import re
 from functools import lru_cache
-
-import pytest
 
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_mcp.registry import TOOL_SPECS
-from scripts import gen_gate_exemptions, module_graph
+from scripts import module_graph
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
-from tests.invariants._repair_generators import (
-    GENERATORS,
-    generator_offenders,
-    repair_command_offenders,
-    verdict_for,
-)
 
 _CLASSIFICATION_COUNT_CLAIMS = (
     re.compile(r"\b(\d+)\s+crawl\s+classifications\b"),
@@ -366,122 +357,3 @@ def test_deleted_extraction_value_gate_bites_a_source_value():
     planted = 'EXTRACTION_TRAFILATURA: str = "trafilatura"'
     offenders = _deleted_text_offenders(planted, "packages/core/src/crawlutron/vocabulary/extraction.py")
     assert any("revived deleted extraction value" in hit for hit in offenders), offenders
-
-
-def test_gate_exemption_live_matches_generator():
-    """The committed live inventory must equal what the generator produces."""
-    assert not (failures := _gate_exemption_offenders(_read("docs/gate-exemption-live.md"))), "; ".join(
-        failures
-    )
-
-
-def test_gate_exemption_live_bites_a_stale_row(tmp_path: pathlib.Path):
-    """A hand-added row that the generator does not produce must red the gate."""
-    committed = _read("docs/gate-exemption-live.md")
-    planted = committed + "\n| `ghost-rule` | `ghost.py` | skip (path-keyed) | hand-typed row |"
-    offenders = _gate_exemption_offenders(planted)
-    assert offenders and any(gen_gate_exemptions.DRIFT_VERDICT in hit for hit in offenders), offenders
-
-
-def test_documented_repair_commands_run(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every documented repair command runs in compare mode against a copy."""
-    live = {case.document: (REPO_ROOT / case.document).read_bytes() for case in GENERATORS}
-    offenders = repair_command_offenders(monkeypatch, tmp_path)
-    assert not offenders, "; ".join(offenders)
-    touched = [document for document, before in live.items() if (REPO_ROOT / document).read_bytes() != before]
-    assert not touched, f"a compare-mode generator rewrote the live tree: {touched}"
-
-
-def test_the_repair_gate_bites_a_generator_that_rewrites_its_document(tmp_path: pathlib.Path) -> None:
-    """A compare-mode run that changes its document or rewrites it identically must red."""
-    doc = tmp_path / "doc.md"
-    doc.write_text("generated\n", encoding="utf-8")
-    os.utime(doc, (0, 0))
-
-    def writing(argv: list[str]) -> int:
-        del argv
-        doc.write_text("rewritten\n", encoding="utf-8")
-        return 0
-
-    offenders = generator_offenders("fake.gen", writing, "doc.md", doc, verdict_for("README.md"))
-    assert offenders == ["-m fake.gen wrote doc.md in compare mode"], offenders
-
-    def touching(argv: list[str]) -> int:
-        del argv
-        doc.write_text(doc.read_text(encoding="utf-8"), encoding="utf-8")
-        return 0
-
-    touched = generator_offenders("fake.gen", touching, "doc.md", doc, verdict_for("README.md"))
-    assert touched == ["-m fake.gen wrote doc.md in compare mode"], touched
-
-
-def test_the_repair_gate_stays_quiet_when_a_generator_only_prints(tmp_path: pathlib.Path) -> None:
-    """The same door must not red a compare-mode run that writes nothing."""
-    doc = tmp_path / "doc.md"
-    doc.write_text("generated\n", encoding="utf-8")
-
-    def printing(argv: list[str]) -> int:
-        del argv
-        print("doc.md matches the generated live inventory")
-        return 0
-
-    assert generator_offenders("fake.gen", printing, "doc.md", doc, verdict_for("README.md")) == []
-
-
-def test_the_repair_gate_reads_each_generators_own_verdict(tmp_path: pathlib.Path) -> None:
-    """One generator's verdict string must not excuse another generator's exit 1."""
-    doc = tmp_path / "doc.md"
-    doc.write_text("generated\n", encoding="utf-8")
-
-    inventory = verdict_for("docs/gate-exemption-live.md")
-
-    def exempting(argv: list[str]) -> int:
-        del argv
-        print(f"gate-exemption-live.md: {inventory}")
-        return 1
-
-    expected = f"-m fake.gen: non-zero exit without its drift verdict - gate-exemption-live.md: {inventory}"
-    layout = verdict_for("README.md")
-    assert generator_offenders("fake.gen", exempting, "doc.md", doc, layout) == [expected]
-    assert (
-        generator_offenders("fake.gen", exempting, "doc.md", doc, verdict_for("docs/gate-exemption-live.md"))
-        == []
-    )
-
-
-def test_the_repair_gate_tells_a_crash_from_a_verdict_less_exit(tmp_path: pathlib.Path) -> None:
-    """A crash and a silent exit both exit 1, so the message must name which one happened."""
-    doc = tmp_path / "doc.md"
-    doc.write_text("generated\n", encoding="utf-8")
-
-    def crashing(argv: list[str]) -> int:
-        del argv
-        raise ValueError("boom")
-
-    def silent(argv: list[str]) -> int:
-        del argv
-        return 2
-
-    verdict = verdict_for("README.md")
-    assert generator_offenders("fake.gen", crashing, "doc.md", doc, verdict) == [
-        "-m fake.gen: crash - ValueError: boom"
-    ]
-    assert generator_offenders("fake.gen", silent, "doc.md", doc, verdict) == [
-        "-m fake.gen: non-zero exit without its drift verdict - silent, status 2"
-    ]
-
-
-def test_every_documented_generator_names_a_document_that_exists() -> None:
-    """A doc typo would otherwise make the before/after comparison watch nothing."""
-    missing = [case.document for case in GENERATORS if not (REPO_ROOT / case.document).is_file()]
-    assert not missing, f"repair-command table names documents that do not exist: {missing}"
-
-
-def _gate_exemption_offenders(text: str) -> list[str]:
-    generated = gen_gate_exemptions.render()
-    if text != generated:
-        return [
-            f"docs/gate-exemption-live.md: {gen_gate_exemptions.DRIFT_VERDICT}; "
-            "re-run .venv/bin/python -m scripts.gen_gate_exemptions --render"
-        ]
-    return []

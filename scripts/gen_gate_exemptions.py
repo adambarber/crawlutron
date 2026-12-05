@@ -105,24 +105,25 @@ def render() -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     """Print offenders vs the committed doc, or rewrite it with ``--render``."""
+    path = document or DOC
     generated = render()
     try:
-        committed = read_file_text(DOC)
+        committed = read_file_text(path)
     except FileNotFoundError:
         committed = ""
     if "--render" in argv:
         if committed != generated:
-            DOC.write_text(generated, encoding="utf-8")
-            print(f"rewrote {DOC.name}")
+            path.write_text(generated, encoding="utf-8")
+            print(f"rewrote {path.name}")
         else:
-            print(f"{DOC.name} is already live")
+            print(f"{path.name} is already live")
         return 0
     if committed != generated:
-        print(f"{DOC.name}: {DRIFT_VERDICT}")
+        print(f"{path.name}: {DRIFT_VERDICT}")
         return 1
-    print(f"{DOC.name} matches the generated live inventory")
+    print(f"{path.name} matches the generated live inventory")
     return 0
 
 

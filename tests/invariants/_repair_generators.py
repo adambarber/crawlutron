@@ -11,14 +11,13 @@ import importlib
 import io
 import os
 import pathlib
-import shutil
 from collections.abc import Callable
+from functools import partial
 from typing import NamedTuple
-
-import pytest
 
 from scripts import gen_gate_exemptions, gen_project_layout, gen_ssrf_symbol_index
 from scripts.doc_blocks import replace_fenced_body
+from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 _CRASH_MARKERS = ("Traceback", "ModuleNotFoundError", "ImportError", "AttributeError")
@@ -31,7 +30,6 @@ class _RepairCase(NamedTuple):
     document: str
     verdict: str
     stale: Callable[[str], str]
-    healthy: Callable[[str], bool]
     rejected: Callable[[str], str]
 
 
@@ -62,7 +60,6 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "docs/gate-exemption-live.md",
         gen_gate_exemptions.DRIFT_VERDICT,
         _gate_exemptions_stale,
-        lambda text: text == gen_gate_exemptions.render(),
         _gate_exemptions_stale,
     ),
     _RepairCase(
@@ -70,7 +67,6 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "docs/architecture-ssrf.md",
         gen_ssrf_symbol_index.DRIFT_VERDICT,
         _ssrf_index_stale,
-        lambda text: gen_ssrf_symbol_index.index_block(text) == gen_ssrf_symbol_index.render_index(text),
         _ssrf_index_rejected,
     ),
     _RepairCase(
@@ -78,7 +74,6 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "README.md",
         gen_project_layout.DRIFT_VERDICT,
         _layout_stale,
-        lambda text: gen_project_layout.layout_block(text) == gen_project_layout.render_layout(),
         _layout_stale,
     ),
 )
@@ -90,13 +85,13 @@ def verdict_for(document: str) -> str:
 
 
 def isolated_document(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, module: str, document: str
+    tmp_path: pathlib.Path, document: str, edit: Callable[[str], str] | None = None
 ) -> pathlib.Path:
-    """Copy ``document`` outside the repo, point ``module``'s ``DOC`` at it, and age its stamp."""
+    """Write ``document``'s text, or ``edit(text)``, outside the repo, and age its stamp."""
     target = tmp_path / pathlib.Path(document).name
-    shutil.copyfile(REPO_ROOT / document, target)
+    text = read_file_text(REPO_ROOT / document)
+    target.write_text(edit(text) if edit is not None else text, encoding="utf-8")
     os.utime(target, (0, 0))
-    monkeypatch.setattr(importlib.import_module(module), "DOC", target, raising=False)
     return target
 
 
@@ -106,6 +101,22 @@ def _signature(path: pathlib.Path) -> tuple[int, int, int] | None:
         return None
     stats = path.stat()
     return (stats.st_mtime_ns, stats.st_size, stats.st_ino)
+
+
+def run_generator(module: str, document: pathlib.Path, argv: list[str]) -> tuple[int, str]:
+    """Run one generator's ``main`` against ``document``, returning its status and output."""
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+        status = importlib.import_module(module).main(argv, document=document)
+    return status, captured.getvalue()
+
+
+def run_default(module: str, argv: list[str]) -> tuple[int, str]:
+    """Run a generator's CLI with no document argument, the way the shell entry point does."""
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+        status = importlib.import_module(module).main(argv)
+    return status, captured.getvalue()
 
 
 def generator_offenders(
@@ -135,11 +146,11 @@ def generator_offenders(
     return offenders
 
 
-def repair_command_offenders(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> list[str]:
+def repair_command_offenders(tmp_path: pathlib.Path) -> list[str]:
     """Run every documented repair command in compare mode against a copy of its document."""
     offenders: list[str] = []
     for case in GENERATORS:
-        entry = importlib.import_module(case.module).main
-        copy = isolated_document(monkeypatch, tmp_path, case.module, case.document)
+        copy = isolated_document(tmp_path, case.document)
+        entry = partial(importlib.import_module(case.module).main, document=copy)
         offenders.extend(generator_offenders(case.module, entry, case.document, copy, case.verdict))
     return offenders

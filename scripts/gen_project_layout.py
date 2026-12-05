@@ -7,6 +7,7 @@ member appears without a hand-edit, and the gate reds when README drifts.
 from __future__ import annotations
 
 import pathlib
+import sys
 
 from scripts.doc_blocks import fenced_body, replace_fenced_body
 from tests._walk_primitives import read_file_text, workspace_package_dirs
@@ -114,27 +115,28 @@ def render_into(document: str) -> str | None:
     return replace_fenced_body(document, HEADER, FENCE, render_layout())
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, document: pathlib.Path | None = None) -> int:
     """Print the rendered block, or rewrite the document's block with ``--render``."""
-    text = read_file_text(DOC)
+    path = document or DOC
+    text = read_file_text(path)
     rendered = render_layout()
     if "--render" in (argv or []):
         repaired = render_into(text)
         if repaired is None:
-            print(f"{DOC.name}: {HEADER!r} block is missing")
+            print(f"{path.name}: {HEADER!r} block is missing")
             return 1
         if repaired != text:
-            pathlib.Path(DOC).write_text(repaired, encoding="utf-8")
-            print(f"rewrote {DOC.name}")
+            path.write_text(repaired, encoding="utf-8")
+            print(f"rewrote {path.name}")
         else:
-            print(f"{DOC.name} is already live")
+            print(f"{path.name} is already live")
         return 0
     print(rendered)
     if layout_block(text) != rendered:
-        print(f"{DOC.name}: {DRIFT_VERDICT}")
+        print(f"{path.name}: {DRIFT_VERDICT}")
         return 1
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

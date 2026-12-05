@@ -307,9 +307,10 @@ def render_into(document: str) -> str | None:
     return replace_fenced_body(document, HEADER, FENCE, render_index(document))
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     """Print the rendered index and the defects, or rewrite the doc with ``--render``."""
-    text = read_file_text(DOC)
+    path = document or DOC
+    text = read_file_text(path)
     offenders = defects(text)
     if "--render" in argv:
         if offenders:
@@ -318,7 +319,7 @@ def main(argv: list[str]) -> int:
             return 1
         rendered = render_into(text)
         if rendered is None:
-            print(f"{DOC.name}: {HEADER!r} block is missing")
+            print(f"{path.name}: {HEADER!r} block is missing")
             return 1
         before = set(_INDEX_SYMBOL.findall(index_block(text) or "")) if HEADER in text else set()
         after = set(_INDEX_SYMBOL.findall(render_index(text)))
@@ -327,12 +328,12 @@ def main(argv: list[str]) -> int:
         if dropped:
             print(f"render would drop cited index rows: {sorted(dropped)}")
             return 1
-        pathlib.Path(DOC).write_text(rendered, encoding="utf-8")
-        print(f"rewrote {DOC}")
+        path.write_text(rendered, encoding="utf-8")
+        print(f"rewrote {path}")
         return 0
     print(render_index(text))
     if offenders:
-        print(f"{DOC.name}: {DRIFT_VERDICT}")
+        print(f"{path.name}: {DRIFT_VERDICT}")
         for offender in offenders:
             print(offender)
         return 1
