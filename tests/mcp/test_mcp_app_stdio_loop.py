@@ -7,6 +7,7 @@ shape a client sees is asserted, not a helper's return value.
 from __future__ import annotations
 
 import io
+import json
 import runpy
 import sys
 from functools import partial
@@ -66,8 +67,11 @@ async def test_the_loop_refuses_an_unparseable_body(monkeypatch) -> None:
     out = _scripted(monkeypatch, "not json at all\n")
     assert await serve(_EchoTransport()) == 0
     response = out.getvalue().strip()
+    body = cast("dict[str, JsonValue]", json.loads(response))
     assert str(INVALID_REQUEST) in response
     assert "Invalid JSON-RPC request" in response
+    assert "id" in body, f"an undetectable id is reported as null, never dropped: {body}"
+    assert body["id"] is None
 
 
 @pytest.mark.parametrize(

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 import uvicorn
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.runtime.resource_budget import worker_count
 from crawlutron_service import __main__ as service_main
 
@@ -25,9 +28,18 @@ def _start_uvicorn(monkeypatch) -> dict[str, object]:
 
 
 def test_the_workers_flag_reaches_capacity_sizing(monkeypatch) -> None:
-    """`--workers 4` must leave worker_count() at 4: every pool is divided by it."""
+    """`--workers 4` must reach settings, whose HTTP ceiling is RAM divided by it."""
     _start_uvicorn(monkeypatch)
+    published_at: list[str | None] = []
+    build = service_main.get_cached_settings
+
+    def _probe() -> CrawlerSettings:
+        published_at.append(os.environ.get("CRAWLUTRON_WORKERS"))
+        return build()
+
+    monkeypatch.setattr(service_main, "get_cached_settings", _probe)
     assert service_main.main(["--workers", "4"]) == 0
+    assert published_at == ["4"], "settings were built before the fleet size was published"
     assert worker_count() == 4
 
 
@@ -49,6 +61,7 @@ def test_an_ambient_worker_count_survives_a_flagless_start(monkeypatch) -> None:
 
 def test_reload_pins_one_worker_everywhere(monkeypatch) -> None:
     """A dev `--reload --workers 8` cannot fork, so sizing must not budget for 8."""
+    monkeypatch.setenv("CRAWLUTRON_WORKERS", "8")
     _start_uvicorn(monkeypatch)
     assert service_main.main(["--reload", "--workers", "8"]) == 0
     assert worker_count() == 1

@@ -112,8 +112,8 @@ async def test_an_unknown_tool_is_refused_locally(served) -> None:
     """The tool list is the library's: an unregistered name never reaches the service."""
     client, key = served
     relayed = await dispatch(_request("no_such_tool", {}), _ServedTransport(client, key))
+    assert relayed is not None, "an id-bearing request is always answered"
     assert _error(relayed)["code"] == -32602
-    assert relayed is not None
     assert relayed["id"] == 7
 
 
