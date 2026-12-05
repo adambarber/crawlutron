@@ -199,23 +199,23 @@ env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
 timeout = "120s"
 run = ".venv/bin/basedpyright --pythonpath .venv/bin/python"
 
-# `lint` and `typecheck` are the single-gate doors by hook id, kept because
-# AGENTS.md and the onboarding skill name them by name. They delegate to the
-# hook config rather than restating a command, so they cannot drift from CI.
-# For everything at once, use `gates`.
+# `lint` and `typecheck` are the single-gate doors by hook id, named by
+# AGENTS.md and the onboarding skill. They still run through the hook runner,
+# and gate_fanout starts EVERY gate child (battery included) on the first
+# invocation, so their budgets sit above the 420s wall exactly like `gates`.
 
 [[actions]]
 name = "lint"
 kind = "exec"
 env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
-timeout = "60s"
+timeout = "480s"
 run = ".venv/bin/pre-commit run ruff --all-files"
 
 [[actions]]
 name = "typecheck"
 kind = "exec"
 env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
-timeout = "120s"
+timeout = "480s"
 run = ".venv/bin/pre-commit run mypy --all-files"
 
 [[actions]]

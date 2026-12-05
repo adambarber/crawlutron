@@ -80,7 +80,7 @@ def test_declared_pythonpath_is_the_manifest_member_src_set() -> None:
 
     A hand-kept list drifts from the manifest; one equality pins both directions.
     """
-    env = _hardstand_config()["env"]
+    env = _env(_hardstand_config())
     assert isinstance(env, dict)
     declared = str(env["PYTHONPATH"]).split(":")
     derived = [root.relative_to(REPO_ROOT).as_posix() for root in member_src_roots(REPO_ROOT)]
@@ -94,7 +94,7 @@ def test_every_action_names_every_declared_env_key() -> None:
     dropping the key is silent: that child falls back to the 60 s default.
     """
     config = _hardstand_config()
-    assert config["env"], "hardstand.toml declares no [env] keys"
+    assert _env(config), "hardstand.toml declares no [env] keys"
     assert _actions(config), "hardstand.toml declares no [[actions]]"
     assert _env_key_offenders(config) == []
 
@@ -127,26 +127,64 @@ def test_the_wall_fires_before_the_budget_of_every_action_that_starts_a_gate() -
     A budget shorter than the wall kills the whole action first, so the wall's
     wall-vs-died diagnostic never prints and the constant is inert there.
     """
+    assert _wall_offenders(_hardstand_config()) == []
+
+
+def test_a_drifted_marker_list_is_reported_as_drift_not_a_clean_sweep() -> None:
+    """Marker drift and a below-wall budget are different failures, told apart."""
     config = _hardstand_config()
-    chain = [action for action in _actions(config) if _starts_hook_chain(action)]
-    assert chain, "no action starts the hook chain: the marker list has drifted"
-    assert _wall_offenders(config) == []
+    for action in _actions(config):
+        action["run"] = "true"
+    with pytest.raises(AssertionError, match="marker list has drifted"):
+        _chain_actions(config)
 
 
 def test_an_action_budget_below_the_wall_is_named() -> None:
     config = _hardstand_config()
-    gates = next(action for action in _actions(config) if action["name"] == "gates")
-    gates["timeout"] = "240s"
-    assert _wall_offenders(config) == [
-        f"hardstand.toml: gates budget 240s is not above the {_wall_seconds(config):g}s fan-out wall"
+    for action in _chain_actions(config):
+        action["timeout"] = "60s"
+    wall = _wall_seconds(config)
+    expected = [
+        f"hardstand.toml: {action['name']} budget 60s is not above the {wall:g}s fan-out wall"
+        for action in _chain_actions(config)
     ]
+    assert _wall_offenders(config) == expected
+
+
+def test_an_unquoted_action_budget_is_refused() -> None:
+    """A bare TOML int is invalid for hardstand's schema; coercion hid it."""
+    for action in _chain_actions(_hardstand_config()):
+        action["timeout"] = 480
+        expected = f"hardstand.toml: {action['name']} timeout must be a quoted string"
+        with pytest.raises(AssertionError, match=expected):
+            _timeout_seconds(action)
+
+
+def test_a_non_numeric_action_budget_is_refused() -> None:
+    for action in _chain_actions(_hardstand_config()):
+        action["timeout"] = "abc"
+        expected = f"hardstand.toml: {action['name']} timeout abc is not a number"
+        with pytest.raises(AssertionError, match=expected):
+            _timeout_seconds(action)
+
+
+def test_a_config_without_env_declares_no_env_keys() -> None:
+    config = _hardstand_config()
+    del config["env"]
+    with pytest.raises(AssertionError, match=r"declares no \[env\] keys"):
+        _env_key_offenders(config)
+
+
+def test_a_config_without_actions_declares_no_actions() -> None:
+    config = _hardstand_config()
+    del config["actions"]
+    with pytest.raises(AssertionError, match=r"declares no \[\[actions\]\]"):
+        _wall_offenders(config)
 
 
 def test_an_unquoted_wall_is_refused() -> None:
     config = _hardstand_config()
-    env = config["env"]
-    assert isinstance(env, dict)
-    env["GATE_FANOUT_WALL_SECONDS"] = 420
+    _env(config)["GATE_FANOUT_WALL_SECONDS"] = 420
     with pytest.raises(AssertionError, match="must be a quoted string"):
         _wall_seconds(config)
 
@@ -156,9 +194,15 @@ def _hardstand_config() -> dict[str, object]:
         return tomllib.load(handle)
 
 
+def _env(config: dict[str, object]) -> dict[str, object]:
+    env = config.get("env")
+    assert isinstance(env, dict), "hardstand.toml declares no [env] keys"
+    return env
+
+
 def _actions(config: dict[str, object]) -> list[dict[str, object]]:
-    actions = config["actions"]
-    assert isinstance(actions, list)
+    actions = config.get("actions")
+    assert isinstance(actions, list), "hardstand.toml declares no [[actions]]"
     return [action for action in actions if isinstance(action, dict)]
 
 
@@ -167,9 +211,7 @@ def _first_action(config: dict[str, object]) -> dict[str, object]:
 
 
 def _wall_seconds(config: dict[str, object]) -> float:
-    env = config["env"]
-    assert isinstance(env, dict)
-    raw = env["GATE_FANOUT_WALL_SECONDS"]
+    raw = _env(config)["GATE_FANOUT_WALL_SECONDS"]
     assert isinstance(raw, str), (
         f"hardstand.toml: GATE_FANOUT_WALL_SECONDS must be a quoted string, not {type(raw).__name__}"
     )
@@ -177,12 +219,26 @@ def _wall_seconds(config: dict[str, object]) -> float:
 
 
 def _timeout_seconds(action: dict[str, object]) -> float:
-    return float(str(action["timeout"]).removesuffix("s"))
+    raw = action.get("timeout")
+    assert isinstance(raw, str), (
+        f"hardstand.toml: {action['name']} timeout must be a quoted string, not {type(raw).__name__}"
+    )
+    try:
+        return float(raw.removesuffix("s"))
+    except ValueError:
+        message = f"hardstand.toml: {action['name']} timeout {raw} is not a number of seconds"
+        raise AssertionError(message) from None
 
 
 def _starts_hook_chain(action: dict[str, object]) -> bool:
     run = str(action["run"])
     return any(marker in run for marker in _HOOK_CHAIN_MARKERS)
+
+
+def _chain_actions(config: dict[str, object]) -> list[dict[str, object]]:
+    chain = [action for action in _actions(config) if _starts_hook_chain(action)]
+    assert chain, "no action starts the hook chain: the marker list has drifted"
+    return chain
 
 
 def _wall_offenders(config: dict[str, object]) -> list[str]:
@@ -196,9 +252,7 @@ def _wall_offenders(config: dict[str, object]) -> list[str]:
 
 
 def _env_key_offenders(config: dict[str, object]) -> list[str]:
-    env = config["env"]
-    assert isinstance(env, dict)
-    declared = {str(key) for key in env}
+    declared = {str(key) for key in _env(config)}
     offenders: list[str] = []
     for action in _actions(config):
         named = set(_named_keys(action))
@@ -215,7 +269,7 @@ def _named_keys(action: dict[str, object]) -> list[str]:
     return [str(name) for name in names]
 
 
-_HOOK_CHAIN_MARKERS = ("pre-commit run --all-files", "git commit", "refresh_branch.sh")
+_HOOK_CHAIN_MARKERS = ("pre-commit run", "git commit", "refresh_branch.sh")
 
 
 def _package_roots() -> tuple[str, ...]:
