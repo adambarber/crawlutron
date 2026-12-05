@@ -21,6 +21,25 @@ __all__ = ["extract_html"]
 _BOILERPLATE_TAGS = frozenset({"nav", "aside", "footer", "script", "style"})
 _ROLE_BOILERPLATE = frozenset({"banner", "navigation", "search", "complementary", "contentinfo"})
 _MAIN_TAGS = frozenset({"article", "main"})
+#: HTML void elements never close, so they never enter the depth stack (#1940).
+_VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
 
 
 def _role_is_boilerplate(attrs: dict[str, str]) -> bool:
@@ -81,6 +100,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._truncated = False
         self._links_truncated = False
         self._secret_text_depth = 0
+        self._secret_text_unclosed = False
 
     @property
     def _in_boilerplate(self) -> bool:
@@ -91,16 +111,18 @@ class _HTMLExtractor(html_parser.HTMLParser):
         is_boilerplate = tag in _BOILERPLATE_TAGS or _role_is_boilerplate(attr_dict)
         is_main = tag in _MAIN_TAGS or "main" in attr_dict.get("role", "").split()
         secret_text = self._forms_frames.suppresses_text(tag, attr_dict)
-        self._stack.append(
-            {"tag": tag, "boilerplate": is_boilerplate, "main": is_main, "secret_text": secret_text}
-        )
-        if secret_text:
-            self._secret_text_depth += 1
-        if is_boilerplate:
-            self._boilerplate_depth += 1
-        if is_main:
-            self._in_main += 1
-            self._found_main = True
+        # Void elements never close; pushing one desyncs every later pop (#1940).
+        if tag not in _VOID_TAGS:
+            self._stack.append(
+                {"tag": tag, "boilerplate": is_boilerplate, "main": is_main, "secret_text": secret_text}
+            )
+            if secret_text:
+                self._secret_text_depth += 1
+            if is_boilerplate:
+                self._boilerplate_depth += 1
+            if is_main:
+                self._in_main += 1
+                self._found_main = True
         if tag == "base" and attr_dict.get("href") and self._policy is not None:
             href = attr_dict["href"]
             resolved = self._base_url.resolve(href) if self._base_url is not None else None
@@ -161,15 +183,14 @@ class _HTMLExtractor(html_parser.HTMLParser):
             self._truncated = True
 
     def handle_endtag(self, tag) -> None:
-        if not self._stack:
-            return
-        frame = self._stack.pop()
-        if frame["secret_text"]:
-            self._secret_text_depth -= 1
-        if frame["boilerplate"]:
-            self._boilerplate_depth -= 1
-        if frame["main"]:
-            self._in_main -= 1
+        frame = self._pop_enclosing(tag)
+        if frame is not None:
+            if frame["secret_text"]:
+                self._secret_text_depth -= 1
+            if frame["boilerplate"]:
+                self._boilerplate_depth -= 1
+            if frame["main"]:
+                self._in_main -= 1
         if tag == "a":
             self._links.handle_endtag(tag)
         self._meta.handle_endtag(tag)
@@ -179,6 +200,19 @@ class _HTMLExtractor(html_parser.HTMLParser):
             return
         self._text.handle_endtag(tag)
         self._tables.handle_endtag(tag)
+
+    def _pop_enclosing(self, tag: str) -> dict | None:
+        """Pop the nearest frame declared by ``tag``; a stray end tag removes nothing."""
+        for index in range(len(self._stack) - 1, -1, -1):
+            if self._stack[index]["tag"] == tag:
+                return self._stack.pop(index)
+        return None
+
+    def _end_secret_body(self) -> None:
+        """Close any suppression still open at document end, and set the flag that reports it."""
+        if self._secret_text_depth:
+            self._secret_text_unclosed = True
+        self._secret_text_depth = 0
 
     def handle_data(self, data) -> None:
         if self._secret_text_depth:
@@ -194,6 +228,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._forms_frames.handle_data(data)
 
     def result(self) -> _HtmlResult:
+        self._end_secret_body()
         text, markdown, title = self._text.result()
         if title:
             self._meta.set_title(title)
@@ -225,6 +260,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
             flags.append("fields_capped")
         if frames_capped:
             flags.append("frames_capped")
+        if self._secret_text_unclosed:
+            flags.append("secret_text_unclosed")
         if table_flags & 1:
             flags.append("nested_table_flattened")
         if table_flags & 2:

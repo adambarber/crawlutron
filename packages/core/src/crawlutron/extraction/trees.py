@@ -8,7 +8,7 @@ from html import unescape
 from typing import TypedDict
 
 from crawlutron_extract.html_dom import DOMNode, build_dom
-from crawlutron_extract.html_forms_frames import is_secret_control_type
+from crawlutron_extract.html_forms_frames import is_secret_control
 from crawlutron_extract.limits import ExtractLimits, cap_attr
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import redact_url
@@ -134,7 +134,7 @@ class FrameCollector:
             seen.add(normalized.raw)
             self.frames.append(
                 {
-                    "url": normalized.raw,
+                    "url": redact_url(normalized.raw),
                     "name": el.get_attribute("name") or "",
                     "title": "",
                 }
@@ -166,11 +166,11 @@ def frames_from(
         frame_host = normalized_url.host
         frames.append(
             {
-                "url": normalized_url.raw,
-                "normalized_url": normalized_url.raw,
+                "url": redact_url(normalized_url.raw),
+                "normalized_url": redact_url(normalized_url.raw),
                 "name": cap_attr(el.get_attribute("name") or "", limits),
                 "title": cap_attr(el.get_attribute("title") or "", limits),
-                "source_url": source_url.raw if source_url is not None else None,
+                "source_url": redact_url(source_url.raw) if source_url is not None else None,
                 "host": frame_host,
                 "is_same_host": bool(frame_host) and frame_host == source_host,
             }
@@ -212,7 +212,7 @@ def forms_from(
                 "name": cap_attr(cattrs.get("name", ""), limits),
                 "id": cap_attr(cattrs.get("id", ""), limits),
             }
-            if not is_secret_control_type(control_type):
+            if not is_secret_control(cattrs):
                 control["value"] = cap_attr(cattrs.get("value", ""), limits)
             controls.append(control)
         forms.append(
