@@ -16,6 +16,7 @@ def gate_env(**overrides: str) -> dict[str, str]:
         name: value for name, value in git_env(**overrides).items() if not name.startswith("GATE_")
     }
     environment.setdefault("HOME", str(Path.home()))
+    # Harness names, not gate overrides: the GATE_ prefix test cannot derive these.
     for name in ("REPO", "OPENCODE_DB", "LANE_TARGET", "OPENCODE_STATE_DIR"):
         environment.pop(name, None)
     environment.update(overrides)
