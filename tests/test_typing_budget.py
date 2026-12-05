@@ -286,14 +286,28 @@ def test_a_measurement_equal_to_its_walk_but_off_its_budget_reds() -> None:
         gate()
 
 
-def test_a_measurement_that_drifts_from_its_row_reds_naming_the_row() -> None:
-    """A measurement disagreeing with a non-empty walked row reds, naming the row."""
+def test_a_measurement_that_drifts_from_its_budget_reds_naming_the_metric() -> None:
+    """A measurement off its declared budget reds, naming the metric."""
 
     def drifted(metric: str) -> int:
         return 300
 
     gate = collection_is_deterministic({_METRIC: 1}, (drifted, _listed), subject="probe", aggregate={})
     with pytest.raises(AssertionError, match=f"{_METRIC}: the measurement says 300"):
+        gate()
+
+
+def test_an_empty_walk_beside_a_standing_budget_names_the_empty_walk() -> None:
+    """An empty walk is not a skip: the verdict says the walk listed nothing (#1942)."""
+
+    def absent(metric: str) -> int:
+        return 0
+
+    def nothing(metric: str) -> list[object]:
+        return []
+
+    gate = collection_is_deterministic({_METRIC: 4}, (absent, nothing), subject="probe", aggregate={})
+    with pytest.raises(AssertionError, match="the walk lists 0"):
         gate()
 
 

@@ -23,6 +23,9 @@ _PARAM_SPAN_TOKEN = "[?&]"
 #: Mask abbreviations a branchless implementation might reach for.
 _MASK_ABBREVIATIONS = ("***", "…")
 
+#: Characters a mask is spelled with; an f-string literal made only of these is a mask.
+_MASK_CHARS = frozenset("".join(_MASK_ABBREVIATIONS))
+
 #: Every call shape that substitutes a mask for a secret: `.replace`, `re.sub`, `re.subn`.
 #: The value says where the replacement sits -- `re.sub(pattern, mask, s)` but `pattern.sub(mask, s)`.
 _MASK_ARG_POSITIONS: dict[str, tuple[int, ...]] = {
@@ -70,17 +73,30 @@ def _has_own_masking_logic(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool
     return _returns_mask(func) or _split_rebuild_mask(func) or _substitutes_mask(func)
 
 
-def _returns_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """True when the body returns or yields a mask-abbreviation constant."""
-    for node in _own_scope_nodes(func):
-        if (
-            isinstance(node, (ast.Return, ast.Yield))
-            and isinstance(node.value, ast.Constant)
-            and isinstance(node.value.value, str)
-            and any(abbr in node.value.value for abbr in _MASK_ABBREVIATIONS)
-        ):
-            return True
+def _is_mask_literal(text: str) -> bool:
+    """True when a literal part is a mask and nothing else (``"***"``, ``" … "``)."""
+    stripped = text.strip()
+    return bool(stripped) and all(char in _MASK_CHARS for char in stripped)
+
+
+def _is_mask_value(value: ast.expr | None) -> bool:
+    """True for a mask constant, or an f-string carrying a mask as a literal part."""
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return any(abbr in value.value for abbr in _MASK_ABBREVIATIONS)
+    if isinstance(value, ast.JoinedStr):
+        return any(
+            isinstance(part, ast.Constant) and isinstance(part.value, str) and _is_mask_literal(part.value)
+            for part in value.values
+        )
     return False
+
+
+def _returns_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when the body returns or yields a mask: a constant, or an f-string part."""
+    return any(
+        isinstance(node, (ast.Return, ast.Yield)) and _is_mask_value(node.value)
+        for node in _own_scope_nodes(func)
+    )
 
 
 def _is_mask_substitution(node: ast.AST) -> bool:
@@ -290,3 +306,25 @@ def test_a_compiled_pattern_substitution_mask_reds() -> None:
     src = "def mask_url(pattern, u):\n    return pattern.sub('***', u)\n"
     violations = _masking_violations(Path("probe.py"), ast.parse(src))
     assert violations == ["probe.py:1 mask_url() carries its own masking logic"], violations
+
+
+def test_a_constant_mask_return_reds() -> None:
+    """A constant mask is the baseline shape the f-string rule must match (#1943)."""
+    src = 'def mask_url(u):\n    return "***"\n'
+    violations = _masking_violations(Path("probe.py"), ast.parse(src))
+    assert violations == ["probe.py:1 mask_url() carries its own masking logic"], violations
+
+
+def test_an_fstring_mask_return_reds() -> None:
+    """``return f"***{secret}"`` masks as surely as the constant does (#1943)."""
+    for body in ('    return f"***{secret}"\n', '    return f"{secret}***"\n'):
+        src = f"def mask_url(u, secret):\n{body}"
+        violations = _masking_violations(Path("probe.py"), ast.parse(src))
+        expected = ["probe.py:1 mask_url() carries its own masking logic"]
+        assert violations == expected, (body, violations)
+
+
+def test_a_non_masking_fstring_return_stays_quiet() -> None:
+    """An f-string that only formats is not a mask: the rule reads literals, not values."""
+    src = 'def describe(host, port):\n    return f"{host}:{port}"\n'
+    assert _masking_violations(Path("probe.py"), ast.parse(src)) == []

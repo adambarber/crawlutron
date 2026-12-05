@@ -249,6 +249,24 @@ def test_an_aggregate_row_disagreement_reds_naming_the_row() -> None:
         gate()
 
 
+def test_an_aggregate_row_that_agrees_with_its_own_walk_stays_quiet() -> None:
+    """The aggregate row is independent: agreeing with its own walk passes (#1942)."""
+
+    def measured(metric: str) -> int:
+        return 291
+
+    def listed(metric: str) -> list[Offender]:
+        return [Offender("largest class", "pkg/x.py:9", "Big", 291)]
+
+    gate = collection_is_deterministic(
+        {"largest class": 291},
+        _read((measured, listed)),
+        subject="probe",
+        aggregate={"largest class": _walked_worst},
+    )
+    gate()
+
+
 def test_an_aggregate_row_whose_walk_lists_nothing_reds_when_measured_nonzero() -> None:
     """An empty walk must measure zero; skipping it hid the old disagreement (#1942)."""
 
