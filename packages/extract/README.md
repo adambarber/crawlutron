@@ -196,7 +196,7 @@ derived from the package's own declarations and checked row for row.
 | `csv_parse_error` | the CSV dialect could not be parsed |
 | `fields_capped` | a form hit `max_fields_per_record` |
 | `fields_truncated` | a schema record hit `max_fields_per_record` |
-| `form_value_withheld` | a control's value was dropped because its name is a secret marker |
+| `form_value_withheld` | a control's value was dropped because its type or name marks it a secret |
 | `format_refused` | the content type has no extraction path |
 | `forms_capped` | forms past `max_forms` were dropped |
 | `frames_capped` | frames past `max_frames` were dropped |
@@ -223,6 +223,7 @@ derived from the package's own declarations and checked row for row.
 | `schema_dom_cap` | the DOM caps prevented schema extraction |
 | `schema_required_missing` | a required schema field was absent |
 | `secret_text_unclosed` | a secret control never closed; its body (and the rest of the page it swallowed as RCDATA) is withheld |
+| `secret_value_withheld` | a schema field read a value that was withheld, so the field is omitted |
 | `selector_invalid` | a schema selector was outside the supported subset |
 | `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
 | `table_grid_degraded` | rows were kept as text instead of a rectangular grid |

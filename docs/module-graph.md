@@ -76,7 +76,6 @@ graph LR
     extraction_output_formats --> models_json_value
     extraction_output_formats --> safety_json_safe
     extraction_trees --> html_dom
-    extraction_trees --> html_forms_frames
     extraction_trees --> limits
     extraction_trees --> normalized_url
     extraction_trees --> url_redaction
@@ -1313,13 +1312,17 @@ graph LR
     html_diagnostics --> html_links
     html_diagnostics --> limits
     html_diagnostics --> safe_regex
+    html_dom --> secret_name_opinion
     html_dom --> url_redaction
     html_forms_frames --> html_dom
     html_forms_frames --> limits
+    html_forms_frames --> secret_name_opinion
     html_forms_frames --> url_redaction
     html_links --> _html_common
     html_links --> limits
     html_meta --> json_door
+    html_meta --> secret_name_opinion
+    html_meta --> url_redaction
     html_pass --> html_forms_frames
     html_pass --> html_links
     html_pass --> html_meta
@@ -1762,6 +1765,7 @@ graph LR
     safe_url --> registrable_domain
     safe_url --> safe_regex
     safe_url --> scope_match
+    safe_url --> secret_name_opinion
     safe_url --> url_redaction
     host_policy --> address_class
     host_policy --> egress_context
@@ -1779,4 +1783,5 @@ graph LR
     registrable_domain --> host_canonical
     safe_regex --> regex
     scope_match --> normalized_url
+    url_redaction --> secret_name_opinion
 ```

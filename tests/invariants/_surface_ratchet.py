@@ -119,6 +119,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/safe-url/src/safe_url/safe_regex.py": (8, 3),
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     "packages/safe-url/src/safe_url/url_redaction.py": (4, 4),
+    # #1951: one secret-name opinion shared by the log door and the caller-visible door;
+    # the roster, the segmentation and the sink enum live here, nowhere else.
+    "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),
     # #1137: crawlutron-extract leaf package, stdlib-only, __all__-declared.
     # #1940: cap_attr joins as the one attr-shaped capper the collectors share.
     "packages/extract/src/crawlutron_extract/limits.py": (6, 4),

@@ -13,7 +13,7 @@ dependencies = [
     # mcp is framework-free at the source layer; it consumes core's engine, so
     # its install closure includes core's runtime stack. rest (the FastAPI
     # carrier) depends on this wheel, never the reverse.
-    "crawlutron-core>=0.4.0.dev0",
+    "crawlutron-core>=0.5.0",
     "pydantic",
 ]
 

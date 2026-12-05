@@ -146,3 +146,25 @@ def test_quality_medium_with_metadata():
     html = b'<p>body text</p><meta name="description" content="A page">'
     result = extract(html, "text/html", url="https://example.com/")
     assert result.quality == Quality.MEDIUM
+
+
+def test_a_metadata_url_query_credential_is_masked_at_collection_time():
+    """Canonical, icon and og:url are caller-visible URLs, so they take the redaction door (#1951)."""
+    html = (
+        b'<html><head><base href="https://e.test/sub/">'
+        b'<link rel="canonical" href="/x?access_token=TOK">'
+        b'<link rel="icon" href="/f.ico?sig=SIG">'
+        b'<meta property="og:url" content="https://e.test/o?token=TOK2">'
+        b"</head><body>hi</body></html>"
+    )
+    metadata = extract(html, "text/html", url="https://e.test/page").metadata
+    assert metadata["canonical_url"] == "https://e.test/x?access_token=[REDACTED]"
+    assert metadata["favicon"] == "https://e.test/f.ico?sig=[REDACTED]"
+    assert metadata["og_url"] == "https://e.test/o?token=[REDACTED]"
+
+
+def test_a_benign_metadata_url_survives_verbatim():
+    """Quiet row: an ordinary canonical link keeps its exact bytes (#1951)."""
+    html = b'<html><head><link rel="canonical" href="/x?zipcode=90210"></head><body>hi</body></html>'
+    result = extract(html, "text/html", url="https://e.test/page")
+    assert result.metadata["canonical_url"] == "https://e.test/x?zipcode=90210"

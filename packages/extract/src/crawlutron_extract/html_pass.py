@@ -183,6 +183,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
             self._truncated = True
 
     def handle_endtag(self, tag) -> None:
+        if tag == "select":
+            self._close_open_options()
         frame = self._pop_enclosing(tag)
         if frame is not None:
             if frame["secret_text"]:
@@ -200,6 +202,12 @@ class _HTMLExtractor(html_parser.HTMLParser):
             return
         self._text.handle_endtag(tag)
         self._tables.handle_endtag(tag)
+
+    def _close_open_options(self) -> None:
+        """An omitted ``</option>`` must not keep suppression open past its select (#1951)."""
+        for frame in self._open_by_tag.pop("option", []):
+            if frame["secret_text"]:
+                self._secret_text_depth -= 1
 
     def _pop_enclosing(self, tag: str) -> dict | None:
         """Pop the nearest open frame for ``tag``; a stray end tag removes nothing.
@@ -245,7 +253,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
             flags.append("forms_capped")
         if fields_capped:
             flags.append("fields_capped")
-        if self._forms_frames.value_withheld_by_name:
+        if self._forms_frames.value_withheld:
             flags.append("form_value_withheld")
         if frames_capped:
             flags.append("frames_capped")

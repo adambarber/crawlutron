@@ -1,16 +1,34 @@
-"""The pyproject license metadata is pinned to the modern PEP 639 form (#26)."""
+"""Workspace packaging metadata: the license fields and every internal version pin (#26, #1948)."""
 
 from __future__ import annotations
 
+import pathlib
 import tomllib
 
+from tests._walk_primitives import member_src_roots, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
-SERVICE_ROOT = REPO_ROOT
+_ROOT_MANIFEST = REPO_ROOT / "pyproject.toml"
 
 
 def _project_field(field: str):
-    return tomllib.loads((SERVICE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][field]
+    return tomllib.loads(read_file_text(_ROOT_MANIFEST))["project"][field]
+
+
+def _read_manifest(path: pathlib.Path) -> tuple[str, str, tuple[str, ...]]:
+    """A workspace manifest's name, version and dependency specs, checked as read."""
+    project = tomllib.loads(read_file_text(path))["project"]
+    name, version = project["name"], project["version"]
+    dependencies = project.get("dependencies") or ()
+    assert isinstance(name, str) and isinstance(version, str)
+    assert isinstance(dependencies, tuple | list)
+    return name, version, tuple(str(dependency) for dependency in dependencies)
+
+
+def _manifests(base: pathlib.Path = REPO_ROOT) -> tuple[tuple[pathlib.Path, str, str, tuple[str, ...]], ...]:
+    """Every workspace manifest, root included and members derived from the members glob (#1948)."""
+    paths = [base / "pyproject.toml", *(src.parent / "pyproject.toml" for src in member_src_roots(base))]
+    return tuple((path, *_read_manifest(path)) for path in paths)
 
 
 def test_license_is_an_spdx_expression_not_a_table() -> None:
@@ -28,27 +46,56 @@ def test_no_license_classifier_accompanies_the_expression() -> None:
     assert offenders == []
 
 
-def _member_projects() -> dict[str, str]:
-    """Every workspace member's distribution name mapped to its declared version."""
-    members: dict[str, str] = {}
-    for path in sorted(REPO_ROOT.glob("packages/*/pyproject.toml")) + sorted(
-        REPO_ROOT.glob("apps/*/pyproject.toml")
-    ):
-        project = tomllib.loads(path.read_text(encoding="utf-8"))["project"]
-        members[project["name"]] = project["version"]
-    assert members, "no workspace members discovered; the pin check would green vacuously"
-    return members
+def _internal_pin_skew(base: pathlib.Path = REPO_ROOT) -> dict[str, tuple[str, str]]:
+    """Every internal pin whose floor is not the pinned member's declared version.
+
+    A pin names another workspace member when its requirement name is a member
+    name; every manifest is read, not only the root (a member pin rotted before).
+    """
+    manifests = _manifests(base)
+    versions = {name: version for _, name, version, _ in manifests}
+    assert versions, "no workspace members discovered; the pin check would green vacuously"
+    skew: dict[str, tuple[str, str]] = {}
+    for path, _, _, dependencies in manifests:
+        for dependency in dependencies:
+            name, _, floor = dependency.partition(">=")
+            if name in versions and floor != versions[name]:
+                label = f"{path.relative_to(base).as_posix()}:{name}"
+                skew[label] = (floor, versions[name])
+    return skew
 
 
-def test_root_member_pins_agree_with_the_member_versions() -> None:
-    """A root dependency pin is the member's version, never a stale dev0 floor."""
-    pins: dict[str, str] = {}
-    for dependency in _project_field("dependencies"):
-        name, _, floor = dependency.partition(">=")
-        pins[name] = floor
-    skew = {
-        name: (pins.get(name), version)
-        for name, version in _member_projects().items()
-        if pins.get(name) != version
+def test_every_internal_pin_agrees_with_the_member_version() -> None:
+    """A root or member dependency pin is the member's version, never a stale dev0 floor."""
+    skew = _internal_pin_skew()
+    assert skew == {}, f"internal pins disagree with member versions: {skew}"
+
+
+def _write_workspace(base: pathlib.Path, pins: tuple[str, ...]) -> None:
+    pinned = ", ".join(f'"{pin}"' for pin in pins)
+    (base / "pyproject.toml").write_text(
+        '[project]\nname = "sample"\nversion = "1.0.0"\n'
+        f"dependencies = [{pinned}]\n"
+        '[tool.uv.workspace]\nmembers = ["packages/*"]\n',
+        encoding="utf-8",
+    )
+    for name, version in (("core", "1.2.3"), ("extract", "0.5.0")):
+        member = base / "packages" / name / "src"
+        member.mkdir(parents=True)
+        (member.parent / "pyproject.toml").write_text(
+            f'[project]\nname = "sample-{name}"\nversion = "{version}"\ndependencies = []\n',
+            encoding="utf-8",
+        )
+
+
+def test_an_internal_pin_skew_is_detected_in_a_member_manifest(tmp_path) -> None:
+    """The detector bites on a member manifest, which the root-only check never read (#1948)."""
+    _write_workspace(tmp_path, ("sample-extract>=0.5.0",))
+    member = tmp_path / "packages" / "core" / "pyproject.toml"
+    member.write_text(
+        '[project]\nname = "sample-core"\nversion = "1.2.3"\ndependencies = ["sample-extract>=0.4.0.dev0"]\n',
+        encoding="utf-8",
+    )
+    assert _internal_pin_skew(tmp_path) == {
+        "packages/core/pyproject.toml:sample-extract": ("0.4.0.dev0", "0.5.0")
     }
-    assert skew == {}, f"root pins disagree with member versions: {skew}"

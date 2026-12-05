@@ -29,6 +29,33 @@ def test_a_benign_frame_src_query_survives_verbatim():
     assert "REDACTED" not in json.dumps(result.frames)
 
 
+def test_a_frame_src_name_containing_a_vocabulary_word_survives():
+    """ "zipcode" contains "code": a caller-visible field is judged by segment, not substring (#1951)."""
+    result = extract(b'<iframe src="https://e.test/e?zipcode=90210"></iframe>', "text/html")
+    assert result.frames[0]["src"] == "https://e.test/e?zipcode=90210"
+    assert "REDACTED" not in json.dumps(result.frames)
+
+
+def test_a_form_action_name_containing_a_vocabulary_word_survives():
+    """The form action takes the same caller-visible opinion as the frame source (#1951)."""
+    result = extract(b'<form action="https://e.test/go?zipcode=90210"><input name="q"></form>', "text/html")
+    assert result.forms[0]["action"] == "https://e.test/go?zipcode=90210"
+
+
+def test_a_fragment_carrying_a_secret_pair_is_masked():
+    """A kept fragment is a query too: its own secret pairs mask, the rest survives (#1951)."""
+    html = b'<iframe src="https://e.test/x#access_token=TOK&view=map"></iframe>'
+    src = extract(html, "text/html").frames[0]["src"]
+    assert "TOK" not in src
+    assert src == "https://e.test/x#access_token=[REDACTED]&view=map"
+
+
+def test_a_benign_fragment_survives_the_redaction_door():
+    """Quiet row: a fragment with no secret pair keeps its exact bytes (#1951)."""
+    html = b'<iframe src="https://e.test/x#access_token_admin"></iframe>'
+    assert extract(html, "text/html").frames[0]["src"] == "https://e.test/x#access_token_admin"
+
+
 def test_a_form_action_is_caller_visible_and_not_log_escaped():
     """The action takes the same door without log escaping, so its bytes survive (#1951)."""
     html = b'<form action="https://example.com/go?csrf=TOK\tx"><input name="q"></form>'
