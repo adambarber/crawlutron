@@ -38,7 +38,7 @@ def html_diagnostics(html: bytes | str) -> dict:
             elif tag == "a":
                 links.handle_starttag(tag, attr_dict)
             elif tag in ("iframe", "frame"):
-                collector._handle_frame_start(attr_dict)
+                collector.handle_frame_start(attr_dict)
             else:
                 collector.handle_starttag(tag, attr_dict)
 
@@ -51,9 +51,7 @@ def html_diagnostics(html: bytes | str) -> dict:
             links.handle_data(data)
             collector.handle_data(data)
             for match in match_bounded(_FRAME_SRC_RE, data, op="finditer"):
-                collector._handle_frame_start(
-                    {"src": match.group(1), "srcdoc": "", "name": "", "sandbox": ""}
-                )
+                collector.handle_frame_start({"src": match.group(1)})
 
     parser = _P()
     parser.feed(text)

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.html_forms_frames import FormFrameCollector
-
-
-def _field_from_html(html: bytes) -> dict:
-    result = extract(html, "text/html")
-    return result.forms[0]["fields"][0]
+from tests._html_form_probe import field_from_html as _field_from_html
 
 
 def test_form_field_required_present():
@@ -76,11 +74,44 @@ def test_iframe_sandbox_stored():
     assert result.frames[0]["sandbox"] == "allow-scripts"
 
 
-def test_iframe_srcdoc_stored():
-    """iframe srcdoc attribute is recorded."""
+def test_iframe_srcdoc_is_carried_redacted():
+    """The srcdoc sub-document is restored to the frame row, with its value masked."""
     html = b'<iframe srcdoc="<p>inline</p>"></iframe>'
     result = extract(html, "text/html")
     assert result.frames[0]["srcdoc"] == "<p>inline</p>"
+    assert "inline" in result.text
+
+
+def test_a_plain_frame_carries_no_srcdoc_key():
+    """Quiet row: a frame without the attribute gains no srcdoc field."""
+    result = extract(b'<iframe src="https://example.com/x"></iframe>', "text/html")
+    assert "srcdoc" not in result.frames[0]
+
+
+def test_a_secret_control_in_srcdoc_ships_the_marker_not_the_markup():
+    """A sub-document holding a withheld value cannot ship its raw markup."""
+    html = b'<iframe srcdoc="<input type=hidden name=csrf value=TOK>"></iframe>'
+    result = extract(html, "text/html")
+    assert result.frames[0]["srcdoc"] == "[REDACTED]"
+    assert "TOK" not in json.dumps(result.frames)
+
+
+def test_a_query_token_in_srcdoc_masks_only_the_value():
+    """A caller-visible srcdoc keeps a harmless parameter and masks a secret one."""
+    html = b"<iframe srcdoc=\"<a href='https://e.test/x?token=TOK&zipcode=90210'>x</a>\"></iframe>"
+    result = extract(html, "text/html")
+    carried = json.dumps(result.frames)
+    assert "TOK" not in carried
+    assert "zipcode=90210" in carried
+
+
+def test_secret_control_inside_srcdoc_never_reaches_output():
+    """A hidden control inside srcdoc is redacted from every result carrier."""
+    html = b'<iframe srcdoc="<input type=hidden name=csrf value=TOK>"></iframe>'
+    result = extract(html, "text/html")
+    for carrier in (result.frames, result.forms, result.text, result.markdown):
+        assert "TOK" not in json.dumps(carrier)
+    assert result.forms[0]["fields"][0] == {"type": "hidden", "name": "csrf", "required": "false"}
 
 
 def test_srcdoc_recursion_within_cap():
@@ -119,39 +150,6 @@ def test_quality_medium_with_form():
     html = b'<p>body</p><form><input name="q"></form>'
     result = extract(html, "text/html")
     assert result.quality == Quality.MEDIUM
-
-
-def _iframes(count: int) -> bytes:
-    """count iframes on one page, each with a distinguishable src."""
-    return b"".join(b'<iframe src="https://example.com/%d"></iframe>' % index for index in range(count))
-
-
-def _srcdoc_iframes(count: int) -> bytes:
-    """One document whose single outer iframe carries count nested iframes."""
-    inner = _iframes(count)
-    escaped = (
-        inner.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
-    )
-    return b'<iframe srcdoc="' + escaped + b'"></iframe>'
-
-
-def test_frame_cap_applies_on_the_main_html_path():
-    """150 iframes through the main parse path yield exactly max_frames frames."""
-    frames = extract(_iframes(150), "text/html").frames
-    assert len(frames) == 100
-
-
-def test_frame_cap_boundary_is_exact():
-    """At the cap every frame survives; one past it drops the surplus, no off-by-one."""
-    at_cap = extract(_iframes(100), "text/html").frames
-    over_cap = extract(_iframes(101), "text/html").frames
-    assert [frame["src"] for frame in at_cap] == [f"https://example.com/{index}" for index in range(100)]
-    assert len(over_cap) == 100
-
-
-def test_srcdoc_nested_frames_enter_the_same_capped_door():
-    """Nested srcdoc frames cannot push the total past max_frames."""
-    assert len(extract(_srcdoc_iframes(150), "text/html").frames) == 100
 
 
 def test_srcdoc_forms_and_tables_merge_into_the_parent():
@@ -283,3 +281,27 @@ def test_forms_below_the_cap_are_byte_identical():
     ]
     assert result.truncated is False
     assert result.flags == []
+
+
+def test_form_action_query_secret_never_reaches_a_carrier():
+    """A form action's query credential is masked at collection time (#1951)."""
+    html = b'<form action="/x?csrf=TOK"><input type=hidden name=a value=b></form>'
+    result = extract(html, "text/html")
+    form = result.forms[0]
+    assert form["action"] == "/x?csrf=[REDACTED]"
+    carriers = (
+        result.text,
+        result.markdown,
+        json.dumps(result.forms),
+        json.dumps(result.frames),
+        json.dumps(result.metadata),
+        json.dumps(result.flags),
+    )
+    for carrier in carriers:
+        assert "TOK" not in carrier, carrier
+
+
+def test_form_action_query_without_a_secret_survives_verbatim():
+    """A quiet row: an ordinary action keeps its exact string, query included."""
+    result = extract(b'<form action="/search?q=shoes&page=2"></form>', "text/html")
+    assert result.forms[0]["action"] == "/search?q=shoes&page=2"

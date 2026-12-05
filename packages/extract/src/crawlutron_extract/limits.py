@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["ExtractLimits", "RICH_TEXT_FLOOR", "apply_caps", "base_result", "empty_result"]
+__all__ = ["ExtractLimits", "RICH_TEXT_FLOOR", "apply_caps", "base_result", "cap_attr", "empty_result"]
 
 #: Minimum extracted body text length for quality="high" (main-content
 #: element found, no lossy decode). Below this floor, quality caps at "medium".
@@ -63,6 +63,15 @@ class ExtractLimits:
     max_pdf_pages: int = 1000
     max_pdf_page_chars: int = 50_000
     max_pdf_inflated_bytes: int = 10_000_000
+
+
+def cap_attr(value: str, limits: ExtractLimits) -> str:
+    """Truncate one attribute value at ``max_attr_chars``.
+
+    The one capper for every attr-shaped sink, so a new collector cannot copy
+    an attribute past the documented ceiling.
+    """
+    return value[: limits.max_attr_chars] if len(value) > limits.max_attr_chars else value
 
 
 def apply_caps(

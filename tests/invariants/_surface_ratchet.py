@@ -119,8 +119,12 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/safe-url/src/safe_url/safe_regex.py": (8, 3),
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     "packages/safe-url/src/safe_url/url_redaction.py": (4, 4),
+    # #1951: one secret-name opinion shared by the log door and the caller-visible door;
+    # the roster, the segmentation and the sink enum live here, nowhere else.
+    "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),
     # #1137: crawlutron-extract leaf package, stdlib-only, __all__-declared.
-    "packages/extract/src/crawlutron_extract/limits.py": (5, 3),
+    # #1940: cap_attr joins as the one attr-shaped capper the collectors share.
+    "packages/extract/src/crawlutron_extract/limits.py": (6, 4),
     "packages/extract/src/crawlutron_extract/models.py": (2, 0),
     "packages/extract/src/crawlutron_extract/office.py": (1, 1),
     "packages/extract/src/crawlutron_extract/_extract.py": (2, 1),
@@ -130,6 +134,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/_select_common.py": (11, 11),
     "packages/extract/src/crawlutron_extract/html_pass.py": (1, 1),
     "packages/extract/src/crawlutron_extract/html_meta.py": (1, 1),
+    # #1948: the collector; the secret-control predicate now lives in html_dom
+    # and is re-exported here, so it is not this module's surface.
+    "packages/extract/src/crawlutron_extract/html_forms_frames.py": (1, 1),
     # #1137: html_diagnostics is the bounded diagnostics door.
     "packages/extract/src/crawlutron_extract/html_diagnostics.py": (1, 1),
     # #1137: shared attr-dict normaliser and URL resolver used by both discovery parsers.

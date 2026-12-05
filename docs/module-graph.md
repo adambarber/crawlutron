@@ -78,6 +78,8 @@ graph LR
     extraction_trees --> html_dom
     extraction_trees --> limits
     extraction_trees --> normalized_url
+    extraction_trees --> secret_name_opinion
+    extraction_trees --> url_redaction
     health_readiness --> runtime_readiness_state
     models_admit_request --> pydantic
     models_admit_response --> pydantic
@@ -1311,18 +1313,28 @@ graph LR
     html_diagnostics --> html_links
     html_diagnostics --> limits
     html_diagnostics --> safe_regex
+    html_dom --> secret_name_opinion
+    html_dom --> url_redaction
+    html_forms_frames --> html_dom
     html_forms_frames --> limits
+    html_forms_frames --> secret_name_opinion
+    html_forms_frames --> url_redaction
     html_links --> _html_common
     html_links --> limits
+    html_links --> url_carrier
     html_meta --> json_door
+    html_meta --> secret_name_opinion
+    html_meta --> url_redaction
     html_pass --> html_forms_frames
     html_pass --> html_links
     html_pass --> html_meta
     html_pass --> html_tables
     html_pass --> html_text
     html_pass --> limits
+    html_pass --> url_redaction
     html_tables --> limits
     html_text --> html_dom
+    html_text --> url_carrier
     js_endpoints --> _html_common
     js_endpoints --> limits
     js_endpoints --> safe_regex
@@ -1348,6 +1360,9 @@ graph LR
     text_format --> limits
     text_format --> lxml
     text_format --> safe_regex
+    url_carrier --> normalized_url
+    url_carrier --> secret_name_opinion
+    url_carrier --> url_redaction
     xpath_eval --> html_dom
     xpath_eval --> xpath_select
     xpath_select --> _select_common
@@ -1757,6 +1772,7 @@ graph LR
     safe_url --> registrable_domain
     safe_url --> safe_regex
     safe_url --> scope_match
+    safe_url --> secret_name_opinion
     safe_url --> url_redaction
     host_policy --> address_class
     host_policy --> egress_context
@@ -1774,4 +1790,5 @@ graph LR
     registrable_domain --> host_canonical
     safe_regex --> regex
     scope_match --> normalized_url
+    url_redaction --> secret_name_opinion
 ```

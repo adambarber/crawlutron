@@ -15,12 +15,32 @@ from crawlutron_extract.html_tables import TableCollector
 from crawlutron_extract.html_text import TextSink
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
+from safe_url.url_redaction import NameSink, redact_urls_in_text, redacted_marker
 
 __all__ = ["extract_html"]
 
 _BOILERPLATE_TAGS = frozenset({"nav", "aside", "footer", "script", "style"})
 _ROLE_BOILERPLATE = frozenset({"banner", "navigation", "search", "complementary", "contentinfo"})
 _MAIN_TAGS = frozenset({"article", "main"})
+#: HTML void elements never close, so they never enter the depth stack (#1940).
+_VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
 
 
 def _role_is_boilerplate(attrs: dict[str, str]) -> bool:
@@ -53,11 +73,22 @@ def extract_html(
     return extractor.result()
 
 
+def _carried_srcdoc(srcdoc: str, flags: list[str]) -> str:
+    """The sub-document a frame row may carry: masked, or the marker when it withheld."""
+    if "form_value_withheld" in flags:
+        return redacted_marker()
+    return redact_urls_in_text(
+        srcdoc, escape_controls=False, keep_fragment=True, sink=NameSink.CALLER_VISIBLE
+    )
+
+
 class _HTMLExtractor(html_parser.HTMLParser):
     def __init__(self, limits, base_url=None, policy=None, _srcdoc_depth=0) -> None:
         super().__init__(convert_charrefs=True)
         self._limits = limits
-        self._stack: list[dict] = []
+        self._open_by_tag: dict[str, list[dict]] = {}
+        self._open_order: list[dict] = []
+        self._open_frames_examined = 0
         self._in_main = 0
         self._boilerplate_depth = 0
         self._found_main = False
@@ -80,6 +111,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._srcdoc_refused = False
         self._truncated = False
         self._links_truncated = False
+        self._secret_text_depth = 0
+        self._secret_text_unclosed = False
 
     @property
     def _in_boilerplate(self) -> bool:
@@ -89,12 +122,19 @@ class _HTMLExtractor(html_parser.HTMLParser):
         attr_dict = {k: (v or "") for k, v in attrs}
         is_boilerplate = tag in _BOILERPLATE_TAGS or _role_is_boilerplate(attr_dict)
         is_main = tag in _MAIN_TAGS or "main" in attr_dict.get("role", "").split()
-        self._stack.append({"tag": tag, "boilerplate": is_boilerplate, "main": is_main})
-        if is_boilerplate:
-            self._boilerplate_depth += 1
-        if is_main:
-            self._in_main += 1
-            self._found_main = True
+        secret_text = self._forms_frames.suppresses_text(tag, attr_dict)
+        # Void elements never close; pushing one desyncs every later pop (#1940).
+        if tag not in _VOID_TAGS:
+            frame = {"tag": tag, "boilerplate": is_boilerplate, "main": is_main, "secret_text": secret_text}
+            self._open_by_tag.setdefault(tag, []).append(frame)
+            self._open_order.append(frame)
+            if secret_text:
+                self._secret_text_depth += 1
+            if is_boilerplate:
+                self._boilerplate_depth += 1
+            if is_main:
+                self._in_main += 1
+                self._found_main = True
         if tag == "base" and attr_dict.get("href") and self._policy is not None:
             href = attr_dict["href"]
             resolved = self._base_url.resolve(href) if self._base_url is not None else None
@@ -121,12 +161,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
 
     def _handle_frame_start(self, attrs: dict[str, str]) -> None:
         srcdoc = attrs.get("srcdoc", "")
-        frame_entry: dict = {
-            "src": attrs.get("src", ""),
-            "srcdoc": srcdoc,
-            "name": attrs.get("name", ""),
-            "sandbox": attrs.get("sandbox", ""),
-        }
+        carried: str | None = None
         if srcdoc and self._srcdoc_depth < 5:
             self._srcdoc_depth += 1
             nested = _HTMLExtractor(
@@ -153,31 +188,79 @@ class _HTMLExtractor(html_parser.HTMLParser):
             if "srcdoc_depth_refused" in nr["flags"]:
                 self._truncated = True
                 self._srcdoc_refused = True
+            carried = _carried_srcdoc(srcdoc, nr["flags"])
             self._srcdoc_depth -= 1
         elif srcdoc:
             self._truncated = True
             self._srcdoc_refused = True
-        if not self._forms_frames.add_frame(frame_entry):
+            carried = redacted_marker()
+        elif attrs.get("srcdoc") is not None:
+            carried = ""
+        if not self._forms_frames.handle_frame_start(attrs, carried):
             self._truncated = True
 
     def handle_endtag(self, tag) -> None:
-        if not self._stack:
-            return
-        frame = self._stack.pop()
-        if frame["boilerplate"]:
-            self._boilerplate_depth -= 1
-        if frame["main"]:
-            self._in_main -= 1
+        if tag == "select":
+            self._close_open_options()
+        frame = self._pop_enclosing(tag)
+        for closed in frame:
+            self._close_frame(closed)
         if tag == "a":
             self._links.handle_endtag(tag)
         self._meta.handle_endtag(tag)
+        # Form state closes even inside boilerplate: its start tags are always seen.
+        self._forms_frames.handle_endtag(tag)
         if self._in_boilerplate:
             return
         self._text.handle_endtag(tag)
         self._tables.handle_endtag(tag)
-        self._forms_frames.handle_endtag(tag)
+
+    def _close_open_options(self) -> None:
+        """An omitted ``</option>`` must not keep suppression open past its select (#1951)."""
+        while self._open_by_tag.get("option"):
+            for frame in self._pop_enclosing("option"):
+                self._close_frame(frame)
+
+    def _close_frame(self, frame: dict) -> None:
+        """Release the depth a closed frame held, in whatever way it held it."""
+        if frame["secret_text"]:
+            self._secret_text_depth -= 1
+        if frame["boilerplate"]:
+            self._boilerplate_depth -= 1
+        if frame["main"]:
+            self._in_main -= 1
+
+    def _pop_enclosing(self, tag: str) -> list[dict]:
+        """Pop the nearest frame for ``tag`` and every frame it encloses.
+
+        The per-tag index answers the lookup, and the tail unwind does the work.
+        """
+        frames = self._open_by_tag.get(tag)
+        if not frames:
+            return []
+        target = frames[-1]
+        closed: list[dict] = []
+        while self._open_order:
+            frame = self._open_order.pop()
+            siblings = self._open_by_tag[frame["tag"]]
+            siblings.pop()
+            if not siblings:
+                del self._open_by_tag[frame["tag"]]
+            self._open_frames_examined += 1
+            closed.append(frame)
+            if frame is target:
+                break
+        return closed
+
+    def _end_secret_body(self) -> None:
+        """Close any suppression still open at document end, and set the flag that reports it."""
+        if self._secret_text_depth:
+            self._secret_text_unclosed = True
+        self._secret_text_depth = 0
 
     def handle_data(self, data) -> None:
+        if self._secret_text_depth:
+            return
         self._meta.handle_data(data)
         self._links.handle_data(data)
         data = data.replace("\x00", "")
@@ -188,7 +271,32 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._tables.handle_data(data)
         self._forms_frames.handle_data(data)
 
+    def _flags(
+        self, forms_capped: bool, fields_capped: bool, frames_capped: bool, table_flags: int
+    ) -> list[str]:
+        """The caller-visible flag roster, one row per refused, capped or withheld thing."""
+        flags: list[str] = []
+        if self._srcdoc_refused:
+            flags.append("srcdoc_depth_refused")
+        if forms_capped:
+            flags.append("forms_capped")
+        if fields_capped:
+            flags.append("fields_capped")
+        if self._forms_frames.value_withheld:
+            flags.append("form_value_withheld")
+        if frames_capped:
+            flags.append("frames_capped")
+        if self._secret_text_unclosed:
+            flags.append("secret_text_unclosed")
+        if table_flags & 1:
+            flags.append("nested_table_flattened")
+        if table_flags & 2:
+            flags.append("table_grid_degraded")
+        flags.extend(flag for flag in self._nested_flags if flag not in flags)
+        return flags
+
     def result(self) -> _HtmlResult:
+        self._end_secret_body()
         text, markdown, title = self._text.result()
         if title:
             self._meta.set_title(title)
@@ -199,6 +307,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         metadata = self._meta.result()
         forms_capped = self._forms_frames.forms_capped
         fields_capped = self._forms_frames.fields_capped
+        frames_capped = self._forms_frames.frames_capped
         truncated = (
             self._truncated
             or self._srcdoc_refused
@@ -206,21 +315,10 @@ class _HTMLExtractor(html_parser.HTMLParser):
             or self._links._links_truncated
             or forms_capped
             or fields_capped
+            or frames_capped
         )
-        table_md = self._tables.markdown()
-        markdown = markdown + table_md
-        flags: list[str] = []
-        if self._srcdoc_refused:
-            flags.append("srcdoc_depth_refused")
-        if forms_capped:
-            flags.append("forms_capped")
-        if fields_capped:
-            flags.append("fields_capped")
-        if table_flags & 1:
-            flags.append("nested_table_flattened")
-        if table_flags & 2:
-            flags.append("table_grid_degraded")
-        flags.extend(flag for flag in self._nested_flags if flag not in flags)
+        markdown = markdown + self._tables.markdown()
+        flags = self._flags(forms_capped, fields_capped, frames_capped, table_flags)
         if len(text) > self._limits.max_text_chars:
             text = text[: self._limits.max_text_chars]
             truncated = True

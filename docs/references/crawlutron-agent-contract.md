@@ -230,8 +230,8 @@ policy decisions. Current diagnostics may include:
 - `discovery`: sitemap URLs and feed links discovered from robots, common sitemap locations, or HTML alternate links.
 - `browser_profile`: browser state, viewport, resource mode, cookie jar hints, and the `auto_accept_cookie_consent` opt-in (default false).
 - `content_metrics`: visible text length, HTML length, link count, frame count, form count, frameset presence, and text-to-HTML ratio.
-- `frames`: legacy `<frame>` / `<iframe>` URLs with normalized URLs, frame names, titles, source URL, host, and same-host flags.
-- `forms`: form method/action/target/name/id metadata and control summaries. Form actions are resolved to normalized URLs, but forms are not submitted automatically.
+- `frames`: legacy `<frame>` / `<iframe>` URLs with normalized URLs, frame names, titles, source URL, host, and same-host flags. A URL carrying a credential-shaped parameter keeps its key and masks its value: `https://example.com/embed?token=[REDACTED]`. A frame that declares `srcdoc` carries the sub-document as `srcdoc`, masked the same way; when the sub-document holds a withheld control value the field is `[REDACTED]` instead of the markup.
+- `forms`: form method/action/target/name/id metadata and control summaries. Form actions are resolved to normalized URLs and take the same shape (`?token=[REDACTED]`), but forms are not submitted automatically. A control whose type or name is secret never carries a `value` key at all.
 - `admission_refusal`, `retryable`, `error_code`: present on every `admission_stalled` row, naming which admission refusal produced it and whether a retry can succeed.
 
 Agents should treat diagnostics as evidence for reviewable policy suggestions,
