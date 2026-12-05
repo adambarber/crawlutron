@@ -88,6 +88,17 @@ def test_an_ambient_wall_override_never_reaches_the_door(monkeypatch: pytest.Mon
     assert _door_wall() == "420"
 
 
+def test_any_gate_named_variable_is_ambient_state_the_harness_drops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The strip is by namespace, not by one key: any GATE_* name is ambient, not input."""
+    monkeypatch.setenv("GATE_FANOUT_PROBE", "7")
+    monkeypatch.setenv("UNRELATED_KNOB", "8")
+    environment = gate_env()
+    assert "GATE_FANOUT_PROBE" not in environment
+    assert environment["UNRELATED_KNOB"] == "8"
+
+
 def test_the_shipped_roster_budgets_sit_above_the_wall() -> None:
     """The live config, not a mutated copy: a roster budget at or under the wall is named here.
 
@@ -220,7 +231,7 @@ def _hardstand_config() -> dict[str, object]:
 
 
 def _config_source() -> str:
-    """The config's text through one read door, so every message can cite a line."""
+    """The config's text through one read door, so a message can cite a line."""
     return read_file_text(CONFIG_PATH)
 
 

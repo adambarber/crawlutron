@@ -11,7 +11,7 @@ from tests._subprocess_helpers import run_cmd
 
 
 def gate_env(**overrides: str) -> dict[str, str]:
-    """A hermetic environment: no inherited git state, no ambient gate override."""
+    """No inherited git state, no ambient gate override; other ambient state still inherits."""
     environment = {
         name: value for name, value in git_env(**overrides).items() if not name.startswith("GATE_")
     }
