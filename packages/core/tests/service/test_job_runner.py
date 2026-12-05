@@ -108,6 +108,7 @@ class TestStorageFailurePausesForRecovery:
             claim_now: float | None = None,
             clear_claim: bool = False,
             claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
+            require_owner: bool = False,
         ) -> bool:
             if new is JobStatus.PAUSED:
                 raise StorageBusy("pause write locked")
@@ -120,6 +121,7 @@ class TestStorageFailurePausesForRecovery:
                 claim_now=claim_now,
                 clear_claim=clear_claim,
                 claim_seconds=claim_seconds,
+                require_owner=require_owner,
             )
 
         monkeypatch.setattr(store, "aset_status", _failing_pause)

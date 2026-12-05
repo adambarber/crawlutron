@@ -79,16 +79,6 @@ class JobLease:
         params = (time.time(), job_id, token)
         return _execute(self._conn, self._lock, statement, params).rowcount == 1
 
-    def clear_job_claim(self, job_id: str) -> bool:
-        """Drop any lease on the row regardless of owner."""
-        statement = """
-            UPDATE crawl_jobs
-               SET claimed_by = NULL, claimed_at = NULL, updated_at = ?
-             WHERE job_id = ? AND deleted_at IS NULL
-        """
-        params = (time.time(), job_id)
-        return _execute(self._conn, self._lock, statement, params).rowcount == 1
-
     def running_claim(self, job_id: str) -> tuple[str | None, float | None, str | None] | None:
         """Return ``(claimed_by, claimed_at, status)`` for the row."""
         statement = "SELECT claimed_by, claimed_at, status FROM crawl_jobs WHERE job_id = ?"
@@ -199,6 +189,8 @@ def set_status(
 ) -> bool:
     if clear_claim and claim_now is not None:
         raise ValueError("set_status: clear_claim conflicts with claim_now")
+    if claimed_by is not None and claim_now is None and not require_owner:
+        raise ValueError("set_status: claimed_by requires claim_now or require_owner=True")
     wanted = {expected} if isinstance(expected, JobStatus) else set(expected)
     now = claim_now if claim_now is not None else time.time()
     wanted_json = json.dumps(sorted(s.value for s in wanted))

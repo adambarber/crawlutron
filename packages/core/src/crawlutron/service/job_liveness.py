@@ -16,13 +16,17 @@ from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, Task
 async def predecessor_still_running(old: asyncio.Task, grace_seconds: float) -> bool:
     """Whether ``old`` is still live after ``grace_seconds``; True when it never ends.
 
-    Shielded so the wait cannot retire ``old``; a predecessor that ends in any
-    exception (a terminal write losing its storage lock) counts as retired.
+    Shielded so the wait cannot retire ``old``; a retired predecessor counts as retired,
+    while cancelling the prober itself still propagates.
     """
     try:
         await asyncio.wait_for(asyncio.shield(old), timeout=grace_seconds)
     except TimeoutError:
         return True
+    except asyncio.CancelledError:
+        if old.cancelled():
+            return False
+        raise
     except Exception:
         return False
     return False
@@ -49,4 +53,5 @@ async def revert_to_paused(job_store: JobStore, job_id: str, token: str) -> None
         JobStatus.PAUSED,
         expected=JobStatus.RUNNING,
         claimed_by=token,
+        require_owner=True,
     )

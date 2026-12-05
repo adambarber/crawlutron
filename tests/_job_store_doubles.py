@@ -226,10 +226,6 @@ class LoopGuardJobStore(JobStore):
         _refuse_on_loop("JobStore.release_job_claim")
         return super().release_job_claim(job_id, token)
 
-    def clear_job_claim(self, job_id):
-        _refuse_on_loop("JobStore.clear_job_claim")
-        return super().clear_job_claim(job_id)
-
     def running_claim(self, job_id):
         _refuse_on_loop("JobStore.running_claim")
         return super().running_claim(job_id)

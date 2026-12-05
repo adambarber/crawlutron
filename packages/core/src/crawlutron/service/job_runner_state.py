@@ -39,7 +39,8 @@ async def should_stop(
         return True
     if shutdown_event.is_set():
         await job_store.asave(job)
-        await job_store.aset_status(
+        # A lost pause CAS is not a clean stop: the next claim renewal exits the loop.
+        return await job_store.aset_status(
             job_id,
             JobStatus.PAUSED,
             expected=JobStatus.RUNNING,
@@ -47,7 +48,6 @@ async def should_stop(
             require_owner=True,
             clear_claim=True,
         )
-        return True
     return False
 
 
@@ -57,7 +57,7 @@ async def mark_complete_if_empty(
     if batch:
         return False
     await job_store.asave(job)
-    await job_store.aset_status(
+    return await job_store.aset_status(
         job_id,
         JobStatus.COMPLETED,
         expected=JobStatus.RUNNING,
@@ -65,4 +65,3 @@ async def mark_complete_if_empty(
         require_owner=True,
         clear_claim=True,
     )
-    return True
