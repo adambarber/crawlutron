@@ -107,20 +107,34 @@ def test_same_size_same_mtime_rewrite_is_reparsed(tmp_path) -> None:
 
 
 def test_a_fresh_parse_compiles_nothing_outside_ast_parse(tmp_path, monkeypatch) -> None:
-    """The door's parse is ``ast.parse`` itself, never a ``compile`` of its own.
+    """The door's parse is ``ast.parse`` itself: no ``compile`` and no location repair.
 
-    The sentinel proves the hook intercepts the door's compile call, so an empty
-    record is evidence rather than an unarmed test.
+    A sentinel proves each hook is armed, so an empty record is evidence, not
+    an unarmed test.
     """
     path = tmp_path / "compile_free.py"
     path.write_text("COMPILED = 1\n", encoding="utf-8")
     compiled: list[_CompileCall] = []
+    relocated: list[ast.AST] = []
+    real_fix = ast.fix_missing_locations
+
+    def recording_fix(tree: ast.AST) -> ast.AST:
+        relocated.append(tree)
+        return real_fix(tree)
+
     monkeypatch.setattr(builtins, "compile", _recording_compile(compiled, builtins.compile))
+    monkeypatch.setattr(ast, "fix_missing_locations", recording_fix)
     compile("sentinel = 1", "<armed>", "exec")
+    ast.fix_missing_locations(ast.parse("sentinel = 1"))
     assert compiled == [("str", "<armed>")], f"the compile hook is not armed: {compiled}"
+    assert len(relocated) == 1, f"the location-repair hook is not armed: {relocated}"
     compiled.clear()
+    relocated.clear()
     canonical_tree(path)
     assert compiled == [], f"parsing compiled {len(compiled)} source(s) outside ast.parse: {compiled}"
+    assert relocated == [], (
+        f"parsing relocated {len(relocated)} tree(s); ast.parse already sets every location"
+    )
 
 
 def test_the_recorder_counts_a_real_compile_that_asks_for_an_ast(monkeypatch) -> None:

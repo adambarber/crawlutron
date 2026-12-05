@@ -138,11 +138,14 @@ def generator_offenders(
         offenders.append(f"-m {module}: crash - {type(error).__name__}: {error}")
     if status is not None:
         text = captured.getvalue()
-        if status and verdict not in text:
+        reported = verdict in text
+        if status and not reported:
             crashed = any(marker in text for marker in _CRASH_MARKERS)
             kind = "crash" if crashed else "non-zero exit without its drift verdict"
             detail = text.splitlines()[0] if text else f"silent, status {status}"
             offenders.append(f"-m {module}: {kind} - {detail}")
+        elif not status and reported:
+            offenders.append(f"-m {module}: reported drift but exited 0 - {text.splitlines()[0]}")
     if _signature(path) != before:
         offenders.append(f"-m {module} wrote {document} in compare mode")
     return offenders

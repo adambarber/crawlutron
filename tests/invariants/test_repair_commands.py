@@ -1,4 +1,4 @@
-"""Every documented repair verb rejects a drifted copy and repairs a stale one."""
+"""Every declared repair verb rejects a drifted copy and repairs a stale one."""
 
 from __future__ import annotations
 
@@ -55,8 +55,8 @@ def test_the_render_roster_sees_every_quoted_spelling(
     assert _render_scripts() == {"scripts.double", "scripts.single"}
 
 
-def test_the_repair_table_declares_every_documented_command() -> None:
-    """A fourth script that grows a ``--render`` verb must be documented here, or this reds."""
+def test_the_repair_table_declares_every_render_verb_script() -> None:
+    """A fourth script that grows a ``--render`` verb must be declared here, or this reds."""
     declared = {case.module for case in GENERATORS}
     assert declared == _render_scripts(), (
         f"GENERATORS={sorted(declared)} vs scripts with a --render verb={sorted(_render_scripts())}"
@@ -83,6 +83,7 @@ def test_each_documented_render_verb_repairs_a_stale_copy(case: _RepairCase, tmp
     """``--render`` restores the copy to the live text read before the run, and leaves the live tree alone."""
     live_path = REPO_ROOT / case.document
     live_before = read_file_text(live_path)
+    live_signature = _signature(live_path)
     target = isolated_document(tmp_path, case.document, case.stale)
     planted = read_file_text(target)
     assert planted != live_before, "the planted copy is not stale"
@@ -91,6 +92,7 @@ def test_each_documented_render_verb_repairs_a_stale_copy(case: _RepairCase, tmp
     repaired = read_file_text(target)
     assert repaired != planted, f"-m {case.module} --render did not write the stale copy"
     assert repaired == live_before, f"-m {case.module} --render wrote text the live document never had"
+    assert _signature(live_path) == live_signature, f"-m {case.module} --render wrote the live tree"
 
 
 @pytest.mark.parametrize("case", GENERATORS, ids=lambda case: case.module)
@@ -171,6 +173,21 @@ def test_the_repair_gate_stays_quiet_when_a_generator_only_prints(tmp_path: path
         return 0
 
     assert generator_offenders("fake.gen", printing, "doc.md", doc, verdict_for("README.md")) == []
+
+
+def test_the_repair_gate_bites_a_generator_that_reports_drift_then_exits_zero(tmp_path) -> None:
+    """A run that prints its drift verdict and still exits 0 must not read as clean."""
+    doc = tmp_path / "doc.md"
+    doc.write_text("generated\n", encoding="utf-8")
+    verdict = verdict_for("README.md")
+
+    def drifting(argv: list[str]) -> int:
+        del argv
+        print(f"doc.md: {verdict}")
+        return 0
+
+    expected = f"-m fake.gen: reported drift but exited 0 - doc.md: {verdict}"
+    assert generator_offenders("fake.gen", drifting, "doc.md", doc, verdict) == [expected]
 
 
 def test_the_repair_gate_reads_each_generators_own_verdict(tmp_path: pathlib.Path) -> None:
