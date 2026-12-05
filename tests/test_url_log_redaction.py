@@ -199,6 +199,31 @@ def test_a_relative_span_keeps_the_envelope_closing_it():
     assert redact_urls_in_text(line) == '{"a":"//[REDACTED]@h/x?token=[REDACTED]"}'
 
 
+def test_an_authority_carrying_userinfo_masks_whatever_precedes_it():
+    """No preceding-character rule may skip a credential: ``x//u:p@h`` and ``//u:p@h`` mask alike.
+
+    The path seam below is a no-corruption pin, not a boundary condition: it re-spans and
+    renders identically, so a rule that skipped it would buy nothing and could only leak.
+    """
+    assert "u:p" not in redact_urls_in_text("x//u:p@h/y")
+    assert redact_urls_in_text("x//u:p@h/y") == "x//[REDACTED]@h/y"
+    assert redact_urls_in_text("https://h/x//y") == "https://h/x//y"
+
+
+def test_a_slash_run_before_userinfo_is_still_masked_in_free_text():
+    """``////u:p@h/x`` splits to an empty netloc; the span starts past the run (#1948)."""
+    redacted = redact_urls_in_text("////u:p@h/x")
+    assert "u:p" not in redacted
+    assert redacted == "////[REDACTED]@h/x"
+
+
+def test_a_nested_protocol_relative_authority_is_masked_inside_a_query():
+    """A redirect target with no scheme is its own span, so its userinfo masks too (#1948)."""
+    line = "see https://h/?next=//u:p@h2/path"
+    assert "u:p" not in redact_urls_in_text(line)
+    assert redact_urls_in_text(line) == "see https://h/?next=//[REDACTED]@h2/path"
+
+
 def test_the_target_masks_every_bypass_shape():
     """The object's projection inherits the same decoded-name law."""
     for url in BYPASS_SHAPES:

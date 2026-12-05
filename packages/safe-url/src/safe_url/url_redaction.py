@@ -146,13 +146,18 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
 _URL_TERMINATORS = frozenset("\"'<|`{}\\^")  # never part of a URL, so they end a span
 
 
+def _continues_a_scheme(char: str) -> bool:
+    """True when ``char`` is a legal scheme character (RFC 3986 3.1)."""
+    return char.isascii() and (char.isalnum() or char in "+.-")
+
+
 def _scheme_run_end(text: str, start: int) -> int:
     """Index just past a URL scheme's own characters at ``start`` (``start`` when none)."""
     length = len(text)
     if not (text[start].isascii() and text[start].isalpha()):
         return start
     scan = start + 1
-    while scan < length and text[scan].isascii() and (text[scan].isalnum() or text[scan] in "+.-"):
+    while scan < length and _continues_a_scheme(text[scan]):
         scan += 1
     return scan
 
@@ -168,26 +173,19 @@ def _starts_a_nested_link(text: str, index: int) -> bool:
     A scheme starts at a run boundary, so the backward test keeps the scan linear.
     """
     previous = text[index - 1]
-    if previous.isascii() and (previous.isalnum() or previous in "+.-"):
+    if _continues_a_scheme(previous):
         return False
     run_end = _scheme_run_end(text, index)
     return run_end > index and text[run_end : run_end + 3] == "://" and run_end + 3 < len(text)
 
 
 def _starts_protocol_relative(text: str, index: int) -> bool:
-    """True when a schemeless ``//authority`` begins at ``index`` at a run boundary.
+    """True when a schemeless ``//`` run begins at ``index``: the door's other span.
 
-    A protocol-relative URL carries userinfo just like an absolute one, and the free-text
-    door is the only place that knows what follows the ``//`` (#1951).
+    Measured, ``x//y`` re-spans and renders identically, so an up-front ``@`` test or a
+    preceding-character rule would be an unkillable branch; ``redact_url`` decides (#1948).
     """
-    if not text.startswith("//", index) or index + 2 >= len(text):
-        return False
-    if _ends_a_url_span(text[index + 2]):
-        return False
-    if index == 0:
-        return True
-    previous = text[index - 1]
-    return not (previous.isascii() and (previous.isalnum() or previous in "+.-"))
+    return text.startswith("//", index)
 
 
 def _span_must_stop(text: str, index: int) -> bool:
@@ -197,7 +195,7 @@ def _span_must_stop(text: str, index: int) -> bool:
     """
     if _ends_a_url_span(text[index]):
         return True
-    return index > 0 and _starts_a_nested_link(text, index)
+    return index > 0 and (_starts_a_nested_link(text, index) or _starts_protocol_relative(text, index))
 
 
 _PROBE_SCHEME = "https:"
@@ -224,7 +222,7 @@ def redact_urls_in_text(
     """Every URL's safe form inside free exception text (#660).
 
     One linear scan rewrites only URL spans: a ``scheme://`` run, or a schemeless
-    ``//authority`` at a run boundary; caller-visible fields keep the fragment (#1951).
+    ``//authority`` that carries userinfo; caller-visible fields keep the fragment (#1951).
     """
     pieces: list[str] = []
     pos = 0
@@ -236,7 +234,7 @@ def redact_urls_in_text(
             pieces.append(text[pos:run_end] or text[pos])
             pos = max(run_end, pos + 1)
             continue
-        end = pos if relative else run_end + 3
+        end = pos + 2 if relative else run_end + 3
         while end < length and not _span_must_stop(text, end):
             end += 1
         span = text[pos:end]

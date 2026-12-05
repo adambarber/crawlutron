@@ -14,15 +14,16 @@ def _encode_controls(text: str) -> str:
 
 
 def caller_visible_url(raw: str, *, keep_fragment: bool = True) -> str:
-    """Mask an attribute value's URL and pairs, then encode its controls.
+    """Encode controls, then mask the URL: masking first would end a span inside userinfo.
 
-    A relative href, fragment or name passes through, and a schemeless ``//user:pass@host``
-    is masked by the door itself; controls are encoded after masking so a span still ends.
+    A control char in userinfo otherwise truncates the authority before its ``@`` (#1948).
     """
-    masked = redact_urls_in_text(
-        raw, escape_controls=False, keep_fragment=keep_fragment, sink=NameSink.CALLER_VISIBLE
+    return redact_urls_in_text(
+        _encode_controls(raw),
+        escape_controls=False,
+        keep_fragment=keep_fragment,
+        sink=NameSink.CALLER_VISIBLE,
     )
-    return _encode_controls(masked)
 
 
 def caller_visible_text(raw: str) -> str:

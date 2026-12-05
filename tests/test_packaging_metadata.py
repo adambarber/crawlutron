@@ -85,7 +85,7 @@ def _internal_pin_skew(base: pathlib.Path = REPO_ROOT) -> dict[str, tuple[str, s
     return skew
 
 
-_PIN_OPERATORS = frozenset({">=", "==", "~="})  # a lower bound that names the member version
+_PIN_OPERATORS = frozenset({">=", "=="})  # a comparison that names the member version itself
 
 
 def _pin_names_the_member(specifier: SpecifierSet, version: Version) -> bool:
@@ -100,18 +100,16 @@ def _pin_names_the_member(specifier: SpecifierSet, version: Version) -> bool:
 
 
 def _comparison_names_the_member(comparison: Specifier, version: Version) -> bool:
-    """True when one comparison pins exactly ``version``, never a range around it.
+    """True when one comparison names exactly ``version``, never a range around it.
 
-    ``~=0.5`` parses equal to ``0.5.0`` yet admits ``0.4.9``, so a compatible release must
-    spell the whole release tuple; ``==0.5.*`` names no version at all and is a skew.
+    Measured: ``~=0.5`` admits ``0.5.7`` and ``0.9.0`` and ``~=0.5.0`` admits ``0.5.7``,
+    so a compatible release is a range like ``<``/``!=``; ``==0.5.*`` names no version.
     """
     if comparison.operator not in _PIN_OPERATORS:
         return False
     try:
         named = Version(comparison.version)
     except InvalidVersion:
-        return False
-    if comparison.operator == "~=" and len(named.release) != len(version.release):
         return False
     return named == version
 
@@ -180,18 +178,25 @@ def test_a_pin_naming_the_member_version_in_another_spelling_is_quiet(tmp_path) 
     assert _internal_pin_skew(tmp_path) == {}
 
 
-def test_exact_and_compatible_pins_are_read_not_skipped(tmp_path) -> None:
-    """A specifier-only pin is an internal pin; leaving it unparsed is a silent hole."""
+def test_exact_pins_are_quiet_while_compatible_ranges_are_reported(tmp_path) -> None:
+    """A specifier-only pin is always read: ``==`` names the version, ``~=`` names a range."""
     _write_workspace(tmp_path / "exact", ("sample-extract==0.5.0",))
     assert _internal_pin_skew(tmp_path / "exact") == {}
-    _write_workspace(tmp_path / "compatible", ("sample-extract~=0.5.0",))
-    assert _internal_pin_skew(tmp_path / "compatible") == {}
-    _write_workspace(tmp_path / "wide", ("sample-extract~=0.6.0",))
-    assert _internal_pin_skew(tmp_path / "wide") == {"pyproject.toml:sample-extract": ("~=0.6.0", "0.5.0")}
+    for label, pin in (("compatible", "sample-extract~=0.5.0"), ("wide", "sample-extract~=0.6.0")):
+        _write_workspace(tmp_path / label, (pin,))
+        assert _internal_pin_skew(tmp_path / label) == {
+            "pyproject.toml:sample-extract": (pin.removeprefix("sample-extract"), "0.5.0")
+        }, pin
 
 
-def test_a_compatible_pin_shorter_than_the_member_is_a_skew(tmp_path) -> None:
-    """``~=0.5`` parses equal to ``0.5.0`` but admits ``0.4.9``: a range, not a pin (#1948)."""
+def test_a_compatible_release_admits_a_later_patch_so_it_is_a_skew(tmp_path) -> None:
+    """Measured: ``~=0.5.0`` names ``0.5.0`` yet resolves ``0.5.7``: a range, not a pin."""
+    _write_workspace(tmp_path, ("sample-extract~=0.5.0",))
+    assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": ("~=0.5.0", "0.5.0")}
+
+
+def test_a_short_compatible_release_admits_two_minor_lines_so_it_is_a_skew(tmp_path) -> None:
+    """Measured: ``~=0.5`` admits both ``0.5.7`` and ``0.9.0``: two ranges deep."""
     _write_workspace(tmp_path, ("sample-extract~=0.5",))
     assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": ("~=0.5", "0.5.0")}
 

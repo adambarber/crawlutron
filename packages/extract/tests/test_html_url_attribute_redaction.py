@@ -99,6 +99,25 @@ def test_protocol_relative_userinfo_never_reaches_markdown():
         assert "u:p" not in json.dumps(_carriers(result)), html
 
 
+def test_a_control_character_inside_userinfo_cannot_skip_the_mask():
+    """Encoding runs BEFORE masking: an encoded control no longer ends a span with no ``@`` (#1948)."""
+    for html, expected in (
+        (b'<a href="//u:\npass@h/x">l</a>', "[l](//[REDACTED]@h/x)"),
+        (b'<a href="//u:pass\t@h/x">l</a>', "[l](//[REDACTED]@h/x)"),
+        (b'<a href="https://u:\npass@h/x">l</a>', "[l](https://[REDACTED]@h/x)"),
+    ):
+        result = extract(html, "text/html")
+        assert result.markdown == expected, html
+        assert "pass" not in json.dumps(_carriers(result)), html
+
+
+def test_a_slash_run_before_userinfo_still_masks():
+    """``////u:p@h/x`` parses to an empty netloc, so the span must start past the run (#1948)."""
+    result = extract(b'<a href="////u:p@h/x">l</a>', "text/html")
+    assert result.markdown == "[l](////[REDACTED]@h/x)", result.markdown
+    assert "u:p" not in json.dumps(_carriers(result))
+
+
 def test_an_alt_control_character_cannot_break_the_markdown_line():
     """Alt text is free text too, so an embedded newline is encoded, not emitted (#1948)."""
     result = extract(b'<img alt="a\nb" src="/i.png">', "text/html")
