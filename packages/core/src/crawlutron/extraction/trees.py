@@ -10,9 +10,15 @@ from typing import TypedDict
 from crawlutron_extract.html_dom import DOMNode, build_dom, is_secret_control
 from crawlutron_extract.limits import ExtractLimits, cap_attr
 from safe_url.normalized_url import NormalizedUrl
+from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import redact_url
 
 Tree = DOMNode
+
+
+def _caller_visible_url(raw: str, *, keep_fragment: bool = False) -> str:
+    """A diagnostics URL read by a caller: data parameters stay, secret ones mask (#1948)."""
+    return redact_url(raw, keep_fragment=keep_fragment, sink=NameSink.CALLER_VISIBLE)
 
 
 class FrameDiagnostic(TypedDict):
@@ -133,7 +139,7 @@ class FrameCollector:
             seen.add(normalized.raw)
             self.frames.append(
                 {
-                    "url": redact_url(normalized.raw, keep_fragment=True),
+                    "url": _caller_visible_url(normalized.raw, keep_fragment=True),
                     "name": el.get_attribute("name") or "",
                     "title": "",
                 }
@@ -165,11 +171,11 @@ def frames_from(
         frame_host = normalized_url.host
         frames.append(
             {
-                "url": redact_url(normalized_url.raw, keep_fragment=True),
-                "normalized_url": redact_url(normalized_url.raw, keep_fragment=True),
+                "url": _caller_visible_url(normalized_url.raw, keep_fragment=True),
+                "normalized_url": _caller_visible_url(normalized_url.raw, keep_fragment=True),
                 "name": cap_attr(el.get_attribute("name") or "", limits),
                 "title": cap_attr(el.get_attribute("title") or "", limits),
-                "source_url": redact_url(source_url.raw) if source_url is not None else None,
+                "source_url": (_caller_visible_url(source_url.raw) if source_url is not None else None),
                 "host": frame_host,
                 "is_same_host": bool(frame_host) and frame_host == source_host,
             }
@@ -217,8 +223,8 @@ def forms_from(
         forms.append(
             {
                 "method": (attrs.get("method") or "GET").upper(),
-                "action": redact_url(normalized_action.raw),
-                "normalized_action": redact_url(normalized_action.raw),
+                "action": _caller_visible_url(normalized_action.raw),
+                "normalized_action": _caller_visible_url(normalized_action.raw),
                 "target": cap_attr(attrs.get("target", ""), limits),
                 "name": cap_attr(attrs.get("name", ""), limits),
                 "id": cap_attr(attrs.get("id", ""), limits),

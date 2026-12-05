@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import parse_qs, urlsplit
 
 from crawlutron.extraction.trees import FrameCollector, frames_from, html_diagnostics, walkable
+from crawlutron_extract import extract
 from safe_url import HostPolicy, NormalizedUrl
 
 _SOURCE = NormalizedUrl("https://example.test/", policy=HostPolicy.unrestricted())
+
+
+def _query(url: str) -> dict[str, str]:
+    """A URL's query as single-value pairs, so two doors compare by value not by order."""
+    return {key: values[0] for key, values in parse_qs(urlsplit(url).query).items()}
+
+
+def _both_doors(html: str) -> tuple[dict[str, str], dict[str, str]]:
+    """The form action's query as diagnostics and as extract() report it."""
+    diagnostics = html_diagnostics(html, _SOURCE)
+    extracted = extract(html.encode(), "text/html")
+    return _query(diagnostics["forms"][0]["action"]), _query(extracted.forms[0]["action"])
 
 
 def test_frame_query_credential_is_redacted_from_diagnostics():
@@ -48,3 +62,28 @@ def test_an_untyped_control_named_password_is_dropped_from_diagnostics():
     assert control["name"] == "password"
     assert "value" not in control
     assert "hunter2" not in json.dumps(diagnostics)
+
+
+def test_a_benign_form_action_keeps_its_values_that_extract_also_reports():
+    """Quiet row: zipcode, country_code and promo_code are data at both doors (#1948)."""
+    html = (
+        '<form action="https://e.test/go?zipcode=90210&country_code=US&promo_code=SAVE10'
+        '&token=TOK"><input name="q" value="x"></form>'
+    )
+    diagnostics, extracted = _both_doors(html)
+    assert diagnostics["zipcode"] == extracted["zipcode"] == "90210"
+    assert diagnostics["country_code"] == extracted["country_code"] == "US"
+    assert diagnostics["promo_code"] == extracted["promo_code"] == "SAVE10"
+    assert diagnostics["token"] == extracted["token"] == "[REDACTED]"
+
+
+def test_secret_named_form_action_parameters_stay_masked_at_both_doors():
+    """password and session_id are secrets at either sink, so neither door shows them (#1948)."""
+    html = (
+        '<form action="https://e.test/go?password=hunter2&session_id=SID&zipcode=90210">'
+        '<input name="q" value="x"></form>'
+    )
+    diagnostics, extracted = _both_doors(html)
+    assert diagnostics["password"] == extracted["password"] == "[REDACTED]"
+    assert diagnostics["session_id"] == extracted["session_id"] == "[REDACTED]"
+    assert diagnostics["zipcode"] == extracted["zipcode"] == "90210"
