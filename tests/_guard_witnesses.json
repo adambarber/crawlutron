@@ -1,0 +1,43 @@
+{
+  "witnesses": [
+    {
+      "witness": "tests/test_derived_resource_caps.py::test_the_operator_docs_state_the_derived_fleet_size",
+      "guards": ["README.md", ".env.example", "apps/service/Dockerfile"],
+      "mutants": [
+        {
+          "input": "README.md's measured sentence reverted to `N workers multiply the ceiling N times`",
+          "observed": "README.md states no copy of the claim; the derivation says (46, 11)"
+        },
+        {
+          "input": ".env.example's `11 each with four workers` changed to `46 each with four workers`",
+          "observed": ".env.example states ((46, 46),) the claim; the derivation says (46, 11)"
+        },
+        {
+          "input": "the measured sentence deleted from the Dockerfile's worker comment",
+          "observed": "apps/service/Dockerfile states no copy of the claim; the derivation says (46, 11)"
+        },
+        {
+          "input": "README's settings table `~46 on 64 GiB / 32 cores` changed to `~64`",
+          "observed": "README.md states ((64,),) the claim; the derivation says (46,)"
+        },
+        {
+          "input": ".env.example's compose note `2 instances at the compose file's 3g mem_limit` changed to `4`",
+          "observed": ".env.example states ((4,),) the claim; the derivation says (2,)"
+        }
+      ]
+    },
+    {
+      "witness": "tests/service/test_service_worker_publish.py::test_the_fleet_size_rule_refuses_below_one",
+      "guards": [
+        "apps/service/src/crawlutron_service/runtime.py",
+        "apps/service/src/crawlutron_service/__main__.py"
+      ],
+      "mutants": [
+        {
+          "input": "runtime.py's `resolve_workers` clamps with `max(1, workers)` again",
+          "observed": "2 x Failed: DID NOT RAISE ValueError; main(['--workers', '0']) returned 0 where exit 2 is required"
+        }
+      ]
+    }
+  ]
+}

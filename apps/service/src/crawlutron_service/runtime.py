@@ -73,16 +73,23 @@ def _resolve_log_config(explicit: str | None) -> str | None:
     return chosen or default_log_config()
 
 
+def _require_positive_fleet(workers: int) -> int:
+    """The one fleet-size rule: a non-positive worker count is refused, never clamped."""
+    if workers < 1:
+        raise ValueError(f"--workers must be at least 1, not {workers}")
+    return workers
+
+
 def resolve_workers(workers: int | None, *, reload: bool = False) -> int:
     """The fleet size to serve: one under ``reload``, else the flag, else the env home.
 
-    ``reload`` pins one worker (uvicorn cannot fork a reloading process), so a dev
-    ``--workers 8`` cannot size every pool for eight.
+    ``reload`` pins one (uvicorn cannot fork a reloading process), so a dev
+    ``--workers 8`` cannot size pools for eight; a non-positive size is refused, not clamped.
     """
     if reload:
         return 1
     if workers is not None:
-        return max(1, workers)
+        return _require_positive_fleet(workers)
     return get_env_int("CRAWLUTRON_WORKERS", 1, lo=1)
 
 

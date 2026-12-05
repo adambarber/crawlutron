@@ -43,12 +43,15 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Resolve the runtime, start uvicorn, and return its exit code."""
     arguments = _parser().parse_args(argv)
-    if arguments.workers is not None and arguments.workers < 1:
-        sys.stderr.write(f"crawlutron-service: --workers must be at least 1, not {arguments.workers}\n")
+    try:
+        # One rule: `resolve_workers` refuses a non-positive fleet, and this caller
+        # maps that refusal to the door's usage exit (#1925).
+        workers = resolve_workers(arguments.workers, reload=arguments.reload)
+    except ValueError as refusal:
+        sys.stderr.write(f"crawlutron-service: {refusal}\n")
         return _EXIT_USAGE
     # A forked worker re-imports this app and rebuilds settings, so the environment
     # is the only channel the fleet size crosses -- publish it before they run.
-    workers = resolve_workers(arguments.workers, reload=arguments.reload)
     set_env_int(_WORKERS_ENV, workers)
     settings = get_cached_settings()
     if arguments.host is not None:

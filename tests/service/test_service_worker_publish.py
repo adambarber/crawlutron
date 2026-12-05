@@ -10,6 +10,7 @@ import uvicorn
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.runtime.resource_budget import worker_count
 from crawlutron_service import __main__ as service_main
+from crawlutron_service.runtime import resolve_workers
 
 EXIT_USAGE = 2
 
@@ -74,3 +75,16 @@ def test_a_non_positive_workers_flag_is_refused(monkeypatch, flag, capsys) -> No
     assert service_main.main(["--workers", flag]) == EXIT_USAGE
     assert recorded == {}
     assert "--workers" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", [0, -2])
+def test_the_fleet_size_rule_refuses_below_one(flag: int) -> None:
+    """The flag's refusal IS the rule's: `resolve_workers` never clamps a fleet of zero."""
+    with pytest.raises(ValueError, match=rf"--workers must be at least 1, not {flag}"):
+        resolve_workers(flag)
+
+
+@pytest.mark.parametrize(("flag", "fleet"), [(1, 1), (4, 4)])
+def test_the_fleet_size_rule_returns_a_legal_fleet_unchanged(flag: int, fleet: int) -> None:
+    """QUIET: a legal size comes back exactly as asked, neither clamped up nor down."""
+    assert resolve_workers(flag) == fleet

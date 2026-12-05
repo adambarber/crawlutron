@@ -109,9 +109,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TZ=UTC \
     PATH=/app/.venv/bin:$PATH \
     CRAWLUTRON_LOG_LEVEL=info \
-    # Single worker so the browser pool is one GLOBAL pool (per-worker pools would
-    # multiply the browser count by the worker count and blow the RAM budget).
-    # The pool size is then derived from the cgroup memory limit at startup.
+    # The browser pool is per-process, sized from the cgroup limit AND the CPU
+    # allowance at startup. Several workers split one fixed fleet budget instead
+    # of multiplying it: the per-process pool is the ceiling divided by the
+    # worker count. Measured on a 64 GiB / 32-core host: 46 renderers with one
+    # worker, 11 each with four workers.
     # Scale horizontally via containers if more browser concurrency is needed.
     CRAWLUTRON_WORKERS=1 \
     # Opt-in in-container disk content cache (#5): cache successful HTTP/Browser
