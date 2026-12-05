@@ -53,15 +53,23 @@ _HELP = (
     "usage: crawl <url> [options]\n"
     "       crawl up --image IMAGE --tag TAG\n"
     "       crawl service up --image IMAGE --tag TAG\n"
-    "exit codes: 0 success, 1 partial results, 2 usage, 3 service refused or\n"
-    "       unreachable, 4 protocol, 5 stdout cannot carry service bytes,\n"
-    "       70 internal error, 130 interrupted\n"
+    "exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
+    "       service rejected (4xx), 3 service refused, 4 protocol, 5 stdout cannot\n"
+    "       carry service bytes, 70 internal error, 130 interrupted\n"
 )
+
+
+def _report(payload: bytes) -> None:
+    """Write one report line to stderr; a closed stream must not become a traceback."""
+    try:
+        write_bytes(sys.stderr, payload, diagnostic=True)
+    except (OSError, ValueError):
+        return
 
 
 def _print_help() -> None:
     """Print compact usage and the exit-code table to stderr."""
-    write_bytes(sys.stderr, _HELP.encode("utf-8"), diagnostic=True)
+    _report(_HELP.encode("utf-8"))
 
 
 def _crawl_args() -> argparse.ArgumentParser:
@@ -239,7 +247,8 @@ def _read_body(response: httpx.Response, cap: int = _CLIENT_BODY_CAP) -> bytes:
 
 def _handle_status(code: int, response: httpx.Response) -> int:
     """Convert a non-200 service response to an exit code, surfacing the envelope."""
-    write_bytes(sys.stderr, _read_body(response), diagnostic=True)
+    # Echoed verbatim is #1947's requirement: the service never sees the caller's userinfo.
+    _report(_read_body(response))
     if 400 <= code < 500:
         return EXIT_USAGE
     return EXIT_SERVER_OR_TRANSPORT
@@ -266,11 +275,7 @@ def _internal_error(exc: Exception) -> bytes:
 
 def _report_bufferless_sink() -> int:
     """Report a text-only stdout as one line; a traceback would read as a crash."""
-    write_bytes(
-        sys.stderr,
-        b"crawl: cannot write service bytes: stdout has no byte buffer",
-        diagnostic=True,
-    )
+    _report(b"crawl: cannot write service bytes: stdout has no byte buffer")
     return _EXIT_NO_BYTE_SINK
 
 
@@ -392,14 +397,14 @@ def run_crawl(
     except _BufferlessSinkError:
         return _report_bufferless_sink()
     except CrawlClientError as exc:
-        write_bytes(sys.stderr, _error_message(str(exc)), diagnostic=True)
+        _report(_error_message(str(exc)))
         return EXIT_SERVER_OR_TRANSPORT
     except KeyboardInterrupt:
         return EXIT_SIGINT
     except Exception as exc:
         # The boundary reports one redacted line: an uncaught crash must never
         # borrow EXIT_PARTIAL, which means the service reported partial results.
-        write_bytes(sys.stderr, _internal_error(exc), diagnostic=True)
+        _report(_internal_error(exc))
         return _EXIT_INTERNAL
     finally:
         if own_client:
