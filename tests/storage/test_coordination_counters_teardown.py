@@ -1,7 +1,7 @@
 """Teardown must not drop buffered coordination counters.
 
 Each row pins one arm of the close door: an explicit close, the GC finalizer, and
-unbind keeping the binding when the flush fails so the next close can retry it.
+unbind keeping the binding when the flush fails so the failure stays visible.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import pytest
 
 from crawlutron.runtime import metrics as runtime_metrics
 from crawlutron.storage.coordination_counters import CoordinationCounters
+from crawlutron.storage.safe_db import StoreClosed
 from tests.invariants.test_no_leaked_store_connections import live_ledgered_sites
 
 
@@ -85,8 +86,10 @@ def test_pending_increment_survives_close_and_reopen(tmp_path: Path) -> None:
     assert _total(db, "requests_total") == 3.0
 
 
-def test_a_raising_flush_propagates_and_keeps_the_batch_retryable(tmp_path: Path) -> None:
-    """A failed commit is an exception, not a silent zero, and the batch survives it."""
+def test_a_raising_flush_propagates_and_still_closes_the_connection(tmp_path: Path) -> None:
+    """A failed commit raises and writes nothing, and the close still releases the
+    connection: the explicit door and the GC door carry one teardown contract.
+    """
     db = tmp_path / "raising.db"
     counters = _RaisingCounters(db)
     counters.add_pending("requests_total", 3.0)
@@ -94,12 +97,11 @@ def test_a_raising_flush_propagates_and_keeps_the_batch_retryable(tmp_path: Path
     with pytest.raises(sqlite3.OperationalError, match="database is locked"):
         counters.close()
 
-    # A crash and a successful flush are different outcomes: the batch is still
-    # pending rather than written, and the connection stayed open for the retry.
-    assert counters.snapshot()["requests_total"] == 3.0
-    counters.armed = False
-    counters.close()
-    assert _total(db, "requests_total") == 3.0
+    # The raise reaches the caller (not a silent zero), nothing landed, and the
+    # connection is gone: a failed teardown cannot leak one either.
+    with pytest.raises(StoreClosed, match="closed database"):
+        counters.snapshot()
+    assert _total(db, "requests_total") == 0.0
 
 
 def test_a_second_close_is_a_no_op(tmp_path: Path) -> None:
@@ -147,8 +149,8 @@ async def test_unbind_flushes_the_buffer_before_detaching(tmp_path: Path) -> Non
         reopened.close()
 
 
-async def test_unbind_keeps_the_binding_when_the_flush_fails(tmp_path: Path) -> None:
-    """Detach LAST: a failed flush leaves the counters bound so the retry can commit."""
+async def test_unbind_detaches_even_when_the_flush_fails(tmp_path: Path) -> None:
+    """A failed flush raises and still detaches: a closed store cannot be retried."""
     db = tmp_path / "unbind_failing.db"
     store = runtime_metrics.get_metrics()
     previous = store.counters
@@ -159,15 +161,11 @@ async def test_unbind_keeps_the_binding_when_the_flush_fails(tmp_path: Path) -> 
         await store.bind_counters(counters)
         with pytest.raises(sqlite3.OperationalError, match="database is locked"):
             runtime_metrics.unbind_metric_counters()
-        assert _bound(store) is counters
-
-        counters.armed = False
-        runtime_metrics.unbind_metric_counters()
+        # The raise is the signal; the binding is gone anyway, because close()
+        # released the connection and a detached store cannot commit a retry.
         assert _bound(store) is None
-        assert await reopened.aget("requests_total") == 3.0
+        assert await reopened.aget("requests_total") == 0.0
     finally:
-        counters.armed = False
-        counters.close()
         store._counters = previous
         reopened.close()
 

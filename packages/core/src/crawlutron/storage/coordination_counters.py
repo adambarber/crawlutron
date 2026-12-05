@@ -80,7 +80,9 @@ class CoordinationCounters(CoordinationStore):
         The door holds the BATCH, never the store: a bound method would keep the
         store alive and the finalizer would never run.
         """
-        bind_conn_lifecycle(self, door=functools.partial(_persist_then_close, self._pending, self._lock))
+        self._lifecycle = bind_conn_lifecycle(
+            self, door=functools.partial(_persist_then_close, self._pending, self._lock)
+        )
 
     def add_pending(self, name: str, delta: float = 1.0) -> None:
         """Accumulate one increment; ``flush`` commits the batch."""
@@ -107,10 +109,7 @@ class CoordinationCounters(CoordinationStore):
                 raise
 
     def _before_close(self) -> None:
-        """Persist the buffered batch before the connection closes: an increment
-        queued just before shutdown would otherwise vanish. A raising flush
-        propagates and leaves the connection open, so the batch stays retryable.
-        """
+        """Persist the buffered batch before the close; a raise still lets the base close."""
         with allow_on_loop():
             self.flush()
 

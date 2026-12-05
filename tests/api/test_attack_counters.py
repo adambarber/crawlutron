@@ -27,7 +27,7 @@ async def _meter_snapshot() -> dict[str, float]:
 
 def test_metric_families_declared_in_the_registry():
     """The four attack-class counters are declared exposition families."""
-    from crawlutron.runtime.metrics import COUNTER_FAMILIES
+    from crawlutron.runtime.metrics_exposition import COUNTER_FAMILIES
 
     names = [family.name for family in COUNTER_FAMILIES]
     for expected in (
