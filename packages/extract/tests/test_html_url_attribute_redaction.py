@@ -1,0 +1,63 @@
+"""URL-valued attributes are caller-visible carriers, so a secret pair masks at extraction (#1948)."""
+
+from __future__ import annotations
+
+import json
+from urllib.parse import parse_qs, urlsplit
+
+from crawlutron_extract import extract
+from crawlutron_extract.models import Extraction
+
+
+def _carriers(result: Extraction) -> dict[str, str]:
+    """Every caller-visible carrier, rendered as text so one sweep proves absence."""
+    return {
+        "text": result.text,
+        "markdown": result.markdown,
+        "links": json.dumps([str(link) for link in result.links]),
+        "frames": json.dumps(result.frames),
+        "forms": json.dumps(result.forms),
+        "tables": json.dumps(result.tables),
+        "records": json.dumps(result.records, default=str),
+    }
+
+
+def test_anchor_href_secret_never_reaches_a_carrier():
+    """An <a href> credential is masked in both the markdown and the links list (#1948)."""
+    result = extract(b'<a href="https://e.test/x?token=TOK">link</a>', "text/html")
+    for carrier, rendered in _carriers(result).items():
+        assert "TOK" not in rendered, f"{carrier} leaked the token: {rendered}"
+    assert "[REDACTED]" in result.markdown
+    assert parse_qs(urlsplit(str(result.links[0])).query)["token"] == ["[REDACTED]"]
+
+
+def test_image_source_secret_never_reaches_markdown():
+    """An <img> src credential is masked where the image is rendered (#1948)."""
+    result = extract(b'<img src="https://e.test/i.png?token=TOK" alt="i">', "text/html")
+    for carrier, rendered in _carriers(result).items():
+        assert "TOK" not in rendered, f"{carrier} leaked the token: {rendered}"
+    assert result.markdown == "![i](https://e.test/i.png?token=[REDACTED])"
+
+
+def test_a_srcset_only_secret_reaches_no_carrier():
+    """srcset is read by no carrier today; this pins that a later one masks it (#1948)."""
+    html = b'<img srcset="https://e.test/j.png?token=TOK 1x" alt="i">'
+    for carrier, rendered in _carriers(extract(html, "text/html")).items():
+        assert "TOK" not in rendered, f"{carrier} leaked the token: {rendered}"
+
+
+def test_form_action_secret_never_reaches_a_carrier():
+    """The form action takes the same door as every other URL attribute (#1948)."""
+    html = b'<form action="https://e.test/go?token=TOK"><input name="q" value="v"></form>'
+    result = extract(html, "text/html")
+    for carrier, rendered in _carriers(result).items():
+        assert "TOK" not in rendered, f"{carrier} leaked the token: {rendered}"
+    assert result.forms[0]["action"] == "https://e.test/go?token=[REDACTED]"
+
+
+def test_a_benign_query_keeps_its_value_in_both_url_carriers():
+    """Quiet row: zipcode is caller-visible data, so the markdown and links keep it (#1948)."""
+    result = extract(b'<a href="https://e.test/x?zipcode=90210">link</a>', "text/html")
+    assert result.markdown == "[link](https://e.test/x?zipcode=90210)"
+    assert str(result.links[0]) == "https://e.test/x?zipcode=90210"
+    assert "REDACTED" not in json.dumps(_carriers(result))

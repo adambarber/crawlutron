@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from crawlutron_extract._html_common import AnchorScanner
 from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.url_carrier import caller_visible_normalized
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 
 
@@ -40,22 +41,27 @@ class LinkCollector(AnchorScanner):
         admitted = admit_or_none(url, policy=self._policy) if self._policy is not None else None
         if admitted is None:
             self._links_refused += 1
-        elif admitted.raw not in self._seen_links:
-            self._seen_links.add(admitted.raw)
-            if len(self._links) >= self._limits.max_links:
-                self._links_truncated = True
-            else:
-                self._links.append(admitted)
+        else:
+            self._collect(admitted)
 
     def result(self) -> tuple[list[NormalizedUrl], int]:
         return self._links, self._links_refused
 
     def add_link(self, link: NormalizedUrl) -> None:
-        if link.raw not in self._seen_links:
-            self._seen_links.add(link.raw)
-            if len(self._links) >= self._limits.max_links:
-                return
-            self._links.append(link)
+        """Collect a link a caller already admitted through its own policy."""
+        self._collect(link, truncated=False)
 
     def add_links_refused(self, count: int) -> None:
         self._links_refused += count
+
+    def _collect(self, admitted: NormalizedUrl, *, truncated: bool = True) -> None:
+        """Append the caller-visible form once, respecting the cap."""
+        visible = caller_visible_normalized(admitted, policy=admitted.policy)
+        if visible.raw in self._seen_links:
+            return
+        self._seen_links.add(visible.raw)
+        if len(self._links) >= self._limits.max_links:
+            if truncated:
+                self._links_truncated = True
+            return
+        self._links.append(visible)

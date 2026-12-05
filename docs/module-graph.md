@@ -1321,6 +1321,7 @@ graph LR
     html_forms_frames --> url_redaction
     html_links --> _html_common
     html_links --> limits
+    html_links --> url_carrier
     html_meta --> json_door
     html_meta --> secret_name_opinion
     html_meta --> url_redaction
@@ -1332,6 +1333,7 @@ graph LR
     html_pass --> limits
     html_tables --> limits
     html_text --> html_dom
+    html_text --> url_carrier
     js_endpoints --> _html_common
     js_endpoints --> limits
     js_endpoints --> safe_regex
@@ -1357,6 +1359,9 @@ graph LR
     text_format --> limits
     text_format --> lxml
     text_format --> safe_regex
+    url_carrier --> normalized_url
+    url_carrier --> secret_name_opinion
+    url_carrier --> url_redaction
     xpath_eval --> html_dom
     xpath_eval --> xpath_select
     xpath_select --> _select_common
