@@ -1,37 +1,105 @@
-# crawlutron-cli
+# crawlutron CLI
 
-The `crawlutron` command line for crawlutron: a thin HTTP client that forwards URL
-and flags to a running service, which is the single source of truth for
-admission, policy, and extraction.
+`crawl` is the command line for a running crawlutron service: one URL in, one crawl result out, for a terminal or a shell script.
+It is not a crawler: it never fetches a page, validates a target, or reads robots.txt, because the service owns those decisions and the CLI only carries the answer back.
 
 ```sh
-crawlutron <url>                      # one page, JSON to stdout
-crawlutron <url> --deep-crawl bfs     # recursive crawl
-crawlutron up --image IMAGE --tag TAG # start the service container
+# A service must already be listening; `crawl up` below starts the container.
+crawl <url>                      # one page, JSON to stdout
+crawl <url> --deep-crawl bfs     # recursive crawl, depth 2 unless --max-depth is given
+crawl up --image IMAGE --tag TAG # start the service container, then crawl
 ```
 
-The CLI performs no SSRF, policy, or URL validation of its own; it refuses what
-the service refuses. The service must already be reachable (or started with
-`crawlutron up`).
+## Install
+
+Python 3.12 and a running service. From a checkout of this repository,
+`uv sync --extra dev` builds `.venv/` and installs every workspace member's console
+script, `crawl` included, at `.venv/bin/crawl`. The client ships with the workspace
+rather than as a separate install, so it always matches the service in the same tree.
+
+## Start a service to crawl
+
+`crawl up --tag 0.5.2` starts a published image, publishes it on the default base URL,
+and waits for `/health`. `--tag` is required and `latest` is refused, so a deployment
+cannot silently roll forward. Passing `latest` prints one stderr line,
+`refusing to auto-deploy 'latest'; pass an explicit --tag`, and exits `2`.
+`crawl service up ...` reaches the same code path.
+
+Docker must be on `PATH`. `--pull` pulls a missing image without asking,
+`--no-wait-for-health` returns as soon as the container is started, and
+`--health-timeout` bounds the wait (30 seconds by default).
+
+## The service decides everything
+
+Every flag becomes a field of one `POST /v1/crawl` body. The CLI sends nothing it was
+not asked to send, so an omitted flag is a field the service fills from its own
+defaults.
+
+| You pass | The service receives |
+| --- | --- |
+| `--max-pages N`, `--max-depth N`, `--timeout N`, `--max-retries N` | `policy.limits.max_pages`, `max_depth`, `timeout_seconds`, `max_retries` |
+| `--deep-crawl bfs` with no `--max-depth` | `policy.limits.max_depth: 2` |
+| no `--deep-crawl` | `policy.limits.max_depth: 0` (one page) |
+| `--strategy STRATEGY` (repeatable) | `policy.strategies` |
+| `--robots` / `--no-robots` | `policy.limits.respect_robots`; unset leaves the service default |
+| `-o json`, `jsonl`, `ndjson`, `markdown`, `csv` | `output_format` |
+
+`--extraction` names one method from `CrawlExtractionMethod`, `--changed-since EPOCH`
+and `--baseline-request-id ID` make the request a delta crawl, and `--trace` prints the
+crawl trace after the result.
+
+## Waiting for a crawl
+
+A plain run blocks on one request (the client timeout is 300 seconds per request) and
+prints the result when the service answers.
+
+`--async` asks for a `202` acceptance and returns immediately, printing the acceptance
+body. `--wait` asks for async and then polls the result endpoint every
+`--poll-interval` seconds (1.0 by default) until the crawl reaches a terminal state;
+the poll loop has no overall time bound, so a long crawl keeps polling. `--webhook URL`
+delivers the result to a URL instead, implies async, and returns after the `202`
+unless `--wait` is also given.
+
+The base URL resolves as `--base-url`, then `CRAWLUTRON_BASE_URL`, then
+`http://127.0.0.1:8765`. The key resolves as `--key`, then `CRAWLUTRON_API_KEY`;
+with neither, the request is anonymous.
 
 ## Exit codes
 
-`crawlutron` exits with one of these codes; `crawlutron` with no arguments prints
-the same table to stderr and exits `2`.
+The exit code is the machine-readable verdict. `crawl` with no arguments prints this
+table to stderr and exits `2`.
 
 | Code | Meaning |
-| ---- | ------- |
+| --- | --- |
 | 0 | success |
-| 1 | the service reported partial results (`--exit-on`) |
-| 2 | usage error (bad flags, unparseable argv), or a request the service rejected (4xx) |
-| 3 | the service refused the request or could not be reached |
-| 4 | protocol error (a body the CLI could not read as the contract says) |
-| 5 | stdout cannot carry the service's bytes (no byte buffer on a text-only sink) |
-| 70 | an unexpected failure inside the CLI itself, reported in one line |
+| 1 | the service reported partial results (`--exit-on partial`, or `--exit-on any` with a failed result); `--exit-on` defaults to `none`, so this needs the flag |
+| 2 | usage error, or a request the service rejected with a 4xx |
+| 3 | the service refused the request, timed out, or could not be reached |
+| 4 | protocol error: a 2xx body the CLI could not read as the contract says |
+| 5 | stdout cannot carry the service's bytes (a text-only sink has no byte buffer) |
+| 70 | an unexpected failure inside the CLI, reported in one line |
 | 130 | interrupted (SIGINT) |
 
-A crash never reports `1`: that code belongs to the service's partial-result
-outcome, so an internal failure is always distinguishable from it.
+An internal crash never reports `1`. That code means the service reported partial
+results, so a script can tell the two apart.
+
+## Refusals and limits
+
+- Nothing is validated locally. A private target, a denied host, a robots refusal, or a
+  bad field is the service's 4xx, echoed verbatim on stderr and reported as exit `2`.
+  An unreachable service is exit `3`.
+- One service body is capped at 16 MiB while it is buffered, so a hostile payload is
+  refused instead of held in memory.
+- The report echo redacts URL spans, so a credential embedded in a URL never reaches the
+  terminal.
+- `crawl up` needs an explicit `--tag` and a docker binary on `PATH`. It never defaults
+  an image version and never deploys `latest`.
+
+## Where to read next
+
+- `docs/references/crawlutron-agent-contract.md`: the service contract the CLI speaks.
+- `apps/service/README.md`: the process and container the client talks to.
+- `README.md`: the service itself, its policy model, and its SSRF architecture.
 
 ## License
 
