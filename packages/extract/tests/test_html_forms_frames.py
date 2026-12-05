@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.html_forms_frames import FormFrameCollector
 
@@ -364,6 +366,65 @@ def test_secret_textarea_mixed_case_value_is_dropped():
     assert "value" not in field
     for carrier in _carriers(result):
         assert "tok" not in carrier, carrier
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "zipcode",
+        "postal_code",
+        "country_code",
+        "area_code",
+        "promo_code",
+        "discount_code",
+        "voucher_code",
+        "coupon_code",
+        "code",
+    ],
+)
+def test_a_benign_code_named_control_keeps_its_value(name):
+    """A name merely containing "code" is not a secret: the value stays and no flag fires."""
+    result = extract(f'<input name="{name}" value="90210">'.encode(), "text/html")
+    field = result.forms[0]["fields"][0]
+    assert field["value"] == "90210"
+    assert result.flags == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "password",
+        "passwd",
+        "pwd",
+        "passphrase",
+        "secret",
+        "token",
+        "csrf",
+        "xsrf",
+        "jwt",
+        "hmac",
+        "otp",
+        "mfa",
+        "apikey",
+        "api_key",
+        "authorization",
+        "credential",
+    ],
+)
+def test_a_genuine_secret_name_still_drops_its_value(name):
+    """Positive control: narrowing the vocabulary must not open the gate."""
+    result = extract(f'<input name="{name}" value="S3CRET">'.encode(), "text/html")
+    field = result.forms[0]["fields"][0]
+    assert "value" not in field
+    assert "S3CRET" not in "".join(_carriers(result))
+
+
+def test_a_name_keyed_drop_is_reported_but_a_type_keyed_drop_stays_silent():
+    """A dropped value the caller cannot infer is flagged; a hidden type is self-describing."""
+    by_name = extract(b'<input name="token" value="S3CRET">', "text/html")
+    assert "form_value_withheld" in by_name.flags
+    by_type = extract(b'<input type="hidden" name="token" value="S3CRET">', "text/html")
+    assert "form_value_withheld" not in by_type.flags
 
 
 def test_plain_textarea_body_still_reaches_page_text():

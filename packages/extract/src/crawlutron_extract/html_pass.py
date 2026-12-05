@@ -76,7 +76,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
     def __init__(self, limits, base_url=None, policy=None, _srcdoc_depth=0) -> None:
         super().__init__(convert_charrefs=True)
         self._limits = limits
-        self._stack: list[dict] = []
+        self._open_by_tag: dict[str, list[dict]] = {}
+        self._open_frames_examined = 0
         self._in_main = 0
         self._boilerplate_depth = 0
         self._found_main = False
@@ -113,9 +114,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         secret_text = self._forms_frames.suppresses_text(tag, attr_dict)
         # Void elements never close; pushing one desyncs every later pop (#1940).
         if tag not in _VOID_TAGS:
-            self._stack.append(
-                {"tag": tag, "boilerplate": is_boilerplate, "main": is_main, "secret_text": secret_text}
-            )
+            frame = {"tag": tag, "boilerplate": is_boilerplate, "main": is_main, "secret_text": secret_text}
+            self._open_by_tag.setdefault(tag, []).append(frame)
             if secret_text:
                 self._secret_text_depth += 1
             if is_boilerplate:
@@ -202,11 +202,18 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._tables.handle_endtag(tag)
 
     def _pop_enclosing(self, tag: str) -> dict | None:
-        """Pop the nearest frame declared by ``tag``; a stray end tag removes nothing."""
-        for index in range(len(self._stack) - 1, -1, -1):
-            if self._stack[index]["tag"] == tag:
-                return self._stack.pop(index)
-        return None
+        """Pop the nearest open frame for ``tag``; a stray end tag removes nothing.
+
+        Indexed per tag: one lookup, never a scan that turns hostile pages into DoS.
+        """
+        frames = self._open_by_tag.get(tag)
+        if not frames:
+            return None
+        self._open_frames_examined += 1
+        frame = frames.pop()
+        if not frames:
+            del self._open_by_tag[tag]
+        return frame
 
     def _end_secret_body(self) -> None:
         """Close any suppression still open at document end, and set the flag that reports it."""
@@ -226,6 +233,30 @@ class _HTMLExtractor(html_parser.HTMLParser):
             self._text.handle_data(data)
         self._tables.handle_data(data)
         self._forms_frames.handle_data(data)
+
+    def _flags(
+        self, forms_capped: bool, fields_capped: bool, frames_capped: bool, table_flags: int
+    ) -> list[str]:
+        """The caller-visible flag roster, one row per refused, capped or withheld thing."""
+        flags: list[str] = []
+        if self._srcdoc_refused:
+            flags.append("srcdoc_depth_refused")
+        if forms_capped:
+            flags.append("forms_capped")
+        if fields_capped:
+            flags.append("fields_capped")
+        if self._forms_frames.value_withheld_by_name:
+            flags.append("form_value_withheld")
+        if frames_capped:
+            flags.append("frames_capped")
+        if self._secret_text_unclosed:
+            flags.append("secret_text_unclosed")
+        if table_flags & 1:
+            flags.append("nested_table_flattened")
+        if table_flags & 2:
+            flags.append("table_grid_degraded")
+        flags.extend(flag for flag in self._nested_flags if flag not in flags)
+        return flags
 
     def result(self) -> _HtmlResult:
         self._end_secret_body()
@@ -249,24 +280,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
             or fields_capped
             or frames_capped
         )
-        table_md = self._tables.markdown()
-        markdown = markdown + table_md
-        flags: list[str] = []
-        if self._srcdoc_refused:
-            flags.append("srcdoc_depth_refused")
-        if forms_capped:
-            flags.append("forms_capped")
-        if fields_capped:
-            flags.append("fields_capped")
-        if frames_capped:
-            flags.append("frames_capped")
-        if self._secret_text_unclosed:
-            flags.append("secret_text_unclosed")
-        if table_flags & 1:
-            flags.append("nested_table_flattened")
-        if table_flags & 2:
-            flags.append("table_grid_degraded")
-        flags.extend(flag for flag in self._nested_flags if flag not in flags)
+        markdown = markdown + self._tables.markdown()
+        flags = self._flags(forms_capped, fields_capped, frames_capped, table_flags)
         if len(text) > self._limits.max_text_chars:
             text = text[: self._limits.max_text_chars]
             truncated = True

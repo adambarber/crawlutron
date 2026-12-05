@@ -26,3 +26,29 @@ def test_no_license_classifier_accompanies_the_expression() -> None:
     classifiers = _project_field("classifiers")
     offenders = [c for c in classifiers if c.startswith("License ::")]
     assert offenders == []
+
+
+def _member_projects() -> dict[str, str]:
+    """Every workspace member's distribution name mapped to its declared version."""
+    members: dict[str, str] = {}
+    for path in sorted(REPO_ROOT.glob("packages/*/pyproject.toml")) + sorted(
+        REPO_ROOT.glob("apps/*/pyproject.toml")
+    ):
+        project = tomllib.loads(path.read_text(encoding="utf-8"))["project"]
+        members[project["name"]] = project["version"]
+    assert members, "no workspace members discovered; the pin check would green vacuously"
+    return members
+
+
+def test_root_member_pins_agree_with_the_member_versions() -> None:
+    """A root dependency pin is the member's version, never a stale dev0 floor."""
+    pins: dict[str, str] = {}
+    for dependency in _project_field("dependencies"):
+        name, _, floor = dependency.partition(">=")
+        pins[name] = floor
+    skew = {
+        name: (pins.get(name), version)
+        for name, version in _member_projects().items()
+        if pins.get(name) != version
+    }
+    assert skew == {}, f"root pins disagree with member versions: {skew}"

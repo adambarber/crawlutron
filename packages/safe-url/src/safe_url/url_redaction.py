@@ -112,11 +112,10 @@ def _masked_netloc(netloc: str) -> str:
     return f"{_REDACTED}@{hostport}"
 
 
-def redact_url(url: str, *, mask_path: bool = False) -> str:
+def redact_url(url: str, *, mask_path: bool = False, keep_fragment: bool = False) -> str:
     """The log-safe form of ``url``: userinfo and secret query values masked.
 
-    ``mask_path`` masks a non-empty path, for a URL whose path IS a credential.
-    An unparseable URL is masked whole; the fragment is dropped (never sent).
+    ``mask_path`` masks a path credential; the fragment survives only on request.
     """
     try:
         parts = urlsplit(url)
@@ -128,7 +127,8 @@ def redact_url(url: str, *, mask_path: bool = False) -> str:
     netloc = _masked_netloc(parts.netloc)
     path = f"/{_REDACTED}" if mask_path and parts.path.strip("/") else parts.path
     suffix = f"?{masked_query}" if masked_query else ""
-    return f"{parts.scheme}://{netloc}{path}{suffix}"
+    fragment = f"#{parts.fragment}" if keep_fragment and parts.fragment else ""
+    return f"{parts.scheme}://{netloc}{path}{suffix}{fragment}"
 
 
 def _log_safe(text: str) -> str:
@@ -162,7 +162,12 @@ def _redact_secret_params_in_text(text: str) -> str:
             continue
         name = text[name_start:scan]
         value_end = scan + 1
-        while value_end < length and text[value_end] != "&" and not text[value_end].isspace():
+        while (
+            value_end < length
+            and text[value_end] != "&"
+            and text[value_end] != "#"
+            and not text[value_end].isspace()
+        ):
             value_end += 1
         if is_secret_name(unquote(name)):
             pieces.append(f"{marker}{name}={_REDACTED}")
@@ -172,11 +177,13 @@ def _redact_secret_params_in_text(text: str) -> str:
     return "".join(pieces)
 
 
-def redact_urls_in_text(text: str, *, mask_path: bool = False, escape_controls: bool = True) -> str:
+def redact_urls_in_text(
+    text: str, *, mask_path: bool = False, escape_controls: bool = True, keep_fragment: bool = False
+) -> str:
     """Every URL's log-safe form inside free exception text (#660).
 
-    One linear scan rewrites only ``scheme://`` spans (#1414); ``mask_path`` masks a whole
-    path credential, and a caller-visible field passes ``escape_controls=False`` (#1951).
+    One linear scan rewrites only ``scheme://`` spans; caller-visible fields keep the
+    fragment and pass ``escape_controls=False`` (#1948, #1951).
     """
     pieces: list[str] = []
     pos = 0
@@ -197,7 +204,7 @@ def redact_urls_in_text(text: str, *, mask_path: bool = False, escape_controls: 
         end = scan + 3
         while end < length and not text[end].isspace():
             end += 1
-        pieces.append(redact_url(text[pos:end], mask_path=mask_path))
+        pieces.append(redact_url(text[pos:end], mask_path=mask_path, keep_fragment=keep_fragment))
         pos = end
     masked = _redact_secret_params_in_text("".join(pieces))
     return _log_safe(masked) if escape_controls else masked

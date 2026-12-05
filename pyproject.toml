@@ -56,14 +56,14 @@ dependencies = [
     # plain `pytest` with no PYTHONPATH). Each member declares its own runtime
     # set, so this list is members only and never a second copy of theirs.
     "crawlutron-admit>=0.1.0",
-    "crawlutron-core>=0.4.0.dev0",
-    "crawlutron-extract>=0.4.0.dev0",
-    "crawlutron-mcp>=0.4.0.dev0",
-    "crawlutron-rest>=0.4.0.dev0",
-    "crawlutron-sdk>=0.4.0.dev0",
+    "crawlutron-core>=0.5.0",
+    "crawlutron-extract>=0.5.0",
+    "crawlutron-mcp>=0.5.0",
+    "crawlutron-rest>=0.5.0",
+    "crawlutron-sdk>=0.5.0",
     # The public-suffix dataset is safe-url's optional extra; the crawler wants
     # the real registrable-domain lookups, so the app opts in.
-    "crawlutron-safe-url>=0.4.0.dev0",
+    "crawlutron-safe-url>=0.5.0",
     # The apps/* members join the same closure: a bare `uv sync` installs them
     # (empty wheels until Stage 2 moves code), keeping the members-only pattern.
     "crawlutron-cli-app>=0.1.0",

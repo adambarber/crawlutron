@@ -196,6 +196,7 @@ derived from the package's own declarations and checked row for row.
 | `csv_parse_error` | the CSV dialect could not be parsed |
 | `fields_capped` | a form hit `max_fields_per_record` |
 | `fields_truncated` | a schema record hit `max_fields_per_record` |
+| `form_value_withheld` | a control's value was dropped because its name is a secret marker |
 | `format_refused` | the content type has no extraction path |
 | `forms_capped` | forms past `max_forms` were dropped |
 | `frames_capped` | frames past `max_frames` were dropped |

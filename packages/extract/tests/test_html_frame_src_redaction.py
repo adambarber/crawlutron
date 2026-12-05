@@ -42,3 +42,9 @@ def test_a_masked_frame_key_is_present_and_only_its_value_changes():
     assert src.count("token=") == 1
     assert "token=[REDACTED]" in src
     assert "a=1" in src
+
+
+def test_a_frame_src_fragment_survives_the_redaction_door():
+    """Masking the query must not truncate the fragment: it names a sub-document (#1948)."""
+    html = b'<iframe src="https://example.com/e?token=TOK#section"></iframe>'
+    assert extract(html, "text/html").frames[0]["src"] == "https://example.com/e?token=[REDACTED]#section"
