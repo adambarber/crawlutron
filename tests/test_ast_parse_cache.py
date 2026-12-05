@@ -6,9 +6,35 @@ size and mtime identical (the same-size-same-mtime stale hole).
 import ast
 import builtins
 import os
+from collections.abc import Callable
 
 from tests._walk_primitives import _parsed_copy, canonical_tree
 from tests.invariants._clock_family import single_target_assigns
+
+#: One intercepted ``builtins.compile`` call: source type and filename.
+_CompileCall = tuple[str, str]
+
+
+def _recording_compile(recorded: list[_CompileCall], real: Callable[..., object]) -> Callable[..., object]:
+    """Wrap ``builtins.compile`` so every call that is not an ``ast.parse`` is recorded.
+
+    The discriminator is ``PyCF_ONLY_AST`` (what ``ast.parse`` passes), never the source
+    type: skipping ``str`` is what made a hand-written compile inside the door invisible.
+    """
+
+    def recording(
+        source: object,
+        filename: str = "<unknown>",
+        mode: str = "exec",
+        flags: int = 0,
+        *args,
+        **kwargs,
+    ):
+        if not flags & ast.PyCF_ONLY_AST:
+            recorded.append((type(source).__name__, str(filename)))
+        return real(source, filename, mode, flags, *args, **kwargs)
+
+    return recording
 
 
 def _assigned_constant(tree: ast.Module, name: str) -> object:
@@ -74,35 +100,45 @@ def test_same_size_same_mtime_rewrite_is_reparsed(tmp_path) -> None:
 def test_a_fresh_parse_neither_compiles_nor_relocates_the_tree(tmp_path, monkeypatch) -> None:
     """A parse is a parse: no compiling, no location repair.
 
-    `ast.parse` already returns a fully-located, compilable module; measured over
-    1577 files the pair cost 0.79s per walk and changed nothing.
+    `ast.parse` already returns a fully-located, compilable module; a real ``compile``
+    in the door would be work doing itself over.
     """
     path = tmp_path / "compile_free.py"
     path.write_text("COMPILED = 1\n", encoding="utf-8")
-    compiled_trees: list[object] = []
+    compiled: list[_CompileCall] = []
     relocated: list[object] = []
-    real_compile = builtins.compile
     real_fix = ast.fix_missing_locations
-
-    def counting_compile(source, *args, **kwargs):
-        if not isinstance(source, str):
-            compiled_trees.append(source)
-        return real_compile(source, *args, **kwargs)
 
     def counting_fix(tree):
         relocated.append(tree)
         return real_fix(tree)
 
-    monkeypatch.setattr(builtins, "compile", counting_compile)
+    monkeypatch.setattr(builtins, "compile", _recording_compile(compiled, builtins.compile))
     monkeypatch.setattr(ast, "fix_missing_locations", counting_fix)
     canonical_tree(path)
 
-    assert compiled_trees == [], (
-        f"parsing compiled {len(compiled_trees)} tree(s); ast.parse output is already compilable"
-    )
+    assert compiled == [], f"parsing compiled {len(compiled)} source(s) outside ast.parse: {compiled}"
     assert relocated == [], (
         f"parsing relocated {len(relocated)} tree(s); ast.parse already sets every location"
     )
+
+
+def test_the_compile_recorder_distinguishes_a_real_compile_from_ast_parse(monkeypatch) -> None:
+    """A str source compiled for real must count; ``ast.parse``'s own compile must not.
+
+    Skipping ``str`` sources made a ``compile(text, "<s>", "exec")`` inside the parse
+    door invisible; the flag, not the source type, tells the two apart.
+    """
+    compiled: list[_CompileCall] = []
+    monkeypatch.setattr(builtins, "compile", _recording_compile(compiled, builtins.compile))
+
+    compile("X = 1", "<plain-str>", "exec")
+    compile(b"X = 1", "<plain-bytes>", "exec")
+    assert compiled == [("str", "<plain-str>"), ("bytes", "<plain-bytes>")], compiled
+
+    compiled.clear()
+    ast.parse("X = 1", "<parsed>")
+    assert compiled == [], "ast.parse's own AST-only compile must not count as a compile"
 
 
 def test_parsed_copies_are_mutation_isolated(tmp_path) -> None:
