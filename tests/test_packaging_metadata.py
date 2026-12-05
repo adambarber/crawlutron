@@ -85,13 +85,21 @@ def _internal_pin_skew(base: pathlib.Path = REPO_ROOT) -> dict[str, tuple[str, s
     return skew
 
 
-def _pin_names_the_member(specifier: SpecifierSet, version: Version) -> bool:
-    """True only when every comparison in ``specifier`` names ``version`` itself.
+_PIN_OPERATORS = frozenset({">=", "==", "~="})  # a lower bound that names the member version
 
-    The train ships one version per artifact, so a floor pinned BELOW the member's
-    version lets a resolver pick an older, incompatible one; the drift is the defect.
+
+def _pin_names_the_member(specifier: SpecifierSet, version: Version) -> bool:
+    """True only when every comparison names ``version`` and does not exclude it.
+
+    A floor below the member lets a resolver pick an older artifact, and ``<``/``!=``
+    is not a lockstep pin; versions parse, so ``>=0.5`` IS ``>=0.5.0``.
     """
-    return {comparison.version for comparison in specifier} == {str(version)}
+    if not specifier:
+        return False
+    return all(
+        comparison.operator in _PIN_OPERATORS and Version(comparison.version) == version
+        for comparison in specifier
+    )
 
 
 def test_every_internal_pin_agrees_with_the_member_version() -> None:
@@ -143,14 +151,29 @@ def test_a_floor_above_the_member_version_is_a_skew(tmp_path) -> None:
     assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": (">=0.6.0", "0.5.0")}
 
 
+def test_a_pin_that_excludes_the_member_version_is_a_skew(tmp_path) -> None:
+    """``!=`` and ``<`` name the member's spelling while refusing it (#1948)."""
+    for pin in ("sample-extract!=0.5.0", "sample-extract<0.5.0", "sample-extract<=0.5.0"):
+        _write_workspace(tmp_path / pin[-8:], (pin,))
+        assert _internal_pin_skew(tmp_path / pin[-8:]) == {
+            "pyproject.toml:sample-extract": (pin.removeprefix("sample-extract"), "0.5.0")
+        }, pin
+
+
+def test_a_pin_naming_the_member_version_in_another_spelling_is_quiet(tmp_path) -> None:
+    """``>=0.5`` IS ``>=0.5.0`` once parsed; the spelling is not the version (#1948)."""
+    _write_workspace(tmp_path, ("sample-extract>=0.5",))
+    assert _internal_pin_skew(tmp_path) == {}
+
+
 def test_exact_and_compatible_pins_are_read_not_skipped(tmp_path) -> None:
     """A specifier-only pin is an internal pin; leaving it unparsed is a silent hole."""
     _write_workspace(tmp_path / "exact", ("sample-extract==0.5.0",))
     assert _internal_pin_skew(tmp_path / "exact") == {}
-    _write_workspace(tmp_path / "compatible", ("sample-extract~=0.6.0",))
-    assert _internal_pin_skew(tmp_path / "compatible") == {
-        "pyproject.toml:sample-extract": ("~=0.6.0", "0.5.0")
-    }
+    _write_workspace(tmp_path / "compatible", ("sample-extract~=0.5.0",))
+    assert _internal_pin_skew(tmp_path / "compatible") == {}
+    _write_workspace(tmp_path / "wide", ("sample-extract~=0.6.0",))
+    assert _internal_pin_skew(tmp_path / "wide") == {"pyproject.toml:sample-extract": ("~=0.6.0", "0.5.0")}
 
 
 def test_a_pin_naming_an_extra_is_matched_to_its_member(tmp_path) -> None:
