@@ -135,7 +135,7 @@ _FAILURE_STATUSES: frozenset[str] = frozenset(
 )
 
 
-def is_failure_status(status: object) -> bool:
+def is_failure_status(status: str | None) -> bool:
     """Whether ``status`` faults domain health -- the breaker's own failure verdict."""
     return status in _FAILURE_STATUSES
 

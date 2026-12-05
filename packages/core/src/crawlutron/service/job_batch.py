@@ -53,7 +53,7 @@ async def _entry_result(
     except Exception:
         unified = failed_unified_result(item)
     job.results.append(unified.model_dump())
-    failed = 1 if is_failure_status(item.status) else 0
+    failed = 1 if is_failure_status(unified.status) else 0
     try:
         admitted = await admit_job_links(
             job, item.discovered_links, source_depth=depth, context=context, known=known

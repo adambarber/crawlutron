@@ -11,7 +11,12 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.job_batch import absorb_batch
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry
 from crawlutron.vocabulary.limits import MAX_URL_TRANSIENT_ATTEMPTS
-from crawlutron.vocabulary.taxonomy import is_failure_status, status_for_classification
+from crawlutron.vocabulary.taxonomy import (
+    DOMAIN_HEALTH_BY_STATUS,
+    TRANSIENT_CLASSIFICATIONS,
+    is_failure_status,
+    status_for_classification,
+)
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result
 
@@ -34,37 +39,42 @@ async def _absorb(*classifications: str) -> tuple[int, CrawlJobState]:
     return failed, job
 
 
-@pytest.mark.parametrize("classification", ["navigation_timeout", "network_error"])
+@pytest.mark.parametrize("classification", sorted(TRANSIENT_CLASSIFICATIONS))
 async def test_a_transient_exhausted_result_never_crashes_the_batch(classification: str) -> None:
+    """Every transient label is refused cleanly and counted as the failure it becomes."""
     failed, job = await _absorb(classification)
 
     assert job.results[0]["status"] == status_for_classification(classification)
     assert job.results[0]["error"] == "retries_exhausted"
     assert failed == 1
+    assert job.stats["total_failed"] == 1
 
 
-async def test_a_retry_exhausted_result_is_counted_as_a_failure() -> None:
-    failed, job = await _absorb("navigation_timeout")
+async def test_a_success_status_whose_shaping_fails_counts_the_persisted_failure(monkeypatch) -> None:
+    """Shaping failure persists a ``failed`` row; the count follows that row, not ``item.status``."""
 
-    assert job.results[0]["status"] == "retry_exhausted"
+    async def _explode(_item: object) -> None:
+        raise ValueError("shaping failed")
+
+    monkeypatch.setattr("crawlutron.service.job_batch.abuild_unified_result", _explode)
+    url = canonical("https://example.test/page/0")
+    job = CrawlJobState(job_id="job", root_url=url.raw)
+    resolved = {url: engine_result(url.raw, "rendered")}
+
+    failed = await absorb_batch(job, [FrontierEntry(url=url, depth=0)], resolved, _context(), set())
+
+    assert job.results[0]["status"] == "failed"
     assert failed == 1
     assert job.stats["total_failed"] == 1
 
 
-@pytest.mark.parametrize(
-    ("status", "expected"),
-    [
-        ("failed", True),
-        ("retry_exhausted", True),
-        ("success", False),
-        ("blocked", False),
-        ("skipped", False),
-        ("disallowed", False),
-        (None, False),
-    ],
-)
-def test_failure_status_matches_the_domain_health_verdict(status: object, expected: bool) -> None:
-    assert is_failure_status(status) is expected
+@pytest.mark.parametrize(("status", "health"), DOMAIN_HEALTH_BY_STATUS.items())
+def test_failure_status_matches_the_domain_health_verdict(status: str, health: str) -> None:
+    assert is_failure_status(status) is (health == "failure")
+
+
+def test_failure_status_of_none_is_false() -> None:
+    assert is_failure_status(None) is False
 
 
 async def test_a_rendered_result_is_not_counted_as_a_failure() -> None:
