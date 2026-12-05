@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 import weakref
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -174,14 +175,19 @@ def connect_store(db_path: str | Path, *, schema: StoreSchema) -> tuple[sqlite3.
     return conn, memory_name
 
 
-def bind_conn_lifecycle(store: object) -> None:
-    """A store whose last reference dies closes its connection at that GC point (#838).
+def bind_conn_lifecycle(store: object, *, door: Callable[[sqlite3.Connection], None] | None = None) -> None:
+    """Close at the store's GC point (#838), never interpreter-exit finalization.
 
-    Never interpreter-exit finalization, whose ResourceWarning fires inside
-    whichever test is executing. The callback captures the CONNECTION itself."""
+    A batching store passes ``door``: persist then close. The door holds the BATCH,
+    never the store, since a bound method would keep the store alive forever.
+    """
     conn = getattr(store, "_conn", None)
-    if conn is not None:
+    if conn is None:
+        return
+    if door is None:
         weakref.finalize(store, conn.close)
+        return
+    weakref.finalize(store, door, conn)
 
 
 def _validated_identifier(value: str) -> str:

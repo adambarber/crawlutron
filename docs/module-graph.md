@@ -774,6 +774,7 @@ graph LR
     storage_coordination_counters --> storage_coordination_store
     storage_coordination_counters --> storage_migrations_manifest
     storage_coordination_counters --> storage_safe_db
+    storage_coordination_counters --> storage_sqlite_store
     storage_coordination_store --> runtime_resource_budget
     storage_coordination_store --> storage_migrations_manifest
     storage_coordination_store --> storage_sqlite_store

@@ -53,6 +53,14 @@ class CoordinationStore:
         self._lock = process_lock(self.lock_key)
         # A store whose last reference dies closes its connection at that GC
         # point — never at interpreter-exit finalization (see bind_conn_lifecycle).
+        self._bind_lifecycle()
+
+    def _bind_lifecycle(self) -> None:
+        """Bind the GC-time close for this store's connection.
+
+        A store that buffers writes overrides this to pass its own teardown door,
+        so a collected store persists its batch instead of dropping it.
+        """
         bind_conn_lifecycle(self)
 
     def close(self) -> None:
@@ -60,7 +68,11 @@ class CoordinationStore:
         a store nobody extended once silently held a connection open forever.
         """
         with self._lock:
+            self._before_close()
             self._conn.close()
+
+    def _before_close(self) -> None:
+        """The pre-close hook: a store that buffers writes persists its batch here."""
 
 
 def atwin[Owner, **P, R](
