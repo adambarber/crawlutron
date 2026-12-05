@@ -6,9 +6,9 @@ return to hardstand.toml.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
-import subprocess
 import tomllib
 
 import pytest
@@ -16,6 +16,8 @@ import yaml
 
 from scripts import gate_fanout
 from scripts.gate_fanout import ENGINE_MODULE
+from tests._gate_script_harness import gate_env
+from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import member_src_roots
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -34,7 +36,6 @@ _TOKENS = re.compile(r"[^\s\"';|&()<>]+")
 _PRE_COMMIT_RUN = re.compile(r"pre-commit\s+run\b")
 _GIT_COMMIT = re.compile(r"(?:^|[^\w-])git\s+commit\b")
 _COMMIT_HOOK_TYPES = ("pre-commit", "commit-msg")
-_DOOR_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
 _WALL_PRINT = 'printf %s "${GATE_FANOUT_WALL_SECONDS}"'
 
 
@@ -77,9 +78,18 @@ def test_the_door_defaults_the_wall_and_a_caller_override_wins() -> None:
     assert _door_wall(**{WALL_KEY: "100"}) == "100"
 
 
+def test_the_shipped_budgets_sit_above_the_wall() -> None:
+    """The live config, not a mutated copy: a budget at or under the wall is named here.
+
+    Every other wall test mutates a copy, so without this row an action lowered
+    below the wall survives unless some unrelated test happens to notice.
+    """
+    assert _wall_offenders(_hardstand_config()) == []
+
+
 def test_the_wall_never_returns_to_the_hardstand_config() -> None:
     """scripts/gate is the wall's one owner; a second declaration was the #1956 defect."""
-    assert WALL_KEY not in CONFIG_PATH.read_text(encoding="utf-8")
+    assert WALL_KEY not in _config_source()
 
 
 def test_the_roster_is_pinned_to_the_shipped_actions() -> None:
@@ -175,16 +185,23 @@ def test_an_empty_actions_table_declares_no_actions() -> None:
 
 
 def _door_wall(**overrides: str) -> str:
-    """The wall value the gate door exports to the fan-out child."""
-    completed = subprocess.run(
-        ["/bin/sh", str(DOOR_PATH), "sh", "-c", _WALL_PRINT],
-        capture_output=True,
-        text=True,
-        env={**_DOOR_ENV, **overrides},
-        cwd=REPO_ROOT,
-        check=True,
-    )
+    """The wall value the door exports; the door is exec'd, never run through ``run_gate``.
+
+    ``run_gate`` prepends bash, which would hide a wrong shebang or a lost exec bit.
+    """
+    completed = run_cmd([str(DOOR_PATH), "sh", "-c", _WALL_PRINT], cwd=REPO_ROOT, env=gate_env(**overrides))
+    assert completed.returncode == 0, f"scripts/gate exited {completed.returncode}: {completed.stderr}"
     return completed.stdout
+
+
+def test_the_door_names_its_own_interpreter_and_stays_executable() -> None:
+    """Exec the door, so its shebang decides the shell and ``/bin/sh`` reds CI.
+
+    macOS ``/bin/sh`` is bash and passed here; Ubuntu's is dash, which refuses
+    ``set -o pipefail`` with exit 2.
+    """
+    assert DOOR_PATH.read_text(encoding="utf-8").splitlines()[0] == "#!/usr/bin/env bash"
+    assert os.access(DOOR_PATH, os.X_OK), "scripts/gate must be executable; the tests exec it directly"
 
 
 def _hardstand_config() -> dict[str, object]:
@@ -192,9 +209,14 @@ def _hardstand_config() -> dict[str, object]:
         return tomllib.load(handle)
 
 
+def _config_source() -> str:
+    """The config's text through one read door, so the traversal-site count stays flat."""
+    return CONFIG_PATH.read_text(encoding="utf-8")
+
+
 def _where(needle: str) -> str:
     """``hardstand.toml:<line>`` for the first line starting with ``needle``."""
-    for number, text in enumerate(CONFIG_PATH.read_text(encoding="utf-8").splitlines(), 1):
+    for number, text in enumerate(_config_source().splitlines(), 1):
         if text.strip().startswith(needle):
             return f"hardstand.toml:{number}"
     return "hardstand.toml"
