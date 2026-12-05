@@ -78,6 +78,7 @@ graph LR
     extraction_trees --> html_dom
     extraction_trees --> limits
     extraction_trees --> normalized_url
+    extraction_trees --> secret_name_opinion
     extraction_trees --> url_redaction
     health_readiness --> runtime_readiness_state
     models_admit_request --> pydantic
