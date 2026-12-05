@@ -1,47 +1,92 @@
-"""Output rendering: print service bodies faithfully per output mode."""
+"""Output rendering: print service bytes faithfully through one door."""
 
 from __future__ import annotations
 
 import json
-import sys
-from typing import TextIO
+import os
+from typing import IO, Protocol
 
-__all__ = ["write_body"]
+__all__ = ["write_bytes"]
 
 
-def _ensure_trailing_newline(payload: bytes) -> bytes:
-    """Return ``payload`` ending in exactly one newline."""
-    if payload.endswith(b"\n"):
+class _TextSink(Protocol):
+    """A text stream the door can write to: flush, plus a byte buffer or descriptor."""
+
+    def flush(self) -> None: ...
+
+    def write(self, text: str, /) -> int: ...
+
+    def fileno(self) -> int: ...
+
+
+class _BufferlessSinkError(RuntimeError):
+    """A sink can carry neither service bytes nor escaped diagnostic text."""
+
+
+def _framed(payload: bytes) -> bytes:
+    """``payload`` ending in exactly one newline; empty stays empty, never stripped.
+
+    A payload already ending in newline bytes is preserved as-is, so a doubled
+    newline coming from the service survives unchanged.
+    """
+    if not payload or payload.endswith(b"\n"):
         return payload
     return payload + b"\n"
 
 
-def _write_verbatim(stream: TextIO, payload: bytes) -> None:
-    """Write ``payload`` to ``stream``'s byte buffer, bypassing the locale encoder.
+def _as_output(body: bytes, output: str, pretty: bool) -> bytes:
+    """The body for ``output``: only ``json --pretty`` re-indents, else verbatim."""
+    if output != "json" or not pretty:
+        return body
+    try:
+        return json.dumps(json.loads(body.decode("utf-8")), ensure_ascii=False, indent=2).encode("utf-8")
+    except (UnicodeDecodeError, ValueError):
+        return body
 
-    A sink with no byte buffer cannot carry arbitrary service bytes, so it is
-    refused; a text fallback would have to mangle them.
+
+def _descriptor(stream: _TextSink) -> int | None:
+    """The stream's file descriptor, or ``None`` for a memory-only sink."""
+    try:
+        return stream.fileno()
+    except (OSError, ValueError):
+        return None
+
+
+def _write_fd(descriptor: int, payload: bytes) -> None:
+    """Write every byte of ``payload`` to ``descriptor``, tolerating a short write."""
+    view = memoryview(payload)
+    while view:
+        view = view[os.write(descriptor, view) :]
+
+
+def write_bytes(
+    stream: _TextSink,
+    payload: bytes,
+    *,
+    output: str = "json",
+    pretty: bool = False,
+    diagnostic: bool = False,
+) -> None:
+    """Write ``payload`` to ``stream`` framed, through one door for bodies and reports.
+
+    Bytes reach the stream's buffer when it has one, so the locale encoder never
+    touches them; ``diagnostic=True`` escapes on a memory sink instead of refusing.
     """
-    buffer = getattr(stream, "buffer", None)
-    if buffer is None:
-        raise AttributeError("stream has no byte buffer; cannot write service bytes verbatim")
+    framed = _framed(_as_output(payload, output, pretty))
+    if not framed:
+        return
+    buffer: IO[bytes] | None = getattr(stream, "buffer", None)
+    if buffer is not None:
+        stream.flush()
+        buffer.write(framed)
+        buffer.flush()
+        return
+    descriptor = _descriptor(stream)
+    if descriptor is not None:
+        stream.flush()
+        _write_fd(descriptor, framed)
+        return
+    if not diagnostic:
+        raise _BufferlessSinkError("the output stream has no byte buffer")
+    stream.write(framed.decode("utf-8", "backslashreplace"))
     stream.flush()
-    buffer.write(payload)
-    buffer.flush()
-
-
-def write_body(body: bytes, output: str = "json", pretty: bool = False) -> None:
-    """Write the service body to stdout as bytes, faithfully per ``output`` mode.
-
-    Only ``json --pretty`` decodes, to re-indent; every other mode is an echo of
-    the received bytes, so no locale encoder and no text-mode newline touches it.
-    """
-    payload = body
-    if output == "json" and pretty:
-        try:
-            payload = json.dumps(json.loads(body.decode("utf-8")), ensure_ascii=False, indent=2).encode(
-                "utf-8"
-            )
-        except (UnicodeDecodeError, ValueError):
-            payload = body
-    _write_verbatim(sys.stdout, _ensure_trailing_newline(payload))

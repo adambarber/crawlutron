@@ -342,7 +342,7 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/http_client_pool.py": (1, 1),
     "packages/core/src/crawlutron/transport/strategy_request.py": (1, 0),
     # Issue #710: crawl CLI facade. Counts derived by running the gate, not
-    # predicted.
+    # predicted. #1947 keeps the sink code and error class private: 10/1 unchanged.
     "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),

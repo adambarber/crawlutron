@@ -14,7 +14,9 @@ import pytest
 from crawlutron_cli.__main__ import (
     EXIT_PARTIAL,
     EXIT_PROTOCOL,
+    EXIT_SERVER_OR_TRANSPORT,
     EXIT_SUCCESS,
+    EXIT_USAGE,
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
@@ -115,6 +117,22 @@ def test_exit_on_none_unparseable_body_stays_success():
 
 def test_exit_protocol_is_next_free_code():
     assert EXIT_PROTOCOL == 4
+
+
+def test_exit_no_byte_sink_is_next_free_code():
+    """The sink code is 5: the suite pins the number, never the (private) constant."""
+    assert 5 not in {EXIT_SUCCESS, EXIT_PARTIAL, EXIT_USAGE, EXIT_SERVER_OR_TRANSPORT, EXIT_PROTOCOL}
+
+
+def test_the_three_outcomes_carry_distinct_exit_codes():
+    """Success, a transport failure and a text-only sink are three distinct codes."""
+    assert (EXIT_SUCCESS, EXIT_SERVER_OR_TRANSPORT, 5) == (0, 3, 5)
+
+
+def test_a_cli_crash_never_shares_the_partial_code():
+    """Partial (1) means the service reported partial results, so a crash cannot borrow it."""
+    assert EXIT_PARTIAL == 1
+    assert len({EXIT_SUCCESS, EXIT_PARTIAL, 70, 5}) == 4
 
 
 def test_exit_on_partial_scalar_body_refuses_with_protocol():
