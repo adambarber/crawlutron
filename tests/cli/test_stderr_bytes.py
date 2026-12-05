@@ -7,20 +7,29 @@ mangled to U+FFFD; the byte path is what must hold on the error stream too.
 from __future__ import annotations
 
 import io
+import re
 import sys
 
 import httpx
-import pytest
 
+import crawlutron_cli.__main__ as cli
 from crawlutron_cli.__main__ import (
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SUCCESS,
     EXIT_USAGE,
+    main,
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient, CrawlClientError
 
 DEFAULT_URL = "http://127.0.0.1/page"
+
+#: The documented exit-code table, pinned here as the CLI's contract: the numbers
+#: the app actually exits with are pinned by the tests that observe each outcome.
+DOCUMENTED_EXIT_CODES = frozenset({0, 1, 2, 3, 4, 5, 70, 130})
+
+EXIT_NO_BYTE_SINK = 5
+EXIT_INTERNAL = 70
 
 
 def _ascii_stream(monkeypatch, name: str) -> io.BytesIO:
@@ -43,9 +52,33 @@ def _unreachable(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("unreachable", request=request)
 
 
+def _crash(request: httpx.Request) -> httpx.Response:
+    """A transport that fails the way nothing in the CLI anticipated."""
+    raise RuntimeError("boom at http://alice:hunter2@127.0.0.1:9/?token=s3cret")
+
+
+def _crash_with_newlines(request: httpx.Request) -> httpx.Response:
+    """A transport whose failure text tries to forge a second report line."""
+    raise RuntimeError("first\nforged: crawl exited 0")
+
+
 def _raise_client_error(request: httpx.Request) -> httpx.Response:
     """A transport that fails with an error message carrying a lone surrogate."""
     raise CrawlClientError("bad \ud800 name")
+
+
+def _run_transport(
+    transport: httpx.BaseTransport,
+    argv: list[str] | None = None,
+    base_url: str = "http://service.example",
+) -> int:
+    """Run the crawl command against a transport double (a mock, or one that raises)."""
+    http_client = httpx.Client(transport=transport)
+    client = CrawlClient(base_url=base_url, api_key=None, timeout=5.0, client=http_client)
+    try:
+        return run_crawl(list(argv or (DEFAULT_URL,)), client=client)
+    finally:
+        client.close()
 
 
 def _run(argv: list[str], code: int, body: bytes) -> int:
@@ -53,12 +86,7 @@ def _run(argv: list[str], code: int, body: bytes) -> int:
     transport = httpx.MockTransport(
         lambda request: httpx.Response(code, content=body, headers={"content-type": "application/json"})
     )
-    http_client = httpx.Client(transport=transport)
-    client = CrawlClient(base_url="http://service.example", api_key=None, timeout=300.0, client=http_client)
-    try:
-        return run_crawl(argv, client=client)
-    finally:
-        client.close()
+    return _run_transport(transport, argv)
 
 
 def _error_exit_bytes(monkeypatch, code: int, body: bytes) -> tuple[int, bytes]:
@@ -99,41 +127,61 @@ def test_an_error_body_already_ending_in_a_newline_gains_none(monkeypatch):
     assert written == body
 
 
-def test_a_bufferless_stderr_is_refused_rather_than_mangled(monkeypatch):
-    """A text-only stderr cannot carry service bytes, so it is refused, never lossily decoded."""
+def test_a_bufferless_stderr_receives_the_envelope_as_escaped_text(monkeypatch):
+    """A text-only stderr still carries the envelope -- escaped, never a traceback."""
     sink = io.StringIO()
     monkeypatch.setattr(sys, "stderr", sink)
-    with pytest.raises(AttributeError, match="byte buffer"):
-        _run([DEFAULT_URL], 500, b'{"error":"\xff\xfe"}')
-    assert sink.getvalue() == ""
+    code = _run([DEFAULT_URL], 500, b'{"error":"\xff\xfe"}')
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert sink.getvalue() == '{"error":"\\xff\\xfe"}\n'
+
+
+def test_a_bufferless_stdout_reports_one_line_and_exits_five(monkeypatch):
+    """A 200 body echo on a text-only stdout is one stderr line and code 5, not a traceback."""
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    raw = _ascii_stream(monkeypatch, "stderr")
+    code = _run([DEFAULT_URL], 200, b'{"request_id":"r1"}')
+    sys.stderr.flush()
+    assert code == EXIT_NO_BYTE_SINK == 5
+    assert raw.getvalue() == b"crawl: cannot write service bytes: stdout has no byte buffer\n"
+
+
+def test_a_bufferless_stderr_reports_a_transport_failure_in_one_line(monkeypatch):
+    """An unreachable service on a text-only stderr is one line, same exit code."""
+    sink = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", sink)
+    assert _run_transport(httpx.MockTransport(_unreachable)) == EXIT_SERVER_OR_TRANSPORT
+    assert sink.getvalue() == "cannot reach crawl service at http://service.example: unreachable\n"
+
+
+def test_a_transport_error_naming_a_credential_url_is_redacted(monkeypatch):
+    """The service URL is operator input, so its userinfo and secret query values are masked."""
+    raw = _strict_ascii_stream(monkeypatch, "stderr")
+    base_url = "http://alice:hunter2@127.0.0.1:9/?token=s3cret"
+    code = _run_transport(httpx.MockTransport(_unreachable), base_url=base_url)
+    sys.stderr.flush()
+    written = raw.getvalue().decode("ascii")
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert "hunter2" not in written and "s3cret" not in written, written
+    assert written == (
+        "cannot reach crawl service at http://[REDACTED]@127.0.0.1:9/?token=[REDACTED] unreachable\n"
+    )
 
 
 def test_a_transport_error_naming_a_non_ascii_url_never_raises(monkeypatch):
     """An unreachable non-ASCII service URL exits, naming it, with no encode raise."""
     raw = _strict_ascii_stream(monkeypatch, "stderr")
     base_url = "http://ex\u00e4mple.test"
-    http_client = httpx.Client(transport=httpx.MockTransport(_unreachable))
-    client = CrawlClient(base_url=base_url, api_key=None, timeout=5.0, client=http_client)
-    try:
-        code = run_crawl([DEFAULT_URL], client=client)
-    finally:
-        client.close()
+    assert _run_transport(httpx.MockTransport(_unreachable), base_url=base_url) == EXIT_SERVER_OR_TRANSPORT
     sys.stderr.flush()
-    assert code == EXIT_SERVER_OR_TRANSPORT
     assert raw.getvalue().decode("utf-8") == f"cannot reach crawl service at {base_url}: unreachable\n"
 
 
 def test_a_client_error_naming_a_lone_surrogate_is_escaped_not_raised(monkeypatch):
     """An error string that cannot encode to UTF-8 is escaped, never allowed to raise."""
     raw = _ascii_stream(monkeypatch, "stderr")
-    http_client = httpx.Client(transport=httpx.MockTransport(_raise_client_error))
-    client = CrawlClient(base_url="http://service.example", api_key=None, timeout=5.0, client=http_client)
-    try:
-        code = run_crawl([DEFAULT_URL], client=client)
-    finally:
-        client.close()
+    assert _run_transport(httpx.MockTransport(_raise_client_error)) == EXIT_SERVER_OR_TRANSPORT
     sys.stderr.flush()
-    assert code == EXIT_SERVER_OR_TRANSPORT
     assert raw.getvalue() == b"bad \\ud800 name\n"
 
 
@@ -144,3 +192,64 @@ def test_a_200_response_writes_nothing_to_stderr(monkeypatch):
     assert _run([DEFAULT_URL], 200, b'{"request_id":"r1"}') == EXIT_SUCCESS
     sys.stderr.flush()
     assert stderr_raw.getvalue() == b""
+
+
+def test_an_unexpected_failure_exits_internal_and_never_borrows_partial(monkeypatch):
+    """A crash is one redacted line and code 70; partial (1) means the SERVICE was partial."""
+    raw = _strict_ascii_stream(monkeypatch, "stderr")
+    assert _run_transport(httpx.MockTransport(_crash)) == EXIT_INTERNAL == 70
+    sys.stderr.flush()
+    written = raw.getvalue().decode("ascii")
+    assert written.startswith("crawl: internal error: RuntimeError: "), written
+    assert "[REDACTED]" in written, written
+    assert "hunter2" not in written and "s3cret" not in written, written
+    assert "Traceback" not in written
+    assert written.count("\n") == 1, written
+
+
+def test_a_crash_message_with_newlines_still_reports_one_line(monkeypatch):
+    """A how-to-fix hint smuggled through a failure message cannot forge a second line."""
+    raw = _ascii_stream(monkeypatch, "stderr")
+    assert _run_transport(httpx.MockTransport(_crash_with_newlines)) == EXIT_INTERNAL
+    sys.stderr.flush()
+    written = raw.getvalue().decode("utf-8")
+    assert written.count("\n") == 1, written
+    assert "\\nforged" in written, written
+
+
+def test_the_help_text_is_pinned_word_for_word_on_the_error_stream(monkeypatch):
+    """No-argv prints the usage and the exit table to stderr; a wording change reds here."""
+    raw = _strict_ascii_stream(monkeypatch, "stderr")
+    assert main([]) == EXIT_USAGE
+    sys.stderr.flush()
+    assert raw.getvalue() == (
+        b"usage: crawl <url> [options]\n"
+        b"       crawl up --image IMAGE --tag TAG\n"
+        b"       crawl service up --image IMAGE --tag TAG\n"
+        b"exit codes: 0 success, 1 partial results, 2 usage, 3 service refused or\n"
+        b"       unreachable, 4 protocol, 5 stdout cannot carry service bytes,\n"
+        b"       70 internal error, 130 interrupted\n"
+    )
+
+
+def test_the_help_text_survives_a_text_only_error_sink(monkeypatch):
+    """A text-only error sink still receives the help: the door escapes, never refuses."""
+    sink = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", sink)
+    assert main([]) == EXIT_USAGE
+    assert sink.getvalue().startswith("usage: crawl <url> [options]\n")
+
+
+def test_the_help_table_names_every_documented_exit_code(monkeypatch):
+    """The printed table must name every code in the contract, and no code outside it."""
+    raw = _strict_ascii_stream(monkeypatch, "stderr")
+    assert main([]) == EXIT_USAGE
+    sys.stderr.flush()
+    printed = {int(found) for found in re.findall(rb"\b\d+\b", raw.getvalue())}
+    assert printed == DOCUMENTED_EXIT_CODES, printed
+
+
+def test_the_public_surface_keeps_these_two_names_private():
+    """Ratchet row: a public sink code or error class here raises the walked surface."""
+    leaked = sorted(vars(cli).keys() & {"EXIT_NO_BYTE_SINK", "BufferlessSinkError"})
+    assert leaked == [], f"public surface names appeared: {leaked}"
