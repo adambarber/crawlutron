@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.safety.header_values import reject_injectable_header_value
 from crawlutron.vocabulary.limits import MAX_HEADER_VALUE_BYTES
 from crawlutron.vocabulary.request_profiles import REQUEST_PROFILE_KEYS
@@ -79,8 +80,8 @@ def _refuse_over_ceiling_knobs(profile: Mapping[str, object]) -> None:
     from crawlutron.vocabulary.limits import MAX_SCREENSHOT_SELECTORS
 
     for key, ceiling in bounded_knob_table():
-        value = profile.get(key)
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > ceiling:
+        value = refuse_boolean_numeric(profile.get(key))
+        if isinstance(value, (int, float)) and value > ceiling:
             raise ValueError(f"browser_profile {key} may be at most {ceiling}, got {value}")
 
     selectors = profile.get("screenshot_selectors")

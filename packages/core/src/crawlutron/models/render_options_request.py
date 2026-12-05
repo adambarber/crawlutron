@@ -6,8 +6,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# Module import keeps this prelude off the sibling limits module's clone pair (jscpd zero tolerance).
-from crawlutron.models import numeric_knob
+from crawlutron.models.numeric_knob import NumericInt
 from crawlutron.vocabulary.limits import MAX_HTTP_TIMEOUT_SECONDS, MAX_RETRIES
 
 
@@ -17,7 +16,7 @@ class RenderOptionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout_seconds: Annotated[
-        numeric_knob.NumericInt | None,
+        NumericInt | None,
         Field(
             ge=1,
             description=(
@@ -27,7 +26,7 @@ class RenderOptionsRequest(BaseModel):
         ),
     ] = None
     max_retries: Annotated[
-        numeric_knob.NumericInt | None,
+        NumericInt | None,
         Field(
             ge=0,
             description=(

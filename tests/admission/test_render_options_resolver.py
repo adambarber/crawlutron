@@ -240,6 +240,12 @@ class TestRenderEndpointConsumesResolver:
         with pytest.raises(ValidationError):
             _request("nope")
 
+    def test_an_explicit_null_option_falls_back_to_settings(self):
+        """The wire model's null is "absent": it reaches the resolver and buys the default."""
+        options = render_options_for(_request({"timeout_seconds": None, "max_retries": None}), _settings())
+        assert options.timeout_seconds == 11
+        assert options.max_retries == 4
+
     def test_the_endpoint_clamps_absurd_caller_knobs(self):
         """#444: the /v1/render funnel ceilinged its caller's knobs -- the door
         a validated caller reaches, so the clamp must sit on this path too.
@@ -290,6 +296,28 @@ class TestEngineConsumesResolver:
         assert options.browser_profile == {"include_html": False, "viewport": "mobile"}
         # The captured HTML demonstrably fed the pipeline even though the caller's payload knob is False.
         assert result.diagnostics["content_metrics"]["html_length"] > 0
+
+
+_PROFILE_KNOBS = (
+    "lazy_scroll_steps",
+    "lazy_scroll_delay_seconds",
+    "cookie_harvest_timeout_seconds",
+)
+
+
+class TestBrowserProfileNumericKnobTypes:
+    """The profile's numeric keys are doored like the model fields: a bool is not one."""
+
+    @pytest.mark.parametrize("key", _PROFILE_KNOBS)
+    @pytest.mark.parametrize("bad", [True, False])
+    def test_a_boolean_profile_knob_is_refused(self, key, bad):
+        with pytest.raises(ValueError, match="must be a number, not a boolean"):
+            resolve_render_options({"browser_profile": {key: bad}}, {})
+
+    @pytest.mark.parametrize("key", _PROFILE_KNOBS)
+    def test_a_real_number_profile_knob_crosses(self, key):
+        options = resolve_render_options({"browser_profile": {key: 2}}, {})
+        assert dict(options.browser_profile)[key] == 2
 
 
 class TestRawDictCallerFloors:

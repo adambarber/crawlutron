@@ -13,6 +13,7 @@ from crawlutron.models.crawl_policy_vocabulary import (
     close_browser_profile_vocabulary,
 )
 from crawlutron.models.json_value import JsonValue
+from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.models.render_options import RenderOptions
 from crawlutron.vocabulary.limits import MAX_HTTP_TIMEOUT_SECONDS, MAX_RETRIES
 
@@ -50,14 +51,6 @@ def _pick(
     return defaults.get(key)
 
 
-def _refuse_boolean_knob(key: str, value: JsonValue) -> None:
-    """A boolean answers yes/no, never how many: ``bool`` is an ``int`` subclass,
-    so a bare ``isinstance`` check would admit ``True`` as the number 1.
-    """
-    if isinstance(value, bool):
-        raise ValueError(f"{key} must be a number, not a boolean, got {value!r}")
-
-
 def resolve_render_options(
     request_options: Mapping[str, JsonValue] | None,
     defaults: Mapping[str, JsonValue] | None = None,
@@ -72,8 +65,7 @@ def resolve_render_options(
     kwargs: RenderOptionsWire = {}
     # The clamp binds the CALLER's side only -- the defaults side is
     # operator/policy-owned and ceilinged by its own validators already.
-    timeout = request.get("timeout_seconds")
-    _refuse_boolean_knob("timeout_seconds", timeout)
+    timeout = refuse_boolean_numeric(request.get("timeout_seconds"))
     if isinstance(timeout, (int, float, str)):
         seconds = int(timeout)
         if seconds < 1:
@@ -81,8 +73,7 @@ def resolve_render_options(
         kwargs["timeout_seconds"] = min(seconds, MAX_HTTP_TIMEOUT_SECONDS)
     elif isinstance(base_timeout := base.get("timeout_seconds"), (int, float, str)):
         kwargs["timeout_seconds"] = int(base_timeout)
-    retries = request.get("max_retries")
-    _refuse_boolean_knob("max_retries", retries)
+    retries = refuse_boolean_numeric(request.get("max_retries"))
     if isinstance(retries, (int, float, str)):
         count = int(retries)
         if count < 0:

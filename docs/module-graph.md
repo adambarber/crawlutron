@@ -42,6 +42,7 @@ graph LR
     admission_render_options --> models_crawl_policy
     admission_render_options --> models_crawl_policy_vocabulary
     admission_render_options --> models_json_value
+    admission_render_options --> models_numeric_knob
     admission_render_options --> models_render_options
     admission_render_options --> vocabulary_limits
     config_env --> runtime_process_state
@@ -90,6 +91,7 @@ graph LR
     models_agent_hints_response --> models_example_policy
     models_agent_hints_response --> pydantic
     models_browser_profile_record --> models_json_value
+    models_browser_profile_record --> models_numeric_knob
     models_cache_envelope --> models_json_value
     models_caller_identity --> admission_policy
     models_caller_identity --> pydantic
@@ -141,6 +143,7 @@ graph LR
     models_crawl_policy_limits --> models_numeric_knob
     models_crawl_policy_limits --> vocabulary_limits
     models_crawl_policy_limits --> pydantic
+    models_crawl_policy_vocabulary --> models_numeric_knob
     models_crawl_policy_vocabulary --> safety_header_values
     models_crawl_policy_vocabulary --> vocabulary_browser
     models_crawl_policy_vocabulary --> vocabulary_limits
@@ -252,6 +255,7 @@ graph LR
     models_robots_diagnostics --> models_json_value
     models_rotated_key --> pydantic
     models_search_capabilities --> pydantic
+    models_search_request --> models_numeric_knob
     models_search_request --> pydantic
     models_search_response --> models_search_result_item
     models_search_response --> pydantic
