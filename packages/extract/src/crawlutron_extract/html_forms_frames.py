@@ -154,18 +154,23 @@ class FormFrameCollector:
         if tag == "textarea" and "value" in field:
             self._textarea_field = field
 
-    def handle_frame_start(self, attrs: dict[str, str]) -> bool:
-        """Record one frame entry; False when the max_frames ceiling refused it."""
+    def handle_frame_start(self, attrs: dict[str, str], srcdoc: str | None = None) -> bool:
+        """Record one frame entry; False when the max_frames ceiling refused it.
+
+        ``srcdoc`` arrives already redacted by the caller; ``None`` means the
+        attribute was absent, so the entry gains no field.
+        """
         source = redact_urls_in_text(
             attrs.get("src", ""), escape_controls=False, keep_fragment=True, sink=NameSink.CALLER_VISIBLE
         )
-        return self.add_frame(
-            {
-                "src": cap_attr(source, self._limits),
-                "name": cap_attr(attrs.get("name", ""), self._limits),
-                "sandbox": cap_attr(attrs.get("sandbox", ""), self._limits),
-            }
-        )
+        frame = {
+            "src": cap_attr(source, self._limits),
+            "name": cap_attr(attrs.get("name", ""), self._limits),
+            "sandbox": cap_attr(attrs.get("sandbox", ""), self._limits),
+        }
+        if srcdoc is not None:
+            frame["srcdoc"] = cap_attr(srcdoc, self._limits)
+        return self.add_frame(frame)
 
     def result(self) -> tuple[list[dict], list[dict]]:
         """The collected forms and frames; the capped properties report refusals."""

@@ -15,6 +15,7 @@ from crawlutron_extract.html_tables import TableCollector
 from crawlutron_extract.html_text import TextSink
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
+from safe_url.url_redaction import NameSink, redact_urls_in_text, redacted_marker
 
 __all__ = ["extract_html"]
 
@@ -70,6 +71,15 @@ def extract_html(
     extractor.feed(content)
     extractor.close()
     return extractor.result()
+
+
+def _carried_srcdoc(srcdoc: str, flags: list[str]) -> str:
+    """The sub-document a frame row may carry: masked, or the marker when it withheld."""
+    if "form_value_withheld" in flags:
+        return redacted_marker()
+    return redact_urls_in_text(
+        srcdoc, escape_controls=False, keep_fragment=True, sink=NameSink.CALLER_VISIBLE
+    )
 
 
 class _HTMLExtractor(html_parser.HTMLParser):
@@ -151,6 +161,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
 
     def _handle_frame_start(self, attrs: dict[str, str]) -> None:
         srcdoc = attrs.get("srcdoc", "")
+        carried: str | None = None
         if srcdoc and self._srcdoc_depth < 5:
             self._srcdoc_depth += 1
             nested = _HTMLExtractor(
@@ -177,11 +188,15 @@ class _HTMLExtractor(html_parser.HTMLParser):
             if "srcdoc_depth_refused" in nr["flags"]:
                 self._truncated = True
                 self._srcdoc_refused = True
+            carried = _carried_srcdoc(srcdoc, nr["flags"])
             self._srcdoc_depth -= 1
         elif srcdoc:
             self._truncated = True
             self._srcdoc_refused = True
-        if not self._forms_frames.handle_frame_start(attrs):
+            carried = redacted_marker()
+        elif attrs.get("srcdoc") is not None:
+            carried = ""
+        if not self._forms_frames.handle_frame_start(attrs, carried):
             self._truncated = True
 
     def handle_endtag(self, tag) -> None:
