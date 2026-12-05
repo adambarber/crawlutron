@@ -19,6 +19,8 @@ from tests.chokepoint_paths import REPO_ROOT
 DOC = REPO_ROOT / "docs" / "architecture-ssrf.md"
 HEADER = "## Symbol index"
 FENCE = "```"
+#: The one line its compare mode prints when a citation cannot resolve.
+DRIFT_VERDICT = "symbol index does not resolve against the live tree"
 _SOURCES = ("packages", "apps", "scripts", "tests")
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -330,7 +332,7 @@ def main(argv: list[str]) -> int:
         return 0
     print(render_index(text))
     if offenders:
-        print(f"{DOC.name}: symbol index does not resolve against the live tree")
+        print(f"{DOC.name}: {DRIFT_VERDICT}")
         for offender in offenders:
             print(offender)
         return 1

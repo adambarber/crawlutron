@@ -380,12 +380,12 @@ def test_gate_exemption_live_bites_a_stale_row(tmp_path: pathlib.Path):
     committed = _read("docs/gate-exemption-live.md")
     planted = committed + "\n| `ghost-rule` | `ghost.py` | skip (path-keyed) | hand-typed row |"
     offenders = _gate_exemption_offenders(planted)
-    assert offenders and any("differs from the generated" in hit for hit in offenders), offenders
+    assert offenders and any(gen_gate_exemptions.DRIFT_VERDICT in hit for hit in offenders), offenders
 
 
 def test_documented_repair_commands_run(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every documented repair command runs or emits its own drift verdict, on a copy."""
-    live = {document: (REPO_ROOT / document).read_bytes() for _, document, _ in GENERATORS}
+    """Every documented repair command runs in compare mode against a copy."""
+    live = {case.document: (REPO_ROOT / case.document).read_bytes() for case in GENERATORS}
     offenders = repair_command_offenders(monkeypatch, tmp_path)
     assert not offenders, "; ".join(offenders)
     touched = [document for document, before in live.items() if (REPO_ROOT / document).read_bytes() != before]
@@ -433,15 +433,14 @@ def test_the_repair_gate_reads_each_generators_own_verdict(tmp_path: pathlib.Pat
     doc = tmp_path / "doc.md"
     doc.write_text("generated\n", encoding="utf-8")
 
+    inventory = verdict_for("docs/gate-exemption-live.md")
+
     def exempting(argv: list[str]) -> int:
         del argv
-        print("gate-exemption-live.md: committed doc differs from generated live inventory")
+        print(f"gate-exemption-live.md: {inventory}")
         return 1
 
-    expected = (
-        "-m fake.gen: non-zero exit without its drift verdict - "
-        "gate-exemption-live.md: committed doc differs from generated live inventory"
-    )
+    expected = f"-m fake.gen: non-zero exit without its drift verdict - gate-exemption-live.md: {inventory}"
     layout = verdict_for("README.md")
     assert generator_offenders("fake.gen", exempting, "doc.md", doc, layout) == [expected]
     assert (
@@ -474,7 +473,7 @@ def test_the_repair_gate_tells_a_crash_from_a_verdict_less_exit(tmp_path: pathli
 
 def test_every_documented_generator_names_a_document_that_exists() -> None:
     """A doc typo would otherwise make the before/after comparison watch nothing."""
-    missing = [document for _, document, _ in GENERATORS if not (REPO_ROOT / document).is_file()]
+    missing = [case.document for case in GENERATORS if not (REPO_ROOT / case.document).is_file()]
     assert not missing, f"repair-command table names documents that do not exist: {missing}"
 
 
@@ -482,7 +481,7 @@ def _gate_exemption_offenders(text: str) -> list[str]:
     generated = gen_gate_exemptions.render()
     if text != generated:
         return [
-            "docs/gate-exemption-live.md: committed doc differs from the generated live "
-            "inventory; re-run .venv/bin/python -m scripts.gen_gate_exemptions --render"
+            f"docs/gate-exemption-live.md: {gen_gate_exemptions.DRIFT_VERDICT}; "
+            "re-run .venv/bin/python -m scripts.gen_gate_exemptions --render"
         ]
     return []

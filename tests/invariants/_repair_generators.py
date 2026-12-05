@@ -1,4 +1,4 @@
-"""Run each documented repair generator in compare mode, never against the live tree.
+"""Run each documented repair generator on copies, never against the live tree.
 
 A generator writes its document when the block is stale, so an unguarded
 compare-mode run can repair the very files the drift gates read.
@@ -13,25 +13,80 @@ import os
 import pathlib
 import shutil
 from collections.abc import Callable
+from typing import NamedTuple
 
 import pytest
 
+from scripts import gen_gate_exemptions, gen_project_layout, gen_ssrf_symbol_index
+from scripts.doc_blocks import replace_fenced_body
 from tests.chokepoint_paths import REPO_ROOT
-
-#: Each documented repair command, the document its compare mode must not touch, and
-#: the verdict only its own drift-reporting path prints.
-GENERATORS: tuple[tuple[str, str, str], ...] = (
-    ("scripts.gen_gate_exemptions", "docs/gate-exemption-live.md", "differs from generated live inventory"),
-    ("scripts.gen_ssrf_symbol_index", "docs/architecture-ssrf.md", "does not resolve against the live tree"),
-    ("scripts.gen_project_layout", "README.md", "drifted from the workspace manifest"),
-)
 
 _CRASH_MARKERS = ("Traceback", "ModuleNotFoundError", "ImportError", "AttributeError")
 
 
+class _RepairCase(NamedTuple):
+    """One documented repair command and the inputs its verb must distinguish."""
+
+    module: str
+    document: str
+    verdict: str
+    stale: Callable[[str], str]
+    healthy: Callable[[str], bool]
+    rejected: Callable[[str], str]
+
+
+def _gate_exemptions_stale(text: str) -> str:
+    """A hand-typed row the inventory render cannot produce."""
+    return text + "\n| `ghost-rule` | `ghost.py` | skip (path-keyed) | hand-typed row |\n"
+
+
+def _ssrf_index_stale(text: str) -> str:
+    """A mangled index row: citations stay valid, so only ``--render`` repairs it."""
+    return text.replace("| `classify` |", "| `classifx` |", 1)
+
+
+def _ssrf_index_rejected(text: str) -> str:
+    """A citation of a module that does not exist; compare mode must name the verdict."""
+    return text + "\n`classify` (`no_such_module.py:1`)\n"
+
+
+def _layout_stale(text: str) -> str:
+    """A layout block that no longer names the manifest's members."""
+    repaired = replace_fenced_body(text, gen_project_layout.HEADER, gen_project_layout.FENCE, "STALE LAYOUT")
+    return repaired or text
+
+
+GENERATORS: tuple[_RepairCase, ...] = (
+    _RepairCase(
+        "scripts.gen_gate_exemptions",
+        "docs/gate-exemption-live.md",
+        gen_gate_exemptions.DRIFT_VERDICT,
+        _gate_exemptions_stale,
+        lambda text: text == gen_gate_exemptions.render(),
+        _gate_exemptions_stale,
+    ),
+    _RepairCase(
+        "scripts.gen_ssrf_symbol_index",
+        "docs/architecture-ssrf.md",
+        gen_ssrf_symbol_index.DRIFT_VERDICT,
+        _ssrf_index_stale,
+        lambda text: gen_ssrf_symbol_index.index_block(text) == gen_ssrf_symbol_index.render_index(text),
+        _ssrf_index_rejected,
+    ),
+    _RepairCase(
+        "scripts.gen_project_layout",
+        "README.md",
+        gen_project_layout.DRIFT_VERDICT,
+        _layout_stale,
+        lambda text: gen_project_layout.layout_block(text) == gen_project_layout.render_layout(),
+        _layout_stale,
+    ),
+)
+
+
 def verdict_for(document: str) -> str:
     """The one drift verdict the generator owning ``document`` prints."""
-    return next(verdict for _, candidate, verdict in GENERATORS if candidate == document)
+    return next(case.verdict for case in GENERATORS if case.document == document)
 
 
 def isolated_document(
@@ -83,8 +138,8 @@ def generator_offenders(
 def repair_command_offenders(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> list[str]:
     """Run every documented repair command in compare mode against a copy of its document."""
     offenders: list[str] = []
-    for module, document, verdict in GENERATORS:
-        entry = importlib.import_module(module).main
-        copy = isolated_document(monkeypatch, tmp_path, module, document)
-        offenders.extend(generator_offenders(module, entry, document, copy, verdict))
+    for case in GENERATORS:
+        entry = importlib.import_module(case.module).main
+        copy = isolated_document(monkeypatch, tmp_path, case.module, case.document)
+        offenders.extend(generator_offenders(case.module, entry, case.document, copy, case.verdict))
     return offenders

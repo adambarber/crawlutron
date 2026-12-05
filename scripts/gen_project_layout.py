@@ -6,7 +6,9 @@ member appears without a hand-edit, and the gate reds when README drifts.
 
 from __future__ import annotations
 
-from scripts.doc_blocks import fenced_body
+import pathlib
+
+from scripts.doc_blocks import fenced_body, replace_fenced_body
 from tests._walk_primitives import read_file_text, workspace_package_dirs
 from tests.chokepoint_paths import REPO_ROOT
 from utils.paths import import_roots
@@ -15,6 +17,8 @@ from utils.paths import import_roots
 DOC = REPO_ROOT / "README.md"
 HEADER = "## Project layout"
 FENCE = "```"
+#: The one line its compare mode prints when the document block is stale.
+DRIFT_VERDICT = "project layout drifted from the workspace manifest"
 
 #: Root-level entries (note each). Every top-level path that is not a uv member
 #: appears here; set equality with the tree side is enforced by the layout doc test.
@@ -105,13 +109,29 @@ def layout_block(document: str) -> str | None:
     return fenced_body(document, HEADER, FENCE)
 
 
+def render_into(document: str) -> str | None:
+    """The document with its layout block replaced by the rendered layout."""
+    return replace_fenced_body(document, HEADER, FENCE, render_layout())
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Print the rendered block, then the drift verdict when the document disagrees."""
-    del argv
+    """Print the rendered block, or rewrite the document's block with ``--render``."""
+    text = read_file_text(DOC)
     rendered = render_layout()
+    if "--render" in (argv or []):
+        repaired = render_into(text)
+        if repaired is None:
+            print(f"{DOC.name}: {HEADER!r} block is missing")
+            return 1
+        if repaired != text:
+            pathlib.Path(DOC).write_text(repaired, encoding="utf-8")
+            print(f"rewrote {DOC.name}")
+        else:
+            print(f"{DOC.name} is already live")
+        return 0
     print(rendered)
-    if layout_block(read_file_text(DOC)) != rendered:
-        print(f"{DOC.name}: project layout drifted from the workspace manifest")
+    if layout_block(text) != rendered:
+        print(f"{DOC.name}: {DRIFT_VERDICT}")
         return 1
     return 0
 

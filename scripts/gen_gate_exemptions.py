@@ -18,6 +18,8 @@ from tests.invariants.test_rule_meta_gate import ADMITTED_NARROWING, _all_rules
 DOC = REPO_ROOT / "docs" / "gate-exemption-live.md"
 HEADER = "## Live exemption inventory"
 FENCE = "```"
+#: The one line its compare mode prints when the committed inventory is stale.
+DRIFT_VERDICT = "committed doc differs from generated live inventory"
 
 
 def _relative(path) -> str:
@@ -118,7 +120,7 @@ def main(argv: list[str]) -> int:
             print(f"{DOC.name} is already live")
         return 0
     if committed != generated:
-        print(f"{DOC.name}: committed doc differs from generated live inventory")
+        print(f"{DOC.name}: {DRIFT_VERDICT}")
         return 1
     print(f"{DOC.name} matches the generated live inventory")
     return 0

@@ -47,7 +47,7 @@ def test_readme_block_is_the_rendered_layout() -> None:
     """README's block is regenerated, not remembered: it equals the manifest render."""
     assert _block() == render_layout(), (
         "README's project layout drifted from the workspace manifest; run "
-        "`.venv/bin/python -m scripts.gen_project_layout` and paste the block"
+        "`.venv/bin/python -m scripts.gen_project_layout --render` to repair it"
     )
 
 
