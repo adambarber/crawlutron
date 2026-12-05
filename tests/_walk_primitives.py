@@ -45,6 +45,7 @@ from utils.paths import (
 
 __all__ = [
     "ADMISSION_ROOT",
+    "COMMAND_TOKENS",
     "canonical_tree",
     "APP_ROOT",
     "APP_ROOTS",
@@ -65,6 +66,7 @@ __all__ = [
     "path_components",
     "prepend_member_roots",
     "python_bearing_roots",
+    "reachable_command_texts",
     "read_file_text",
     "relative_posix",
     "scan_roots",
