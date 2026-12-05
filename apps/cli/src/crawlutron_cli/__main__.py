@@ -341,7 +341,7 @@ def run_crawl(
             return _wait_and_print(client, request_id, args)
         return _handle_sync(client, response, args)
     except CrawlClientError as exc:
-        sys.stderr.write(str(exc) + "\n")
+        _write_verbatim(sys.stderr, (str(exc) + "\n").encode("utf-8", errors="backslashreplace"))
         return EXIT_SERVER_OR_TRANSPORT
     except KeyboardInterrupt:
         return EXIT_SIGINT
