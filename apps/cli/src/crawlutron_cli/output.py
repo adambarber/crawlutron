@@ -10,9 +10,13 @@ __all__ = ["write_body"]
 
 
 def _write_verbatim(stream: TextIO, payload: bytes) -> None:
-    """Write ``payload`` to ``stream``'s byte buffer, flushing both layers."""
+    """Write ``payload`` to ``stream``'s byte buffer, or as text when it has none."""
     stream.flush()
-    buffer = stream.buffer
+    buffer = getattr(stream, "buffer", None)
+    if buffer is None:
+        stream.write(payload.decode("utf-8", errors="replace"))
+        stream.flush()
+        return
     buffer.write(payload)
     buffer.flush()
 

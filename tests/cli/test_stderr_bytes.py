@@ -30,6 +30,18 @@ def _ascii_stream(monkeypatch, name: str) -> io.BytesIO:
     return raw
 
 
+def _strict_ascii_stream(monkeypatch, name: str) -> io.BytesIO:
+    """Replace ``sys.<name>`` with a strict ASCII-locale stream; return its raw buffer."""
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, name, io.TextIOWrapper(raw, encoding="ascii", newline=""))
+    return raw
+
+
+def _unreachable(request: httpx.Request) -> httpx.Response:
+    """A transport that always refuses, as an unreachable service does."""
+    raise httpx.ConnectError("unreachable", request=request)
+
+
 def _run(argv: list[str], code: int, body: bytes) -> int:
     """Run the crawl command against one hermetic service response."""
     transport = httpx.MockTransport(
@@ -79,6 +91,39 @@ def test_an_existing_trailing_newline_is_not_doubled(monkeypatch):
     body = b'{"error":"bad input"}\n'
     _, written = _error_exit_bytes(monkeypatch, 400, body)
     assert written == body
+
+
+def test_a_text_only_stderr_still_prints_the_envelope(monkeypatch):
+    """A stderr without a byte buffer prints the envelope instead of raising."""
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stream)
+    body = b'{"error":"bad input"}'
+    assert _run([DEFAULT_URL], 400, body) == EXIT_USAGE
+    assert stream.getvalue() == body.decode() + "\n"
+
+
+def test_a_text_only_stderr_replaces_undecodable_bytes(monkeypatch):
+    """A text-only stderr cannot carry invalid bytes, so each becomes U+FFFD."""
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stream)
+    body = b'{"error":"\xff\xfe"}'
+    assert _run([DEFAULT_URL], 400, body) == EXIT_USAGE
+    assert stream.getvalue() == '{"error":"\ufffd\ufffd"}\n'
+
+
+def test_a_transport_error_naming_a_non_ascii_url_never_raises(monkeypatch):
+    """An unreachable non-ASCII service URL exits, naming it, with no encode raise."""
+    raw = _strict_ascii_stream(monkeypatch, "stderr")
+    base_url = "http://ex\u00e4mple.test"
+    http_client = httpx.Client(transport=httpx.MockTransport(_unreachable))
+    client = CrawlClient(base_url=base_url, api_key=None, timeout=5.0, client=http_client)
+    try:
+        code = run_crawl([DEFAULT_URL], client=client)
+    finally:
+        client.close()
+    sys.stderr.flush()
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert raw.getvalue().decode("utf-8") == f"cannot reach crawl service at {base_url}: unreachable\n"
 
 
 def test_a_200_response_writes_nothing_to_stderr(monkeypatch):
