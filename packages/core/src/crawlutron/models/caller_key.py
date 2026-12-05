@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -14,8 +16,8 @@ class CallerKey(BaseModel):
     key_id: str
     label: str = ""
     key_hash: str = Field(repr=False)
-    max_pages: int = 0
-    max_concurrency: int = 0
+    max_pages: Annotated[int, Field(ge=0)] = 0
+    max_concurrency: Annotated[int, Field(ge=0)] = 0
     created_at: float = 0.0
-    previous_hash: str = ""
+    previous_hash: Annotated[str, Field(repr=False)] = ""
     previous_rotated_at: float = 0.0

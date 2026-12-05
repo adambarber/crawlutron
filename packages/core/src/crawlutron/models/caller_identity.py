@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from crawlutron.admission.policy import DEFAULT_MAX_PAGES
 
@@ -13,11 +15,12 @@ class CallerIdentity(BaseModel):
     """Who a request crawls as: a verified key or the anonymous caller.
 
     Quotas ride on the identity so admission checks one value, not two lookups.
+    A zero quota means unbounded; a negative quota is unconstructible.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     caller_id: str = ""
     authenticated: bool = False
-    max_pages: int = DEFAULT_ANONYMOUS_MAX_PAGES
-    max_concurrency: int = DEFAULT_ANONYMOUS_MAX_CONCURRENCY
+    max_pages: Annotated[int, Field(ge=0)] = DEFAULT_ANONYMOUS_MAX_PAGES
+    max_concurrency: Annotated[int, Field(ge=0)] = DEFAULT_ANONYMOUS_MAX_CONCURRENCY
