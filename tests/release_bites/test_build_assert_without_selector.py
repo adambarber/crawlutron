@@ -1,7 +1,7 @@
-"""Bite: partial Dockerfile copy.
+"""Bite: build_assert.py refuses a build with no SELECTOR selected.
 
-Invokes scripts/release/build_assert.py without the required SELECTOR env
-and asserts the specific refusal message.
+It proves the refusal message only; the Dockerfile COPY contract is
+tests/test_dockerfile_contract.py.
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ import subprocess
 from tests.chokepoint_paths import REPO_ROOT
 
 
-def test_partial_dockerfile_copy_refusal_message():
-    """build_assert.py refuses when SELECTOR is missing."""
+def test_an_unselected_build_assert_refusal_is_named():
+    """build_assert.py names the missing SELECTOR instead of failing obscurely."""
     repo_root = REPO_ROOT
     venv_python = repo_root / ".venv" / "bin" / "python"
     result = subprocess.run(
