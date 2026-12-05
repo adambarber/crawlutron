@@ -63,8 +63,8 @@ def resource_gate() -> ResourceGate:
     return _resource_gate
 
 
-def purge_robots_cache(now: float | None = None) -> int:
-    return robots_cache.purge_expired(now=now)
+def purge_robots_cache() -> int:
+    return robots_cache.purge_expired()
 
 
 def parse_lastmod(lastmod: str | None) -> float | None:

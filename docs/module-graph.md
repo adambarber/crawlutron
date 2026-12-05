@@ -491,7 +491,6 @@ graph LR
     service_cache_sweep --> orchestration_engine
     service_cache_sweep --> service_sweep_loop
     service_cache_sweep --> transport_content_cache
-    service_cache_sweep --> transport_freshness
     service_caller_auth --> admission_policy
     service_caller_auth --> models_caller_identity
     service_caller_auth --> models_caller_key

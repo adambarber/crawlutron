@@ -279,15 +279,12 @@ def test_identical_patterns_on_different_hosts_are_isolated():
 
 
 def test_purge_removes_only_expired_production_tuples():
-    import time
-
     import crawlutron.orchestration.engine as em
     from crawlutron.orchestration.engine import purge_robots_cache
 
     assert isinstance(em.robots_cache, BoundedTTLCache)
     em.robots_cache.clear()
     try:
-        now = time.monotonic()
         # Expired entry: ttl-1 (engines treat expires_at > now as fresh).
         em.robots_cache.put(
             robots_entry_key("http://old.test"), RobotsRules([], [], None, RobotsSource.unavailable), ttl=-1.0
@@ -297,7 +294,7 @@ def test_purge_removes_only_expired_production_tuples():
             RobotsRules([], [], None, RobotsSource.unavailable),
             ttl=600.0,
         )
-        assert purge_robots_cache(now) == 1
+        assert purge_robots_cache() == 1
         assert em.robots_cache.get(robots_entry_key("http://old.test")) is None
         assert em.robots_cache.get(robots_entry_key("http://fresh.test")) is not None
     finally:
