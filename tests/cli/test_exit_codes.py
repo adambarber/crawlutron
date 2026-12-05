@@ -13,6 +13,7 @@ import httpx
 from crawlutron_cli.__main__ import (
     EXIT_PARTIAL,
     EXIT_PROTOCOL,
+    EXIT_SERVER_OR_TRANSPORT,
     EXIT_SUCCESS,
     run_crawl,
 )
@@ -114,6 +115,25 @@ def test_exit_on_none_unparseable_body_stays_success():
 
 def test_exit_protocol_is_next_free_code():
     assert EXIT_PROTOCOL == 4
+
+
+def test_the_three_outcomes_carry_distinct_exit_codes():
+    """Success, a transport failure and a text-only sink are three distinct codes.
+
+    The literals are the contract: the help table documents them, and the sink code
+    stays private so no caller grows a dependency on it.
+    """
+    assert (EXIT_SUCCESS, EXIT_SERVER_OR_TRANSPORT, 5) == (0, 3, 5)
+
+
+def test_a_crash_never_borrows_the_partial_code():
+    """A crash exits 70; EXIT_PARTIAL (1) means the SERVICE reported partial results."""
+
+    def _boom(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError("crash")
+
+    code = _run([DEFAULT_URL], _transport(_boom))
+    assert (EXIT_PARTIAL, code) == (1, 70)
 
 
 def test_exit_on_partial_scalar_body_refuses_with_protocol():

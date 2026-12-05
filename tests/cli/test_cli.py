@@ -7,8 +7,10 @@ scripted for ``crawl up``. No real Docker daemon, no network, no SSRF/policy imp
 from __future__ import annotations
 
 import ast
+import io
 import json
 import os
+import sys
 from pathlib import Path
 
 import httpx
@@ -395,6 +397,43 @@ def test_trace_prints_trace_after_crawl(capsys):
         code = run_crawl([DEFAULT_URL, "--trace"], client=client)
     assert code == EXIT_SUCCESS
     assert trace_capture
+
+
+class _RecordingTextSink(io.TextIOWrapper):
+    """A text stream that records every write which goes through the locale encoder."""
+
+    def __init__(self, raw: io.BytesIO) -> None:
+        super().__init__(raw, encoding="utf-8", newline=None)
+        self.text_writes: list[str] = []
+
+    def write(self, text: str) -> int:
+        """Record the text, then write it, so a text-path write cannot hide."""
+        self.text_writes.append(text)
+        return super().write(text)
+
+
+def test_the_trace_separator_is_a_buffer_write_that_precedes_the_body(monkeypatch):
+    """The blank-line separator precedes the trace body as bytes, never via the text encoder."""
+    crawl_body = b'{"request_id":"r1","success":true,"results":[]}'
+    trace_body = b'{"strategies":[{"name":"x"}]}'
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = trace_body if "/trace" in request.url.path else crawl_body
+        return httpx.Response(200, content=body, headers={"content-type": "application/json"})
+
+    raw = io.BytesIO()
+    sink = _RecordingTextSink(raw)
+    monkeypatch.setattr(sys, "stdout", sink)
+    try:
+        with _crawl_client(_transport(handle)) as client:
+            code = run_crawl([DEFAULT_URL, "--trace"], client=client)
+        sys.stdout.flush()
+        written = raw.getvalue()
+    finally:
+        sink.detach()
+    assert code == EXIT_SUCCESS
+    assert written == crawl_body + b"\n" + b"\n" + trace_body + b"\n"
+    assert sink.text_writes == [], "the separator went through the locale encoder, not the byte buffer"
 
 
 def test_main_with_no_args_returns_usage():
