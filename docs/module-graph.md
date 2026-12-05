@@ -485,6 +485,7 @@ graph LR
     service_async_crawl_runner --> storage_job_store
     service_async_crawl_runner --> storage_result_store
     service_async_crawl_runner --> transport_timeouts
+    service_async_crawl_runner --> vocabulary_taxonomy
     service_async_crawl_runner --> normalized_url
     service_async_crawl_runner --> url_redaction
     service_cache_sweep --> orchestration_engine

@@ -19,7 +19,12 @@ from crawlutron.service.response_shaping import failed_unified_result
 from crawlutron.service.unified_shaping import abuild_unified_result
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry
 from crawlutron.vocabulary.limits import MAX_URL_TRANSIENT_ATTEMPTS
-from crawlutron.vocabulary.taxonomy import CrawlClassification, is_transient_classification
+from crawlutron.vocabulary.taxonomy import (
+    CrawlClassification,
+    is_failure_status,
+    is_transient_classification,
+    status_for_classification,
+)
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import redact_url
 
@@ -38,13 +43,17 @@ async def _entry_result(
         job.results.append(failed_unified_result(identity).model_dump())
         return 1
     if is_transient_classification(item.classification):
-        item = replace(item, status="failed", error="retries_exhausted")
+        item = replace(
+            item,
+            status=status_for_classification(item.classification),
+            error="retries_exhausted",
+        )
     try:
         unified = await abuild_unified_result(item)
     except Exception:
         unified = failed_unified_result(item)
     job.results.append(unified.model_dump())
-    failed = 1 if item.status == "failed" else 0
+    failed = 1 if is_failure_status(item.status) else 0
     try:
         admitted = await admit_job_links(
             job, item.discovered_links, source_depth=depth, context=context, known=known
