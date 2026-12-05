@@ -54,7 +54,8 @@ _HELP = (
     "       crawl up --image IMAGE --tag TAG\n"
     "       crawl service up --image IMAGE --tag TAG\n"
     "exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
-    "       service rejected (4xx), 3 service refused, 4 protocol, 5 stdout cannot\n"
+    "       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
+    "       5 stdout cannot\n"
     "       carry service bytes, 70 internal error, 130 interrupted\n"
 )
 

@@ -123,6 +123,16 @@ def test_the_three_outcomes_carry_distinct_exit_codes():
     assert (EXIT_SUCCESS, EXIT_SERVER_OR_TRANSPORT, 5) == (0, 3, 5)
 
 
+def test_a_crash_never_borrows_the_partial_code():
+    """A crash exits 70; EXIT_PARTIAL (1) means the SERVICE reported partial results."""
+
+    def _boom(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError("crash")
+
+    code = _run([DEFAULT_URL], _transport(_boom))
+    assert (EXIT_PARTIAL, code) == (1, 70)
+
+
 def test_exit_on_partial_scalar_body_refuses_with_protocol():
     """A scalar JSON 200 body under --exit-on partial is an unknown outcome."""
     code = _exit_on_raw(b"42", "partial")
