@@ -7,7 +7,10 @@ import asyncio
 import inspect
 import os
 
-from tests._clocks import advance_clock, arrange_clock
+import pytest
+
+from crawlutron_admit import Count, Duration
+from tests._clocks import advance_clock, arrange_clock, await_until
 from tests.chokepoint_paths import REPO_ROOT
 
 
@@ -21,16 +24,16 @@ class TestMaintenanceTick:
 
         cache = ContentCache(tmp_path, clock=clock, max_total_bytes=None)
         cache.set("cold", {"v": 1}, ttl=10)
-        expired_path = cache.cache_dir / f"{cache.namespace}.{cache.make_key('cold')}.json"
         orphan = tmp_path / f".{cache.namespace}.junk.tmp"
         orphan.write_text("{}")
         os.utime(orphan, (0, 0))
+        assert len(list(tmp_path.glob("*.json"))) == 1, "one expired envelope must exist before the tick"
 
         advance_clock(times, now)
         removed = cache_maintenance_once(cache=cache)
 
-        assert removed >= 2, "the expired envelope and the orphan .tmp must both go"
-        assert not expired_path.exists()
+        assert removed == 2, "the expired envelope and the orphan .tmp must both go"
+        assert not list(tmp_path.glob("*.json")), "the expired envelope must leave the cache dir"
         assert not orphan.exists()
         # A live entry written at the current time survives the same tick.
         hot_key = cache.make_key("hot")
@@ -85,6 +88,61 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
         for seam in seams:
             foreign = set(inspect.signature(seam).parameters) & {"now", "clock"}
             assert not foreign, f"{seam.__qualname__} accepts {sorted(foreign)}: a second clock domain"
+
+    @pytest.mark.parametrize(
+        ("ttls", "expected"),
+        [
+            pytest.param({"live.test": 600.0, "old.test": -1.0}, 1, id="one-live-one-expired"),
+            pytest.param({"live.test": 600.0, "warm.test": 600.0}, 2, id="all-live"),
+            pytest.param({}, 0, id="empty"),
+        ],
+    )
+    async def test_one_sweep_tick_purges_exactly_the_expired_robots_entries(
+        self, monkeypatch, tmp_path, ttls, expected
+    ):
+        """The shipped tick, not just the pass it calls: an epoch clock supplied by the
+        sweep purged every robots entry, silently disabling the cache.
+        """
+        from crawlutron.orchestration import engine
+        from crawlutron.safety.bounded_ttl import BoundedTTLCache
+        from crawlutron.service import cache_sweep
+        from crawlutron.transport.content_cache import ContentCache
+        from crawlutron.transport.robots import RobotsRules
+        from crawlutron.vocabulary.robots import RobotsSource
+        from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
+
+        times, clock = arrange_clock(start=5000.0)
+        robots = BoundedTTLCache[str, RobotsRules](max_entries=8, ttl=600.0, clock=clock)
+        monkeypatch.setattr(engine, "robots_cache", robots)
+        value = RobotsRules([], [], None, RobotsSource.unavailable)
+        for key, ttl in ttls.items():
+            robots.put(key, value, ttl=ttl)
+        assert len(robots) == len(ttls)
+
+        # The tick's observable is the shared cache's expired envelope: only the
+        # shipped pass prunes it, so its disappearance proves the tick ran.
+        content = ContentCache(tmp_path, clock=clock, max_total_bytes=None)
+        content.set("tick-witness", {"v": 1}, ttl=10)
+        assert len(list(tmp_path.glob("*.json"))) == 1, "the witness envelope must exist before the tick"
+        advance_clock(times, 100.0)
+        monkeypatch.setattr(cache_sweep, "shared_content_cache", lambda: content)
+
+        stop = asyncio.Event()
+        registry = NamedRegistry("sweep-tick", Count(1), Duration(1.0))
+        async with TaskScope.process(registry=registry, grace=Grace(10.0)) as scope:
+            handle = await scope.spawn(lambda: cache_sweep.sweep_cache_forever(stop, interval_seconds=60.0))
+            try:
+                await await_until(
+                    lambda: not list(tmp_path.glob("*.json")), "the sweep tick never pruned its envelope"
+                )
+            finally:
+                stop.set()
+                await scope.stop(handle, Grace(10.0))
+
+        assert len(robots) == expected, f"one tick left {len(robots)} robots entries, expected {expected}"
+        for key, ttl in ttls.items():
+            if ttl > 0:
+                assert robots.get(key) is not None, f"the live entry {key!r} must survive the tick"
 
 
 class TestNamespaceCoverage:
