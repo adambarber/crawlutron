@@ -37,7 +37,7 @@ class CoordinationSyncSlotsStore(CoordinationStore):
         The count, the stale purge, and the insert share one ``BEGIN IMMEDIATE``
         transaction, so SQLite's write lock is the cross-process admit mutex.
         """
-        if max_concurrency == 0:
+        if max_concurrency <= 0:
             return ""
         stamp = time.time() if now is None else now
         slot_id = f"{caller_id}:{new_sync_slot_id()}"

@@ -27,6 +27,9 @@ MAX_COOKIE_HARVEST_TIMEOUT_SECONDS: Final[float] = 5.0
 
 # Discovered links returned per selected page.
 DEFAULT_MAX_DISCOVERED_LINKS: int = 100
+# Default page ceiling per crawl; 0 is the model's unbounded sentinel, so the
+# omission-to-default translation lives at the request edge, not in the model.
+DEFAULT_MAX_PAGES: int = 100
 # Hard cap on the field AND the default for the extreme /v1/map whole-site
 # discovery path (intentionally the maximum, not the conservative 100).
 MAX_DISCOVERED_LINKS: int = 2000

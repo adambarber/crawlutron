@@ -77,7 +77,12 @@ def payload_policy(payload: CrawlRequest, tier: PolicyTier) -> CrawlPolicy:
     validated here (not after coercion), and only the model crosses downstream.
     """
     if isinstance(payload, CrawlRequest):
-        return validate_wire_policy(payload.policy.model_dump(), tier)
+        wire = payload.policy.model_dump()
+        if "max_pages" not in payload.policy.limits.model_fields_set:
+            # The model's own 0 default erases "omitted"; fields_set still records it, and
+            # the policy edge is where an omitted cap becomes the bounded service default.
+            wire["limits"] = {key: value for key, value in wire["limits"].items() if key != "max_pages"}
+        return validate_wire_policy(wire, tier)
     raise TypeError("payload_policy takes a CrawlRequest; validate the wire payload first")
 
 

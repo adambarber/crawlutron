@@ -11,7 +11,6 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
-from crawlutron.admission.policy import DEFAULT_MAX_PAGES
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.models.caller_key import CallerKey
 from crawlutron.service.errors import CookieNamespaceRefusal, QuotaRefusal
@@ -130,8 +129,8 @@ async def bound_render_cookie_namespace(caller: CallerIdentity | None):
 def resolve_page_limit(caller: CallerIdentity, requested_max_pages: int) -> int:
     """Resolve an omitted (zero) page limit to the caller's bound.
 
-    One path for every admission edge: a positive request stands; an omitted
-    request takes the caller's bound, else stays unbounded; every door shares this.
+    A positive request stands, an omitted one takes the caller's positive bound,
+    else stays unbounded (0) -- a carried negative reads as 0, never a brick.
     """
     if requested_max_pages > 0:
         return requested_max_pages
@@ -165,10 +164,6 @@ async def admit(
     """
     active = caller if caller is not None else anonymous_caller()
     resolved = resolve_page_limit(active, requested_pages)
-    if payload is not None and resolved <= 0:
-        # /v1/crawl and /v1/map bind a surviving 0 to DEFAULT_MAX_PAGES
-        # (stored == enforced); /v1/jobs passes no payload and keeps 0.
-        resolved = DEFAULT_MAX_PAGES
     if payload is not None:
         payload.policy = _apply_payload_policy(payload, active, resolved)
     check_page_quota(active, resolved)

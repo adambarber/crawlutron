@@ -4,6 +4,9 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from crawlutron.models.quota_count import QuotaCount
+from crawlutron.vocabulary.limits import DEFAULT_MAX_PAGES
+
 
 class KeyCreateRequest(BaseModel):
     """The caller-supplied body for issuing a key: a label plus quotas."""
@@ -20,5 +23,7 @@ class KeyCreateRequest(BaseModel):
             raise ValueError("key label must be 1..128 characters")
         return value
 
-    max_pages: Annotated[int, Field(ge=0)] = 0
-    max_concurrency: Annotated[int, Field(ge=0)] = 0
+    # The keys door is where "omitted" exists: materialise the default here so a
+    # stored 0 unambiguously means unbounded and no door rewrites a quota.
+    max_pages: QuotaCount = DEFAULT_MAX_PAGES
+    max_concurrency: QuotaCount = 0

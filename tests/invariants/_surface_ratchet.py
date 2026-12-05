@@ -177,7 +177,7 @@ DECLARED_SURFACE_RATCHET = {
     # the service's 504 effect_timeout (service/effects.py) and reported as a 500.
     "packages/sdk/src/crawlutron_sdk/errors.py": (19, 2),
     "packages/sdk/src/crawlutron_sdk/models.py": (27, 0),
-    "packages/core/src/crawlutron/admission/policy.py": (10, 5),
+    "packages/core/src/crawlutron/admission/policy.py": (9, 5),
     "packages/rest/src/crawlutron_rest/api/_depends_singletons.py": (2, 0),
     "packages/core/src/crawlutron/service/async_crawl_runner.py": (3, 2),
     # #1649: the cap ledger and its row model are the two declared homes of the

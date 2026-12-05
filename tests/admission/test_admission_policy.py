@@ -26,10 +26,10 @@ from tests._policy_factories import admit, canonical, crawl_policy
 
 @pytest.mark.parametrize(
     ("limits", "expected"),
-    [({}, 100), ({"max_pages": 0}, 100), ({"max_pages": 7}, 7)],
-    ids=["default-is-bounded-not-unlimited", "zero-falls-back-to-default", "positive-preserved"],
+    [({}, 100), ({"max_pages": 0}, 0), ({"max_pages": 7}, 7)],
+    ids=["default-is-bounded-not-unlimited", "stated-zero-is-unbounded", "positive-preserved"],
 )
-async def test_payload_max_pages_resolves_to_a_bounded_positive_number(limits, expected):
+async def test_payload_max_pages_resolves_one_way_per_shape(limits, expected):
     request = CrawlRequest.model_validate({"url": "http://example.com/", "policy": {"limits": limits}})
     policy = payload_policy(request, PolicyTier.model_defaults())
     assert policy.limits.max_pages == expected
@@ -66,18 +66,32 @@ async def test_max_pages_infinity_is_rejected_not_a_500():
         validate_wire_policy({"limits": {"max_pages": float("inf")}}, PolicyTier.model_defaults())
 
 
-async def test_max_pages_zero_bounded_at_engine():
-    # Wide fixture: root links to 150 leaf pages. With max_pages=0 the crawl must be bounded
-    # (DEFAULT_MAX_PAGES=100), not crawl all 151 reachable pages.
+def _wide_site() -> dict[str, tuple[int, str, str]]:
+    """Root linking 150 leaf pages: 151 reachable at max_depth=1."""
     pages = {
         "/": (200, "<html>" + "".join(f'<a href="/c{i}">c</a>' for i in range(150)) + "</html>", "text/html"),
     }
     for i in range(150):
         pages[f"/c{i}"] = (200, f"<html>child {i}</html>", "text/html")
-    results = (await crawled_results(pages, limits={"max_depth": 1, "max_pages": 0}))["results"]
-    assert 1 < len(results) <= 100
-    # Without the bound it would have crawled root + 150 children = 151.
-    assert len(results) < 151
+    return pages
+
+
+async def test_an_omitted_max_pages_is_bounded_at_the_engine():
+    # An omitted cap takes DEFAULT_MAX_PAGES=100; it must not crawl all 151 reachable pages.
+    results = (await crawled_results(_wide_site(), limits={"max_depth": 1, "max_discovered_links": 1000}))[
+        "results"
+    ]
+    assert len(results) == 100
+
+
+async def test_a_stated_zero_max_pages_is_unbounded_at_the_engine():
+    # 0 is the model's no-cap sentinel end to end: a stated 0 crawls every reachable page.
+    results = (
+        await crawled_results(
+            _wide_site(), limits={"max_depth": 1, "max_pages": 0, "max_discovered_links": 1000}
+        )
+    )["results"]
+    assert len(results) == 151
 
 
 def _policy(limit=3 * 1024 * 1024 * 1024, pool_size=2, max_concurrent_pages=3, doc_workers=2):

@@ -26,7 +26,7 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "one robots admission pass handles a chunk per loop slice, keeping ticks short",
     ),
     CapRow(
-        "packages/core/src/crawlutron/admission/policy.py",
+        "packages/core/src/crawlutron/vocabulary/limits.py",
         "DEFAULT_MAX_PAGES",
         SAFETY,
         "default page ceiling per request; the caller may lower it, never exceed it",
