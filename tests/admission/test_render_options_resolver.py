@@ -195,6 +195,23 @@ class TestResolveRenderOptions:
         profile = {key: ceiling}
         assert resolve_render_options({"browser_profile": profile}, {}).browser_profile == profile
 
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("timeout_seconds", True),
+            ("timeout_seconds", False),
+            ("max_retries", True),
+            ("max_retries", False),
+        ],
+    )
+    def test_a_boolean_numeric_knob_is_refused(self, key, value):
+        """Kills the guard-removal mutant, ``False`` included: without the
+        refusal ``True`` is admitted as 1 and ``False`` as 0, and zero retries
+        trips no floor; the match pins the boolean message, not a floor check.
+        """
+        with pytest.raises(ValueError, match="must be a number, not a boolean"):
+            resolve_render_options({key: value}, {})
+
 
 class TestRenderEndpointConsumesResolver:
     """``/v1/render`` is a resolver consumer, keeping its caller-controlled capture."""
@@ -348,3 +365,45 @@ class TestBooleanRenderKnobs:
         assert options.respect_robots is False
         assert options.include_html is True
         assert options.include_text is False
+
+
+class TestNumericKnobTypeMatrix:
+    """The numeric knobs' adversarial type matrix, each row naming its mutant."""
+
+    @pytest.mark.parametrize(
+        ("key", "value", "expected"),
+        [("timeout_seconds", 5.9, 5), ("max_retries", 2.9, 2)],
+    )
+    def test_a_fractional_knob_truncates_toward_zero(self, key, value, expected):
+        """Kills a rounding mutant: ``int(timeout + 0.5)`` would turn 5.9 into 6.
+
+        The knob is a budget, so a fraction must never inflate it past what the
+        caller asked to spend.
+        """
+        assert getattr(resolve_render_options({key: value}, {}), key) == expected
+
+    def test_a_fractional_timeout_below_the_floor_is_refused(self):
+        """Kills an order mutant: checking the floor before truncation would keep
+        0.5 alive; truncating first makes it a zero-second budget and refuses.
+        """
+        with pytest.raises(ValueError, match="timeout_seconds"):
+            resolve_render_options({"timeout_seconds": 0.5}, {})
+
+    @pytest.mark.parametrize(
+        ("key", "value", "expected"),
+        [("timeout_seconds", "5", 5), ("max_retries", "5", 5)],
+    )
+    def test_a_numeric_string_knob_crosses_as_its_number(self, key, value, expected):
+        """Kills a mutant that drops ``str`` from the admitted types: the knob
+        would then fall through to the model default (30 seconds / 2 retries),
+        losing the caller's value instead of honoring it.
+        """
+        assert getattr(resolve_render_options({key: value}, {}), key) == expected
+
+    @pytest.mark.parametrize("key", ["timeout_seconds", "max_retries"])
+    def test_a_non_numeric_string_knob_is_refused(self, key):
+        """Kills the same drop-``str`` mutant from the other side: dropping the
+        branch silently defaults instead of surfacing the caller's garbage.
+        """
+        with pytest.raises(ValueError):
+            resolve_render_options({key: "not_a_number"}, {})
