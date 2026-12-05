@@ -131,9 +131,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/_select_common.py": (11, 11),
     "packages/extract/src/crawlutron_extract/html_pass.py": (1, 1),
     "packages/extract/src/crawlutron_extract/html_meta.py": (1, 1),
-    # #1940: the collector read by html_pass plus the shared secret-type predicate
-    # core's diagnostic walk also calls.
-    "packages/extract/src/crawlutron_extract/html_forms_frames.py": (2, 2),
+    # #1948: the collector; the secret-control predicate now lives in html_dom
+    # and is re-exported here, so it is not this module's surface.
+    "packages/extract/src/crawlutron_extract/html_forms_frames.py": (1, 1),
     # #1137: html_diagnostics is the bounded diagnostics door.
     "packages/extract/src/crawlutron_extract/html_diagnostics.py": (1, 1),
     # #1137: shared attr-dict normaliser and URL resolver used by both discovery parsers.

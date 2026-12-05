@@ -5,22 +5,11 @@ srcdoc recursion is delegated to the traversal core, which calls back in here.
 
 from __future__ import annotations
 
+from crawlutron_extract.html_dom import is_secret_by_type, is_secret_control
 from crawlutron_extract.limits import ExtractLimits, cap_attr
-from safe_url.url_redaction import is_secret_name, redact_urls_in_text
+from safe_url.url_redaction import redact_urls_in_text
 
-__all__ = ["FormFrameCollector", "is_secret_control"]
-
-_SECRET_CONTROL_TYPES = frozenset({"hidden", "password"})
-
-
-def is_secret_control(attrs: dict[str, str]) -> bool:
-    """True when a control's value must never be copied to caller-visible output.
-
-    Secret by declared type (hidden/password) OR by name -- an untyped
-    ``name="password"`` field is the shape the URL door already masks (#1940).
-    """
-    control_type = (attrs.get("type") or "").strip().lower()
-    return control_type in _SECRET_CONTROL_TYPES or is_secret_name(attrs.get("name") or "")
+__all__ = ["FormFrameCollector"]
 
 
 class FormFrameCollector:
@@ -40,6 +29,8 @@ class FormFrameCollector:
         self._in_select = False
         self._select_name = ""
         self._select_secret = False
+        self._select_secret_type = False
+        self._value_withheld_by_name = False
         self._textarea_field: dict | None = None
 
     @property
@@ -56,6 +47,11 @@ class FormFrameCollector:
     def frames_capped(self) -> bool:
         """True when a frame arrived at a full max_frames ceiling."""
         return self._frames_capped
+
+    @property
+    def value_withheld_by_name(self) -> bool:
+        """True when a value was dropped because the control's NAME is a secret marker."""
+        return self._value_withheld_by_name
 
     def _ensure_form(self) -> bool:
         """Start the implicit form that controls outside a <form> land in."""
@@ -74,6 +70,7 @@ class FormFrameCollector:
             self._in_select = True
             self._select_name = cap_attr(attrs.get("name", ""), self._limits)
             self._select_secret = is_secret_control(attrs)
+            self._select_secret_type = is_secret_by_type(attrs)
         elif tag == "option" and self._in_select:
             self._handle_option(attrs)
         elif tag in ("input", "button", "textarea"):
@@ -88,6 +85,7 @@ class FormFrameCollector:
             self._in_select = False
             self._select_name = ""
             self._select_secret = False
+            self._select_secret_type = False
 
     def handle_data(self, data: str) -> None:
         if self._textarea_field is not None:
@@ -103,6 +101,8 @@ class FormFrameCollector:
         }
         if not (self._select_secret or is_secret_control(attrs)):
             field["value"] = cap_attr(attrs.get("value", ""), self._limits)
+        elif not (self._select_secret_type or is_secret_by_type(attrs)):
+            self._value_withheld_by_name = True
         self.add_field(field)
 
     def _handle_form_start(self, attrs: dict[str, str]) -> None:
@@ -122,16 +122,19 @@ class FormFrameCollector:
             "name": cap_attr(attrs.get("name", ""), self._limits),
             "required": "true" if attrs.get("required") is not None else "false",
         }
-        if not is_secret_control(attrs):
+        secret = is_secret_control(attrs)
+        if not secret:
             field["value"] = cap_attr(attrs.get("value", ""), self._limits)
         if not self.add_field(field):
             return
+        if secret and not is_secret_by_type(attrs):
+            self._value_withheld_by_name = True
         if tag == "textarea" and "value" in field:
             self._textarea_field = field
 
     def handle_frame_start(self, attrs: dict[str, str]) -> bool:
         """Record one frame entry; False when the max_frames ceiling refused it."""
-        source = redact_urls_in_text(attrs.get("src", ""), escape_controls=False)
+        source = redact_urls_in_text(attrs.get("src", ""), escape_controls=False, keep_fragment=True)
         return self.add_frame(
             {
                 "src": cap_attr(source, self._limits),

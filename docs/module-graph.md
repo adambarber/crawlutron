@@ -1313,6 +1313,8 @@ graph LR
     html_diagnostics --> html_links
     html_diagnostics --> limits
     html_diagnostics --> safe_regex
+    html_dom --> url_redaction
+    html_forms_frames --> html_dom
     html_forms_frames --> limits
     html_forms_frames --> url_redaction
     html_links --> _html_common

@@ -325,3 +325,38 @@ def test_schema_empty_selector_declaration_is_refused():
     record_refusal = _extract_schema(html, "", _f("title", ".title"))
     assert record_refusal.records == ()
     assert "selector_invalid" in record_refusal.flags
+
+
+def test_schema_text_field_over_a_secret_textarea_sees_the_marker():
+    """A TEXT sink cannot read a secret body: the DOM pass already replaced it (#1948)."""
+    html = b'<div class="record"><textarea class="t" name="password">hunter2</textarea></div>'
+    result = _extract_schema(html, ".record", _f("t", ".t"))
+    assert result.records == ({"t": "[REDACTED]"},)
+
+
+def test_schema_markdown_field_over_a_secret_textarea_sees_the_marker():
+    """render_markdown re-walks the subtree, so the marker must live in the DOM (#1948)."""
+    html = b'<div class="record"><textarea class="m" name="token">hunter2</textarea></div>'
+    result = _extract_schema(html, ".record", _f("m", ".m", kind=FieldKind.MARKDOWN))
+    assert result.records == ({"m": "[REDACTED]"},)
+
+
+def test_schema_markdown_field_over_a_benign_textarea_renders_verbatim():
+    """Quiet row: an ordinary textarea still renders its body."""
+    html = b'<div class="record"><textarea class="m" name="notes">hello</textarea></div>'
+    result = _extract_schema(html, ".record", _f("m", ".m", kind=FieldKind.MARKDOWN))
+    assert result.records == ({"m": "hello"},)
+
+
+def test_schema_attr_of_a_secret_control_carries_no_value():
+    """An ATTR sink cannot bypass the pass: a hidden input's value is gone (#1948)."""
+    html = b'<div class="record"><input class="h" type="hidden" name="csrf" value="TOK-SECRET"></div>'
+    result = _extract_schema(html, ".record", _f("v", ".h", kind=FieldKind.ATTR, attribute="value"))
+    assert "TOK-SECRET" not in repr(result.records)
+
+
+def test_schema_attr_of_a_frame_src_is_masked_and_keeps_its_fragment():
+    """The frame carrier takes the same door at the DOM edge, fragment included (#1948)."""
+    html = b'<div class="record"><iframe class="f" src="https://e.test/x?token=TOK#frag"></iframe></div>'
+    result = _extract_schema(html, ".record", _f("src", ".f", kind=FieldKind.ATTR, attribute="src"))
+    assert result.records == ({"src": "https://e.test/x?token=[REDACTED]#frag"},)

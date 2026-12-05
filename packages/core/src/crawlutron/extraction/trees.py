@@ -134,7 +134,7 @@ class FrameCollector:
             seen.add(normalized.raw)
             self.frames.append(
                 {
-                    "url": redact_url(normalized.raw),
+                    "url": redact_url(normalized.raw, keep_fragment=True),
                     "name": el.get_attribute("name") or "",
                     "title": "",
                 }
@@ -166,8 +166,8 @@ def frames_from(
         frame_host = normalized_url.host
         frames.append(
             {
-                "url": redact_url(normalized_url.raw),
-                "normalized_url": redact_url(normalized_url.raw),
+                "url": redact_url(normalized_url.raw, keep_fragment=True),
+                "normalized_url": redact_url(normalized_url.raw, keep_fragment=True),
                 "name": cap_attr(el.get_attribute("name") or "", limits),
                 "title": cap_attr(el.get_attribute("title") or "", limits),
                 "source_url": redact_url(source_url.raw) if source_url is not None else None,

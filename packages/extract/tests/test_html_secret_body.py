@@ -70,3 +70,11 @@ def test_a_secret_select_option_and_button_drop_their_values():
     fields = extract(html, "text/html").forms[0]["fields"]
     assert [field.get("value") for field in fields] == [None, None]
     assert fields[1]["name"] == "csrf"
+
+
+def test_a_benign_code_named_textarea_is_not_redacted_in_the_dom():
+    """The narrowed vocabulary protects the DOM pass too: a zipcode body is page text."""
+    result = extract(b'<textarea name="zipcode">90210</textarea>', "text/html")
+    assert result.forms[0]["fields"][0]["value"] == "90210"
+    assert "90210" in result.text
+    assert result.flags == []
