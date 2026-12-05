@@ -23,7 +23,11 @@ _ANON_KIND = "anonymous"
 
 
 class CoordinationThrottleStore(CoordinationStore):
-    """SQLite-backed throttle buckets shared by every worker process."""
+    """SQLite-backed throttle buckets shared by every worker process: a row outlives its writer.
+
+    Every ``now`` is a wall-epoch instant, never a boot-relative monotonic reading: a restart
+    or a sibling worker must be able to compare its own clock against the stored stamp.
+    """
 
     schema = StoreSchema.COORDINATION_THROTTLE_BUCKETS
 
@@ -152,7 +156,8 @@ class CoordinationThrottleStore(CoordinationStore):
                         "WHERE kind = ? AND bucket_key = ?",
                         (now, _KEY_VERIFY_KIND, bucket_key),
                     )
-            return cooldown_until > now, cooldown_until
+            # A non-finite expiry fails CLOSED: only a provably elapsed cooldown admits.
+            return not (cooldown_until <= now), cooldown_until
 
     def record_key_failure(
         self,

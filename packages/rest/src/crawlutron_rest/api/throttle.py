@@ -7,8 +7,10 @@ the ledger fails closed at its cap. Residuals: proxy collapse and IPv6 /64 rotat
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -19,6 +21,7 @@ from crawlutron.service.errors import DomainError, KeyVerifyThrottled
 from crawlutron.service.meter_ledger import MeterLedger, register_shared_meter
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.coordination_throttle_store import CoordinationThrottleStore
+from crawlutron.transport.freshness import default_clock
 from crawlutron_rest.api.client_identity import metered_peer
 from crawlutron_rest.api.credentials import is_operator, presented_key
 from crawlutron_rest.api.throttle_store_ownership import admit_bound, drop_bound
@@ -85,6 +88,18 @@ def _throttled() -> DomainError:
     return KeyVerifyThrottled()
 
 
+def _finite_wall(read: Callable[[], float]) -> Callable[[], float]:
+    """Wrap a wall clock so no non-finite stamp can reach a persisted comparison."""
+
+    def finite() -> float:
+        now = read()
+        if not math.isfinite(now):
+            raise ValueError(f"throttle wall clock must be a finite wall-epoch instant, got {now!r}")
+        return now
+
+    return finite
+
+
 class Throttle(MeterLedger):
     """Unified throttle: anonymous IP-bucket + key-verify failure ladder.
 
@@ -101,9 +116,14 @@ class Throttle(MeterLedger):
         self,
         *,
         clock=time.monotonic,
+        # Persisted stamps are shared across boots, so they use the wall domain;
+        # the in-memory hot path keeps its own monotonic clock, never mixed in.
+        wall_clock: Callable[[], float] = default_clock,
         shared_db_path: str | Path | None = None,
     ) -> None:
         super().__init__(clock=clock)
+        # Guarded once here: every store-bound door reads the same finite clock.
+        self._wall_clock = _finite_wall(wall_clock)
         self._kv_buckets: OrderedDict[str, _KeyBucket] = self._buckets
         self._anon_buckets: OrderedDict[str, _AnonBucket] = OrderedDict()
         self._store: CoordinationThrottleStore | None = None
@@ -200,17 +220,18 @@ class Throttle(MeterLedger):
             return True
 
     def _anon_check_shared(self, key: str) -> None:
-        now = self._clock()
-        if self._consume_res(key, now):
+        # The reservation paces this process (monotonic); the window is shared, so
+        # it is decided in the wall domain a sibling boot or restart reads.
+        if self._consume_res(key, self._clock()):
             return
         store = self._require_store()
-        granted, ws, res = store.reserve_anonymous(
+        granted, _, res = store.reserve_anonymous(
             key,
-            now=now,
+            now=self._wall_clock(),
             window_seconds=_ANON_WINDOW,
             max_requests=ANON_MAX_REQUESTS,
         )
-        self._save_reservation(key, granted, ws, res)
+        self._save_reservation(key, granted, res)
         if not granted:
             self._refuse_anon()
 
@@ -249,7 +270,8 @@ class Throttle(MeterLedger):
     def _kv_check(self, key: str) -> None:
         store = self._store
         if store is not None:
-            cooling, _ = store.check_key_bucket(key, now=self._clock())
+            # The persisted cooldown is shared across boots: wall against wall.
+            cooling, _ = store.check_key_bucket(key, now=self._wall_clock())
             if cooling:
                 self._trip_kv()
             return
@@ -259,7 +281,8 @@ class Throttle(MeterLedger):
                 return
             self._kv_buckets.move_to_end(key)
             now = self._clock()
-        if bucket.cooldown_until > now:
+        # Fail closed like the store: not-yet-expired OR unordered reads as cooling.
+        if not (bucket.cooldown_until <= now):
             self._trip_kv()
 
     def _trip_kv(self) -> None:
@@ -272,7 +295,7 @@ class Throttle(MeterLedger):
         if self._store is not None:
             self._store.record_key_failure(
                 key,
-                now=self._clock(),
+                now=self._wall_clock(),
                 max_failures=max_failures,
                 failure_window_seconds=_KV_WINDOW,
                 cooldown_seconds=_KV_COOLDOWN,
@@ -383,10 +406,11 @@ class Throttle(MeterLedger):
             raise RuntimeError("shared throttle store is not bound")
         return store
 
-    def _save_reservation(self, key: str, granted: bool, ws: float, res: int) -> None:
+    def _save_reservation(self, key: str, granted: bool, remaining: int) -> None:
+        """Hold this process's unpaid batch, stamped on its own monotonic timeline."""
         with self._lock:
-            if granted and res > 1:
-                self._reservations[key] = _Reservation(window_started=ws, remaining=res - 1)
+            if granted and remaining > 1:
+                self._reservations[key] = _Reservation(window_started=self._clock(), remaining=remaining - 1)
             else:
                 self._reservations.pop(key, None)
 

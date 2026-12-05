@@ -11,6 +11,8 @@ from tests._clocks import ClockState, advance_clock, arrange_clock
 
 _ANON_CAP = 1024
 _WINDOW = 60.0
+#: A wall-epoch instant: the shared store compares persisted stamps in this domain.
+_WALL = 1_700_000_000.0
 
 
 def _arranged(start: float = 0.0) -> tuple[ClockState, Throttle]:
@@ -66,8 +68,8 @@ def test_expired_windows_are_reclaimed_at_capacity():
 
 def test_shared_store_capacity_never_evicts_an_active_bucket(tmp_path):
     """The cross-worker store applies the same law: expired-only reclaim, otherwise refuse."""
-    _state, clock = arrange_clock(start=0.0)
-    throttle = Throttle(clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
+    _state, clock = arrange_clock(start=_WALL)
+    throttle = Throttle(clock=clock, wall_clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
     try:
         for _ in range(ANON_MAX_REQUESTS):
             throttle.check_anon("203.0.113.7")

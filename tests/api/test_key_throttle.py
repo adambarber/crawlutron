@@ -17,6 +17,8 @@ from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron_rest.api.throttle import Throttle
 from tests._clocks import arrange_clock
 
+_UNKNOWN_KEY = "not-even-a-key"
+
 
 def test_consecutive_failed_verifies_trip_cooldown(tmp_path):
     """N consecutive misses from one presented key id refuse BEFORE the PBKDF2
@@ -41,6 +43,18 @@ def test_consecutive_failed_verifies_trip_cooldown(tmp_path):
 
     # A different key id has its own bucket and stays clean.
     throttle.check(other.secret)
+
+
+def test_an_in_memory_unordered_reading_cools_instead_of_admitting():
+    """The unbound path is fail-closed too: an unordered reading cannot expire a
+    cooldown early, mirroring the store's ``not (cooldown_until <= now)``."""
+    readings = [0.0]
+    throttle = Throttle(clock=lambda: readings[0])
+    for _ in range(Throttle.MAX_FAILURES):
+        throttle.record_failure(_UNKNOWN_KEY)
+    readings[0] = float("nan")
+    with pytest.raises(KeyVerifyThrottled):
+        throttle.check(_UNKNOWN_KEY)
 
 
 def test_throttle_is_per_entry_point_not_per_door():
