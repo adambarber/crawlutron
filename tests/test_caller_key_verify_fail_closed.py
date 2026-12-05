@@ -4,7 +4,6 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from pydantic import ValidationError
 
 from crawlutron.storage.caller_key_store import CallerKeyStore
 
@@ -90,9 +89,9 @@ def test_an_odd_length_salt_hex_fails_closed(tmp_path):
     assert store.verify_key(issued.secret) is None
 
 
-def test_a_negative_stored_quota_never_raises_at_the_read_edge(tmp_path):
-    """The write edge refuses a negative quota, so a row carrying one is corruption:
-    verify_key repairs it to the unbounded 0 instead of raising inside the auth edge."""
+def test_a_negative_stored_quota_refuses_the_row(tmp_path):
+    """A negative quota is corruption, never a legacy spelling of unbounded 0:
+    every read door refuses the row instead of widening it to the most permissive value."""
     with closing(CallerKeyStore(tmp_path / "keys.db")) as store:
         issued = store.issue_key("agent-iota")
         with closing(sqlite3.connect(tmp_path / "keys.db")) as conn:
@@ -101,15 +100,9 @@ def test_a_negative_stored_quota_never_raises_at_the_read_edge(tmp_path):
                 (issued.key_id,),
             )
             conn.commit()
-        try:
-            record = store.verify_key(issued.secret)
-        except ValidationError as exc:  # the auth edge must never raise on a corrupt row
-            raise AssertionError(f"a negative stored quota reached the wire model: {exc}") from None
-        assert record is not None
-        assert (record.max_pages, record.max_concurrency) == (0, 0)
-        fetched = store.get_for_id(issued.key_id)
-        assert fetched is not None
-        assert (fetched.max_pages, fetched.max_concurrency) == (0, 0)
+        assert store.verify_key(issued.secret) is None
+        assert store.get_for_id(issued.key_id) is None
+        assert store.list_keys() == []
 
 
 @pytest.mark.parametrize(("statement", "_case"), _CORRUPTIONS, ids=[case for _sql, case in _CORRUPTIONS])

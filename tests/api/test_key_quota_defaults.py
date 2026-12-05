@@ -33,7 +33,7 @@ async def _issue(client, body: dict[str, JsonValue]) -> _IssuedKey:
 async def test_a_key_issued_without_max_pages_stores_the_default(tmp_path):
     async with quota_client(tmp_path) as (client, store, _results, keys):
         issued = await _issue(client, {"label": "agent-default"})
-        assert issued["max_pages"] == DEFAULT_MAX_PAGES
+        assert issued["max_pages"] == 100, "the public default is 100; pin the literal, not the constant"
         record = await keys.aget_for_id(issued["key_id"])
         assert record is not None
         assert record.max_pages == DEFAULT_MAX_PAGES

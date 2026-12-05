@@ -7,7 +7,7 @@ import pytest
 
 from crawlutron.admission.admission import requeue_admitted_pages
 from crawlutron.admission.payload_helpers import payload_policy
-from crawlutron.admission.policy import PolicyTier, read_policy, validate_wire_policy
+from crawlutron.admission.policy import DEFAULT_MAX_PAGES, PolicyTier, read_policy, validate_wire_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.runtime.pressure_sizing import (
@@ -39,6 +39,30 @@ async def test_max_pages_above_upper_bound_is_rejected_not_clamped():
     # The model declares le=2000.
     with pytest.raises(ValueError, match="invalid_policy_limits"):
         validate_wire_policy({"limits": {"max_pages": 99999}}, PolicyTier.model_defaults())
+
+
+async def test_a_negative_max_pages_is_refused_at_the_wire_edge():
+    """A stated negative is corrupt, not an omitted cap: the wire edge must 422
+    rather than rewrite it to the bounded default (the permissive repair this ticket kills)."""
+    with pytest.raises(ValueError, match="invalid_policy_limits"):
+        validate_wire_policy({"limits": {"max_pages": -1}}, PolicyTier.model_defaults())
+
+
+def test_a_dumped_request_keeps_its_effective_limits():
+    """The engine re-validates a Mapping; a faithful (unset-excluded) dump must keep
+    the caller's omission and a stated zero exactly as the typed model resolves them."""
+    tier = PolicyTier.model_defaults()
+    omitted = CrawlRequest.model_validate(
+        {"url": "http://example.com/", "policy": {"limits": {"max_depth": 1}}}
+    )
+    revalidated = CrawlRequest.model_validate(omitted.model_dump(exclude_unset=True))
+    expected = payload_policy(omitted, tier).limits.max_pages
+    assert payload_policy(revalidated, tier).limits.max_pages == expected == DEFAULT_MAX_PAGES
+    stated_zero = CrawlRequest.model_validate(
+        {"url": "http://example.com/", "policy": {"limits": {"max_pages": 0}}}
+    )
+    round_tripped_zero = CrawlRequest.model_validate(stated_zero.model_dump(exclude_unset=True))
+    assert payload_policy(round_tripped_zero, tier).limits.max_pages == 0
 
 
 @pytest.mark.parametrize(

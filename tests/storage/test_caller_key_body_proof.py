@@ -5,6 +5,8 @@ presented body matches the cached verification proof, never on presence alone.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -148,6 +150,20 @@ class TestTheProofSkipsTheDerivation:
         assert store.verify_key(issued.secret) is not None
         assert store.revoke_key(issued.key_id) is True
         assert store.verify_key(issued.secret) is None
+
+
+def test_a_corrupt_quota_row_never_proves(tmp_path):
+    """A row ``verify_key`` now refuses must not still satisfy the throttle's cheap
+    door: the cached proof cannot outlive the row's validity."""
+    store = CallerKeyStore(tmp_path / "keys.db")
+    issued = store.issue_key("agent-a")
+    assert store.verify_key(issued.secret) is not None
+    assert store.key_body_proven(issued.secret) is True
+    with closing(sqlite3.connect(tmp_path / "keys.db")) as conn:
+        conn.execute("UPDATE caller_keys SET max_pages = -5 WHERE key_id = ?", (issued.key_id,))
+        conn.commit()
+    assert store.verify_key(issued.secret) is None
+    assert store.key_body_proven(issued.secret) is False
 
 
 def test_a_second_instance_never_serves_a_proof_across_two_rotations(tmp_path):

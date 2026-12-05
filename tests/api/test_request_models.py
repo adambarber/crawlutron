@@ -118,25 +118,50 @@ def _door_bound_bodies() -> set[str]:
     return rest | {tool.request_model.__name__ for tool in TOOL_SPECS}
 
 
+def _response_model_names(
+    schema: object, schemas: dict[str, object], declared: dict[str, type[BaseModel]]
+) -> set[str]:
+    """Declared models reachable through one schema, following component refs.
+
+    ``$ref`` bodies live under components, so following each ref reaches properties,
+    items, anyOf and oneOf; a top-level-only walk sees just the response model.
+    """
+    found: set[str] = set()
+    seen: set[str] = set()
+    stack: list[object] = [schema]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str):
+                name = ref.rsplit("/", 1)[-1]
+                if name in declared:
+                    found.add(name)
+                component = schemas.get(name)
+                if name not in seen and isinstance(component, (dict, list)):
+                    seen.add(name)
+                    stack.append(component)
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
 def _door_bound_responses() -> set[str]:
-    """Every declared model a door returns as a response schema.
+    """Every declared model a door returns as a response schema, nested ones included.
 
     Derived from /openapi.json, so an internal domain record is classified by fact:
     the old ``all models minus the inputs`` made a blanket forbid roster look impossible.
     """
     spec = service_app().openapi()
     declared = _declared_models()
+    schemas = spec.get("components", {}).get("schemas", {})
     names: set[str] = set()
     for operations in spec["paths"].values():
         for operation in operations.values():
             for response in operation.get("responses", {}).values():
                 for media in (response.get("content") or {}).values():
-                    schema = media.get("schema", {})
-                    for candidate in (schema, schema.get("items", {})):
-                        ref = candidate.get("$ref")
-                        name = "" if ref is None else ref.rsplit("/", 1)[-1]
-                        if name in declared:
-                            names.add(name)
+                    names |= _response_model_names(media.get("schema", {}), schemas, declared)
     return names
 
 
@@ -286,6 +311,13 @@ class TestTheDoorDerivations:
         derived = _door_bound_responses()
         assert len(derived) >= 15, f"response walk found too little: {sorted(derived)}"
         assert {"CrawlAccepted", "KeySummary"} <= derived
+
+    def test_the_response_derivation_sees_nested_models(self):
+        """A model reached only through a response's properties is still wire output:
+        ``results`` nests UnifiedCrawlResult, which nests PageMetadataResponse, so a
+        walk over top-level refs alone let a nested model forbid extras unnoticed."""
+        derived = _door_bound_responses()
+        assert {"UnifiedCrawlResult", "PageMetadataResponse"} <= derived
 
     def test_internal_domain_records_are_not_response_models(self):
         """The old complement classified stored-row records as wire output."""

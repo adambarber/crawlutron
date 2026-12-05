@@ -71,12 +71,13 @@ def _generate_secret(key_id: str) -> tuple[str, str]:
 
 
 def _stored_quota(value: object) -> int | None:
-    """A stored quota is a non-negative int: a legacy negative repairs to the
-    unbounded 0, and a value that is not an int refuses the whole row.
+    """A stored quota is a non-negative int; a bool, a non-int, or a negative is
+    corruption that refuses the whole row -- widening it to 0 would be the most
+    permissive value, exactly what this ticket forbids.
     """
     if isinstance(value, bool) or not isinstance(value, int):
         return None
-    return max(0, value)
+    return value if value >= 0 else None
 
 
 def _require_quota(value: object) -> int:
@@ -386,9 +387,11 @@ class CallerKeyStore(CoordinationStore):
             return False
         key_id, body = parsed
         row = self._reread_row(key_id)
-        if row is None:
+        if row is None or not self._body_proof_holds(key_id, row[2], body):
             return False
-        return self._body_proof_holds(key_id, row[2], body)
+        # A row ``verify_key`` now refuses must not still prove: the cheap door is
+        # the same admission as the derivation door, never a wider one.
+        return _record_from_row(row) is not None
 
     def exists_key(self, key_id: str) -> bool:
         """Whether a live key row for ``key_id`` exists, without materializing it.
