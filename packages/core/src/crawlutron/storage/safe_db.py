@@ -228,6 +228,29 @@ def _apply_bounds(row, owner: str) -> None:
             raise ReadRejected(f"read deadline exceeded for {owner!r}")
 
 
+def _bound_stack() -> list[dict[str, int | float | None]]:
+    """This thread's bound stack, created on first use."""
+    stack = cast(list[dict[str, int | float | None]] | None, getattr(_READ_TXN, "bound_stack", None))
+    if stack is None:
+        stack = []
+        _READ_TXN.bound_stack = stack
+    return stack
+
+
+def _push_bound(context: dict[str, int | float | None]) -> None:
+    """Add one bound to this thread's stack, creating the stack on first use."""
+    _bound_stack().append(context)
+
+
+def _drop_bound(context: dict[str, int | float | None]) -> None:
+    """Remove this call's own bound by identity, and the empty stack with it."""
+    remaining = [entry for entry in _bound_stack() if entry is not context]
+    if remaining:
+        _READ_TXN.bound_stack = remaining
+    else:
+        del _READ_TXN.bound_stack
+
+
 @contextmanager
 def txn_read(
     conn: sqlite3.Connection,
@@ -248,29 +271,28 @@ def txn_read(
     outer_conn = getattr(_READ_TXN, "conn", None)
     if deadline is not None and time.monotonic() > deadline:
         raise ReadRejected(f"read deadline exceeded for {owner!r}")
-    bounded = max_rows is not None or max_bytes is not None or deadline is not None
+    # Every refusal below this line happens before anything is pushed, so a
+    # refused read leaves the thread-local bounds exactly as it found them.
+    if depth > 0 and outer_conn is not conn:
+        raise ReadRejected("second concurrent read transaction on this thread")
     context = None
-    stack = None
-    if bounded:
+    if max_rows is not None or max_bytes is not None or deadline is not None:
         context = {"rows": 0, "bytes": 0, "max_rows": max_rows, "max_bytes": max_bytes, "deadline": deadline}
-        stack = cast(list[dict[str, int | float | None]] | None, getattr(_READ_TXN, "bound_stack", None))
-        if stack is None:
-            stack = []
-            _READ_TXN.bound_stack = stack
-        stack.append(context)
-    if depth > 0:
-        if outer_conn is conn:
+    try:
+        if context is not None:
+            _push_bound(context)
+        if depth > 0:
             _READ_TXN.depth = depth + 1
             try:
                 yield
             finally:
                 _READ_TXN.depth = depth
-                if context is not None and stack is not None:
-                    stack.pop()
             return
-        raise ReadRejected("second concurrent read transaction on this thread")
-    with _read_fresh(conn, owner, context, stack):
-        yield
+        with _read_fresh(conn, owner, context):
+            yield
+    finally:
+        if context is not None:
+            _drop_bound(context)
 
 
 @contextmanager
@@ -292,7 +314,6 @@ def _read_fresh(
     conn: sqlite3.Connection,
     owner: str,
     context: dict | None,
-    stack: list | None,
 ) -> Generator[None]:
     """Run one fresh read transaction (depth == 0): counting row factory + txn."""
     _READ_TXN.depth = 1
@@ -314,8 +335,6 @@ def _read_fresh(
     finally:
         if context is not None:
             conn.row_factory = original_row_factory
-        if stack is not None:
-            stack.pop()
         _READ_TXN.depth = 0
         _READ_TXN.conn = None
 
