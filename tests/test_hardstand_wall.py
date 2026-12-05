@@ -18,7 +18,7 @@ from scripts import gate_fanout
 from scripts.gate_fanout import ENGINE_MODULE
 from tests._gate_script_harness import gate_env
 from tests._subprocess_helpers import run_cmd
-from tests._walk_primitives import member_src_roots
+from tests._walk_primitives import member_src_roots, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 CONFIG_PATH = REPO_ROOT / "hardstand.toml"
@@ -210,7 +210,7 @@ def test_the_door_names_its_own_interpreter_and_stays_executable() -> None:
     macOS ``/bin/sh`` is bash and passed here; Ubuntu's is dash, which refuses
     ``set -o pipefail`` with exit 2.
     """
-    assert DOOR_PATH.read_text(encoding="utf-8").splitlines()[0] == "#!/usr/bin/env bash"
+    assert read_file_text(DOOR_PATH).splitlines()[0] == "#!/usr/bin/env bash"
     assert os.access(DOOR_PATH, os.X_OK), "scripts/gate must be executable; the tests exec it directly"
 
 
@@ -221,7 +221,7 @@ def _hardstand_config() -> dict[str, object]:
 
 def _config_source() -> str:
     """The config's text through one read door, so every message can cite a line."""
-    return CONFIG_PATH.read_text(encoding="utf-8")
+    return read_file_text(CONFIG_PATH)
 
 
 def _where(needle: str) -> str:
@@ -276,7 +276,7 @@ def _wall_seconds() -> float:
 
 
 def _hook_blocks() -> list[dict[str, object]]:
-    document = yaml.safe_load(HOOK_CONFIG_PATH.read_text(encoding="utf-8"))
+    document = yaml.safe_load(read_file_text(HOOK_CONFIG_PATH))
     return [dict(hook) for repo in document["repos"] for hook in repo.get("hooks", ())]
 
 
@@ -316,7 +316,7 @@ def _command_texts(run: str) -> list[str]:
             if (token.endswith(".sh") or token.startswith("scripts/")) and script.is_file():
                 if script not in seen:
                     seen.add(script)
-                    texts.append(script.read_text(encoding="utf-8", errors="replace"))
+                    texts.append(read_file_text(script))
         index += 1
     return texts
 
