@@ -4,6 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from crawlutron.models.numeric_knob import NumericFloat, NumericInt
 from crawlutron.vocabulary.limits import (
     DEFAULT_CHALLENGE_WAIT_SECONDS,
     DEFAULT_HTTP_TIMEOUT_SECONDS,
@@ -23,7 +24,7 @@ from crawlutron.vocabulary.limits import (
 class CrawlPolicyLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
     timeout_seconds: Annotated[
-        int,
+        NumericInt,
         Field(
             ge=1,
             le=MAX_HTTP_TIMEOUT_SECONDS,
@@ -32,7 +33,7 @@ class CrawlPolicyLimits(BaseModel):
         ),
     ] = DEFAULT_HTTP_TIMEOUT_SECONDS
     max_retries: Annotated[
-        int,
+        NumericInt,
         Field(
             ge=0,
             le=MAX_JOB_MAX_RETRIES,
@@ -46,7 +47,7 @@ class CrawlPolicyLimits(BaseModel):
         ),
     ] = DEFAULT_MAX_RETRIES
     challenge_wait_seconds: Annotated[
-        int,
+        NumericInt,
         Field(
             ge=0,
             le=120,
@@ -68,7 +69,7 @@ class CrawlPolicyLimits(BaseModel):
         return ge, le
 
     max_discovered_links: Annotated[
-        int,
+        NumericInt,
         Field(
             ge=0,
             le=MAX_DISCOVERED_LINKS,
@@ -88,7 +89,7 @@ class CrawlPolicyLimits(BaseModel):
         ),
     ] = True
     max_depth: Annotated[
-        int,
+        NumericInt,
         Field(
             ge=0,
             le=20,
@@ -98,7 +99,7 @@ class CrawlPolicyLimits(BaseModel):
         ),
     ] = 0
     max_pages: Annotated[
-        int,
+        NumericInt,
         Field(
             ge=0,
             le=2000,
@@ -110,7 +111,7 @@ class CrawlPolicyLimits(BaseModel):
         ),
     ] = 0
     max_rps: Annotated[
-        float,
+        NumericFloat,
         Field(
             ge=0.0,
             le=MAX_RATE_LIMIT_RPS,
@@ -121,7 +122,7 @@ class CrawlPolicyLimits(BaseModel):
         ),
     ] = 0.0
     max_content_length_bytes: Annotated[
-        int | None,
+        NumericInt | None,
         Field(
             ge=0,
             le=MAX_CONTENT_LENGTH_BYTES,
@@ -131,7 +132,7 @@ class CrawlPolicyLimits(BaseModel):
         ),
     ] = None
     total_url_budget_seconds: Annotated[
-        float,
+        NumericFloat,
         Field(
             ge=0.1,
             le=MAX_TOTAL_URL_BUDGET_SECONDS,

@@ -508,7 +508,7 @@ granted work. **Ultimate bound (R10-B1, scoped R11-B1):** each granted job on
    bounded by the crawl's own per-job execution timeout — in crawlutron, each
    granted job's `execute_crawl_chain` is wrapped in
    `asyncio.wait_for(..., timeout=budget)` with `budget =
-   `total_url_budget_seconds` (`packages/core/src/crawlutron/models/crawl_policy_limits.py:133`), mapped to
+   `total_url_budget_seconds` (`packages/core/src/crawlutron/models/crawl_policy_limits.py:134`), mapped to
    `url_budget_exceeded`) — but each re-grant re-admits with a **fresh
    budget**, so that timeout bounds each *job*, not the *loop*. The **loop**
    itself is bounded only by the **finite work surface** (frontier drain /
