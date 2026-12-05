@@ -7,7 +7,6 @@ return to hardstand.toml.
 from __future__ import annotations
 
 import os
-import pathlib
 import re
 import tomllib
 
@@ -18,7 +17,12 @@ from scripts import gate_fanout
 from scripts.gate_fanout import ENGINE_MODULE
 from tests._gate_script_harness import gate_env
 from tests._subprocess_helpers import run_cmd
-from tests._walk_primitives import member_src_roots, read_file_text
+from tests._walk_primitives import (
+    COMMAND_TOKENS,
+    member_src_roots,
+    reachable_command_texts,
+    read_file_text,
+)
 from tests.chokepoint_paths import REPO_ROOT
 
 CONFIG_PATH = REPO_ROOT / "hardstand.toml"
@@ -33,7 +37,6 @@ _EXPECTED_CHAIN_ACTIONS = frozenset({"commit", "gates", "lint", "publish", "refr
 
 _DURATION = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|m|h)$")
 _DURATION_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
-_TOKENS = re.compile(r"[^\s\"';|&()<>]+")
 _PRE_COMMIT_RUN = re.compile(r"pre-commit\s+run\b")
 _GIT_COMMIT = re.compile(r"(?:^|[^\w-])git\s+commit\b")
 _COMMIT_HOOK_TYPES = ("pre-commit", "commit-msg")
@@ -340,26 +343,6 @@ def _stages_by_hook() -> dict[str, frozenset[str]]:
     return stages
 
 
-def _command_texts(run: str) -> list[str]:
-    """The action's own command line plus every repo shell script it reaches.
-
-    A wrapper such as scripts/refresh_branch.sh runs git and pre-commit for the
-    caller, so reading only the action's line would miss the chain it starts.
-    """
-    texts = [run]
-    seen: set[pathlib.Path] = set()
-    index = 0
-    while index < len(texts):
-        for token in _TOKENS.findall(texts[index]):
-            script = REPO_ROOT / token
-            if (token.endswith(".sh") or token.startswith("scripts/")) and script.is_file():
-                if script not in seen:
-                    seen.add(script)
-                    texts.append(read_file_text(script))
-        index += 1
-    return texts
-
-
 def _hook_types(texts: list[str]) -> frozenset[str]:
     """Git hook types one action's commands run, from the git verbs it executes.
 
@@ -383,7 +366,7 @@ def _pre_commit_starts(texts: list[str], stages: dict[str, frozenset[str]], name
         for match in _PRE_COMMIT_RUN.finditer(text):
             tail = text[match.end() :]
             line = tail.splitlines()[0] if tail else ""
-            named = {token for token in _TOKENS.findall(line) if not token.startswith("-")}
+            named = {token for token in COMMAND_TOKENS.findall(line) if not token.startswith("-")}
             unknown = sorted(named - set(stages))
             assert not unknown, (
                 f"{_where(f'name = "{name}"')}: {name} names {unknown} on a pre-commit run "
@@ -405,7 +388,7 @@ def _chain_actions(config: dict[str, object]) -> dict[str, frozenset[str]]:
     roster: dict[str, frozenset[str]] = {}
     for action in _actions(config):
         name = str(action["name"])
-        texts = _command_texts(str(action.get("run", "")))
+        texts = reachable_command_texts(str(action.get("run", "")), REPO_ROOT)
         started = _pre_commit_starts(texts, stages, name)
         for hook_type in _hook_types(texts):
             started |= frozenset(hook_id for hook_id, declared in stages.items() if hook_type in declared)
