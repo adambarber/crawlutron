@@ -44,6 +44,8 @@ _SECRET_NAME_SUBSTRINGS = (
     "apikey",
     "api_key",
     "authorization",
+    "csrf",
+    "xsrf",
     "jwt",
     "code",
     "hmac",

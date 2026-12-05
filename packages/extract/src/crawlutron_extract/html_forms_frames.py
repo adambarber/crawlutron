@@ -5,14 +5,17 @@ srcdoc recursion is delegated to the traversal core, which calls back in here.
 
 from __future__ import annotations
 
-from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.limits import ExtractLimits, cap_attr
+from safe_url.url_redaction import redact_urls_in_text
 
-SECRET_CONTROL_TYPES = frozenset({"hidden", "password"})
+__all__ = ["FormFrameCollector", "is_secret_control_type"]
+
+_SECRET_CONTROL_TYPES = frozenset({"hidden", "password"})
 
 
 def is_secret_control_type(control_type: str) -> bool:
     """True when a control's value must never be copied to caller-visible output."""
-    return (control_type or "").strip().lower() in SECRET_CONTROL_TYPES
+    return (control_type or "").strip().lower() in _SECRET_CONTROL_TYPES
 
 
 class FormFrameCollector:
@@ -28,6 +31,7 @@ class FormFrameCollector:
         self._frames: list[dict] = []
         self._forms_capped = False
         self._fields_capped = False
+        self._frames_capped = False
         self._in_select = False
         self._select_name = ""
         self._select_secret = False
@@ -43,18 +47,27 @@ class FormFrameCollector:
         """True when a field arrived at a full max_fields_per_record ceiling."""
         return self._fields_capped
 
+    @property
+    def frames_capped(self) -> bool:
+        """True when a frame arrived at a full max_frames ceiling."""
+        return self._frames_capped
+
     def _ensure_form(self) -> bool:
         """Start the implicit form that controls outside a <form> land in."""
         if not self._forms:
             return self.add_form({"action": "", "method": "GET", "fields": []})
         return True
 
+    def suppresses_text(self, tag: str, attrs: dict[str, str]) -> bool:
+        """True when the element's body IS a secret, so no text/markdown sink may take it."""
+        return tag == "textarea" and is_secret_control_type(attrs.get("type", ""))
+
     def handle_starttag(self, tag: str, attrs: dict[str, str]) -> None:
         if tag == "form":
             self._handle_form_start(attrs)
         elif tag == "select":
             self._in_select = True
-            self._select_name = attrs.get("name", "")
+            self._select_name = cap_attr(attrs.get("name", ""), self._limits)
             self._select_secret = is_secret_control_type(attrs.get("type", ""))
         elif tag == "option" and self._in_select:
             self._handle_option(attrs)
@@ -73,36 +86,39 @@ class FormFrameCollector:
 
     def handle_data(self, data: str) -> None:
         if self._textarea_field is not None:
-            self._textarea_field["value"] += data
+            collected = self._textarea_field["value"] + data
+            self._textarea_field["value"] = cap_attr(collected, self._limits)
 
     def _handle_option(self, attrs: dict[str, str]) -> None:
         option_type = attrs.get("type", "")
         field: dict = {
-            "type": option_type or "option",
+            "type": cap_attr(option_type or "option", self._limits),
             "name": self._select_name,
             "selected": "true" if attrs.get("selected") is not None else "false",
         }
         if not (self._select_secret or is_secret_control_type(option_type)):
-            field["value"] = attrs.get("value", "")
+            field["value"] = cap_attr(attrs.get("value", ""), self._limits)
         self.add_field(field)
 
     def _handle_form_start(self, attrs: dict[str, str]) -> None:
+        # The action can carry a credential in its query; the one redaction door masks it.
+        action = redact_urls_in_text(attrs.get("action", ""))
         self.add_form(
             {
-                "action": attrs.get("action", ""),
-                "method": attrs.get("method", "GET").upper(),
+                "action": cap_attr(action, self._limits),
+                "method": cap_attr(attrs.get("method", "GET").upper(), self._limits),
                 "fields": [],
             }
         )
 
     def _handle_form_field(self, tag: str, attrs: dict[str, str]) -> None:
         field: dict = {
-            "type": attrs.get("type", ""),
-            "name": attrs.get("name", ""),
+            "type": cap_attr(attrs.get("type", ""), self._limits),
+            "name": cap_attr(attrs.get("name", ""), self._limits),
             "required": "true" if attrs.get("required") is not None else "false",
         }
         if not is_secret_control_type(attrs.get("type", "")):
-            field["value"] = attrs.get("value", "")
+            field["value"] = cap_attr(attrs.get("value", ""), self._limits)
         if not self.add_field(field):
             return
         if tag == "textarea" and "value" in field:
@@ -112,9 +128,9 @@ class FormFrameCollector:
         """Record one frame entry; False when the max_frames ceiling refused it."""
         return self.add_frame(
             {
-                "src": attrs.get("src", ""),
-                "name": attrs.get("name", ""),
-                "sandbox": attrs.get("sandbox", ""),
+                "src": cap_attr(attrs.get("src", ""), self._limits),
+                "name": cap_attr(attrs.get("name", ""), self._limits),
+                "sandbox": cap_attr(attrs.get("sandbox", ""), self._limits),
             }
         )
 
@@ -161,6 +177,7 @@ class FormFrameCollector:
         and srcdoc's nested frames -- enters here, so the ceiling holds once.
         """
         if len(self._frames) >= self._limits.max_frames:
+            self._frames_capped = True
             return False
         self._frames.append(frame)
         return True

@@ -198,6 +198,7 @@ derived from the package's own declarations and checked row for row.
 | `fields_truncated` | a schema record hit `max_fields_per_record` |
 | `format_refused` | the content type has no extraction path |
 | `forms_capped` | forms past `max_forms` were dropped |
+| `frames_capped` | frames past `max_frames` were dropped |
 | `input_refused` | input exceeded `max_input_bytes` |
 | `json_depth_capped` | nesting beyond the JSON depth bound was flattened |
 | `json_depth_refused` | JSON nesting exceeded the parse bound; result is empty |

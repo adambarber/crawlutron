@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from crawlutron.extraction.trees import html_diagnostics
 from safe_url import HostPolicy, NormalizedUrl
 
@@ -55,3 +57,23 @@ def test_hidden_control_without_value_stays_absent():
     controls = _controls('<form><input type="hidden" name="csrf"></form>')
     assert controls[0]["type"] == "hidden"
     assert "value" not in controls[0]
+
+
+def test_form_action_query_secret_is_redacted_from_diagnostics():
+    """A form action's query credential never reaches diagnostics (#1951)."""
+    diagnostics = html_diagnostics(
+        '<form action="/x?csrf=TOK"><input type="hidden" name="a" value="b"></form>', _SOURCE
+    )
+    form = diagnostics["forms"][0]
+    assert form["action"] == "https://example.test/x?csrf=[REDACTED]"
+    assert form["normalized_action"] == "https://example.test/x?csrf=[REDACTED]"
+    assert "TOK" not in json.dumps(diagnostics)
+
+
+def test_form_action_query_without_a_secret_survives_verbatim():
+    """A quiet row: an ordinary action keeps its path and every query value."""
+    diagnostics = html_diagnostics('<form action="/search?q=shoes&page=2"></form>', _SOURCE)
+    action = diagnostics["forms"][0]["action"]
+    assert action.startswith("https://example.test/search?")
+    assert "q=shoes" in action and "page=2" in action
+    assert "REDACTED" not in action

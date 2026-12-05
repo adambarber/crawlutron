@@ -9,8 +9,9 @@ from typing import TypedDict
 
 from crawlutron_extract.html_dom import DOMNode, build_dom
 from crawlutron_extract.html_forms_frames import is_secret_control_type
-from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.limits import ExtractLimits, cap_attr
 from safe_url.normalized_url import NormalizedUrl
+from safe_url.url_redaction import redact_url
 
 Tree = DOMNode
 
@@ -140,13 +141,6 @@ class FrameCollector:
             )
 
 
-def _cap_attr(value: str, limits: ExtractLimits) -> str:
-    """Truncate one attribute value to the per-attribute char cap."""
-    if len(value) > limits.max_attr_chars:
-        return value[: limits.max_attr_chars]
-    return value
-
-
 def frames_from(
     walkable: _Walkable,
     source_url: NormalizedUrl | None = None,
@@ -174,8 +168,8 @@ def frames_from(
             {
                 "url": normalized_url.raw,
                 "normalized_url": normalized_url.raw,
-                "name": _cap_attr(el.get_attribute("name") or "", limits),
-                "title": _cap_attr(el.get_attribute("title") or "", limits),
+                "name": cap_attr(el.get_attribute("name") or "", limits),
+                "title": cap_attr(el.get_attribute("title") or "", limits),
                 "source_url": source_url.raw if source_url is not None else None,
                 "host": frame_host,
                 "is_same_host": bool(frame_host) and frame_host == source_host,
@@ -215,20 +209,20 @@ def forms_from(
             control = {
                 "tag": tag,
                 "type": control_type,
-                "name": _cap_attr(cattrs.get("name", ""), limits),
-                "id": _cap_attr(cattrs.get("id", ""), limits),
+                "name": cap_attr(cattrs.get("name", ""), limits),
+                "id": cap_attr(cattrs.get("id", ""), limits),
             }
             if not is_secret_control_type(control_type):
-                control["value"] = _cap_attr(cattrs.get("value", ""), limits)
+                control["value"] = cap_attr(cattrs.get("value", ""), limits)
             controls.append(control)
         forms.append(
             {
                 "method": (attrs.get("method") or "GET").upper(),
-                "action": normalized_action.raw,
-                "normalized_action": normalized_action.raw,
-                "target": _cap_attr(attrs.get("target", ""), limits),
-                "name": _cap_attr(attrs.get("name", ""), limits),
-                "id": _cap_attr(attrs.get("id", ""), limits),
+                "action": redact_url(normalized_action.raw),
+                "normalized_action": redact_url(normalized_action.raw),
+                "target": cap_attr(attrs.get("target", ""), limits),
+                "name": cap_attr(attrs.get("name", ""), limits),
+                "id": cap_attr(attrs.get("id", ""), limits),
                 "controls": controls,
             }
         )
