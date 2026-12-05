@@ -61,3 +61,20 @@ def test_a_benign_query_keeps_its_value_in_both_url_carriers():
     assert result.markdown == "[link](https://e.test/x?zipcode=90210)"
     assert str(result.links[0]) == "https://e.test/x?zipcode=90210"
     assert "REDACTED" not in json.dumps(_carriers(result))
+
+
+def test_a_relative_href_renders_verbatim_in_markdown():
+    """Most hrefs carry no scheme, so the door must pass them rather than give up (#1948)."""
+    for html, expected in (
+        (b'<a href="/about">l</a>', "[l](/about)"),
+        (b'<a name="top">Jump</a>', "Jump"),
+        (b"<img alt=x>", "![x]()"),
+    ):
+        assert extract(html, "text/html").markdown == expected, html
+
+
+def test_a_relative_url_secret_masks_in_markdown():
+    """A schemeless href still carries pairs, so the free-text door masks them (#1948)."""
+    result = extract(b'<a href="/x?token=TOK">l</a>', "text/html")
+    assert result.markdown == "[l](/x?token=[REDACTED])"
+    assert "TOK" not in json.dumps(_carriers(result))

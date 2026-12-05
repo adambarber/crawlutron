@@ -6,7 +6,6 @@ asks whether a name merely CONTAINS one. One roster, one segmentation, one home.
 
 from __future__ import annotations
 
-import unicodedata
 from enum import StrEnum
 
 __all__ = ["NameSink", "SECRET_NAME_ROSTER", "is_secret_name", "name_segments"]
@@ -85,9 +84,10 @@ _WINDOW_SEGMENTS = 2
 
 
 def _matches_roster(window: str) -> bool:
-    """Whether ``window`` is a roster row, with a non-ASCII character matching any letter.
+    """Whether ``window`` is a roster row, a non-ASCII character matching any letter.
 
-    NFKC folds compatibility forms; a true homoglyph has no fold and cannot be tabled.
+    A true homoglyph has no fold and cannot be tabled, so a near-miss spelling masks
+    rather than slips: over-masking a lookalike name is the fail-closed direction.
     """
     if window.isascii():
         return window in SECRET_NAME_ROSTER
@@ -109,14 +109,10 @@ def _carries_log_word(text: str, word: str) -> bool:
 
 
 def name_segments(name: str) -> tuple[str, ...]:
-    """Split a name into lower-case segments at punctuation and camel humps.
-
-    NFKC runs first, so a fullwidth or superscript spelling is the same name.
-    """
-    folded = unicodedata.normalize("NFKC", name)
+    """Split a name into lower-case segments at punctuation and camel humps."""
     humped = "".join(
-        f"_{char}" if index and char.isupper() and not folded[index - 1].isupper() else char
-        for index, char in enumerate(folded)
+        f"_{char}" if index and char.isupper() and not name[index - 1].isupper() else char
+        for index, char in enumerate(name)
     )
     normalized = humped.lower().replace(".", "_").replace("-", "_").replace("[", "_").replace("]", "_")
     return tuple(segment for segment in normalized.split("_") if segment)

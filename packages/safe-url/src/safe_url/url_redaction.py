@@ -119,7 +119,7 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
             value_end < length
             and text[value_end] != "&"
             and text[value_end] != "#"
-            and not text[value_end].isspace()
+            and not _ends_a_url_span(text[value_end])
         ):
             value_end += 1
         if is_secret_name(unquote(name), sink=sink):
@@ -128,6 +128,37 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
             pieces.append(text[pos:value_end])
         pos = value_end
     return "".join(pieces)
+
+
+_URL_TERMINATORS = frozenset("\"'<>,|`{}\\^")  # never part of a URL, so they end a span
+
+
+def _scheme_run_end(text: str, start: int) -> int:
+    """Index just past a URL scheme's own characters at ``start`` (``start`` when none)."""
+    length = len(text)
+    if not (text[start].isascii() and text[start].isalpha()):
+        return start
+    scan = start + 1
+    while scan < length and text[scan].isascii() and (text[scan].isalnum() or text[scan] in "+.-"):
+        scan += 1
+    return scan
+
+
+def _ends_a_url_span(char: str) -> bool:
+    """True for a character no URL carries unencoded, so a span must stop before it."""
+    return char.isspace() or char in _URL_TERMINATORS or ord(char) < 32 or ord(char) == 127
+
+
+def _starts_a_nested_link(text: str, index: int) -> bool:
+    """True when a complete ``scheme://`` begins at ``index`` inside an existing span.
+
+    A scheme starts at a run boundary, so the backward test keeps the scan linear.
+    """
+    previous = text[index - 1]
+    if previous.isascii() and (previous.isalnum() or previous in "+.-"):
+        return False
+    run_end = _scheme_run_end(text, index)
+    return run_end > index and text[run_end : run_end + 3] == "://" and run_end + 3 < len(text)
 
 
 def redact_urls_in_text(
@@ -147,20 +178,13 @@ def redact_urls_in_text(
     pos = 0
     length = len(text)
     while pos < length:
-        char = text[pos]
-        if not (char.isascii() and char.isalpha()):
-            pieces.append(char)
-            pos += 1
+        run_end = _scheme_run_end(text, pos)
+        if run_end == pos or text[run_end : run_end + 3] != "://" or run_end + 3 >= length:
+            pieces.append(text[pos:run_end] or text[pos])
+            pos = max(run_end, pos + 1)
             continue
-        scan = pos + 1
-        while scan < length and text[scan].isascii() and (text[scan].isalnum() or text[scan] in "+.-"):
-            scan += 1
-        if text[scan : scan + 3] != "://" or scan + 3 >= length:
-            pieces.append(text[pos:scan])
-            pos = scan
-            continue
-        end = scan + 3
-        while end < length and not text[end].isspace():
+        end = run_end + 3
+        while end < length and not _ends_a_url_span(text[end]) and not _starts_a_nested_link(text, end):
             end += 1
         pieces.append(redact_url(text[pos:end], mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
         pos = end

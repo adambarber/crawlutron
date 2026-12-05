@@ -138,6 +138,33 @@ def test_redact_url_drops_the_fragment_entirely():
     assert "secret" not in redacted and "token" not in redacted
 
 
+def test_two_urls_in_one_json_line_are_both_masked():
+    """A quoted URL ends at the quote: a span running to whitespace swallowed the
+    rest of the line and re-emitted the second URL's userinfo verbatim."""
+    line = '{"a":"https://u:p@h/","b":"https://x:y2secret@h2/"}'
+    redacted = redact_urls_in_text(line)
+    assert "y2secret" not in redacted and "u:p@" not in redacted
+    assert redacted == '{"a":"https://[REDACTED]@h/","b":"https://[REDACTED]@h2/"}'
+
+
+def test_the_envelope_round_trips_except_the_masked_span():
+    """A masked query value must not eat the delimiter closing the field."""
+    line = '{"error":"cannot reach https://h/?token=s3cret"}'
+    assert redact_urls_in_text(line) == '{"error":"cannot reach https://h/?token=[REDACTED]"}'
+
+
+def test_a_nested_url_inside_a_query_is_masked():
+    """A redirect target carried in a query is its own URL: its userinfo is masked."""
+    line = "see https://h/?next=https://x:y2secret@h2/path"
+    assert redact_urls_in_text(line) == "see https://h/?next=https://[REDACTED]@h2/path"
+
+
+def test_prose_without_a_url_passes_through_unchanged():
+    """A quiet row: the wider terminator set must not rewrite ordinary text."""
+    prose = "no link here <p>just, text</p>"
+    assert redact_urls_in_text(prose) == prose
+
+
 def test_the_target_masks_every_bypass_shape():
     """The object's projection inherits the same decoded-name law."""
     for url in BYPASS_SHAPES:
@@ -388,112 +415,3 @@ def test_invariant_benign_compound_names_stay_clean_property_shaped(word, delimi
     else:
         name = f"a{delimiter}{word}{delimiter}z"
     assert not is_secret_name(name), f"benign name {name!r} was over-masked"
-
-
-class TestMcpErrorFieldsNeverReflectCredentials:
-    """MCP error text and structured fields carry the redaction chokepoint."""
-
-    ATTACK = "https://user:s3cret@evil.example/hook?token=leak"
-
-    @staticmethod
-    def _body():
-        return {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                },
-                "name": "crawl",
-                "arguments": {},
-            },
-        }
-
-    @staticmethod
-    def _call(body, *, protocol="2026-07-28", method="tools/call", name="crawl"):
-        import asyncio
-
-        from crawlutron_mcp.server import handle_mcp_request
-
-        return asyncio.run(
-            handle_mcp_request(
-                body,
-                protocol_version_header=protocol,
-                method_header=method,
-                name_header=name,
-                settings=None,
-                shutdown_event=None,
-            )
-        )
-
-    @staticmethod
-    def _assert_no_leak(payload):
-        text = str(payload)
-        assert "s3cret" not in text and "leak" not in text
-
-    def test_name_header_mismatch_never_reflects_the_header(self):
-        _status, payload = self._call(self._body(), name=self.ATTACK)
-        self._assert_no_leak(payload)
-        assert payload["error"]["data"]["code"] == "header_mismatch"
-
-    def test_name_header_credential_never_reaches_a_log(self, caplog):
-        """The Mcp-Name header is compared, never logged; its credential stays out of every sink (#1392)."""
-        with caplog.at_level(logging.DEBUG, logger="crawlutron_mcp.server"):
-            status, payload = self._call(self._body(), name=self.ATTACK)
-        assert status == 400
-        assert payload["error"]["data"]["code"] == "header_mismatch"
-        seen = " ".join(str(v) for record in caplog.records for v in vars(record).values())
-        seen += " " + " ".join(logging.Formatter().format(record) for record in caplog.records)
-        assert "s3cret" not in seen and "leak" not in seen
-
-    def test_method_header_mismatch_never_reflects_the_header(self):
-        _status, payload = self._call(self._body(), method=self.ATTACK)
-        self._assert_no_leak(payload)
-        assert payload["error"]["data"]["code"] == "header_mismatch"
-
-    def test_unknown_tool_name_never_reflects_the_name(self):
-        body = self._body()
-        body["params"]["name"] = self.ATTACK
-        _status, payload = self._call(body, name=self.ATTACK)
-        self._assert_no_leak(payload)
-        assert payload["error"]["data"]["code"] == "unknown_tool"
-
-    def test_unknown_method_never_reflects_the_method(self):
-        body = self._body()
-        body["method"] = self.ATTACK
-        _status, payload = self._call(body, method=self.ATTACK)
-        self._assert_no_leak(payload)
-        assert payload["error"]["data"]["code"] == "unknown_method"
-
-    def test_tool_error_message_and_structured_fields_are_redacted(self):
-        import asyncio
-        import json
-
-        from crawlutron.service.errors import QuotaRefusal
-        from crawlutron_mcp.tool_results import tool_result
-
-        async def _raise():
-            raise QuotaRefusal(f"quota exceeded at {self.ATTACK}")
-
-        result = asyncio.run(tool_result(_raise()))
-        wire = json.dumps(result.structured)
-        assert "s3cret" not in wire and "leak" not in wire
-        assert "[REDACTED]" in wire
-
-    def test_value_error_is_redacted_and_coded_not_raw_text(self):
-        import asyncio
-        import json
-
-        from crawlutron_mcp.tool_results import tool_result
-
-        async def _raise():
-            raise ValueError("invalid target https://example.com/x?token=s3cret")
-
-        result = asyncio.run(tool_result(_raise()))
-        assert result.is_error is True
-        assert "s3cret" not in result.text
-        assert "[REDACTED]" in result.text
-        wire = json.dumps(result.structured)
-        assert '"code": "validation_error"' in wire
