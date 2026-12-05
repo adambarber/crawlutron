@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from crawlutron_extract import extract
 
 _UNCLOSED = b'<html><body><textarea type="hidden" name="csrf">tok</body></html>'
@@ -27,6 +29,20 @@ def test_a_void_element_inside_a_secret_textarea_does_not_swallow_the_page():
     assert "after" in result.text
     assert "tok" not in result.text
     assert "secret_text_unclosed" not in result.flags
+
+
+def test_a_homoglyph_control_name_withholds_its_value():
+    """A Cyrillic a in "password" reads as the same name, so the value is withheld (#1948)."""
+    result = extract('<input name="p\u0430ssword" value="hunter2">'.encode(), "text/html")
+    assert result.flags == ["form_value_withheld"]
+    assert "hunter2" not in json.dumps(result.forms)
+
+
+def test_a_non_ascii_name_outside_the_roster_keeps_its_value():
+    """Quiet row: a name that merely is not ASCII is caller-visible data, not a secret (#1948)."""
+    result = extract(b'<input name="nombre" value="Ada">', "text/html")
+    assert result.forms[0]["fields"][0]["value"] == "Ada"
+    assert result.flags == []
 
 
 def test_a_closed_secret_textarea_leaves_surrounding_text_intact():

@@ -51,6 +51,24 @@ def test_a_substring_vocabulary_word_still_masks_inside_a_log_name() -> None:
     assert is_secret_name("deploy.token", sink=NameSink.LOG) is True
 
 
+def test_a_fullwidth_secret_name_is_folded_to_ascii() -> None:
+    """Compatibility forms are the same name: fullwidth letters are not a bypass (#1948)."""
+    fullwidth = "\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44"
+    assert is_secret_name(fullwidth, sink=NameSink.CALLER_VISIBLE) is True
+
+
+def test_a_homoglyph_secret_name_is_secret() -> None:
+    """A lookalike codepoint has no NFKC fold, so it compares as an unknown letter (#1948)."""
+    assert is_secret_name("p\u0430ssword", sink=NameSink.CALLER_VISIBLE) is True
+    assert is_secret_name("p\u0430ssword", sink=NameSink.LOG) is True
+
+
+@pytest.mark.parametrize("name", ["nombre", "\u540d\u524d", "n\u00famero", "zipcode"])
+def test_a_non_ascii_name_outside_the_roster_stays_caller_visible(name: str) -> None:
+    """Quiet row: unknown-letter matching must not withhold every non-ASCII name."""
+    assert is_secret_name(name, sink=NameSink.CALLER_VISIBLE) is False
+
+
 def test_the_roster_covers_every_credential_field_the_door_judges() -> None:
     """The roster and Credential's rotated-secret names are one opinion (#659, #1951)."""
     for name, field in Credential.model_fields.items():
