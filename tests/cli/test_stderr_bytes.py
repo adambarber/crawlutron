@@ -127,6 +127,15 @@ def test_an_error_body_already_ending_in_a_newline_gains_none(monkeypatch):
     assert written == body
 
 
+def test_an_empty_error_body_writes_no_bytes_to_stderr(monkeypatch):
+    """An empty 4xx body is zero bytes on stderr, exactly as an empty 200 body is on stdout."""
+    raw = _ascii_stream(monkeypatch, "stderr")
+    exit_code = _run([DEFAULT_URL], 400, b"")
+    sys.stderr.flush()
+    assert exit_code == EXIT_USAGE
+    assert raw.getvalue() == b""
+
+
 def test_a_bufferless_stderr_receives_the_envelope_as_escaped_text(monkeypatch):
     """A text-only stderr still carries the envelope -- escaped, never a traceback."""
     sink = io.StringIO()
@@ -194,6 +203,30 @@ def test_a_200_response_writes_nothing_to_stderr(monkeypatch):
     assert stderr_raw.getvalue() == b""
 
 
+def test_a_closed_error_stream_still_returns_the_service_refusal_code(monkeypatch):
+    """A closed stderr cannot carry the envelope, but a 4xx must still exit usage, never 1."""
+    sink = io.StringIO()
+    sink.close()
+    monkeypatch.setattr(sys, "stderr", sink)
+    assert _run([DEFAULT_URL], 403, b'{"error":"forbidden"}') == EXIT_USAGE
+
+
+def test_a_closed_error_stream_still_reports_an_internal_failure(monkeypatch):
+    """A closed stderr must not turn the one-line crash report into a crash that exits 1."""
+    sink = io.StringIO()
+    sink.close()
+    monkeypatch.setattr(sys, "stderr", sink)
+    assert _run_transport(httpx.MockTransport(_crash)) == EXIT_INTERNAL
+
+
+def test_a_closed_error_stream_still_returns_usage_when_no_arguments_are_given(monkeypatch):
+    """The help table is a report too: a closed stderr keeps the usage code, never a raise."""
+    sink = io.StringIO()
+    sink.close()
+    monkeypatch.setattr(sys, "stderr", sink)
+    assert main([]) == EXIT_USAGE
+
+
 def test_an_unexpected_failure_exits_internal_and_never_borrows_partial(monkeypatch):
     """A crash is one redacted line and code 70; partial (1) means the SERVICE was partial."""
     raw = _strict_ascii_stream(monkeypatch, "stderr")
@@ -226,9 +259,9 @@ def test_the_help_text_is_pinned_word_for_word_on_the_error_stream(monkeypatch):
         b"usage: crawl <url> [options]\n"
         b"       crawl up --image IMAGE --tag TAG\n"
         b"       crawl service up --image IMAGE --tag TAG\n"
-        b"exit codes: 0 success, 1 partial results, 2 usage, 3 service refused or\n"
-        b"       unreachable, 4 protocol, 5 stdout cannot carry service bytes,\n"
-        b"       70 internal error, 130 interrupted\n"
+        b"exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
+        b"       service rejected (4xx), 3 service refused, 4 protocol, 5 stdout cannot\n"
+        b"       carry service bytes, 70 internal error, 130 interrupted\n"
     )
 
 

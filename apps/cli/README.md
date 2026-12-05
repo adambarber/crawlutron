@@ -23,7 +23,7 @@ table to stderr and exits `2`.
 | ---- | ------- |
 | 0 | success |
 | 1 | the service reported partial results (`--exit-on`) |
-| 2 | usage error (bad flags, unparseable argv) |
+| 2 | usage error (bad flags, unparseable argv), or a request the service rejected (4xx) |
 | 3 | the service refused the request or could not be reached |
 | 4 | protocol error (a body the CLI could not read as the contract says) |
 | 5 | stdout cannot carry the service's bytes (no byte buffer on a text-only sink) |
