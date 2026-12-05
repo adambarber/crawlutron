@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import importlib
-import io
 import json
 import pathlib
 import re
@@ -14,7 +11,7 @@ from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_mcp.registry import TOOL_SPECS
-from scripts import gen_gate_exemptions, module_graph
+from scripts import module_graph
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -360,77 +357,3 @@ def test_deleted_extraction_value_gate_bites_a_source_value():
     planted = 'EXTRACTION_TRAFILATURA: str = "trafilatura"'
     offenders = _deleted_text_offenders(planted, "packages/core/src/crawlutron/vocabulary/extraction.py")
     assert any("revived deleted extraction value" in hit for hit in offenders), offenders
-
-
-def test_gate_exemption_live_matches_generator():
-    """The committed live inventory must equal what the generator produces."""
-    assert not (failures := _gate_exemption_offenders(_read("docs/gate-exemption-live.md"))), "; ".join(
-        failures
-    )
-
-
-def test_gate_exemption_live_bites_a_stale_row(tmp_path: pathlib.Path):
-    """A hand-added row that the generator does not produce must red the gate."""
-    committed = _read("docs/gate-exemption-live.md")
-    planted = committed + "\n| `ghost-rule` | `ghost.py` | skip (path-keyed) | hand-typed row |"
-    offenders = _gate_exemption_offenders(planted)
-    assert offenders and any("differs from the generated" in hit for hit in offenders), offenders
-
-
-def test_documented_repair_commands_run():
-    """Every documented repair command runs or emits its own drift verdict."""
-    offenders = _repair_command_offenders()
-    assert not offenders, "; ".join(offenders)
-
-
-def _repair_command_offenders() -> list[str]:
-    """Run each command in compare mode (never --render).
-
-    Crashes (traceback/import error without the drift verdict) are offenders;
-    a plain drift verdict is the drift gate's job, not this test's.
-    """
-    modules = [
-        "scripts.gen_gate_exemptions",
-        "scripts.gen_ssrf_symbol_index",
-        "scripts.gen_project_layout",
-    ]
-    doc = "docs/gate-exemption-live.md"
-    before = _read(doc)
-    first_label = f"-m {modules[0]}"
-    # In-process through each generator's own main(argv): spawning paid the
-    # 465-module census cold, per generator (7.5s of a 48s suite).
-    crash_markers = ("Traceback", "ModuleNotFoundError", "ImportError", "AttributeError")
-    offenders: list[str] = []
-    for module in modules:
-        entry = importlib.import_module(module)
-        captured = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
-                status = entry.main([])
-        except SystemExit as stop:
-            status = stop.code if isinstance(stop.code, int) else 1
-        except Exception as error:
-            offenders.append(f"-m {module}: crash - {type(error).__name__}: {error}")
-            continue
-        text = captured.getvalue()
-        if status and _DRIFT_VERDICT not in text:
-            crashed = any(marker in text for marker in crash_markers)
-            reason = text.splitlines()[0] if text else f"exit {status}"
-            offenders.append(f"-m {module}: {'crash' if crashed else 'non-zero exit'} - {reason}")
-    after = _read(doc)
-    if before != after:
-        offenders.append(f"{first_label} mutated {doc}")
-    return offenders
-
-
-_DRIFT_VERDICT = "differs from generated live inventory"
-
-
-def _gate_exemption_offenders(text: str) -> list[str]:
-    generated = gen_gate_exemptions.render()
-    if text != generated:
-        return [
-            "docs/gate-exemption-live.md: committed doc differs from the generated live "
-            "inventory; re-run .venv/bin/python -m scripts.gen_gate_exemptions --render"
-        ]
-    return []

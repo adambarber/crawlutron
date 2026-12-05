@@ -3,6 +3,8 @@ agrees with the domain-health table the breaker reads."""
 
 from __future__ import annotations
 
+from typing import get_args
+
 import pytest
 
 from crawlutron.admission.admission import JobAdmissionContext
@@ -14,11 +16,23 @@ from crawlutron.vocabulary.limits import MAX_URL_TRANSIENT_ATTEMPTS
 from crawlutron.vocabulary.taxonomy import (
     DOMAIN_HEALTH_BY_STATUS,
     TRANSIENT_CLASSIFICATIONS,
+    DomainHealth,
+    ResultStatus,
     is_failure_status,
     status_for_classification,
 )
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result
+
+#: The status -> domain-health verdict, pinned here so the production table cannot move it.
+_EXPECTED_DOMAIN_HEALTH: dict[ResultStatus, DomainHealth] = {
+    "success": "success",
+    "blocked": "success",
+    "failed": "failure",
+    "retry_exhausted": "failure",
+    "skipped": "none",
+    "disallowed": "none",
+}
 
 
 def _context() -> JobAdmissionContext:
@@ -68,9 +82,23 @@ async def test_a_success_status_whose_shaping_fails_counts_the_persisted_failure
     assert job.stats["total_failed"] == 1
 
 
-@pytest.mark.parametrize(("status", "health"), DOMAIN_HEALTH_BY_STATUS.items())
+@pytest.mark.parametrize(("status", "health"), _EXPECTED_DOMAIN_HEALTH.items())
+def test_the_domain_health_table_matches_the_pinned_verdict(
+    status: ResultStatus, health: DomainHealth
+) -> None:
+    assert DOMAIN_HEALTH_BY_STATUS[status] == health
+
+
+@pytest.mark.parametrize(("status", "health"), _EXPECTED_DOMAIN_HEALTH.items())
 def test_failure_status_matches_the_domain_health_verdict(status: str, health: str) -> None:
     assert is_failure_status(status) is (health == "failure")
+
+
+def test_the_pinned_verdict_covers_exactly_the_declared_result_statuses() -> None:
+    """A status added to the literal taxonomy must force the pinned table to grow."""
+    declared = set(get_args(ResultStatus))
+    assert set(_EXPECTED_DOMAIN_HEALTH) == declared, "the pinned verdict table drifted from ResultStatus"
+    assert set(DOMAIN_HEALTH_BY_STATUS) == declared, "the production table drifted from ResultStatus"
 
 
 def test_failure_status_of_none_is_false() -> None:

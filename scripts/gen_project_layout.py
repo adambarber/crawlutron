@@ -6,13 +6,20 @@ member appears without a hand-edit, and the gate reds when README drifts.
 
 from __future__ import annotations
 
-from scripts.doc_blocks import fenced_body
-from tests._walk_primitives import workspace_package_dirs
+import pathlib
+import sys
+
+from scripts.doc_blocks import fenced_body, replace_fenced_body
+from tests._walk_primitives import read_file_text, workspace_package_dirs
 from tests.chokepoint_paths import REPO_ROOT
 from utils.paths import import_roots
 
+#: The document whose layout block this generator renders.
+DOC = REPO_ROOT / "README.md"
 HEADER = "## Project layout"
 FENCE = "```"
+#: The one line its compare mode prints when the document block is stale.
+DRIFT_VERDICT = "project layout drifted from the workspace manifest"
 
 #: Root-level entries (note each). Every top-level path that is not a uv member
 #: appears here; set equality with the tree side is enforced by the layout doc test.
@@ -103,12 +110,33 @@ def layout_block(document: str) -> str | None:
     return fenced_body(document, HEADER, FENCE)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Print the rendered block (the gate compares it to README verbatim)."""
-    del argv
-    print(render_layout())
+def render_into(document: str) -> str | None:
+    """The document with its layout block replaced by the rendered layout."""
+    return replace_fenced_body(document, HEADER, FENCE, render_layout())
+
+
+def main(argv: list[str] | None = None, document: pathlib.Path | None = None) -> int:
+    """Print the rendered block, or rewrite the document's block with ``--render``."""
+    path = document or DOC
+    text = read_file_text(path)
+    rendered = render_layout()
+    if "--render" in (argv or []):
+        repaired = render_into(text)
+        if repaired is None:
+            print(f"{path.name}: {HEADER!r} block is missing")
+            return 1
+        if repaired != text:
+            path.write_text(repaired, encoding="utf-8")
+            print(f"rewrote {path.name}")
+        else:
+            print(f"{path.name} is already live")
+        return 0
+    print(rendered)
+    if layout_block(text) != rendered:
+        print(f"{path.name}: {DRIFT_VERDICT}")
+        return 1
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

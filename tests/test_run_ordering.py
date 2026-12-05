@@ -5,8 +5,10 @@ both sides -- the live run and the gate configs -- because an ad-hoc opt-out is 
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shlex
+from typing import Protocol
 
 import pytest
 
@@ -46,7 +48,7 @@ def _seed_pinned_by_argv(argv) -> str | None:
     return None
 
 
-def _effective_argv(pytestconfig: pytest.Config) -> list[str]:
+def _effective_argv(pytestconfig: _OrderConfig) -> list[str]:
     """Every way pytest assembles its command line: argv, PYTEST_ADDOPTS, ini addopts.
     A pin delivered anywhere but argv is invisible to invocation_params.args.
     """
@@ -60,7 +62,46 @@ def _effective_argv(pytestconfig: pytest.Config) -> list[str]:
     return sources
 
 
-def test_this_run_was_randomized(pytestconfig: pytest.Config) -> None:
+@dataclasses.dataclass(frozen=True)
+class _Invocation:
+    """``pytestconfig.invocation_params``, reduced to the field the probe reads."""
+
+    args: tuple[str, ...]
+
+
+class _OrderConfig(Protocol):
+    """Every ``pytest.Config`` surface the live probe reads, and nothing else."""
+
+    @property
+    def invocation_params(self) -> _Invocation: ...
+
+    def getoption(self, name: str, default: object = None) -> object: ...
+
+    def getini(self, name: str) -> object: ...
+
+
+@dataclasses.dataclass(frozen=True)
+class _RunConfig:
+    """One run, described by the three channels a pin can arrive through."""
+
+    seed: str | None = "default"
+    reorganize: bool = True
+    argv: tuple[str, ...] = ()
+    ini_addopts: tuple[str, ...] = ()
+
+    @property
+    def invocation_params(self) -> _Invocation:
+        return _Invocation(self.argv)
+
+    def getoption(self, name: str, default: object = None) -> object:
+        options = {"randomly_seed": self.seed, "randomly_reorganize": self.reorganize}
+        return options.get(name, default)
+
+    def getini(self, name: str) -> object:
+        return list(self.ini_addopts)
+
+
+def test_this_run_was_randomized(pytestconfig: _OrderConfig) -> None:
     """Fail unless the running process is actually varying test order: ``randomly_seed``
     defaults to ``"default"`` when the plugin loads and is absent under `-p no:randomly`,
     and ``randomly_reorganize`` catches `--randomly-dont-reorganize`, which leaves it present.
@@ -88,51 +129,66 @@ def test_this_run_was_randomized(pytestconfig: pytest.Config) -> None:
         )
 
 
-def _gate_refusal(pin) -> str | None:
-    """One pin channel's refusal token, computed the way pytest assembles argv."""
-    argv: list[str] = ["pytest"]
-    if isinstance(pin, tuple) and pin[0] == "env":
-        argv.extend(shlex.split(pin[1]))
-    elif isinstance(pin, str):
-        argv.extend(shlex.split(pin))
-    return _seed_pinned_by_argv(argv)
+def _probe(config: _OrderConfig, monkeypatch: pytest.MonkeyPatch, env_addopts: str | None) -> None:
+    """Run the live probe against ``config`` with PYTEST_ADDOPTS the only ambient channel."""
+    if env_addopts is None:
+        monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    else:
+        monkeypatch.setenv("PYTEST_ADDOPTS", env_addopts)
+    test_this_run_was_randomized(config)
 
 
-def test_numeric_seed_pins_are_seen() -> None:
-    """A fixed numeric seed replays one interleaving as surely as `last` does: the
-    plugin's unset default is a fresh draw, so ANY explicit value pins the order."""
-    for pin in (
-        ("env", "--randomly-seed=12345"),
-        ("env", "--randomly-seed 12345"),
-        "--randomly-seed=12345",
-    ):
-        assert _gate_refusal(pin), f"{pin!r} numeric seed escaped the gate"
+_PINNED_RUNS: tuple[tuple[str, _RunConfig, str | None, str], ...] = (
+    ("numeric seed in PYTEST_ADDOPTS", _RunConfig(), "--randomly-seed=12345", "pinned its order"),
+    ("space-form seed in PYTEST_ADDOPTS", _RunConfig(), "--randomly-seed 12345", "pinned its order"),
+    ("numeric seed in argv", _RunConfig(argv=("--randomly-seed=12345",)), None, "pinned its order"),
+    (
+        "seed inside multi-token ini addopts",
+        _RunConfig(ini_addopts=("--randomly-seed=last", "-x")),
+        None,
+        "pinned its order",
+    ),
+    ("dont-reset-seed flag", _RunConfig(), "--randomly-dont-reset-seed", "pinned its order"),
+    (
+        "dont-reorganize flag",
+        _RunConfig(reorganize=False),
+        "--randomly-dont-reorganize",
+        "order was left as declared",
+    ),
+    ("no random-order plugin", _RunConfig(seed=None), None, "loaded no random-order plugin"),
+)
 
 
-def test_space_form_seed_in_env_is_tokenized_like_pytest_does() -> None:
-    """PYTEST_ADDOPTS is a raw shell-ish string: pytest shlex-splits it before
-    use, so the gate must too — `--randomly-seed 12345` unsplit is one token no
-    matcher branch can see."""
-    assert _gate_refusal(("env", "--randomly-seed 12345")), "space-form seed in PYTEST_ADDOPTS escaped"
+@pytest.mark.parametrize(("label", "config", "env_addopts", "expected"), _PINNED_RUNS)
+def test_a_pinned_run_fails_through_the_live_probe(
+    label: str,
+    config: _RunConfig,
+    env_addopts: str | None,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pin arriving anywhere must red the live probe itself, not a helper beside it."""
+    with pytest.raises(pytest.fail.Exception) as refusal:
+        _probe(config, monkeypatch, env_addopts)
+    assert expected in str(refusal.value), f"{label}: the probe refused without naming the channel"
 
 
-def test_order_pinning_flags_are_seen() -> None:
-    """--randomly-dont-reorganize and --randomly-dont-reset-seed are named bans in
-    AGENTS.md; a smuggled copy must red the gate through any channel."""
-    for flag in ("--randomly-dont-reorganize", "--randomly-dont-reset-seed"):
-        for pin in (("env", flag), flag):
-            assert _gate_refusal(pin), f"{flag} via {pin!r} escaped the gate"
+_ACCEPTED_RUNS: tuple[tuple[str, _RunConfig, str | None], ...] = (
+    ("unset default seed", _RunConfig(), "--randomly-seed=default"),
+    (
+        "originally declared order with unrelated flags",
+        _RunConfig(argv=("-x",), ini_addopts=("-n", "8", "--dist", "worksteal")),
+        "--tb=short",
+    ),
+)
 
 
-def test_list_valued_ini_addopts_pin_is_seen() -> None:
-    """getini returns addopts as a list; a list-typed pin channel must be swept
-    element-wise, not stringified (str(list) breaks the token match)."""
-    assert _gate_refusal("--randomly-seed=last -x"), "multi-token ini addopts pin escaped the gate"
-
-
-def test_default_seed_word_stays_legal() -> None:
-    """--randomly-seed=default is the plugin's own unset form: it must NOT red."""
-    assert _gate_refusal(("env", "--randomly-seed=default")) is None, "--randomly-seed=default wrongly banned"
+@pytest.mark.parametrize(("label", "config", "env_addopts"), _ACCEPTED_RUNS)
+def test_a_freshly_seeded_run_passes_the_live_probe(
+    label: str, config: _RunConfig, env_addopts: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--randomly-seed=default`` is the plugin's own unset form, so it must not red."""
+    _probe(config, monkeypatch, env_addopts)
 
 
 def test_no_enforcement_config_pins_the_order() -> None:
