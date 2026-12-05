@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from html import unescape
 from typing import TypedDict
 
-from crawlutron_extract.html_dom import DOMNode, build_dom
-from crawlutron_extract.html_forms_frames import is_secret_control
+from crawlutron_extract.html_dom import DOMNode, build_dom, is_secret_control
 from crawlutron_extract.limits import ExtractLimits, cap_attr
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import redact_url
@@ -63,7 +62,7 @@ def parse_html_tree(html: str | None) -> tuple[Tree | None, bool]:
         return None, False
     with _parse_tally_lock:
         _parse_tally += 1
-    root, truncated = build_dom(html, ExtractLimits().max_dom_nodes, ExtractLimits().max_dom_depth)
+    root, truncated, _ = build_dom(html, ExtractLimits().max_dom_nodes, ExtractLimits().max_dom_depth)
     if root is not None and root.tag != "html":
         html_root = DOMNode("html", {}, None)
         html_root.add_child(root)

@@ -240,7 +240,7 @@ def extract_records(
         limits = ExtractLimits()
     if isinstance(html, bytes):
         html = html.decode("utf-8", errors="replace")
-    dom, _ = build_dom(html, limits.max_dom_nodes, limits.max_dom_depth)
+    dom, _, value_withheld = build_dom(html, limits.max_dom_nodes, limits.max_dom_depth)
     if dom is None:
         return Extraction(
             quality=Quality.FAILED,
@@ -267,6 +267,8 @@ def extract_records(
     )
     quality = Quality.MEDIUM if records else Quality.LOW
     flags: list = []
+    if value_withheld:
+        flags.append("secret_value_withheld")
     if schema_required_missing:
         flags.append("schema_required_missing")
     if records_truncated:

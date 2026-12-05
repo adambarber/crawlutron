@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from crawlutron_extract.json_door import parse_json
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import redact_url
 
 __all__ = ["MetadataCollector"]
 
@@ -28,6 +30,16 @@ _TWITTER_NAMES = {
 }
 
 _REL_FAVICON = frozenset({"icon", "shortcut icon", "apple-touch-icon"})
+
+#: Metadata keys that hold a URL, derived from the two meta-name maps above.
+_URL_METADATA_KEYS = frozenset(
+    {"canonical_url", "favicon"}
+    | {
+        mapped
+        for mapped in (*_OG_NAMES.values(), *_TWITTER_NAMES.values())
+        if mapped.endswith(("_url", "_image"))
+    }
+)
 
 
 class MetadataCollector:
@@ -165,4 +177,11 @@ class MetadataCollector:
         title = " ".join("".join(self._title_parts).split())
         if title:
             metadata["title"] = title
-        return metadata
+        return {
+            key: (
+                redact_url(value, keep_fragment=True, sink=NameSink.CALLER_VISIBLE)
+                if key in _URL_METADATA_KEYS
+                else value
+            )
+            for key, value in metadata.items()
+        }

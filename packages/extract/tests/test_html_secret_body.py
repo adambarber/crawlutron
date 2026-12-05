@@ -11,7 +11,7 @@ def test_an_unclosed_secret_textarea_reports_the_loss_it_causes():
     """An unclosed textarea swallows the rest as its value, so the caller needs the flag."""
     result = extract(_UNCLOSED, "text/html")
     assert result.text == ""
-    assert result.flags == ["secret_text_unclosed"]
+    assert result.flags == ["form_value_withheld", "secret_text_unclosed"]
 
 
 def test_a_mismatched_end_tag_closes_the_frame_it_names_not_the_topmost_one():

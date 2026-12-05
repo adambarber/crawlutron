@@ -64,7 +64,7 @@ def test_unterminated_predicates_raise():
 def test_huge_dom_respects_max_dom_nodes():
     """A //* over a huge document is bounded by max_dom_nodes via build_dom."""
     many = "".join(f'<p id="{i}">{i}</p>' for i in range(10_000))
-    dom, truncated = build_dom(many, max_nodes=100, max_depth=50)
+    dom, truncated, _ = build_dom(many, max_nodes=100, max_depth=50)
     assert dom is not None
     matched = select(dom, "//*")
     assert len(matched) <= 100

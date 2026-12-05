@@ -327,18 +327,50 @@ def test_schema_empty_selector_declaration_is_refused():
     assert "selector_invalid" in record_refusal.flags
 
 
-def test_schema_text_field_over_a_secret_textarea_sees_the_marker():
-    """A TEXT sink cannot read a secret body: the DOM pass already replaced it (#1948)."""
+def test_schema_text_field_over_a_secret_textarea_omits_the_body():
+    """A TEXT sink cannot read a secret body: the DOM pass drops it (#1948)."""
     html = b'<div class="record"><textarea class="t" name="password">hunter2</textarea></div>'
     result = _extract_schema(html, ".record", _f("t", ".t"))
+    assert result.records == ({"t": ""},)
+
+
+def test_schema_reports_a_withheld_value_on_its_own_channel():
+    """The marker is a flag, never in-band text a caller could confuse with a page (#1951)."""
+    html = b'<div class="record"><textarea class="t" name="password">hunter2</textarea></div>'
+    result = _extract_schema(html, ".record", _f("t", ".t"))
+    assert "secret_value_withheld" in result.flags
+    assert "hunter2" not in str(result.records)
+
+
+def test_schema_a_page_that_literally_says_redacted_is_not_a_withhold():
+    """Quiet row: a literal body is data, and it carries no withhold flag (#1951)."""
+    html = b'<div class="record"><span class="t">[REDACTED]</span></div>'
+    result = _extract_schema(html, ".record", _f("t", ".t"))
     assert result.records == ({"t": "[REDACTED]"},)
+    assert "secret_value_withheld" not in result.flags
 
 
-def test_schema_markdown_field_over_a_secret_textarea_sees_the_marker():
-    """render_markdown re-walks the subtree, so the marker must live in the DOM (#1948)."""
+def test_schema_value_attribute_over_a_secret_input_is_omitted():
+    """An ATTR sink over a withheld value reads no value, and the flag says why (#1951)."""
+    html = (
+        b'<div class="record"><input class="t" type="hidden" name="redirect" value="/step2">'
+        b'<span class="n">note</span></div>'
+    )
+    result = _extract_schema(
+        html,
+        ".record",
+        _f("t", ".t", kind=FieldKind.ATTR, attribute="value"),
+        _f("n", ".n"),
+    )
+    assert result.records == ({"n": "note"},)
+    assert "secret_value_withheld" in result.flags
+
+
+def test_schema_markdown_field_over_a_secret_textarea_renders_no_body():
+    """render_markdown re-walks the subtree, so the omission must live in the DOM (#1948)."""
     html = b'<div class="record"><textarea class="m" name="token">hunter2</textarea></div>'
     result = _extract_schema(html, ".record", _f("m", ".m", kind=FieldKind.MARKDOWN))
-    assert result.records == ({"m": "[REDACTED]"},)
+    assert "hunter2" not in str(result.records)
 
 
 def test_schema_markdown_field_over_a_benign_textarea_renders_verbatim():

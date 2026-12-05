@@ -5,8 +5,9 @@ srcdoc recursion is delegated to the traversal core, which calls back in here.
 
 from __future__ import annotations
 
-from crawlutron_extract.html_dom import is_secret_by_type, is_secret_control
+from crawlutron_extract.html_dom import is_secret_control
 from crawlutron_extract.limits import ExtractLimits, cap_attr
+from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import redact_urls_in_text
 
 __all__ = ["FormFrameCollector"]
@@ -29,9 +30,10 @@ class FormFrameCollector:
         self._in_select = False
         self._select_name = ""
         self._select_secret = False
-        self._select_secret_type = False
-        self._value_withheld_by_name = False
+        self._value_withheld = False
         self._textarea_field: dict | None = None
+        self._option_field: dict | None = None
+        self._option_has_value_attr = False
 
     @property
     def forms_capped(self) -> bool:
@@ -49,9 +51,9 @@ class FormFrameCollector:
         return self._frames_capped
 
     @property
-    def value_withheld_by_name(self) -> bool:
-        """True when a value was dropped because the control's NAME is a secret marker."""
-        return self._value_withheld_by_name
+    def value_withheld(self) -> bool:
+        """True when a value was withheld, by the control's name or by its declared type."""
+        return self._value_withheld
 
     def _ensure_form(self) -> bool:
         """Start the implicit form that controls outside a <form> land in."""
@@ -60,8 +62,14 @@ class FormFrameCollector:
         return True
 
     def suppresses_text(self, tag: str, attrs: dict[str, str]) -> bool:
-        """True when the element's body IS a secret, so no text/markdown sink may take it."""
-        return tag == "textarea" and is_secret_control(attrs)
+        """True when the element's body IS the value, so no text/markdown sink may take it.
+
+        A value-less option submits its text as its value, so a secret select's
+        option text is withheld exactly like a secret textarea's body (#1951).
+        """
+        if tag == "textarea":
+            return is_secret_control(attrs)
+        return tag == "option" and self._in_select and (self._select_secret or is_secret_control(attrs))
 
     def handle_starttag(self, tag: str, attrs: dict[str, str]) -> None:
         if tag == "form":
@@ -70,7 +78,6 @@ class FormFrameCollector:
             self._in_select = True
             self._select_name = cap_attr(attrs.get("name", ""), self._limits)
             self._select_secret = is_secret_control(attrs)
-            self._select_secret_type = is_secret_by_type(attrs)
         elif tag == "option" and self._in_select:
             self._handle_option(attrs)
         elif tag in ("input", "button", "textarea"):
@@ -81,33 +88,48 @@ class FormFrameCollector:
     def handle_endtag(self, tag: str) -> None:
         if tag == "textarea":
             self._textarea_field = None
-        elif tag == "select":
+        elif tag in ("option", "select"):
+            self._option_field = None
+        if tag == "select":
             self._in_select = False
             self._select_name = ""
             self._select_secret = False
-            self._select_secret_type = False
 
     def handle_data(self, data: str) -> None:
+        self._accumulate_option_text(data)
         if self._textarea_field is not None:
             collected = self._textarea_field["value"] + data
             self._textarea_field["value"] = cap_attr(collected, self._limits)
 
+    def _accumulate_option_text(self, data: str) -> None:
+        """A value-less option's text IS its submitted value, so the text is the value."""
+        if self._option_field is None or self._option_has_value_attr:
+            return
+        collected = self._option_field["value"] + data
+        self._option_field["value"] = cap_attr(collected, self._limits)
+
     def _handle_option(self, attrs: dict[str, str]) -> None:
         option_type = attrs.get("type", "")
+        self._option_field = None
+        self._option_has_value_attr = False
         field: dict = {
             "type": cap_attr(option_type or "option", self._limits),
             "name": self._select_name,
             "selected": "true" if attrs.get("selected") is not None else "false",
         }
-        if not (self._select_secret or is_secret_control(attrs)):
+        if self._select_secret or is_secret_control(attrs):
+            self._value_withheld = True
+        else:
             field["value"] = cap_attr(attrs.get("value", ""), self._limits)
-        elif not (self._select_secret_type or is_secret_by_type(attrs)):
-            self._value_withheld_by_name = True
+            self._option_field = field
+            self._option_has_value_attr = "value" in attrs
         self.add_field(field)
 
     def _handle_form_start(self, attrs: dict[str, str]) -> None:
         # Caller-visible field: the action takes the door WITHOUT log escaping (log sinks keep it).
-        action = redact_urls_in_text(attrs.get("action", ""), escape_controls=False)
+        action = redact_urls_in_text(
+            attrs.get("action", ""), escape_controls=False, sink=NameSink.CALLER_VISIBLE
+        )
         self.add_form(
             {
                 "action": cap_attr(action, self._limits),
@@ -127,14 +149,16 @@ class FormFrameCollector:
             field["value"] = cap_attr(attrs.get("value", ""), self._limits)
         if not self.add_field(field):
             return
-        if secret and not is_secret_by_type(attrs):
-            self._value_withheld_by_name = True
+        if secret:
+            self._value_withheld = True
         if tag == "textarea" and "value" in field:
             self._textarea_field = field
 
     def handle_frame_start(self, attrs: dict[str, str]) -> bool:
         """Record one frame entry; False when the max_frames ceiling refused it."""
-        source = redact_urls_in_text(attrs.get("src", ""), escape_controls=False, keep_fragment=True)
+        source = redact_urls_in_text(
+            attrs.get("src", ""), escape_controls=False, keep_fragment=True, sink=NameSink.CALLER_VISIBLE
+        )
         return self.add_frame(
             {
                 "src": cap_attr(source, self._limits),

@@ -12,6 +12,7 @@ import pytest
 from crawlutron.models.webhook_target import WebhookTarget
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
+from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import is_secret_name, redact_url, redact_urls_in_text
 from tests._host_assert import host_of
 from tests._log_payloads import emitted
@@ -69,8 +70,23 @@ def test_a_clean_url_survives_unchanged():
     ids=str,
 )
 def test_secret_name_covers_the_extended_vocabulary(name):
-    """The secret-name vocabulary covers authorization/jwt/code/hmac/credentials (#1533)."""
+    """The log vocabulary covers authorization/jwt/code/hmac/credentials (#1533)."""
     assert is_secret_name(name) is True
+
+
+def test_a_log_word_matched_inside_a_longer_name_is_not_a_caller_visible_secret():
+    """ "zipcode" contains "code": a log line masks it, a caller-visible field keeps it (#1951)."""
+    assert is_secret_name("zipcode") is True
+    assert is_secret_name("zipcode", sink=NameSink.CALLER_VISIBLE) is False
+    assert redact_url("https://e.test/e?zipcode=90210") == "https://e.test/e?zipcode=[REDACTED]"
+    caller_visible = redact_url("https://e.test/e?zipcode=90210", sink=NameSink.CALLER_VISIBLE)
+    assert caller_visible == "https://e.test/e?zipcode=90210"
+
+
+def test_a_kept_fragment_has_its_own_secret_pairs_masked():
+    """A fragment is a query too: keeping it must not keep its credential (#1951)."""
+    kept = redact_url("https://e.test/x#access_token=TOK&view=map", keep_fragment=True)
+    assert kept == "https://e.test/x#access_token=[REDACTED]&view=map"
 
 
 @pytest.mark.parametrize("name", ["csrf", "xsrf"], ids=str)
@@ -252,6 +268,9 @@ def test_redaction_vocabulary_covers_credential_secret_fields():
         if not is_secret:
             continue
         assert is_secret_name(name), f"Credential secret field {name!r} is not redaction vocabulary"
+        assert is_secret_name(name, sink=NameSink.CALLER_VISIBLE), (
+            f"Credential secret field {name!r} is not caller-visible vocabulary"
+        )
 
 
 # Probe-derived #662 matrix: leaking compounds must MASK, benign stay CLEAN.

@@ -26,7 +26,7 @@ def _load_corpus() -> list[tuple[str, str, list[str]]]:
 @pytest.mark.parametrize("html,xpath,expected", _load_corpus())
 def test_xpath_matches_golden_corpus(html: str, xpath: str, expected: list[str]) -> None:
     """Every corpus triple evaluates to the lxml-computed expected value."""
-    dom, _ = build_dom(html, 1000, 50)
+    dom, _, _ = build_dom(html, 1000, 50)
     assert dom is not None
     if xpath.strip().endswith("/text()") or "/@" in xpath:
         got = select_values(dom, xpath)
@@ -37,7 +37,7 @@ def test_xpath_matches_golden_corpus(html: str, xpath: str, expected: list[str])
 
 def test_selector_outside_grammar_raises() -> None:
     """Any expression outside the grammar raises SelectorError."""
-    dom, _ = build_dom("<p>x</p>", 1000, 50)
+    dom, _, _ = build_dom("<p>x</p>", 1000, 50)
     assert dom is not None
     for bad in [
         "//following-sibling::p",
@@ -52,7 +52,7 @@ def test_selector_outside_grammar_raises() -> None:
 
 def test_selector_matching_nothing_returns_empty() -> None:
     """A selector that matches nothing yields an empty list, never a raise."""
-    dom, _ = build_dom("<p>x</p>", 1000, 50)
+    dom, _, _ = build_dom("<p>x</p>", 1000, 50)
     assert dom is not None
     assert select(dom, "//span") == []
     assert select_values(dom, "//span/text()") == []
