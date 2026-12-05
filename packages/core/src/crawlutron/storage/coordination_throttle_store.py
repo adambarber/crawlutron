@@ -156,7 +156,8 @@ class CoordinationThrottleStore(CoordinationStore):
                         "WHERE kind = ? AND bucket_key = ?",
                         (now, _KEY_VERIFY_KIND, bucket_key),
                     )
-            return cooldown_until > now, cooldown_until
+            # A non-finite expiry fails CLOSED: only a provably elapsed cooldown admits.
+            return not (cooldown_until <= now), cooldown_until
 
     def record_key_failure(
         self,

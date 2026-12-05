@@ -9,6 +9,8 @@ from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, Throttle, Throttled
 from tests._clocks import arrange_clock
 
 VICTIM = "ck_0123456789abcdef.victim"
+#: A wall-epoch instant: the shared store compares persisted stamps in this domain.
+_WALL = 1_700_000_000.0
 _FLOODS = (1023, 1024, 1025, 2048, 2100)
 
 
@@ -72,7 +74,7 @@ def test_anonymous_budget_holds_after_the_cooldown_flood() -> None:
 
 def test_shared_store_cooldown_survives_anonymous_flood(tmp_path) -> None:
     """Kills mutant: a shared-store namespace collision between the two ladders."""
-    _state, clock = arrange_clock(start=100.0)
+    _state, clock = arrange_clock(start=_WALL)
     throttle = Throttle(clock=clock, wall_clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
     try:
         _arm_cooldown(throttle)

@@ -6,12 +6,15 @@ wall-epoch stamps: a monotonic origin from a dead boot cannot reinterpret them.
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from crawlutron.service.errors import KeyVerifyThrottled
+from crawlutron.storage.coordination_throttle_store import CoordinationThrottleStore
 from crawlutron.storage.safe_db import txn_read
 from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, Throttle, Throttled
 from tests._clocks import arrange_clock
@@ -84,16 +87,16 @@ def test_the_persisted_cooldown_is_stamped_in_the_wall_domain(tmp_path: Path) ->
 def test_the_default_wall_clock_persists_a_wall_stamp(tmp_path: Path) -> None:
     """No injected clock: the production default must already persist the wall domain.
 
-    A monotonic default stamps a boot-relative number here, so the wall-epoch floor
-    separates the shipped default from any rebound one-word mutation.
+    The band excludes both a near-zero boot origin and a nanosecond-scale reading.
     """
     db = tmp_path / "default.db"
     throttle = Throttle(shared_db_path=db)
     try:
         _arm_cooldown(throttle)
         stamped = _persisted_cooldown(throttle, _SECRET)
-        assert stamped > 1_000_000_000.0, (
-            f"persisted cooldown {stamped} is boot-relative, not a wall-epoch stamp"
+        # Wall-epoch seconds fall in 2001..5138; boot seconds and monotonic_ns do not.
+        assert 1_000_000_000.0 < stamped < 100_000_000_000.0, (
+            f"persisted cooldown {stamped} is outside the wall-epoch band"
         )
     finally:
         throttle.unbind_shared_db()
@@ -201,5 +204,45 @@ def test_a_reservation_expires_on_the_process_monotonic_timeline(tmp_path: Path)
         throttle.check_anon(_REMOTE)
         after = _stored_bucket(throttle, "anonymous", _REMOTE)[1]
         assert after > granted, "the reservation outlived its window: the store never saw the request"
+    finally:
+        throttle.unbind_shared_db()
+
+
+def _seed_nan_expiry(db: Path, bucket_key: str) -> None:
+    """Write the one cell no clock can order: an expiry only ``float`` reads as nan."""
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "INSERT INTO coordination_throttle_buckets (kind, bucket_key, window_started, "
+            "count, failures, cooldown_until, max_failures, touched_at) "
+            "VALUES ('key_verify', ?, 0.0, 0, 0, 'nan', 0, 0.0)",
+            (bucket_key,),
+        )
+        conn.commit()
+
+
+def test_a_nan_cooldown_expiry_cools_instead_of_admitting(tmp_path: Path) -> None:
+    """An expiry no finite clock can order fails CLOSED: unknown keeps the bucket cooling.
+
+    A nan never round-trips through SQLite, so an uninterpretable cell is the only way to
+    reach the compare; the door guard below stops a degenerate clock before it gets there.
+    """
+    db = tmp_path / "nan-expiry.db"
+    ledger = CoordinationThrottleStore(db)
+    try:
+        _seed_nan_expiry(db, "nan-expiry")
+        cooling, until = ledger.check_key_bucket("nan-expiry", now=_WALL)
+        assert cooling, f"an expiry of {until!r} admitted the request"
+    finally:
+        ledger.close()
+
+
+def test_a_non_finite_wall_clock_refuses_instead_of_binding_a_stamp(tmp_path: Path) -> None:
+    """A nan wall reading raises at the door, so no non-finite stamp reaches the store."""
+    db = tmp_path / "nan-clock.db"
+    throttle = Throttle(wall_clock=lambda: float("nan"), shared_db_path=db)
+    try:
+        with pytest.raises(ValueError, match="finite wall-epoch"):
+            throttle.check_anon(_REMOTE)
+        assert throttle.residence() == 0, "a non-finite reading minted a bucket"
     finally:
         throttle.unbind_shared_db()

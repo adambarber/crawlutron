@@ -7,6 +7,7 @@ the ledger fails closed at its cap. Residuals: proxy collapse and IPv6 /64 rotat
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -85,6 +86,14 @@ class _Reservation:
 
 def _throttled() -> DomainError:
     return KeyVerifyThrottled()
+
+
+def _wall_now(read: Callable[[], float]) -> float:
+    """Read the wall clock, refusing a stamp no persisted comparison can order."""
+    now = read()
+    if not math.isfinite(now):
+        raise ValueError(f"throttle wall clock must be a finite wall-epoch instant, got {now!r}")
+    return now
 
 
 class Throttle(MeterLedger):
@@ -213,7 +222,7 @@ class Throttle(MeterLedger):
         store = self._require_store()
         granted, _, res = store.reserve_anonymous(
             key,
-            now=self._wall_clock(),
+            now=_wall_now(self._wall_clock),
             window_seconds=_ANON_WINDOW,
             max_requests=ANON_MAX_REQUESTS,
         )
@@ -257,7 +266,7 @@ class Throttle(MeterLedger):
         store = self._store
         if store is not None:
             # The persisted cooldown is shared across boots: wall against wall.
-            cooling, _ = store.check_key_bucket(key, now=self._wall_clock())
+            cooling, _ = store.check_key_bucket(key, now=_wall_now(self._wall_clock))
             if cooling:
                 self._trip_kv()
             return
@@ -280,7 +289,7 @@ class Throttle(MeterLedger):
         if self._store is not None:
             self._store.record_key_failure(
                 key,
-                now=self._wall_clock(),
+                now=_wall_now(self._wall_clock),
                 max_failures=max_failures,
                 failure_window_seconds=_KV_WINDOW,
                 cooldown_seconds=_KV_COOLDOWN,
