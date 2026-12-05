@@ -42,4 +42,8 @@ for root in "$service_root"/packages/*/src/; do
     export PYTHONPATH="${root%/}${PYTHONPATH:+:$PYTHONPATH}"
 done
 
+# The fan-out child is killed at this wall and this door owns the default;
+# a caller's value still wins. hardstand must not declare the key a second time.
+export GATE_FANOUT_WALL_SECONDS="${GATE_FANOUT_WALL_SECONDS:-420}"
+
 exec "$@"

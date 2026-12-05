@@ -14,12 +14,6 @@ base_branch = "main"
 # the child's CWD = the workspace), so tool-resolution via shutil.which and
 # bare `python`/`git` find the venv's tools (#557).
 PATH = ".venv/bin:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
-# The pre-commit fan-out kills every gate child at 60s; the full battery now
-# runs ~70-100s warm on a loaded host, so the default is BELOW the work it
-# guards. hardstand forwards only the keys named in an action's `env`, so this
-# key is declared here AND named by every action: declaring it alone fails
-# config validation and breaks `hardstand list` and every `run`.
-GATE_FANOUT_WALL_SECONDS = "420"
 # Workspace source packages first so hardstand exec/run resolves the workspace
 # tree, not the shared venv's editable install pointing at the main checkout.
 PYTHONPATH = "packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src"
@@ -76,7 +70,7 @@ run = ".venv/bin/pre-commit install --hook-type commit-msg --hook-type pre-commi
 [[actions]]
 name = "status"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "60s"
 # Branch, ahead/behind, dirty files, recent commits: the four reads an agent
 # otherwise assembles by hand and can mis-order.
@@ -85,7 +79,7 @@ run = "git status --short --branch && git log --oneline -3"
 [[actions]]
 name = "sync"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "180s"
 # Absorb main before starting and after it moves. A dirty tree makes rebase
 # refuse rather than clobber -- that refusal is the point.
@@ -94,19 +88,19 @@ run = "git fetch origin && git rebase origin/main"
 [[actions]]
 name = "gates"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "480s"
 # THE admission control: every hook in .pre-commit-config.yaml, including the
 # full randomized battery. Replaces eleven separate tool invocations. The
 # configuration is read from the repo, so this never drifts from CI. The budget
-# sits ABOVE the 420s fan-out wall on purpose: a shorter one kills the action
+# sits ABOVE the door's fan-out wall on purpose: a shorter one kills the action
 # before the wall can name a hung gate child.
 run = ".venv/bin/pre-commit run --all-files"
 
 [[actions]]
 name = "verify"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "240s"
 # The pre-push truth, in one command: measure coverage with the battery, then
 # hold it to the global floor and the per-package floors. Refreshing the
@@ -118,7 +112,7 @@ run = ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report= && .venv/bin
 [[actions]]
 name = "push"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "300s"
 # Deliver: refresh the measurement, hold both floors, then publish the branch.
 # verify runs INSIDE push because a commit invalidates `.coverage`; pushing
@@ -130,7 +124,7 @@ run = ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report= && .venv/bin
 [[actions]]
 name = "refresh"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "600s"
 # THE delivery lane's whole stop-point in one action: absorb main, regenerate
 # the two generated documents, commit them, then re-measure coverage and hold
@@ -144,7 +138,7 @@ run = "bash scripts/refresh_branch.sh"
 [[actions]]
 name = "publish"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "600s"
 # refresh + push in one action, for a lane that has been cleared to deliver.
 # The push is `--force-with-lease`, which refuses when the remote moved under
@@ -155,71 +149,71 @@ run = "bash scripts/refresh_branch.sh && git push --force-with-lease origin HEAD
 [[actions]]
 name = "commit"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "480s"
 # #1213: the message is read from .git/ so no tracking artifact or .gitignore
 # surface is added. The battery runs INSIDE the hook chain, so this action's
-# budget covers the battery plus every static gate; it sits above the 420s
+# budget covers the battery plus every static gate; it sits above the door's
 # fan-out wall so the wall, not the action, names a hung child. Being above the
-# wall is not a relaxed gate: the wall still kills the child at 420s.
+# wall is not a relaxed gate: the wall still kills the child at its own bound.
 run = 'git commit -F "$(git rev-parse --git-dir)/commit-message"'
 
 [[actions]]
 name = "pytest"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "240s"
 run = ".venv/bin/python -m pytest"
 
 [[actions]]
 name = "pytest-fast"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "240s"
 run = ".venv/bin/python -m pytest -q"
 
 [[actions]]
 name = "ruff"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "30s"
 run = ".venv/bin/ruff check"
 
 [[actions]]
 name = "mypy"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "120s"
 run = ".venv/bin/mypy"
 
 [[actions]]
 name = "basedpyright"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "120s"
 run = ".venv/bin/basedpyright --pythonpath .venv/bin/python"
 
 # `lint` and `typecheck` are the single-gate doors by hook id, named by
 # AGENTS.md and the onboarding skill. They still run through the hook runner,
 # and gate_fanout starts EVERY gate child (battery included) on the first
-# invocation, so their budgets sit above the 420s wall exactly like `gates`.
+# invocation, so their budgets sit above the door's wall exactly like `gates`.
 
 [[actions]]
 name = "lint"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "480s"
 run = ".venv/bin/pre-commit run ruff --all-files"
 
 [[actions]]
 name = "typecheck"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 timeout = "480s"
 run = ".venv/bin/pre-commit run mypy --all-files"
 
 [[actions]]
 name = "shell"
 kind = "exec"
-env = ["PATH", "PYTHONPATH", "GATE_FANOUT_WALL_SECONDS"]
+env = ["PATH", "PYTHONPATH"]
 run = "bash"

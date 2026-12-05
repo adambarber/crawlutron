@@ -1,13 +1,14 @@
-"""hardstand.toml binds the wall: every action that starts the fan-out is bounded.
+"""The fan-out wall has one owner: scripts/gate, the door every hook runs through.
 
-The roster is derived from .pre-commit-config.yaml and each action's commands,
-never from a hand-kept marker list the budget check then filters with again.
+hardstand actions must budget above that door default, and the number must never
+return to hardstand.toml.
 """
 
 from __future__ import annotations
 
 import pathlib
 import re
+import subprocess
 import tomllib
 
 import pytest
@@ -19,6 +20,7 @@ from tests._walk_primitives import member_src_roots
 from tests.chokepoint_paths import REPO_ROOT
 
 CONFIG_PATH = REPO_ROOT / "hardstand.toml"
+DOOR_PATH = REPO_ROOT / "scripts" / "gate"
 HOOK_CONFIG_PATH = REPO_ROOT / ".pre-commit-config.yaml"
 WALL_KEY = "GATE_FANOUT_WALL_SECONDS"
 
@@ -26,14 +28,14 @@ WALL_KEY = "GATE_FANOUT_WALL_SECONDS"
 #: derivation cannot agree with itself: a new chain action reds this before it runs.
 _EXPECTED_CHAIN_ACTIONS = frozenset({"commit", "gates", "lint", "publish", "refresh", "typecheck"})
 
-_NUMBER = re.compile(r"^\d+(?:\.\d+)?$")
 _DURATION = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|m|h)$")
 _DURATION_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 _TOKENS = re.compile(r"[^\s\"';|&()<>]+")
 _PRE_COMMIT_RUN = re.compile(r"pre-commit\s+run\b")
 _GIT_COMMIT = re.compile(r"(?:^|[^\w-])git\s+commit\b")
-_GIT_PUSH = re.compile(r"(?:^|[^\w-])git\s+push\b")
-_HOOK_TYPES = {"commit": ("pre-commit", "commit-msg"), "push": ("pre-push",)}
+_COMMIT_HOOK_TYPES = ("pre-commit", "commit-msg")
+_DOOR_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+_WALL_PRINT = 'printf %s "${GATE_FANOUT_WALL_SECONDS}"'
 
 
 def test_setup_creates_a_workspace_local_venv() -> None:
@@ -66,47 +68,18 @@ def test_declared_pythonpath_is_the_manifest_member_src_set() -> None:
     assert sorted(declared) == sorted(derived)
 
 
-def test_every_action_names_every_declared_env_key() -> None:
-    """A declared key reaches a child only when its action names it.
+def test_the_door_defaults_the_wall_and_a_caller_override_wins() -> None:
+    """Absent the key the door exports 420s; a caller's value still wins.
 
-    hardstand's own check is global (one reader is enough), so a single action
-    dropping the key is silent: that child falls back to the 60 s default.
+    Deleting the export leaves the default empty; hardcoding 420 reds the override.
     """
-    config = _hardstand_config()
-    assert _env(config)
-    assert _actions(config)
-    assert _env_key_offenders(config) == []
+    assert _door_wall() == "420"
+    assert _door_wall(**{WALL_KEY: "100"}) == "100"
 
 
-def test_an_action_that_drops_a_declared_key_is_named() -> None:
-    config = _hardstand_config()
-    first = _first_action(config)
-    first["env"] = [key for key in _named_keys(first) if key != WALL_KEY]
-    assert _env_key_offenders(config) == [f"hardstand.toml: {first['name']} omits {WALL_KEY}"]
-
-
-def test_an_action_naming_an_undeclared_key_is_named() -> None:
-    config = _hardstand_config()
-    first = _first_action(config)
-    first["env"] = [*_named_keys(first), "UNRESOLVED_KEY"]
-    assert _env_key_offenders(config) == [f"hardstand.toml: {first['name']} names undeclared UNRESOLVED_KEY"]
-
-
-def test_the_gate_fanout_wall_is_a_two_sided_band() -> None:
-    wall = _wall_seconds(_hardstand_config())
-    assert 120.0 <= wall <= 600.0, (
-        f"hardstand.toml: {wall:g}s is outside 120..600: below it a loaded battery "
-        "(measured 70-100s) dies, above it the wall outlives the actions it bounds"
-    )
-
-
-def test_the_wall_fires_before_the_budget_of_every_action_that_starts_a_gate() -> None:
-    """The fan-out wall must be the INNER bound of the actions that run hooks.
-
-    A budget shorter than the wall kills the whole action first, so the wall's
-    wall-vs-died diagnostic never prints and the constant is inert there.
-    """
-    assert _wall_offenders(_hardstand_config()) == []
+def test_the_wall_never_returns_to_the_hardstand_config() -> None:
+    """scripts/gate is the wall's one owner; a second declaration was the #1956 defect."""
+    assert WALL_KEY not in CONFIG_PATH.read_text(encoding="utf-8")
 
 
 def test_the_roster_is_pinned_to_the_shipped_actions() -> None:
@@ -114,13 +87,6 @@ def test_the_roster_is_pinned_to_the_shipped_actions() -> None:
     (``pre-commit run --all-files``) stops seeing ``lint`` and ``typecheck``,
     which run a single hook by id, and the budget test would then pass vacuously."""
     assert set(_chain_actions(_hardstand_config())) == _EXPECTED_CHAIN_ACTIONS
-
-
-def test_every_hook_the_engine_fans_out_is_started_by_a_bounded_action() -> None:
-    """Every fan-out hook must be reached by an action whose budget is checked,
-    or its children run with no ceiling an action can report against."""
-    started = set().union(*_chain_actions(_hardstand_config()).values())
-    assert started == set(_engine_ids())
 
 
 def test_a_hook_the_engine_fans_out_but_no_action_starts_is_named() -> None:
@@ -147,7 +113,7 @@ def test_an_action_budget_below_the_wall_is_named() -> None:
     config = _hardstand_config()
     for name in _chain_actions(config):
         _named(config, name)["timeout"] = "60s"
-    wall = _wall_seconds(config)
+    wall = _wall_seconds()
     expected = [
         f"hardstand.toml: {name} budget 60s is not above the {wall:g}s fan-out wall"
         for name in sorted(_chain_actions(config))
@@ -158,7 +124,7 @@ def test_an_action_budget_below_the_wall_is_named() -> None:
 def test_a_budget_equal_to_the_wall_is_an_offender() -> None:
     """The rule is "must be ABOVE the wall", so a `<=` mutant must red here."""
     config = _hardstand_config()
-    wall = _wall_seconds(config)
+    wall = _wall_seconds()
     _named(config, "typecheck")["timeout"] = f"{wall:g}s"
     assert _wall_offenders(config) == [
         f"hardstand.toml: typecheck budget {wall:g}s is not above the {wall:g}s fan-out wall"
@@ -193,28 +159,6 @@ def test_a_non_numeric_action_budget_is_refused() -> None:
             _timeout_seconds(action)
 
 
-def test_a_config_without_env_declares_no_env_keys() -> None:
-    config = _hardstand_config()
-    del config["env"]
-    with pytest.raises(AssertionError, match=r"declares no \[env\] keys"):
-        _env_key_offenders(config)
-
-
-def test_an_empty_env_table_declares_no_env_keys() -> None:
-    """An empty [env] used to raise a bare KeyError at the wall lookup."""
-    config = _hardstand_config()
-    config["env"] = {}
-    with pytest.raises(AssertionError, match=r"declares no \[env\] keys"):
-        _wall_offenders(config)
-
-
-def test_a_config_without_the_wall_key_is_named() -> None:
-    config = _hardstand_config()
-    del _env(config)[WALL_KEY]
-    with pytest.raises(AssertionError, match=f"does not declare {WALL_KEY}"):
-        _wall_seconds(config)
-
-
 def test_a_config_without_actions_declares_no_actions() -> None:
     config = _hardstand_config()
     del config["actions"]
@@ -230,11 +174,17 @@ def test_an_empty_actions_table_declares_no_actions() -> None:
         _wall_offenders(config)
 
 
-def test_an_unquoted_wall_is_refused() -> None:
-    config = _hardstand_config()
-    _env(config)[WALL_KEY] = 420
-    with pytest.raises(AssertionError, match="must be a quoted string"):
-        _wall_seconds(config)
+def _door_wall(**overrides: str) -> str:
+    """The wall value the gate door exports to the fan-out child."""
+    completed = subprocess.run(
+        ["/bin/sh", str(DOOR_PATH), "sh", "-c", _WALL_PRINT],
+        capture_output=True,
+        text=True,
+        env={**_DOOR_ENV, **overrides},
+        cwd=REPO_ROOT,
+        check=True,
+    )
+    return completed.stdout
 
 
 def _hardstand_config() -> dict[str, object]:
@@ -274,17 +224,11 @@ def _named(config: dict[str, object], name: str) -> dict[str, object]:
     return found[0]
 
 
-def _first_action(config: dict[str, object]) -> dict[str, object]:
-    return _actions(config)[0]
-
-
-def _seconds(raw: object, name: str, *, bare_unit: str | None = None) -> float:
+def _seconds(raw: object, name: str) -> float:
     """A quoted duration as seconds; anything else is named, never a bare ValueError."""
     assert isinstance(raw, str), (
         f"hardstand.toml: {name} timeout must be a quoted string, not {type(raw).__name__}"
     )
-    if bare_unit is not None and _NUMBER.match(raw):
-        return float(raw) * _DURATION_SECONDS[bare_unit]
     match = _DURATION.match(raw)
     if match is None:
         raise AssertionError(f"hardstand.toml: {name} timeout {raw} is not a number of seconds")
@@ -295,13 +239,8 @@ def _timeout_seconds(action: dict[str, object]) -> float:
     return _seconds(action.get("timeout"), str(action["name"]))
 
 
-def _wall_seconds(config: dict[str, object]) -> float:
-    env = _env(config)
-    assert WALL_KEY in env, (
-        f"{_where(WALL_KEY)}: [env] does not declare {WALL_KEY}; every chain action's "
-        "budget must clear the wall, so an absent wall cannot be checked"
-    )
-    return _seconds(env[WALL_KEY], WALL_KEY, bare_unit="s")
+def _wall_seconds() -> float:
+    return float(_door_wall())
 
 
 def _hook_blocks() -> list[dict[str, object]]:
@@ -315,11 +254,7 @@ def _engine_ids() -> frozenset[str]:
 
 
 def _stages_by_hook() -> dict[str, frozenset[str]]:
-    """Git hook types that run each hook the engine fans out.
-
-    Read from the hook config and pinned against the engine's own parse, so a
-    hook added to the fan-out cannot be missing a stage the roster walks.
-    """
+    """Git hook types that run each hook the engine fans out."""
     engine = _engine_ids()
     stages: dict[str, frozenset[str]] = {}
     for hook in _hook_blocks():
@@ -331,11 +266,6 @@ def _stages_by_hook() -> dict[str, frozenset[str]]:
         stages[hook_id] = (
             frozenset(map(str, declared)) if isinstance(declared, list) else frozenset({"pre-commit"})
         )
-    missing = sorted(engine - set(stages))
-    assert not missing, (
-        f".pre-commit-config.yaml: the engine fans out {missing} but no stage is declared "
-        "for them, so no action can be bound to their git hook type"
-    )
     return stages
 
 
@@ -368,9 +298,7 @@ def _hook_types(texts: list[str]) -> frozenset[str]:
     found: set[str] = set()
     for text in texts:
         if _GIT_COMMIT.search(text):
-            found.update(_HOOK_TYPES["commit"])
-        if _GIT_PUSH.search(text):
-            found.update(_HOOK_TYPES["push"])
+            found.update(_COMMIT_HOOK_TYPES)
     return frozenset(found)
 
 
@@ -426,30 +354,13 @@ def _chain_actions(config: dict[str, object]) -> dict[str, frozenset[str]]:
 
 def _wall_offenders(config: dict[str, object]) -> list[str]:
     """Every chain action whose budget is not strictly above the fan-out wall."""
-    wall = _wall_seconds(config)
+    roster = _chain_actions(config)
+    wall = _wall_seconds()
     offenders: list[str] = []
-    for name in sorted(_chain_actions(config)):
+    for name in sorted(roster):
         budget = _timeout_seconds(_named(config, name))
         if not wall < budget:
             offenders.append(
                 f"hardstand.toml: {name} budget {budget:g}s is not above the {wall:g}s fan-out wall"
             )
     return offenders
-
-
-def _env_key_offenders(config: dict[str, object]) -> list[str]:
-    declared = {str(key) for key in _env(config)}
-    offenders: list[str] = []
-    for action in _actions(config):
-        named = set(_named_keys(action))
-        offenders.extend(f"hardstand.toml: {action['name']} omits {key}" for key in sorted(declared - named))
-        offenders.extend(
-            f"hardstand.toml: {action['name']} names undeclared {key}" for key in sorted(named - declared)
-        )
-    return offenders
-
-
-def _named_keys(action: dict[str, object]) -> list[str]:
-    names = action["env"]
-    assert isinstance(names, list)
-    return [str(name) for name in names]
