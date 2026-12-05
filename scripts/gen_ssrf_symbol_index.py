@@ -329,9 +329,12 @@ def main(argv: list[str]) -> int:
         print(f"rewrote {DOC}")
         return 0
     print(render_index(text))
-    for offender in offenders:
-        print(offender)
-    return 1 if offenders else 0
+    if offenders:
+        print(f"{DOC.name}: symbol index does not resolve against the live tree")
+        for offender in offenders:
+            print(offender)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
-import importlib
-import io
 import json
+import os
 import pathlib
 import re
-from collections.abc import Callable
 from functools import lru_cache
+
+import pytest
 
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
@@ -18,6 +17,12 @@ from crawlutron_mcp.registry import TOOL_SPECS
 from scripts import gen_gate_exemptions, module_graph
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
+from tests.invariants._repair_generators import (
+    GENERATORS,
+    generator_offenders,
+    repair_command_offenders,
+    verdict_for,
+)
 
 _CLASSIFICATION_COUNT_CLAIMS = (
     re.compile(r"\b(\d+)\s+crawl\s+classifications\b"),
@@ -378,74 +383,36 @@ def test_gate_exemption_live_bites_a_stale_row(tmp_path: pathlib.Path):
     assert offenders and any("differs from the generated" in hit for hit in offenders), offenders
 
 
-def test_documented_repair_commands_run():
-    """Every documented repair command runs or emits its own drift verdict."""
-    offenders = _repair_command_offenders()
+def test_documented_repair_commands_run(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every documented repair command runs or emits its own drift verdict, on a copy."""
+    live = {document: (REPO_ROOT / document).read_bytes() for _, document, _ in GENERATORS}
+    offenders = repair_command_offenders(monkeypatch, tmp_path)
     assert not offenders, "; ".join(offenders)
-
-
-#: Each documented repair command and the one document its compare mode must not touch.
-_REPAIR_GENERATORS: tuple[tuple[str, str], ...] = (
-    ("scripts.gen_gate_exemptions", "docs/gate-exemption-live.md"),
-    ("scripts.gen_ssrf_symbol_index", "docs/architecture-ssrf.md"),
-    ("scripts.gen_project_layout", "README.md"),
-)
-
-_DRIFT_VERDICT = "differs from generated live inventory"
-
-_CRASH_MARKERS = ("Traceback", "ModuleNotFoundError", "ImportError", "AttributeError")
-
-
-def _generator_offenders(
-    module: str, entry: Callable[[list[str]], int], document: str, path: pathlib.Path
-) -> list[str]:
-    """Run one generator in compare mode: a crash or a write to ``path`` is an offender."""
-    before = path.read_bytes() if path.exists() else None
-    offenders: list[str] = []
-    captured = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
-            status = entry([])
-    except SystemExit as stop:
-        status = stop.code if isinstance(stop.code, int) else 1
-    except Exception as error:
-        status = None
-        offenders.append(f"-m {module}: crash - {type(error).__name__}: {error}")
-    if status is not None:
-        text = captured.getvalue()
-        if status and _DRIFT_VERDICT not in text:
-            crashed = any(marker in text for marker in _CRASH_MARKERS)
-            reason = text.splitlines()[0] if text else f"exit {status}"
-            offenders.append(f"-m {module}: {'crash' if crashed else 'non-zero exit'} - {reason}")
-    if (path.read_bytes() if path.exists() else None) != before:
-        offenders.append(f"-m {module} wrote {document} in compare mode")
-    return offenders
-
-
-def _repair_command_offenders() -> list[str]:
-    """Run every documented repair command in compare mode (never ``--render``).
-
-    A crash or a rewrite is an offender; a plain drift verdict belongs to the drift gate.
-    """
-    offenders: list[str] = []
-    for module, document in _REPAIR_GENERATORS:
-        entry = importlib.import_module(module).main
-        offenders.extend(_generator_offenders(module, entry, document, REPO_ROOT / document))
-    return offenders
+    touched = [document for document, before in live.items() if (REPO_ROOT / document).read_bytes() != before]
+    assert not touched, f"a compare-mode generator rewrote the live tree: {touched}"
 
 
 def test_the_repair_gate_bites_a_generator_that_rewrites_its_document(tmp_path: pathlib.Path) -> None:
-    """A compare-mode run that changes its document must red, not pass silently."""
+    """A compare-mode run that changes its document or rewrites it identically must red."""
     doc = tmp_path / "doc.md"
     doc.write_text("generated\n", encoding="utf-8")
+    os.utime(doc, (0, 0))
 
     def writing(argv: list[str]) -> int:
         del argv
         doc.write_text("rewritten\n", encoding="utf-8")
         return 0
 
-    offenders = _generator_offenders("fake.gen", writing, "doc.md", doc)
+    offenders = generator_offenders("fake.gen", writing, "doc.md", doc, verdict_for("README.md"))
     assert offenders == ["-m fake.gen wrote doc.md in compare mode"], offenders
+
+    def touching(argv: list[str]) -> int:
+        del argv
+        doc.write_text(doc.read_text(encoding="utf-8"), encoding="utf-8")
+        return 0
+
+    touched = generator_offenders("fake.gen", touching, "doc.md", doc, verdict_for("README.md"))
+    assert touched == ["-m fake.gen wrote doc.md in compare mode"], touched
 
 
 def test_the_repair_gate_stays_quiet_when_a_generator_only_prints(tmp_path: pathlib.Path) -> None:
@@ -458,12 +425,56 @@ def test_the_repair_gate_stays_quiet_when_a_generator_only_prints(tmp_path: path
         print("doc.md matches the generated live inventory")
         return 0
 
-    assert _generator_offenders("fake.gen", printing, "doc.md", doc) == []
+    assert generator_offenders("fake.gen", printing, "doc.md", doc, verdict_for("README.md")) == []
+
+
+def test_the_repair_gate_reads_each_generators_own_verdict(tmp_path: pathlib.Path) -> None:
+    """One generator's verdict string must not excuse another generator's exit 1."""
+    doc = tmp_path / "doc.md"
+    doc.write_text("generated\n", encoding="utf-8")
+
+    def exempting(argv: list[str]) -> int:
+        del argv
+        print("gate-exemption-live.md: committed doc differs from generated live inventory")
+        return 1
+
+    expected = (
+        "-m fake.gen: non-zero exit without its drift verdict - "
+        "gate-exemption-live.md: committed doc differs from generated live inventory"
+    )
+    layout = verdict_for("README.md")
+    assert generator_offenders("fake.gen", exempting, "doc.md", doc, layout) == [expected]
+    assert (
+        generator_offenders("fake.gen", exempting, "doc.md", doc, verdict_for("docs/gate-exemption-live.md"))
+        == []
+    )
+
+
+def test_the_repair_gate_tells_a_crash_from_a_verdict_less_exit(tmp_path: pathlib.Path) -> None:
+    """A crash and a silent exit both exit 1, so the message must name which one happened."""
+    doc = tmp_path / "doc.md"
+    doc.write_text("generated\n", encoding="utf-8")
+
+    def crashing(argv: list[str]) -> int:
+        del argv
+        raise ValueError("boom")
+
+    def silent(argv: list[str]) -> int:
+        del argv
+        return 2
+
+    verdict = verdict_for("README.md")
+    assert generator_offenders("fake.gen", crashing, "doc.md", doc, verdict) == [
+        "-m fake.gen: crash - ValueError: boom"
+    ]
+    assert generator_offenders("fake.gen", silent, "doc.md", doc, verdict) == [
+        "-m fake.gen: non-zero exit without its drift verdict - silent, status 2"
+    ]
 
 
 def test_every_documented_generator_names_a_document_that_exists() -> None:
     """A doc typo would otherwise make the before/after comparison watch nothing."""
-    missing = [document for _, document in _REPAIR_GENERATORS if not (REPO_ROOT / document).is_file()]
+    missing = [document for _, document, _ in GENERATORS if not (REPO_ROOT / document).is_file()]
     assert not missing, f"repair-command table names documents that do not exist: {missing}"
 
 

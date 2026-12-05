@@ -7,10 +7,12 @@ member appears without a hand-edit, and the gate reds when README drifts.
 from __future__ import annotations
 
 from scripts.doc_blocks import fenced_body
-from tests._walk_primitives import workspace_package_dirs
+from tests._walk_primitives import read_file_text, workspace_package_dirs
 from tests.chokepoint_paths import REPO_ROOT
 from utils.paths import import_roots
 
+#: The document whose layout block this generator renders.
+DOC = REPO_ROOT / "README.md"
 HEADER = "## Project layout"
 FENCE = "```"
 
@@ -104,9 +106,13 @@ def layout_block(document: str) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the rendered block (the gate compares it to README verbatim)."""
+    """Print the rendered block, then the drift verdict when the document disagrees."""
     del argv
-    print(render_layout())
+    rendered = render_layout()
+    print(rendered)
+    if layout_block(read_file_text(DOC)) != rendered:
+        print(f"{DOC.name}: project layout drifted from the workspace manifest")
+        return 1
     return 0
 
 
