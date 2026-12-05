@@ -6,6 +6,8 @@ import pathlib
 import sys
 import tomllib
 
+import pytest
+
 from tests._walk_primitives import member_import_names, member_src_roots, prepend_member_roots
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -54,11 +56,6 @@ def test_the_session_guard_reports_a_foreign_module_origin() -> None:
             sys.modules["crawlutron"] = original
 
 
-def _hardstand_config() -> dict[str, object]:
-    with (REPO_ROOT / "hardstand.toml").open("rb") as handle:
-        return tomllib.load(handle)
-
-
 def test_setup_creates_a_workspace_local_venv() -> None:
     setup = _hardstand_config()["setup"]
     assert isinstance(setup, list)
@@ -96,50 +93,119 @@ def test_every_action_names_every_declared_env_key() -> None:
     hardstand's own check is global (one reader is enough), so a single action
     dropping the key is silent: that child falls back to the 60 s default.
     """
-    assert _env_key_offenders(_hardstand_config()) == []
+    config = _hardstand_config()
+    assert config["env"], "hardstand.toml declares no [env] keys"
+    assert _actions(config), "hardstand.toml declares no [[actions]]"
+    assert _env_key_offenders(config) == []
 
 
 def test_an_action_that_drops_a_declared_key_is_named() -> None:
     config = _hardstand_config()
     first = _first_action(config)
     first["env"] = [key for key in _named_keys(first) if key != "GATE_FANOUT_WALL_SECONDS"]
-    assert _env_key_offenders(config) == [f"{first['name']} omits GATE_FANOUT_WALL_SECONDS"]
+    assert _env_key_offenders(config) == [f"hardstand.toml: {first['name']} omits GATE_FANOUT_WALL_SECONDS"]
 
 
 def test_an_action_naming_an_undeclared_key_is_named() -> None:
     config = _hardstand_config()
     first = _first_action(config)
     first["env"] = [*_named_keys(first), "UNRESOLVED_KEY"]
-    assert _env_key_offenders(config) == [f"{first['name']} names undeclared UNRESOLVED_KEY"]
+    assert _env_key_offenders(config) == [f"hardstand.toml: {first['name']} names undeclared UNRESOLVED_KEY"]
 
 
 def test_the_gate_fanout_wall_is_a_two_sided_band() -> None:
-    env = _hardstand_config()["env"]
-    assert isinstance(env, dict)
-    wall = float(str(env["GATE_FANOUT_WALL_SECONDS"]))
+    wall = _wall_seconds(_hardstand_config())
     assert 120.0 <= wall <= 600.0, (
-        f"{wall}s is outside the band: below it a loaded battery dies, above it the wall is off"
+        f"hardstand.toml: {wall:g}s is outside 120..600: below it a loaded battery "
+        "(measured 70-100s) dies, above it the wall outlives the actions it bounds"
     )
 
 
-def _first_action(config: dict[str, object]) -> dict[str, object]:
+def test_the_wall_fires_before_the_budget_of_every_action_that_starts_a_gate() -> None:
+    """The fan-out wall must be the INNER bound of the actions that run hooks.
+
+    A budget shorter than the wall kills the whole action first, so the wall's
+    wall-vs-died diagnostic never prints and the constant is inert there.
+    """
+    config = _hardstand_config()
+    chain = [action for action in _actions(config) if _starts_hook_chain(action)]
+    assert chain, "no action starts the hook chain: the marker list has drifted"
+    assert _wall_offenders(config) == []
+
+
+def test_an_action_budget_below_the_wall_is_named() -> None:
+    config = _hardstand_config()
+    gates = next(action for action in _actions(config) if action["name"] == "gates")
+    gates["timeout"] = "240s"
+    assert _wall_offenders(config) == [
+        f"hardstand.toml: gates budget 240s is not above the {_wall_seconds(config):g}s fan-out wall"
+    ]
+
+
+def test_an_unquoted_wall_is_refused() -> None:
+    config = _hardstand_config()
+    env = config["env"]
+    assert isinstance(env, dict)
+    env["GATE_FANOUT_WALL_SECONDS"] = 420
+    with pytest.raises(AssertionError, match="must be a quoted string"):
+        _wall_seconds(config)
+
+
+def _hardstand_config() -> dict[str, object]:
+    with (REPO_ROOT / "hardstand.toml").open("rb") as handle:
+        return tomllib.load(handle)
+
+
+def _actions(config: dict[str, object]) -> list[dict[str, object]]:
     actions = config["actions"]
     assert isinstance(actions, list)
-    return actions[0]
+    return [action for action in actions if isinstance(action, dict)]
+
+
+def _first_action(config: dict[str, object]) -> dict[str, object]:
+    return _actions(config)[0]
+
+
+def _wall_seconds(config: dict[str, object]) -> float:
+    env = config["env"]
+    assert isinstance(env, dict)
+    raw = env["GATE_FANOUT_WALL_SECONDS"]
+    assert isinstance(raw, str), (
+        f"hardstand.toml: GATE_FANOUT_WALL_SECONDS must be a quoted string, not {type(raw).__name__}"
+    )
+    return float(raw)
+
+
+def _timeout_seconds(action: dict[str, object]) -> float:
+    return float(str(action["timeout"]).removesuffix("s"))
+
+
+def _starts_hook_chain(action: dict[str, object]) -> bool:
+    run = str(action["run"])
+    return any(marker in run for marker in _HOOK_CHAIN_MARKERS)
+
+
+def _wall_offenders(config: dict[str, object]) -> list[str]:
+    wall = _wall_seconds(config)
+    return [
+        f"hardstand.toml: {action['name']} budget {_timeout_seconds(action):g}s is not "
+        f"above the {wall:g}s fan-out wall"
+        for action in _actions(config)
+        if _starts_hook_chain(action) and not wall < _timeout_seconds(action)
+    ]
 
 
 def _env_key_offenders(config: dict[str, object]) -> list[str]:
     env = config["env"]
-    actions = config["actions"]
     assert isinstance(env, dict)
-    assert isinstance(actions, list)
     declared = {str(key) for key in env}
     offenders: list[str] = []
-    for action in actions:
-        assert isinstance(action, dict)
+    for action in _actions(config):
         named = set(_named_keys(action))
-        offenders.extend(f"{action['name']} omits {key}" for key in sorted(declared - named))
-        offenders.extend(f"{action['name']} names undeclared {key}" for key in sorted(named - declared))
+        offenders.extend(f"hardstand.toml: {action['name']} omits {key}" for key in sorted(declared - named))
+        offenders.extend(
+            f"hardstand.toml: {action['name']} names undeclared {key}" for key in sorted(named - declared)
+        )
     return offenders
 
 
@@ -147,6 +213,9 @@ def _named_keys(action: dict[str, object]) -> list[str]:
     names = action["env"]
     assert isinstance(names, list)
     return [str(name) for name in names]
+
+
+_HOOK_CHAIN_MARKERS = ("pre-commit run --all-files", "git commit", "refresh_branch.sh")
 
 
 def _package_roots() -> tuple[str, ...]:
