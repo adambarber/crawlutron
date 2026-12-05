@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.html_forms_frames import FormFrameCollector
 
@@ -76,11 +78,21 @@ def test_iframe_sandbox_stored():
     assert result.frames[0]["sandbox"] == "allow-scripts"
 
 
-def test_iframe_srcdoc_stored():
-    """iframe srcdoc attribute is recorded."""
+def test_iframe_srcdoc_is_not_carried_raw():
+    """The raw srcdoc sub-document is not recorded; its nested text still arrives."""
     html = b'<iframe srcdoc="<p>inline</p>"></iframe>'
     result = extract(html, "text/html")
-    assert result.frames[0]["srcdoc"] == "<p>inline</p>"
+    assert "srcdoc" not in result.frames[0]
+    assert "inline" in result.text
+
+
+def test_secret_control_inside_srcdoc_never_reaches_output():
+    """A hidden control inside srcdoc is redacted from every result carrier."""
+    html = b'<iframe srcdoc="<input type=hidden name=csrf value=TOK>"></iframe>'
+    result = extract(html, "text/html")
+    for carrier in (result.frames, result.forms, result.text, result.markdown):
+        assert "TOK" not in json.dumps(carrier)
+    assert result.forms[0]["fields"][0] == {"type": "hidden", "name": "csrf", "required": "false"}
 
 
 def test_srcdoc_recursion_within_cap():
@@ -304,6 +316,31 @@ def test_hidden_control_mixed_case_and_whitespace_is_dropped():
     """Secret-type matching ignores case and surrounding whitespace (#1940)."""
     field = _field_from_html(b'<input type=" Hidden " name="csrf" value="S3CRET">')
     assert "value" not in field
+
+
+def test_select_secret_type_drops_option_values():
+    """A select declared hidden drops every option value from its fields."""
+    result = extract(b'<select type="hidden"><option value="TOK">a</option></select>', "text/html")
+    assert result.forms[0]["fields"][0] == {"type": "option", "name": "", "selected": "false"}
+
+
+def test_option_secret_type_drops_its_value():
+    """An option declared hidden drops its value and carries its own type."""
+    result = extract(b'<select><option type="hidden" value="TOK">a</option></select>', "text/html")
+    assert result.forms[0]["fields"][0] == {"type": "hidden", "name": "", "selected": "false"}
+
+
+def test_plain_select_keeps_option_value():
+    """A plain select still carries its option values (quiet row)."""
+    result = extract(b'<select><option value="OK">a</option></select>', "text/html")
+    assert result.forms[0]["fields"][0]["value"] == "OK"
+
+
+def test_select_inside_boilerplate_resets_after_close():
+    """A select closed inside <nav> does not adopt a later orphan option."""
+    html = b'<nav><select name="n"></select></nav><option value="TOK">orphan</option>'
+    result = extract(html, "text/html")
+    assert result.forms == []
 
 
 def test_text_and_email_controls_keep_value():

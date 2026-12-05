@@ -30,6 +30,7 @@ class FormFrameCollector:
         self._fields_capped = False
         self._in_select = False
         self._select_name = ""
+        self._select_secret = False
         self._textarea_field: dict | None = None
 
     @property
@@ -54,19 +55,13 @@ class FormFrameCollector:
         elif tag == "select":
             self._in_select = True
             self._select_name = attrs.get("name", "")
+            self._select_secret = is_secret_control_type(attrs.get("type", ""))
         elif tag == "option" and self._in_select:
-            self.add_field(
-                {
-                    "type": "option",
-                    "name": self._select_name,
-                    "value": attrs.get("value", ""),
-                    "selected": "true" if attrs.get("selected") is not None else "false",
-                }
-            )
+            self._handle_option(attrs)
         elif tag in ("input", "button", "textarea"):
             self._handle_form_field(tag, attrs)
         elif tag in ("iframe", "frame"):
-            self._handle_frame_start(attrs)
+            self.handle_frame_start(attrs)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "textarea":
@@ -74,10 +69,22 @@ class FormFrameCollector:
         elif tag == "select":
             self._in_select = False
             self._select_name = ""
+            self._select_secret = False
 
     def handle_data(self, data: str) -> None:
         if self._textarea_field is not None:
             self._textarea_field["value"] += data
+
+    def _handle_option(self, attrs: dict[str, str]) -> None:
+        option_type = attrs.get("type", "")
+        field: dict = {
+            "type": option_type or "option",
+            "name": self._select_name,
+            "selected": "true" if attrs.get("selected") is not None else "false",
+        }
+        if not (self._select_secret or is_secret_control_type(option_type)):
+            field["value"] = attrs.get("value", "")
+        self.add_field(field)
 
     def _handle_form_start(self, attrs: dict[str, str]) -> None:
         self.add_form(
@@ -101,11 +108,11 @@ class FormFrameCollector:
         if tag == "textarea" and "value" in field:
             self._textarea_field = field
 
-    def _handle_frame_start(self, attrs: dict[str, str]) -> None:
-        self.add_frame(
+    def handle_frame_start(self, attrs: dict[str, str]) -> bool:
+        """Record one frame entry; False when the max_frames ceiling refused it."""
+        return self.add_frame(
             {
                 "src": attrs.get("src", ""),
-                "srcdoc": attrs.get("srcdoc", ""),
                 "name": attrs.get("name", ""),
                 "sandbox": attrs.get("sandbox", ""),
             }
