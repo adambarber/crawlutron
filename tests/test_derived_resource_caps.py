@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import re
 import types
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ import pytest
 import crawlutron.runtime.pressure_sizing as rp
 import crawlutron.runtime.resource_budget as rb
 from crawlutron.config.settings import CrawlerSettings
+from tests._walk_primitives import read_file_text
+from tests.chokepoint_paths import REPO_ROOT
 
 _GIB = 1024**3
 
@@ -25,6 +28,21 @@ _GIB = 1024**3
 _WEIGHT_FLOOR = 64 * 1024 * 1024
 _WEIGHT_DEFAULT = 700 * 1024 * 1024
 _WEIGHT_CAP = 4 * 1024 * 1024 * 1024
+
+#: The operator docs that state a browser fleet size on a known host (#1925).
+_FLEET_DOCS = ("README.md", ".env.example", "apps/service/Dockerfile")
+
+#: The shared fleet sentence each copy must carry, with its two measured numbers.
+_FLEET_PROBE = re.compile(
+    r"Measured on a 64 GiB / 32-core host: (\d+) renderers with one worker, (\d+) each with four workers"
+)
+
+#: Single-number copies of the same fact, each with the memory size it describes.
+_SINGLE_CLAIMS: tuple[tuple[str, re.Pattern[str], int], ...] = (
+    ("README.md", re.compile(r"~(\d+) on 64 GiB / 32 cores"), 64 * _GIB),
+    ("README.md", re.compile(r"CPU-derived; (\d+) at 3 GiB"), 3 * _GIB),
+    (".env.example", re.compile(r"\b(\d+) instances at the compose file's 3g mem_limit"), 3 * _GIB),
+)
 
 
 @dataclass
@@ -140,6 +158,45 @@ def test_a_non_finite_weight_is_refused(browser_ram_weight: Callable[[str], None
     """An unrepresentable weight falls back rather than becoming a float in an int slot."""
     browser_ram_weight(raw)
     assert rb.BROWSER_RSS_BYTES == _WEIGHT_DEFAULT
+
+
+def _prose(text: str) -> str:
+    """A document's comment and quote markers stripped, its whitespace collapsed."""
+    unmarked = " ".join(line.lstrip("#> \t") for line in text.splitlines())
+    return " ".join(unmarked.split())
+
+
+def _stated(doc: str, probe: re.Pattern[str]) -> tuple[tuple[int, ...], ...]:
+    """Every copy of a numeric claim in this doc, as the numbers it states; empty when absent."""
+    path = REPO_ROOT / doc
+    if not path.is_file():
+        return ()
+    prose = _prose(read_file_text(path))
+    return tuple(tuple(int(group) for group in match.groups()) for match in probe.finditer(prose))
+
+
+def _fleet_size(monkeypatch: pytest.MonkeyPatch, workers: int, ram_bytes: int = 64 * _GIB) -> int:
+    """The per-process browser pool this host derives for this fleet size."""
+    monkeypatch.delenv("CRAWLUTRON_BROWSER_POOL_SIZE", raising=False)
+    monkeypatch.setenv("CRAWLUTRON_WORKERS", str(workers))
+    return rp.derive_browser_pool_size(ram_bytes)
+
+
+def test_the_operator_docs_state_the_derived_fleet_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every copy of the fleet-size claim is the derivation, never the multiply story (#1925)."""
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    size_one, size_four = _fleet_size(monkeypatch, 1), _fleet_size(monkeypatch, 4)
+    assert (size_one, size_four) == (46, 11)
+    claims: list[tuple[str, re.Pattern[str], tuple[int, ...]]] = [
+        (doc, _FLEET_PROBE, (size_one, size_four)) for doc in _FLEET_DOCS
+    ]
+    claims.extend((doc, probe, (_fleet_size(monkeypatch, 1, ram),)) for doc, probe, ram in _SINGLE_CLAIMS)
+    wrong: list[str] = []
+    for doc, probe, expected in claims:
+        stated = _stated(doc, probe)
+        if stated != (expected,):
+            wrong.append(f"{doc} states {stated or 'no copy of'} the claim; the derivation says {expected}")
+    assert not wrong, "operator docs disagree with derive_browser_pool_size():\n  " + "\n  ".join(wrong)
 
 
 def test_a_big_host_grows_the_browser_pool_past_four(monkeypatch: pytest.MonkeyPatch) -> None:

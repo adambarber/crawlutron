@@ -7,6 +7,7 @@ shape a client sees is asserted, not a helper's return value.
 from __future__ import annotations
 
 import io
+import json
 import runpy
 import sys
 from functools import partial
@@ -66,25 +67,48 @@ async def test_the_loop_refuses_an_unparseable_body(monkeypatch) -> None:
     out = _scripted(monkeypatch, "not json at all\n")
     assert await serve(_EchoTransport()) == 0
     response = out.getvalue().strip()
+    body = cast("dict[str, JsonValue]", json.loads(response))
     assert str(INVALID_REQUEST) in response
     assert "Invalid JSON-RPC request" in response
+    assert "id" in body, f"an undetectable id is reported as null, never dropped: {body}"
+    assert body["id"] is None
 
 
 @pytest.mark.parametrize(
     ("body", "code"),
     [
-        ({"jsonrpc": "2.0", "method": "tools/list"}, INVALID_REQUEST),
         ({"jsonrpc": "2.0", "id": True, "method": "tools/list"}, INVALID_REQUEST),
         ({"jsonrpc": "2.0", "id": 3.5, "method": "tools/list"}, INVALID_REQUEST),
         ({"jsonrpc": "2.0", "id": 4, "method": "resources/list"}, METHOD_NOT_FOUND),
+        ({"jsonrpc": "2.0", "id": None, "method": "tools/list"}, INVALID_REQUEST),
     ],
 )
-async def test_dispatch_refuses_a_missing_id_or_unknown_method(body, code) -> None:
+async def test_dispatch_refuses_an_invalid_id_or_unknown_method(body, code) -> None:
     """Both refusals are protocol-level: no transport call, the code names the class."""
     response = await dispatch(cast("dict[str, JsonValue]", body), _EchoTransport())
+    assert response is not None, "an id-bearing body always gets an answer"
     error = response["error"]
     assert isinstance(error, dict)
     assert error["code"] == code
+
+
+async def test_dispatch_never_answers_a_notification() -> None:
+    """An id-less body is a notification: JSON-RPC 2.0 §4.1 forbids a response."""
+    notification = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {}}
+    assert await dispatch(cast("dict[str, JsonValue]", notification), _EchoTransport()) is None
+
+
+async def test_the_loop_writes_nothing_for_a_notification(monkeypatch) -> None:
+    """A notification line followed by a request is exactly one response line."""
+    script = (
+        '{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {}}\n'
+        '{"jsonrpc": "2.0", "id": 7, "method": "tools/list"}\n'
+    )
+    out = _scripted(monkeypatch, script)
+    assert await serve(_EchoTransport()) == 0
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 1, f"a notification was answered: {lines}"
+    assert '"id": 7' in lines[0]
 
 
 def test_the_console_script_exits_three_on_an_unreachable_service(capsys) -> None:

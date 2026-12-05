@@ -20,9 +20,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # RAISED to (14, 11) then LOWERED to (7, 6), (5, 5), (4, 4), then (2, 2): HostPolicy and
     # registrable_domain moved to safe_url (#998).
     "packages/core/src/crawlutron/safety/validation.py": (2, 2),
-    # #621 RAISED to (8, 6); #741 RAISED to (9, 7): get_env_count is the numeric twin of
-    # EnvDecisionMemo, the one hatch door reading a declared hop count (2 reads as enabled).
-    "packages/core/src/crawlutron/config/env.py": (9, 7),
+    # #621/#741 RAISED to (9, 7): get_env_count is the numeric twin of EnvDecisionMemo.
+    # #1925 RAISED to (10, 8): set_env_int, the one write face a forked worker re-reads.
+    "packages/core/src/crawlutron/config/env.py": (10, 8),
     # #1462: the one typed sidecar admission door (SidecarConfig + parse_port).
     "packages/core/src/crawlutron/config/sidecar.py": (2, 2),
     # RAISED to (7, 6): failed_unified_result is the single failure projection.
@@ -339,9 +339,9 @@ DECLARED_SURFACE_RATCHET = {
     "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),
-    # #1543 Stage 2 Wave 2: the service app's runtime contract (four named
-    # constants + the resolved runtime + its two doors) and its console script.
-    "apps/service/src/crawlutron_service/runtime.py": (7, 2),
+    # #1543 Wave 2: the service runtime contract and console script; #1925 RAISED to
+    # (8, 3): resolve_workers is the one fleet-size rule the entry point publishes.
+    "apps/service/src/crawlutron_service/runtime.py": (8, 3),
     "apps/service/src/crawlutron_service/__main__.py": (1, 1),
     # #1543 Stage 2 Wave 3: the MCP app's relay surface -- the port, the dispatcher,
     # the host/script pair, and the service-URL resolution. One door each.

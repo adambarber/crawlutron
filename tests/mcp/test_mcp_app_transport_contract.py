@@ -43,15 +43,17 @@ def _request(tool: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]
     }
 
 
-def _result(response: dict[str, JsonValue]) -> dict[str, JsonValue]:
+def _result(response: dict[str, JsonValue] | None) -> dict[str, JsonValue]:
     """The JSON-RPC result object, narrowed from the envelope's ``JsonValue`` union."""
+    assert response is not None, "an id-bearing request is always answered"
     result = response["result"]
     assert isinstance(result, dict), response
     return result
 
 
-def _error(response: dict[str, JsonValue]) -> dict[str, JsonValue]:
+def _error(response: dict[str, JsonValue] | None) -> dict[str, JsonValue]:
     """The JSON-RPC error object, likewise narrowed."""
+    assert response is not None, "an id-bearing request is always answered"
     error = response["error"]
     assert isinstance(error, dict), response
     return error
@@ -110,6 +112,7 @@ async def test_an_unknown_tool_is_refused_locally(served) -> None:
     """The tool list is the library's: an unregistered name never reaches the service."""
     client, key = served
     relayed = await dispatch(_request("no_such_tool", {}), _ServedTransport(client, key))
+    assert relayed is not None, "an id-bearing request is always answered"
     assert _error(relayed)["code"] == -32602
     assert relayed["id"] == 7
 

@@ -299,6 +299,15 @@ get_env_int = partial(get_mapping_int, os.environ)
 get_env_float = partial(get_mapping_float, os.environ)
 
 
+def set_env_int(name: str, value: int) -> None:
+    """Publish a resolved knob to the process environment.
+
+    The one write face: env is the only channel a forked worker re-reads, so a
+    value resolved before ``uvicorn.run`` is what every child measures itself by.
+    """
+    os.environ[name] = str(value)
+
+
 __all__ = [
     "EnvDecisionMemo",
     "get_env_count",
@@ -309,4 +318,5 @@ __all__ = [
     "in_range",
     "parse_bool_env",
     "parse_bool_value",
+    "set_env_int",
 ]

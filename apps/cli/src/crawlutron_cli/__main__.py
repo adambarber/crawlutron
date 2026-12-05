@@ -257,6 +257,20 @@ def _exit_code_from_body(body: bytes, exit_on: str) -> int:
     return EXIT_SUCCESS
 
 
+def _accepted_request_id(body: bytes) -> str | None:
+    """The accepted request's id, or None when the 202 body carries no usable one."""
+    try:
+        envelope = json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(envelope, dict):
+        return None
+    request_id = envelope.get("request_id")
+    if not isinstance(request_id, (str, int)) or isinstance(request_id, bool):
+        return None
+    return str(request_id) or None
+
+
 def _render_200(response: httpx.Response, args: argparse.Namespace) -> tuple[int, bytes] | None:
     """Render a 200 service body (write it, compute its exit code) or None."""
     if response.status_code != 200:
@@ -330,13 +344,10 @@ def run_crawl(
             write_body(body)
             if not args.wait:
                 return EXIT_SUCCESS
-            try:
-                envelope = json.loads(body)
-            except (json.JSONDecodeError, ValueError):
-                return EXIT_SUCCESS
-            request_id = str(envelope.get("request_id", ""))
-            if not request_id:
-                return EXIT_SUCCESS
+            request_id = _accepted_request_id(body)
+            if request_id is None:
+                sys.stderr.write(body.decode("utf-8", errors="replace") + "\n")
+                return EXIT_PROTOCOL
             return _wait_and_print(client, request_id, args)
         return _handle_sync(client, response, args)
     except CrawlClientError as exc:
