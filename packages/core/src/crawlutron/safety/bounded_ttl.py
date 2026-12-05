@@ -94,13 +94,13 @@ class BoundedTTLCache[K, V]:
         with self._lock:
             self._entries.pop(key, None)
 
-    def purge_expired(self, now: float | None = None) -> int:
+    def purge_expired(self) -> int:
         """Drop every expired entry; return the count removed.
 
-        ``now`` is accepted (defaulting to the clock) so the engine's named
-        purge seam stays deterministic in tests.
+        The cutoff is this cache's own clock: an injected ``now`` from another
+        domain purged every entry, silently turning the cache off.
         """
-        cutoff = self._clock() if now is None else now
+        cutoff = self._clock()
         with self._lock:
             stale = [key for key, (expires_at, _v) in self._entries.items() if expires_at <= cutoff]
             for key in stale:

@@ -4,6 +4,7 @@ loop, and the lifespan starts and drains the maintenance task.
 """
 
 import asyncio
+import inspect
 import os
 
 from tests._clocks import advance_clock, arrange_clock
@@ -26,7 +27,7 @@ class TestMaintenanceTick:
         os.utime(orphan, (0, 0))
 
         advance_clock(times, now)
-        removed = cache_maintenance_once(cache=cache, now=now)
+        removed = cache_maintenance_once(cache=cache)
 
         assert removed >= 2, "the expired envelope and the orphan .tmp must both go"
         assert not expired_path.exists()
@@ -35,8 +36,55 @@ class TestMaintenanceTick:
         hot_key = cache.make_key("hot")
         cache.set(hot_key, {"v": 2}, ttl=10)
         advance_clock(times, 1.0)
-        cache_maintenance_once(cache=cache, now=now + 1)
+        cache_maintenance_once(cache=cache)
         assert cache.get(hot_key) == {"v": 2}
+
+
+class TestRobotsPurgeSharesTheCacheClockDomain:
+    """A robots TTL container's purge must stay in its own clock domain: the epoch
+    sweep purged every entry, and purged-nothing must fail this test as well.
+    """
+
+    def test_a_pass_purges_exactly_the_expired_robots_entries(self, monkeypatch, tmp_path):
+        from crawlutron.orchestration import engine
+        from crawlutron.safety.bounded_ttl import BoundedTTLCache
+        from crawlutron.service.cache_sweep import cache_maintenance_once
+        from crawlutron.transport.content_cache import ContentCache
+        from crawlutron.transport.robots import RobotsRules
+        from crawlutron.vocabulary.robots import RobotsSource
+
+        _times, clock = arrange_clock(start=5000.0)
+        robots = BoundedTTLCache[str, RobotsRules](max_entries=8, ttl=600.0, clock=clock)
+        monkeypatch.setattr(engine, "robots_cache", robots)
+        value = RobotsRules([], [], None, RobotsSource.unavailable)
+        robots.put("live.test", value, ttl=600.0)
+        robots.put("expired.test", value, ttl=-1.0)
+
+        content = ContentCache(tmp_path, clock=clock, max_total_bytes=None)
+        cache_maintenance_once(cache=content)
+
+        assert robots.get("live.test") is not None, "purging every entry is the bug: a live one must survive"
+        assert len(robots) == 1, "exactly the expired entry must go; 0 and 2 are both wrong"
+        cache_maintenance_once(cache=content)
+        assert len(robots) == 1, "a second pass over one live entry must remove nothing"
+
+    def test_no_maintenance_seam_accepts_a_foreign_clock(self):
+        """A ``now``/``clock`` parameter lets a caller inject a stamp from another
+        domain; the container's own clock is the only admissible one.
+        """
+        from crawlutron.orchestration.engine import purge_robots_cache
+        from crawlutron.safety.bounded_ttl import BoundedTTLCache
+        from crawlutron.service.cache_sweep import cache_maintenance_once, sweep_cache_forever
+
+        seams = (
+            BoundedTTLCache.purge_expired,
+            purge_robots_cache,
+            cache_maintenance_once,
+            sweep_cache_forever,
+        )
+        for seam in seams:
+            foreign = set(inspect.signature(seam).parameters) & {"now", "clock"}
+            assert not foreign, f"{seam.__qualname__} accepts {sorted(foreign)}: a second clock domain"
 
 
 class TestNamespaceCoverage:
@@ -66,7 +114,7 @@ class TestSweepLoop:
         calls: list[int] = []
         stop = asyncio.Event()
 
-        def _tick(now=None, cache=None):
+        def _tick():
             calls.append(1)
             if len(calls) == 1:
                 raise RuntimeError("prune exploded")
