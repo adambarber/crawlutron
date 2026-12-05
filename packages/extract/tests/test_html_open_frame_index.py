@@ -6,8 +6,8 @@ from crawlutron_extract.html_pass import _HTMLExtractor
 from crawlutron_extract.limits import ExtractLimits
 
 
-def test_each_end_tag_examines_a_constant_number_of_open_frames():
-    """The pop path is O(1) amortised: a counting probe, never a wall-clock bound."""
+def test_each_end_tag_examines_only_the_frames_it_closes():
+    """The pop costs the frames it actually closes: a counting probe, not a clock (#1948)."""
     openers = 1000
     html = "<div>" * openers + "<p>" * openers + "</div>" * openers
     extractor = _HTMLExtractor(ExtractLimits())
@@ -17,7 +17,9 @@ def test_each_end_tag_examines_a_constant_number_of_open_frames():
     extractor.feed(html[split:])
     extractor.close()
     examined = extractor._open_frames_examined - before
-    assert examined == openers, f"{examined} frame probes for {openers} end tags"
+    # The first </div> unwinds all 1000 <p> frames plus its own <div>; each of the
+    # remaining 999 closes one <div>. A linear scan would probe thousands per closer.
+    assert examined == 2 * openers, f"{examined} frame probes for {2 * openers} frames closed"
 
 
 def test_a_stray_end_tag_costs_no_frame_probe():

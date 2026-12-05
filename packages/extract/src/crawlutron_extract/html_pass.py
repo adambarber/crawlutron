@@ -77,6 +77,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self._limits = limits
         self._open_by_tag: dict[str, list[dict]] = {}
+        self._open_order: list[dict] = []
         self._open_frames_examined = 0
         self._in_main = 0
         self._boilerplate_depth = 0
@@ -116,6 +117,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         if tag not in _VOID_TAGS:
             frame = {"tag": tag, "boilerplate": is_boilerplate, "main": is_main, "secret_text": secret_text}
             self._open_by_tag.setdefault(tag, []).append(frame)
+            self._open_order.append(frame)
             if secret_text:
                 self._secret_text_depth += 1
             if is_boilerplate:
@@ -186,13 +188,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         if tag == "select":
             self._close_open_options()
         frame = self._pop_enclosing(tag)
-        if frame is not None:
-            if frame["secret_text"]:
-                self._secret_text_depth -= 1
-            if frame["boilerplate"]:
-                self._boilerplate_depth -= 1
-            if frame["main"]:
-                self._in_main -= 1
+        for closed in frame:
+            self._close_frame(closed)
         if tag == "a":
             self._links.handle_endtag(tag)
         self._meta.handle_endtag(tag)
@@ -205,23 +202,40 @@ class _HTMLExtractor(html_parser.HTMLParser):
 
     def _close_open_options(self) -> None:
         """An omitted ``</option>`` must not keep suppression open past its select (#1951)."""
-        for frame in self._open_by_tag.pop("option", []):
-            if frame["secret_text"]:
-                self._secret_text_depth -= 1
+        while self._open_by_tag.get("option"):
+            for frame in self._pop_enclosing("option"):
+                self._close_frame(frame)
 
-    def _pop_enclosing(self, tag: str) -> dict | None:
-        """Pop the nearest open frame for ``tag``; a stray end tag removes nothing.
+    def _close_frame(self, frame: dict) -> None:
+        """Release the depth a closed frame held, in whatever way it held it."""
+        if frame["secret_text"]:
+            self._secret_text_depth -= 1
+        if frame["boilerplate"]:
+            self._boilerplate_depth -= 1
+        if frame["main"]:
+            self._in_main -= 1
 
-        Indexed per tag: one lookup, never a scan that turns hostile pages into DoS.
+    def _pop_enclosing(self, tag: str) -> list[dict]:
+        """Pop the nearest frame for ``tag`` and every frame it encloses.
+
+        The per-tag index answers the lookup, and the tail unwind does the work.
         """
         frames = self._open_by_tag.get(tag)
         if not frames:
-            return None
-        self._open_frames_examined += 1
-        frame = frames.pop()
-        if not frames:
-            del self._open_by_tag[tag]
-        return frame
+            return []
+        target = frames[-1]
+        closed: list[dict] = []
+        while self._open_order:
+            frame = self._open_order.pop()
+            siblings = self._open_by_tag[frame["tag"]]
+            siblings.pop()
+            if not siblings:
+                del self._open_by_tag[frame["tag"]]
+            self._open_frames_examined += 1
+            closed.append(frame)
+            if frame is target:
+                break
+        return closed
 
     def _end_secret_body(self) -> None:
         """Close any suppression still open at document end, and set the flag that reports it."""
