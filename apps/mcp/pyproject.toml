@@ -11,9 +11,9 @@ requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
     # The protocol/registry/shaping library and its one declared transport port.
-    "crawlutron-mcp>=0.4.0.dev0",
+    "crawlutron-mcp>=0.5.0",
     # The shared settings/env home the app resolves its service URL through.
-    "crawlutron-core>=0.4.0.dev0",
+    "crawlutron-core>=0.5.0",
     # The one wire-client construction door: base-URL normalisation, the auth header
     # and the httpx client live in `crawlutron_sdk.wire` (#1003), not in a fourth copy.
     "crawlutron-sdk>=0.5.0",

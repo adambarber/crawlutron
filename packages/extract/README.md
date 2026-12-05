@@ -45,8 +45,8 @@ All public symbols live in `crawlutron_extract` (see `__all__`).
 * `charset: str | None` — detected charset for text/HTML
 * `metadata: dict[str, str]` — content type, charset, url, container/format hints
 * `links: list[NormalizedUrl]` — admitted links, capped at `max_links`
-* `frames: list[dict[str, str]]` — frames, capped at `max_frames`
-* `forms: list[dict]` — forms, capped at `max_forms`
+* `frames: list[dict[str, str]]` — frames, capped at `max_frames`; a credential-shaped query value is masked, never dropped (`?token=[REDACTED]`)
+* `forms: list[dict]` — forms, capped at `max_forms`; a secret-typed or secret-named control carries no `value` key
 * `tables: list[list[list[str]]]` — tables as row/cell grids, capped at `max_tables`
 * `quality: Quality` — `HIGH` / `MEDIUM` / `LOW` / `FAILED`
 * `flags: list[str]` — degradation signals, never data loss
@@ -196,8 +196,10 @@ derived from the package's own declarations and checked row for row.
 | `csv_parse_error` | the CSV dialect could not be parsed |
 | `fields_capped` | a form hit `max_fields_per_record` |
 | `fields_truncated` | a schema record hit `max_fields_per_record` |
+| `form_value_withheld` | a control's value was dropped because its type or name marks it a secret |
 | `format_refused` | the content type has no extraction path |
 | `forms_capped` | forms past `max_forms` were dropped |
+| `frames_capped` | frames past `max_frames` were dropped |
 | `input_refused` | input exceeded `max_input_bytes` |
 | `json_depth_capped` | nesting beyond the JSON depth bound was flattened |
 | `json_depth_refused` | JSON nesting exceeded the parse bound; result is empty |
@@ -220,6 +222,8 @@ derived from the package's own declarations and checked row for row.
 | `regex_capped` | a bounded regex hit its timeout; that sweep was refused |
 | `schema_dom_cap` | the DOM caps prevented schema extraction |
 | `schema_required_missing` | a required schema field was absent |
+| `secret_text_unclosed` | a secret control never closed; its body (and the rest of the page it swallowed as RCDATA) is withheld |
+| `secret_value_withheld` | a schema field read a value that was withheld, so the field is omitted |
 | `selector_invalid` | a schema selector was outside the supported subset |
 | `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
 | `table_grid_degraded` | rows were kept as text instead of a rectangular grid |

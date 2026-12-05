@@ -7,6 +7,34 @@ from __future__ import annotations
 
 from html import parser as html_parser
 
+from safe_url.secret_name_opinion import NameSink, is_secret_name
+from safe_url.url_redaction import redact_urls_in_text
+
+#: Control types whose value is a secret by declaration, not by name.
+_SECRET_CONTROL_TYPES = frozenset({"hidden", "password"})
+
+#: Set on a node whose value was withheld, so a caller reads a marker, never a guess.
+WITHHELD_ATTRIBUTE = "data-crawlutron-withheld"
+
+
+def is_secret_by_name(attrs: dict[str, str]) -> bool:
+    """True when the control's NAME is a secret marker, matched segment-exactly."""
+    return is_secret_name(attrs.get("name") or "", sink=NameSink.CALLER_VISIBLE)
+
+
+def is_secret_by_type(attrs: dict[str, str]) -> bool:
+    """True when the control's declared type is hidden or password."""
+    return (attrs.get("type") or "").strip().lower() in _SECRET_CONTROL_TYPES
+
+
+def is_secret_control(attrs: dict[str, str]) -> bool:
+    """True when a control's value must never be copied to caller-visible output.
+
+    Secret by declared type (hidden/password) OR by a segment-exact secret name;
+    a name merely containing a marker such as "code" is not secret (#1948).
+    """
+    return is_secret_by_type(attrs) or is_secret_by_name(attrs)
+
 
 class DOMNode:
     """A node in the bounded extraction DOM."""
@@ -44,6 +72,7 @@ class DOMBuilder(html_parser.HTMLParser):
         self.max_depth = max_depth
         self.root: DOMNode | None = None
         self._stack: list[DOMNode] = []
+        self._open_by_tag: dict[str, list[DOMNode]] = {}
         self._node_count = 0
         self._truncated = False
 
@@ -64,11 +93,26 @@ class DOMBuilder(html_parser.HTMLParser):
         else:
             self.root = node
         self._stack.append(node)
+        self._open_by_tag.setdefault(tag, []).append(node)
         self._node_count += 1
 
     def handle_endtag(self, tag: str) -> None:
-        if self._stack:
-            self._stack.pop()
+        """Close the nearest open ``tag``, implicitly closing what opened after it.
+
+        A stray end tag closes nothing; the streaming pass makes the same choice,
+        so ``build_dom`` and ``extract().text`` never disagree about nesting (#1948).
+        """
+        if tag not in self._open_by_tag:
+            return
+        while self._stack:
+            node = self._stack.pop()
+            frames = self._open_by_tag.get(node.tag)
+            if frames:
+                frames.pop()
+                if not frames:
+                    del self._open_by_tag[node.tag]
+            if node.tag == tag:
+                return
 
     def handle_data(self, data: str) -> None:
         if self._truncated:
@@ -88,10 +132,11 @@ class DOMBuilder(html_parser.HTMLParser):
         return self.root, self._truncated
 
 
-def build_dom(content: str, max_nodes: int, max_depth: int) -> tuple[DOMNode | None, bool]:
+def build_dom(content: str, max_nodes: int, max_depth: int) -> tuple[DOMNode | None, bool, bool]:
     """Build a bounded DOM tree from HTML.
 
     Full documents parse as-is; fragments wrap so <html>/<body> never duplicate.
+    Returns the root, the truncation signal, and whether any value was withheld.
     """
     builder = DOMBuilder(max_nodes, max_depth)
     full = _is_full_document(content)
@@ -105,7 +150,54 @@ def build_dom(content: str, max_nodes: int, max_depth: int) -> tuple[DOMNode | N
     # <html> root so html/body selectors match exactly once.
     if not full and root is not None and root.tag == "html" and root.children:
         root = root.children[0]
-    return root, truncated
+    withheld = False
+    if root is not None:
+        withheld = _redact_secret_subtrees(root)
+    return root, truncated, withheld
+
+
+def _redact_secret_subtrees(root: DOMNode) -> bool:
+    """Withhold secret control values once, before any sink reads the tree (#1948).
+
+    Sink-level fixes leak: get_text concatenates descendants and markdown re-walks.
+    """
+    withheld = False
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        if node.tag == "textarea" and is_secret_control(node.attrs):
+            node._text = ""
+            _clear_subtree_text(node)
+            _mark_withheld(node)
+            withheld = True
+        elif is_secret_control(node.attrs) and node.attrs.pop("value", None) is not None:
+            _mark_withheld(node)
+            withheld = True
+        if node.tag in ("iframe", "frame"):
+            for attribute in ("src", "srcdoc"):
+                if attribute in node.attrs:
+                    node.attrs[attribute] = redact_urls_in_text(
+                        node.attrs[attribute],
+                        escape_controls=False,
+                        keep_fragment=True,
+                        sink=NameSink.CALLER_VISIBLE,
+                    )
+    return withheld
+
+
+def _mark_withheld(node: DOMNode) -> None:
+    """Record the omission on the node: a caller distinguishes it from a literal value."""
+    node.attrs[WITHHELD_ATTRIBUTE] = ""
+
+
+def _clear_subtree_text(node: DOMNode) -> None:
+    """Drop every descendant's text so no child can re-supply a secret body."""
+    pending = list(node.children)
+    while pending:
+        child = pending.pop()
+        child._text = ""
+        pending.extend(child.children)
 
 
 def _is_full_document(content: str) -> bool:
