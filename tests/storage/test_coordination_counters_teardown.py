@@ -8,13 +8,17 @@ from __future__ import annotations
 
 import gc
 import sqlite3
+import sys
 import weakref
+from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from crawlutron.runtime import metrics as runtime_metrics
 from crawlutron.storage.coordination_counters import CoordinationCounters
+from tests.invariants.test_no_leaked_store_connections import live_ledgered_sites
 
 
 class _RaisingCounters(CoordinationCounters):
@@ -54,6 +58,11 @@ def _total(db: Path, name: str) -> float:
         return reopened.get(name)
     finally:
         reopened.close()
+
+
+def _new_leak_sites(before: Counter[str]) -> list[str]:
+    """Connections live now that were not before the door ran: that leak belongs to its test."""
+    return list((Counter(live_ledgered_sites()) - before).elements())
 
 
 def _rows(db: Path) -> dict[str, float]:
@@ -175,4 +184,47 @@ def test_the_gc_finalizer_flushes_a_buffered_increment(tmp_path: Path) -> None:
         gc.collect()
 
     assert reference() is None, "the store must be collectable for its finalizer to run"
+    assert _total(db, "requests_total") == 3.0
+
+
+def test_the_gc_door_closes_the_connection_when_its_persist_raises(tmp_path: Path) -> None:
+    """A finalizer cannot retry, so the close is unconditional and the raise is reported."""
+    db = tmp_path / "gc_raise.db"
+    before = Counter(live_ledgered_sites())
+    counters = CoordinationCounters(db)
+    counters.add_pending("requests_total", 3.0)
+    # A real failure the door cannot swallow: the table it persists into is gone.
+    with closing(sqlite3.connect(db)) as side_conn:
+        side_conn.execute("DROP TABLE coordination_counters")
+    reported: list[sys.UnraisableHookArgs] = []
+    previous_hook = sys.unraisablehook
+    sys.unraisablehook = reported.append
+    try:
+        del counters
+        for _ in range(3):
+            gc.collect()
+    finally:
+        sys.unraisablehook = previous_hook
+
+    # The failure is loudly reported rather than swallowed, AND the socket is gone:
+    # an unclosed connection here is the ResourceWarning the teardown door prevents.
+    assert reported, "a failed persist in a finalizer must reach the unraisable hook"
+    assert any("no such table" in str(args.exc_value) for args in reported)
+    leaked = _new_leak_sites(before)
+    assert not leaked, f"the teardown door leaked its connection at {leaked}"
+
+
+def test_reset_keeps_the_batch_the_gc_door_holds(tmp_path: Path) -> None:
+    """``reset`` clears the batch in place: a rebound dict orphans the increments after it."""
+    db = tmp_path / "reset_identity.db"
+    counters = CoordinationCounters(db)
+    counters.add_pending("requests_total", 1.0)
+
+    counters.reset()
+    counters.add_pending("requests_total", 3.0)
+
+    del counters
+    for _ in range(3):
+        gc.collect()
+
     assert _total(db, "requests_total") == 3.0

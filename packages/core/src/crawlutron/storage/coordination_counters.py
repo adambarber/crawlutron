@@ -42,12 +42,18 @@ def _write_deltas(conn: sqlite3.Connection, params: list[tuple[str, float]], own
 
 
 def _persist_then_close(pending: dict[str, float], lock: threading.RLock, conn: sqlite3.Connection) -> None:
-    """The GC-path teardown door: persist what the batch still holds, then close."""
-    with allow_on_loop():
-        if pending:
-            with lock:
-                _write_deltas(conn, _finite_params(pending), "coordination_counters.finalize")
-    conn.close()
+    """The GC-path teardown door: persist what the batch still holds, then close.
+
+    A finalizer has no caller to retry, so the close is unconditional: a raise
+    out of the persist is reported by the unraisable hook, never by a leak.
+    """
+    try:
+        with allow_on_loop():
+            if pending:
+                with lock:
+                    _write_deltas(conn, _finite_params(pending), "coordination_counters.finalize")
+    finally:
+        conn.close()
 
 
 class CoordinationCounters(CoordinationStore):
@@ -86,7 +92,7 @@ class CoordinationCounters(CoordinationStore):
 
     def flush(self) -> None:
         """Commit the batch under ``_lock`` (swap, commit, restore), clearing the dict
-        in place: the GC door holds this object, and a failed commit stays retryable.
+        in place: the GC door holds this object, and a pre-COMMIT failure is retryable.
         """
         with self._lock:
             if not self._pending:
