@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 
 from crawlutron_cli.__main__ import (
     EXIT_PARTIAL,
@@ -197,4 +198,36 @@ def test_exit_on_partial_bom_body_exits_defined_code():
 def test_exit_on_any_bom_body_exits_defined_code():
     """A BOM-prefixed JSON 200 body parses and exits a defined code, never a crash."""
     code = _exit_on_raw(b"\xef\xbb\xbf{}", "any")
+    assert code == EXIT_SUCCESS
+
+
+def _accepted_then_polled(raw_body: bytes):
+    """A 202 carrying ``raw_body`` at submit, then a completed 200 for any poll."""
+    state = {"first": True}
+    completed = json.dumps({"request_id": "r1", "success": True, "results": []}).encode()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if state["first"]:
+            state["first"] = False
+            return httpx.Response(202, content=raw_body, headers={"content-type": "application/json"})
+        return httpx.Response(200, content=completed, headers={"content-type": "application/json"})
+
+    return _transport(handle)
+
+
+UNUSABLE_ACCEPTED_BODIES = (b"not json", b"[]", b"null", b'{"status": "accepted"}')
+
+
+@pytest.mark.parametrize("raw_body", UNUSABLE_ACCEPTED_BODIES)
+def test_wait_refuses_an_unusable_accepted_body(raw_body, capsys):
+    """A 202 with no usable request_id is a protocol refusal, never success."""
+    code = _run([DEFAULT_URL, "--wait"], _accepted_then_polled(raw_body))
+    assert code == EXIT_PROTOCOL
+    assert raw_body.decode() in capsys.readouterr().err
+
+
+def test_wait_polls_a_usable_accepted_body_and_returns_the_result():
+    """A 202 carrying a request_id still polls through to the completed 200."""
+    accepted = json.dumps({"request_id": "r9"}).encode()
+    code = _run([DEFAULT_URL, "--wait", "--poll-interval", "0"], _accepted_then_polled(accepted))
     assert code == EXIT_SUCCESS
