@@ -12,7 +12,7 @@ import pytest
 from crawlutron.models.webhook_target import WebhookTarget
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import is_secret_name, redact_url
+from safe_url.url_redaction import is_secret_name, redact_url, redact_urls_in_text
 from tests._host_assert import host_of
 from tests._log_payloads import emitted
 
@@ -85,6 +85,13 @@ def test_an_unrelated_query_name_survives_the_form_token_vocabulary():
     url = "https://example.com/s?query=shoes&page=2"
     assert redact_url(url) == url
     assert is_secret_name("query") is False
+
+
+def test_a_caller_visible_field_keeps_its_bytes_while_a_log_sink_escapes_them():
+    """One door, two sinks: escaping belongs to logs, never to a caller-visible field (#1951)."""
+    raw = "https://example.com/s?token=TOK\tend"
+    assert redact_urls_in_text(raw, escape_controls=False) == "https://example.com/s?token=[REDACTED]\tend"
+    assert redact_urls_in_text(raw) == "https://example.com/s?token=[REDACTED]\\tend"
 
 
 BYPASS_SHAPES = [

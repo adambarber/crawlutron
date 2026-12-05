@@ -13,6 +13,20 @@ def _field_from_html(html: bytes) -> dict:
     return result.forms[0]["fields"][0]
 
 
+def _carriers(result) -> list[str]:
+    """Every caller-visible string that could copy a control's value (#1940)."""
+    return [
+        result.text,
+        result.markdown,
+        json.dumps(result.metadata),
+        json.dumps(result.flags),
+        json.dumps(result.links, default=str),
+        json.dumps(result.frames),
+        json.dumps(result.forms),
+        json.dumps(result.tables),
+    ]
+
+
 def test_form_field_required_present():
     """required attribute is carried on the field."""
     field = _field_from_html(b'<form><input name="q" required></form>')
@@ -339,7 +353,7 @@ def test_secret_textarea_value_is_dropped():
     assert field["type"] == "hidden"
     assert field["name"] == "csrf"
     assert "value" not in field
-    for carrier in (result.text, result.markdown, json.dumps(result.metadata), json.dumps(result.flags)):
+    for carrier in _carriers(result):
         assert "tok" not in carrier, carrier
 
 
@@ -348,7 +362,7 @@ def test_secret_textarea_mixed_case_value_is_dropped():
     result = extract(b'<textarea type=" Hidden " name="csrf">tok</textarea>', "text/html")
     field = result.forms[0]["fields"][0]
     assert "value" not in field
-    for carrier in (result.text, result.markdown, json.dumps(result.flags)):
+    for carrier in _carriers(result):
         assert "tok" not in carrier, carrier
 
 

@@ -6,16 +6,21 @@ srcdoc recursion is delegated to the traversal core, which calls back in here.
 from __future__ import annotations
 
 from crawlutron_extract.limits import ExtractLimits, cap_attr
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.url_redaction import is_secret_name, redact_urls_in_text
 
-__all__ = ["FormFrameCollector", "is_secret_control_type"]
+__all__ = ["FormFrameCollector", "is_secret_control"]
 
 _SECRET_CONTROL_TYPES = frozenset({"hidden", "password"})
 
 
-def is_secret_control_type(control_type: str) -> bool:
-    """True when a control's value must never be copied to caller-visible output."""
-    return (control_type or "").strip().lower() in _SECRET_CONTROL_TYPES
+def is_secret_control(attrs: dict[str, str]) -> bool:
+    """True when a control's value must never be copied to caller-visible output.
+
+    Secret by declared type (hidden/password) OR by name -- an untyped
+    ``name="password"`` field is the shape the URL door already masks (#1940).
+    """
+    control_type = (attrs.get("type") or "").strip().lower()
+    return control_type in _SECRET_CONTROL_TYPES or is_secret_name(attrs.get("name") or "")
 
 
 class FormFrameCollector:
@@ -60,7 +65,7 @@ class FormFrameCollector:
 
     def suppresses_text(self, tag: str, attrs: dict[str, str]) -> bool:
         """True when the element's body IS a secret, so no text/markdown sink may take it."""
-        return tag == "textarea" and is_secret_control_type(attrs.get("type", ""))
+        return tag == "textarea" and is_secret_control(attrs)
 
     def handle_starttag(self, tag: str, attrs: dict[str, str]) -> None:
         if tag == "form":
@@ -68,7 +73,7 @@ class FormFrameCollector:
         elif tag == "select":
             self._in_select = True
             self._select_name = cap_attr(attrs.get("name", ""), self._limits)
-            self._select_secret = is_secret_control_type(attrs.get("type", ""))
+            self._select_secret = is_secret_control(attrs)
         elif tag == "option" and self._in_select:
             self._handle_option(attrs)
         elif tag in ("input", "button", "textarea"):
@@ -96,13 +101,13 @@ class FormFrameCollector:
             "name": self._select_name,
             "selected": "true" if attrs.get("selected") is not None else "false",
         }
-        if not (self._select_secret or is_secret_control_type(option_type)):
+        if not (self._select_secret or is_secret_control(attrs)):
             field["value"] = cap_attr(attrs.get("value", ""), self._limits)
         self.add_field(field)
 
     def _handle_form_start(self, attrs: dict[str, str]) -> None:
-        # The action can carry a credential in its query; the one redaction door masks it.
-        action = redact_urls_in_text(attrs.get("action", ""))
+        # Caller-visible field: the action takes the door WITHOUT log escaping (log sinks keep it).
+        action = redact_urls_in_text(attrs.get("action", ""), escape_controls=False)
         self.add_form(
             {
                 "action": cap_attr(action, self._limits),
@@ -117,7 +122,7 @@ class FormFrameCollector:
             "name": cap_attr(attrs.get("name", ""), self._limits),
             "required": "true" if attrs.get("required") is not None else "false",
         }
-        if not is_secret_control_type(attrs.get("type", "")):
+        if not is_secret_control(attrs):
             field["value"] = cap_attr(attrs.get("value", ""), self._limits)
         if not self.add_field(field):
             return
@@ -126,9 +131,10 @@ class FormFrameCollector:
 
     def handle_frame_start(self, attrs: dict[str, str]) -> bool:
         """Record one frame entry; False when the max_frames ceiling refused it."""
+        source = redact_urls_in_text(attrs.get("src", ""), escape_controls=False)
         return self.add_frame(
             {
-                "src": cap_attr(attrs.get("src", ""), self._limits),
+                "src": cap_attr(source, self._limits),
                 "name": cap_attr(attrs.get("name", ""), self._limits),
                 "sandbox": cap_attr(attrs.get("sandbox", ""), self._limits),
             }
