@@ -6,6 +6,7 @@ import hashlib
 import io
 import os
 import pathlib
+import re
 import tokenize
 import weakref
 from collections.abc import Callable, Sequence
@@ -148,9 +149,36 @@ def _discovered_files(
     return selected
 
 
-def read_file_text(path: pathlib.Path) -> str:
-    """Read a file's text through the sanctioned door (tests._walk_primitives)."""
-    return path.read_text(encoding="utf-8")
+COMMAND_TOKENS = re.compile(r"[^\s\"';|&()<>]+")
+
+
+def reachable_command_texts(run: str, root: pathlib.Path) -> list[str]:
+    """An action's line plus every repo shell script it names, read through the door.
+
+    A wrapper such as scripts/refresh_branch.sh runs git and pre-commit for the
+    caller, so reading only the action's line would miss the chain it starts.
+    """
+    texts = [run]
+    seen: set[pathlib.Path] = set()
+    index = 0
+    while index < len(texts):
+        for token in COMMAND_TOKENS.findall(texts[index]):
+            script = root / token
+            if (token.endswith(".sh") or token.startswith("scripts/")) and script.is_file():
+                if script not in seen:
+                    seen.add(script)
+                    texts.append(read_file_text(script, errors="replace"))
+        index += 1
+    return texts
+
+
+def read_file_text(path: pathlib.Path, *, errors: str = "strict") -> str:
+    """Read a file's text through the sanctioned door (tests._walk_primitives).
+
+    A sweep that must survive one undecodable byte passes ``errors="replace"``
+    and says so at the call site; the default stays loud.
+    """
+    return path.read_text(encoding="utf-8", errors=errors)
 
 
 @dataclass(frozen=True)
