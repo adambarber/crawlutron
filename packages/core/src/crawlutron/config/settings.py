@@ -309,6 +309,7 @@ def _persistence_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -
             env_name="CRAWLUTRON_COOKIE_PERSISTENCE_ENABLED",
         ),
         "cookie_jar_path": source.get("CRAWLUTRON_COOKIE_JAR_PATH", cls.cookie_jar_path),
+        "cookie_encryption_key": source.get("CRAWLUTRON_COOKIE_ENCRYPTION_KEY", cls.cookie_encryption_key),
     }
 
 

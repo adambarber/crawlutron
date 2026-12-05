@@ -101,6 +101,13 @@ class TestFromMappingHardening:
             )
 
 
+def test_cookie_encryption_key_from_mapping_reaches_the_field():
+    """The key is recognized because the field exists, so the reader must carry it;
+    acceptance without a read silently discarded the operator's key (#1974)."""
+    settings = CrawlerSettings.from_mapping({"CRAWLUTRON_COOKIE_ENCRYPTION_KEY": "operator-secret"})
+    assert settings.cookie_encryption_key == "operator-secret"
+
+
 class TestBatchSizeLoBound:
     """A negative or zero batch size must clamp to the lo bound like the sibling knobs
     (extraction_max_markdown, max_watches_per_caller): a typo'd negative silently refuses every batch
