@@ -16,9 +16,10 @@ import httpx
 from crawlutron.console import resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
+from crawlutron.service.error_rendering import redact_urls_in_text
 
 from .client import CrawlClient, CrawlClientError
-from .output import write_body
+from .output import _BufferlessSinkError, write_bytes
 
 __all__ = ["main"]
 
@@ -32,6 +33,11 @@ EXIT_USAGE = 2
 EXIT_SERVER_OR_TRANSPORT = 3
 EXIT_SIGINT = 130
 EXIT_PROTOCOL = 4
+#: The service body cannot be echoed: the sink has no byte buffer (stdout is text-only).
+_EXIT_NO_BYTE_SINK = 5
+#: An unexpected failure inside the CLI, kept apart from EXIT_PARTIAL (1), which means
+#: the SERVICE reported partial results.
+_EXIT_INTERNAL = 70
 
 #: Cap on a single service body the CLI buffers into RAM. Service envelopes are
 #: small JSON; this is a backstop against a hostile payload (no safety imports here).
@@ -43,13 +49,28 @@ _EXIT_ON_MODES = ("none", "partial", "any")
 _EXTRACTION_METHODS = tuple(member.value for member in CrawlExtractionMethod)
 
 
+_HELP = (
+    "usage: crawl <url> [options]\n"
+    "       crawl up --image IMAGE --tag TAG\n"
+    "       crawl service up --image IMAGE --tag TAG\n"
+    "exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
+    "       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
+    "       5 stdout cannot\n"
+    "       carry service bytes, 70 internal error, 130 interrupted\n"
+)
+
+
+def _report(payload: bytes) -> None:
+    """Write one report line to stderr; a closed stream must not become a traceback."""
+    try:
+        write_bytes(sys.stderr, payload, diagnostic=True)
+    except (OSError, ValueError):
+        return
+
+
 def _print_help() -> None:
-    """Print compact usage to stderr."""
-    sys.stderr.write(
-        "usage: crawl <url> [options]\n"
-        "       crawl up --image IMAGE --tag TAG\n"
-        "       crawl service up --image IMAGE --tag TAG\n"
-    )
+    """Print compact usage and the exit-code table to stderr."""
+    _report(_HELP.encode("utf-8"))
 
 
 def _crawl_args() -> argparse.ArgumentParser:
@@ -226,13 +247,40 @@ def _read_body(response: httpx.Response, cap: int = _CLIENT_BODY_CAP) -> bytes:
 
 
 def _handle_status(code: int, response: httpx.Response) -> int:
-    """Convert a non-200 service response to an exit code, surfacing the envelope."""
-    text = _read_body(response).decode("utf-8", errors="replace")
+    """Convert a non-200 service response to an exit code, echoing its envelope.
+
+    Verbatim per #1947, except a URL span, whose credential never reaches the terminal."""
+    # surrogateescape round-trips invalid UTF-8; escaping off keeps every control byte.
+    echoed = _read_body(response).decode("utf-8", errors="surrogateescape")
+    _report(redact_urls_in_text(echoed, escape_controls=False).encode("utf-8", errors="surrogateescape"))
     if 400 <= code < 500:
-        sys.stderr.write(text + "\n")
         return EXIT_USAGE
-    sys.stderr.write(text + "\n")
     return EXIT_SERVER_OR_TRANSPORT
+
+
+def _error_message(message: str) -> bytes:
+    """One stderr line's bytes for a client error, its URLs redacted.
+
+    The message can name the service URL, which is operator input, so a
+    credential there must never reach the terminal.
+    """
+    return redact_urls_in_text(message).encode("utf-8", errors="backslashreplace")
+
+
+def _internal_error(exc: Exception) -> bytes:
+    """One report line naming an unexpected failure, its URLs redacted, never a traceback.
+
+    The smuggling door flattens newlines and masks credentials, so a payload or
+    doorway echo in the text cannot forge a second line.
+    """
+    detail = redact_urls_in_text(f"{type(exc).__name__}: {exc}")
+    return f"crawl: internal error: {detail}".encode("utf-8", errors="backslashreplace")
+
+
+def _report_bufferless_sink() -> int:
+    """Report a text-only stdout as one line; a traceback would read as a crash."""
+    _report(b"crawl: cannot write service bytes: stdout has no byte buffer")
+    return _EXIT_NO_BYTE_SINK
 
 
 def _exit_code_from_body(body: bytes, exit_on: str) -> int:
@@ -276,7 +324,7 @@ def _render_200(response: httpx.Response, args: argparse.Namespace) -> tuple[int
     if response.status_code != 200:
         return None
     body = _read_body(response)
-    write_body(body, output=args.output, pretty=args.pretty)
+    write_bytes(sys.stdout, body, output=args.output, pretty=args.pretty)
     return _exit_code_from_body(body, args.exit_on), body
 
 
@@ -307,8 +355,8 @@ def _handle_sync(client: CrawlClient, response: httpx.Response, args: argparse.N
         if request_id:
             trace_response = client.trace(request_id)
             if trace_response.status_code == 200:
-                sys.stdout.write("\n")
-                write_body(_read_body(trace_response))
+                write_bytes(sys.stdout, b"\n")
+                write_bytes(sys.stdout, _read_body(trace_response))
             else:
                 return _handle_status(trace_response.status_code, trace_response)
     return exit_code
@@ -341,7 +389,7 @@ def run_crawl(
         response = client.crawl(payload)
         if async_door and response.status_code == 202:
             body = _read_body(response)
-            write_body(body)
+            write_bytes(sys.stdout, body)
             if not args.wait:
                 return EXIT_SUCCESS
             request_id = _accepted_request_id(body)
@@ -350,11 +398,18 @@ def run_crawl(
                 return EXIT_PROTOCOL
             return _wait_and_print(client, request_id, args)
         return _handle_sync(client, response, args)
+    except _BufferlessSinkError:
+        return _report_bufferless_sink()
     except CrawlClientError as exc:
-        sys.stderr.write(str(exc) + "\n")
+        _report(_error_message(str(exc)))
         return EXIT_SERVER_OR_TRANSPORT
     except KeyboardInterrupt:
         return EXIT_SIGINT
+    except Exception as exc:
+        # The boundary reports one redacted line: an uncaught crash must never
+        # borrow EXIT_PARTIAL, which means the service reported partial results.
+        _report(_internal_error(exc))
+        return _EXIT_INTERNAL
     finally:
         if own_client:
             client.close()
