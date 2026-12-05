@@ -6,6 +6,7 @@ asks whether a name merely CONTAINS one. One roster, one segmentation, one home.
 
 from __future__ import annotations
 
+import unicodedata
 from enum import StrEnum
 
 __all__ = ["NameSink", "SECRET_NAME_ROSTER", "is_secret_name", "name_segments"]
@@ -83,11 +84,39 @@ _LOG_NAME_SUBSTRINGS = (
 _WINDOW_SEGMENTS = 2
 
 
+def _matches_roster(window: str) -> bool:
+    """Whether ``window`` is a roster row, with a non-ASCII character matching any letter.
+
+    NFKC folds compatibility forms; a true homoglyph has no fold and cannot be tabled.
+    """
+    if window.isascii():
+        return window in SECRET_NAME_ROSTER
+    return any(
+        len(entry) == len(window)
+        and all(char == known or not char.isascii() for char, known in zip(window, entry, strict=True))
+        for entry in SECRET_NAME_ROSTER
+    )
+
+
+def _carries_log_word(text: str, word: str) -> bool:
+    """Whether ``word`` occurs in ``text``, with a non-ASCII character matching any."""
+    span = len(word)
+    windows = (text[start : start + span] for start in range(len(text) - span + 1))
+    return any(
+        all(char == expected or not char.isascii() for char, expected in zip(window, word, strict=True))
+        for window in windows
+    )
+
+
 def name_segments(name: str) -> tuple[str, ...]:
-    """Split a name into lower-case segments at punctuation and camel humps."""
+    """Split a name into lower-case segments at punctuation and camel humps.
+
+    NFKC runs first, so a fullwidth or superscript spelling is the same name.
+    """
+    folded = unicodedata.normalize("NFKC", name)
     humped = "".join(
-        f"_{char}" if index and char.isupper() and not name[index - 1].isupper() else char
-        for index, char in enumerate(name)
+        f"_{char}" if index and char.isupper() and not folded[index - 1].isupper() else char
+        for index, char in enumerate(folded)
     )
     normalized = humped.lower().replace(".", "_").replace("-", "_").replace("[", "_").replace("]", "_")
     return tuple(segment for segment in normalized.split("_") if segment)
@@ -101,10 +130,12 @@ def is_secret_name(name: str, *, sink: NameSink) -> bool:
     segments = name_segments(name)
     if not segments:
         return False
-    if sink is NameSink.LOG and any(word in "_".join(segments) for word in _LOG_NAME_SUBSTRINGS):
+    if sink is NameSink.LOG and any(
+        _carries_log_word("_".join(segments), word) for word in _LOG_NAME_SUBSTRINGS
+    ):
         return True
     for size in range(1, _WINDOW_SEGMENTS + 1):
         for start in range(len(segments) - size + 1):
-            if "_".join(segments[start : start + size]) in SECRET_NAME_ROSTER:
+            if _matches_roster("_".join(segments[start : start + size])):
                 return True
     return False

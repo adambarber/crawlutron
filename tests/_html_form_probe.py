@@ -23,4 +23,5 @@ def carriers(result: Extraction) -> list[str]:
         json.dumps(result.frames),
         json.dumps(result.forms),
         json.dumps(result.tables),
+        json.dumps(result.records, default=str),
     ]
