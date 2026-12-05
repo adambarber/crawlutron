@@ -4,8 +4,17 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import TextIO
 
 __all__ = ["write_body"]
+
+
+def _write_verbatim(stream: TextIO, payload: bytes) -> None:
+    """Write ``payload`` to ``stream``'s byte buffer, flushing both layers."""
+    stream.flush()
+    buffer = stream.buffer
+    buffer.write(payload)
+    buffer.flush()
 
 
 def write_body(body: bytes, output: str = "json", pretty: bool = False) -> None:
@@ -24,6 +33,4 @@ def write_body(body: bytes, output: str = "json", pretty: bool = False) -> None:
             payload = body
     if not payload.endswith(b"\n"):
         payload += b"\n"
-    sys.stdout.flush()
-    sys.stdout.buffer.write(payload)
-    sys.stdout.buffer.flush()
+    _write_verbatim(sys.stdout, payload)

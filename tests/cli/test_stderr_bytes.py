@@ -1,0 +1,90 @@
+"""Error-envelope bytes reach stderr unchanged, exactly as stdout does.
+
+A text-mode write re-encodes through the locale, so an invalid-UTF-8 body is
+mangled to U+FFFD; the byte path is what must hold on the error stream too.
+"""
+
+from __future__ import annotations
+
+import io
+import sys
+
+import httpx
+
+from crawlutron_cli.__main__ import (
+    EXIT_SERVER_OR_TRANSPORT,
+    EXIT_SUCCESS,
+    EXIT_USAGE,
+    run_crawl,
+)
+from crawlutron_cli.client import CrawlClient
+
+DEFAULT_URL = "http://127.0.0.1/page"
+
+
+def _ascii_stream(monkeypatch, name: str) -> io.BytesIO:
+    """Replace ``sys.<name>`` with an ASCII-locale stream; return its raw buffer."""
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="ascii", errors="backslashreplace", newline="")
+    monkeypatch.setattr(sys, name, stream)
+    return raw
+
+
+def _run(argv: list[str], code: int, body: bytes) -> int:
+    """Run the crawl command against one hermetic service response."""
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(code, content=body, headers={"content-type": "application/json"})
+    )
+    http_client = httpx.Client(transport=transport)
+    client = CrawlClient(base_url="http://service.example", api_key=None, timeout=300.0, client=http_client)
+    try:
+        return run_crawl(argv, client=client)
+    finally:
+        client.close()
+
+
+def _error_exit_bytes(monkeypatch, code: int, body: bytes) -> tuple[int, bytes]:
+    """Drive the error path for one response; return its exit code and stderr bytes."""
+    raw = _ascii_stream(monkeypatch, "stderr")
+    exit_code = _run([DEFAULT_URL], code, body)
+    sys.stderr.flush()
+    return exit_code, raw.getvalue()
+
+
+def test_non_utf8_client_error_body_is_written_verbatim(monkeypatch):
+    """A 4xx body carrying invalid UTF-8 is echoed byte-for-byte, not mangled."""
+    body = b'{"error":"\xff\xfe"}'
+    code, written = _error_exit_bytes(monkeypatch, 400, body)
+    assert code == EXIT_USAGE
+    assert written == body + b"\n"
+
+
+def test_non_utf8_server_error_body_is_written_verbatim(monkeypatch):
+    """A 5xx body carrying invalid UTF-8 is echoed byte-for-byte, not mangled."""
+    body = b'{"error":"\xff\xfe"}'
+    code, written = _error_exit_bytes(monkeypatch, 500, body)
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert written == body + b"\n"
+
+
+def test_ascii_error_body_prints_once_with_one_newline(monkeypatch):
+    """A plain ASCII envelope prints exactly once with a single trailing newline."""
+    body = b'{"error":"bad input"}'
+    _, written = _error_exit_bytes(monkeypatch, 422, body)
+    assert written == body + b"\n"
+
+
+def test_an_existing_trailing_newline_is_not_doubled(monkeypatch):
+    """A body already ending in a newline gains no second one."""
+    body = b'{"error":"bad input"}\n'
+    _, written = _error_exit_bytes(monkeypatch, 400, body)
+    assert written == body
+
+
+def test_a_200_response_writes_nothing_to_stderr(monkeypatch):
+    """A successful response has no error surface: stderr stays empty."""
+    stderr_raw = _ascii_stream(monkeypatch, "stderr")
+    _ascii_stream(monkeypatch, "stdout")
+    assert _run([DEFAULT_URL], 200, b'{"request_id":"r1"}') == EXIT_SUCCESS
+    sys.stderr.flush()
+    assert stderr_raw.getvalue() == b""

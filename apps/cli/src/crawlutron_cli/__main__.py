@@ -18,7 +18,7 @@ from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 
 from .client import CrawlClient, CrawlClientError
-from .output import write_body
+from .output import _write_verbatim, write_body
 
 __all__ = ["main"]
 
@@ -227,11 +227,12 @@ def _read_body(response: httpx.Response, cap: int = _CLIENT_BODY_CAP) -> bytes:
 
 def _handle_status(code: int, response: httpx.Response) -> int:
     """Convert a non-200 service response to an exit code, surfacing the envelope."""
-    text = _read_body(response).decode("utf-8", errors="replace")
+    payload = _read_body(response)
+    if not payload.endswith(b"\n"):
+        payload += b"\n"
+    _write_verbatim(sys.stderr, payload)
     if 400 <= code < 500:
-        sys.stderr.write(text + "\n")
         return EXIT_USAGE
-    sys.stderr.write(text + "\n")
     return EXIT_SERVER_OR_TRANSPORT
 
 
