@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.runtime import process_state
+from crawlutron.runtime.metrics_exposition import FAMILIES, CountersSnapshot, render_exposition
 from crawlutron.storage.safe_db import allow_on_loop
 
 if TYPE_CHECKING:
@@ -26,34 +26,6 @@ _SEARCH_CALLER_PREFIX = "search_caller:"
 # it fold into one reserved overflow series so bare and sum stay exact.
 _MAX_CALLER_SERIES = 256
 _OVERFLOW_SERIES = "__overflow__"
-
-
-@dataclass(frozen=True)
-class CountersSnapshot:
-    """One read of every counter, as one typed record."""
-
-    crawl_requests_total: float = 0.0
-    crawl_requests_accepted_total: float = 0.0
-    crawl_results_total: float = 0.0
-    crawl_success_total: float = 0.0
-    crawl_failure_total: float = 0.0
-    crawl_errors_total: float = 0.0
-    total_elapsed_ms: float = 0.0
-    search_requests_total: float = 0.0
-    search_results_total: float = 0.0
-    search_errors_total: float = 0.0
-    search_total_elapsed_ms: float = 0.0
-    resource_throttle_batches_total: float = 0.0
-    extraction_doc_pool_unavailable_total: float = 0.0
-    auth_refusals_total: float = 0.0
-    key_verify_throttle_trips_total: float = 0.0
-    anonymous_throttle_refusals_total: float = 0.0
-    admin_auth_failures_total: float = 0.0
-    strategy_counts: dict[str, float] = field(default_factory=dict)
-    classification_counts: dict[str, float] = field(default_factory=dict)
-    search_provider_counts: dict[str, float] = field(default_factory=dict)
-    caller_counts: dict[str, float] = field(default_factory=dict)
-    search_caller_counts: dict[str, float] = field(default_factory=dict)
 
 
 class MetricsStore:
@@ -292,179 +264,8 @@ class MetricsStore:
 
     async def as_prometheus(self, *, caller_detail: bool = True) -> str:
         """Render the exposition; ``caller_detail`` gates the per-caller families."""
-        return _exposition(await self.snapshot(), self, caller_detail=caller_detail)
-
-
-@dataclass(frozen=True)
-class _Family:
-    """One declared exposition family: name, help, kind, label, source."""
-
-    name: str
-    help_text: str = ""
-    kind: str = "counter"  # "counter" or "gauge"
-    label: str | None = None  # label key; None for a bare series
-    field: str = ""  # attribute on the snapshot (or the store, when store=True)
-    store: bool = False  # gauges read the process-local store, never the record
-    elapsed_ms: bool = False  # a millisecond field rendered as seconds
-    caller_detail: bool = False  # gated behind the operator token
-    header: bool = True  # False: legacy labelled families emitted bare (no HELP/TYPE)
-    fmt: str = ""  # explicit float format; bare counters render str(value)
-
-
-_FAMILIES: tuple[_Family, ...] = (
-    _Family("crawler_crawl_requests_total", "Total crawl requests received.", field="crawl_requests_total"),
-    _Family(
-        "crawler_crawl_requests_accepted_total",
-        "Total crawl requests accepted via webhook callback (HTTP 202).",
-        field="crawl_requests_accepted_total",
-    ),
-    _Family("crawler_crawl_results_total", "Total crawl results produced.", field="crawl_results_total"),
-    _Family("crawler_crawl_success_total", "Total successful crawl results.", field="crawl_success_total"),
-    _Family("crawler_crawl_failure_total", "Total failed crawl results.", field="crawl_failure_total"),
-    _Family(
-        "crawler_crawl_errors_total", "Total rejected/invalid crawl requests.", field="crawl_errors_total"
-    ),
-    _Family(
-        "crawler_search_requests_total", "Total web search requests received.", field="search_requests_total"
-    ),
-    _Family(
-        "crawler_search_results_total", "Total web search results returned.", field="search_results_total"
-    ),
-    _Family("crawler_search_errors_total", "Total failed web search requests.", field="search_errors_total"),
-    _Family(
-        "crawler_extraction_doc_pool_unavailable_total",
-        "Document-extraction acquisitions degraded: no pool worker was available within the budget.",
-        field="extraction_doc_pool_unavailable_total",
-    ),
-    _Family(
-        "crawler_anonymous_throttle_refusals_total",
-        "Anonymous-IP requests refused past the anonymous budget (429).",
-        field="anonymous_throttle_refusals_total",
-    ),
-    _Family(
-        "crawler_auth_refusals_total",
-        "Credential refusals (HTTP 401) at the single auth funnel.",
-        field="auth_refusals_total",
-    ),
-    _Family(
-        "crawler_key_verify_throttle_trips_total",
-        "Requests refused by the key-verify meter's fail-closed cooldown (429).",
-        field="key_verify_throttle_trips_total",
-    ),
-    _Family(
-        "crawler_admin_auth_failures_total",
-        "Failed admin-token guesses against the shared admin bucket (#659 lockout ladder).",
-        field="admin_auth_failures_total",
-    ),
-    _Family(
-        "crawler_search_results_by_provider_total",
-        "Total web search results returned, per provider.",
-        label="provider",
-        field="search_provider_counts",
-    ),
-    _Family(
-        "crawler_crawl_requests_by_caller_total",
-        "Crawl requests received, per caller id.",
-        label="caller",
-        field="caller_counts",
-        caller_detail=True,
-    ),
-    _Family(
-        "crawler_search_requests_by_caller_total",
-        "Search requests received, per caller id.",
-        label="caller",
-        field="search_caller_counts",
-        caller_detail=True,
-    ),
-    _Family(
-        "crawler_search_seconds_total",
-        "Total wall-clock time spent on web searches (seconds).",
-        field="search_total_elapsed_ms",
-        elapsed_ms=True,
-    ),
-    _Family(
-        "crawler_crawl_seconds_total",
-        "Total wall-clock time spent crawling (seconds).",
-        field="total_elapsed_ms",
-        elapsed_ms=True,
-    ),
-    _Family(
-        "crawler_strategy_results_total",
-        label="strategy",
-        field="strategy_counts",
-        header=False,
-    ),
-    _Family(
-        "crawler_result_classification_total",
-        label="classification",
-        field="classification_counts",
-        header=False,
-    ),
-    _Family(
-        "crawler_resource_memory_utilization",
-        "Current memory usage as a fraction of the cgroup memory limit (or host RAM)."
-        " >1 means over the hard ceiling.",
-        kind="gauge",
-        field="resource_memory_utilization",
-        store=True,
-        fmt=".4f",
-    ),
-    _Family(
-        "crawler_resource_cpu_utilization",
-        "Current CPU utilization as a fraction of the cgroup CPU quota (or manual budget)."
-        " >1 means over budget / being throttled.",
-        kind="gauge",
-        field="resource_cpu_utilization",
-        store=True,
-        fmt=".4f",
-    ),
-    _Family(
-        "crawler_resource_throttle_batches_total",
-        "Crawl batches shrunk by resource admission control (memory and/or CPU pressure).",
-        field="resource_throttle_batches_total",
-    ),
-)
-COUNTER_FAMILIES = tuple(f for f in _FAMILIES if f.kind == "counter" and f.label is None and f.header)
-
-
-def _escape_label_value(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-
-
-def _family_value(family: _Family, record: CountersSnapshot, store: MetricsStore) -> str:
-    source: MetricsStore | CountersSnapshot = store if family.store else record
-    value = getattr(source, family.field)
-    if family.elapsed_ms:
-        return f"{value / 1000.0:.3f}"
-    if family.fmt:
-        return f"{value:{family.fmt}}"
-    return f"{value}"
-
-
-def _family_lines(family: _Family, record: CountersSnapshot, store: MetricsStore) -> list[str]:
-    """One family's exposition block: HELP, TYPE, then its series."""
-    lines: list[str] = []
-    if family.header:
-        lines = [f"# HELP {family.name} {family.help_text}", f"# TYPE {family.name} {family.kind}"]
-    if family.label is None:
-        lines.append(f"{family.name} {_family_value(family, record, store)}")
-    else:
-        counts: dict[str, float] = getattr(record, family.field)
-        lines.extend(
-            f'{family.name}{{{family.label}="{_escape_label_value(key)}"}} {value}'
-            for key, value in sorted(counts.items())
-        )
-    return lines
-
-
-def _exposition(record: CountersSnapshot, store: MetricsStore, *, caller_detail: bool) -> str:
-    """Render the Prometheus text exposition for one counters record."""
-    lines: list[str] = []
-    for family in _FAMILIES:
-        if family.caller_detail and not caller_detail:
-            continue
-        lines.extend(_family_lines(family, record, store))
-    return "\n".join(lines) + "\n"
+        gauges = {family.field: float(getattr(self, family.field)) for family in FAMILIES if family.store}
+        return render_exposition(await self.snapshot(), gauges, caller_detail=caller_detail)
 
 
 metrics = MetricsStore()
@@ -492,8 +293,14 @@ def get_metrics() -> MetricsStore:
 
 
 def unbind_metric_counters() -> None:
-    """Close (which flushes the batch), then detach: a failed flush keeps the counters bound."""
+    """Close, flushing the batch, then detach even when the flush raises.
+
+    A failed close already released the connection, so a bound store could never
+    commit the retry the binding was kept for.
+    """
     counters = metrics.counters
     if counters is not None:
-        counters.close()
-        metrics._counters = None
+        try:
+            counters.close()
+        finally:
+            metrics._counters = None

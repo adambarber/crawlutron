@@ -175,19 +175,16 @@ def connect_store(db_path: str | Path, *, schema: StoreSchema) -> tuple[sqlite3.
     return conn, memory_name
 
 
-def bind_conn_lifecycle(store: object, *, door: Callable[[sqlite3.Connection], None] | None = None) -> None:
-    """Close at the store's GC point (#838), never interpreter-exit finalization.
-
-    A batching store passes ``door``: persist then close. The door holds the BATCH,
-    never the store, since a bound method would keep the store alive forever.
-    """
+def bind_conn_lifecycle(
+    store: object, *, door: Callable[[sqlite3.Connection], None] | None = None
+) -> weakref.finalize | None:
+    """Close at the store's GC point (#838); an explicit close detaches the handle."""
     conn = getattr(store, "_conn", None)
     if conn is None:
-        return
+        return None
     if door is None:
-        weakref.finalize(store, conn.close)
-        return
-    weakref.finalize(store, door, conn)
+        return weakref.finalize(store, conn.close)
+    return weakref.finalize(store, door, conn)
 
 
 def _validated_identifier(value: str) -> str:

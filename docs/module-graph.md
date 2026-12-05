@@ -406,6 +406,7 @@ graph LR
     runtime_logging_config --> safety_json_safe
     runtime_logging_config --> url_redaction
     runtime_metrics --> models_crawl_result
+    runtime_metrics --> runtime_metrics_exposition
     runtime_metrics --> runtime_process_state
     runtime_metrics --> storage_safe_db
     runtime_pressure_sizing --> config_env

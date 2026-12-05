@@ -10,6 +10,7 @@ import asyncio
 import concurrent.futures
 import functools
 import sqlite3
+import weakref
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import ClassVar, Concatenate, ParamSpec, TypeVar
@@ -53,6 +54,7 @@ class CoordinationStore:
         self._lock = process_lock(self.lock_key)
         # A store whose last reference dies closes its connection at that GC
         # point — never at interpreter-exit finalization (see bind_conn_lifecycle).
+        self._lifecycle: weakref.finalize | None = None
         self._bind_lifecycle()
 
     def _bind_lifecycle(self) -> None:
@@ -61,15 +63,18 @@ class CoordinationStore:
         A store that buffers writes overrides this to pass its own teardown door,
         so a collected store persists its batch instead of dropping it.
         """
-        bind_conn_lifecycle(self)
+        self._lifecycle = bind_conn_lifecycle(self)
 
     def close(self) -> None:
-        """Close the connection under the lock -- on the base, not per store, since
-        a store nobody extended once silently held a connection open forever.
-        """
+        """Close under the lock; a raising pre-close hook still releases the connection."""
         with self._lock:
-            self._before_close()
-            self._conn.close()
+            try:
+                self._before_close()
+            finally:
+                self._conn.close()
+                if self._lifecycle is not None:
+                    self._lifecycle.detach()
+                    self._lifecycle = None
 
     def _before_close(self) -> None:
         """The pre-close hook: a store that buffers writes persists its batch here."""
