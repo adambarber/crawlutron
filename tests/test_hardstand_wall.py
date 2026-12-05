@@ -37,7 +37,6 @@ _EXPECTED_CHAIN_ACTIONS = frozenset({"commit", "gates", "lint", "publish", "refr
 
 _DURATION = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|m|h)$")
 _DURATION_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
-_TOKENS = re.compile(r"[^\s\"';|&()<>]+")
 _PRE_COMMIT_RUN = re.compile(r"pre-commit\s+run\b")
 _GIT_COMMIT = re.compile(r"(?:^|[^\w-])git\s+commit\b")
 _COMMIT_HOOK_TYPES = ("pre-commit", "commit-msg")
