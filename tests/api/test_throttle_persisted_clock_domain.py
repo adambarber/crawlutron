@@ -1,0 +1,159 @@
+"""Persisted throttle stamps live in a restart-agnostic domain (#1931).
+
+A shared bucket outlives the process that stamped it, so its window and cooldown are
+wall-epoch stamps: a monotonic origin from a dead boot cannot reinterpret them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from crawlutron.service.errors import KeyVerifyThrottled
+from crawlutron.storage.safe_db import txn_read
+from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, Throttle, Throttled
+from tests._clocks import arrange_clock
+
+_SECRET = "ck_0123456789abcdef.domain"
+_REMOTE = "203.0.113.9"
+
+#: A realistic wall-epoch instant and the window/cooldown the throttle declares.
+_WALL = 1_700_000_000.0
+_WINDOW = 60.0
+_KV_COOLDOWN = 60.0
+
+#: Two boots' monotonic origins: an old, long-running process and a fresh one.
+_BOOT_A_MONO = 500_000.0
+_BOOT_B_MONO = 1.0
+
+
+def _boot(mono_start: float, wall_clock: Callable[[], float], db: Path) -> Throttle:
+    """A throttle bound to the shared db, reading one boot's monotonic origin."""
+    _, clock = arrange_clock(start=mono_start)
+    return Throttle(clock=clock, wall_clock=wall_clock, shared_db_path=db)
+
+
+def _arm_cooldown(throttle: Throttle) -> None:
+    """Trip the key-verify ladder so its bucket carries a cooldown."""
+    for _ in range(Throttle.MAX_FAILURES):
+        throttle.record_failure(_SECRET)
+
+
+def _persisted_cooldown(throttle: Throttle, secret: str) -> float:
+    """The stored key-verify ``cooldown_until`` for ``secret``'s bucket."""
+    store = throttle._store
+    assert store is not None, "the shared store was not bound"
+    with txn_read(store._conn, owner="test"):
+        row = store._conn.execute(
+            "SELECT cooldown_until FROM coordination_throttle_buckets WHERE kind = ? AND bucket_key = ?",
+            ("key_verify", throttle._key_for(secret)),
+        ).fetchone()
+    assert row is not None, "the ladder never persisted a bucket"
+    return float(row[0])
+
+
+def _spend_an_anonymous_window(throttle: Throttle) -> None:
+    """Spend every anonymous unit for ``_REMOTE`` in one window."""
+    for _ in range(ANON_MAX_REQUESTS):
+        throttle.check_anon(_REMOTE)
+
+
+def test_the_persisted_cooldown_is_stamped_in_the_wall_domain(tmp_path: Path) -> None:
+    """The stored expiry is wall-epoch, never the writer's monotonic reading."""
+    db = tmp_path / "stamped.db"
+    _wall_state, wall_clock = arrange_clock(start=_WALL)
+    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    try:
+        _arm_cooldown(writer)
+        stamped = _persisted_cooldown(writer, _SECRET)
+        assert _WALL < stamped <= _WALL + _KV_COOLDOWN, (
+            f"persisted cooldown {stamped} is outside the wall-clock domain at {_WALL}"
+        )
+    finally:
+        writer.unbind_shared_db()
+
+
+def test_a_restart_still_refuses_inside_the_wall_cooldown(tmp_path: Path) -> None:
+    """Quiet direction: a cooldown one wall second old is still honoured by a fresh boot."""
+    db = tmp_path / "live.db"
+    wall_state, wall_clock = arrange_clock(start=_WALL)
+    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    try:
+        _arm_cooldown(writer)
+        wall_state["now"] += 1.0
+        reader = _boot(_BOOT_B_MONO, wall_clock, db)
+        try:
+            with pytest.raises(KeyVerifyThrottled):
+                reader.check(_SECRET)
+        finally:
+            reader.unbind_shared_db()
+    finally:
+        writer.unbind_shared_db()
+
+
+def test_a_restart_expires_the_cooldown_on_wall_time(tmp_path: Path) -> None:
+    """Red direction: once 61 wall seconds pass, a near-zero-origin boot admits.
+
+    Paired with the refusal test, this distinguishes "honoured" from "stuck forever".
+    """
+    db = tmp_path / "expired.db"
+    wall_state, wall_clock = arrange_clock(start=_WALL)
+    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    try:
+        _arm_cooldown(writer)
+        wall_state["now"] += _KV_COOLDOWN + 1.0
+        reader = _boot(_BOOT_B_MONO, wall_clock, db)
+        try:
+            reader.check(_SECRET)
+        finally:
+            reader.unbind_shared_db()
+    finally:
+        writer.unbind_shared_db()
+
+
+def test_a_live_anonymous_window_survives_a_restart_with_a_later_origin(tmp_path: Path) -> None:
+    """A reader whose origin is a window AHEAD must still read a 1s-old window as live."""
+    db = tmp_path / "anon-live.db"
+    wall_state, wall_clock = arrange_clock(start=_WALL)
+    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    try:
+        _spend_an_anonymous_window(writer)
+        wall_state["now"] += 1.0
+        reader = _boot(_BOOT_A_MONO + _WINDOW + 1.0, wall_clock, db)
+        try:
+            with pytest.raises(Throttled):
+                reader.check_anon(_REMOTE)
+        finally:
+            reader.unbind_shared_db()
+    finally:
+        writer.unbind_shared_db()
+
+
+def test_a_restart_reclaims_an_anonymous_window_after_wall_expiry(tmp_path: Path) -> None:
+    """Quiet direction: a window 61 wall seconds old is fresh, even for a near-zero origin."""
+    db = tmp_path / "anon-expired.db"
+    wall_state, wall_clock = arrange_clock(start=_WALL)
+    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    try:
+        _spend_an_anonymous_window(writer)
+        wall_state["now"] += _WINDOW + 1.0
+        reader = _boot(_BOOT_B_MONO, wall_clock, db)
+        try:
+            reader.check_anon(_REMOTE)
+        finally:
+            reader.unbind_shared_db()
+    finally:
+        writer.unbind_shared_db()
+
+
+def test_an_in_memory_cooldown_still_expires_on_the_injected_clock() -> None:
+    """The hot path keeps one monotonic timeline: it arms and lapses on the injected clock."""
+    state, clock = arrange_clock(start=_BOOT_A_MONO)
+    throttle = Throttle(clock=clock)
+    _arm_cooldown(throttle)
+    with pytest.raises(KeyVerifyThrottled):
+        throttle.check(_SECRET)
+    state["now"] += _KV_COOLDOWN + 1.0
+    throttle.check(_SECRET)

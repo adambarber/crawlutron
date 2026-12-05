@@ -1621,6 +1621,7 @@ graph LR
     api_throttle --> service_meter_ledger
     api_throttle --> storage_coordination_store
     api_throttle --> storage_coordination_throttle_store
+    api_throttle --> transport_freshness
     api_throttle --> constants
     api_throttle --> protocol
     api_throttle --> api_client_identity
