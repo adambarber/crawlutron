@@ -6,12 +6,20 @@ loop, and the lifespan starts and drains the maintenance task.
 import asyncio
 import inspect
 import os
+import pathlib
 
 import pytest
 
 from crawlutron_admit import Count, Duration
 from tests._clocks import advance_clock, arrange_clock, await_until, bounded_join
+from tests._walk_primitives import clear_discovery_cache, discovered_files
 from tests.chokepoint_paths import REPO_ROOT
+
+
+def _envelopes(root: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    """Json envelopes in a dir that CHANGES: the discovery memo is for a static tree."""
+    clear_discovery_cache()
+    return discovered_files(root, "*.json")
 
 
 class TestMaintenanceTick:
@@ -27,13 +35,13 @@ class TestMaintenanceTick:
         orphan = tmp_path / f".{cache.namespace}.junk.tmp"
         orphan.write_text("{}")
         os.utime(orphan, (0, 0))
-        assert len(list(tmp_path.glob("*.json"))) == 1, "one expired envelope must exist before the tick"
+        assert len(_envelopes(tmp_path)) == 1, "one expired envelope must exist before the tick"
 
         advance_clock(times, now)
         removed = cache_maintenance_once(cache=cache)
 
         assert removed == 2, "the expired envelope and the orphan .tmp must both go"
-        assert not list(tmp_path.glob("*.json")), "the expired envelope must leave the cache dir"
+        assert not _envelopes(tmp_path), "the expired envelope must leave the cache dir"
         assert not orphan.exists()
         # A live entry written at the current time survives the same tick.
         hot_key = cache.make_key("hot")
@@ -123,7 +131,7 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
         # shipped pass prunes it, so a tick that never ran cannot read as one that purged nothing.
         content = ContentCache(tmp_path, clock=clock, max_total_bytes=None)
         content.set("tick-witness", {"v": 1}, ttl=10)
-        assert len(list(tmp_path.glob("*.json"))) == 1, "the witness envelope must exist before the tick"
+        assert len(_envelopes(tmp_path)) == 1, "the witness envelope must exist before the tick"
         advance_clock(times, 100.0)
         monkeypatch.setattr(cache_sweep, "shared_content_cache", lambda: content)
 
@@ -133,7 +141,7 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
             handle = await scope.spawn(lambda: cache_sweep.sweep_cache_forever(stop, interval_seconds=60.0))
             try:
                 await await_until(
-                    lambda: not list(tmp_path.glob("*.json")), "the sweep tick never pruned its envelope"
+                    lambda: not _envelopes(tmp_path), "the sweep tick never pruned its envelope"
                 )
             finally:
                 # The pass runs in a worker thread and prunes content before it purges robots;
@@ -156,10 +164,9 @@ class TestNamespaceCoverage:
         import re
 
         root = REPO_ROOT / "packages" / "core" / "src" / "crawlutron"
+        sources = discovered_files(root, "*.py", include_content=True)
         sites = [
-            str(p.relative_to(root))
-            for p in root.rglob("*.py")
-            if re.search(r"ContentCache\(", p.read_text(encoding="utf-8"))
+            str(p.relative_to(root)) for p, text in sources.items() if re.search(r"ContentCache\(", text)
         ]
         assert sites == ["transport/content_cache.py"], (
             f"new ContentCache construction site(s) {sites}: the maintenance "
