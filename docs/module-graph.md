@@ -76,6 +76,7 @@ graph LR
     extraction_output_formats --> models_json_value
     extraction_output_formats --> safety_json_safe
     extraction_trees --> html_dom
+    extraction_trees --> html_forms_frames
     extraction_trees --> limits
     extraction_trees --> normalized_url
     health_readiness --> runtime_readiness_state
