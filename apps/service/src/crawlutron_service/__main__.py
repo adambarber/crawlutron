@@ -11,12 +11,18 @@ from collections.abc import Sequence
 
 import uvicorn
 
+from crawlutron.config.env import set_env_int
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.console import Flag, console_parser
 
-from .runtime import DEFAULT_LOG_LEVEL, SERVICE_PORT, runtime_from
+from .runtime import DEFAULT_LOG_LEVEL, SERVICE_PORT, resolve_workers, runtime_from
 
 __all__ = ["main"]
+
+_EXIT_USAGE = 2
+
+#: The knob `worker_count` sizes every pool from; the service publishes what it serves.
+_WORKERS_ENV = "CRAWLUTRON_WORKERS"
 
 #: The service's runtime knobs; the builder and the flag dataclass are the one console door.
 _SERVICE_FLAGS: tuple[Flag, ...] = (
@@ -37,6 +43,13 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Resolve the runtime, start uvicorn, and return its exit code."""
     arguments = _parser().parse_args(argv)
+    if arguments.workers is not None and arguments.workers < 1:
+        sys.stderr.write(f"crawlutron-service: --workers must be at least 1, not {arguments.workers}\n")
+        return _EXIT_USAGE
+    # A forked worker re-imports this app and rebuilds settings, so the environment
+    # is the only channel the fleet size crosses -- publish it before they run.
+    workers = resolve_workers(arguments.workers, reload=arguments.reload)
+    set_env_int(_WORKERS_ENV, workers)
     settings = get_cached_settings()
     if arguments.host is not None:
         from dataclasses import replace
@@ -44,7 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = replace(settings, host=arguments.host)
     runtime = runtime_from(
         settings,
-        workers=arguments.workers,
+        workers=workers,
         log_level=arguments.log_level,
         reload=arguments.reload,
         log_config=arguments.log_config,

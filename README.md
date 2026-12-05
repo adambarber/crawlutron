@@ -569,7 +569,7 @@ instead of queueing behind an uncancellable `getaddrinfo`.
 
 Host policy is applied at the shared public-URL chokepoint before the SSRF/private-target check. Entries are normalized as case-insensitive IDNA hostnames (`_policy_host_entry` in `packages/safe-url/src/safe_url/host_policy.py` parses each value via `urlparse(...).hostname`); a port in a config value is stripped during normalization and never matched — an entry is a hostname, not a `host:port` pair. A denied host wins over an allowed host, while an empty allowlist permits every otherwise-valid public host.
 
-> The container's production command also reads `CRAWLUTRON_WORKERS` (uvicorn worker count). **Keep this at `1`.** The browser pool is a single global pool sized to the container RAM budget; running more than one uvicorn worker multiplies the browser-pool count across workers (e.g. 4 workers × pool_size 2 = 8 Camoufox processes ≈ 5+ GiB) and blows the 3 GiB memory limit. Do not raise it.
+> The container's production command also reads `CRAWLUTRON_WORKERS` (uvicorn worker count): `--workers N` publishes the resolved count to that knob before any pool is sized, so the browser pool and the admission budget are divided by `N` rather than multiplied by it. A non-positive `--workers` is refused with exit code `2` instead of being clamped to one.
 
 > **Secrets & logs:** Logs and prompt JSONL can contain full page content and
 > request metadata. Do not commit generated logs from the gitignored `logs` directory.

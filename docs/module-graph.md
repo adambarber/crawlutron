@@ -1742,6 +1742,7 @@ graph LR
     crawlutron_sdk_models --> generated_taxonomies
     crawlutron_sdk_models --> pydantic
     wire --> httpx
+    crawlutron_service___main__ --> config_env
     crawlutron_service___main__ --> config_settings_cache
     crawlutron_service___main__ --> console
     crawlutron_service___main__ --> bind_posture
