@@ -15,7 +15,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import NamedTuple
 
-from scripts import gen_gate_exemptions, gen_project_layout, gen_ssrf_symbol_index
+from scripts import gen_project_layout
 from scripts.doc_blocks import replace_fenced_body
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
@@ -54,25 +54,27 @@ def _layout_stale(text: str) -> str:
     return repaired or text
 
 
+# Verdicts are pinned literals, never the generators' own constants: reading the text
+# the module prints would compare the artifact against itself and could never red.
 GENERATORS: tuple[_RepairCase, ...] = (
     _RepairCase(
         "scripts.gen_gate_exemptions",
         "docs/gate-exemption-live.md",
-        gen_gate_exemptions.DRIFT_VERDICT,
+        "committed doc differs from generated live inventory",
         _gate_exemptions_stale,
         _gate_exemptions_stale,
     ),
     _RepairCase(
         "scripts.gen_ssrf_symbol_index",
         "docs/architecture-ssrf.md",
-        gen_ssrf_symbol_index.DRIFT_VERDICT,
+        "symbol index does not resolve against the live tree",
         _ssrf_index_stale,
         _ssrf_index_rejected,
     ),
     _RepairCase(
         "scripts.gen_project_layout",
         "README.md",
-        gen_project_layout.DRIFT_VERDICT,
+        "project layout drifted from the workspace manifest",
         _layout_stale,
         _layout_stale,
     ),
