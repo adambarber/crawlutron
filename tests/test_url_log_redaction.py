@@ -73,6 +73,20 @@ def test_secret_name_covers_the_extended_vocabulary(name):
     assert is_secret_name(name) is True
 
 
+@pytest.mark.parametrize("name", ["csrf", "xsrf"], ids=str)
+def test_secret_name_covers_the_form_token_vocabulary(name):
+    """Anti-forgery token fields are secret by name: a form action is a text sink (#1951)."""
+    assert is_secret_name(name) is True
+    assert is_secret_name(f"form_{name}") is True
+
+
+def test_an_unrelated_query_name_survives_the_form_token_vocabulary():
+    """A quiet row: the new vocabulary masks token fields, not ordinary parameters."""
+    url = "https://example.com/s?query=shoes&page=2"
+    assert redact_url(url) == url
+    assert is_secret_name("query") is False
+
+
 BYPASS_SHAPES = [
     "https://example.com/hook?ke%79=secret",
     "https://example.com/hook?key%20=secret",

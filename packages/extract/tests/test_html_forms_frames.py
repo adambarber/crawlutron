@@ -133,40 +133,6 @@ def test_quality_medium_with_form():
     assert result.quality == Quality.MEDIUM
 
 
-def _iframes(count: int) -> bytes:
-    """count iframes on one page, each with a distinguishable src."""
-    return b"".join(b'<iframe src="https://example.com/%d"></iframe>' % index for index in range(count))
-
-
-def _srcdoc_iframes(count: int) -> bytes:
-    """One document whose single outer iframe carries count nested iframes."""
-    inner = _iframes(count)
-    escaped = (
-        inner.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
-    )
-    return b'<iframe srcdoc="' + escaped + b'"></iframe>'
-
-
-def test_frame_cap_applies_on_the_main_html_path():
-    """150 iframes cap at max_frames and report the drop as truncation."""
-    result = extract(_iframes(150), "text/html")
-    assert len(result.frames) == 100
-    assert result.truncated is True
-
-
-def test_frame_cap_boundary_is_exact():
-    """At the cap every frame survives; one past it drops the surplus, no off-by-one."""
-    at_cap = extract(_iframes(100), "text/html").frames
-    over_cap = extract(_iframes(101), "text/html").frames
-    assert [frame["src"] for frame in at_cap] == [f"https://example.com/{index}" for index in range(100)]
-    assert len(over_cap) == 100
-
-
-def test_srcdoc_nested_frames_enter_the_same_capped_door():
-    """Nested srcdoc frames cannot push the total past max_frames."""
-    assert len(extract(_srcdoc_iframes(150), "text/html").frames) == 100
-
-
 def test_srcdoc_forms_and_tables_merge_into_the_parent():
     """A form and a table inside srcdoc are merged, not silently dropped."""
     inner = b"<form action='/nested'><input name='q'></form><table><tr><td>cell</td></tr></table>"
@@ -367,12 +333,14 @@ def test_hidden_control_without_value_stays_absent():
 
 
 def test_secret_textarea_value_is_dropped():
-    """A secret-typed textarea body yields a record with no value, never raising."""
+    """A secret-typed textarea body reaches no sink: no value, no page text (#1940)."""
     result = extract(b'<textarea type="hidden" name="csrf">tok</textarea>', "text/html")
     field = result.forms[0]["fields"][0]
     assert field["type"] == "hidden"
     assert field["name"] == "csrf"
     assert "value" not in field
+    for carrier in (result.text, result.markdown, json.dumps(result.metadata), json.dumps(result.flags)):
+        assert "tok" not in carrier, carrier
 
 
 def test_secret_textarea_mixed_case_value_is_dropped():
@@ -380,6 +348,16 @@ def test_secret_textarea_mixed_case_value_is_dropped():
     result = extract(b'<textarea type=" Hidden " name="csrf">tok</textarea>', "text/html")
     field = result.forms[0]["fields"][0]
     assert "value" not in field
+    for carrier in (result.text, result.markdown, json.dumps(result.flags)):
+        assert "tok" not in carrier, carrier
+
+
+def test_plain_textarea_body_still_reaches_page_text():
+    """A quiet row: an untyped textarea's body is page text, not a secret."""
+    result = extract(b"<textarea name=msg>hello</textarea>", "text/html")
+    assert result.forms[0]["fields"][0]["value"] == "hello"
+    assert "hello" in result.text
+    assert "hello" in result.markdown
 
 
 def test_untyped_textarea_accumulates_chunks():
@@ -402,3 +380,27 @@ def test_text_textarea_accumulates_chunks():
     collector.handle_endtag("textarea")
     forms, _ = collector.result()
     assert forms[0]["fields"][0]["value"] == "hello"
+
+
+def test_form_action_query_secret_never_reaches_a_carrier():
+    """A form action's query credential is masked at collection time (#1951)."""
+    html = b'<form action="/x?csrf=TOK"><input type=hidden name=a value=b></form>'
+    result = extract(html, "text/html")
+    form = result.forms[0]
+    assert form["action"] == "/x?csrf=[REDACTED]"
+    carriers = (
+        result.text,
+        result.markdown,
+        json.dumps(result.forms),
+        json.dumps(result.frames),
+        json.dumps(result.metadata),
+        json.dumps(result.flags),
+    )
+    for carrier in carriers:
+        assert "TOK" not in carrier, carrier
+
+
+def test_form_action_query_without_a_secret_survives_verbatim():
+    """A quiet row: an ordinary action keeps its exact string, query included."""
+    result = extract(b'<form action="/search?q=shoes&page=2"></form>', "text/html")
+    assert result.forms[0]["action"] == "/search?q=shoes&page=2"

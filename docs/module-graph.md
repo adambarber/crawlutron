@@ -79,6 +79,7 @@ graph LR
     extraction_trees --> html_forms_frames
     extraction_trees --> limits
     extraction_trees --> normalized_url
+    extraction_trees --> url_redaction
     health_readiness --> runtime_readiness_state
     models_admit_request --> pydantic
     models_admit_response --> pydantic
@@ -1313,6 +1314,7 @@ graph LR
     html_diagnostics --> limits
     html_diagnostics --> safe_regex
     html_forms_frames --> limits
+    html_forms_frames --> url_redaction
     html_links --> _html_common
     html_links --> limits
     html_meta --> json_door

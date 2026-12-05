@@ -80,6 +80,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._srcdoc_refused = False
         self._truncated = False
         self._links_truncated = False
+        self._secret_text_depth = 0
 
     @property
     def _in_boilerplate(self) -> bool:
@@ -89,7 +90,12 @@ class _HTMLExtractor(html_parser.HTMLParser):
         attr_dict = {k: (v or "") for k, v in attrs}
         is_boilerplate = tag in _BOILERPLATE_TAGS or _role_is_boilerplate(attr_dict)
         is_main = tag in _MAIN_TAGS or "main" in attr_dict.get("role", "").split()
-        self._stack.append({"tag": tag, "boilerplate": is_boilerplate, "main": is_main})
+        secret_text = self._forms_frames.suppresses_text(tag, attr_dict)
+        self._stack.append(
+            {"tag": tag, "boilerplate": is_boilerplate, "main": is_main, "secret_text": secret_text}
+        )
+        if secret_text:
+            self._secret_text_depth += 1
         if is_boilerplate:
             self._boilerplate_depth += 1
         if is_main:
@@ -158,6 +164,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         if not self._stack:
             return
         frame = self._stack.pop()
+        if frame["secret_text"]:
+            self._secret_text_depth -= 1
         if frame["boilerplate"]:
             self._boilerplate_depth -= 1
         if frame["main"]:
@@ -173,6 +181,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._tables.handle_endtag(tag)
 
     def handle_data(self, data) -> None:
+        if self._secret_text_depth:
+            return
         self._meta.handle_data(data)
         self._links.handle_data(data)
         data = data.replace("\x00", "")
@@ -194,6 +204,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         metadata = self._meta.result()
         forms_capped = self._forms_frames.forms_capped
         fields_capped = self._forms_frames.fields_capped
+        frames_capped = self._forms_frames.frames_capped
         truncated = (
             self._truncated
             or self._srcdoc_refused
@@ -201,6 +212,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
             or self._links._links_truncated
             or forms_capped
             or fields_capped
+            or frames_capped
         )
         table_md = self._tables.markdown()
         markdown = markdown + table_md
@@ -211,6 +223,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
             flags.append("forms_capped")
         if fields_capped:
             flags.append("fields_capped")
+        if frames_capped:
+            flags.append("frames_capped")
         if table_flags & 1:
             flags.append("nested_table_flattened")
         if table_flags & 2:
