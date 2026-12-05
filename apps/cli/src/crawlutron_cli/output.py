@@ -9,17 +9,21 @@ __all__ = ["write_body"]
 
 
 def write_body(body: bytes, output: str = "json", pretty: bool = False) -> None:
-    """Write the service body to stdout, faithfully per ``output`` mode.
+    """Write the service body to stdout as bytes, faithfully per ``output`` mode.
 
-    ``json`` bodies are optionally pretty-printed; every other mode is echoed
-    byte-for-byte. A trailing newline is added only when the body lacks one.
+    Only ``json --pretty`` decodes, to re-indent; every other mode is an echo of
+    the received bytes, so no locale encoder and no text-mode newline touches it.
     """
-    text = body.decode("utf-8", errors="replace")
+    payload = body
     if output == "json" and pretty:
         try:
-            text = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
-        except (json.JSONDecodeError, ValueError):
-            pass
-    if not text.endswith("\n"):
-        text += "\n"
-    sys.stdout.write(text)
+            payload = json.dumps(json.loads(body.decode("utf-8")), ensure_ascii=False, indent=2).encode(
+                "utf-8"
+            )
+        except (UnicodeDecodeError, ValueError):
+            payload = body
+    if not payload.endswith(b"\n"):
+        payload += b"\n"
+    sys.stdout.flush()
+    sys.stdout.buffer.write(payload)
+    sys.stdout.buffer.flush()
