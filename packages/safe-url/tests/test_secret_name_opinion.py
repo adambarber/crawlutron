@@ -51,14 +51,14 @@ def test_a_substring_vocabulary_word_still_masks_inside_a_log_name() -> None:
     assert is_secret_name("deploy.token", sink=NameSink.LOG) is True
 
 
-def test_a_fullwidth_secret_name_is_folded_to_ascii() -> None:
-    """Compatibility forms are the same name: fullwidth letters are not a bypass (#1948)."""
+def test_a_fullwidth_secret_name_still_masks() -> None:
+    """A non-ASCII letter matches any letter there, so fullwidth spelling is no bypass."""
     fullwidth = "\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44"
     assert is_secret_name(fullwidth, sink=NameSink.CALLER_VISIBLE) is True
 
 
 def test_a_homoglyph_secret_name_is_secret() -> None:
-    """A lookalike codepoint has no NFKC fold, so it compares as an unknown letter (#1948)."""
+    """A lookalike codepoint has no fold at all, so it compares as an unknown letter."""
     assert is_secret_name("p\u0430ssword", sink=NameSink.CALLER_VISIBLE) is True
     assert is_secret_name("p\u0430ssword", sink=NameSink.LOG) is True
 

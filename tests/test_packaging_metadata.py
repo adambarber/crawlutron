@@ -6,6 +6,7 @@ import pathlib
 import tomllib
 
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
@@ -77,11 +78,20 @@ def _internal_pin_skew(base: pathlib.Path = REPO_ROOT) -> dict[str, tuple[str, s
             if member not in versions:
                 continue
             pinned = versions[member]
-            if requirement.specifier.contains(pinned, prereleases=True):
+            if _pin_names_the_member(requirement.specifier, pinned):
                 continue
             label = f"{path.relative_to(base).as_posix()}:{requirement.name}"
             skew[label] = (str(requirement.specifier), str(pinned))
     return skew
+
+
+def _pin_names_the_member(specifier: SpecifierSet, version: Version) -> bool:
+    """True only when every comparison in ``specifier`` names ``version`` itself.
+
+    The train ships one version per artifact, so a floor pinned BELOW the member's
+    version lets a resolver pick an older, incompatible one; the drift is the defect.
+    """
+    return {comparison.version for comparison in specifier} == {str(version)}
 
 
 def test_every_internal_pin_agrees_with_the_member_version() -> None:
@@ -110,34 +120,25 @@ def _write_workspace(base: pathlib.Path, pins: tuple[str, ...]) -> None:
 
 def test_an_internal_pin_skew_is_detected_in_a_member_manifest(tmp_path) -> None:
     """The detector bites on a member manifest, which the root-only check never read (#1948)."""
-    _write_workspace(tmp_path, ("sample-extract>=0.5.0",))
+    _write_workspace(tmp_path, ("sample-extract==0.5.0",))
     member = tmp_path / "packages" / "core" / "pyproject.toml"
     member.write_text(
-        '[project]\nname = "sample-core"\nversion = "1.2.3"\ndependencies = ["sample-extract>=0.6.0"]\n',
+        '[project]\nname = "sample-core"\nversion = "1.2.3"\ndependencies = ["sample-extract==0.6.0"]\n',
         encoding="utf-8",
     )
     assert _internal_pin_skew(tmp_path) == {
-        "packages/core/pyproject.toml:sample-extract": (">=0.6.0", "0.5.0")
+        "packages/core/pyproject.toml:sample-extract": ("==0.6.0", "0.5.0")
     }
 
 
-def test_a_patch_bump_above_a_floor_pin_keeps_the_pin_quiet(tmp_path) -> None:
-    """A floor is a minimum: a newer member version satisfies it, so release PRs stay green."""
-    _write_workspace(tmp_path, ())
-    extract = tmp_path / "packages" / "extract" / "pyproject.toml"
-    extract.write_text(
-        '[project]\nname = "sample-extract"\nversion = "0.5.0"\ndependencies = ["sample-core>=1.2.3"]\n',
-        encoding="utf-8",
-    )
-    (tmp_path / "packages" / "core" / "pyproject.toml").write_text(
-        '[project]\nname = "sample-core"\nversion = "1.2.4"\ndependencies = []\n',
-        encoding="utf-8",
-    )
-    assert _internal_pin_skew(tmp_path) == {}
+def test_a_floor_pin_below_the_member_version_is_a_skew(tmp_path) -> None:
+    """A floor is not the lockstep pin: it lets a resolver pick an older member (#1948)."""
+    _write_workspace(tmp_path, ("sample-extract>=0.4.0",))
+    assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": (">=0.4.0", "0.5.0")}
 
 
 def test_a_floor_above_the_member_version_is_a_skew(tmp_path) -> None:
-    """The qualifying direction still bites: a pin the member version cannot meet."""
+    """The qualifying direction bites too: a pin the member version cannot meet."""
     _write_workspace(tmp_path, ("sample-extract>=0.6.0",))
     assert _internal_pin_skew(tmp_path) == {"pyproject.toml:sample-extract": (">=0.6.0", "0.5.0")}
 
