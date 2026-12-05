@@ -67,7 +67,7 @@ def test_expired_windows_are_reclaimed_at_capacity():
 def test_shared_store_capacity_never_evicts_an_active_bucket(tmp_path):
     """The cross-worker store applies the same law: expired-only reclaim, otherwise refuse."""
     _state, clock = arrange_clock(start=0.0)
-    throttle = Throttle(clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
+    throttle = Throttle(clock=clock, wall_clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
     try:
         for _ in range(ANON_MAX_REQUESTS):
             throttle.check_anon("203.0.113.7")

@@ -41,17 +41,23 @@ def _arm_cooldown(throttle: Throttle) -> None:
         throttle.record_failure(_SECRET)
 
 
-def _persisted_cooldown(throttle: Throttle, secret: str) -> float:
-    """The stored key-verify ``cooldown_until`` for ``secret``'s bucket."""
+def _stored_bucket(throttle: Throttle, kind: str, bucket_key: str) -> tuple[float, int]:
+    """The persisted ``(cooldown_until, count)`` row of one bucket."""
     store = throttle._store
     assert store is not None, "the shared store was not bound"
     with txn_read(store._conn, owner="test"):
         row = store._conn.execute(
-            "SELECT cooldown_until FROM coordination_throttle_buckets WHERE kind = ? AND bucket_key = ?",
-            ("key_verify", throttle._key_for(secret)),
+            "SELECT cooldown_until, count FROM coordination_throttle_buckets "
+            "WHERE kind = ? AND bucket_key = ?",
+            (kind, bucket_key),
         ).fetchone()
     assert row is not None, "the ladder never persisted a bucket"
-    return float(row[0])
+    return float(row[0]), int(row[1])
+
+
+def _persisted_cooldown(throttle: Throttle, secret: str) -> float:
+    """The stored key-verify ``cooldown_until`` for ``secret``'s bucket."""
+    return _stored_bucket(throttle, "key_verify", throttle._key_for(secret))[0]
 
 
 def _spend_an_anonymous_window(throttle: Throttle) -> None:
@@ -73,6 +79,24 @@ def test_the_persisted_cooldown_is_stamped_in_the_wall_domain(tmp_path: Path) ->
         )
     finally:
         writer.unbind_shared_db()
+
+
+def test_the_default_wall_clock_persists_a_wall_stamp(tmp_path: Path) -> None:
+    """No injected clock: the production default must already persist the wall domain.
+
+    A monotonic default stamps a boot-relative number here, so the wall-epoch floor
+    separates the shipped default from any rebound one-word mutation.
+    """
+    db = tmp_path / "default.db"
+    throttle = Throttle(shared_db_path=db)
+    try:
+        _arm_cooldown(throttle)
+        stamped = _persisted_cooldown(throttle, _SECRET)
+        assert stamped > 1_000_000_000.0, (
+            f"persisted cooldown {stamped} is boot-relative, not a wall-epoch stamp"
+        )
+    finally:
+        throttle.unbind_shared_db()
 
 
 def test_a_restart_still_refuses_inside_the_wall_cooldown(tmp_path: Path) -> None:
@@ -157,3 +181,25 @@ def test_an_in_memory_cooldown_still_expires_on_the_injected_clock() -> None:
         throttle.check(_SECRET)
     state["now"] += _KV_COOLDOWN + 1.0
     throttle.check(_SECRET)
+
+
+def test_a_reservation_expires_on_the_process_monotonic_timeline(tmp_path: Path) -> None:
+    """A reserved batch is stamped monotonic: past its window the store decides again.
+
+    Kills mutant: stamping the reservation with the wall clock. ``_consume_res``
+    compares monotonic, so a wall stamp never expires and the paced ledger is bypassed.
+    """
+    db = tmp_path / "reservation.db"
+    mono_state, clock = arrange_clock(start=_BOOT_A_MONO)
+    _wall_state, wall_clock = arrange_clock(start=_WALL)
+    throttle = Throttle(clock=clock, wall_clock=wall_clock, shared_db_path=db)
+    try:
+        throttle.check_anon(_REMOTE)
+        granted = _stored_bucket(throttle, "anonymous", _REMOTE)[1]
+        assert granted > 0, "the store never granted the first batch"
+        mono_state["now"] += _WINDOW + 1.0
+        throttle.check_anon(_REMOTE)
+        after = _stored_bucket(throttle, "anonymous", _REMOTE)[1]
+        assert after > granted, "the reservation outlived its window: the store never saw the request"
+    finally:
+        throttle.unbind_shared_db()

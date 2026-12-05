@@ -73,7 +73,7 @@ def test_anonymous_budget_holds_after_the_cooldown_flood() -> None:
 def test_shared_store_cooldown_survives_anonymous_flood(tmp_path) -> None:
     """Kills mutant: a shared-store namespace collision between the two ladders."""
     _state, clock = arrange_clock(start=100.0)
-    throttle = Throttle(clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
+    throttle = Throttle(clock=clock, wall_clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
     try:
         _arm_cooldown(throttle)
         _flood(throttle, 2100)

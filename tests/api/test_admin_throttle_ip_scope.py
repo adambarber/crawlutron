@@ -21,6 +21,9 @@ from tests.factories.client import close_all, isolation_app
 _ATTACKER = "198.51.100.7"
 _OPERATOR = "203.0.113.20"
 
+#: A fixed wall-epoch instant, so a shared-store stamp never depends on the host clock.
+_WALL = 1_700_000_000.0
+
 
 def _arranged() -> tuple[ClockState, Throttle]:
     """A Throttle over an arrange clock the test advances."""
@@ -118,10 +121,11 @@ def test_the_shared_store_keys_the_admin_ladder_per_address(tmp_path):
     """The coordination store takes the scoped key unchanged: a second
     Throttle over one db observes the cooled address and no other."""
     db = tmp_path / "crawler.db"
-    first = Throttle(shared_db_path=db)
+    _state, wall_clock = arrange_clock(start=_WALL)
+    first = Throttle(wall_clock=wall_clock, shared_db_path=db)
     for _ in range(Throttle.MAX_FAILURES):
         first.record_admin_failure(_ATTACKER)
-    second = Throttle(shared_db_path=db)
+    second = Throttle(wall_clock=wall_clock, shared_db_path=db)
     with pytest.raises(KeyVerifyThrottled):
         second.check_admin(_ATTACKER)
     second.check_admin(_OPERATOR)
@@ -135,7 +139,8 @@ def test_a_forgotten_shared_store_is_closed_by_the_registry_reset(tmp_path):
 
     db = tmp_path / "crawler.db"
     before = len(live_ledgered_sites())
-    forgotten = Throttle(shared_db_path=db)
+    _state, wall_clock = arrange_clock(start=_WALL)
+    forgotten = Throttle(wall_clock=wall_clock, shared_db_path=db)
     forgotten.record_admin_failure(_ATTACKER)
     assert forgotten.shared is True
     assert len(live_ledgered_sites()) > before

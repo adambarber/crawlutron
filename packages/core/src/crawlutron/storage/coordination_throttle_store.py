@@ -23,7 +23,11 @@ _ANON_KIND = "anonymous"
 
 
 class CoordinationThrottleStore(CoordinationStore):
-    """SQLite-backed throttle buckets shared by every worker process."""
+    """SQLite-backed throttle buckets shared by every worker process: a row outlives its writer.
+
+    Every ``now`` is a wall-epoch instant, never a boot-relative monotonic reading: a restart
+    or a sibling worker must be able to compare its own clock against the stored stamp.
+    """
 
     schema = StoreSchema.COORDINATION_THROTTLE_BUCKETS
 
