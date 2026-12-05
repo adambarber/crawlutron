@@ -39,6 +39,7 @@ from crawlutron.storage.job_store import (
 )
 from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport.timeouts import Timeouts
+from crawlutron.vocabulary.taxonomy import is_failure_status
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import redact_urls_in_text
 
@@ -323,7 +324,7 @@ def _persist_unified_job_results(job, response_model: UnifiedCrawlResponse) -> N
 
     def _failed(item) -> bool:
         status = item.get("status") if isinstance(item, dict) else getattr(item, "status", None)
-        return status == "failed"
+        return is_failure_status(status)
 
     unified_results = response_model.results
     failed = sum(1 for item in unified_results if _failed(item))

@@ -129,6 +129,17 @@ DOMAIN_HEALTH_BY_STATUS: dict[ResultStatus, DomainHealth] = {
     "disallowed": "none",
 }
 
+# Derived, never re-listed: a failure is whatever the health table calls one.
+_FAILURE_STATUSES: frozenset[str] = frozenset(
+    status for status, health in DOMAIN_HEALTH_BY_STATUS.items() if health == "failure"
+)
+
+
+def is_failure_status(status: str | None) -> bool:
+    """Whether ``status`` faults domain health -- the breaker's own failure verdict."""
+    return status in _FAILURE_STATUSES
+
+
 # Classification -> result status: THE table -- it replaced two if-chains that
 # disagreed on unrecognized labels, and seeds future per-classification metadata.
 CLASSIFICATION_STATUS_BY_LABEL: dict[str, ResultStatus] = {

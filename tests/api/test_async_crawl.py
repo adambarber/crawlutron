@@ -17,6 +17,7 @@ from tests._async_harnesses import crawl_api as _crawl_api
 from tests._fetcher_factories import make_crawl_payload
 from tests._host_assert import host_of
 from tests._job_harnesses import single_shot_job
+from tests._result_builders import engine_result
 
 
 def recorded_webhook_posts(monkeypatch):
@@ -179,6 +180,26 @@ class TestAsyncCrawlApi:
         job = await job_store.aload(request_id)
         assert job.stats["total_failed"] == 1
         assert job.stats["total_crawled"] == 2
+
+    async def test_single_shot_counts_retry_exhausted_as_failed(self, crawl_api, monkeypatch):
+        """A navigation timeout is stored as retry_exhausted; stats must count it."""
+        from tests._app_factory import service_app
+
+        async def _execute(*args, **kwargs):
+            return {
+                "results": [engine_result(f"{crawl_api.base}/", "navigation_timeout")],
+                "submitted_count": 1,
+                "policy_schema_version": "test",
+            }
+
+        monkeypatch.setattr("crawlutron.service.async_crawl_runner.execute_crawl", _execute)
+        request_id, _ = await submit_async_crawl(crawl_api.client, crawl_api.payload(async_mode=True))
+
+        job_store = service_app().state.job_store
+        job = await job_store.aload(request_id)
+        assert job is not None
+        assert job.results[0]["results"][0]["status"] == "retry_exhausted"
+        assert job.stats["total_failed"] == 1
 
     async def test_v1_crawl_async_mode_batch_urls(self, crawl_api):
         """Async_mode works with batch urls."""
