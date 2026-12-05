@@ -62,5 +62,6 @@ def test_the_roster_covers_every_credential_field_the_door_judges() -> None:
 
 def test_a_roster_entry_is_a_shape_a_name_segment_can_match() -> None:
     """Every entry is lowercased and underscore-joined, so one segmentation rule serves both."""
-    assert SECRET_NAME_ROSTER == frozenset(entry.lower() for entry in SECRET_NAME_ROSTER)
+    uppercased = sorted(entry for entry in SECRET_NAME_ROSTER if entry != entry.lower())
+    assert uppercased == [], "a roster entry a name segment cannot reach verbatim"
     assert all(entry.replace("_", "").isalpha() for entry in SECRET_NAME_ROSTER)
