@@ -206,19 +206,22 @@ async def recover_at_startup(
 
 async def pause_for_recovery(job_store: JobStore, job_id: str, token: str, error: str | None) -> None:
     """Transition RUNNING to PAUSED so recovery resumes the job (claim preserved).
-    Fail-safe: a StorageError from aset_status(PAUSED) leaves the row RUNNING
-    with a cleared claim so boot recovery rewinds it -- never a new FAILED path."""
+
+    Only the row's owner may pause it; the fail-safe hands the lease back only when the
+    same token still holds it, so a store failure never clears a live successor's claim."""
     try:
         await job_store.aset_status(
             job_id,
             JobStatus.PAUSED,
             expected=JobStatus.RUNNING,
             error=error,
+            claimed_by=token,
+            require_owner=True,
         )
         return
     except StorageError as exc:
         _logger.exception("job_runner_pause_failed job_id=%s error=%r", job_id, exc)
     try:
-        await job_store.aclear_job_claim(job_id)
+        await job_store.arelease_job_claim(job_id, token)
     except StorageError:
         _logger.exception("job_runner_claim_clear_failed job_id=%s", job_id)

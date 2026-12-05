@@ -433,7 +433,6 @@ class JobStore(JobLease):
     aclaim_running = atwin(JobLease.claim_running)
     arenew_job_claim = atwin(JobLease.renew_job_claim)
     arelease_job_claim = atwin(JobLease.release_job_claim)
-    aclear_job_claim = atwin(JobLease.clear_job_claim)
     arunning_claim = atwin(JobLease.running_claim)
     ais_job_claim_fresh = atwin(JobLease.is_job_claim_fresh)
     aretire_orphan_running = atwin(JobLease.retire_orphan_running)

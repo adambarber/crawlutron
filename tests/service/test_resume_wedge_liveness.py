@@ -13,6 +13,7 @@ import pytest
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.service import job_lifecycle, job_runner
+from crawlutron.service.job_liveness import predecessor_still_running
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import StorageError
 from tests._clocks import HANG_GUARD_SECONDS, await_signalled
@@ -134,3 +135,65 @@ async def test_a_resume_cancelled_mid_retire_returns_the_row_to_paused(job_store
         f"{row.status if row else None}; it must hand the claim back as PAUSED"
     )
     assert job_runner.is_running(job.job_id) is False, "no runner owns the reverted row"
+
+
+async def test_a_cancelled_predecessor_reads_as_retired():
+    """A predecessor cancelled before the probe answers "retired" instead of cancelling us."""
+    old = asyncio.get_running_loop().create_task(asyncio.Event().wait())
+    old.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await old
+
+    assert await predecessor_still_running(old, 5.0) is False
+
+
+async def test_a_predecessor_cancelled_while_awaited_reads_as_retired():
+    """A predecessor cancelled under a live probe answers "retired", not the prober's cancel."""
+    old = asyncio.get_running_loop().create_task(asyncio.Event().wait())
+    prober = asyncio.get_running_loop().create_task(predecessor_still_running(old, 5.0))
+    try:
+        await asyncio.sleep(0)
+        assert not prober.done(), "the probe must be awaiting the predecessor before the cancel"
+        old.cancel()
+        assert await asyncio.wait_for(prober, timeout=HANG_GUARD_SECONDS) is False
+    finally:
+        await asyncio.wait({old, prober}, timeout=HANG_GUARD_SECONDS)
+
+
+async def test_a_predecessor_that_finished_reads_as_retired():
+    """A predecessor that ended normally is retired."""
+
+    async def finished() -> None:
+        return None
+
+    old = asyncio.get_running_loop().create_task(finished())
+
+    assert await predecessor_still_running(old, 5.0) is False
+
+
+async def test_a_predecessor_that_outlives_the_grace_reads_as_running():
+    """A predecessor still working past the grace still reads as running."""
+    old = asyncio.get_running_loop().create_task(asyncio.Event().wait())
+    try:
+        assert await predecessor_still_running(old, 0.01) is True
+    finally:
+        old.cancel()
+        await asyncio.wait({old}, timeout=5.0)
+
+
+async def test_the_prober_cancelled_itself_still_propagates_cancelled_error():
+    """Cancelling the prober is the prober's own cancellation, not a retired predecessor."""
+    old = asyncio.get_running_loop().create_task(asyncio.Event().wait())
+
+    async def probe() -> bool:
+        return await predecessor_still_running(old, 60.0)
+
+    prober = asyncio.get_running_loop().create_task(probe())
+    try:
+        await asyncio.sleep(0)
+        prober.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await prober
+    finally:
+        old.cancel()
+        await asyncio.wait({old}, timeout=5.0)

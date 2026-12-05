@@ -143,7 +143,6 @@ def _loop_store(state: CrawlJobState) -> MagicMock:
     store.aclaim_running = AsyncMock(side_effect=aclaim_running)
     store.arenew_job_claim = AsyncMock(return_value=True)
     store.ais_job_claim_fresh = AsyncMock(return_value=True)
-    store.aclear_job_claim = AsyncMock(return_value=True)
     store.aretire_orphan_running = AsyncMock(return_value=True)
     return store
 

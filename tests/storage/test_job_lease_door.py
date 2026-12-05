@@ -10,7 +10,6 @@ LEASE_API = (
     "claim_running",
     "renew_job_claim",
     "release_job_claim",
-    "clear_job_claim",
     "running_claim",
     "is_job_claim_fresh",
     "retire_orphan_running",
