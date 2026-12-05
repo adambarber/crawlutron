@@ -351,7 +351,10 @@ def run_crawl(
         return _handle_sync(client, response, args)
     except CrawlClientError as exc:
         # A message may carry an unpaired surrogate; escape it so reporting never raises.
-        _write_verbatim(sys.stderr, (str(exc) + "\n").encode("utf-8", errors="backslashreplace"))
+        _write_verbatim(
+            sys.stderr,
+            _ensure_trailing_newline(str(exc).encode("utf-8", errors="backslashreplace")),
+        )
         return EXIT_SERVER_OR_TRANSPORT
     except KeyboardInterrupt:
         return EXIT_SIGINT

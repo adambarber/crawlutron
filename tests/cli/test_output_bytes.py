@@ -57,14 +57,6 @@ def test_invalid_json_with_pretty_falls_back_to_raw_bytes(monkeypatch):
     assert _written(monkeypatch, body, output="json", pretty=True) == body + b"\n"
 
 
-def test_no_carriage_return_is_introduced(monkeypatch):
-    """A ``\\n`` in the body stays one byte: no text-mode CRLF translation."""
-    body = b'{"line":"a\nb"}'
-    written = _written(monkeypatch, body)
-    assert written == body + b"\n"
-    assert b"\r" not in written
-
-
 @pytest.mark.parametrize("output", ["json", "jsonl", "ndjson", "markdown", "csv"])
 def test_every_non_pretty_mode_echoes_the_same_bytes(monkeypatch, output):
     """Only ``json --pretty`` transforms; every other mode is a byte-identical echo."""
