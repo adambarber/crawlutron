@@ -90,8 +90,25 @@ def _log_safe(text: str) -> str:
     return "".join(f"\\x{ord(ch):02x}" if ord(ch) < 32 or ord(ch) == 127 else ch for ch in flat)
 
 
+_PAIR_MARKERS = frozenset("?&#")  # a fragment's pairs are pairs too (`#token=x`)
+
+#: Characters that end a pair's value; ``,`` is absent on purpose, since a value may
+#: contain one (``#session=abc,def``) and truncating it would leak the suffix.
+_PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
+
+
+def _ends_a_pair_value(char: str) -> bool:
+    """True for a character that ends a pair's value rather than continuing it."""
+    return char in "&#" or char in _PAIR_VALUE_TERMINATORS or ord(char) < 32 or ord(char) == 127
+
+
+def _ends_a_pair_name(char: str) -> bool:
+    """True for a character that ends a pair's name: the ``=``, a marker, or a space."""
+    return char == "=" or char in _PAIR_MARKERS or char.isspace()
+
+
 def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
-    """``text`` with every ``?``/``&``-delimited secret-named pair's value masked.
+    """``text`` with every ``?``/``&``/``#``-delimited secret-named pair's value masked.
 
     One linear scan (no backtracking regex, #1414); the leading ``&`` makes a
     fragment's first pair look delimited, so text and fragments share it.
@@ -101,13 +118,13 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
     length = len(text)
     while pos < length:
         marker = text[pos]
-        if marker != "?" and marker != "&":
+        if marker not in _PAIR_MARKERS:
             pieces.append(marker)
             pos += 1
             continue
         name_start = pos + 1
         scan = name_start
-        while scan < length and text[scan] != "=" and text[scan] != "&" and not text[scan].isspace():
+        while scan < length and not _ends_a_pair_name(text[scan]):
             scan += 1
         if scan == name_start or scan >= length or text[scan] != "=":
             pieces.append(text[pos:scan])
@@ -115,12 +132,7 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
             continue
         name = text[name_start:scan]
         value_end = scan + 1
-        while (
-            value_end < length
-            and text[value_end] != "&"
-            and text[value_end] != "#"
-            and not _ends_a_url_span(text[value_end])
-        ):
+        while value_end < length and not _ends_a_pair_value(text[value_end]):
             value_end += 1
         if is_secret_name(unquote(name), sink=sink):
             pieces.append(f"{marker}{name}={_REDACTED}")

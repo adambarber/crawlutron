@@ -63,6 +63,16 @@ def test_a_homoglyph_secret_name_is_secret() -> None:
     assert is_secret_name("p\u0430ssword", sink=NameSink.LOG) is True
 
 
+def test_a_homoglyph_of_a_short_roster_row_masks_by_design() -> None:
+    """A 3-letter credential name's lookalike masks too: over-masking is fail-closed.
+
+    A length floor would let ``pín`` through as caller-visible data while the pin it
+    is spelled like stays secret, which is the fail-open direction.
+    """
+    assert is_secret_name("p\u00edn", sink=NameSink.CALLER_VISIBLE) is True
+    assert is_secret_name("p\u00edn", sink=NameSink.LOG) is True
+
+
 @pytest.mark.parametrize("name", ["nombre", "\u540d\u524d", "n\u00famero", "zipcode"])
 def test_a_non_ascii_name_outside_the_roster_stays_caller_visible(name: str) -> None:
     """Quiet row: unknown-letter matching must not withhold every non-ASCII name."""

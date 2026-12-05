@@ -78,3 +78,27 @@ def test_a_relative_url_secret_masks_in_markdown():
     result = extract(b'<a href="/x?token=TOK">l</a>', "text/html")
     assert result.markdown == "[l](/x?token=[REDACTED])"
     assert "TOK" not in json.dumps(_carriers(result))
+
+
+def test_a_relative_fragment_secret_masks_in_markdown():
+    """A fragment carries pairs too; `#token=` has no `?`, yet it is a pair (#1948)."""
+    result = extract(b'<a href="/x#token=TOK">l</a>', "text/html")
+    assert result.markdown == "[l](/x#token=[REDACTED])"
+    assert "TOK" not in json.dumps(_carriers(result))
+
+
+def test_protocol_relative_userinfo_never_reaches_markdown():
+    """`//user:pass@host` has no scheme, so it needs the probe that recognizes it (#1948)."""
+    for html, expected in (
+        (b'<a href="//u:p@h/x">l</a>', "[l](//[REDACTED]@h/x)"),
+        (b'<img src="//u:p@h/i.png" alt="i">', "![i](//[REDACTED]@h/i.png)"),
+    ):
+        result = extract(html, "text/html")
+        assert result.markdown == expected, html
+        assert "u:p" not in json.dumps(_carriers(result)), html
+
+
+def test_a_control_character_cannot_break_the_markdown_line():
+    """An attribute newline must not forge a second markdown line (#1948)."""
+    result = extract(b'<a href="/x\ny">l</a>', "text/html")
+    assert result.markdown == "[l](/x%0Ay)", result.markdown

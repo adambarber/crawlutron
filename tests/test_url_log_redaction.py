@@ -159,10 +159,21 @@ def test_a_nested_url_inside_a_query_is_masked():
     assert redact_urls_in_text(line) == "see https://h/?next=https://[REDACTED]@h2/path"
 
 
-def test_prose_without_a_url_passes_through_unchanged():
-    """A quiet row: the wider terminator set must not rewrite ordinary text."""
-    prose = "no link here <p>just, text</p>"
-    assert redact_urls_in_text(prose) == prose
+def test_prose_around_a_url_survives_the_wider_terminator_set():
+    """A quiet row: a URL's neighbours survive, so no terminator may swallow them.
+
+    Prose with no `://` never consults a terminator, so the quiet input must carry a
+    URL and assert the punctuation around it comes back verbatim.
+    """
+    line = 'see "https://h/x", done <b>ok</b>'
+    assert redact_urls_in_text(line) == line
+
+
+def test_a_pair_value_containing_a_comma_is_masked_whole():
+    """A value may contain ``,``; truncating it at the comma leaked the suffix (#1948)."""
+    redacted = redact_urls_in_text("https://h/x#session=abc,def", keep_fragment=True)
+    assert redacted == "https://h/x#session=[REDACTED]"
+    assert "def" not in redacted
 
 
 def test_the_target_masks_every_bypass_shape():
