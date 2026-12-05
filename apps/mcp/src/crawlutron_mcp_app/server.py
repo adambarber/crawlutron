@@ -36,8 +36,12 @@ def _envelope(response: JsonValue) -> dict[str, JsonValue]:
     return response
 
 
-async def dispatch(body: dict[str, JsonValue], transport: ServiceTransport) -> dict[str, JsonValue]:
-    """One request in, one JSON-RPC response out."""
+async def dispatch(body: dict[str, JsonValue], transport: ServiceTransport) -> dict[str, JsonValue] | None:
+    """One request in, one JSON-RPC response out; a notification gets no reply."""
+    if "id" not in body:
+        # JSON-RPC 2.0 §4.1: an id-less body is a notification, never answered.
+        # The HTTP door accepts and drains one the same way (202, no payload).
+        return None
     request_id = body.get("id")
     if not isinstance(request_id, (int, str)) or isinstance(request_id, bool):
         return error_response(None, INVALID_REQUEST, "Request id must be an integer or string")
@@ -77,10 +81,13 @@ async def serve(transport: ServiceTransport) -> int:
         if not stripped:
             continue
         body = _decode(stripped)
+        response: dict[str, JsonValue] | None
         if body is None:
             response = error_response(None, INVALID_REQUEST, "Invalid JSON-RPC request")
         else:
             response = await dispatch(body, transport)
+        if response is None:
+            continue
         sys.stdout.write(json.dumps(response) + "\n")
         sys.stdout.flush()
     return 0

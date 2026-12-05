@@ -223,6 +223,7 @@ async def test_an_unrelayable_answer_is_an_error_envelope_not_a_dead_server(fram
         response = await dispatch(_tool_call_body(7), wire)
     finally:
         await wire.aclose()
+    assert response is not None, "an id-bearing request is always answered"
     error = response["error"]
     assert isinstance(error, dict)
     assert error["code"] == INTERNAL_ERROR
