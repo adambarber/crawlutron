@@ -226,6 +226,8 @@ def _assert_overlong_fn() -> None:
 
 def _walked_worst(found: list[OffenderLike]) -> int:
     """The aggregate walk's own worst size; a tree with no classes has none."""
+    # Both sides walk the same trees with the same _span, so this row is a smoke check, not a
+    # discriminator: the tightness assertion (budget_is_tight) is what actually bites here.
     sizes = [item.size for item in found if isinstance(item, Offender)]
     return max(sizes, default=0)
 

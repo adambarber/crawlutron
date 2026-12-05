@@ -52,12 +52,13 @@ def _masking_violations(path: Path, tree: ast.AST) -> list[str]:
 
 
 def _nodes_outside_nested_scopes(body: list[ast.stmt]) -> Iterator[ast.AST]:
-    """Every node in these statements; a nested scope is its own function, not this body."""
+    """Every node in these statements; a nested ``def``/``class`` is its own scope and
+    is skipped, while a lambda body belongs to the function that writes it."""
     pending: list[ast.AST] = list(body)
     while pending:
         node = pending.pop()
         yield node
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
         pending.extend(ast.iter_child_nodes(node))
 
@@ -80,14 +81,21 @@ def _is_mask_literal(text: str) -> bool:
 
 
 def _is_mask_value(value: ast.expr | None) -> bool:
-    """True for a mask constant, or an f-string carrying a mask as a literal part."""
+    """True for a mask constant, or an f-string built from mask parts and fields only.
+
+    A mask replaces a value; it does not decorate a prose line: ``f"{k}={v}***"`` stays quiet.
+    """
     if isinstance(value, ast.Constant) and isinstance(value.value, str):
         return any(abbr in value.value for abbr in _MASK_ABBREVIATIONS)
     if isinstance(value, ast.JoinedStr):
-        return any(
-            isinstance(part, ast.Constant) and isinstance(part.value, str) and _is_mask_literal(part.value)
+        literals = [
+            part.value
             for part in value.values
-        )
+            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+        ]
+        masks = [text for text in literals if _is_mask_literal(text)]
+        prose = [text for text in literals if text.strip() and not _is_mask_literal(text)]
+        return bool(masks) and not prose
     return False
 
 
@@ -328,3 +336,25 @@ def test_a_non_masking_fstring_return_stays_quiet() -> None:
     """An f-string that only formats is not a mask: the rule reads literals, not values."""
     src = 'def describe(host, port):\n    return f"{host}:{port}"\n'
     assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_a_formatted_suffix_is_not_a_mask() -> None:
+    """A mask suffix on a prose formatting line decorates it; it is not masking (#1943)."""
+    src = 'def describe(k, v):\n    return f"{k}={v}***"\n'
+    assert _masking_violations(Path("probe.py"), ast.parse(src)) == []
+
+
+def test_a_mask_inside_a_lambda_reds() -> None:
+    """A lambda body is part of this function, so its mask is this function's mask (#1943)."""
+    src = 'def f(u, s):\n    scrub = lambda x: x.replace(x, "***")\n    return scrub(u)\n'
+    violations = _masking_violations(Path("p.py"), ast.parse(src))
+    assert violations == ["p.py:1 f() carries its own masking logic"], violations
+
+
+def test_format_and_percent_masks_are_a_documented_blind_shape() -> None:
+    """``"***{}".format(x)`` and ``"***%s" % x`` are quiet today; recorded, not closed (#1943)."""
+    for src in (
+        'def mask_url(u):\n    return "***{}".format(u)\n',
+        'def mask_url(u):\n    return "***%s" % u\n',
+    ):
+        assert _masking_violations(Path("probe.py"), ast.parse(src)) == [], src
