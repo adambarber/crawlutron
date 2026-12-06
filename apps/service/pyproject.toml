@@ -9,6 +9,8 @@ description = "The Crawlutron service app: owns the Dockerfile and the running c
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Adam Barber" }]
 dependencies = [
     # The FastAPI surface this app serves. `packages/rest` stays the library;
     # this app is the deployable unit that declares how it runs.

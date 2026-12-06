@@ -9,6 +9,8 @@ description = "Python client for the Crawlutron execution service"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Adam Barber" }]
 dependencies = [
     "httpx",
     "pydantic",

@@ -9,6 +9,8 @@ description = "Framework-free policy-driven web crawler and content-extraction e
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Adam Barber" }]
 
 # The engine's own runtime set: every third-party library the `crawlutron`
 # package imports. Declaring it here is what makes `pip install

@@ -9,6 +9,8 @@ description = "FastAPI HTTP surface for the policy-driven web crawler and conten
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Adam Barber" }]
 keywords = [
     "crawler",
     "scraper",
