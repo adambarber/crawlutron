@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crawlutron-mcp-app"
-version = "0.1.0"
+version = "0.2.0"
 description = "The Crawlutron MCP app: thin HTTP client surface"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -13,12 +13,12 @@ license-files = ["LICENSE"]
 authors = [{ name = "Adam Barber" }]
 dependencies = [
     # The protocol/registry/shaping library and its one declared transport port.
-    "crawlutron-mcp>=0.5.0",
+    "crawlutron-mcp>=0.6.0",
     # The shared settings/env home the app resolves its service URL through.
-    "crawlutron-core>=0.5.0",
+    "crawlutron-core>=0.6.0",
     # The one wire-client construction door: base-URL normalisation, the auth header
     # and the httpx client live in `crawlutron_sdk.wire` (#1003), not in a fourth copy.
-    "crawlutron-sdk>=0.5.0",
+    "crawlutron-sdk>=0.6.0",
     # httpx is the app's own pin as well: the relay post carries its bodies.
     "httpx==0.28.1",
 ]

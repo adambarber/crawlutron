@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crawlutron-core"
-version = "0.5.0"
+version = "0.6.0"
 description = "Framework-free policy-driven web crawler and content-extraction engine"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -21,13 +21,13 @@ dependencies = [
     # selector validators crawl_policy's field validators call. Declared here so a
     # plain `pip install crawlutron-core` cannot lose the import the manifest does
     # not grant (workspace resolution masks the defect locally).
-    "crawlutron-extract>=0.5.0",
+    "crawlutron-extract>=0.6.0",
     # The admission kernel core imports at module load; a standalone core/MCP
     # install must not lose it to workspace shadowing.
-    "crawlutron-admit>=0.1.0",
+    "crawlutron-admit>=0.2.0",
     # crawlutron-safe-url ships complete: regex and publicsuffixlist are hard
     # dependencies, so admission and site grouping never silently degrade.
-    "crawlutron-safe-url>=0.5.0",
+    "crawlutron-safe-url>=0.6.0",
     "camoufox==0.5.9",
     "curl_cffi==0.17.0",
     "charset-normalizer==3.5.3",

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crawlutron-mcp"
-version = "0.5.0"
+version = "0.6.0"
 description = "Transport-agnostic Model Context Protocol (2026-07-28) surface for the Crawlutron crawler"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -15,7 +15,7 @@ dependencies = [
     # mcp is framework-free at the source layer; it consumes core's engine, so
     # its install closure includes core's runtime stack. rest (the FastAPI
     # carrier) depends on this wheel, never the reverse.
-    "crawlutron-core>=0.5.0",
+    "crawlutron-core>=0.6.0",
     "pydantic",
 ]
 

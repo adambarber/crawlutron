@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crawlutron-cli-app"
-version = "0.1.0"
+version = "0.2.0"
 description = "The Crawlutron CLI app: owns the crawl console script"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,7 +16,7 @@ dependencies = [
     # rather than borrowing the SDK's copy, so the pin is declared here.
     "httpx==0.28.1",
     # The `crawl up` door and DEFAULT_BASE_URL live in core's deployment module.
-    "crawlutron-core>=0.5.0",
+    "crawlutron-core>=0.6.0",
 ]
 
 [project.scripts]
