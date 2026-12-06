@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json as _json
-import re as _re
 from pathlib import Path as _Path
-from typing import Final, TypeGuard
+from typing import Final
 
 import httpx as _httpx
 
 from tests._support._review_contract import (
+    ProbeArtifact,
     ProbeResultRecord,
     probe_argv,
     probe_duration_ms,
@@ -46,61 +46,6 @@ __all__ = [
 
 REPO_ROOT: Final[_Path] = _Path(__file__).resolve().parents[1]
 GITHUB_API_URL: Final[str] = "https://api.github.com"
-_SHA256_PATTERN: Final[_re.Pattern[str]] = _re.compile(r"[0-9a-f]{64}")
-
-_PROBE_RESULT_FIELDS: Final[frozenset[str]] = frozenset(
-    {
-        "name",
-        "argv",
-        "exit_code",
-        "duration_ms",
-        "stdout_path",
-        "stderr_path",
-        "stdout_sha256",
-        "stderr_sha256",
-    }
-)
-
-
-def _is_str(value: object) -> TypeGuard[str]:
-    return isinstance(value, str)
-
-
-def _is_int_not_bool(value: object) -> TypeGuard[int]:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _is_nonneg_int(value: object) -> TypeGuard[int]:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-
-
-def _is_list_str(value: object) -> TypeGuard[list[str]]:
-    return isinstance(value, list) and all(isinstance(item, str) for item in value)
-
-
-def _is_sha256(value: object) -> TypeGuard[str]:
-    return isinstance(value, str) and _SHA256_PATTERN.fullmatch(value) is not None
-
-
-def _validate_probe_result_fields(result: dict[str, object], label: str) -> None:
-    """Validate the eight fields of a probe result record."""
-    if set(result) != _PROBE_RESULT_FIELDS:
-        raise ValueError(f"{label} must have exactly the eight probe result fields")
-    argv = result.get("argv")
-    if not _is_list_str(argv):
-        raise ValueError(f"{label} argv must be a list of strings")
-    exit_code = result.get("exit_code")
-    if not _is_int_not_bool(exit_code):
-        raise ValueError(f"{label} exit_code must be an integer")
-    duration = result.get("duration_ms")
-    if not _is_nonneg_int(duration):
-        raise ValueError(f"{label} duration_ms must be non-negative")
-    for key in ("stdout_path", "stderr_path"):
-        non_empty_string(result.get(key), f"{label} {key}")
-    for key in ("stdout_sha256", "stderr_sha256"):
-        digest = result.get(key)
-        if not _is_sha256(digest):
-            raise ValueError(f"{label} {key} must be a SHA-256 digest")
 
 
 def as_mapping(value: object, label: str) -> dict[str, object]:
@@ -215,59 +160,22 @@ def error_text(body: object) -> str:
     return str(body)[:2_000]
 
 
-def validate_probe_artifact(name: str, artifact: object) -> dict[str, object]:
+def validate_probe_artifact(name: str, artifact: object) -> ProbeArtifact:
     """Validate the complete envelope emitted by one review probe."""
-    data = as_mapping(artifact, f"probe artifact {name}")
-    allowed = {"name", "result", "data"}
-    if set(data) != allowed:
-        raise ValueError(f"probe artifact {name} must contain exactly {sorted(allowed)}")
-    if data.get("name") != name:
+    try:
+        validated = ProbeArtifact.model_validate(artifact)
+    except ValueError as error:
+        raise ValueError(f"probe artifact {name}: {error}") from error
+    if validated.name != name:
         raise ValueError(f"probe artifact name does not match: {name}")
-    result = as_mapping(data.get("result"), f"probe artifact {name} result")
-    _validate_probe_result_fields(result, f"probe artifact {name} result")
-    if result.get("name") != name:
+    if validated.result.name != name:
         raise ValueError(f"probe result name does not match: {name}")
-    as_mapping(data.get("data"), f"probe artifact {name} data")
-    return data
+    return validated
 
 
 def as_probe_result_record(value: object, label: str) -> ProbeResultRecord:
     """Validate and narrow a value to a ProbeResultRecord."""
-    result = as_mapping(value, label)
-    _validate_probe_result_fields(result, label)
-    # After validation, narrow each field for mypy via TypeGuard checks.
-    name = result["name"]
-    if not _is_str(name):
-        raise TypeError(f"{label} name must be str")
-    argv_list = result["argv"]
-    if not _is_list_str(argv_list):
-        raise TypeError(f"{label} argv must be list[str]")
-    exit_code_val = result["exit_code"]
-    if not _is_int_not_bool(exit_code_val):
-        raise TypeError(f"{label} exit_code must be int")
-    duration_val = result["duration_ms"]
-    if not _is_nonneg_int(duration_val):
-        raise TypeError(f"{label} duration_ms must be non-negative int")
-    stdout_path = result["stdout_path"]
-    if not _is_str(stdout_path) or not stdout_path:
-        raise TypeError(f"{label} stdout_path must be non-empty str")
-    stderr_path = result["stderr_path"]
-    if not _is_str(stderr_path) or not stderr_path:
-        raise TypeError(f"{label} stderr_path must be non-empty str")
-    stdout_sha256 = result["stdout_sha256"]
-    if not _is_sha256(stdout_sha256):
-        raise TypeError(f"{label} stdout_sha256 must be SHA-256")
-    stderr_sha256 = result["stderr_sha256"]
-    if not _is_sha256(stderr_sha256):
-        raise TypeError(f"{label} stderr_sha256 must be SHA-256")
-    # Construct the typed dict; mypy accepts this via structural typing.
-    return {
-        "name": name,
-        "argv": argv_list,
-        "exit_code": exit_code_val,
-        "duration_ms": duration_val,
-        "stdout_path": stdout_path,
-        "stderr_path": stderr_path,
-        "stdout_sha256": stdout_sha256,
-        "stderr_sha256": stderr_sha256,
-    }
+    try:
+        return ProbeResultRecord.model_validate(value)
+    except ValueError as error:
+        raise ValueError(f"{label}: {error}") from error

@@ -87,16 +87,16 @@ def _result_record(
 ) -> ProbeResultRecord:
     """Build one result record with output hashes."""
     duration_ms = int((time.perf_counter() - started) * 1000)
-    return {
-        "name": name,
-        "argv": list(argv),
-        "exit_code": exit_code,
-        "duration_ms": duration_ms,
-        "stdout_path": _display_path(stdout_path, output_dir),
-        "stderr_path": _display_path(stderr_path, output_dir),
-        "stdout_sha256": _sha256(stdout_path),
-        "stderr_sha256": _sha256(stderr_path),
-    }
+    return ProbeResultRecord(
+        name=name,
+        argv=list(argv),
+        exit_code=exit_code,
+        duration_ms=duration_ms,
+        stdout_path=_display_path(stdout_path, output_dir),
+        stderr_path=_display_path(stderr_path, output_dir),
+        stdout_sha256=_sha256(stdout_path),
+        stderr_sha256=_sha256(stderr_path),
+    )
 
 
 def _run_command(
@@ -220,11 +220,7 @@ def probe_invariants(output_path: Path) -> ProbeArtifact:
 
 def _write_artifact(path: Path, artifact: ProbeArtifact) -> None:
     """Write one probe artifact as strict JSON."""
-    payload = {
-        "name": artifact.name,
-        "result": artifact.result,
-        "data": artifact.data,
-    }
+    payload = artifact.model_dump(mode="json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
 

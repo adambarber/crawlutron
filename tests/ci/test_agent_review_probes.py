@@ -45,7 +45,11 @@ def _probe_artifacts(probe_dir: Path) -> None:
                 "stdout_sha256": hashlib.sha256(stdout_path.read_bytes()).hexdigest(),
                 "stderr_sha256": hashlib.sha256(stderr_path.read_bytes()).hexdigest(),
             },
-            "data": {"changed_files": []} if name == "structural-diff" else {},
+            "data": {"changed_files": []}
+            if name == "structural-diff"
+            else {"run_id": "1", "gates": {}}
+            if name == "ci-gates"
+            else {"passed": True, "tests": []},
         }
         (probe_dir / f"{name}.json").write_text(json.dumps(payload), encoding="utf-8")
 
@@ -100,16 +104,16 @@ def test_probe_result_record_accessors_return_correct_types() -> None:
         probe_stdout_sha256,
     )
 
-    record: ProbeResultRecord = {
-        "name": "test-probe",
-        "argv": ["probe", "test-probe"],
-        "exit_code": 0,
-        "duration_ms": 42,
-        "stdout_path": "test.stdout.txt",
-        "stderr_path": "test.stderr.txt",
-        "stdout_sha256": "a" * 64,
-        "stderr_sha256": "b" * 64,
-    }
+    record = ProbeResultRecord(
+        name="test-probe",
+        argv=["probe", "test-probe"],
+        exit_code=0,
+        duration_ms=42,
+        stdout_path="test.stdout.txt",
+        stderr_path="test.stderr.txt",
+        stdout_sha256="a" * 64,
+        stderr_sha256="b" * 64,
+    )
     assert probe_name(record) == "test-probe"
     assert probe_argv(record) == ["probe", "test-probe"]
     assert probe_exit_code(record) == 0
@@ -143,19 +147,19 @@ def test_probe_result_record_accessors_validate_input() -> None:
     }
     try:
         as_probe_result_record(bad_type, "test")
-    except (TypeError, ValueError):
+    except ValueError:
         pass
     else:
-        raise AssertionError("Expected TypeError or ValueError for wrong type")
+        raise AssertionError("Expected ValueError for wrong type")
 
 
 def test_validate_probe_artifact_enforces_exact_eight_keys() -> None:
     from scripts.review_support import validate_probe_artifact
 
     valid_artifact = {
-        "name": "test",
+        "name": "invariants",
         "result": {
-            "name": "test",
+            "name": "invariants",
             "argv": [],
             "exit_code": 0,
             "duration_ms": 0,
@@ -164,13 +168,13 @@ def test_validate_probe_artifact_enforces_exact_eight_keys() -> None:
             "stdout_sha256": "a" * 64,
             "stderr_sha256": "b" * 64,
         },
-        "data": {},
+        "data": {"passed": True, "tests": []},
     }
-    assert validate_probe_artifact("test", valid_artifact) == valid_artifact
+    assert validate_probe_artifact("invariants", valid_artifact).model_dump(mode="json") == valid_artifact
 
     missing_key = dict(valid_artifact)
     missing_key["result"] = {
-        "name": "test",
+        "name": "invariants",
         "argv": [],
         "exit_code": 0,
         "stdout_path": "x.stdout.txt",
@@ -179,9 +183,9 @@ def test_validate_probe_artifact_enforces_exact_eight_keys() -> None:
         "stderr_sha256": "b" * 64,
     }
     try:
-        validate_probe_artifact("test", missing_key)
+        validate_probe_artifact("invariants", missing_key)
     except ValueError as e:
-        assert "eight probe result fields" in str(e)
+        assert "Field required" in str(e)
     else:
         raise AssertionError("Expected ValueError for missing key")
 
@@ -190,9 +194,9 @@ def test_validate_probe_artifact_enforces_exact_eight_keys() -> None:
     extra_result["extra_field"] = "not-allowed"
     extra_key["result"] = extra_result
     try:
-        validate_probe_artifact("test", extra_key)
+        validate_probe_artifact("invariants", extra_key)
     except ValueError as e:
-        assert "eight probe result fields" in str(e)
+        assert "Extra inputs are not permitted" in str(e)
     else:
         raise AssertionError("Expected ValueError for extra key")
 
