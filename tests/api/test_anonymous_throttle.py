@@ -8,7 +8,6 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -415,23 +414,30 @@ async def test_operator_token_on_a_caller_route_still_burns_ip_bucket():
 
 
 async def test_valid_key_does_not_burn_anonymous_ip_bucket():
-    """#986: verified key is exempt from the anonymous IP bucket."""
+    """#986: a verified key creates no anonymous bucket on any remote.
+
+    Mutant: dropping the ``_verified`` short-circuit leaves one bucket per
+    remote (three), so the zero-residence assert reds.
+    """
     process_state_reset()
-    async with _admin_app_client() as (client, keys):
-        db_path = keys.db_path.resolve()
-        scratch = Path(os.environ["CRAWLUTRON_CACHE_DIR"]).resolve()
-        assert db_path.is_relative_to(scratch), f"{db_path} must live under {scratch}"
-        assert db_path != Path("./cache/crawler.db").resolve(), "all workers share ./cache"
-        issued = await keys.aissue_key("test-key")
-        secret = issued.secret
-        for _ in range(ANON_MAX_REQUESTS):
-            resp = await client.get("/v1/jobs", headers={"X-API-Key": secret})
-            assert resp.status_code == 200, resp.text
-        resp = await client.get("/v1/jobs", headers={"X-API-Key": secret})
-        assert resp.status_code == 200, "valid key should NOT burn the anonymous bucket, got 429"
+    assert shared_throttle().residence() == 0
+
+    async def proven(_key: str) -> bool:
+        return True
+
+    async def call_next(_request: Request) -> str:
+        return "passed"
+
+    for index in range(3):
+        request = _built_request("/v1/jobs", {"x-api-key": "test-key"}, remote=f"10.0.0.{index + 1}")
+        request.scope["app"] = SimpleNamespace(
+            state=SimpleNamespace(caller_key_store=SimpleNamespace(akey_body_proven=proven))
+        )
+        assert await throttle_anonymous_surfaces(request, call_next) == "passed"
+    assert shared_throttle().residence() == 0, "a verified key burned an anonymous bucket"
 
 
-def _built_request(path: str, headers: dict[str, str]) -> Request:
+def _built_request(path: str, headers: dict[str, str], remote: str = "10.0.0.9") -> Request:
     """A constructed ASGI HTTP request scope with a fixed remote client."""
     scope = {
         "type": "http",
@@ -440,7 +446,7 @@ def _built_request(path: str, headers: dict[str, str]) -> Request:
         "path": path,
         "raw_path": path.encode(),
         "headers": httpx.Headers(headers).raw,
-        "client": ("10.0.0.9", 1234),
+        "client": (remote, 1234),
         "server": ("test", 80),
         "scheme": "http",
         "query_string": b"",

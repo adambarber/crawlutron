@@ -53,6 +53,18 @@ _SPIN = 100
 _SHORT_CEILING = "0.05"
 
 
+@pytest.fixture(autouse=True)
+def assert_no_leaked_extraction_in_flight_at_entry():
+    """A leaked parse from an earlier test fails here by name, never silently.
+
+    Mutant: dropping this fixture lets a stranded parse through unnoticed.
+    """
+    assert offload_mod.document_extraction_in_flight() == 0, (
+        "a previous test leaked an in-flight extraction parse into this one"
+    )
+    yield
+
+
 def _package_extractor_spy(calls: list[bytes]):
     """A package-extractor stand-in that records a breach instead of parsing."""
 
@@ -84,7 +96,7 @@ async def test_a_saturated_pool_parks_the_next_submission_before_any_fetch(monke
         # gather schedules every submission at once and stays an awaitable, so the
         # 9th submission can be inspected while the 8 admitted ones are parked.
         admitted = asyncio.gather(*[doc_mod.extract_document_text(canonical(URL)) for _ in range(capacity)])
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         assert len(entered) == capacity, "the admitted extractions never fetched"
         parked = asyncio.gather(doc_mod.extract_document_text(canonical(URL)))
         await _spend_turns(parked.done)
@@ -213,11 +225,11 @@ async def _assert_the_slots_stay_spent(capacity: int) -> None:
     fetch_release = asyncio.Event()
     with pdf_patch(gated_client(entered, fetch_release)):
         parked = asyncio.gather(doc_mod.extract_document_text(canonical(URL)))
-        await _spend_turns(parked.done)
+        fetch_release.set()
+        assert list(await finish(parked, "the parked submission")) == [""]
         assert entered == [], (
             "a timed-out parse refunded its admission slot while its worker thread was still parsing"
         )
-        fetch_release.set()
 
 
 async def test_a_timed_out_document_keeps_its_slot_until_its_thread_ends(monkeypatch):
@@ -375,7 +387,7 @@ async def test_a_parked_submission_gives_up_at_the_configured_acquire_ceiling(mo
     release = asyncio.Event()
     with saturate(entered, release, capacity):
         admitted = batch(capacity)
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         refused = await finish(doc_mod.extract_document_text(canonical(URL)), "the parked submission")
         release.set()
         assert list(await finish(admitted, "the admitted extractions")) == [""] * capacity
@@ -392,7 +404,7 @@ async def test_the_sync_door_refuses_at_the_ceiling_instead_of_blocking(monkeypa
     release = asyncio.Event()
     with saturate(entered, release, capacity):
         admitted = batch(capacity)
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         refused = await finish(
             asyncio.to_thread(extract_off_loop_sync, b"%PDF-1.7 body", "application/pdf"),
             "the blocking sync door",
@@ -419,7 +431,7 @@ async def test_html_extraction_never_queues_behind_a_saturated_document_gate(mon
     )
     with saturate(entered, release, capacity):
         admitted = batch(capacity)
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         extracted = await finish(asyncio.to_thread(extract_sync, job), "the HTML hot path")
         release.set()
         await finish(admitted, "the admitted documents")
@@ -436,7 +448,7 @@ async def test_a_non_positive_ceiling_refuses_without_queueing(monkeypatch, ceil
     release = asyncio.Event()
     with saturate(entered, release, capacity):
         admitted = batch(capacity)
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         refused = await finish(doc_mod.extract_document_text(canonical(URL)), "the bounded submission")
         release.set()
         await finish(admitted, "the admitted extractions")

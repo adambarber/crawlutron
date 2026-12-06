@@ -1,11 +1,14 @@
 """Resource gauge: cgroup reads, cached utilization, leading memory signal and loop-lag probe."""
 
 import asyncio
+import builtins
+from types import SimpleNamespace
 
 import pytest
 
 from crawlutron.runtime import process_state
 from crawlutron.runtime.pressure_sizing import LoopLagProbe
+from crawlutron_admit.sensing import cgroup_sense
 from crawlutron_admit.sensing.cgroup_sense import read_int
 from crawlutron_admit.sensing.pressure_memory import MemoryGate, ResourceGauge
 from tests._lag_scheduling import lag_clock, scripted_sleep
@@ -58,16 +61,34 @@ def test_scale_linear_between_target_and_hard():
     assert g.batch_scale_factor() == pytest.approx(0.5, abs=1e-6)
 
 
-def test_cgroup_read_cache_memoizes_within_ttl(tmp_path):
+def test_cgroup_read_cache_memoizes_within_ttl(tmp_path, monkeypatch):
+    """Within the TTL the file opens once; past it the next read re-opens (#2017).
+    Mutant: a zero TTL re-opens inside the window; an infinite one never re-reads.
+    """
     p = tmp_path / "val"
     p.write_text("100")
+    now = [1000.0]
+    monkeypatch.setattr(cgroup_sense, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    real_open = builtins.open
+    opens: list[str] = []
+
+    def counting_open(path, *args, **kwargs):
+        if str(path) == str(p):
+            opens.append(str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", counting_open)
     process_state.reset_all_process_state()
-    assert read_int(str(p)) == 100
-    # Mutate on disk; within the TTL the cached value is returned.
-    p.write_text("200")
-    assert read_int(str(p)) == 100
-    process_state.reset_all_process_state()
-    assert read_int(str(p)) == 200
+    try:
+        assert read_int(str(p)) == 100
+        p.write_text("200")
+        assert read_int(str(p)) == 100
+        assert len(opens) == 1, f"the cgroup file was re-read inside its TTL: {len(opens)} opens"
+        now[0] += 3600.0
+        assert read_int(str(p)) == 200
+        assert len(opens) == 2, "an expired cache entry was not re-read"
+    finally:
+        process_state.reset_all_process_state()
 
 
 def test_leading_memory_signal_anticipates_climb(tmp_path, monkeypatch):

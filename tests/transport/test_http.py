@@ -199,12 +199,11 @@ class TestHttpStrategy:
         assert result.classification == "not_found"
         assert result.http_status == 404
 
-    async def test_http_strategy_access_denied_page_blocked(self, base_url):
+    async def test_http_strategy_access_denied_page_blocked(self):
         """A prose "access denied" page classifies as access_denied, and the evidence
         names the signature that decided it -- a status default would classify the same
         page without the classifier reading a word.
         """
-        del base_url  # the page is a served value; no origin readiness to wait for
         result = await _run(**_run_kwargs(_html_fetcher(BLOCKED_HTML), url="http://blocked.test/"))
         assert result.classification == "access_denied"
         assert result.status == "blocked"

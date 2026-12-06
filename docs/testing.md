@@ -45,6 +45,30 @@ The suite replaces wall-clock sleeps with zero-duration events or injected
 clocks (see `conftest.fast_sleeps`); tests that genuinely wait poll a
 predicate off-loop or off-process rather than sleeping.
 
+## Known flaky families (open)
+
+A flake that cannot be reproduced is parked here as OPEN, never masked: no
+retry, no raised timeout, no skip, no invented test. Window: the `#2017`
+census — the 2026-12-06 codecov flake reports plus the latent shapes hunted in
+the same families.
+
+- **Egress-proof cross-process poll — NOT REPRODUCED.** The proof has to
+  observe another process's sockets: the unraisable-teardown `ResourceWarning`
+  surfaces at interpreter exit, and no in-process event exists for a poll to
+  wait on. Concurrent writers surface it differently because every xdist worker
+  is its own interpreter, so the exit noise lands on a worker other than the one
+  that opened the socket. Conditions of the attempt: the `work/issue_flake_fixes`
+  lane (2026-12-06) could not build an in-process event that discriminates, so
+  the family stays parked.
+- **Leaked-connections gc/identity detector — NOT REPRODUCED.** The discriminator
+  exists (`tests/invariants/test_no_leaked_store_connections.py`: the
+  `_sites_still_alive` identity walk and the app-teardown assertion) but no red
+  was produced, so it cannot be trusted until it has killed a real mutant. GC
+  finalization is per-process, so concurrent lanes move the moment a leak
+  finalizes and a different invariant test reds each run. Conditions of the
+  attempt: same lane and window; no mutant red was produced, so the
+  discriminator stays untrusted.
+
 ## Why this doc exists
 
 The engineering notes behind a test decision live here. Module docstrings

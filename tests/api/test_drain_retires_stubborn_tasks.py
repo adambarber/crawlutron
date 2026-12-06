@@ -130,6 +130,9 @@ def test_loop_teardown_has_no_pending_task_after_drain():
         finally:
             _retire_on_loop(loop, job_id, live)
             loop.close()
+            # Drop the last reference first: a pending task is then destroyed
+            # and named inside this redirect, not whenever GC next runs.
+            live = None
             gc.collect()
     assert "Task was destroyed but it is pending" not in err.getvalue()
     assert not left_pending, "the drain left the crawl task pending at loop teardown"
