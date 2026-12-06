@@ -13,7 +13,7 @@ import pytest
 from crawlutron_admit import Count, Duration
 from tests._clocks import advance_clock, arrange_clock, await_until, bounded_join
 from tests._walk_primitives import clear_discovery_cache, discovered_files
-from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_paths import APP_ROOT
 
 
 def _envelopes(root: pathlib.Path) -> tuple[pathlib.Path, ...]:
@@ -163,10 +163,9 @@ class TestNamespaceCoverage:
         """
         import re
 
-        root = REPO_ROOT / "packages" / "core" / "src" / "crawlutron"
-        sources = discovered_files(root, "*.py", include_content=True)
+        sources = discovered_files(APP_ROOT, "*.py", include_content=True)
         sites = [
-            str(p.relative_to(root)) for p, text in sources.items() if re.search(r"ContentCache\(", text)
+            str(p.relative_to(APP_ROOT)) for p, text in sources.items() if re.search(r"ContentCache\(", text)
         ]
         assert sites == ["transport/content_cache.py"], (
             f"new ContentCache construction site(s) {sites}: the maintenance "
