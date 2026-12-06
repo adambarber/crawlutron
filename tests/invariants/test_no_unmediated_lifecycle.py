@@ -23,6 +23,7 @@ from tests.chokepoint_walks import (
     resolved_expr_name,
     single_target_name_assignments,
 )
+from tests.invariants._shared import DefinitionNode, _module_definition_index, _module_name
 
 _SPAWN_LEAVES = frozenset({"create_task", "ensure_future"})
 _DOOR_PATHS = frozenset(
@@ -74,6 +75,51 @@ def _leaf(call: ast.Call) -> str:
 
 def _call_name(tree: ast.Module, call: ast.Call) -> str:
     return resolved_call_name(tree, call)
+
+
+#: The lifecycle door's own module: a call it defines is the mediated retire surface.
+_LIFECYCLE_DOOR = next(path for path in _DOOR_PATHS if path.endswith("/job_lifecycle.py"))
+# The narrow claim is the retire plane: is_running/tracked_task are reads (a caller reading
+# liveness is not bypassing anything) and the spawn pair belongs to the spawn rows.
+_DOOR_CANCEL_DEFS = frozenset({"cancel_all_tasks", "cancel_job_task", "shutdown_job_runner"})
+type _DoorIndex = dict[str, list[tuple[pathlib.Path, ast.Module, DefinitionNode]]]
+
+
+@cache
+def _door_call_index() -> tuple[_DoorIndex, dict[str, str]]:
+    """Definition index plus every one-hop re-export of a door cancel/shutdown.
+
+    One hop only: a re-export of a re-export is a stated hole (no live call site), and a
+    relative ``from .job_lifecycle import`` is a stated hole (zero live ones, derived).
+    """
+    modules = tuple((path, canonical_tree(path)) for path in _module_paths())
+    index = _module_definition_index(modules)
+    exports: dict[str, str] = {}
+    for path, tree in modules:
+        for node in tree.body:
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            for alias in node.names:
+                origin = index.get(f"{node.module}.{alias.name}", [])
+                if len(origin) == 1 and relative_posix(origin[0][0]) == _LIFECYCLE_DOOR:
+                    exports[f"{_module_name(path)}.{alias.asname or alias.name}"] = _LIFECYCLE_DOOR
+    return index, exports
+
+
+def _door_called(tree: ast.Module, call: ast.Call) -> bool:
+    """Is ``call`` a door cancel/shutdown reached by definition, not by its name?
+
+    Resolution is the callee's definition module, so a same-named foreign function is
+    quiet and a door function reached through a one-hop re-export still reds.
+    """
+    if _resolved_leaf(tree, call) not in _DOOR_CANCEL_DEFS:
+        return False
+    name = _call_name(tree, call)
+    index, exports = _door_call_index()
+    if exports.get(name) == _LIFECYCLE_DOOR:
+        return True
+    origin = index.get(name, [])
+    return len(origin) == 1 and relative_posix(origin[0][0]) == _LIFECYCLE_DOOR
 
 
 def _resolved_leaf(tree: ast.Module, call: ast.Call) -> str:
@@ -181,6 +227,8 @@ def _retire_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
             offenders.append(offender_at(path, node, "status-plane bypass"))
         elif _wait_for_retirement(tree, node, aliases):
             offenders.append(offender_at(path, node, "wait_for as retirement"))
+        elif _door_called(tree, node):
+            offenders.append(offender_at(path, node, "lifecycle door cancel bypass"))
     return offenders
 
 
@@ -275,13 +323,13 @@ def _measured() -> dict[str, int]:
     return counts
 
 
-# Detector-correction re-seed: wider detection (subscript/alias/call receivers,
-# import aliases, folded status, path doors); all rows >= prior. Migration moves DOWN.
+# Wider detection (receivers, import aliases, path doors) is the re-seed baseline; #2014 adds
+# door cancel/shutdown calls by definition module: 11 = +3 producers, 71 = +17 test callers.
 _RATCHET = {
     "spawn.load_bearing": 10,
     "spawn.removable": 67,
-    "retire.load_bearing": 8,
-    "retire.removable": 54,
+    "retire.load_bearing": 11,
+    "retire.removable": 71,
     "substitution.load_bearing": 0,
     # #1404: five blanket closer no-ops became recording, resource-releasing doubles.
     "substitution.removable": 1,
@@ -384,18 +432,7 @@ def _assert_door_test_admission(admitted_path: str) -> None:
 
 @pytest.mark.parametrize(
     "admitted_path",
-    [
-        "tests/admission/test_task_scope.py",
-        "tests/admission/test_task_scope_idempotent_release.py",
-        "tests/admission/test_task_scope_exit_bound.py",
-        "tests/api/test_async_crawl_cancel_double_landing.py",
-        "tests/api/test_async_crawl_cancel_while_queued.py",
-        "tests/service/test_resume_wedge_liveness.py",
-        "tests/transport/test_browser_pool_cancel_acquire.py",
-        "tests/transport/test_pooled_release_reset.py",
-        "tests/transport/test_release_page_cancel.py",
-        "tests/transport/test_browser_release_cancel.py",
-    ],
+    sorted(_DOOR_TEST_FILES),
 )
 def test_door_test_admission_is_by_relative_path_not_basename(admitted_path: str) -> None:
     """Door test files are admitted by exact relative path; basename alone must not admit."""
@@ -419,3 +456,44 @@ def test_framework_narrowings_and_the_door_do_not_fire() -> None:
     door_path = REPO_ROOT / "packages/crawlutron-admit/src/crawlutron_admit/task_scope.py"
     assert _spawn_offenders(door_tree, door_path) == []
     assert door["spawn"]
+
+
+_DOOR_IMPORT = "from crawlutron.service import job_lifecycle\n\n\n"
+#: (expected, source): RED is a door cancel; QUIET is a read, a foreign def, a double, a stated hole.
+_DOOR_MATRIX = (
+    (True, _DOOR_IMPORT + "def f(job_id):\n    job_lifecycle.cancel_job_task(job_id)\n"),
+    (True, "from crawlutron.service.job_runner import cancel_job_task\ndef f(j):\n    cancel_job_task(j)\n"),
+    (True, _DOOR_IMPORT + "alias = job_lifecycle.cancel_all_tasks\n\n\ndef f():\n    alias()\n"),
+    (True, _DOOR_IMPORT + "def f():\n    job_lifecycle.shutdown_job_runner()\n"),
+    (True, _DOOR_IMPORT + 'def f(job_id):\n    getattr(job_lifecycle, "cancel_job_task")(job_id)\n'),
+    (False, "def f(bound, child):\n    bound.is_running()\n    child.is_running()\n"),
+    (False, "class Loop:\n    def cancel_job_task(self, j): ...\ndef f(o, j):\n    o.cancel_job_task(j)\n"),
+    (False, "from .job_lifecycle import cancel_job_task\ndef f(j):\n    cancel_job_task(j)\n"),
+    (False, _DOOR_IMPORT + "def f(job_id, name):\n    getattr(job_lifecycle, name)(job_id)\n"),
+)
+
+
+@pytest.mark.parametrize(("expected", "source"), _DOOR_MATRIX)
+def test_a_door_cancel_reds_by_definition_module_and_its_decoys_stay_quiet(
+    expected: bool, source: str
+) -> None:
+    assert bool([row for row in _probe(source)["retire"] if "door cancel" in row]) is expected, source
+
+
+def test_the_measured_rows_name_the_door_consumers_and_spare_door_and_decoy() -> None:
+    """The real tree pins 3 door consumers by file and line; a same-named foreign def is quiet."""
+    assert [row for row in _row_offenders("retire.load_bearing") if "door cancel" in row] == [
+        "packages/core/src/crawlutron/service/job_cores.py:180 lifecycle door cancel bypass",
+        "packages/core/src/crawlutron/service/job_runner.py:365 lifecycle door cancel bypass",
+        "packages/core/src/crawlutron/service/job_runner.py:469 lifecycle door cancel bypass",
+    ]
+    for relative in (_LIFECYCLE_DOOR, "tests/service/test_resume_wedge_liveness.py"):
+        path = REPO_ROOT / relative
+        assert [row for row in _retire_offenders(canonical_tree(path), path) if "door cancel" in row] == []
+    rows = [_row_offenders(row) for row in ("retire.load_bearing", "retire.removable")]
+    assert not [r for group in rows for r in group if "gate_fanout" in r or "pooled_client" in r]
+    foreign = "def cancel_job_task(j):\n    return None\n\n\ndef retire(j):\n    cancel_job_task(j)\n"
+    decoy = REPO_ROOT / "tests" / "decoys" / "foreign_lifecycle.py"
+    assert _retire_offenders(parsed_source(foreign, filename=str(decoy)), decoy) == []
+    probe_rows = [row for row in _probe(_DOOR_MATRIX[0][1])["retire"] if "door cancel" in row]
+    assert probe_rows == ["tests/_lifecycle_probe.py:5 lifecycle door cancel bypass"]
