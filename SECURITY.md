@@ -3,9 +3,9 @@
 ## Supported Versions
 
 Security fixes are provided for the current release line only. The table below
-is generated from the released version in `.release-please-manifest.json`
-(the same value `pyproject.toml` declares); `tests/invariants/test_doc_drift_contract.py`
-fails if it drifts from that live source.
+is rendered from the released version in `.release-please-manifest.json`
+(the same value `pyproject.toml` declares) by `scripts/render_release_pins.py`
+on the release PR; `tests/invariants/test_doc_drift_contract.py` fails if it drifts.
 
 <!-- SUPPORTED_VERSIONS:BEGIN -->
 | Version | Supported     |
