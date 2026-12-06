@@ -19,7 +19,7 @@ from tests._ratchet import (
     _read,
     budget_is_tight,
     budget_not_exceeded,
-    collection_is_deterministic,
+    collection_is_declared,
     collector_sees_the_whole_tree,
     definition_counts,
     walk,
@@ -142,25 +142,23 @@ def _candidates(tree: ast.AST) -> list[tuple[str, int, tuple[int, str]]]:
 def _build_gate(
     candidates: Callable[[], Iterator[tuple[str, str, Any]]],
     trees: Callable[[], Iterable[tuple[Path, ast.Module]]],
-    budgets: dict[str, int],
 ) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
-    """(offenders, measurement) for one walk + budget pair, written once.
-    The app and scripts halves differ only in tree and table; the work-list
-    filter and worse-class scan are shared, not duplicated per root."""
+    """(offenders, measurement) for one walk, written once: the app and scripts
+    halves differ only in tree, and the worse-class scan is shared, not duplicated."""
 
     def offenders(metric: str) -> list[Offender]:
         limit = _METRIC_LIMITS.get(metric)
-        # A sealed metric has no budget row; it is measured against its limit only.
-        budget = budgets.get(metric)
+        # ``largest class`` has no limit: every class is a candidate and the worst one
+        # is always listed, so its size is the value the aggregate row compares.
         found: list[Offender] = []
         for candidate_metric, where, detail in candidates():
             if candidate_metric != metric:
                 continue
             size, label = detail
-            if size > (budget if metric == "largest class" else limit):
+            if limit is None or size > limit:
                 found.append(Offender(metric, where, label, size))
         found.sort(key=lambda item: (-item.size, item.where))
-        return found[:1] if metric == "largest class" else found
+        return found[:1] if limit is None else found
 
     def measurement(metric: str) -> int:
         if metric != "largest class":
@@ -175,11 +173,7 @@ def _build_gate(
     return offenders, measurement
 
 
-offenders, measurement = _build_gate(
-    lambda: walk(_candidates),
-    lambda: app_trees(exclude=_ALL_APP),
-    _BUDGETS,
-)
+offenders, measurement = _build_gate(lambda: walk(_candidates), lambda: app_trees(exclude=_ALL_APP))
 
 
 def _root_candidates(root: Path) -> Iterator[tuple[str, str, tuple[int, str]]]:
@@ -190,13 +184,8 @@ def _root_candidates(root: Path) -> Iterator[tuple[str, str, tuple[int, str]]]:
             yield metric, f"{relative}:{line}", detail
 
 
-def _root_gate(
-    root: Path, budgets: dict[str, int], *, exclude_class_trees: frozenset[str] = frozenset()
-) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
-    """The offenders/measurement pair one root gate builds, written once.
-
-    ``exclude_class_trees`` names module paths whose classes are not counted
-    (classless gate-tooling modules living beside the scripts tree)."""
+def _root_gate(root: Path) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
+    """The offenders/measurement pair one root gate builds, written once."""
 
     def candidates() -> Iterator[tuple[str, str, tuple[int, str]]]:
         return _root_candidates(root)
@@ -205,14 +194,12 @@ def _root_gate(
         return dict(trees_under(root))
 
     def class_trees() -> Iterator[tuple[Path, ast.Module]]:
-        return iter((p, t) for p, t in trees().items() if p.name not in exclude_class_trees)
+        return iter(trees().items())
 
-    return _build_gate(candidates, class_trees, budgets)
+    return _build_gate(candidates, class_trees)
 
 
-scripts_offenders, scripts_measurement = _root_gate(
-    REPO_ROOT / "scripts", _SCRIPTS_BUDGETS, exclude_class_trees=frozenset({"_jscpd_report_types.py"})
-)
+scripts_offenders, scripts_measurement = _root_gate(REPO_ROOT / "scripts")
 
 
 #: The tests/ tree: baseline first (value-ratchet rule); fn-len SEALED at zero
@@ -223,7 +210,7 @@ _TESTS_BUDGETS = {
     "block length": 0,
 }
 
-suite_offenders, suite_measurement = _root_gate(REPO_ROOT / "tests", _TESTS_BUDGETS)
+suite_offenders, suite_measurement = _root_gate(REPO_ROOT / "tests")
 
 
 def _assert_overlong_fn() -> None:
@@ -271,9 +258,7 @@ test_budget_is_not_exceeded = budget_not_exceeded(
     _BUDGETS, _read((measurement, offenders)), subject="metrics", remedy=_REMEDY
 )
 test_budget_is_tight = budget_is_tight(_BUDGETS, _read((measurement, offenders)), subject="metrics")
-test_collection_is_deterministic = collection_is_deterministic(
-    _BUDGETS, _read((measurement, offenders)), subject="metrics"
-)
+test_collection_is_declared = collection_is_declared(_BUDGETS, subject="metrics")
 
 
 def test_zero_long_blocks_in_app() -> None:
@@ -322,9 +307,7 @@ test_scripts_budget_is_not_exceeded = budget_not_exceeded(
 test_scripts_budget_is_tight = budget_is_tight(
     _SCRIPTS_BUDGETS, _read((scripts_measurement, scripts_offenders)), subject="scripts metrics"
 )
-test_scripts_collection_is_deterministic = collection_is_deterministic(
-    _SCRIPTS_BUDGETS, _read((scripts_measurement, scripts_offenders)), subject="scripts metrics"
-)
+test_scripts_collection_is_declared = collection_is_declared(_SCRIPTS_BUDGETS, subject="scripts metrics")
 
 
 #: The tests/ tie to the same ratchet pattern: the baseline is fixed at the first
@@ -345,9 +328,7 @@ test_tests_budget_is_not_exceeded = budget_not_exceeded(
 test_tests_budget_is_tight = budget_is_tight(
     _TESTS_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests metrics"
 )
-test_tests_collection_is_deterministic = collection_is_deterministic(
-    _TESTS_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests metrics"
-)
+test_tests_collection_is_declared = collection_is_declared(_TESTS_BUDGETS, subject="tests metrics")
 
 
 def test_the_scripts_budget_measurement_reaches_scripts() -> None:

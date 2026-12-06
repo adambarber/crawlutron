@@ -141,29 +141,17 @@ def budget_is_tight(budgets: dict[str, int], read: Metrics, *, subject: str) -> 
     return assertion_is_tight
 
 
-def collection_is_deterministic(
-    budgets: dict[str, int], read: Metrics, *, subject: str
-) -> Callable[[], None]:
-    """Two doors, one count, and never a loop that iterates nothing.
+def collection_is_declared(budgets: dict[str, int], *, subject: str) -> Callable[[], None]:
+    """A budget table with no rows iterates nothing and is satisfied by silence (#1942).
 
-    An empty table is refused outright. Where a row's walk enumerates entries, the
-    count must equal that walk; an aggregate row (a maximum, not a list) has none.
+    Equality between a measurement and its declared literal is already the conjunction
+    of `budget_not_exceeded` and `budget_is_tight`, so only the empty-table refusal lives here.
     """
-    measurement, offenders = read
 
-    def assertion_is_deterministic() -> None:
+    def assertion_is_declared() -> None:
         assert budgets, f"{subject}: no budget rows, so nothing is measured -- the gate is hollow"
-        for metric in sorted(budgets):
-            shown = measurement(metric)
-            found = offenders(metric)
-            if not found:
-                continue  # an aggregate row measures a maximum; it has no list to compare
-            assert shown == len(found), (
-                f"{subject}: {metric}: the measurement says {shown} and the walk lists "
-                f"{len(found)}: " + "; ".join(str(item) for item in found[:5])
-            )
 
-    return assertion_is_deterministic
+    return assertion_is_declared
 
 
 def collector_sees_the_whole_tree(

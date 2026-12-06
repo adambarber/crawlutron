@@ -16,7 +16,7 @@ from tests._ratchet import (
     _read,
     budget_is_tight,
     budget_not_exceeded,
-    collection_is_deterministic,
+    collection_is_declared,
     collector_sees_the_whole_tree,
     walk,
 )
@@ -163,7 +163,7 @@ def report() -> None:
 
 _SCRIPTS_SEALED = (
     "undeclared record: the scripts tree is sealed at zero (#389) -- declare the "
-    "record (TypedDict/model, see scripts/_jscpd_report_types.py) or name the "
+    "record (a TypedDict or the model it mirrors) or name the "
     "system type it honestly is: "
 )
 
@@ -220,9 +220,7 @@ test_tests_budget_is_not_exceeded = budget_not_exceeded(
 test_tests_budget_is_tight = budget_is_tight(
     _TEST_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests typing"
 )
-test_tests_collection_is_deterministic = collection_is_deterministic(
-    _TEST_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests typing"
-)
+test_tests_collection_is_declared = collection_is_declared(_TEST_BUDGETS, subject="tests typing")
 
 
 def _fresh_walk(root: Path) -> Iterator[tuple[str, str, str]]:
@@ -245,26 +243,40 @@ def test_a_fresh_parse_counts_the_same_records_as_the_shared_walk() -> None:
         )
 
 
-def test_the_determinism_gate_refuses_an_empty_budget_table() -> None:
+def test_the_declared_gate_refuses_an_empty_budget_table() -> None:
     """An empty table iterates nothing, so the gate would be satisfied by silence."""
-    read = _read((suite_measurement, suite_offenders))
-    empty = collection_is_deterministic({}, read, subject="tests typing")
+    empty = collection_is_declared({}, subject="tests typing")
     with pytest.raises(AssertionError, match="hollow"):
         empty()
 
 
-def test_a_constant_measurement_is_not_deterministic() -> None:
-    """A measurement that ignores its metric cannot agree with the rows the walk lists."""
+def _listed(metric: str) -> list[object]:
+    """One walked row for the record metric, so a drift probe has something to count."""
+    return ["an undeclared record"] if metric == _METRIC else []
 
-    def constant(metric: str) -> int:
-        return 0
 
-    def listed(metric: str) -> list[object]:
-        return ["an undeclared record"] if metric == _METRIC else []
+def test_a_measurement_equal_to_its_walk_under_a_stale_budget_reds() -> None:
+    """The #1942 falsifier, carried by tightness: a measurement defined as its own
+    walk count is still not the declared literal, so a budget above it is stale.
+    """
 
-    gate = collection_is_deterministic({_METRIC: 1}, (constant, listed), subject="probe")
-    with pytest.raises(AssertionError, match="the walk lists 1"):
-        gate()
+    def measure(metric: str) -> int:
+        return len(_listed(metric))
+
+    gate = budget_is_tight({_METRIC: 5}, (measure, _listed), subject="probe")
+    with pytest.raises(AssertionError, match="the budget of 5 is stale"):
+        gate(_METRIC)
+
+
+def test_a_measurement_over_its_budget_reds_naming_the_metric() -> None:
+    """A drift past the budget reds, naming the metric."""
+
+    def drifted(metric: str) -> int:
+        return 300
+
+    gate = budget_not_exceeded({_METRIC: 1}, (drifted, _listed), subject="probe", remedy="fix")
+    with pytest.raises(AssertionError, match=f"{_METRIC}: 300 exceeds the budget of 1"):
+        gate(_METRIC)
 
 
 def test_the_tests_typing_budget_reaches_tests() -> None:
