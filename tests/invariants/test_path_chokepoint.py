@@ -16,8 +16,10 @@ from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import (
     clear_discovery_cache,
     discovered_files,
+    enclosing_function,
     nodes_of,
     offender_at,
+    parent_map,
     parsed_source,
     trees_under,
 )
@@ -145,17 +147,18 @@ def _local_parser(tree: ast.Module, path: pathlib.Path) -> list[str]:
     ]
 
 
-def _sweep(detector, *, infrastructure_only: bool = False) -> list[str]:
+def _sweep(detector, *, infrastructure_only: bool = False, door_test=None) -> list[str]:
     """One detector over every python-bearing root, owner and door excluded.
 
-    Infrastructure-only drops production src: a module finding its own data
-    file is not restating the repository layout, and cannot import test code.
+    ``door_test`` swaps the owner-only skip for a wider door set; infrastructure-only
+    drops production src, because a module finding its own data file restates no layout.
     """
+    skip = door_test or (lambda relative: relative in _PATH_DOORS)
     out: list[str] = []
     for root in SCAN_ROOTS:
         for path, tree in trees_under(REPO_ROOT / root):
             relative = path.relative_to(REPO_ROOT).as_posix()
-            if relative in _PATH_DOORS:
+            if skip(relative):
                 continue
             if infrastructure_only and relative.startswith(_PRODUCTION_SRC):
                 continue
@@ -286,14 +289,7 @@ def _fs_traversal(tree: ast.Module, path: pathlib.Path) -> list[str]:
 
 def _fs_sweep() -> list[str]:
     """FS-traversal detector over all roots; sanctioned doors and the gate itself excluded."""
-    out: list[str] = []
-    for root in SCAN_ROOTS:
-        for path, tree in trees_under(REPO_ROOT / root):
-            relative = path.relative_to(REPO_ROOT).as_posix()
-            if _is_fs_door(relative):
-                continue
-            out.extend(_fs_traversal(tree, path))
-    return out
+    return _sweep(_fs_traversal, door_test=_is_fs_door)
 
 
 #: Raw-FS traversal ceiling, pinned AT the measured count: never raised, and a fall
@@ -325,6 +321,82 @@ def test_fs_traversal_detector_bites() -> None:
     assert not _fs_traversal(clean, REPO_ROOT / "probe.py"), "door use must stay clean"
     raw_read = parsed_source("x = REPO_ROOT.read_text()\n")
     assert _fs_traversal(raw_read, REPO_ROOT / "probe.py"), "read_text must be detected"
+
+
+#: Read/write door forms ``_FS_ATTRS`` cannot see: a bare ``open`` and ``<expr>.open``.
+_OPEN_ATTRS = frozenset({"open"})
+
+#: The one admitted raw ``open`` site: a scripts-local read door cannot import tests.*.
+_OPEN_DOOR = ("scripts/dependency_audit.py", "read_text")
+
+
+def _raw_open(node: ast.AST) -> bool:
+    """True for ``open(...)`` and ``<expr>.open(...)``: both bypass the read-text door."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id in _OPEN_ATTRS
+    return isinstance(func, ast.Attribute) and func.attr in _OPEN_ATTRS
+
+
+def _open_nodes(tree: ast.Module) -> list[ast.Call]:
+    """Every raw ``open`` call in ``tree``."""
+    found: list[ast.Call] = []
+    for node in nodes_of(tree):
+        if isinstance(node, ast.Call) and _raw_open(node):
+            found.append(node)
+    return found
+
+
+def _admitted_open_ids(tree: ast.Module, relative: str) -> frozenset[int]:
+    """The door function's own calls, by node id: a (file, function) admission, not a file."""
+    if relative != _OPEN_DOOR[0]:
+        return frozenset()
+    parents = parent_map(tree)
+    return frozenset(
+        id(node)
+        for node in _open_nodes(tree)
+        if (owner := enclosing_function(node, parents)) is not None and owner.name == _OPEN_DOOR[1]
+    )
+
+
+def _open_sites(tree: ast.Module, path: pathlib.Path) -> list[str]:
+    """Name every raw ``open`` outside the one admitted door file:line."""
+    relative = path.relative_to(REPO_ROOT).as_posix()
+    admitted = _admitted_open_ids(tree, relative)
+    return [
+        offender_at(path, node, "raw open(...) must go through a sanctioned read door")
+        for node in _open_nodes(tree)
+        if id(node) not in admitted
+    ]
+
+
+#: Raw ``open`` ceiling, pinned AT the measured count with the door admitted: never raised.
+#: ``open`` is a door form ``_FS_ATTRS`` cannot see, so it carries a ratchet of its own (#1994).
+_OPEN_CEILING = 31
+
+
+def test_raw_open_sites_never_grow() -> None:
+    """Ceiling on raw ``open`` sites, the one scripts read door admitted by name.
+
+    Equality both ways: a rise adds an offender, a fall means lower the pin.
+    """
+    found = _sweep(_open_sites, door_test=_is_fs_door)
+    assert len(found) == _OPEN_CEILING, (
+        f"raw open sites: measured {len(found)}, pinned {_OPEN_CEILING}; "
+        f"a rise is a new offender, a fall must lower the pin: {found[:8]}"
+    )
+
+
+def test_the_open_door_admits_one_file_and_one_function() -> None:
+    """The admission is path-exact AND function-exact: a decoy in either place must red."""
+    door = REPO_ROOT / _OPEN_DOOR[0]
+    elsewhere = parsed_source("def read_text(path):\n    return path.open()\n", "probe.py")
+    assert _open_sites(elsewhere, REPO_ROOT / "scripts/probe.py"), "same name in another file passed"
+    assert not _open_sites(elsewhere, door), "the door function itself must be admitted"
+    sibling = parsed_source("def other(path):\n    return path.open()\n", "probe.py")
+    assert _open_sites(sibling, door), "a sibling function inside the door file passed"
 
 
 def test_discovered_files_content_mode_maps_paths_to_text() -> None:

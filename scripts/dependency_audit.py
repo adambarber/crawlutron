@@ -35,8 +35,8 @@ Requirement = tuple[str, str, str]
 def read_text(path: Path) -> str:
     """The module's single read door: every file this gate judges is read through here.
 
-    ``Path.read_text`` is a detected raw-FS traversal site; this single known path is a
-    read, not the directory traversal that gate targets (the ``workflow_input_gate`` door).
+    ``tests/invariants/test_path_chokepoint.py`` admits this one ``(file, function)`` as the
+    sanctioned raw ``open`` site; scripts gain a tree-wide door with #2010, not a tests import.
     """
     with path.open(encoding="utf-8") as handle:
         return handle.read()
