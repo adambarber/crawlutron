@@ -5,6 +5,8 @@ import contextlib
 import gc
 import io
 
+import pytest
+
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.service import job_lifecycle
 from crawlutron.storage.job_store import JobStatus
@@ -14,6 +16,10 @@ from tests._clocks import HANG_GUARD_SECONDS, await_signalled
 
 #: The cancellations the stubborn crawl swallows (the arrangement), stated once.
 _STUBBORN_CANCELS = 2
+
+#: Wrapper refusals before the real door runs: the arrangement that proves the
+#: retry loop yields, because the tick callback reads an INTERMEDIATE count.
+_REFUSALS_BEFORE_SETTLE = 2
 
 
 def _stubborn_factory(started: asyncio.Event):
@@ -126,6 +132,35 @@ def _refusing_door(monkeypatch) -> None:
     monkeypatch.setattr(task_scope.TaskScope, "stop", refuse)
 
 
+def _unsettling_factory(started: asyncio.Event, held: asyncio.Event, release: asyncio.Event):
+    """A crawl that swallows every cancel until the test's OWN release is set.
+
+    A bounded count would eventually settle inside the drain's window; holding until
+    release is what makes the drain's window, not the task, decide the outcome.
+    """
+
+    async def unsettleable_crawl():
+        started.set()
+        while not release.is_set():
+            try:
+                await held.wait()
+            except asyncio.CancelledError:
+                continue
+        return None
+
+    return unsettleable_crawl
+
+
+async def _plant_unsettling(job_id: str) -> asyncio.Event:
+    """Plant an unsettleable crawl; returns the release that lets the test clean it up."""
+    started = asyncio.Event()
+    held = asyncio.Event()
+    release = asyncio.Event()
+    job_lifecycle.start_tracked_task(job_id, _unsettling_factory(started, held, release))
+    await await_signalled(started, "the unsettleable crawl to start running")
+    return release
+
+
 async def test_drain_retires_the_task_when_the_door_keeps_refusing(monkeypatch):
     job_id = _hanging_row("https://drain-refused.test/")
     await _plant_task(job_id)
@@ -167,3 +202,181 @@ def test_loop_teardown_has_no_pending_task_after_drain():
             gc.collect()
     assert "Task was destroyed but it is pending" not in err.getvalue()
     assert not left_pending, "the drain left the crawl task pending at loop teardown"
+
+
+async def _drain_reports_outlived(**kwargs) -> AssertionError:
+    """The failure the drain raises for a task it cannot stop, under the hang guard.
+
+    A hang-guard timeout is a DIFFERENT outcome and is never accepted here: accepting
+    it would collapse the two failure modes into one unreadable message.
+    """
+    from tests._async_harnesses import _drain_running_crawls
+
+    try:
+        await asyncio.wait_for(_drain_running_crawls(**kwargs), timeout=HANG_GUARD_SECONDS)
+    except TimeoutError as exc:
+        raise AssertionError("the drain hit the hang guard, so the outlived report is unreachable") from exc
+    except AssertionError as exc:
+        return exc
+    raise AssertionError("the drain returned normally and reported nothing")
+
+
+def test_the_outlived_report_fits_inside_the_hang_guard():
+    """The windows ADD UP, per drain and not per job, so the report stays reachable.
+
+    With a per-job budget the worst case grows with every stuck row, which is how a
+    ten-second settle made the outlived message dead code behind a five-second guard.
+    """
+    from tests._async_harnesses import DRAIN_GUARD_SECONDS, DRAIN_RETIRE_SECONDS
+
+    worst_case = DRAIN_GUARD_SECONDS + DRAIN_RETIRE_SECONDS
+    assert worst_case < HANG_GUARD_SECONDS, (
+        "the drain's worst case is shared across every job and must stay inside the"
+        f" hang guard: {worst_case}s >= {HANG_GUARD_SECONDS}s"
+    )
+
+
+async def test_a_door_that_never_accepts_backstops_every_row(monkeypatch):
+    """One outlived task must not strand its siblings: every row gets its terminal write
+    BEFORE the single aggregated failure is raised."""
+    first = _hanging_row("https://drain-refused-a.test/")
+    second = _hanging_row("https://drain-refused-b.test/")
+    releases = [await _plant_unsettling(first), await _plant_unsettling(second)]
+    planted = [job_lifecycle.tracked_task(job_id) for job_id in (first, second)]
+    _refusing_door(monkeypatch)
+    try:
+        failure = await _drain_reports_outlived()
+        assert "outlived" in str(failure), f"the failure must name the outlived task: {failure}"
+        job_store = service_app().state.job_store
+        for job_id in (first, second):
+            assert job_id in str(failure), f"the aggregate must name {job_id}: {failure}"
+            assert (await job_store.aload(job_id)).status is JobStatus.CANCELLED, (
+                f"{job_id}'s terminal write never ran: the raise preempted it"
+            )
+    finally:
+        for release in releases:
+            release.set()
+        for job_id, task in zip((first, second), planted, strict=True):
+            if task is not None and not task.done():
+                job_lifecycle.cancel_job_task(job_id)
+                await asyncio.wait({task}, timeout=HANG_GUARD_SECONDS)
+
+
+async def test_a_cancel_swallowing_task_settles_without_a_failure(monkeypatch):
+    """The quiet half: the governed door stops it, so the ungoverned backstop never runs."""
+    job_id = _hanging_row("https://drain-quiet.test/")
+    await _plant_task(job_id)
+    task = job_lifecycle.tracked_task(job_id)
+    assert task is not None, "precondition: the stuck crawl is registered"
+    backstops: list[str] = []
+    real_backstop = job_lifecycle.cancel_job_task
+
+    def counting_backstop(tracked_id: str) -> None:
+        backstops.append(tracked_id)
+        real_backstop(tracked_id)
+
+    monkeypatch.setattr(job_lifecycle, "cancel_job_task", counting_backstop)
+    try:
+        await _drain_bounded()
+        assert task.done(), "the door path left the crawl task running"
+        assert backstops == [], f"a settled task must not reach the backstop: {backstops}"
+    finally:
+        if not task.done():
+            real_backstop(job_id)
+            await _retire(job_id, task)
+
+
+async def test_a_refused_stop_yields_to_the_loop(monkeypatch):
+    """A refusal that re-arms synchronously starves every other callback on the loop.
+
+    A self-rescheduling callback is the probe: it can only advance while the retry loop
+    yields, so a growing count between two refusals proves the yield is there.
+    """
+    from crawlutron_admit import task_scope
+
+    job_id = _hanging_row("https://drain-yield.test/")
+    await _plant_task(job_id)
+    task = job_lifecycle.tracked_task(job_id)
+    assert task is not None, "precondition: the stuck crawl is registered"
+    real_stop = task_scope.TaskScope.stop
+    loop = asyncio.get_running_loop()
+    refusals = 0
+    ticks = 0
+    ticking = True
+    ticks_at_refusal: list[int] = []
+
+    async def refuse_then_settle(self, handle, grace):
+        nonlocal refusals
+        refusals += 1
+        ticks_at_refusal.append(ticks)
+        if refusals <= _REFUSALS_BEFORE_SETTLE:
+            raise task_scope.ScopeRefused(
+                reason=task_scope.RefusalReason.RESOURCE_PRESSURE,
+                limit=task_scope.Count(1),
+                retry_after=task_scope.Duration(0.25),
+            )
+        await real_stop(self, handle, grace)
+
+    def tick() -> None:
+        nonlocal ticks
+        ticks += 1
+        if ticking:
+            loop.call_soon(tick)
+
+    monkeypatch.setattr(task_scope.TaskScope, "stop", refuse_then_settle)
+    loop.call_soon(tick)
+    try:
+        await _drain_bounded()
+        assert len(ticks_at_refusal) >= _REFUSALS_BEFORE_SETTLE, (
+            f"the probe saw {len(ticks_at_refusal)} refusals and measured nothing"
+        )
+        assert ticks_at_refusal[1] > ticks_at_refusal[0], (
+            "the retry loop never yielded between two refusals, so it spun the loop:"
+            f" ticks at each refusal were {ticks_at_refusal}"
+        )
+    finally:
+        ticking = False
+        if not task.done():
+            job_lifecycle.cancel_job_task(job_id)
+            await _retire(job_id, task)
+
+
+class _Fatal(BaseException):
+    """A non-``Exception`` failure out of a task, standing in for ``SystemExit``.
+
+    asyncio re-raises ``SystemExit`` into the runner itself, so a real one cannot
+    distinguish the harness's ``suppress`` from the loop's own propagation.
+    """
+
+
+def _fatal_factory(started: asyncio.Event):
+    """A crawl that dies of a ``BaseException`` when its cancel arrives."""
+
+    async def fatal_crawl():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise _Fatal("the crawl died while shutting down") from None
+
+    return fatal_crawl
+
+
+async def test_a_base_exception_out_of_the_task_is_not_swallowed(monkeypatch):
+    """A teardown that eats ``SystemExit``/``KeyboardInterrupt`` hides a dying process.
+
+    The refusing door forces the ungoverned backstop, which is where the harness
+    retrieves the task's outcome -- so this probes that exact suppression.
+    """
+    job_id = _hanging_row("https://drain-fatal.test/")
+    started = asyncio.Event()
+    job_lifecycle.start_tracked_task(job_id, _fatal_factory(started))
+    await await_signalled(started, "the fatal crawl to start running")
+    _refusing_door(monkeypatch)
+    try:
+        with pytest.raises(_Fatal):
+            await _drain_bounded()
+    finally:
+        from tests._async_harnesses import _drain_running_crawls
+
+        await _drain_running_crawls(guard=0.0)
