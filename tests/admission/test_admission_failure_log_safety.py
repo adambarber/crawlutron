@@ -17,11 +17,15 @@ class CredentialedFailure(RuntimeError):
     """An exception whose MESSAGE carries a credential URL, as a fetch failure would."""
 
 
-def _emitted(record: logging.LogRecord) -> str:
-    """What a stdlib handler with no project formatter writes for ``record``."""
+def _emitted(record: logging.LogRecord, rendered_key: str = "") -> str:
+    """What a handler writes for ``record``: a bare formatter, or one that names one extra key.
+
+    A default formatter renders no extras, so only the naming form can see what the extra holds.
+    """
     buffer = io.StringIO()
     handler = logging.StreamHandler(buffer)
-    handler.setFormatter(logging.Formatter())
+    template = f"%(message)s %({rendered_key})s" if rendered_key else "%(message)s"
+    handler.setFormatter(logging.Formatter(template))
     handler.emit(record)
     return buffer.getvalue()
 
@@ -44,9 +48,11 @@ def test_a_kernel_failure_prints_nothing_credentialed_to_a_bare_handler() -> Non
         exc_info=None,
     )
     record.__dict__.update(failure_extra(exc))
-    line = _emitted(record)
-    assert "admission gauge failed" in line
-    assert "hunter2" not in line and "s3cret" not in line
+    for line in (_emitted(record), _emitted(record, TRACEBACK_TYPE)):
+        assert "admission gauge failed" in line
+        assert "hunter2" not in line and "s3cret" not in line
+    named = _emitted(record, TRACEBACK_TYPE)
+    assert named.endswith("CredentialedFailure\n"), named
 
 
 def test_the_kernel_extra_names_the_type_and_nothing_else() -> None:
