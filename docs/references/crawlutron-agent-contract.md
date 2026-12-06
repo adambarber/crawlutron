@@ -364,7 +364,7 @@ Use the targeted helper for local operation (from the repository root):
 ```bash
 make test                      # fast hermetic test suite
 python3 -m pytest -q           # same, via pytest directly
-./scripts/run-tests.sh         # zsh entrypoint mirroring make test
+./scripts/run-tests.sh         # bash entry point mirroring make test
 docker compose build crawlutron
 # Run the container on 127.0.0.1:8765 (recreates only this service):
 docker compose up -d crawlutron
