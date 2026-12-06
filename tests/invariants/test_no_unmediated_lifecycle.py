@@ -28,6 +28,7 @@ from tests.invariants._lifecycle_door import (
     DOOR_TEST_FILES,
     LIFECYCLE_DOOR,
     PROBE_PATH,
+    door_called,
     door_modules,
     is_door_file,
     is_door_origin,
@@ -345,6 +346,8 @@ def test_the_pooled_client_release_decoy_is_spared_for_its_receiver_name() -> No
 _DOOR_IMPORT = "from crawlutron.service import job_lifecycle\n\n\n"
 #: A sibling of the door's own module: the caller package a relative import resolves against.
 _DOOR_CALLER = REPO_ROOT / "packages/core/src/crawlutron/service/job_cores.py"
+#: The door package's own __init__: a relative import there resolves against the package itself.
+_DOOR_INIT_CALLER = REPO_ROOT / "packages/core/src/crawlutron/service/__init__.py"
 #: A module in a different package, so the same relative spelling names no door.
 _NON_DOOR_CALLER = REPO_ROOT / "packages/core/src/crawlutron/storage/job_store.py"
 #: (expected, source, caller): RED is a door cancel consumer; QUIET is a read, a foreign def of
@@ -364,6 +367,17 @@ _DOOR_MATRIX = (
         PROBE_PATH,
     ),
     (True, "from .job_lifecycle import cancel_job_task\ndef f(j):\n    cancel_job_task(j)\n", _DOOR_CALLER),
+    (True, "from .job_lifecycle import cancel_job_task as cjt\ndef f(j):\n    cjt(j)\n", _DOOR_CALLER),
+    (
+        True,
+        "from crawlutron.service.job_runner import cancel_job_task as cjt\ndef f(j):\n    cjt(j)\n",
+        PROBE_PATH,
+    ),
+    (
+        True,
+        "from .job_lifecycle import cancel_job_task\ndef f(j):\n    cancel_job_task(j)\n",
+        _DOOR_INIT_CALLER,
+    ),
     (
         False,
         "from .job_lifecycle import cancel_job_task\ndef f(j):\n    cancel_job_task(j)\n",
@@ -385,6 +399,55 @@ def test_a_door_cancel_call_site_resolves_by_definition_module_not_name(
 ) -> None:
     rows = [row for row in _probe(source, caller)["retire"] if DOOR_CALL_MESSAGE in row]
     assert bool(rows) is expected, source
+
+
+def test_an_aliased_reexport_is_keyed_by_its_local_name() -> None:
+    """A re-exporter binding the door def under a door name exports it under that local name."""
+    door_path = REPO_ROOT / LIFECYCLE_DOOR
+    reexporter_path = REPO_ROOT / "packages/core/src/crawlutron/service/job_runner_alias_probe.py"
+    reexporter = parsed_source(
+        "from crawlutron.service.job_lifecycle import cancel_job_task as cancel_all_tasks\n",
+        filename=str(reexporter_path),
+    )
+    modules = ((door_path, canonical_tree(door_path)), (reexporter_path, reexporter))
+    tree = parsed_source(
+        "from crawlutron.service.job_runner_alias_probe import cancel_all_tasks\n"
+        "def f():\n    cancel_all_tasks()\n",
+        filename=str(PROBE_PATH),
+    )
+    call = next(node for node in ast.walk(tree) if isinstance(node, ast.Call))
+    assert door_called(tree, call, PROBE_PATH, modules)
+
+
+def test_a_relative_import_beyond_the_top_package_raises_not_quiet() -> None:
+    """`from ...job_lifecycle import ...` inside the crawlutron package escapes the top level."""
+    caller = REPO_ROOT / "packages/core/src/crawlutron/probe_module.py"
+    source = "from ...job_lifecycle import cancel_job_task\ndef f(j):\n    cancel_job_task(j)\n"
+    with pytest.raises(ValueError, match="beyond top-level"):
+        _probe(source, caller)
+
+
+def test_the_pooled_client_path_still_names_a_banned_receiver_cancel() -> None:
+    """Quietness on the real `t.cancel()` is receiver-named: a task cancel there still fires."""
+    path = REPO_ROOT / "packages/core/src/crawlutron/transport/pooled_client_release.py"
+    fired = _probe("async def f(task):\n    task.cancel()\n", path)["retire"]
+    assert fired == [
+        "packages/core/src/crawlutron/transport/pooled_client_release.py:2 bare lifecycle cancel"
+    ]
+    spared = _probe("async def f(t):\n    t.cancel()\n", path)["retire"]
+    assert spared == []
+
+
+def test_retire_rows_append_door_rows_after_the_base_rows() -> None:
+    """Door consumers append after bare rows even when the door call comes first in source."""
+    source = (
+        _DOOR_IMPORT
+        + "def f(j):\n    job_lifecycle.cancel_job_task(j)\n\n\nasync def g(handler):\n    handler.cancel()\n"
+    )
+    assert _probe(source)["retire"] == [
+        "tests/_lifecycle_probe.py:9 bare lifecycle cancel",
+        "tests/_lifecycle_probe.py:5 " + DOOR_CALL_MESSAGE,
+    ]
 
 
 # The three real consumers a job_runner wrapper, a test shutdown and the door's own reset reach;

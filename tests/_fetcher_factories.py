@@ -77,10 +77,20 @@ def reserved_loopback_socket() -> socket.socket:
 
 
 def reserved_refusal_socket() -> socket.socket:
-    """A live UDP-bound loopback socket owning a port whose TCP dial is refused."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("127.0.0.1", 0))
-    return sock
+    """A UDP loopback guard on a TCP-free port: the dial is refused, never answered."""
+    for _attempt in range(100):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", 0))
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            probe.bind(("127.0.0.1", int(sock.getsockname()[1])))
+        except OSError:
+            probe.close()
+            sock.close()
+            continue
+        probe.close()
+        return sock
+    raise OSError("no TCP-free loopback port for a refusal guard")
 
 
 async def invoke_http_strategy(

@@ -64,6 +64,19 @@ async def _refused_dial_fetch_then_reset() -> None:
     await _reclaim_via_reset_seam()
 
 
+def test_the_refusal_guard_port_is_tcp_free_and_refuses_the_dial() -> None:
+    """No TCP listener owns the guard's port: a rival bind succeeds, a connect is refused."""
+    with reserved_refusal_socket() as sock:
+        port = int(sock.getsockname()[1])
+        rival = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        with rival:
+            rival.bind(("127.0.0.1", port))
+        dialer = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        dialer.settimeout(2)
+        with dialer, pytest.raises(ConnectionRefusedError):
+            dialer.connect(("127.0.0.1", port))
+
+
 async def test_a_failed_dial_leaves_no_connected_socket_after_the_reset_seam():
     """After a refused dial, no socket survives the reset seam."""
     with reserved_refusal_socket() as sock:

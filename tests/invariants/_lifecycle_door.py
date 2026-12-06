@@ -79,18 +79,20 @@ def _imported_module(node: ast.ImportFrom, path: pathlib.Path) -> str:
     if not node.level:
         return module
     parts = _package_of(path).split(".")
+    if node.level - 1 >= len(parts):
+        raise ValueError(f"relative import beyond top-level package in {path}: level {node.level}")
     base = parts[: len(parts) - (node.level - 1)]
     return ".".join([*base, module]) if base and module else ".".join(base)
 
 
 def _module_from_imports(tree: ast.Module, path: pathlib.Path):
-    """Yield ``(absolute_module, spelling_prefix, local_name)`` for this tree's from-imports."""
+    """Yield ``(absolute, prefix, imported_name, local_name)`` for this tree's from-imports."""
     for node in tree.body:
         if not isinstance(node, ast.ImportFrom) or node.module is None:
             continue
         absolute = _imported_module(node, path)
         for alias in node.names:
-            yield absolute, node.module, alias.asname or alias.name
+            yield absolute, node.module, alias.name, alias.asname or alias.name
 
 
 @cache
@@ -102,8 +104,8 @@ def door_exports(modules: DoorModules) -> tuple[DoorIndex, dict[str, str]]:
     index = _module_definition_index(modules)
     exports: dict[str, str] = {}
     for path, tree in modules:
-        for absolute, _prefix, local in _module_from_imports(tree, path):
-            if local in DOOR_CANCEL_DEFS and is_door_origin(index, f"{absolute}.{local}"):
+        for absolute, _prefix, imported, local in _module_from_imports(tree, path):
+            if imported in DOOR_CANCEL_DEFS and is_door_origin(index, f"{absolute}.{imported}"):
                 exports[f"{_module_name(path)}.{local}"] = LIFECYCLE_DOOR
     return index, exports
 
@@ -111,9 +113,13 @@ def door_exports(modules: DoorModules) -> tuple[DoorIndex, dict[str, str]]:
 def _relative_spellings(tree: ast.Module, path: pathlib.Path, index: DoorIndex) -> set[str]:
     """The call spellings this tree's own relative imports give to a door cancel/shutdown."""
     spellings: set[str] = set()
-    for absolute, prefix, local in _module_from_imports(tree, path):
-        if local in DOOR_CANCEL_DEFS and prefix != absolute and is_door_origin(index, f"{absolute}.{local}"):
-            spellings.add(f"{prefix}.{local}")
+    for absolute, prefix, imported, _local in _module_from_imports(tree, path):
+        if (
+            imported in DOOR_CANCEL_DEFS
+            and prefix != absolute
+            and is_door_origin(index, f"{absolute}.{imported}")
+        ):
+            spellings.add(f"{prefix}.{imported}")
     return spellings
 
 
