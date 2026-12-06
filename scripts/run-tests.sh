@@ -3,7 +3,14 @@
 
 set -e -u -o pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve the script's own directory with no external command: `dirname` runs
+# before PATH is trusted, and a failed lookup used to hand back the caller's cwd.
+SELF="${BASH_SOURCE[0]}"
+case "${SELF}" in
+    */*) SELF_DIR="${SELF%/*}" ;;
+    *) SELF_DIR="." ;;
+esac
+HERE="$(cd -- "${SELF_DIR}" && pwd)"
 SUITE_DIR="${HERE}/.."
 
 cd "${SUITE_DIR}"
