@@ -44,21 +44,22 @@ class TestRecursiveCrawl:
         out = await crawled_results(pages, limits={"max_depth": 2, "max_pages": 2})
         assert len(out["results"]) <= 2
 
-    async def test_wire_edge_bounds_an_absent_or_zero_cap_before_the_crawl_sees_it(self):
-        """0 means "unbounded" to a stored policy, but the API substitutes a budget.
+    async def test_wire_edge_defaults_an_absent_cap_but_keeps_a_stated_zero(self):
+        """Omission is the only shape the wire edge replaces: a stated 0 is unbounded.
 
-        Two layers read 0 as unbounded, so the API edge substitutes a default --
-        without this pin, the dispatch loop would quietly crawl nothing.
+        The engine reads 0 as no cap, so substituting a budget for a stated 0 would
+        silently bound a site an operator asked to be unbounded.
         """
-        from crawlutron.admission.policy import validate_wire_policy
+        from crawlutron.admission.policy import DEFAULT_MAX_PAGES, validate_wire_policy
         from crawlutron.models.crawl_policy import CrawlPolicy as PolicyModel
 
         limits_annotation = PolicyModel.model_fields["limits"].annotation
         assert limits_annotation is not None
         assert limits_annotation.model_fields["max_pages"].default == 0, (
-            "the model default is the 'unbounded' sentinel this edge substitutes"
+            "the model default is the 'unbounded' sentinel the wire edge must not rewrite"
         )
-        assert validate_wire_policy({"limits": {"max_pages": 0}}).limits.max_pages > 0
+        assert validate_wire_policy({"limits": {}}).limits.max_pages == DEFAULT_MAX_PAGES
+        assert validate_wire_policy({"limits": {"max_pages": 0}}).limits.max_pages == 0
 
     async def test_scope_limits_discovered_links(self):
         urls = await run_scoped_crawl(scope="https://example.com/keep/")

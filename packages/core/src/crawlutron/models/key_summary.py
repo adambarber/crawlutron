@@ -3,6 +3,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict
 
 from crawlutron.models.caller_key import CallerKey
+from crawlutron.models.quota_count import QuotaCount
 
 
 class KeySummary(BaseModel):
@@ -12,8 +13,8 @@ class KeySummary(BaseModel):
 
     key_id: str
     label: str = ""
-    max_pages: int = 0
-    max_concurrency: int = 0
+    max_pages: QuotaCount = 0
+    max_concurrency: QuotaCount = 0
     created_at: float = 0.0
 
     @classmethod

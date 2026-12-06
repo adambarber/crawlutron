@@ -72,7 +72,6 @@ SKIP_EXECUTOR = frozenset(
 
 SKIP_UPWARD = frozenset(
     {
-        "packages/core/src/crawlutron/models/caller_identity.py",
         "packages/core/src/crawlutron/models/crawl_policy.py",
         "packages/core/src/crawlutron/models/crawl_policy_vocabulary.py",
         "packages/core/src/crawlutron/models/crawl_request.py",

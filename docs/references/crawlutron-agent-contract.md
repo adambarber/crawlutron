@@ -54,7 +54,10 @@ readable only under that key: `GET /v1/crawl/{request_id}`, its `/trace`, and
 the `/v1/jobs` reads answer 404 to any other caller. Requests with no key are
 anonymous and keep the legacy behavior (anonymous rows stay anonymous-readable).
 A wrong or revoked key is 401; a crawl past the key's page or concurrency
-quota is 429 `quota_exceeded`. A keyed crawl's cookies are always namespaced to
+quota is 429 `quota_exceeded`. Omitted key quotas are not unlimited: a key
+minted without `max_pages` gets the bounded default 100, and a stated `0` is the
+only unbounded spelling (an omitted `max_concurrency` stays `0`). A keyed crawl's
+cookies are always namespaced to
 the key id; anonymous crawls share one bounded cookie jar and a declaration of
 `request_profile.cookie_namespace` on any door is refused with 422
 `anonymous_cookie_namespace` (#559). Per-caller request counts

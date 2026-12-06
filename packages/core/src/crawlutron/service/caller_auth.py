@@ -11,9 +11,9 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
-from crawlutron.admission.policy import DEFAULT_MAX_PAGES
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.models.caller_key import CallerKey
+from crawlutron.models.quota_count import validated_quota
 from crawlutron.service.errors import CookieNamespaceRefusal, QuotaRefusal
 from crawlutron.transport.cookie_jar import COOKIE_NAMESPACE
 from crawlutron.transport.request_profile import cookie_namespace_for
@@ -130,24 +130,27 @@ async def bound_render_cookie_namespace(caller: CallerIdentity | None):
 def resolve_page_limit(caller: CallerIdentity, requested_max_pages: int) -> int:
     """Resolve an omitted (zero) page limit to the caller's bound.
 
-    One path for every admission edge: a positive request stands; an omitted
-    request takes the caller's bound, else stays unbounded; every door shares this.
+    A positive request stands, an omitted one takes the caller's positive bound,
+    else stays unbounded (0); a quota carried past validation refuses.
     """
+    bound = validated_quota(caller.max_pages)
     if requested_max_pages > 0:
         return requested_max_pages
-    return caller.max_pages if caller.max_pages > 0 else 0
+    return bound if bound > 0 else 0
 
 
 def check_page_quota(caller: CallerIdentity, requested_max_pages: int) -> None:
     """Refuse a crawl past the caller's page budget with a 429."""
-    if caller.max_pages > 0 and requested_max_pages > caller.max_pages:
-        raise QuotaRefusal(limit=caller.max_pages, requested=requested_max_pages)
+    bound = validated_quota(caller.max_pages)
+    if bound > 0 and requested_max_pages > bound:
+        raise QuotaRefusal(limit=bound, requested=requested_max_pages)
 
 
 def check_concurrency_quota(caller: CallerIdentity, active_count: int) -> None:
     """Refuse when the caller's live jobs already fill its concurrency budget."""
-    if caller.max_concurrency > 0 and active_count >= caller.max_concurrency:
-        raise QuotaRefusal(limit=caller.max_concurrency, requested=active_count)
+    bound = validated_quota(caller.max_concurrency)
+    if bound > 0 and active_count >= bound:
+        raise QuotaRefusal(limit=bound, requested=active_count)
 
 
 @asynccontextmanager
@@ -165,10 +168,6 @@ async def admit(
     """
     active = caller if caller is not None else anonymous_caller()
     resolved = resolve_page_limit(active, requested_pages)
-    if payload is not None and resolved <= 0:
-        # /v1/crawl and /v1/map bind a surviving 0 to DEFAULT_MAX_PAGES
-        # (stored == enforced); /v1/jobs passes no payload and keeps 0.
-        resolved = DEFAULT_MAX_PAGES
     if payload is not None:
         payload.policy = _apply_payload_policy(payload, active, resolved)
     check_page_quota(active, resolved)

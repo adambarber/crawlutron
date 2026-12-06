@@ -101,30 +101,6 @@ class TestWebhookUrlValidation:
         assert resp.status_code == 422
 
 
-#: The models FastAPI binds a request body to. Everything reachable from one of these is caller-supplied,
-#: which is the property that decides ``extra``.
-_BOUND_REQUEST_BODIES = (
-    "AdmitRequest",
-    "CrawlRequest",
-    "CrawlResultRequest",
-    "JobCreateRequest",
-    "JobControlRequest",
-    "JobControlToolRequest",
-    "JobIdRequest",
-    "JobListRequest",
-    "KeyCreateRequest",
-    "KeyRotateRequest",
-    "MapRequest",
-    "PolicySuggestionsRequest",
-    "RenderRequest",
-    "SearchRequest",
-    "WatchCreateRequest",
-    "WatchIdRequest",
-    "WatchListRequest",
-    "DiscoveryConfig",
-)
-
-
 # Derived from the live doors, so a model is covered the day a door binds it.
 def _door_bound_bodies() -> set[str]:
     """Every model a door takes a caller payload as: REST request bodies and MCP tool requests."""
@@ -140,6 +116,53 @@ def _door_bound_bodies() -> set[str]:
     from crawlutron_mcp.registry import TOOL_SPECS
 
     return rest | {tool.request_model.__name__ for tool in TOOL_SPECS}
+
+
+def _response_model_names(
+    schema: object, schemas: dict[str, object], declared: dict[str, type[BaseModel]]
+) -> set[str]:
+    """Declared models reachable through one schema, following component refs.
+
+    ``$ref`` bodies live under components, so following each ref reaches properties,
+    items, anyOf and oneOf; a top-level-only walk sees just the response model.
+    """
+    found: set[str] = set()
+    seen: set[str] = set()
+    stack: list[object] = [schema]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str):
+                name = ref.rsplit("/", 1)[-1]
+                if name in declared:
+                    found.add(name)
+                component = schemas.get(name)
+                if name not in seen and isinstance(component, (dict, list)):
+                    seen.add(name)
+                    stack.append(component)
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
+def _door_bound_responses() -> set[str]:
+    """Every declared model a door returns as a response schema, nested ones included.
+
+    Derived from /openapi.json, so an internal domain record is classified by fact:
+    the old ``all models minus the inputs`` made a blanket forbid roster look impossible.
+    """
+    spec = service_app().openapi()
+    declared = _declared_models()
+    schemas = spec.get("components", {}).get("schemas", {})
+    names: set[str] = set()
+    for operations in spec["paths"].values():
+        for operation in operations.values():
+            for response in operation.get("responses", {}).values():
+                for media in (response.get("content") or {}).values():
+                    names |= _response_model_names(media.get("schema", {}), schemas, declared)
+    return names
 
 
 #: Derived from the package, so a model is covered the day its file is written.
@@ -163,13 +186,13 @@ def _declared_models() -> dict[str, type[BaseModel]]:
 
 
 def _caller_supplied() -> set[str]:
-    """Transitive closure of the bound request bodies over field annotations.
+    """Transitive closure of the models the live doors bind over field annotations.
 
-    Reachability rather than a hand-kept list: an input model ADDED inherits
-    pydantic's default ``ignore`` until somebody decides otherwise."""
+    Reachability, not a hand-kept list: an input model ADDED inherits pydantic's
+    default ``ignore`` until somebody decides otherwise, and ``CallerKey`` is out."""
     models = _declared_models()
     reachable: set[str] = set()
-    frontier = set(_BOUND_REQUEST_BODIES)
+    frontier = set(_door_bound_bodies())
     while frontier:
         frontier -= reachable
         reachable |= frontier
@@ -244,15 +267,13 @@ class TestExtraKeysAreRefusedOnTheInputSide:
         assert any("not_a_real_setting" in location for location in locations), locations
 
     def test_response_models_are_not_forbidden(self):
-        """The other half of the split, as an invariant over the whole output side.
+        """The other half of the split, over exactly the models a door returns.
 
-        Asserted as a set so a new response model is covered the day it is
-        written; an extra key on a response is not a mistake anyone is told about."""
+        Internal domain records are neither caller input nor wire output, so an
+        ``extra`` policy on one is not a mistake anyone is told about."""
         models = _declared_models()
         offenders = sorted(
-            name
-            for name in set(models) - _caller_supplied()
-            if models[name].model_config.get("extra") == "forbid"
+            name for name in _door_bound_responses() if models[name].model_config.get("extra") == "forbid"
         )
         assert not offenders, (
             f"response models describe our output; forbidding extras is wrong for: {offenders}"
@@ -266,7 +287,7 @@ class TestExtraKeysAreRefusedOnTheInputSide:
         models = _declared_models()
         checkable = sorted(
             name
-            for name in set(models) - _caller_supplied()
+            for name in _door_bound_responses()
             if not any(field.is_required() for field in models[name].model_fields.values())
         )
         assert checkable, "no output model is constructible with no arguments; the premise is void"
@@ -274,24 +295,34 @@ class TestExtraKeysAreRefusedOnTheInputSide:
             assert models[name](not_a_real_setting=1) is not None, name
 
 
-class TestTheBoundBodyRosterIsExhaustive:
-    """A roster no door checks is how ``WatchCreateRequest`` shipped mutable (#723).
+class TestTheDoorDerivations:
+    """A derivation no door checks is how ``WatchCreateRequest`` shipped mutable (#723).
 
-    The model was bound to ``POST /v1/watches`` while absent here, so the refusal
-    gate never asked it a question; the inventory is now derived, not only kept.
+    The model was bound to ``POST /v1/watches`` while absent from a hand-kept
+    roster, so the refusal gate never asked it a question; both sides are derived now.
     """
 
-    def test_the_derivation_finds_the_doors(self):
+    def test_the_body_derivation_finds_the_doors(self):
         derived = _door_bound_bodies()
         assert len(derived) >= 15, f"door walk found too little: {sorted(derived)}"
         assert {"CrawlRequest", "WatchCreateRequest"} <= derived
 
-    def test_the_kept_roster_covers_every_door_bound_body(self):
-        missing = sorted(_door_bound_bodies() - set(_BOUND_REQUEST_BODIES))
-        assert not missing, (
-            "these models are bound to a live door but absent from _BOUND_REQUEST_BODIES, so the "
-            f"extra-key gate never examines them: {missing}"
-        )
+    def test_the_response_derivation_finds_the_doors(self):
+        derived = _door_bound_responses()
+        assert len(derived) >= 15, f"response walk found too little: {sorted(derived)}"
+        assert {"CrawlAccepted", "KeySummary"} <= derived
+
+    def test_the_response_derivation_sees_nested_models(self):
+        """A model reached only through a response's properties is still wire output:
+        ``results`` nests UnifiedCrawlResult, which nests PageMetadataResponse, so a
+        walk over top-level refs alone let a nested model forbid extras unnoticed."""
+        derived = _door_bound_responses()
+        assert {"UnifiedCrawlResult", "PageMetadataResponse"} <= derived
+
+    def test_internal_domain_records_are_not_response_models(self):
+        """The old complement classified stored-row records as wire output."""
+        derived = _door_bound_responses()
+        assert not {"CallerKey", "CallerIdentity"} & derived, sorted(derived)
 
 
 def test_validator_values_honor_the_header_value_law():

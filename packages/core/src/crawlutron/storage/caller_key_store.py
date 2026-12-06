@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 from typing import Protocol
 
+from pydantic import ValidationError
+
 from crawlutron.models.caller_key import CallerKey
 from crawlutron.models.issued_key import IssuedKey
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
@@ -70,8 +72,29 @@ def _generate_secret(key_id: str) -> tuple[str, str]:
     return f"ck_{key_id[len('key_') :]}.{body}", body
 
 
-def _record_from_row(row: tuple) -> CallerKey:
-    """One key record from its selected columns, in select order."""
+def _stored_quota(value: object) -> int | None:
+    """A stored quota is a non-negative int; a bool, a non-int, or a negative is
+    corruption that refuses the whole row -- widening it to 0 would be the most
+    permissive value, exactly what this ticket forbids.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value >= 0 else None
+
+
+def _require_quota(value: object) -> int:
+    """A quota is a non-negative int; a bool or any other value is refused, never coerced."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("key quotas must be ints, zero (unbounded) or positive")
+    if value < 0:
+        raise ValueError("key quotas must be zero (unbounded) or positive")
+    return value
+
+
+def _record_from_row(row: tuple) -> CallerKey | None:
+    """One key record from its selected columns, or None when the row cannot
+    build one -- the auth edge refuses a corrupt row instead of raising.
+    """
     (
         key_id,
         label,
@@ -82,16 +105,23 @@ def _record_from_row(row: tuple) -> CallerKey:
         previous_hash,
         previous_rotated_at,
     ) = row
-    return CallerKey(
-        key_id=key_id,
-        label=label,
-        key_hash=key_hash,
-        max_pages=max_pages,
-        max_concurrency=max_concurrency,
-        created_at=created_at,
-        previous_hash=previous_hash or "",
-        previous_rotated_at=previous_rotated_at or 0.0,
-    )
+    pages = _stored_quota(max_pages)
+    concurrency = _stored_quota(max_concurrency)
+    if pages is None or concurrency is None:
+        return None
+    try:
+        return CallerKey(
+            key_id=key_id,
+            label=label,
+            key_hash=key_hash,
+            max_pages=pages,
+            max_concurrency=concurrency,
+            created_at=created_at,
+            previous_hash=previous_hash or "",
+            previous_rotated_at=previous_rotated_at or 0.0,
+        )
+    except ValidationError:
+        return None
 
 
 _DUMMY_SALT = b"crawlutron-dummy-salt"
@@ -192,8 +222,8 @@ class CallerKeyStore(CoordinationStore):
         name = label.strip()
         if not name or len(name) > 128:
             raise ValueError("key label must be 1..128 characters")
-        if max_pages < 0 or max_concurrency < 0:
-            raise ValueError("key quotas must be zero (unbounded) or positive")
+        pages = _require_quota(max_pages)
+        concurrency = _require_quota(max_concurrency)
         key_id = f"key_{secrets.token_hex(_KEY_ID_BYTES)}"
         secret, body = _generate_secret(key_id)
         # wall: persisted row stamps anchor to wall so they survive restarts.
@@ -204,11 +234,11 @@ class CallerKeyStore(CoordinationStore):
                     "INSERT INTO caller_keys (key_id, label, key_hash, max_pages, max_concurrency,"
                     " created_at, previous_hash, previous_rotated_at)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (key_id, name, _store_hash(body), max_pages, max_concurrency, created_at, None, None),
+                    (key_id, name, _store_hash(body), pages, concurrency, created_at, None, None),
                 )
         self._commit_and_audit("key_mint", key_id)
         return IssuedKey(
-            key_id=key_id, label=name, secret=secret, max_pages=max_pages, max_concurrency=max_concurrency
+            key_id=key_id, label=name, secret=secret, max_pages=pages, max_concurrency=concurrency
         )
 
     def _reread_row(self, key_id: str | None) -> tuple | None:
@@ -288,7 +318,9 @@ class CallerKeyStore(CoordinationStore):
             self._proven_bodies.put(key_id, (verified_hash, _body_proof(body)))
 
     def list_keys(self) -> list[CallerKey]:
-        """Every live key record, oldest first."""
+        """Every live key record, oldest first; a row that cannot build one is
+        skipped with a warning rather than 500ing the whole inventory.
+        """
         with self._lock:
             with txn_read(self._conn, owner="caller_key_store.list_keys"):
                 rows = self._conn.execute(
@@ -298,7 +330,14 @@ class CallerKeyStore(CoordinationStore):
                 ).fetchall()
         if self._audit is not None:
             self._audit.record_event(actor="admin", action="key_list", target_key_id=None, outcome="granted")
-        return [_record_from_row(row) for row in rows]
+        records: list[CallerKey] = []
+        for row in rows:
+            record = _record_from_row(row)
+            if record is None:
+                _logger.warning("caller_key_row_skipped", extra={"key_id": row[0]})
+                continue
+            records.append(record)
+        return records
 
     def revoke_key(self, key_id: str) -> bool:
         """Drop ``key_id``; True iff a live key went away."""
@@ -350,9 +389,11 @@ class CallerKeyStore(CoordinationStore):
             return False
         key_id, body = parsed
         row = self._reread_row(key_id)
-        if row is None:
+        if row is None or not self._body_proof_holds(key_id, row[2], body):
             return False
-        return self._body_proof_holds(key_id, row[2], body)
+        # A row ``verify_key`` now refuses must not still prove: the cheap door is
+        # the same admission as the derivation door, never a wider one.
+        return _record_from_row(row) is not None
 
     def exists_key(self, key_id: str) -> bool:
         """Whether a live key row for ``key_id`` exists, without materializing it.

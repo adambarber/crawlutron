@@ -103,11 +103,11 @@ class CrawlPolicyLimits(BaseModel):
         Field(
             ge=0,
             le=2000,
-            description="Total-page bound. For /v1/crawl, 0 selects the bounded service default. For "
-            "/v1/jobs, 0 or omission disables the page cap; positive values cap canonical page identities "
-            "across admission, recovery, and execution. A positive cap that truncates eligible queued or "
-            "discovered work sets cap_truncated; already-admitted in-flight work is preserved and recorded "
-            "as cap_overcommitted.",
+            description="Total-page bound. Omission selects the bounded service default; 0 is the "
+            "no-cap sentinel and reaches admission and execution unchanged. A positive value caps page "
+            "identities across admission, recovery, and execution. A positive cap that truncates queued "
+            "or discovered work sets cap_truncated; already-admitted in-flight work is preserved and "
+            "recorded as cap_overcommitted.",
         ),
     ] = 0
     max_rps: Annotated[

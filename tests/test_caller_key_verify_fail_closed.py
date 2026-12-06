@@ -3,7 +3,19 @@
 import sqlite3
 from contextlib import closing
 
+import pytest
+
 from crawlutron.storage.caller_key_store import CallerKeyStore
+
+#: One row corruption per case: a value the wire model cannot build from. SQLite
+#: column affinity rewrites a numeric text, so each case is chosen to survive it.
+_CORRUPTIONS: tuple[tuple[str, str], ...] = (
+    ("UPDATE caller_keys SET max_pages = 1.5 WHERE key_id = ?", "pages_real"),
+    ("UPDATE caller_keys SET max_pages = x'05' WHERE key_id = ?", "pages_blob"),
+    ("UPDATE caller_keys SET max_concurrency = 'many' WHERE key_id = ?", "concurrency_text"),
+    ("UPDATE caller_keys SET created_at = 'not-a-stamp' WHERE key_id = ?", "created_at_text"),
+    ("UPDATE caller_keys SET previous_rotated_at = 'x' WHERE key_id = ?", "rotated_at_text"),
+)
 
 
 def test_a_non_hex_salt_in_the_stored_hash_fails_closed(tmp_path):
@@ -75,6 +87,49 @@ def test_an_odd_length_salt_hex_fails_closed(tmp_path):
         conn.execute("UPDATE caller_keys SET key_hash = ? WHERE key_id = ?", (f"abc${digest}", issued.key_id))
         conn.commit()
     assert store.verify_key(issued.secret) is None
+
+
+def test_a_negative_stored_quota_refuses_the_row(tmp_path):
+    """A negative quota is corruption, never a legacy spelling of unbounded 0:
+    every read door refuses the row instead of widening it to the most permissive value."""
+    with closing(CallerKeyStore(tmp_path / "keys.db")) as store:
+        issued = store.issue_key("agent-iota")
+        with closing(sqlite3.connect(tmp_path / "keys.db")) as conn:
+            conn.execute(
+                "UPDATE caller_keys SET max_pages = -5, max_concurrency = -2 WHERE key_id = ?",
+                (issued.key_id,),
+            )
+            conn.commit()
+        assert store.verify_key(issued.secret) is None
+        assert store.get_for_id(issued.key_id) is None
+        assert store.list_keys() == []
+
+
+@pytest.mark.parametrize(("statement", "_case"), _CORRUPTIONS, ids=[case for _sql, case in _CORRUPTIONS])
+def test_a_row_the_wire_model_cannot_build_is_refused_not_raised(tmp_path, statement, _case):
+    """Corruption the hash parser cannot see must still fail closed, never 500."""
+    with closing(CallerKeyStore(tmp_path / "keys.db")) as store:
+        issued = store.issue_key("agent-kappa")
+        with closing(sqlite3.connect(tmp_path / "keys.db")) as conn:
+            conn.execute(statement, (issued.key_id,))
+            conn.commit()
+        assert store.verify_key(issued.secret) is None
+        assert store.get_for_id(issued.key_id) is None
+        assert store.list_keys() == []
+
+
+def test_a_corrupt_row_does_not_hide_a_healthy_sibling(tmp_path):
+    """list_keys skips the unbootable row only: inventory is never emptied by one."""
+    with closing(CallerKeyStore(tmp_path / "keys.db")) as store:
+        corrupt = store.issue_key("agent-corrupt")
+        healthy = store.issue_key("agent-healthy")
+        with closing(sqlite3.connect(tmp_path / "keys.db")) as conn:
+            conn.execute(
+                "UPDATE caller_keys SET created_at = 'not-a-stamp' WHERE key_id = ?", (corrupt.key_id,)
+            )
+            conn.commit()
+        assert [record.key_id for record in store.list_keys()] == [healthy.key_id]
+        assert store.verify_key(healthy.secret) is not None
 
 
 def test_a_well_formed_row_still_verifies(tmp_path):

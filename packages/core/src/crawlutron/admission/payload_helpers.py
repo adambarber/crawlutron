@@ -77,7 +77,12 @@ def payload_policy(payload: CrawlRequest, tier: PolicyTier) -> CrawlPolicy:
     validated here (not after coercion), and only the model crosses downstream.
     """
     if isinstance(payload, CrawlRequest):
-        return validate_wire_policy(payload.policy.model_dump(), tier)
+        wire = payload.policy.model_dump()
+        if "max_pages" not in payload.policy.limits.model_fields_set:
+            # A caller's omission survives in model_fields_set, which a full model_dump
+            # erases; a full dump is not a wire payload, so only a wire form is re-validated.
+            wire["limits"] = {key: value for key, value in wire["limits"].items() if key != "max_pages"}
+        return validate_wire_policy(wire, tier)
     raise TypeError("payload_policy takes a CrawlRequest; validate the wire payload first")
 
 

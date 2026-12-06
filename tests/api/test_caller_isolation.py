@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from crawlutron.admission.policy import DEFAULT_MAX_PAGES, validate_wire_policy
+from crawlutron.admission.policy import validate_wire_policy
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.models.json_value import JsonValue
 from crawlutron.runtime.metrics import MetricsStore
@@ -485,15 +485,15 @@ async def test_anonymous_crawl_stores_the_resolved_page_limit(tmp_path):
 
 
 async def test_keyed_crawl_keeps_an_explicit_zero_page_limit(tmp_path):
-    """Explicit max_pages=0 resolves to DEFAULT_MAX_PAGES and persists."""
+    """An explicit max_pages=0 stays the model's unbounded 0 at the door and in the store."""
     async with keyed_quota_crawl(tmp_path, key_max_pages=0) as (store, _, _, response):
-        assert (await keyed_zero_bound(store, response)).policy.limits.max_pages == DEFAULT_MAX_PAGES
+        assert (await keyed_zero_bound(store, response)).policy.limits.max_pages == 0
 
 
 async def test_keyed_crawl_zero_limit_enforced_as_stored(tmp_path):
-    """The engine's enforced bound equals the stored bound for zero limits."""
+    """The engine's enforced bound equals the stored bound for a zero limit."""
     async with keyed_quota_crawl(tmp_path, key_max_pages=0, label="agent-b") as (store, _, _, response):
         stored = await keyed_zero_bound(store, response)
         wire = stored.policy.model_dump()
         enforced = validate_wire_policy(wire)
-        assert enforced.limits.max_pages == DEFAULT_MAX_PAGES
+        assert enforced.limits.max_pages == 0

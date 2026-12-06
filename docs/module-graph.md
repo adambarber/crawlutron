@@ -37,6 +37,7 @@ graph LR
     admission_policy --> models_crawl_policy
     admission_policy --> models_crawl_policy_limits
     admission_policy --> models_json_value
+    admission_policy --> vocabulary_limits
     admission_policy --> pydantic
     admission_policy --> url_redaction
     admission_render_options --> models_crawl_policy
@@ -93,8 +94,10 @@ graph LR
     models_browser_profile_record --> models_json_value
     models_browser_profile_record --> models_numeric_knob
     models_cache_envelope --> models_json_value
-    models_caller_identity --> admission_policy
+    models_caller_identity --> models_quota_count
+    models_caller_identity --> vocabulary_limits
     models_caller_identity --> pydantic
+    models_caller_key --> models_quota_count
     models_caller_key --> pydantic
     models_capabilities_response --> models_auth_capabilities_record
     models_capabilities_response --> models_crawl_extraction_method
@@ -195,6 +198,7 @@ graph LR
     models_http_fetcher --> models_http_fetch_result
     models_http_fetcher --> normalized_url
     models_intercepted_xhr_record --> models_json_value
+    models_issued_key --> models_quota_count
     models_issued_key --> pydantic
     models_job_control_request --> pydantic
     models_job_control_tool_request --> models_job_control_request
@@ -209,9 +213,12 @@ graph LR
     models_job_list_response --> models_job_status_response
     models_job_list_response --> pydantic
     models_job_status_response --> pydantic
+    models_key_create_request --> models_quota_count
+    models_key_create_request --> vocabulary_limits
     models_key_create_request --> pydantic
     models_key_rotate_request --> pydantic
     models_key_summary --> models_caller_key
+    models_key_summary --> models_quota_count
     models_key_summary --> pydantic
     models_literal_checked --> models_taxonomy
     models_literal_checked --> vocabulary_taxonomy
@@ -231,6 +238,7 @@ graph LR
     models_policy_suggestions_request --> pydantic
     models_policy_suggestions_response --> models_host_policy_suggestion
     models_policy_suggestions_response --> pydantic
+    models_quota_count --> pydantic
     models_readiness_response --> pydantic
     models_render_options --> models_browser_profile_record
     models_render_options_request --> models_numeric_knob
@@ -501,9 +509,9 @@ graph LR
     service_cache_sweep --> orchestration_engine
     service_cache_sweep --> service_sweep_loop
     service_cache_sweep --> transport_content_cache
-    service_caller_auth --> admission_policy
     service_caller_auth --> models_caller_identity
     service_caller_auth --> models_caller_key
+    service_caller_auth --> models_quota_count
     service_caller_auth --> service_errors
     service_caller_auth --> transport_cookie_jar
     service_caller_auth --> transport_request_profile
@@ -777,6 +785,7 @@ graph LR
     storage_caller_key_store --> storage_coordination_store
     storage_caller_key_store --> storage_migrations_manifest
     storage_caller_key_store --> storage_safe_db
+    storage_caller_key_store --> pydantic
     storage_coordination_cookies --> storage_coordination_store
     storage_coordination_cookies --> storage_migrations_manifest
     storage_coordination_cookies --> storage_safe_db
@@ -788,6 +797,7 @@ graph LR
     storage_coordination_store --> runtime_resource_budget
     storage_coordination_store --> storage_migrations_manifest
     storage_coordination_store --> storage_sqlite_store
+    storage_coordination_sync_slots --> models_quota_count
     storage_coordination_sync_slots --> storage_coordination_store
     storage_coordination_sync_slots --> storage_ids
     storage_coordination_sync_slots --> storage_migrations_manifest

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.models.json_value import JsonValue
+from crawlutron.vocabulary.limits import DEFAULT_MAX_PAGES
 from safe_url import url_redaction
 
 if TYPE_CHECKING:
@@ -29,10 +30,6 @@ __all__ = [
     "stored_policy",
     "validate_wire_policy",
 ]
-
-# 0 is the model's own legal value (unbounded, whole-site runner), so the
-# absent/zero translation happens before validation and only for that case.
-DEFAULT_MAX_PAGES = 100
 
 # Keyed on the model's own field names (test_every_model_field_names_a_code keeps
 # it so): a field with no code reports a bare invalid_policy, not which part.
@@ -298,15 +295,10 @@ def validate_wire_policy(raw: PolicyLike | None, tier: PolicyTier | None = None)
         except ValidationError as exc:
             raise ValueError(_code_for(exc)) from None
     limits = dict(raw_limits) if isinstance(raw_limits, dict) else {}
-    # A missing/zero/negative max_pages is bounded, never "unlimited": the model
-    # bounds a positive request itself, and 0 is its own legal meaning.
-    requested_pages = limits.get("max_pages", 0)
-    try:
-        pages = int(requested_pages) if isinstance(requested_pages, (int, float, str)) else 0
-        if pages <= 0:
-            limits["max_pages"] = DEFAULT_MAX_PAGES
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError("invalid_policy_limits") from None
+    # Only an ABSENT page cap takes the default: a stated 0 is the model's no-cap
+    # meaning, and a negative is refused by the model (ge=0), never rewritten.
+    if "max_pages" not in limits:
+        limits["max_pages"] = DEFAULT_MAX_PAGES
     # A body cap absent at the wire edge means "scale with RAM" (the model's
     # own None): an explicit 0 stays 0 -- the consumer reads truthiness either way.
     limits.setdefault("max_content_length_bytes", 0)
