@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import traceback
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
@@ -47,14 +46,20 @@ from crawlutron_rest.sweep_lifecycle import start_sweeps
 _TeardownStep = tuple[str, Callable[[], Awaitable[None]]]
 
 
-async def _run_shutdown_steps(steps: Sequence[_TeardownStep]) -> None:
-    """Run every teardown step; one failure must not decide what else is released."""
+async def run_shutdown_steps(steps: Sequence[_TeardownStep]) -> None:
+    """Run every teardown step; one failure must not decide what else is released.
+
+    Uvicorn prints the raised error unredacted, so the message names the step and the exception
+    TYPE only; the whole door-redacted traceback ships as the ``traceback`` extra (#1994).
+    """
     failures: list[str] = []
     for name, step in steps:
         try:
             await step()
-        except Exception:
-            failures.append(f"{name}: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
+        except Exception as error:
+            rendered = redact_traceback(error)
+            logging.getLogger(__name__).warning("shutdown_step_failed", extra={TRACEBACK: rendered})
+            failures.append(f"{name}: {type(error).__name__}")
     if failures:
         raise RuntimeError("shutdown steps failed: " + " | ".join(failures))
 
@@ -452,7 +457,7 @@ async def _standard_shutdown_steps(_app: FastAPI) -> None:
         await close_app_stores(_app)
 
     # Every step is attempted; a close() that raises partway leaks every pool below it.
-    await _run_shutdown_steps(
+    await run_shutdown_steps(
         (
             ("close_async_http_client", close_async_http_client),
             ("close_cffi_session", close_cffi_session),
