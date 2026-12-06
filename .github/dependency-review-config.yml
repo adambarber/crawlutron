@@ -8,9 +8,9 @@ fail-on-severity: high
 # Format: "CVE-YYYY-NNNNN" or "GHSA-xxxx-xxxx-xxxx"
 allow-ghsas: []
 
-# Skip checking development dependencies (we only audit production deps via uv export --no-dev)
-# The audit job already handles production dependency auditing with pip-audit.
-# This review action catches supply-chain issues in the dependency graph itself.
+# Both audit paths cover the whole locked closure: the `audit` job exports with
+# `uv export --frozen --all-extras` and judges it with scripts/dependency_audit.py;
+# this action scans the same dependency graph for advisories the review API knows.
 
 # Configuration for private packages / registries (not needed for crawlutron)
 # private-registries: []

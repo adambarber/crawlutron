@@ -5,3 +5,5 @@ extensionTargets:
   codeql/python-all: "*"
 dataExtensions:
   - models/*.model.yml
+# HOLD (#1995 review): default codeql setup does not load extension packs, so this row is read
+# only under advanced setup; green proves the pack's shape, never that the query consumes it.
