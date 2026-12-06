@@ -34,10 +34,9 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_coverage_floor_ratchet.py",
         "tests/invariants/test_detector_accounting.py",
         "tests/invariants/test_discovery_derived.py",
-        "tests/invariants/test_doc_count_claims.py",
+        "tests/invariants/test_doc_count_contracts.py",
         "tests/invariants/test_doc_drift_contract.py",
         "tests/invariants/test_doc_quickstart_contract.py",
-        "tests/invariants/test_doc_release_claims.py",
         "tests/invariants/test_docstring_honesty.py",
         "tests/invariants/test_dynamic_regex.py",
         "tests/invariants/test_encoding_bounds.py",
@@ -52,7 +51,6 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_facade_sdk_mirror.py",
         "tests/invariants/test_file_size.py",
         "tests/invariants/test_forwarded_header_authority.py",
-        "tests/invariants/test_gate_fanout_dispatch_scope.py",
         "tests/invariants/test_gate_fanout_verdict_identity.py",
         "tests/invariants/test_gc_caller_law.py",
         "tests/invariants/test_handler_factory_collapse.py",
@@ -65,8 +63,6 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_json_loads_chokepoint.py",
         "tests/invariants/test_knob_contracts.py",
         "tests/invariants/test_layer_exempt_ratchet.py",
-        "tests/invariants/test_lifecycle_door_resolution.py",
-        "tests/invariants/test_log_extra_door.py",
         "tests/invariants/test_log_traceback_barrier.py",
         "tests/invariants/test_mcp_framework_seal.py",
         "tests/invariants/test_mcp_service_seal.py",
@@ -81,8 +77,8 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_packaged_members_declare_only_existing_paths.py",
         "tests/invariants/test_parity_gate_reach.py",
         "tests/invariants/test_path_chokepoint.py",
-        "tests/invariants/test_path_open_chokepoint.py",
         "tests/invariants/test_pin_registry_single_source.py",
+        "tests/invariants/test_project_layout_doc.py",
         "tests/invariants/test_public_surface.py",
         "tests/invariants/test_readme_command_contract.py",
         "tests/invariants/test_readme_port_contract.py",
@@ -92,13 +88,13 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_registry_robots.py",
         "tests/invariants/test_registry_targets.py",
         "tests/invariants/test_repair_commands.py",
-        "tests/invariants/test_retired_extraction_scan.py",
         "tests/invariants/test_resource_lifecycle.py",
         "tests/invariants/test_rest_mcp_parity.py",
         "tests/invariants/test_route_layer.py",
         "tests/invariants/test_rule_arming.py",
         "tests/invariants/test_scan_roots.py",
         "tests/invariants/test_scan_scope_completeness.py",
+        "tests/invariants/test_scripts_import_boundary.py",
         "tests/invariants/test_sdk_contract_pins.py",
         "tests/invariants/test_sdk_schema_shape.py",
         "tests/invariants/test_secret_redaction_single_homing.py",
@@ -107,7 +103,6 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_settings_reader_parity.py",
         "tests/invariants/test_spill_single_pass.py",
         "tests/invariants/test_ssrf_doc_symbols.py",
-        "tests/invariants/test_ssrf_index_row_drop.py",
         "tests/invariants/test_subprocess_call_site_ratchet.py",
         "tests/invariants/test_suppressions_must_suppress.py",
         "tests/invariants/test_syntax_floor_parse.py",
@@ -120,9 +115,9 @@ PLAIN_ASSERTION_SET = frozenset(
     }
 )
 
-#: Class-B census at #1474: down only, except a new module's named row (#1263, #741,
-#: #1672, #1890, #1944, #1974, #1995, #2013, #2014, #2061, #2063, #2006, #2126 -- 100 today).
-PLAIN_ASSERTION_CEILING = 100
+#: Class-B census at #1474: down only, except a new module's named row (#1263,
+#: #741, #1672, #1890, #1944, #1974, #1995 traceback barrier, #2010 scripts boundary).
+PLAIN_ASSERTION_CEILING = 95
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

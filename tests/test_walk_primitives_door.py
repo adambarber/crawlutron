@@ -134,6 +134,20 @@ def test_the_git_double_binds_only_on_the_declaring_module(
     assert calls and calls[0][0] == "ls-files"
 
 
+def test_clearing_the_tree_cache_makes_a_new_module_visible(tmp_path: pathlib.Path) -> None:
+    """The memo is keyed on the directory, so a caller that changes a walked tree must reset
+    it to see the change -- a reset that misses the live cache leaves the stale walk standing."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "first.py").write_text("value = 1\n", encoding="utf-8")
+    before = door.trees_under(tree)
+    (tree / "second.py").write_text("value = 2\n", encoding="utf-8")
+    assert door.trees_under(tree) == before, "the memo must answer the pre-add walk while warm"
+    door.clear_tree_cache()
+    names = {path.name for path, _tree in door.trees_under(tree)}
+    assert names == {"first.py", "second.py"}, "the reset left the stale walk in place"
+
+
 def test_the_door_imports_no_test_module() -> None:
     """The no-cycle guarantee: a ``tests`` import here would close the edge the move removes."""
     source = door.read_file_text(paths.REPO_ROOT / "scripts" / "walk_primitives.py")

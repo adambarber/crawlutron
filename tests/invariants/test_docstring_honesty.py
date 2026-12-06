@@ -101,7 +101,7 @@ def _derives_scope(source: str, tree: ast.Module) -> bool:
     Derivation is an AST FACT (import or name reference), never a substring: the mention bypass."""
     derives = any(
         isinstance(node, ast.ImportFrom)
-        and node.module in {"tests._walk_primitives", "scripts.walk_primitives"}
+        and node.module == "tests._walk_primitives"
         and any(alias.name == "SCAN_ROOTS" for alias in node.names)
         or (isinstance(node, ast.Name) and node.id == "SCAN_ROOTS" and isinstance(node.ctx, ast.Load))
         or (

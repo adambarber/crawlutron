@@ -1,7 +1,7 @@
 """Filesystem and AST doors a ``scripts`` consumer can use without importing tests.
 
-The parse cache and the walk cache live here; ``tests/_walk_primitives.py``
-re-exports every name below, so the suite keeps one door (#2010).
+Every tree walk and file listing is memoized here, and each memo has a reset door,
+because a cache keyed on a path cannot notice that the path changed underneath it.
 """
 
 import ast
@@ -146,3 +146,9 @@ def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module
 @cache
 def _trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     return tuple((path, canonical_tree(path)) for path in sorted(directory.rglob("*.py")))
+
+
+def clear_tree_cache() -> None:
+    """Drop the walk memo: it is keyed on the directory, so a caller that changes a walked
+    tree mid-process must reset it or read the stale walk. Never load-bearing for a static tree."""
+    _trees_under.cache_clear()
