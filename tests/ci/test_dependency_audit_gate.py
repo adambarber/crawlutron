@@ -232,3 +232,16 @@ def test_the_audit_never_reads_pip_audits_exit_status_as_a_verdict() -> None:
     script = _audit_script()
     assert "--format json" in script and "-o " in script
     assert "pip-audit exited non-zero" in script, "the workflow must say why the status is unused"
+
+
+def test_the_audit_never_asks_pip_to_resolve_the_export() -> None:
+    """Pip resolution cannot see sdist-only locked distributions under binary-only installs.
+
+    Mutant: removing ``--disable-pip`` makes pip-audit resolve through pip and write no report.
+    """
+    script = _audit_script()
+    pip_audit_lines = [line for line in script.splitlines() if "pip-audit" in line]
+    assert pip_audit_lines, "the audit job must run pip-audit"
+    assert any("--disable-pip" in line for line in pip_audit_lines), (
+        "the hashed whole-lock export must be audited without pip resolution"
+    )
