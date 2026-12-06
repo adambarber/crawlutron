@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import tomllib
+from collections.abc import Mapping
 
 import pytest
 import yaml
@@ -12,13 +14,16 @@ import yaml
 from scripts.dependency_audit import (
     ADVISORIES,
     CLEAN,
+    CLOSURE_DRIFT,
     CLOSURE_EMPTY,
     CLOSURE_TRUNCATED,
     FEED_UNAVAILABLE,
+    INPUT_REFUSED,
     REPORT_INCOMPLETE,
-    locked_names,
+    locked_distributions,
     main,
     requirements,
+    unhashed,
     verdict,
 )
 from tests._walk_primitives import read_file_text
@@ -35,6 +40,10 @@ LOCK_TEXT = (
     '[[package]]\nname = "dev-only-dep"\nversion = "2.0.0"\nsource = { registry = "x" }\n'
     '[[package]]\nname = "crawlutron"\nversion = "0.1.0"\nsource = { editable = "." }\n'
 )
+
+#: The real report path the workflow writes and reads, extracted from its own script.
+_REPORT_FLAG = re.compile(r"-o\s+\"?(\S+?audit\.json)\"?")
+_REPORT_ARGUMENT = re.compile(r"--report\s+\"?(\S+?audit\.json)\"?")
 
 
 def _report(entries: dict[str, list[dict[str, object]]]) -> str:
@@ -55,7 +64,7 @@ def test_the_truncated_export_names_each_missing_distribution() -> None:
     Mutant: ``truncation`` returning ``[]`` turns the dev-closure hole green again.
     """
     marker, lines = verdict(
-        {"runtime-dep", "dev-only-dep"},
+        {"runtime-dep": "1.0.0", "dev-only-dep": "2.0.0"},
         [("runtime-dep", "1.0.0", "")],
         _report({"runtime-dep": []}),
     )
@@ -67,9 +76,43 @@ def test_the_truncated_export_names_each_missing_distribution() -> None:
 
 def test_an_empty_lock_is_never_clean() -> None:
     """Nothing locked means nothing audited: a clean verdict would cover no distribution."""
-    marker, lines = verdict(set(), [], _report({}))
+    marker, lines = verdict({}, [], _report({}))
     assert marker == CLOSURE_EMPTY
     assert "covers anything" in lines[0]
+
+
+def test_an_export_at_another_version_is_drift_not_clean() -> None:
+    """The same name at a different version is a different closure, and must not read clean.
+
+    Mutant: comparing name sets alone (the pre-fix ``truncation``) reports CLEAN here.
+    """
+    marker, lines = verdict(
+        {"runtime-dep": "2.0.0"}, [("runtime-dep", "1.0.0", "")], _report({"runtime-dep": []})
+    )
+    assert marker == CLOSURE_DRIFT
+    assert lines[1] == "runtime-dep: lock 2.0.0 != export 1.0.0"
+
+
+def test_one_name_pinned_twice_in_the_export_is_drift() -> None:
+    """A dict comprehension keeps the last of a duplicated name, hiding an ambiguity."""
+    marker, lines = verdict(
+        {"runtime-dep": "1.0.0"},
+        [("runtime-dep", "1.0.0", ""), ("runtime-dep", "2.0.0", "")],
+        _report({"runtime-dep": []}),
+    )
+    assert marker == CLOSURE_DRIFT
+    assert lines[1] == "runtime-dep: the export pins both 1.0.0 and 2.0.0"
+
+
+def test_matching_versions_stay_clean() -> None:
+    """The other side of drift: agreeing name and version pairs are the quiet case."""
+    marker, lines = verdict(
+        {"runtime-dep": "1.0.0", "dev-only-dep": "2.0.0"},
+        [("runtime-dep", "1.0.0", ""), ("dev-only-dep", "2.0.0", "")],
+        _report({"runtime-dep": [], "dev-only-dep": []}),
+    )
+    assert marker == CLEAN
+    assert lines == ["0 advisories across 2 exported packages"]
 
 
 @pytest.mark.parametrize(
@@ -80,7 +123,7 @@ def test_a_missing_or_malformed_report_is_never_clean(report_text: str | None) -
 
     Mutant: treating an unparseable report as ``{}`` yields CLEAN over a dead feed.
     """
-    marker, _lines = verdict({"runtime-dep"}, [("runtime-dep", "1.0.0", "")], report_text)
+    marker, _lines = verdict({"runtime-dep": "1.0.0"}, [("runtime-dep", "1.0.0", "")], report_text)
     assert marker == FEED_UNAVAILABLE
 
 
@@ -90,7 +133,7 @@ def test_a_report_that_skips_a_plain_package_is_incomplete() -> None:
     Mutant: dropping the accounting check lets a truncated report pass as clean.
     """
     marker, lines = verdict(
-        {"runtime-dep", "other-dep"},
+        {"runtime-dep": "1.0.0", "other-dep": "1.0.0"},
         [("runtime-dep", "1.0.0", ""), ("other-dep", "1.0.0", "")],
         _report({"runtime-dep": []}),
     )
@@ -104,7 +147,7 @@ def test_a_platform_marked_package_may_be_absent_from_the_report() -> None:
     Mutant: dropping the marker exclusion reds every platform-marked export.
     """
     marker, lines = verdict(
-        {"ansicon", "colorama"},
+        {"ansicon": "1.89.0", "colorama": "0.4.6"},
         [
             ("ansicon", "1.89.0", "sys_platform == 'win32'"),
             ("colorama", "0.4.6", "sys_platform == 'win32'"),
@@ -115,10 +158,24 @@ def test_a_platform_marked_package_may_be_absent_from_the_report() -> None:
     assert lines == ["0 advisories across 2 exported packages"]
 
 
+def test_a_marker_never_excuses_a_package_the_report_did_see() -> None:
+    """A marker explains a MISSING row, never a finding: an advisory still reports.
+
+    Mutant: skipping marker-carrying names from ``advisory_lines`` silences this row.
+    """
+    marker, lines = verdict(
+        {"colorama": "0.4.6"},
+        [("colorama", "0.4.6", "sys_platform == 'win32'")],
+        _report({"colorama": [{"id": "CVE-0000-3", "fix_versions": ["0.4.7"]}]}),
+    )
+    assert marker == ADVISORIES
+    assert lines[1] == "colorama==0.4.6: CVE-0000-3 (fixed in 0.4.7)"
+
+
 def test_advisories_are_named_with_their_published_fix() -> None:
     """Every advisory names the distribution, its version, the id and the fix."""
     marker, lines = verdict(
-        {"filelock"},
+        {"filelock": "1.0.0"},
         [("filelock", "1.0.0", "")],
         _report({"filelock": [{"id": "CVE-0000-1", "fix_versions": ["9.9.9"]}]}),
     )
@@ -130,30 +187,69 @@ def test_advisories_are_named_with_their_published_fix() -> None:
 def test_an_unpublished_fix_is_stated_rather_than_left_blank() -> None:
     """An advisory with no fix version says so instead of printing an empty pair."""
     _marker, lines = verdict(
-        {"filelock"},
+        {"filelock": "1.0.0"},
         [("filelock", "1.0.0", "")],
         _report({"filelock": [{"id": "CVE-0000-2", "fix_versions": []}]}),
     )
     assert "(fixed in no published fix)" in lines[1]
 
 
+def _write_export(path: pathlib.Path, *lines: str) -> pathlib.Path:
+    """A frozen export is hashed; the hash is what separates it from a hand-written list."""
+    path.write_text("\n".join(f"{line} --hash=sha256:0" for line in lines) + "\n", encoding="utf-8")
+    return path
+
+
 def test_the_clean_verdict_exits_zero_and_a_hole_exits_non_zero(tmp_path: pathlib.Path) -> None:
     """The gate's exit status follows its content marker, both ways."""
+    lock = tmp_path / "uv.lock"
+    lock.write_text(LOCK_TEXT, encoding="utf-8")
+    export = _write_export(tmp_path / "export.txt", "runtime-dep==1.0.0", "dev-only-dep==2.0.0")
+    report = tmp_path / "audit.json"
+    report.write_text(_report({"runtime-dep": [], "dev-only-dep": []}), encoding="utf-8")
+    assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 0
+    _write_export(export, "runtime-dep==1.0.0")
+    assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 1
+
+
+def test_a_hashless_export_is_refused_as_input_not_blamed_on_the_feed(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A hand-written list is bad input; a dead feed is a different failure with its own marker.
+
+    Mutant: dropping the hash check reads a hand-written closure as a real audit.
+    """
     lock = tmp_path / "uv.lock"
     lock.write_text(LOCK_TEXT, encoding="utf-8")
     export = tmp_path / "export.txt"
     export.write_text("runtime-dep==1.0.0\ndev-only-dep==2.0.0\n", encoding="utf-8")
     report = tmp_path / "audit.json"
     report.write_text(_report({"runtime-dep": [], "dev-only-dep": []}), encoding="utf-8")
-    assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 0
-    export.write_text("runtime-dep==1.0.0\n", encoding="utf-8")
     assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 1
+    printed = capsys.readouterr().out
+    assert INPUT_REFUSED in printed
+    assert FEED_UNAVAILABLE not in printed, "a refused input must not borrow the feed's verdict"
+    assert _write_export(export, "runtime-dep==1.0.0", "dev-only-dep==2.0.0")
+    assert unhashed(read_file_text(export)) == []
+
+
+def test_an_unpinned_line_is_refused_as_input_not_a_crash(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unpinned line would be silently skipped, so the gate names it and exits 1."""
+    lock = tmp_path / "uv.lock"
+    lock.write_text(LOCK_TEXT, encoding="utf-8")
+    export = tmp_path / "export.txt"
+    export.write_text("runtime-dep==1.0.0 --hash=sha256:0\ndev-only-dep\n", encoding="utf-8")
+    report = tmp_path / "audit.json"
+    report.write_text(_report({"runtime-dep": []}), encoding="utf-8")
+    assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 1
+    assert "unpinned requirement" in capsys.readouterr().out
 
 
 def test_a_workspace_project_is_not_a_dependency_to_audit() -> None:
     """Editable and virtual lock entries are the workspace itself, never audited."""
-    names = locked_names(LOCK_TEXT)
-    assert names == {"runtime-dep", "dev-only-dep"}
+    assert locked_distributions(LOCK_TEXT) == {"runtime-dep": "1.0.0", "dev-only-dep": "2.0.0"}
 
 
 def test_hashes_and_comments_are_skipped_but_an_unpinned_line_is_refused() -> None:
@@ -169,6 +265,12 @@ def test_hashes_and_comments_are_skipped_but_an_unpinned_line_is_refused() -> No
         requirements("unpinned-dep\n")
 
 
+def test_the_continuation_line_carries_the_hash_for_the_whole_requirement() -> None:
+    """A joined continuation is one logical line, so its hash is what makes it frozen."""
+    text = "runtime-dep==1.0.0 \\\n    --hash=sha256:abc\nother-dep==2.0.0\n"
+    assert unhashed(text) == ["other-dep==2.0.0"]
+
+
 def _audit_job() -> dict[str, object]:
     document = yaml.safe_load(read_file_text(WORKFLOW_PATH))
     assert isinstance(document, dict), "ci.yml is not a workflow"
@@ -179,9 +281,9 @@ def _audit_job() -> dict[str, object]:
     return job
 
 
-def _audit_script() -> str:
-    """The audit job's executable lines; a comment can name a flag without running it."""
-    steps = _audit_job().get("steps")
+def _executable_lines(job: Mapping[str, object]) -> list[str]:
+    """A job's executable lines; a comment can name a flag without running it."""
+    steps = job.get("steps")
     assert isinstance(steps, list), "the audit job declares no steps"
     lines = [
         line
@@ -191,7 +293,17 @@ def _audit_script() -> str:
         if not line.strip().startswith("#")
     ]
     assert lines, "the audit job runs nothing"
-    return "\n".join(lines)
+    return lines
+
+
+def _audit_script() -> str:
+    return "\n".join(_executable_lines(_audit_job()))
+
+
+def test_a_comment_cannot_satisfy_a_flag_assertion() -> None:
+    """The flag reader must see executable lines only, so a comment stays quiet."""
+    job = {"steps": [{"run": "# --no-hashes\necho frozen\n"}]}
+    assert _executable_lines(job) == ["echo frozen"]
 
 
 def test_the_audit_job_exports_every_extra_the_manifest_declares() -> None:
@@ -208,17 +320,51 @@ def test_the_audit_job_exports_every_extra_the_manifest_declares() -> None:
     assert "scripts.dependency_audit" in script
 
 
+def test_the_export_is_frozen_hashed_and_strict() -> None:
+    """A frozen, hashed export is the closure the lock resolves; a live or hashless one is not.
+
+    Mutant: appending ``--no-hashes`` to the export line reds this with the hashed export
+    broken, while a comment merely naming the flag stays quiet (see the comment test above).
+    """
+    script = _audit_script()
+    export_lines = [line for line in script.splitlines() if "uv export" in line]
+    assert export_lines, "the audit job must export the lock"
+    assert all("--frozen" in line for line in export_lines), "--frozen: never re-resolve the lock"
+    assert not any("--no-hashes" in line for line in export_lines), "the export must carry hashes"
+    pip_audit_lines = [line for line in script.splitlines() if "pip-audit" in line]
+    assert any("--strict" in line for line in pip_audit_lines), "--strict: fail on any finding"
+
+
+def test_the_report_judged_is_the_report_pip_audit_wrote() -> None:
+    """If the two paths differ the gate reads nothing and reds feed-unavailable every run."""
+    script = _audit_script()
+    written = _REPORT_FLAG.findall(script)
+    judged = _REPORT_ARGUMENT.findall(script)
+    assert written and judged, f"no report path found in the audit script: {script!r}"
+    assert written == judged, f"pip-audit writes {written}, the gate judges {judged}"
+
+
+def test_the_audit_job_leaves_no_pip_only_knob() -> None:
+    """Pip is never asked to install anything, so a pip-only knob silently does nothing.
+
+    Mutant: re-adding the ``PIP_ONLY_BINARY`` env key reds this.
+    """
+    job = _audit_job()
+    assert "PIP_ONLY_BINARY" not in str(job), "an inert pip knob must not survive in the job"
+    assert "--only-binary" not in _audit_script()
+
+
 def test_every_declared_extra_distribution_is_in_the_lock() -> None:
     """An extra the lock never resolved is an extra the audit cannot ever see."""
     manifest = tomllib.loads(read_file_text(MANIFEST_PATH))
     extras = manifest["project"]["optional-dependencies"]
-    locked = locked_names(read_file_text(LOCK_PATH))
+    locked = locked_distributions(read_file_text(LOCK_PATH))
     declared = {
         requirement.split("==")[0].split(">=")[0].split("[")[0].strip().lower()
         for requirements in extras.values()
         for requirement in requirements
     }
-    assert not (declared - locked), f"declared but not locked: {sorted(declared - locked)}"
+    assert not (declared - set(locked)), f"declared but not locked: {sorted(declared - set(locked))}"
 
 
 def test_the_report_gate_runs_after_pip_audit_wrote_the_report() -> None:
@@ -235,9 +381,9 @@ def test_the_audit_never_reads_pip_audits_exit_status_as_a_verdict() -> None:
 
 
 def test_the_audit_never_asks_pip_to_resolve_the_export() -> None:
-    """Pip resolution cannot see sdist-only locked distributions under binary-only installs.
+    """Pip resolution can rewrite the closure the lock pins, so the report would describe it.
 
-    Mutant: removing ``--disable-pip`` makes pip-audit resolve through pip and write no report.
+    Mutant: removing ``--disable-pip`` makes pip-audit resolve through pip instead of the export.
     """
     script = _audit_script()
     pip_audit_lines = [line for line in script.splitlines() if "pip-audit" in line]

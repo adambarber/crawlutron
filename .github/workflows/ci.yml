@@ -462,14 +462,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Audit the whole locked closure
-        env:
-          # Refuse source builds outright: a missing wheel fails immediately
-          # and legibly instead of twenty seconds into a compiler subprocess.
-          PIP_ONLY_BINARY: ":all:"
         run: |
           # --all-extras, never --no-dev: the export must carry every distribution in the lock.
           uv export --frozen --all-extras --no-emit-workspace --format requirements-txt --python 3.12 -o "$RUNNER_TEMP/lock.txt"
-          # --disable-pip: the hashed export is already resolved; pip resolution under binary-only installs would refuse sdist-only locked distributions (e.g. actionlint-py) and write no report.
+          # --disable-pip: the hashed export is already resolved; pip resolution would re-resolve it and could differ from the lock.
+          # pip-audit is a TOOL in its own uv-tool environment, not a lock entry, so no exact version is derivable from this closure to pin; it stays unpinned deliberately.
           # pip-audit exits 1 for advisories AND for a dead feed; its status is not the verdict.
           uv tool run --python 3.12 pip-audit -r "$RUNNER_TEMP/lock.txt" --strict --format json -o "$RUNNER_TEMP/audit.json" --disable-pip || echo "pip-audit exited non-zero; the report is judged by content below"
           python3 -m scripts.dependency_audit audit --export "$RUNNER_TEMP/lock.txt" --report "$RUNNER_TEMP/audit.json"

@@ -1,7 +1,7 @@
 """Prove the audit sees the whole lock; every verdict is a content marker, never an exit code.
 
 pip-audit exits non-zero for advisories AND a dead feed, so the marker separates clean,
-advisories, feed-unavailable, report-incomplete, closure-truncated and bad export input.
+advisories, feed-unavailable, report-incomplete, closure-drift, truncation and bad input.
 """
 
 from __future__ import annotations
@@ -10,23 +10,23 @@ import argparse
 import json
 import re
 import tomllib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-
-from tests._walk_primitives import read_file_text
 
 CLEAN = "dependency-audit: clean"
 ADVISORIES = "dependency-audit: advisories-found"
 FEED_UNAVAILABLE = "dependency-audit: advisory-feed-unavailable"
 REPORT_INCOMPLETE = "dependency-audit: report-incomplete"
 CLOSURE_TRUNCATED = "dependency-audit: closure-truncated"
+CLOSURE_DRIFT = "dependency-audit: closure-drift"
 CLOSURE_EMPTY = "dependency-audit: closure-empty"
+INPUT_REFUSED = "dependency-audit: input-refused"
 
 #: Sources marking a lock entry as one of this workspace's own projects, not a dependency.
 WORKSPACE_SOURCES = frozenset({"editable", "virtual"})
 
 _EXTRAS = re.compile(r"\[[^\]]*\]$")
-
+_HASH_MARK = " --hash="
 
 #: One exported requirement: the name pip-audit audits, its version, and the marker it carries.
 Requirement = tuple[str, str, str]
@@ -35,10 +35,11 @@ Requirement = tuple[str, str, str]
 def read_text(path: Path) -> str:
     """The module's single read door: every file this gate judges is read through here.
 
-    Delegates to the sanctioned door: ``Path.read_text`` is a detected raw-FS traversal
-    site, and a single known path is a read, not the directory traversal that gate targets.
+    ``Path.read_text`` is a detected raw-FS traversal site; this single known path is a
+    read, not the directory traversal that gate targets (the ``workflow_input_gate`` door).
     """
-    return read_file_text(path)
+    with path.open(encoding="utf-8") as handle:
+        return handle.read()
 
 
 def _logical_lines(text: str) -> list[str]:
@@ -64,7 +65,7 @@ def _logical_lines(text: str) -> list[str]:
 
 def _pinned(line: str) -> tuple[str, str, str] | None:
     """``(name, version, marker)`` from one pinned line, or None for a direct reference."""
-    body = line.split(" --hash=", 1)[0].strip()
+    body = line.split(_HASH_MARK, 1)[0].strip()
     name_version, _, marker = body.partition(";")
     name, separator, version = name_version.partition("==")
     if not separator:
@@ -83,22 +84,31 @@ def requirements(text: str) -> list[Requirement]:
     return found
 
 
-def locked_names(lock_text: str) -> set[str]:
-    """The lock's distribution names, minus the workspace's own editable/virtual projects."""
+def unhashed(text: str) -> list[str]:
+    """Requirement lines carrying no hash: a hand-written list, never a frozen export."""
+    return [line for line in _logical_lines(text) if _HASH_MARK not in line]
+
+
+def locked_distributions(lock_text: str) -> dict[str, str]:
+    """The lock's distribution name -> version, minus the workspace's own editable projects."""
     data = tomllib.loads(lock_text)
     packages = data.get("package")
     if not isinstance(packages, list) or not packages:
         raise ValueError("uv.lock declares no [[package]] entries")
-    names: set[str] = set()
+    pinned: dict[str, str] = {}
     for package in packages:
         if not isinstance(package, dict):
             raise ValueError(f"uv.lock package entry is not a table: {package!r}")
         name = package.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError(f"uv.lock package entry declares no name: {package!r}")
-        if package_source(package) not in WORKSPACE_SOURCES:
-            names.add(name.lower())
-    return names
+        if package_source(package) in WORKSPACE_SOURCES:
+            continue
+        version = package.get("version")
+        if not isinstance(version, str) or not version:
+            raise ValueError(f"uv.lock entry {name!r} declares no version to compare against")
+        pinned[name.lower()] = version
+    return pinned
 
 
 def package_source(package: dict[str, object]) -> str:
@@ -109,9 +119,30 @@ def package_source(package: dict[str, object]) -> str:
     return str(next(iter(source)))
 
 
-def truncation(locked: set[str], exported: set[str]) -> list[str]:
-    """Locked distributions the export never emitted; empty means the closure is whole."""
-    return sorted(locked - exported)
+def truncation(locked: Mapping[str, str], found: Iterable[Requirement]) -> list[str]:
+    """Locked distributions the export never emitted; empty means every locked name is present."""
+    return sorted(set(locked) - {name for name, _version, _marker in found})
+
+
+def version_drift(locked: Mapping[str, str], found: Iterable[Requirement]) -> list[str]:
+    """Where the export's version disagrees with the lock's, or pins one name two ways.
+
+    A name-only comparison cannot see an export that resolved a different version, and then
+    every advisory judged below is about a closure the lock does not describe.
+    """
+    exported: dict[str, str] = {}
+    drifted: list[str] = []
+    for name, version, _marker in found:
+        seen = exported.get(name)
+        if seen is None:
+            exported[name] = version
+        elif seen != version:
+            drifted.append(f"{name}: the export pins both {seen} and {version}")
+    for name in sorted(exported):
+        pinned = locked.get(name)
+        if pinned is not None and pinned != exported[name]:
+            drifted.append(f"{name}: lock {pinned} != export {exported[name]}")
+    return drifted
 
 
 def marker_excluded(found: Iterable[Requirement]) -> set[str]:
@@ -159,23 +190,31 @@ def advisory_lines(audited: dict[str, list[dict[str, object]]], versions: dict[s
     return lines
 
 
-def verdict(locked: set[str], found: list[Requirement], report_text: str | None) -> tuple[str, list[str]]:
+def verdict(
+    locked: Mapping[str, str], found: list[Requirement], report_text: str | None
+) -> tuple[str, list[str]]:
     """The content marker plus its evidence, judged in the order a bad closure would hide."""
     if not locked:
         return CLOSURE_EMPTY, ["uv.lock declares no dependencies, so no audit covers anything"]
-    exported = {name for name, _version, _marker in found}
-    missing = truncation(locked, exported)
+    missing = truncation(locked, found)
     if missing:
         return CLOSURE_TRUNCATED, [
             f"{len(missing)} of {len(locked)} locked distributions are absent from the export: "
             f"{', '.join(missing)}",
             "the export must resolve every extra the lock carries (`uv export --all-extras`)",
         ]
+    drift = version_drift(locked, found)
+    if drift:
+        return CLOSURE_DRIFT, [
+            "the export does not carry the versions the lock pins:",
+            *drift,
+        ]
     if report_text is None:
         return FEED_UNAVAILABLE, ["pip-audit wrote no report: the advisory feed was unreachable"]
     audited = audited_vulnerabilities(report_text)
     if audited is None:
         return FEED_UNAVAILABLE, ["pip-audit's report is missing or malformed: no verdict exists"]
+    exported = {name for name, _version, _marker in found}
     unaccounted = sorted(exported - set(audited) - marker_excluded(found))
     if unaccounted:
         return REPORT_INCOMPLETE, [
@@ -196,6 +235,13 @@ def _report_text(path: Path | None) -> str | None:
     return read_text(path)
 
 
+def _refusal(evidence: str) -> int:
+    """A refused input names itself and its evidence; it never borrows the feed's marker."""
+    print(INPUT_REFUSED)
+    print(f"  {evidence}")
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock", type=Path, default=Path("uv.lock"), help="the frozen lock")
@@ -203,8 +249,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, default=None, help="pip-audit's JSON report")
     parser.add_argument("command", choices=("audit",), help="the only verb this gate has")
     args = parser.parse_args(argv)
-    found = requirements(read_text(args.export))
-    locked = locked_names(read_text(args.lock))
+    text = read_text(args.export)
+    try:
+        found = requirements(text)
+        locked = locked_distributions(read_text(args.lock))
+    except ValueError as refusal:
+        return _refusal(f"{refusal} (judged from {args.export.name} / {args.lock.name})")
+    hashless = unhashed(text)
+    if hashless:
+        return _refusal(
+            f"{len(hashless)} requirement lines carry no hash, so this is not the frozen export; "
+            f"first: {hashless[0]!r}"
+        )
     marker, lines = verdict(locked, found, _report_text(args.report))
     print(marker)
     for line in lines:
