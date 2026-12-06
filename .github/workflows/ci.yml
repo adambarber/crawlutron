@@ -461,14 +461,17 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
-      - name: Audit the frozen lock
+      - name: Audit the whole locked closure
         env:
           # Refuse source builds outright: a missing wheel fails immediately
           # and legibly instead of twenty seconds into a compiler subprocess.
           PIP_ONLY_BINARY: ":all:"
         run: |
-          uv export --frozen --no-dev --no-emit-workspace --format requirements-txt --python 3.12 -o /tmp/lock.txt
-          uv tool run --python 3.12 pip-audit -r /tmp/lock.txt --strict
+          # --all-extras, never --no-dev: the export must carry every distribution in the lock.
+          uv export --frozen --all-extras --no-emit-workspace --format requirements-txt --python 3.12 -o "$RUNNER_TEMP/lock.txt"
+          # pip-audit exits 1 for advisories AND for a dead feed; its status is not the verdict.
+          uv tool run --python 3.12 pip-audit -r "$RUNNER_TEMP/lock.txt" --strict --format json -o "$RUNNER_TEMP/audit.json" || echo "pip-audit exited non-zero; the report is judged by content below"
+          python3 -m scripts.dependency_audit audit --export "$RUNNER_TEMP/lock.txt" --report "$RUNNER_TEMP/audit.json"
 
   # #623: secret scanning over the whole tree and its history.
   secret-scan:
