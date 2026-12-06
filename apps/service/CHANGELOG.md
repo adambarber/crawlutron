@@ -1,0 +1,17 @@
+# Changelog
+
+## [0.2.0](https://github.com/adambarber/crawlutron/compare/crawlutron-service-app-v0.1.0...crawlutron-service-app-v0.2.0) (2026-12-06)
+
+
+### Features
+
+* **workspace:** declare and govern the apps/* workspace split, stage 1 ([#1543](https://github.com/adambarber/crawlutron/issues/1543)) ([bb7558e](https://github.com/adambarber/crawlutron/commit/bb7558e6be102cb49194f91642d825e4ef24abf5))
+* **workspace:** declare and govern the apps/* workspace split, stage 1 ([#1543](https://github.com/adambarber/crawlutron/issues/1543)) ([#1549](https://github.com/adambarber/crawlutron/issues/1549)) ([bb7558e](https://github.com/adambarber/crawlutron/commit/bb7558e6be102cb49194f91642d825e4ef24abf5))
+
+
+### Bug Fixes
+
+* **apps:** size capacity from published workers, refuse a dead 202, mute notifications ([#1925](https://github.com/adambarber/crawlutron/issues/1925)) ([#1926](https://github.com/adambarber/crawlutron/issues/1926)) ([#1927](https://github.com/adambarber/crawlutron/issues/1927)) ([#1985](https://github.com/adambarber/crawlutron/issues/1985)) ([add9989](https://github.com/adambarber/crawlutron/commit/add99893968236d90274c06b801e07a549f98999))
+* **contracts:** fleet-size publish, CLI 202 refusal, MCP notification ([#1925](https://github.com/adambarber/crawlutron/issues/1925), [#1926](https://github.com/adambarber/crawlutron/issues/1926), [#1927](https://github.com/adambarber/crawlutron/issues/1927)) ([#1984](https://github.com/adambarber/crawlutron/issues/1984)) ([add9989](https://github.com/adambarber/crawlutron/commit/add99893968236d90274c06b801e07a549f98999))
+* **extract:** drop hidden and password control values at collection time ([#1940](https://github.com/adambarber/crawlutron/issues/1940)) ([#1948](https://github.com/adambarber/crawlutron/issues/1948)) ([a5c6f30](https://github.com/adambarber/crawlutron/commit/a5c6f30a38dc42744283604b3020474a2b389a51))
+* **service:** make the first run work outside the image ([#1755](https://github.com/adambarber/crawlutron/issues/1755)) ([2cea112](https://github.com/adambarber/crawlutron/commit/2cea11245cc0d67f6cdfe0b3838ce4cc34a87139))
