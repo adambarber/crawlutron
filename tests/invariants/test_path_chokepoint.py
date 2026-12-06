@@ -14,6 +14,7 @@ from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import SCAN_ROOTS, member_src_roots
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import (
+    call_nodes,
     clear_discovery_cache,
     discovered_files,
     enclosing_function,
@@ -323,11 +324,16 @@ def test_fs_traversal_detector_bites() -> None:
     assert _fs_traversal(raw_read, REPO_ROOT / "probe.py"), "read_text must be detected"
 
 
-#: Read/write door forms ``_FS_ATTRS`` cannot see: a bare ``open`` and ``<expr>.open``.
-_OPEN_ATTRS = frozenset({"open"})
+#: Raw file-DOOR forms: a bare ``open``/``fdopen`` and ``<expr>.open``. Reads only; the
+#: write family (``write_text``/``write_bytes``) is a separate ratchet, not this ceiling.
+_OPEN_ATTRS = frozenset({"open", "fdopen"})
 
-#: The one admitted raw ``open`` site: a scripts-local read door cannot import tests.*.
+#: The one admitted raw ``open`` site, by (file, function): a scripts-local read door
+#: cannot import tests.* without the scripts->tests inversion #2010 ends.
 _OPEN_DOOR = ("scripts/dependency_audit.py", "read_text")
+
+#: The only file this ratchet skips is the gate itself; a DOOR's raw opens must be visible.
+_OPEN_DETECTOR_ONLY = frozenset({"tests/invariants/test_path_chokepoint.py"})
 
 
 def _raw_open(node: ast.AST) -> bool:
@@ -342,11 +348,7 @@ def _raw_open(node: ast.AST) -> bool:
 
 def _open_nodes(tree: ast.Module) -> list[ast.Call]:
     """Every raw ``open`` call in ``tree``."""
-    found: list[ast.Call] = []
-    for node in nodes_of(tree):
-        if isinstance(node, ast.Call) and _raw_open(node):
-            found.append(node)
-    return found
+    return [node for node in call_nodes(tree) if _raw_open(node)]
 
 
 def _admitted_open_ids(tree: ast.Module, relative: str) -> frozenset[int]:
@@ -362,7 +364,7 @@ def _admitted_open_ids(tree: ast.Module, relative: str) -> frozenset[int]:
 
 
 def _open_sites(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    """Name every raw ``open`` outside the one admitted door file:line."""
+    """Name every raw ``open`` outside the admitted (file, function) door, by file:line."""
     relative = path.relative_to(REPO_ROOT).as_posix()
     admitted = _admitted_open_ids(tree, relative)
     return [
@@ -373,8 +375,13 @@ def _open_sites(tree: ast.Module, path: pathlib.Path) -> list[str]:
 
 
 #: Raw ``open`` ceiling, pinned AT the measured count with the door admitted: never raised.
-#: ``open`` is a door form ``_FS_ATTRS`` cannot see, so it carries a ratchet of its own (#1994).
-_OPEN_CEILING = 31
+#: ``open``/``fdopen`` are door forms ``_FS_ATTRS`` cannot see, so they carry their own (#1994).
+_OPEN_CEILING = 35
+
+
+def _open_sweep() -> list[str]:
+    """Open-ratchet sweep: every root but this gate, so a door's raw opens still count."""
+    return _sweep(_open_sites, door_test=lambda relative: relative in _OPEN_DETECTOR_ONLY)
 
 
 def test_raw_open_sites_never_grow() -> None:
@@ -382,7 +389,7 @@ def test_raw_open_sites_never_grow() -> None:
 
     Equality both ways: a rise adds an offender, a fall means lower the pin.
     """
-    found = _sweep(_open_sites, door_test=_is_fs_door)
+    found = _open_sweep()
     assert len(found) == _OPEN_CEILING, (
         f"raw open sites: measured {len(found)}, pinned {_OPEN_CEILING}; "
         f"a rise is a new offender, a fall must lower the pin: {found[:8]}"
@@ -397,6 +404,22 @@ def test_the_open_door_admits_one_file_and_one_function() -> None:
     assert not _open_sites(elsewhere, door), "the door function itself must be admitted"
     sibling = parsed_source("def other(path):\n    return path.open()\n", "probe.py")
     assert _open_sites(sibling, door), "a sibling function inside the door file passed"
+
+
+def test_the_open_ratchet_sees_inside_a_door_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A door module is not exempt: `utils/paths.py` holds three raw opens today.
+
+    The sweep skips only this gate, so a planted row there must be counted (34 -> 35).
+    """
+    planted = REPO_ROOT / "utils" / "paths.py"
+    probe = parsed_source("def project(path):\n    return path.open('rb')\n")
+    rows = iter(((planted, probe),))
+    monkeypatch.setattr(
+        "tests.invariants.test_path_chokepoint.trees_under",
+        lambda root: rows if root == planted.parent else iter(()),
+    )
+    found = _open_sweep()
+    assert [row.split(" ")[0] for row in found] == ["utils/paths.py:2"], found
 
 
 def test_discovered_files_content_mode_maps_paths_to_text() -> None:
