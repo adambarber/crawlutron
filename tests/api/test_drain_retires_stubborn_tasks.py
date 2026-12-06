@@ -112,6 +112,37 @@ async def test_drain_cancels_and_awaits_the_live_task():
             await _retire(job_id, task)
 
 
+def _refusing_door(monkeypatch) -> None:
+    """Make every door stop refuse: the shape of a crawl that outlives the drain's budget."""
+    from crawlutron_admit import task_scope
+
+    def refuse(_self, _handle, _grace):
+        raise task_scope.ScopeRefused(
+            reason=task_scope.RefusalReason.RESOURCE_PRESSURE,
+            limit=task_scope.Count(1),
+            retry_after=task_scope.Duration(0.25),
+        )
+
+    monkeypatch.setattr(task_scope.TaskScope, "stop", refuse)
+
+
+async def test_drain_retires_the_task_when_the_door_keeps_refusing(monkeypatch):
+    job_id = _hanging_row("https://drain-refused.test/")
+    await _plant_task(job_id)
+    task = job_lifecycle.tracked_task(job_id)
+    assert task is not None, "precondition: the stuck crawl is registered"
+    _refusing_door(monkeypatch)
+    try:
+        await _drain_bounded()
+
+        assert task.done(), "the drain changed the row but left the crawl task running"
+        assert not job_lifecycle.is_running(job_id)
+    finally:
+        if not task.done():
+            job_lifecycle.cancel_job_task(job_id)
+            await _retire(job_id, task)
+
+
 def test_loop_teardown_has_no_pending_task_after_drain():
     job_id = _hanging_row("https://drain-loop.test/")
 
