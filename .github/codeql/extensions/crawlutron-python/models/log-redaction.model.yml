@@ -1,0 +1,6 @@
+extensions:
+  - addsTo:
+      pack: codeql/python-all
+      extensible: barrierModel
+    data:
+      - ["safe_url", "Member[url_redaction].Member[redact_urls_in_text].ReturnValue", "log-injection"]
