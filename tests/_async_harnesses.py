@@ -5,7 +5,7 @@ webhook sink); the sink is process-global, so clearing and draining are its."""
 
 import asyncio
 import contextlib
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Generator, Sequence
 from dataclasses import dataclass
 
 import pytest
@@ -142,6 +142,27 @@ async def run_loop_rebind_scenario(get_client, *, guard: float | None = None):
     return first, second
 
 
+@contextlib.contextmanager
+def collected_loop_failures() -> Generator[list[object], None, None]:
+    """Hold the loop's unhandled-exception reports for the caller to judge.
+
+    ``asyncio`` logs a callback's escape and continues; collecting it here trades
+    that stderr noise for an assertion the test owns.
+    """
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+    captured: list[object] = []
+
+    def capture(_loop: object, context: object) -> None:
+        captured.append(context)
+
+    loop.set_exception_handler(capture)
+    try:
+        yield captured
+    finally:
+        loop.set_exception_handler(previous)
+
+
 @contextlib.asynccontextmanager
 async def serve(app: FastAPI) -> AsyncGenerator[AsyncClient]:
     """The one ASGI test-client bootstrap: mount the app and speak HTTP to it."""
@@ -169,6 +190,7 @@ def expect_quota_refused(response) -> None:
 
 __all__ = [
     "CrawlApi",
+    "collected_loop_failures",
     "crawl_api",
     "expect_quota_refused",
     "issue_key",

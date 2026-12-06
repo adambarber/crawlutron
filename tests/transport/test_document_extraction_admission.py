@@ -1,7 +1,7 @@
-"""A queued document extraction pins no body, and an oversized one never parses.
+"""Document admission: a queued extraction pins no body, and a refund belongs to the thread.
 
-Admission is taken before the fetch and handed back on every exit, so a saturated
-pool parks the next submission with no bytes read; the length cap refuses first.
+Admission is taken before the fetch; a timed-out parse keeps its slot until its worker
+thread ends, so a zero in-flight count never proves the gate came back.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from crawlutron.transport.extraction_offload import (
     extract_off_loop_sync,
 )
 from crawlutron_extract import Extraction, Quality
+from tests._async_harnesses import collected_loop_failures
 from tests._clocks import await_until
 from tests._extract_admission_harness import (
     BREACHED_DEADLINE,
@@ -42,6 +43,11 @@ from tests._fetcher_factories import MockResponse, scripted_transport_client
 from tests._policy_factories import canonical
 
 _SPIN = 100
+
+#: An acquire ceiling short enough that a parked wait crosses it while the test holds the gate.
+_SHORT_CEILING = "0.05"
+#: A slot budget long enough that only the acquire ceiling can end a probe's wait.
+_PROBE_BUDGET_SECONDS = 5.0
 
 
 def _package_extractor_spy(calls: list[bytes]):
@@ -233,6 +239,7 @@ async def test_a_timed_out_document_keeps_its_slot_until_its_thread_ends(monkeyp
 async def test_a_zero_in_flight_reading_does_not_prove_the_slots_came_back(monkeypatch):
     """The parse has ended and the count reads zero while its slot is still spent."""
     refuse_app_dns(monkeypatch)
+    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", _SHORT_CEILING)
     held: list[offload_mod.DocumentSlot] = []
     original_release = offload_mod.DocumentSlot.release
 
@@ -240,21 +247,35 @@ async def test_a_zero_in_flight_reading_does_not_prove_the_slots_came_back(monke
         held.append(slot)
 
     capacity = document_extraction_concurrency()
-    with patch.object(offload_mod.DocumentSlot, "release", hold):
-        with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("kept")):
-            assert await doc_mod.extract_document_text(canonical(URL)) == "kept"
-    assert offload_mod.document_extraction_in_flight() == 0, "the parse never ended"
-    assert not extraction_is_quiescent(), (
-        "a zero parse count read as a clear gate while its refund was still withheld"
-    )
-    assert await _time_out_capacity(1) == [""], "a withheld refund was reported as a free slot"
-    for slot in held:
-        original_release(slot)
-    await await_extraction_quiescence("the withheld refunds never reached the gate")
-    with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("recovered")):
-        assert await _time_out_capacity(capacity) == ["recovered"] * capacity, (
-            "the gate never gave the refunded slots back"
+    with collected_loop_failures() as loop_failures:
+        with patch.object(offload_mod.DocumentSlot, "release", hold):
+            with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("kept")):
+                assert await doc_mod.extract_document_text(canonical(URL)) == "kept"
+        assert offload_mod.document_extraction_in_flight() == 0, "the parse never ended"
+        assert not extraction_is_quiescent(), (
+            "a zero parse count read as a clear gate while its refund was still withheld"
         )
+        # Spend every slot the withheld refund did not: the gate's own door must then
+        # refuse the next one, because a slot that was never refunded is not a free one.
+        spent = [await offload_mod.reserve_document_slot(_PROBE_BUDGET_SECONDS) for _ in range(capacity - 1)]
+        live = [slot for slot in spent if slot is not None]
+        assert len(live) == capacity - 1, (
+            f"the gate refused a slot while its withheld refund was the only one spent: {spent!r}"
+        )
+        try:
+            withheld = await offload_mod.reserve_document_slot(_PROBE_BUDGET_SECONDS)
+        finally:
+            for slot in live:
+                slot.release()
+        assert withheld is None, "a withheld refund was reported as a free slot"
+        for slot in held:
+            original_release(slot)
+        await await_extraction_quiescence("the withheld refunds never reached the gate")
+        with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("recovered")):
+            assert await _time_out_capacity(capacity) == ["recovered"] * capacity, (
+                "the gate never gave the refunded slots back"
+            )
+    assert loop_failures == [], f"an unhandled loop failure escaped the witness: {loop_failures!r}"
 
 
 async def test_a_parse_runs_on_the_extraction_pool_not_the_loop_default_executor(monkeypatch):
@@ -285,10 +306,6 @@ async def test_a_healthy_parse_leaves_no_in_flight_parse(monkeypatch):
     assert result.text == "kept text"
     assert offload_mod.document_extraction_in_flight() == 0
     assert extraction_is_quiescent(), "the healthy path left an admission slot spent"
-
-
-#: A ceiling short enough that a parked wait crosses it while the test holds the gate.
-_SHORT_CEILING = "0.05"
 
 
 async def test_a_parked_submission_gives_up_at_the_configured_acquire_ceiling(monkeypatch, caplog):
