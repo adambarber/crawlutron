@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pathlib
 
+import pytest
 import yaml
 
 from tests._walk_primitives import discovered_files, read_file_text
@@ -49,24 +50,71 @@ def test_every_declared_model_glob_matches_a_file() -> None:
     assert _model_files(), "the declared dataExtensions glob matched no model file"
 
 
+def _barrier_rows(path: pathlib.Path) -> list[list[str]]:
+    """One model document's rows, each validated as a log-injection barrier row.
+
+    Split out so a PLANTED document can prove the reader rejects a wrong kind, rather than
+    the live pack merely agreeing with a constant (#1995 review: the kind needs a control).
+    """
+    document: object = yaml.safe_load(read_file_text(path))
+    assert isinstance(document, dict), f"{path} must be a mapping"
+    rows: list[list[str]] = []
+    for extension in document.get("extensions", []):
+        adds_to = extension["addsTo"]
+        assert adds_to["pack"] == "codeql/python-all", f"{path} adds to {adds_to['pack']}"
+        assert adds_to["extensible"] == "barrierModel", f"{path} must extend barrierModel"
+        for row in extension["data"]:
+            assert len(row) == 3, f"row {row} must be exactly three fields"
+            assert row[2] == REQUIRED_KIND, f"row {row} must be kind {REQUIRED_KIND}"
+            rows.append(row)
+    return rows
+
+
 def _rows() -> list[list[str]]:
     rows: list[list[str]] = []
     for path in _model_files():
-        document: object = yaml.safe_load(read_file_text(path))
-        assert isinstance(document, dict), f"{path} must be a mapping"
-        for extension in document.get("extensions", []):
-            adds_to = extension["addsTo"]
-            assert adds_to["pack"] == "codeql/python-all", f"{path} adds to {adds_to['pack']}"
-            assert adds_to["extensible"] == "barrierModel", f"{path} must extend barrierModel"
-            rows.extend(extension["data"])
+        rows.extend(_barrier_rows(path))
     return rows
+
+
+def _planted_model(path: pathlib.Path, *, kind: str, extensible: str = "barrierModel") -> pathlib.Path:
+    """A model document with a chosen kind, so the reader's rejection can be observed."""
+    document = {
+        "extensions": [
+            {
+                "addsTo": {"pack": "codeql/python-all", "extensible": extensible},
+                "data": [["safe_url", "Member[redact_url].ReturnValue", kind]],
+            }
+        ]
+    }
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path
+
+
+def test_a_planted_row_of_the_right_kind_is_accepted(tmp_path: pathlib.Path) -> None:
+    """The control: a well-formed planted row reads back, so a red below means refusal."""
+    planted = _planted_model(tmp_path / "right.model.yml", kind=REQUIRED_KIND)
+    assert _barrier_rows(planted) == [["safe_url", "Member[redact_url].ReturnValue", REQUIRED_KIND]]
+
+
+def test_a_planted_row_of_another_kind_is_refused(tmp_path: pathlib.Path) -> None:
+    """A model row of any other kind models nothing about log injection, so it must red."""
+    planted = _planted_model(tmp_path / "wrong.model.yml", kind="taint")
+    with pytest.raises(AssertionError, match="must be kind"):
+        _barrier_rows(planted)
+
+
+def test_a_planted_pack_that_is_not_a_barrier_model_is_refused(tmp_path: pathlib.Path) -> None:
+    """Wrong extensible: a row that is not a barrier is a wire, and the pack would lie."""
+    planted = _planted_model(tmp_path / "wired.model.yml", kind=REQUIRED_KIND, extensible="taintModel")
+    with pytest.raises(AssertionError, match="barrierModel"):
+        _barrier_rows(planted)
 
 
 def test_every_row_is_a_log_injection_barrier() -> None:
     rows = _rows()
     assert rows, "the pack declares no barrier rows"
     for row in rows:
-        assert len(row) == 3, f"row {row} must be exactly three fields"
         assert row[2] == REQUIRED_KIND, f"row {row} must be kind {REQUIRED_KIND}"
 
 

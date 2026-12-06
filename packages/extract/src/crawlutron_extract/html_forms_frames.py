@@ -7,8 +7,7 @@ from __future__ import annotations
 
 from crawlutron_extract.html_dom import is_secret_control
 from crawlutron_extract.limits import ExtractLimits, cap_attr
-from safe_url.secret_name_opinion import NameSink
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.url_redaction import mask_urls_for_display
 
 __all__ = ["FormFrameCollector"]
 
@@ -126,10 +125,8 @@ class FormFrameCollector:
         self.add_field(field)
 
     def _handle_form_start(self, attrs: dict[str, str]) -> None:
-        # Caller-visible field: the action takes the door WITHOUT log escaping (log sinks keep it).
-        action = redact_urls_in_text(
-            attrs.get("action", ""), escape_controls=False, sink=NameSink.CALLER_VISIBLE
-        )
+        # Caller-visible field: the display door, which keeps controls a log line never may.
+        action = mask_urls_for_display(attrs.get("action", ""))
         self.add_form(
             {
                 "action": cap_attr(action, self._limits),
@@ -160,9 +157,7 @@ class FormFrameCollector:
         ``srcdoc`` arrives already redacted by the caller; ``None`` means the
         attribute was absent, so the entry gains no field.
         """
-        source = redact_urls_in_text(
-            attrs.get("src", ""), escape_controls=False, keep_fragment=True, sink=NameSink.CALLER_VISIBLE
-        )
+        source = mask_urls_for_display(attrs.get("src", ""), keep_fragment=True)
         frame = {
             "src": cap_attr(source, self._limits),
             "name": cap_attr(attrs.get("name", ""), self._limits),

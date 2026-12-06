@@ -232,7 +232,8 @@ class TestEnvelopeFromDetail:
         assert record["path"] == "/boom"
         assert record["method"] == "GET"
         assert "s3cret" not in json.dumps(record)
-        assert "Traceback (most recent call last):" in str(record["exception"])
+        assert "exception" not in record, "#1995: no raw exc_info tuple reaches the record"
+        assert "Traceback (most recent call last):" in str(record["traceback"])
         assert host_in_text(str(record["error_detail"]), "example.com")
 
 

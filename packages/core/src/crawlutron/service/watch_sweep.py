@@ -21,6 +21,7 @@ from crawlutron.models.crawl_strategy import CrawlStrategy
 from crawlutron.models.fetch_validators import FetchValidators
 from crawlutron.models.watch_announcement import WatchAnnouncement
 from crawlutron.models.watch_state import WatchState
+from crawlutron.runtime.logging_config import failure_extra
 from crawlutron.service.caller_auth import Tracking, admit, anonymous_caller, identity_for_key
 from crawlutron.service.crawl_executor import CrawlRefusalError, execute_crawl
 from crawlutron.service.errors import is_quota_refusal
@@ -160,9 +161,9 @@ class WatchSweeper:
                 return None
             # One watch that raises must not end the pass nor starve its
             # co-scheduled watches: record the failure and reschedule anyway.
-            logger.exception(
+            logger.error(
                 "watch_check_failed",
-                extra={"watch_id": watch.watch_id, "url": watch.redacted_url()},
+                extra=failure_extra(error, watch_id=watch.watch_id, url=watch.redacted_url()),
             )
             try:
                 recorded = await self._store.arecord_check(
@@ -174,8 +175,8 @@ class WatchSweeper:
                 )
                 if not recorded:
                     logger.info("watch_check_stale_verdict_dropped", extra={"watch_id": watch.watch_id})
-            except Exception:
-                logger.exception("watch_check_record_failed", extra={"watch_id": watch.watch_id})
+            except Exception as error:
+                logger.error("watch_check_record_failed", extra=failure_extra(error, watch_id=watch.watch_id))
             return CrawlClassification.unknown_error
         return outcome
 
@@ -347,10 +348,10 @@ async def sweep_watches_forever(
     while not shutdown_event.is_set():
         try:
             await sweeper.sweep_once(now=clock())
-        except Exception:
+        except Exception as error:
             # One watch that makes the crawl raise must not end the sweep: the alternative is
             # a registry that quietly stops being checked, with nothing reporting a dead task.
-            logger.exception("watch_sweep_pass_failed")
+            logger.error("watch_sweep_pass_failed", extra=failure_extra(error))
         try:
             await asyncio.wait_for(shutdown_event.wait(), timeout=interval_seconds)
         except TimeoutError:

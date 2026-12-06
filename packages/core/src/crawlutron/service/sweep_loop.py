@@ -8,6 +8,8 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
+from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["sweep_forever"]
@@ -27,8 +29,8 @@ async def sweep_forever(
     while not shutdown_event.is_set():
         try:
             await tick()
-        except Exception:
-            logger.exception(log_key)
+        except Exception as error:
+            logger.error(log_key, extra={TRACEBACK: redact_traceback(error)})
         try:
             await asyncio.wait_for(shutdown_event.wait(), timeout=interval_seconds)
         except TimeoutError:

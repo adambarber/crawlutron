@@ -37,7 +37,7 @@ else:
         FastAPI = None
         RequestValidationError = Exception
 
-from crawlutron.runtime.logging_config import configure_service_logging
+from crawlutron.runtime.logging_config import TRACEBACK, configure_service_logging, redact_traceback
 from crawlutron_rest.discovery.agent_hints import create_agent_hints_router
 from crawlutron_rest.discovery.capabilities import create_capabilities_router
 from crawlutron_rest.discovery.health import create_health_router
@@ -286,9 +286,11 @@ def install_default_executor(loop: asyncio.AbstractEventLoop) -> None:
     try:
         executor = ThreadPoolExecutor(max_workers=default_executor_workers(), thread_name_prefix="asyncio")
         loop.set_default_executor(executor)
-    except Exception:
+    except Exception as error:
         # Sizing never takes down startup: the loop keeps its implicit default.
-        logging.getLogger(__name__).warning("default_executor_install_failed", exc_info=True)
+        logging.getLogger(__name__).warning(
+            "default_executor_install_failed", extra={TRACEBACK: redact_traceback(error)}
+        )
 
 
 async def _startup_services(
@@ -423,9 +425,13 @@ async def _shutdown_services(
             result = step()
             if asyncio.iscoroutine(result):
                 await result
-        except Exception:
+        except Exception as error:
             # Log but continue unwinding; one failure must not block others
-            logging.getLogger(__name__).warning("startup step unwind failed: %s", name, exc_info=True)
+            logging.getLogger(__name__).warning(
+                "startup step unwind failed: %s",
+                name,
+                extra={TRACEBACK: redact_traceback(error)},
+            )
 
     # Then close resources not tracked in startup_steps; one failing step
     # never skips the next close.

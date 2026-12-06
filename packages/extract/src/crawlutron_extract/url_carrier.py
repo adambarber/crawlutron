@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.secret_name_opinion import NameSink
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.url_redaction import mask_urls_for_display
 
 
 def _encode_controls(text: str) -> str:
@@ -18,11 +17,9 @@ def caller_visible_url(raw: str, *, keep_fragment: bool = True) -> str:
 
     A control char in userinfo otherwise truncates the authority before its ``@`` (#1948).
     """
-    return redact_urls_in_text(
+    return mask_urls_for_display(
         _encode_controls(raw),
-        escape_controls=False,
         keep_fragment=keep_fragment,
-        sink=NameSink.CALLER_VISIBLE,
     )
 
 

@@ -10,6 +10,7 @@ import logging
 import logging.handlers
 import os
 import sys
+import traceback
 from datetime import UTC, datetime
 
 from crawlutron.safety.json_safe import json_default
@@ -47,6 +48,19 @@ _JSON_PRIMITIVES = (bool, float, int, type(None))
 _CYCLE_MARKER = "<cycle>"
 _DEPTH_MARKER = "<depth-limit>"
 _UNRENDERABLE = "<unrenderable>"
+
+#: The extra key every failure sink puts its redacted traceback under (#1995).
+TRACEBACK = "traceback"
+
+
+def redact_traceback(exc: BaseException) -> str:
+    """One exception's formatted traceback with every line through the URL door.
+
+    A sink ships this STRING extra instead of ``exc_info``: the tuple is what a
+    non-project handler renders verbatim, so the credential must never be in it.
+    """
+    text = "".join(traceback.format_exception(exc))
+    return "\n".join(redact_urls_in_text(line) for line in text.split("\n"))
 
 
 def _redact_extra(value: object, depth: int, seen: frozenset[int]) -> object:
@@ -172,4 +186,13 @@ def configure_service_logging(
     return logger
 
 
-__all__ = ["configure_service_logging"]
+def failure_extra(exc: BaseException, **fields: object) -> dict[str, object]:
+    """A failure record's extras: the caller's own fields plus the redacted traceback.
+
+    A site that names the watch, job or route a record is about passes those fields here
+    rather than building a dict inline; ``redact_traceback`` stays the string door.
+    """
+    return {**fields, TRACEBACK: redact_traceback(exc)}
+
+
+__all__ = ["TRACEBACK", "configure_service_logging", "failure_extra", "redact_traceback"]

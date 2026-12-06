@@ -182,8 +182,8 @@ async def test_the_rest_unhandled_error_door_logs_a_masked_traceback(service_sin
     record = last_record(service_sink)
     assert response.status_code == 500
     assert record["message"] == "unhandled_request_error"
-    assert "Traceback (most recent call last):" in str(record["exception"])
-    assert "hunter2" not in str(record["exception"])
+    assert "Traceback (most recent call last):" in str(record["traceback"])
+    assert "hunter2" not in str(record["traceback"])
 
 
 _LEAKY_URL = "https://alice:hunter2@127.0.0.1:63650/page?token=SEKRET123"

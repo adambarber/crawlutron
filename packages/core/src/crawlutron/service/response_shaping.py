@@ -18,6 +18,7 @@ from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.result_record import AnyResult, ProducerEnvelope, RenderEnvelope
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
+from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.service.unified_shaping import (
     build_unified_result,
     render_result_to_unified,
@@ -152,12 +153,12 @@ def _shape_all[ResultT: AnyResult](
     for item in results:
         try:
             shaped.append(adapt(item))
-        except Exception:
+        except Exception as error:
             # Log loudly: a bare except used to swallow this, degrade the item to
             # site_error, and leave no trace of which shape failed or why.
             _logger.warning(
                 "response shaping failed for one item; degrading it to a terminal failure",
-                exc_info=True,
+                extra={TRACEBACK: redact_traceback(error)},
             )
             shaped.append(failed_unified_result(item))
     return shaped
@@ -181,8 +182,11 @@ def _peek_failed_fields(item: object) -> dict[str, NormalizedUrl | str | None]:
             key: getattr(item, key, None)
             for key in ("normalized_url", "original_url", "url", "final_url", "error")
         }
-    except Exception:
-        _logger.debug("unshapable item refused even best-effort field reads", exc_info=True)
+    except Exception as error:
+        _logger.debug(
+            "unshapable item refused even best-effort field reads",
+            extra={TRACEBACK: redact_traceback(error)},
+        )
         return {}
 
 

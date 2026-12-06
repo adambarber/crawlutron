@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from crawlutron.models.error_response import ErrorEnvelope
 from crawlutron.models.json_value import JsonValue
+from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.service.error_rendering import (
     ErrorDoor,
     error_envelope,
@@ -96,13 +97,14 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
     (a Starlette child) stay on the unwrap; anything else is a 500 envelope.
     """
     if not isinstance(exc, StarletteHTTPException):
-        logger.exception(
+        logger.error(
             "unhandled_request_error",
             extra={
                 "request_id": new_request_id(),
                 "path": redact_urls_in_text(str(request.url.path)),
                 "method": request.method,
                 "error_detail": redact_urls_in_text(str(exc)),
+                TRACEBACK: redact_traceback(exc),
             },
         )
         return JSONResponse(

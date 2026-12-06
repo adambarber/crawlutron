@@ -363,7 +363,8 @@ class TestInternalErrorContract:
         assert record["message"] == "mcp_request_failed"
         assert record["level"] == "ERROR"
         assert "s3cret" not in json.dumps(record)
-        assert "Traceback (most recent call last):" in str(record["exception"])
+        assert "Traceback (most recent call last):" in str(record["traceback"])
+        assert "exception" not in json.dumps(record), "no raw tuple reaches the sink (#1995)"
         assert host_in_text(str(record["error_detail"]), "example.com")
 
 

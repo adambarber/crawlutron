@@ -8,7 +8,7 @@ from __future__ import annotations
 from html import parser as html_parser
 
 from safe_url.secret_name_opinion import NameSink, is_secret_name
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.url_redaction import mask_urls_for_display
 
 #: Control types whose value is a secret by declaration, not by name.
 _SECRET_CONTROL_TYPES = frozenset({"hidden", "password"})
@@ -177,11 +177,9 @@ def _redact_secret_subtrees(root: DOMNode) -> bool:
         if node.tag in ("iframe", "frame"):
             for attribute in ("src", "srcdoc"):
                 if attribute in node.attrs:
-                    node.attrs[attribute] = redact_urls_in_text(
+                    node.attrs[attribute] = mask_urls_for_display(
                         node.attrs[attribute],
-                        escape_controls=False,
                         keep_fragment=True,
-                        sink=NameSink.CALLER_VISIBLE,
                     )
     return withheld
 

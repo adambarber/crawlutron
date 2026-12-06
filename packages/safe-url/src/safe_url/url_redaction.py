@@ -57,6 +57,20 @@ def _masked_netloc(netloc: str) -> str:
     return f"{_REDACTED}@{hostport}"
 
 
+def _masked_unparseable(url: str, *, mask_path: bool, sink: NameSink) -> str:
+    """A URL ``urlsplit`` refuses, masked lexically by the same rules.
+
+    A bracketed netloc raises rather than parsing; refusing the whole span lost the host and
+    made a second pass degrade a masked line, so the text is masked as text (#1995).
+    """
+    scheme, _, rest = url.partition("://")
+    authority, slash, remainder = rest.partition("/")
+    path = _mask_pairs_in_text(remainder, sink=sink)
+    if mask_path and path.strip("?/"):
+        path = _REDACTED
+    return f"{scheme}://{_masked_netloc(authority)}{('/' + path) if slash else ''}"
+
+
 def redact_url(
     url: str,
     *,
@@ -71,7 +85,7 @@ def redact_url(
     try:
         parts = urlsplit(url)
     except ValueError:
-        return "<unparseable-url>"
+        return _masked_unparseable(url, mask_path=mask_path, sink=sink)
     if not parts.scheme:
         return "<unparseable-url>"
     masked_query = _redact_query(parts.query, sink=sink)
@@ -211,19 +225,26 @@ def _masked_relative_span(span: str, *, mask_path: bool, keep_fragment: bool, si
     return masked.removeprefix(_PROBE_SCHEME)
 
 
-def redact_urls_in_text(
-    text: str,
-    *,
-    mask_path: bool = False,
-    escape_controls: bool = True,
-    keep_fragment: bool = False,
-    sink: NameSink = NameSink.LOG,
-) -> str:
-    """Every URL's safe form inside free exception text (#660).
+def redact_urls_in_text(text: str, *, mask_path: bool = False, keep_fragment: bool = False) -> str:
+    """Every URL's safe form in LOG text, with controls escaped (#660, #1995).
 
     One linear scan rewrites only URL spans: a ``scheme://`` run, or a schemeless
-    ``//authority`` that carries userinfo; caller-visible fields keep the fragment (#1951).
+    ``//authority`` that carries userinfo; the sink is LOG by construction.
     """
+    return _log_safe(_masked_text(text, mask_path=mask_path, keep_fragment=keep_fragment, sink=NameSink.LOG))
+
+
+def mask_urls_for_display(text: str, *, keep_fragment: bool = False) -> str:
+    """Every URL's safe form in CALLER-VISIBLE text -- never for logs (#1995).
+
+    Controls survive verbatim so a caller's field round-trips unchanged, and the sink is
+    CALLER_VISIBLE by construction: a log line calls :func:`redact_urls_in_text` instead.
+    """
+    return _masked_text(text, mask_path=False, keep_fragment=keep_fragment, sink=NameSink.CALLER_VISIBLE)
+
+
+def _masked_text(text: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> str:
+    """The masking scan both doors run: URL spans replaced, controls left as they are."""
     pieces: list[str] = []
     pos = 0
     length = len(text)
@@ -245,12 +266,12 @@ def redact_urls_in_text(
         else:
             pieces.append(redact_url(span, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
         pos = end
-    masked = _mask_pairs_in_text("".join(pieces), sink=sink)
-    return _log_safe(masked) if escape_controls else masked
+    return _mask_pairs_in_text("".join(pieces), sink=sink)
 
 
 __all__ = [
     "is_secret_name",
+    "mask_urls_for_display",
     "redact_url",
     "redact_urls_in_text",
     "redacted_marker",

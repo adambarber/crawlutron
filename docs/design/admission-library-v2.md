@@ -289,7 +289,7 @@ The floor and the hard memory ceiling can conflict. The decision, decisive:
 - `ResourceId` — `MEMORY`, `CPU`, `LOOP_LAG` (closed `StrEnum`). **LOOP_LAG
   keeps a multiplicative role** (§10, M4 correction): it is a throttle
   *multiplier* on the min-all result (`pressure_gates.py:199`
-  base * self._lag_probe.factor(); `factor` (`pressure_probes.py:111`)),
+  base * self._lag_probe.factor(); `factor` (`pressure_probes.py:112`)),
   **not** a third member of the min-all LIMITS array. `Limits` and `Sensing`
   are complete over `{MEMORY, CPU}` only; LOOP_LAG is modeled as
   `loop_lag_multiplier: Ratio` (a ratio in `[0,1]`, validated), read from the

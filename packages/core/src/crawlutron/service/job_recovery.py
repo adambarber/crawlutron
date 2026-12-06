@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.service.job_lifecycle import start_tracked_task
 from crawlutron.storage.job_store import DEFAULT_JOB_CLAIM_SECONDS, JobKind, JobStatus, JobStore
 from crawlutron.storage.safe_db import StorageError
@@ -199,8 +200,11 @@ async def recover_at_startup(
     """
     try:
         return await recover_and_start_pending_jobs(job_store, settings, shutdown_event, start_runner)
-    except Exception:
-        _logger.exception("startup_recovery_failed_service_starts_degraded")
+    except Exception as error:
+        _logger.error(
+            "startup_recovery_failed_service_starts_degraded",
+            extra={TRACEBACK: redact_traceback(error)},
+        )
         return 0
 
 
@@ -220,8 +224,17 @@ async def pause_for_recovery(job_store: JobStore, job_id: str, token: str, error
         )
         return
     except StorageError as exc:
-        _logger.exception("job_runner_pause_failed job_id=%s error=%r", job_id, exc)
+        _logger.error(
+            "job_runner_pause_failed job_id=%s error=%r",
+            job_id,
+            exc,
+            extra={TRACEBACK: redact_traceback(exc)},
+        )
     try:
         await job_store.arelease_job_claim(job_id, token)
-    except StorageError:
-        _logger.exception("job_runner_claim_clear_failed job_id=%s", job_id)
+    except StorageError as exc:
+        _logger.error(
+            "job_runner_claim_clear_failed job_id=%s",
+            job_id,
+            extra={TRACEBACK: redact_traceback(exc)},
+        )
