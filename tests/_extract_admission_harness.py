@@ -8,14 +8,18 @@ from collections.abc import Awaitable
 from unittest.mock import patch
 
 from crawlutron.transport import document as doc_mod
-from tests._clocks import HANG_GUARD_SECONDS
+from crawlutron.transport import extraction_offload as offload_mod
+from safe_url.process_state import owner_has_state
+from tests._clocks import HANG_GUARD_SECONDS, await_until
 from tests._fetcher_factories import MockResponse, dispatching_transport_client
 from tests._policy_factories import canonical
 
 __all__ = [
     "BREACHED_DEADLINE",
     "URL",
+    "await_extraction_quiescence",
     "batch",
+    "extraction_is_quiescent",
     "finish",
     "gated_client",
     "pdf_client",
@@ -81,3 +85,13 @@ async def finish[T](submission: Awaitable[T], what: str) -> T:
         return await asyncio.wait_for(submission, HANG_GUARD_SECONDS)
     except TimeoutError as exc:
         raise AssertionError(f"{what} never finished within the hang guard") from exc
+
+
+def extraction_is_quiescent() -> bool:
+    """No parse running and no slot held -- the only state a following full round may start from."""
+    return not owner_has_state(offload_mod.__name__)
+
+
+async def await_extraction_quiescence(what: str) -> None:
+    """Wait for the gate's own quiescence door, not the parse count that drops before a refund."""
+    await await_until(extraction_is_quiescent, what)
