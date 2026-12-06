@@ -1,12 +1,13 @@
-"""A caller quota field is declared as ``QuotaCount`` and as nothing else.
+"""Every quota-shaped model field is declared ``QuotaCount``, or is the one policy cap.
 
-``QuotaCount`` is the one home for the grammar. The roster below names the caller-quota
-modules and is load-bearing: a new quota-bearing module needs an entry here (#1955).
+The walk covers the whole ``crawlutron.models`` tree, so a new module declaring one of
+these names cannot escape by omission from a hand-kept roster (#1955).
 """
 
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 from pathlib import Path
 
 from crawlutron.models import quota_count
@@ -14,38 +15,64 @@ from tests._walk_primitives import read_file_text
 
 _MODELS_DIR = Path(quota_count.__file__).resolve().parent
 _QUOTA_SUFFIXES = ("_pages", "_concurrency")
-_CALLER_QUOTA_MODULES = frozenset(
-    {"caller_identity.py", "caller_key.py", "key_create_request.py", "key_summary.py"}
-)
+
+#: ``CrawlPolicyLimits.max_pages`` bounds a crawl policy, not a caller quota: it is a
+#: separate concept with its own ``NumericInt`` grammar and is not a ``QuotaCount``.
+_POLICY_CAP_DECLARATIONS = frozenset({("crawl_policy_limits.py", "max_pages")})
+
+#: Live caller-quota fields the walk must see; an empty walk is a broken walk, not a clean tree.
+_REQUIRED_FIELDS = frozenset({"max_pages", "max_concurrency"})
 
 
-def _declared_quota_fields(tree: ast.Module) -> list[tuple[int, str, ast.expr]]:
-    declared: list[tuple[int, str, ast.expr]] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.AnnAssign) or not isinstance(node.target, ast.Name):
-            continue
-        if node.target.id.endswith(_QUOTA_SUFFIXES):
-            declared.append((node.lineno, node.target.id, node.annotation))
-    return declared
+def _quota_annotations(models_dir: Path) -> Iterator[tuple[str, int, str, ast.expr]]:
+    """Every quota-shaped field declaration, as its module, line, name, annotation."""
+    for path in sorted(models_dir.rglob("*.py")):
+        tree = ast.parse(read_file_text(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.AnnAssign) or not isinstance(node.target, ast.Name):
+                continue
+            if node.target.id.endswith(_QUOTA_SUFFIXES):
+                yield str(path.relative_to(models_dir)), node.lineno, node.target.id, node.annotation
 
 
-def quota_field_offenders() -> list[str]:
-    """Every caller quota field whose annotation is not exactly ``QuotaCount``."""
-    offenders: list[str] = []
-    for name in sorted(_CALLER_QUOTA_MODULES):
-        tree = ast.parse(read_file_text(_MODELS_DIR / name))
-        for lineno, field, annotation in _declared_quota_fields(tree):
-            if not (isinstance(annotation, ast.Name) and annotation.id == "QuotaCount"):
-                offenders.append(f"{name}:{lineno} {field}")
-    return offenders
+def _is_quota_count(annotation: ast.expr) -> bool:
+    """Whether an annotation is exactly the ``QuotaCount`` name, not a spelling of it."""
+    return isinstance(annotation, ast.Name) and annotation.id == "QuotaCount"
 
 
-def test_the_roster_names_real_modules_that_declare_quota_fields() -> None:
-    for name in sorted(_CALLER_QUOTA_MODULES):
-        path = _MODELS_DIR / name
-        assert path.is_file(), f"{name} is not a module under {_MODELS_DIR}"
-        assert _declared_quota_fields(ast.parse(read_file_text(path))), f"{name} declares no quota field"
+def quota_field_offenders(models_dir: Path = _MODELS_DIR) -> list[str]:
+    """Quota-shaped fields that are neither ``QuotaCount`` nor the named policy cap."""
+    return [
+        f"{module}:{lineno} {field}"
+        for module, lineno, field, annotation in _quota_annotations(models_dir)
+        if not _is_quota_count(annotation) and (module, field) not in _POLICY_CAP_DECLARATIONS
+    ]
 
 
-def test_no_caller_quota_field_is_declared_as_anything_but_quota_count() -> None:
+def test_the_walk_sees_the_live_quota_fields_it_judges() -> None:
+    quota_annotations = _quota_annotations(_MODELS_DIR)
+    found = {field for _m, _line, field, annotation in quota_annotations if _is_quota_count(annotation)}
+    assert _MODELS_DIR.is_dir(), f"{_MODELS_DIR} is not a directory"
+    assert list(_MODELS_DIR.rglob("*.py")), f"{_MODELS_DIR} holds no modules to walk"
+    assert _REQUIRED_FIELDS <= found, f"the walk found {sorted(found)}: a broken walk is not a clean tree"
+
+
+def test_the_policy_cap_exception_names_a_live_declaration() -> None:
+    declared = {(module, field) for module, _lineno, field, _annotation in _quota_annotations(_MODELS_DIR)}
+    assert _POLICY_CAP_DECLARATIONS <= declared, "a stale policy-cap exception silently widens the gate"
+
+
+def test_no_quota_field_is_declared_as_anything_but_quota_count() -> None:
     assert quota_field_offenders() == []
+
+
+def test_a_new_module_declaring_a_bare_int_quota_field_is_an_offender(tmp_path: Path) -> None:
+    (tmp_path / "new_key.py").write_text("class NewKey:\n    max_pages: int = 0\n", encoding="utf-8")
+    assert quota_field_offenders(tmp_path) == ["new_key.py:2 max_pages"]
+
+
+def test_a_new_module_declaring_quota_count_is_quiet(tmp_path: Path) -> None:
+    (tmp_path / "new_key.py").write_text(
+        "class NewKey:\n    max_pages: QuotaCount\n    timeout_seconds: int = 5\n", encoding="utf-8"
+    )
+    assert quota_field_offenders(tmp_path) == []
