@@ -167,7 +167,7 @@ def _confirm_pull(image_ref: str) -> bool:
 
 
 def run_up(
-    argv: list[str],
+    argv: list[str] | None = None,
     run: Callable[[list[str]], subprocess.CompletedProcess[str]] = _default_run,
 ) -> int:
     """Start the crawl service in Docker and wait for /health."""
