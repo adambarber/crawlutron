@@ -29,6 +29,7 @@ from tests._async_harnesses import collected_loop_failures
 from tests._clocks import await_until
 from tests._extract_admission_harness import (
     BREACHED_DEADLINE,
+    NO_BUDGET_SECONDS,
     URL,
     await_extraction_quiescence,
     batch,
@@ -37,8 +38,10 @@ from tests._extract_admission_harness import (
     gated_client,
     pdf_client,
     pdf_patch,
+    probe_vacancy_after_a_withheld_refund,
     refuse_app_dns,
     saturate,
+    stubborn_quiescence_wait,
 )
 from tests._extract_stubs import fast_parse, stalled_parse
 from tests._fetcher_factories import MockResponse, scripted_transport_client
@@ -48,8 +51,6 @@ _SPIN = 100
 
 #: An acquire ceiling a parked wait crosses: the ceiling tests hold every slot in the gate.
 _SHORT_CEILING = "0.05"
-#: A probe reserves with no budget: it asks whether a slot is free now, so nothing waits.
-_NO_BUDGET_SECONDS = 0.0
 
 
 def _package_extractor_spy(calls: list[bytes]):
@@ -258,23 +259,7 @@ async def test_a_zero_in_flight_reading_does_not_prove_the_slots_came_back(monke
         )
         # Spend every slot the withheld refund did not: the gate's own door must then
         # refuse the next one, because a slot that was never refunded is not a free one.
-        spent: list[offload_mod.DocumentSlot] = []
-        try:
-            for _ in range(capacity - 1):
-                slot = await offload_mod.reserve_document_slot(_NO_BUDGET_SECONDS)
-                if slot is None:
-                    break
-                spent.append(slot)
-            assert len(spent) == capacity - 1, (
-                f"the gate refused a slot while its withheld refund was the only one spent: {spent!r}"
-            )
-            withheld = await offload_mod.reserve_document_slot(_NO_BUDGET_SECONDS)
-        finally:
-            for slot in spent:
-                slot.release()
-        assert withheld is None, "a withheld refund was reported as a free slot"
-        for slot in held:
-            original_release(slot)
+        await probe_vacancy_after_a_withheld_refund(held, original_release)
         await await_extraction_quiescence("the withheld refunds never reached the gate")
         with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("recovered")):
             assert await _time_out_capacity(capacity) == ["recovered"] * capacity, (
@@ -306,7 +291,7 @@ async def test_the_quiescence_wait_holds_while_a_refund_is_withheld(monkeypatch)
             registry=NamedRegistry("test:quiescence-wait", Count(1), Duration(1.0)),
             grace=Grace(1.0),
         )
-        waiter = scope.spawn_now(lambda: await_extraction_quiescence("the withheld refund reached the gate"))
+        waiter = scope.spawn_now(stubborn_quiescence_wait)
         try:
             await _spend_turns(lambda: waiter.task.done())
             assert not waiter.task.done(), (
@@ -324,6 +309,31 @@ async def test_the_quiescence_wait_holds_while_a_refund_is_withheld(monkeypatch)
                 )
         await finish(await_extraction_quiescence("the refunded gate never read quiet"), "the gate")
     assert loop_failures == [], f"an unhandled loop failure escaped the witness: {loop_failures!r}"
+
+
+async def test_a_failing_vacancy_probe_returns_every_slot_it_holds(monkeypatch):
+    """A probe that reds mid-way must not strand the refunds it shares with the gate."""
+    refuse_app_dns(monkeypatch)
+    held: list[offload_mod.DocumentSlot] = []
+    original_release = offload_mod.DocumentSlot.release
+
+    def hold(slot: offload_mod.DocumentSlot) -> None:
+        held.append(slot)
+
+    with patch.object(offload_mod.DocumentSlot, "release", hold):
+        with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("kept")):
+            assert await doc_mod.extract_document_text(canonical(URL)) == "kept"
+    # One slot goes to this test, so the probe's own count assert is the red it must survive.
+    extra = await offload_mod.reserve_document_slot(NO_BUDGET_SECONDS)
+    assert extra is not None, "the gate refused a slot beside one withheld refund"
+    try:
+        with pytest.raises(AssertionError, match="the gate refused a slot"):
+            await probe_vacancy_after_a_withheld_refund(held, original_release)
+    finally:
+        extra.release()
+    assert extraction_is_quiescent(), (
+        "a probe that failed mid-way stranded the withheld refunds it shares with the gate"
+    )
 
 
 async def test_a_parse_runs_on_the_extraction_pool_not_the_loop_default_executor(monkeypatch):

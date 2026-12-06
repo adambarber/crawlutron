@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import socket
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from unittest.mock import patch
 
+from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.transport import document as doc_mod
 from crawlutron.transport import extraction_offload as offload_mod
 from safe_url.process_state import owner_has_state
@@ -16,6 +17,7 @@ from tests._policy_factories import canonical
 
 __all__ = [
     "BREACHED_DEADLINE",
+    "NO_BUDGET_SECONDS",
     "URL",
     "await_extraction_quiescence",
     "batch",
@@ -24,13 +26,17 @@ __all__ = [
     "gated_client",
     "pdf_client",
     "pdf_patch",
+    "probe_vacancy_after_a_withheld_refund",
     "refuse_app_dns",
     "saturate",
+    "stubborn_quiescence_wait",
 ]
 
 URL = "http://example.com/sample.pdf"
 #: A deadline short enough to be crossed by a parse the test is still holding open.
 BREACHED_DEADLINE = 0.05
+#: A probe reserves with no budget: it asks whether a slot is free now, so nothing waits.
+NO_BUDGET_SECONDS = 0.0
 
 
 def refuse_app_dns(monkeypatch) -> None:
@@ -95,3 +101,53 @@ def extraction_is_quiescent() -> bool:
 async def await_extraction_quiescence(what: str) -> None:
     """Wait for the gate's own quiescence door, not the parse count that drops before a refund."""
     await await_until(extraction_is_quiescent, what)
+
+
+async def stubborn_quiescence_wait() -> None:
+    """A quiescence wait that survives the first cancel, then settles.
+
+    ``TaskScope.stop`` cancels before it waits, so a wait that dies on the first
+    cancel never witnesses a stop that refuses; this one swallows exactly one.
+    """
+    swallowed = False
+    while True:
+        try:
+            await await_extraction_quiescence("the withheld refund reached the gate")
+        except asyncio.CancelledError:
+            if swallowed:
+                raise
+            swallowed = True
+            continue
+        return
+
+
+async def probe_vacancy_after_a_withheld_refund(
+    held: list[offload_mod.DocumentSlot],
+    refund: Callable[[offload_mod.DocumentSlot], None],
+) -> None:
+    """Spend every slot the withheld refund did not, then give every slot back.
+
+    The refunds run in ``finally``: a red at either count assert must not strand
+    the slots this probe shares with every later extraction.
+    """
+    capacity = document_extraction_concurrency()
+    spent: list[offload_mod.DocumentSlot] = []
+    withheld: offload_mod.DocumentSlot | None = None
+    try:
+        for _ in range(capacity - 1):
+            slot = await offload_mod.reserve_document_slot(NO_BUDGET_SECONDS)
+            if slot is None:
+                break
+            spent.append(slot)
+        assert len(spent) == capacity - 1, (
+            f"the gate refused a slot while its withheld refund was the only one spent: {spent!r}"
+        )
+        withheld = await offload_mod.reserve_document_slot(NO_BUDGET_SECONDS)
+        assert withheld is None, "a withheld refund was reported as a free slot"
+    finally:
+        for slot in spent:
+            slot.release()
+        if withheld is not None:
+            withheld.release()
+        for slot in held:
+            refund(slot)
