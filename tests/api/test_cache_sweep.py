@@ -6,9 +6,20 @@ loop, and the lifespan starts and drains the maintenance task.
 import asyncio
 import inspect
 import os
+import pathlib
 
-from tests._clocks import advance_clock, arrange_clock
-from tests.chokepoint_paths import REPO_ROOT
+import pytest
+
+from crawlutron_admit import Count, Duration
+from tests._clocks import advance_clock, arrange_clock, await_until, bounded_join
+from tests._walk_primitives import clear_discovery_cache, discovered_files
+from tests.chokepoint_paths import APP_ROOT
+
+
+def _envelopes(root: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    """Json envelopes in a dir that CHANGES: the discovery memo is for a static tree."""
+    clear_discovery_cache()
+    return discovered_files(root, "*.json")
 
 
 class TestMaintenanceTick:
@@ -21,16 +32,16 @@ class TestMaintenanceTick:
 
         cache = ContentCache(tmp_path, clock=clock, max_total_bytes=None)
         cache.set("cold", {"v": 1}, ttl=10)
-        expired_path = cache.cache_dir / f"{cache.namespace}.{cache.make_key('cold')}.json"
         orphan = tmp_path / f".{cache.namespace}.junk.tmp"
         orphan.write_text("{}")
         os.utime(orphan, (0, 0))
+        assert len(_envelopes(tmp_path)) == 1, "one expired envelope must exist before the tick"
 
         advance_clock(times, now)
         removed = cache_maintenance_once(cache=cache)
 
-        assert removed >= 2, "the expired envelope and the orphan .tmp must both go"
-        assert not expired_path.exists()
+        assert removed == 2, "the expired envelope and the orphan .tmp must both go"
+        assert not _envelopes(tmp_path), "the expired envelope must leave the cache dir"
         assert not orphan.exists()
         # A live entry written at the current time survives the same tick.
         hot_key = cache.make_key("hot")
@@ -86,6 +97,63 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
             foreign = set(inspect.signature(seam).parameters) & {"now", "clock"}
             assert not foreign, f"{seam.__qualname__} accepts {sorted(foreign)}: a second clock domain"
 
+    @pytest.mark.parametrize(
+        ("ttls", "expected"),
+        [
+            pytest.param({"live.test": 600.0, "old.test": -1.0}, 1, id="one-live-one-expired"),
+            pytest.param({"live.test": 600.0, "warm.test": 600.0}, 2, id="all-live"),
+            pytest.param({}, 0, id="empty"),
+        ],
+    )
+    async def test_one_sweep_tick_purges_exactly_the_expired_robots_entries(
+        self, monkeypatch, tmp_path, ttls, expected
+    ):
+        """The shipped tick, not just the pass it calls: an epoch clock supplied by the
+        sweep purged every robots entry, silently disabling the cache.
+        """
+        from crawlutron.orchestration import engine
+        from crawlutron.safety.bounded_ttl import BoundedTTLCache
+        from crawlutron.service import cache_sweep
+        from crawlutron.transport.content_cache import ContentCache
+        from crawlutron.transport.robots import RobotsRules
+        from crawlutron.vocabulary.robots import RobotsSource
+        from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
+
+        times, clock = arrange_clock(start=5000.0)
+        robots = BoundedTTLCache[str, RobotsRules](max_entries=8, ttl=600.0, clock=clock)
+        monkeypatch.setattr(engine, "robots_cache", robots)
+        value = RobotsRules([], [], None, RobotsSource.unavailable)
+        for key, ttl in ttls.items():
+            robots.put(key, value, ttl=ttl)
+        assert len(robots) == len(ttls)
+
+        # The tick's start observable is the shared cache's expired envelope: only the
+        # shipped pass prunes it, so a tick that never ran cannot read as one that purged nothing.
+        content = ContentCache(tmp_path, clock=clock, max_total_bytes=None)
+        content.set("tick-witness", {"v": 1}, ttl=10)
+        assert len(_envelopes(tmp_path)) == 1, "the witness envelope must exist before the tick"
+        advance_clock(times, 100.0)
+        monkeypatch.setattr(cache_sweep, "shared_content_cache", lambda: content)
+
+        stop = asyncio.Event()
+        registry = NamedRegistry("sweep-tick", Count(1), Duration(1.0))
+        async with TaskScope.process(registry=registry, grace=Grace(10.0)) as scope:
+            handle = await scope.spawn(lambda: cache_sweep.sweep_cache_forever(stop, interval_seconds=60.0))
+            try:
+                await await_until(
+                    lambda: not _envelopes(tmp_path), "the sweep tick never pruned its envelope"
+                )
+            finally:
+                # The pass runs in a worker thread and prunes content before it purges robots;
+                # only joining it proves the purge landed, so the read cannot race the sibling.
+                await bounded_join(stop, handle.task)
+                await scope.stop(handle, Grace(10.0))
+
+        assert len(robots) == expected, f"one tick left {len(robots)} robots entries, expected {expected}"
+        for key, ttl in ttls.items():
+            if ttl > 0:
+                assert robots.get(key) is not None, f"the live entry {key!r} must survive the tick"
+
 
 class TestNamespaceCoverage:
     def test_production_constructs_exactly_one_content_cache(self):
@@ -95,11 +163,9 @@ class TestNamespaceCoverage:
         """
         import re
 
-        root = REPO_ROOT / "packages" / "core" / "src" / "crawlutron"
+        sources = discovered_files(APP_ROOT, "*.py", include_content=True)
         sites = [
-            str(p.relative_to(root))
-            for p in root.rglob("*.py")
-            if re.search(r"ContentCache\(", p.read_text(encoding="utf-8"))
+            str(p.relative_to(APP_ROOT)) for p, text in sources.items() if re.search(r"ContentCache\(", text)
         ]
         assert sites == ["transport/content_cache.py"], (
             f"new ContentCache construction site(s) {sites}: the maintenance "

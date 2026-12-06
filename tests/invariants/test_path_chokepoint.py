@@ -296,10 +296,21 @@ def _fs_sweep() -> list[str]:
     return out
 
 
+#: Raw-FS traversal ceiling, pinned AT the measured count: never raised, and a fall
+#: is re-pinned by the commit that earns it, so headroom cannot silently reappear.
+_FS_CEILING = 348
+
+
 def test_fs_traversal_sites_never_grow() -> None:
-    """Ceiling on raw-FS traversal sites; owner's follow-up drives it to zero."""
+    """Ceiling on raw-FS traversal sites, pinned at the measured count.
+
+    Equality both ways: a rise adds an offender, a fall means lower the pin.
+    """
     found = _fs_sweep()
-    assert len(found) <= 350, f"raw-FS traversal sites: {found[:8]}"
+    assert len(found) == _FS_CEILING, (
+        f"raw-FS traversal sites: measured {len(found)}, pinned {_FS_CEILING}; "
+        f"a rise is a new offender, a fall must lower the pin: {found[:8]}"
+    )
 
 
 def test_fs_traversal_detector_bites() -> None:
