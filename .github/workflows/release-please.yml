@@ -72,8 +72,9 @@ jobs:
           HEAD_BRANCH: ${{ fromJSON(steps.release.outputs.pr || '{}').headBranchName }}
         run: |
           set -euo pipefail
+          python3 -m scripts.render_release_pins
           uv lock
-          git add uv.lock
+          git add uv.lock SECURITY.md pyproject.toml 'packages/*/pyproject.toml' 'apps/*/pyproject.toml'
           if git diff --cached --quiet; then
             exit 0
           fi
