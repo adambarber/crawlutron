@@ -143,7 +143,7 @@ def test_only_discovered_sources_enter_the_graph(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(module_graph, "IMPORT_ROOTS", ((root, "crawlutron"),))
     monkeypatch.setattr(module_graph, "_MEMBERS", (tmp_path,))
     monkeypatch.setattr(module_graph, "_IMPORT_NAMES", {"crawlutron"})
-    monkeypatch.setattr("tests._walk_primitives.discovered_files", lambda _root, _pattern: (tracked,))
+    monkeypatch.setattr("scripts.walk_primitives.discovered_files", lambda _root, _pattern: (tracked,))
     modules, _importers = build_graph()
     assert "crawlutron.tracked" in modules
     assert "crawlutron.untracked" not in modules

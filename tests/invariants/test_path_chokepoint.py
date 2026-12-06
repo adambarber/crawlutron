@@ -225,6 +225,7 @@ def _is_fs_door(relative: str) -> bool:
     return (
         relative.startswith("tests/_walk_")
         or relative.startswith("tests/chokepoint_")
+        or relative == "scripts/walk_primitives.py"
         or relative == "utils/paths.py"
         or relative == "tests/invariants/test_path_chokepoint.py"
     )
@@ -256,7 +257,7 @@ def _fs_traversal(tree: ast.Module, path: pathlib.Path) -> list[str]:
         offender_at(
             path,
             node,
-            "raw filesystem traversal must go through tests._walk_primitives.discovered_files",
+            "raw filesystem traversal must go through scripts.walk_primitives.discovered_files",
         )
         for node in _fs_traversal_nodes(tree)
     ]

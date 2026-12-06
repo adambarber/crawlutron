@@ -16,7 +16,7 @@ from functools import cache
 from utils.paths import REPO_ROOT
 
 # Standalone ``make graph`` runs this file as a script: sys.path[0] is scripts/,
-# so put the repo root on the path to reach the ``tests._walk_primitives`` roots.
+# so put the repo root on the path to reach the ``utils.paths`` roots.
 _REPO_ROOT = REPO_ROOT
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -27,7 +27,7 @@ STDLIB = set(sys.stdlib_module_names)
 #: The ``(import-dir, import-name)`` roots under analysis, derived from each uv member's
 #: wheel ``packages`` truth (#906), so a layout move re-derives the roots, never a literal.
 def _derived_import_roots() -> tuple[tuple[pathlib.Path, str], ...]:
-    from tests._walk_primitives import import_roots
+    from utils.paths import import_roots
 
     pairs: set[tuple[pathlib.Path, str]] = set()
     for root in import_roots():
@@ -152,7 +152,7 @@ def _is_type_checking_guard(node: ast.If) -> bool:
 
 
 def build_graph() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    from tests._walk_primitives import discovered_files
+    from scripts.walk_primitives import discovered_files
 
     modules: dict[str, set[str]] = {}
     importers: dict[str, set[str]] = defaultdict(set)

@@ -13,8 +13,8 @@ import sys
 from functools import cache
 
 from scripts.doc_blocks import bounds_or_problem, fenced_body, replace_fenced_body
-from tests._walk_primitives import discovered_files, read_file_text
-from tests.chokepoint_paths import REPO_ROOT
+from scripts.walk_primitives import discovered_files, read_file_text
+from utils.paths import REPO_ROOT
 
 DOC = REPO_ROOT / "docs" / "architecture-ssrf.md"
 HEADER = "## Symbol index"

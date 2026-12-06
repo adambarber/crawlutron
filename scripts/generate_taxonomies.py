@@ -6,8 +6,8 @@ import argparse
 import ast
 import pathlib
 
-from tests._walk_primitives import discovered_files
-from tests.chokepoint_paths import REPO_ROOT
+from scripts.walk_primitives import discovered_files
+from utils.paths import REPO_ROOT
 
 _TAXONOMY = "packages/core/src/crawlutron/vocabulary/taxonomy.py"
 _STRATEGIES = "packages/core/src/crawlutron/vocabulary/strategies.py"

@@ -11,8 +11,8 @@ import sys
 from scripts.gen_gate_exemptions import render as render_exemptions
 from scripts.git_files import run_git
 from scripts.module_graph import build_graph, mermaid
-from tests._walk_primitives import read_file_text
-from tests.chokepoint_paths import REPO_ROOT
+from scripts.walk_primitives import read_file_text
+from utils.paths import REPO_ROOT
 
 _RENDERERS = {
     "docs/gate-exemption-live.md": render_exemptions,
