@@ -141,30 +141,17 @@ def budget_is_tight(budgets: dict[str, int], read: Metrics, *, subject: str) -> 
     return assertion_is_tight
 
 
-def collection_is_deterministic(
-    budgets: dict[str, int],
-    read: Metrics,
-    *,
-    subject: str,
-) -> Callable[[], None]:
-    """One door, one count: every metric must measure exactly the budget it declared.
+def collection_is_declared(budgets: dict[str, int], *, subject: str) -> Callable[[], None]:
+    """A budget table with no rows iterates nothing and is satisfied by silence (#1942).
 
-    A walk count can only restate itself, so the declared literal is the only independent
-    side; an empty table is refused, never silently satisfied (#1942).
+    Equality between a measurement and its declared literal is already the conjunction
+    of `budget_not_exceeded` and `budget_is_tight`, so only the empty-table refusal lives here.
     """
-    measurement, offenders = read
 
-    def assertion_is_deterministic() -> None:
+    def assertion_is_declared() -> None:
         assert budgets, f"{subject}: no budget rows, so nothing is measured -- the gate is hollow"
-        for metric in sorted(budgets):
-            shown = measurement(metric)
-            found = offenders(metric)
-            assert shown == budgets[metric], (
-                f"{subject}: {metric}: the measurement says {shown} and the declared "
-                f"budget says {budgets[metric]}; the walk lists {len(found)}"
-            )
 
-    return assertion_is_deterministic
+    return assertion_is_declared
 
 
 def collector_sees_the_whole_tree(

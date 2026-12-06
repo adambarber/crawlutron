@@ -19,7 +19,7 @@ from tests._ratchet import (
     _read,
     budget_is_tight,
     budget_not_exceeded,
-    collection_is_deterministic,
+    collection_is_declared,
     collector_sees_the_whole_tree,
     definition_counts,
     walk,
@@ -258,11 +258,7 @@ test_budget_is_not_exceeded = budget_not_exceeded(
     _BUDGETS, _read((measurement, offenders)), subject="metrics", remedy=_REMEDY
 )
 test_budget_is_tight = budget_is_tight(_BUDGETS, _read((measurement, offenders)), subject="metrics")
-test_collection_is_deterministic = collection_is_deterministic(
-    _BUDGETS,
-    _read((measurement, offenders)),
-    subject="metrics",
-)
+test_collection_is_declared = collection_is_declared(_BUDGETS, subject="metrics")
 
 
 def test_zero_long_blocks_in_app() -> None:
@@ -311,11 +307,7 @@ test_scripts_budget_is_not_exceeded = budget_not_exceeded(
 test_scripts_budget_is_tight = budget_is_tight(
     _SCRIPTS_BUDGETS, _read((scripts_measurement, scripts_offenders)), subject="scripts metrics"
 )
-test_scripts_collection_is_deterministic = collection_is_deterministic(
-    _SCRIPTS_BUDGETS,
-    _read((scripts_measurement, scripts_offenders)),
-    subject="scripts metrics",
-)
+test_scripts_collection_is_declared = collection_is_declared(_SCRIPTS_BUDGETS, subject="scripts metrics")
 
 
 #: The tests/ tie to the same ratchet pattern: the baseline is fixed at the first
@@ -336,11 +328,7 @@ test_tests_budget_is_not_exceeded = budget_not_exceeded(
 test_tests_budget_is_tight = budget_is_tight(
     _TESTS_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests metrics"
 )
-test_tests_collection_is_deterministic = collection_is_deterministic(
-    _TESTS_BUDGETS,
-    _read((suite_measurement, suite_offenders)),
-    subject="tests metrics",
-)
+test_tests_collection_is_declared = collection_is_declared(_TESTS_BUDGETS, subject="tests metrics")
 
 
 def test_the_scripts_budget_measurement_reaches_scripts() -> None:
