@@ -18,6 +18,7 @@ from crawlutron.transport.pooled_clients import safe_aclose
 from crawlutron.transport.render_page import RenderPage
 from crawlutron.transport.transport import Closeable
 from safe_url.normalized_url import NormalizedUrl
+from tests._async_harnesses import collected_loop_failures
 from tests._policy_factories import canonical
 
 
@@ -106,20 +107,10 @@ async def test_a_successful_stream_close_records_nothing():
 async def test_a_cancelled_stream_close_records_nothing():
     """N2: a cancelled close is not evidence -- the task.cancelled() guard."""
     clear_declined_closes()
-    loop = asyncio.get_running_loop()
-    previous_handler = loop.get_exception_handler()
-    captured: list[object] = []
-
-    def capture(_loop: object, context: object) -> None:
-        captured.append(context)
-
-    loop.set_exception_handler(capture)
-    try:
+    with collected_loop_failures() as captured:
         stream = _CancelledStream()
         release_stream_noblock(cast("Closeable", stream))
         await _drain()
-    finally:
-        loop.set_exception_handler(previous_handler)
     assert not captured, f"a cancelled close let task.exception() escape into the loop: {captured!r}"
     assert declined_closes() == {}, f"a cancelled close was recorded: {declined_closes()!r}"
 
