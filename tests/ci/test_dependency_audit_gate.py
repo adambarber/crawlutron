@@ -104,6 +104,21 @@ def test_one_name_pinned_twice_in_the_export_is_drift() -> None:
     assert lines[1] == "runtime-dep: the export pins both 1.0.0 and 2.0.0"
 
 
+def test_a_name_the_export_carries_but_the_lock_never_pins_is_drift() -> None:
+    """The closure is bidirectional: an unlocked export name was audited, but for nobody.
+
+    RED input: lock ``a``, export ``a`` plus ``z``, report carrying ``z`` -- CLEAN while
+    ``pinned is None`` was a skip. Mutant: restore the guarded compare and this row goes green.
+    """
+    marker, lines = verdict(
+        {"runtime-dep": "1.0.0"},
+        [("runtime-dep", "1.0.0", ""), ("unlocked-dep", "9.0.0", "")],
+        _report({"runtime-dep": [], "unlocked-dep": []}),
+    )
+    assert marker == CLOSURE_DRIFT
+    assert "unlocked-dep: exported, but the lock pins no such distribution" in lines
+
+
 def test_matching_versions_stay_clean() -> None:
     """The other side of drift: agreeing name and version pairs are the quiet case."""
     marker, lines = verdict(

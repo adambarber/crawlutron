@@ -125,10 +125,9 @@ def truncation(locked: Mapping[str, str], found: Iterable[Requirement]) -> list[
 
 
 def version_drift(locked: Mapping[str, str], found: Iterable[Requirement]) -> list[str]:
-    """Where the export's version disagrees with the lock's, or pins one name two ways.
+    """Where the export and the lock disagree in EITHER direction, closure included.
 
-    A name-only comparison cannot see an export that resolved a different version, and then
-    every advisory judged below is about a closure the lock does not describe.
+    An exported name the lock never pins is a distribution nobody reviewed, so ``None`` is drift.
     """
     exported: dict[str, str] = {}
     drifted: list[str] = []
@@ -140,7 +139,9 @@ def version_drift(locked: Mapping[str, str], found: Iterable[Requirement]) -> li
             drifted.append(f"{name}: the export pins both {seen} and {version}")
     for name in sorted(exported):
         pinned = locked.get(name)
-        if pinned is not None and pinned != exported[name]:
+        if pinned is None:
+            drifted.append(f"{name}: exported, but the lock pins no such distribution")
+        elif pinned != exported[name]:
             drifted.append(f"{name}: lock {pinned} != export {exported[name]}")
     return drifted
 
