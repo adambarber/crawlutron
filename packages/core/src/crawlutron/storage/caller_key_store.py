@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 from typing import Protocol
 
+from pydantic import ValidationError
+
 from crawlutron.models.caller_key import CallerKey
 from crawlutron.models.issued_key import IssuedKey
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
@@ -118,7 +120,7 @@ def _record_from_row(row: tuple) -> CallerKey | None:
             previous_hash=previous_hash or "",
             previous_rotated_at=previous_rotated_at or 0.0,
         )
-    except ValueError:
+    except ValidationError:
         return None
 
 

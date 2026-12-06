@@ -59,16 +59,20 @@ def test_an_unexpected_identity_field_is_refused_rather_than_dropped():
     assert error["type"] == "extra_forbidden"
 
 
-def test_a_quota_carried_past_validation_reads_as_unbounded_not_as_a_brick():
-    """model_copy/model_construct skip validation; readers must not brick on one."""
+def test_a_quota_carried_past_validation_is_refused_not_read_as_unbounded():
+    """model_copy/model_construct skip validation; a negative quota fails closed."""
     copied = CallerIdentity().model_copy(update={"max_pages": -1, "max_concurrency": -1})
     constructed = CallerIdentity.model_construct(max_pages=-1, max_concurrency=-1)
 
     assert (copied.max_pages, copied.max_concurrency) == (-1, -1)
     assert (constructed.max_pages, constructed.max_concurrency) == (-1, -1)
-    assert resolve_page_limit(copied, 0) == 0
-    check_page_quota(copied, 10_000)
-    check_concurrency_quota(copied, 10_000)
+    for forged in (copied, constructed):
+        with pytest.raises(ValueError):
+            resolve_page_limit(forged, 0)
+        with pytest.raises(ValueError):
+            check_page_quota(forged, 10_000)
+        with pytest.raises(ValueError):
+            check_concurrency_quota(forged, 10_000)
 
 
 def test_a_bounded_identity_caps_an_omitted_request_at_its_own_bound():

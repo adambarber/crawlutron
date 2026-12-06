@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
 
 
 def test_an_unbounded_concurrency_reserves_without_a_cap(tmp_path: Path) -> None:
-    """0 is the unbounded sentinel; a carried negative reads the same, never a brick."""
+    """0 is the no-cap sentinel and reserves nothing; a carried negative refuses."""
     db = tmp_path / "coord.db"
     store = CoordinationSyncSlotsStore(db)
     try:
-        for bound in (0, -1, 0):
-            assert store.reserve("test-caller", bound) is not None
+        assert store.reserve("test-caller", 0) == ""
+        with pytest.raises(ValueError):
+            store.reserve("test-caller", -1)
+        assert store.reserve("test-caller", 0) == ""
         assert store.count_active("test-caller") == 0
     finally:
         store.close()

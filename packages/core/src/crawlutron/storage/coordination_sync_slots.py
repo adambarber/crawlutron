@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 
+from crawlutron.models.quota_count import validated_quota
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.ids import new_sync_slot_id
 from crawlutron.storage.migrations.manifest import StoreSchema
@@ -37,7 +38,8 @@ class CoordinationSyncSlotsStore(CoordinationStore):
         The count, the stale purge, and the insert share one ``BEGIN IMMEDIATE``
         transaction, so SQLite's write lock is the cross-process admit mutex.
         """
-        if max_concurrency <= 0:
+        bound = validated_quota(max_concurrency)
+        if bound == 0:
             return ""
         stamp = time.time() if now is None else now
         slot_id = f"{caller_id}:{new_sync_slot_id()}"
@@ -52,7 +54,7 @@ class CoordinationSyncSlotsStore(CoordinationStore):
                     (caller_id,),
                 ).fetchone()
                 held = 0 if row is None else int(row[0])
-                if already_active + held >= max_concurrency:
+                if already_active + held >= bound:
                     return None
                 self._conn.execute(
                     "INSERT INTO coordination_sync_slots (caller_id, slot_id, reserved_at) VALUES (?, ?, ?)",

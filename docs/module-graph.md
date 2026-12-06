@@ -218,6 +218,7 @@ graph LR
     models_key_create_request --> pydantic
     models_key_rotate_request --> pydantic
     models_key_summary --> models_caller_key
+    models_key_summary --> models_quota_count
     models_key_summary --> pydantic
     models_literal_checked --> models_taxonomy
     models_literal_checked --> vocabulary_taxonomy
@@ -510,6 +511,7 @@ graph LR
     service_cache_sweep --> transport_content_cache
     service_caller_auth --> models_caller_identity
     service_caller_auth --> models_caller_key
+    service_caller_auth --> models_quota_count
     service_caller_auth --> service_errors
     service_caller_auth --> transport_cookie_jar
     service_caller_auth --> transport_request_profile
@@ -783,6 +785,7 @@ graph LR
     storage_caller_key_store --> storage_coordination_store
     storage_caller_key_store --> storage_migrations_manifest
     storage_caller_key_store --> storage_safe_db
+    storage_caller_key_store --> pydantic
     storage_coordination_cookies --> storage_coordination_store
     storage_coordination_cookies --> storage_migrations_manifest
     storage_coordination_cookies --> storage_safe_db
@@ -794,6 +797,7 @@ graph LR
     storage_coordination_store --> runtime_resource_budget
     storage_coordination_store --> storage_migrations_manifest
     storage_coordination_store --> storage_sqlite_store
+    storage_coordination_sync_slots --> models_quota_count
     storage_coordination_sync_slots --> storage_coordination_store
     storage_coordination_sync_slots --> storage_ids
     storage_coordination_sync_slots --> storage_migrations_manifest

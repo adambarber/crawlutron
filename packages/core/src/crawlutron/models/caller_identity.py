@@ -22,6 +22,6 @@ class CallerIdentity(BaseModel):
     caller_id: str = ""
     authenticated: bool = False
     # Validation rejects a negative; model_copy/model_construct bypass it,
-    # so readers treat a carried negative as 0 rather than as a brick.
+    # so a reader refuses a carried negative instead of reading it as unbounded.
     max_pages: QuotaCount = DEFAULT_ANONYMOUS_MAX_PAGES
     max_concurrency: QuotaCount = DEFAULT_ANONYMOUS_MAX_CONCURRENCY
