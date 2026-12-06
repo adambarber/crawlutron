@@ -9,14 +9,17 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from scripts.executables import BASH, require_executable
 from tests._gate_script_harness import gate_env
 from tests._subprocess_helpers import run_cmd
+from tests._walk_primitives import read_file_text
 from utils.paths import REPO_ROOT
 
 SCRIPT = REPO_ROOT / "scripts" / "ticket_arch_review.sh"
+PYTHON_SCRIPT = REPO_ROOT / "scripts" / "ticket_arch_review.py"
 ISSUE = "2009"
 PROJECTION = "body,comments"
 
@@ -165,6 +168,35 @@ STAR_BULLETS = (
     "## Architecture review\n\n* Reach: one module.\n* Design: one door.\n+ Walk-past: one revert.\n"
 )
 
+#: Reach is only NAMED by a heading that enumerates the labels, so it is never labelled.
+ENUMERATION_HEADING = (
+    "## Architecture review\n"
+    "\n"
+    "### Reach and design are below\n"
+    "\n"
+    "### Design\n"
+    "One door.\n"
+    "\n"
+    "### Walk-past\n"
+    "One revert.\n"
+    ""
+)
+
+#: Four leading spaces make a markdown code block, so these bullets are an example, not labels.
+INDENTED_CODE_BLOCK = (
+    "## Architecture review\n"
+    "\n"
+    "    - Reach: one module.\n"
+    "    - Design: one door.\n"
+    "    - Walk-past: one revert.\n"
+    ""
+)
+
+#: A list may nest a few spaces deep and still be a list; only four spaces start a code block.
+SHALLOW_INDENT_BULLETS = (
+    "## Architecture review\n\n - Reach: one module.\n  - Design: one door.\n   - Walk-past: one revert.\n"
+)
+
 PLURAL_HEADING = (
     "## Architectural reviews\n\n- Reach: one module.\n- Design: one door.\n- Walk-past: one revert.\n"
 )
@@ -200,24 +232,27 @@ def _record(body: str, *comments: str) -> str:
     return json.dumps({"body": body, "comments": [{"body": text} for text in comments]})
 
 
-# The shim answers only for EXACTLY ``$ARCH_ACCEPT`` as one word: a substring shim would
-# answer ``body`` for ``--json body,comments`` and greenwash the projection.
+# The shim answers ONLY the exact ``issue view <n> --json body,comments`` argv. A token-set
+# shim would answer ``issue view <n> body,comments`` (``--json`` dropped) and greenwash it.
 GH_SHIM = """#!/bin/sh
-for arg in "$@"; do
-  if [ "$arg" = "$ARCH_ACCEPT" ]; then
-    printf '%s' "$ARCH_PAYLOAD"
-    exit 0
-  fi
-done
-printf 'shim: argv has no exact %s\\n' "$ARCH_ACCEPT" >&2
-exit 1
+if [ "$#" -ne 5 ] || [ "$1" != "issue" ] || [ "$2" != "view" ] || [ "$3" != "$ARCH_ISSUE" ] ||
+   [ "$4" != "--json" ] || [ "$5" != "$ARCH_PROJECTION" ]; then
+  printf 'shim: argv is not issue view <n> --json <projection>\\n' >&2
+  exit 1
+fi
+printf '%s' "$ARCH_PAYLOAD"
 """
 
 
 def _run(
-    tmp_path: Path, payload: str | None = None, *, accept: str = PROJECTION, direct: bool = False
+    tmp_path: Path,
+    payload: str | None = None,
+    *,
+    projection: str = PROJECTION,
+    direct: bool = False,
+    script: Path = SCRIPT,
 ) -> subprocess.CompletedProcess[str]:
-    """Run the check against a gh shim serving ``payload`` for ``accept`` only."""
+    """Run the check against a gh shim serving ``payload`` for the exact argv only."""
     bindir = tmp_path / "bin"
     bindir.mkdir(parents=True)
     for name in ("dirname",):
@@ -227,12 +262,14 @@ def _run(
     gh.chmod(0o755)
     environment = gate_env(
         PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}",
-        ARCH_ACCEPT=accept,
+        ARCH_ISSUE=ISSUE,
+        ARCH_PROJECTION=projection,
         ARCH_PAYLOAD=payload or "",
+        PYTHON=sys.executable,
     )
     if direct:
-        return run_cmd([str(SCRIPT), ISSUE], cwd=tmp_path, env=environment)
-    return run_cmd([require_executable(BASH), str(SCRIPT), ISSUE], cwd=tmp_path, env=environment)
+        return run_cmd([str(script), ISSUE], cwd=tmp_path, env=environment)
+    return run_cmd([require_executable(BASH), str(script), ISSUE], cwd=tmp_path, env=environment)
 
 
 def _verdict(tmp_path: Path, body: str, *comments: str) -> subprocess.CompletedProcess[str]:
@@ -284,6 +321,27 @@ def test_a_bold_label_inside_a_deeper_heading_counts(tmp_path: Path) -> None:
 def test_star_and_plus_bullets_label_as_well_as_dashes(tmp_path: Path) -> None:
     """Markdown has three bullet marks; a review written with ``*`` or ``+`` is the same review."""
     completed = _verdict(tmp_path, STAR_BULLETS)
+    assert completed.returncode == 0, completed.stdout
+    assert "PASS: #2009" in completed.stdout, completed.stdout
+
+
+def test_an_enumeration_heading_labels_nothing(tmp_path: Path) -> None:
+    """``### Reach and design are below`` names the labels; it must not deliver Reach."""
+    completed = _verdict(tmp_path, ENUMERATION_HEADING)
+    assert completed.returncode == 1, completed.stdout
+    assert "missing required labels: Reach" in completed.stdout, completed.stdout
+
+
+def test_a_four_space_indented_bullet_is_a_code_block(tmp_path: Path) -> None:
+    """Four spaces is markdown's code block, so its bullets are an example, not labels."""
+    completed = _verdict(tmp_path, INDENTED_CODE_BLOCK)
+    assert completed.returncode == 1, completed.stdout
+    assert "missing required labels: Reach, Design, Walk-past" in completed.stdout, completed.stdout
+
+
+def test_a_shallow_indent_still_labels(tmp_path: Path) -> None:
+    """A list nested by up to three spaces is still a list; refusing it rejects the board."""
+    completed = _verdict(tmp_path, SHALLOW_INDENT_BULLETS)
     assert completed.returncode == 0, completed.stdout
     assert "PASS: #2009" in completed.stdout, completed.stdout
 
@@ -367,18 +425,33 @@ def test_a_missing_issue_reds_as_not_found(tmp_path: Path) -> None:
 
 
 def test_the_projection_asks_gh_for_the_body_and_comments(tmp_path: Path) -> None:
-    """Reviews land as comments; the shim answers ONLY for the exact ``body,comments`` token."""
+    """Reviews land as comments; the shim answers ONLY the exact ``--json body,comments`` argv."""
     completed = _run(tmp_path, _record(HEADED_REVIEW))
     assert completed.returncode == 0, completed.stdout
     assert "PASS: #2009" in completed.stdout, completed.stdout
 
 
+def test_a_gh_call_without_json_is_refused(tmp_path: Path) -> None:
+    """A script that drops ``--json`` gets no record, so it can never certify a review."""
+    source = read_file_text(SCRIPT)
+    mutant = source.replace("--json body,comments", "body,comments")
+    assert mutant != source, "the --json mutant did not apply"
+    library = tmp_path / "scripts"
+    library.mkdir()
+    (library / "ticket_arch_review.sh").write_text(mutant, encoding="utf-8")
+    (library / "ticket_arch_review.sh").chmod(0o755)
+    (library / "ticket_arch_review.py").write_text(read_file_text(PYTHON_SCRIPT), encoding="utf-8")
+    completed = _run(tmp_path, _record(HEADED_REVIEW), script=library / "ticket_arch_review.sh")
+    assert completed.returncode == 1, completed.stdout
+    assert "PASS" not in completed.stdout, completed.stdout
+
+
 def test_the_verdict_turns_on_the_arguments_the_script_passes(tmp_path: Path) -> None:
-    """One record, three argvs: only the real projection is answered, so only it can pass."""
+    """One record, three projections: only the real one is answered, so only it can pass."""
     record = _record(HEADED_REVIEW)
     real = _run(tmp_path / "real", record)
-    body_only = _run(tmp_path / "body", record, accept="body")
-    unknown = _run(tmp_path / "flag", record, accept="--text")
+    body_only = _run(tmp_path / "body", record, projection="body")
+    unknown = _run(tmp_path / "flag", record, projection="--text")
     assert real.returncode == 0, real.stdout
     for other in (body_only, unknown):
         assert other.returncode == 1, other.stdout

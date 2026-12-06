@@ -16,7 +16,8 @@ Verdict = tuple[int, tuple[str, ...]]
 
 _HEADING = re.compile(r"^(?P<level>#{1,6})\s+(?P<text>.*\S)\s*$")
 _REVIEW = re.compile(r"^architectur(?:e|al)[ \t]+review(?![a-z])", re.IGNORECASE)
-_LIST_LABEL = re.compile(r"^(?P<prefix>\s*[-*+]\s+)(?P<body>.*)$")
+#: A bullet's marker starts at 0-3 spaces; four or more is a markdown code block, not a label.
+_LIST_LABEL = re.compile(r"^(?P<prefix> {0,3}[-*+]\s+)(?P<body>.*)$")
 #: A bold label that opens a paragraph: ``**Reach.** ...`` is how most live reviews label.
 _PARAGRAPH_LABEL = re.compile(r"^\*\*(?P<label>[^*]{1,32}?)\*\*\s*(?P<rest>.*)$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
@@ -49,12 +50,6 @@ def _label_of(text: str) -> str | None:
         if words[0] == "".join(parts) and not _ENUMERATION.intersection(words[1:]):
             return label
     return None
-
-
-def _marks_label(line: str) -> bool:
-    """True when ``line`` is a same-level heading that names a required label."""
-    heading = _HEADING.match(line)
-    return bool(heading and _label_of(heading.group("text")))
 
 
 def parse_verdict(body: str) -> Verdict:
