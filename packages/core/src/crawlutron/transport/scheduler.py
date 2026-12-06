@@ -7,6 +7,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
+from crawlutron.runtime.logging_config import failure_extra
 from crawlutron.transport.scheduler_domain_state import DomainGate, DomainState
 from crawlutron.transport.scheduler_exceptions import CircuitBreakerOpen
 from crawlutron.transport.scheduler_pacing import (
@@ -67,6 +68,12 @@ _Result = TypeVar("_Result", bound=SchedulerResult)
 # The worker is parameterized on the job it accepts; the alias uses a bound
 # TypeVar because mypy cannot solve a contravariant one from a bare alias.
 SchedulerWorker = Callable[[_Job], Awaitable[_Result]]
+
+
+def _log_result_failure(error: BaseException, index: int, result: object) -> None:
+    """One backend failure: its index, the result's reported status, a masked traceback."""
+    status = getattr(result, "status", None)
+    logger.error("on_result_failed index=%s status=%s", index, status, extra=failure_extra(error))
 
 
 def _circuit_remaining(scheduler: DomainScheduler, domain: str) -> float:
@@ -355,10 +362,8 @@ class DomainScheduler:
                 return
             try:
                 await on_result(index, result)
-            except Exception:
-                logger.exception(
-                    "on_result_failed index=%s status=%s", index, getattr(result, "status", None)
-                )
+            except Exception as error:
+                _log_result_failure(error, index, result)
 
         async def run_one(job: _Job) -> None:
             """Drive one job to a delivered result; returns None or raises."""

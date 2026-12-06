@@ -248,7 +248,7 @@ class TestPoisonDegradesLoudly:
             "site_error reclassification must stay impossible to miss"
         )
         assert all(r.levelname == "WARNING" for r in warnings)
-        assert all(r.exc_info for r in warnings), "the swallowed exception must be logged"
+        assert all(getattr(r, "traceback", None) for r in warnings), "the swallowed exception is logged"
 
     def test_poison_error_field_carries_a_stable_marker(self):
         """Callers can tell 'we could not shape this' from a real site failure."""

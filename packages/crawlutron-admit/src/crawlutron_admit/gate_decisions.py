@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
+from crawlutron_admit.log_traceback import failure_extra
 from crawlutron_admit.policy import LaneSpec, PacingPolicy
 from crawlutron_admit.seams import Clock
 from crawlutron_admit.values import (
@@ -85,8 +86,8 @@ class SensingMixin:
                 warm = gauge.is_warm()
                 age = gauge.last_sample_age(now)
                 usage = gauge.read_usage()
-            except Exception:
-                self._gauge_failure(resource)
+            except Exception as error:
+                self._gauge_failure(resource, error)
                 warm = False
                 age = float("inf")
             stale = not warm and age > self._pacing.stale_bound.value
@@ -95,13 +96,13 @@ class SensingMixin:
             )
         return read
 
-    def _gauge_failure(self, _resource: ResourceId) -> None:
+    def _gauge_failure(self, _resource: ResourceId, error: BaseException) -> None:
         """A failing sensor is logged but never breaks admission."""
         with contextlib.suppress(Exception):
             _logger.warning(
                 "admission gauge %s failed; hard-saturated and marked stale",
                 _resource,
-                exc_info=True,
+                extra=failure_extra(error),
             )
 
     def _effective_scale(self, source: ScaleSource, readings: dict[ResourceId, _ResourceReading]) -> Scale:
@@ -137,9 +138,12 @@ class SensingMixin:
             return None
         try:
             return self._fresh_scale(LaneId.GENERAL, now)
-        except Exception:
+        except Exception as error:
             with contextlib.suppress(Exception):
-                _logger.warning("release decay sensing failed; ramp left unchanged", exc_info=True)
+                _logger.warning(
+                    "release decay sensing failed; ramp left unchanged",
+                    extra=failure_extra(error),
+                )
             return None
 
     def _scale_of(self, reading: _ResourceReading, limits: Limits) -> Ratio:

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from pydantic import ValidationError
 
 from crawlutron.models.json_value import JsonValue
+from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.service.error_rendering import MachineCode, redact_urls_in_text
 from crawlutron.service.errors import ValidationRefusal
 from crawlutron_mcp.constants import (
@@ -286,12 +287,13 @@ async def _dispatch_method(
 
 def _log_request_failure(method: JsonValue, request_id: int | str, exc: Exception) -> None:
     """Log one redacted record, traceback included, for an unhandled request exception."""
-    logger.exception(
+    logger.error(
         "mcp_request_failed",
         extra={
             "method": redact_urls_in_text(str(method)),
             "request_id": redact_urls_in_text(str(request_id)),
             "error_detail": redact_urls_in_text(str(exc)),
+            TRACEBACK: redact_traceback(exc),
         },
     )
 

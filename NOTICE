@@ -1,28 +1,7 @@
 crawlutron
-Copyright (c) 2024-2026 crawlutron contributors
+Copyright (c) 2026 Adam Barber
 
 This project is distributed under the MIT License; see LICENSE.
-
-
-ADAPTED WORK
-------------
-
-The classification-marker tuple approach in
-`packages/core/src/crawlutron/extraction/classify.py` is adapted from two
-MIT-licensed projects. Their copyright notices are reproduced here in
-compliance with those licenses.
-
-  maigret (MIT)
-  https://github.com/soxoj/maigret
-  Copyright (c) 2020-2026 Soxoj
-
-  cloudscraper (MIT)
-  https://github.com/VeNoMouS/cloudscraper
-  copyright (c) 2025 Zied Boughdir
-  Copyright (c) 2019 VeNoMouS
-  Copyright (c) 2015 Anorov
-
-Full license text for both: https://opensource.org/license/mit
 
 
 THIRD-PARTY DEPENDENCIES
@@ -33,17 +12,20 @@ declared dependency. None is vendored into this tree. Licenses are taken from
 each distribution's own metadata.
 
   MIT
-    beautifulsoup4, brotli, brotli-stubs, camoufox, charset-normalizer,
-    curl_cffi, fastapi, h2, jscpd, markdownify, markitdown, mypy, pdfplumber,
-    pre-commit, pydantic, pyright, pytest, pytest-randomly,
-    pytest-xdist, pyyaml, ruff
+    actionlint-py, basedpyright, brotli, brotli-stubs, camoufox,
+    charset-normalizer, curl_cffi, fastapi, h2, jscpd, mypy, pdfminer.six,
+    pre-commit, pydantic, pytest, pytest-cov, pytest-randomly,
+    pytest-timeout, pytest-xdist, pyyaml, ruff, shellcheck-py, vulture
 
   BSD-3-Clause
-    httpx, lxml, uvicorn
+    httpx, lxml, mutmut, uvicorn
 
   Apache-2.0
-    pytest-asyncio, yoyo-migrations, types-lxml, types-PyYAML,
-    types-regex
+    coverage, pytest-asyncio, twine, types-lxml, types-PyYAML, types-regex,
+    yoyo-migrations
+
+  Apache-2.0 OR BSD-2-Clause
+    packaging
 
   MPL-2.0
     publicsuffixlist

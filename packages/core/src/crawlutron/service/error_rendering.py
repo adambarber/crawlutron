@@ -13,7 +13,7 @@ from typing import cast
 from crawlutron.models.error_response import ErrorEnvelope
 from crawlutron.models.json_value import JsonValue
 from crawlutron.service.errors import DomainError
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.url_redaction import mask_urls_for_display, redact_urls_in_text
 
 
 class ErrorDoor(StrEnum):
@@ -83,6 +83,7 @@ __all__ = [
     "MachineCode",
     "RenderedError",
     "error_envelope",
+    "mask_urls_for_display",
     "redact_urls_in_text",
     "render_error",
 ]

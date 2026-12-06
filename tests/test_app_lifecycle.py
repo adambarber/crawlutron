@@ -349,3 +349,45 @@ class TestStoreShutdownClosesConnections:
             assert store is not None
             with pytest.raises(sqlite3.ProgrammingError):
                 store._conn.execute("SELECT 1")
+
+
+class TestAShutdownStepFailureIsRedacted:
+    """#1994: the raised error crosses uvicorn's lifespan handler unformatted, so it carries no
+    credential; the redacted traceback goes to the log record instead."""
+
+    async def test_a_failing_step_names_its_type_without_its_credential(self, caplog):
+        """A step's URL credential never rides the RuntimeError uvicorn renders to stderr."""
+        from crawlutron_rest import main as main_mod
+
+        async def _explode() -> None:
+            raise RuntimeError("https://u:hunter2@h/ then connection reset by peer")
+
+        async def _fine() -> None:
+            return None
+
+        with caplog.at_level(logging.WARNING, logger="crawlutron_rest.main"):
+            with pytest.raises(RuntimeError) as raised:
+                await main_mod.run_shutdown_steps([("close_app_stores", _explode), ("browser_pool", _fine)])
+
+        message = str(raised.value)
+        assert "hunter2" not in message, message
+        assert "close_app_stores" in message, message
+        assert message.endswith("close_app_stores: RuntimeError"), message
+        assert "connection reset" not in message, f"the exception's text must not ride the message: {message}"
+        assert "Traceback (most recent call last)" not in message, message
+        tracebacks = [record.traceback for record in caplog.records if hasattr(record, "traceback")]
+        assert tracebacks, "the redacted traceback must reach the log record, not the raised error"
+        assert "hunter2" not in tracebacks[0], tracebacks[0]
+        assert "Traceback (most recent call last)" in tracebacks[0], tracebacks[0]
+        assert "connection reset by peer" in tracebacks[0], "the detail belongs in the log record"
+
+    async def test_a_clean_shutdown_raises_and_warns_nothing(self, caplog):
+        """QUIET row: a step that succeeds is silent, so the fix cannot turn shutdown noisy."""
+        from crawlutron_rest import main as main_mod
+
+        async def _fine() -> None:
+            return None
+
+        with caplog.at_level(logging.WARNING, logger="crawlutron_rest.main"):
+            await main_mod.run_shutdown_steps([("browser_pool", _fine)])
+        assert not [record for record in caplog.records if "shutdown" in record.getMessage()]

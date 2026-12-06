@@ -579,6 +579,7 @@ graph LR
     service_job_liveness --> storage_job_store
     service_job_liveness --> task_scope
     service_job_recovery --> config_settings
+    service_job_recovery --> runtime_logging_config
     service_job_recovery --> service_job_lifecycle
     service_job_recovery --> storage_job_store
     service_job_recovery --> storage_safe_db
@@ -682,6 +683,7 @@ graph LR
     service_response_shaping --> models_result_record
     service_response_shaping --> models_unified_crawl_response
     service_response_shaping --> models_unified_crawl_result
+    service_response_shaping --> runtime_logging_config
     service_response_shaping --> service_unified_shaping
     service_response_shaping --> vocabulary_taxonomy
     service_response_shaping --> host_policy
@@ -714,6 +716,7 @@ graph LR
     service_store_bootstrap --> storage_result_store
     service_store_bootstrap --> storage_watch_store
     service_store_bootstrap --> host_policy
+    service_sweep_loop --> runtime_logging_config
     service_unified_shaping --> delta
     service_unified_shaping --> models_classification_evidence
     service_unified_shaping --> models_content_validators
@@ -751,6 +754,7 @@ graph LR
     service_watch_sweep --> models_fetch_validators
     service_watch_sweep --> models_watch_announcement
     service_watch_sweep --> models_watch_state
+    service_watch_sweep --> runtime_logging_config
     service_watch_sweep --> service_caller_auth
     service_watch_sweep --> service_crawl_executor
     service_watch_sweep --> service_errors
@@ -943,6 +947,7 @@ graph LR
     transport_browser_driver --> models_browser_launch_failed
     transport_browser_driver --> models_browser_profile_record
     transport_browser_driver --> models_screenshot_diagnostics
+    transport_browser_driver --> runtime_logging_config
     transport_browser_driver --> transport_driver_config
     transport_browser_driver --> transport_driver_pages
     transport_browser_driver --> transport_egress_proxy_runtime
@@ -1257,6 +1262,7 @@ graph LR
     transport_robots --> host_policy
     transport_robots --> normalized_url
     transport_robots_parse --> vocabulary_identity
+    transport_scheduler --> runtime_logging_config
     transport_scheduler --> transport_scheduler_domain_state
     transport_scheduler --> transport_scheduler_exceptions
     transport_scheduler --> transport_scheduler_pacing
@@ -1283,6 +1289,7 @@ graph LR
     gate --> policy
     gate --> seams
     gate --> values
+    gate_decisions --> log_traceback
     gate_decisions --> policy
     gate_decisions --> seams
     gate_decisions --> values
@@ -1295,6 +1302,7 @@ graph LR
     sensing_pressure_gates --> sensing_pressure_memory
     sensing_pressure_gates --> sensing_pressure_probes
     sensing_pressure_memory --> sensing_cgroup_sense
+    sensing_pressure_probes --> log_traceback
     sensing_pressure_probes --> sensing_cgroup_sense
     task_scope --> values
     crawlutron_cli___main__ --> console
@@ -1337,7 +1345,6 @@ graph LR
     html_dom --> url_redaction
     html_forms_frames --> html_dom
     html_forms_frames --> limits
-    html_forms_frames --> secret_name_opinion
     html_forms_frames --> url_redaction
     html_links --> _html_common
     html_links --> limits
@@ -1381,7 +1388,6 @@ graph LR
     text_format --> lxml
     text_format --> safe_regex
     url_carrier --> normalized_url
-    url_carrier --> secret_name_opinion
     url_carrier --> url_redaction
     xpath_eval --> html_dom
     xpath_eval --> xpath_select
@@ -1453,6 +1459,7 @@ graph LR
     registry --> handlers
     registry --> pydantic
     crawlutron_mcp_server --> models_json_value
+    crawlutron_mcp_server --> runtime_logging_config
     crawlutron_mcp_server --> service_error_rendering
     crawlutron_mcp_server --> service_errors
     crawlutron_mcp_server --> constants
@@ -1566,6 +1573,7 @@ graph LR
     api_exceptions --> discovery_links
     api_exceptions --> models_error_response
     api_exceptions --> models_json_value
+    api_exceptions --> runtime_logging_config
     api_exceptions --> service_error_rendering
     api_exceptions --> service_errors
     api_exceptions --> storage_ids

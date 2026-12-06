@@ -118,7 +118,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # bounded-regex door entry point; surface grows by one symbol.
     "packages/safe-url/src/safe_url/safe_regex.py": (8, 3),
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
-    "packages/safe-url/src/safe_url/url_redaction.py": (4, 4),
+    # #1995: mask_urls_for_display is the caller-visible door's own name, separate from the
+    # log door, so a terminal/body sink cannot reach a formatter-only escape switch.
+    "packages/safe-url/src/safe_url/url_redaction.py": (5, 5),
     # #1951: one secret-name opinion shared by the log door and the caller-visible door;
     # the roster, the segmentation and the sink enum live here, nowhere else.
     "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),
@@ -308,7 +310,12 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/robots_parse.py": (6, 6),
     "packages/core/src/crawlutron/orchestration/strategy_chain.py": (4, 2),
     "packages/core/src/crawlutron/runtime/worker_dispatch.py": (1, 1),
-    "packages/core/src/crawlutron/runtime/logging_config.py": (1, 1),
+    # #1995: the one traceback door: TRACEBACK, redact_traceback, and failure_extra (the
+    # extras builder a sink with fields uses), never a raw exc_info tuple on the record.
+    "packages/core/src/crawlutron/runtime/logging_config.py": (4, 3),
+    # #1995: the admission kernel's traceback field. It declares no dependencies and sits below
+    # core, so it cannot call safe_url's URL door; the string extra is still never a raw tuple.
+    "packages/crawlutron-admit/src/crawlutron_admit/log_traceback.py": (2, 1),
     # #1649: admission sizing stopped re-exporting the derivation; the widths moved
     # to resource_budget, so this owner's declared surface shrank.
     "packages/core/src/crawlutron/runtime/pressure_sizing.py": (10, 8),

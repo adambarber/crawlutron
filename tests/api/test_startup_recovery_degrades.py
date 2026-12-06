@@ -56,7 +56,8 @@ async def test_a_recovery_failure_boots_the_service_degraded(monkeypatch, tmp_pa
         if record.getMessage() == "startup_recovery_failed_service_starts_degraded"
     ]
     assert failed, "the recovery failure is logged"
-    assert failed[0].exc_info is not None, "the log carries the traceback"
+    assert failed[0].exc_info is None, "a raw exc_info tuple is the barrier leak (#1995)"
+    assert "Traceback (most recent call last):" in vars(failed[0])["traceback"], "the log has it"
 
 
 async def test_a_successful_recovery_returns_its_started_count(tmp_path):

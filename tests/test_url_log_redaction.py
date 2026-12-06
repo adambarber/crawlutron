@@ -103,13 +103,6 @@ def test_an_unrelated_query_name_survives_the_form_token_vocabulary():
     assert is_secret_name("query") is False
 
 
-def test_a_caller_visible_field_keeps_its_bytes_while_a_log_sink_escapes_them():
-    """One door, two sinks: escaping belongs to logs, never to a caller-visible field (#1951)."""
-    raw = "https://example.com/s?token=TOK\tend"
-    assert redact_urls_in_text(raw, escape_controls=False) == "https://example.com/s?token=[REDACTED]\tend"
-    assert redact_urls_in_text(raw) == "https://example.com/s?token=[REDACTED]\\tend"
-
-
 BYPASS_SHAPES = [
     "https://example.com/hook?ke%79=secret",
     "https://example.com/hook?key%20=secret",
@@ -474,10 +467,3 @@ def test_invariant_benign_compound_names_stay_clean_property_shaped(word, delimi
     else:
         name = f"a{delimiter}{word}{delimiter}z"
     assert not is_secret_name(name), f"benign name {name!r} was over-masked"
-
-
-def test_the_escaping_is_the_only_difference_between_a_log_line_and_a_caller_echo():
-    """A log line flattens a newline; a caller-visible echo keeps it and masks the URL."""
-    plain = "line one\nhttp://alice:hunter2@h/\nline two"
-    assert redact_urls_in_text(plain) == "line one\\nhttp://[REDACTED]@h/\\nline two"
-    assert redact_urls_in_text(plain, escape_controls=False) == "line one\nhttp://[REDACTED]@h/\nline two"

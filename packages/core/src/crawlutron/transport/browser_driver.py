@@ -18,6 +18,7 @@ from crawlutron.config.env import get_env_int
 from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
+from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.transport.driver_config import (
     ACTION_WAIT_MS,
     LAZY_SCROLL_DELAY_SECONDS,
@@ -321,10 +322,10 @@ class BrowserDriver:
             return
         try:
             await cm.__aexit__(None, None, None)
-        except Exception:
+        except Exception as error:
             # The handle stays set: release was not completed, and the caller's
             # next close (or shutdown) is the only thing that can still reach it.
-            logger.warning("browser_release_failed", exc_info=True)
+            logger.warning("browser_release_failed", extra={TRACEBACK: redact_traceback(error)})
             return
         except BaseException:
             # Cancellation is not a completed close; re-raise with the handles intact.

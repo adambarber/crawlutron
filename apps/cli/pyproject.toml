@@ -9,6 +9,8 @@ description = "The Crawlutron CLI app: owns the crawl console script"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Adam Barber" }]
 dependencies = [
     # The CLI is a thin HTTP client for the service; it imports httpx directly
     # rather than borrowing the SDK's copy, so the pin is declared here.

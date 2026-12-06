@@ -8,6 +8,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 
+from crawlutron_admit.log_traceback import failure_extra
 from crawlutron_admit.sensing.cgroup_sense import read_int, read_text
 
 _logger = logging.getLogger(__name__)
@@ -91,14 +92,14 @@ class LoopLagProbe:
                     self._lag = self._lag * (1.0 - self._smoothing) + lag * self._smoothing
             except asyncio.CancelledError:
                 return
-            except Exception:
+            except Exception as error:
                 # A raising tick must never read as full health or kill the sensor:
                 # keep last-good lag, count the fault, let the next tick re-attempt.
                 self._faults += 1
                 if self._faults == 1:
                     _logger.warning(
                         "loop-lag probe tick raised; retaining last-good lag and retrying",
-                        exc_info=True,
+                        extra=failure_extra(error),
                     )
 
     def get(self) -> float:

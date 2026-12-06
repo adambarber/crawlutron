@@ -15,7 +15,7 @@ from crawlutron_extract.html_tables import TableCollector
 from crawlutron_extract.html_text import TextSink
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
-from safe_url.url_redaction import NameSink, redact_urls_in_text, redacted_marker
+from safe_url.url_redaction import mask_urls_for_display, redacted_marker
 
 __all__ = ["extract_html"]
 
@@ -77,9 +77,7 @@ def _carried_srcdoc(srcdoc: str, flags: list[str]) -> str:
     """The sub-document a frame row may carry: masked, or the marker when it withheld."""
     if "form_value_withheld" in flags:
         return redacted_marker()
-    return redact_urls_in_text(
-        srcdoc, escape_controls=False, keep_fragment=True, sink=NameSink.CALLER_VISIBLE
-    )
+    return mask_urls_for_display(srcdoc, keep_fragment=True)
 
 
 class _HTMLExtractor(html_parser.HTMLParser):

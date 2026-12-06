@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -29,6 +30,17 @@ def _steps(job: object) -> list[dict[str, object]]:
 def test_dependency_review_config_is_tracked() -> None:
     """The dependency-review config file must be tracked in the tree."""
     assert CONFIG_PATH.is_file()
+
+
+def test_the_review_comment_matches_the_audit_job_export() -> None:
+    """The config's prose and the audit job are one claim; an edit to either side reds here.
+
+    It once said ``uv export --no-dev`` while the job exports ``--all-extras`` (#1994).
+    """
+    prose = read_file_text(CONFIG_PATH)
+    assert "--no-dev" not in prose, "the audit job exports --all-extras; the comment must not claim otherwise"
+    commands = "\n".join(str(step.get("run", "")) for step in _steps(_workflow_jobs()["audit"]))
+    assert "uv export --frozen --all-extras" in commands, "the audit job lost its whole-closure export"
 
 
 def test_real_pkdf2_execution_uses_the_shared_door() -> None:

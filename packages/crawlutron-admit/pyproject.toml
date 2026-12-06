@@ -9,6 +9,8 @@ description = "Resource-adaptive paced admission: typed lanes, leases, floor law
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Adam Barber" }]
 dependencies = []
 
 [tool.hatch.build.targets.wheel]

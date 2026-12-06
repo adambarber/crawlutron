@@ -16,7 +16,7 @@ import httpx
 from crawlutron.console import resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
-from crawlutron.service.error_rendering import redact_urls_in_text
+from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
 
 from .client import CrawlClient, CrawlClientError
 from .output import _BufferlessSinkError, write_bytes
@@ -252,7 +252,7 @@ def _handle_status(code: int, response: httpx.Response) -> int:
     Verbatim per #1947, except a URL span, whose credential never reaches the terminal."""
     # surrogateescape round-trips invalid UTF-8; escaping off keeps every control byte.
     echoed = _read_body(response).decode("utf-8", errors="surrogateescape")
-    _report(redact_urls_in_text(echoed, escape_controls=False).encode("utf-8", errors="surrogateescape"))
+    _report(mask_urls_for_display(echoed).encode("utf-8", errors="surrogateescape"))
     if 400 <= code < 500:
         return EXIT_USAGE
     return EXIT_SERVER_OR_TRANSPORT
