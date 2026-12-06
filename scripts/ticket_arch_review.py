@@ -21,9 +21,6 @@ _LIST_LABEL = re.compile(r"^(?P<prefix> {0,3}[-*+]\s+)(?P<body>.*)$")
 #: A bold label that opens a paragraph: ``**Reach.** ...`` is how most live reviews label.
 _PARAGRAPH_LABEL = re.compile(r"^\*\*(?P<label>[^*]{1,32}?)\*\*\s*(?P<rest>.*)$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
-#: Words that mark an enumeration of the labels in prose, so a line that carries one after
-#: the leading label is a sentence about the review rather than a label of it.
-_ENUMERATION = frozenset({"and", "or", "vs", "reach", "design", "walk", "past"})
 
 
 def missing_labels(labels: tuple[str, ...]) -> tuple[str, ...]:
@@ -45,9 +42,13 @@ def _label_of(text: str) -> str | None:
     words = [word for word in (_canonical(token) for token in text.split(":", 1)[0].split()) if word]
     if not words:
         return None
+    enumerated = {"and", "or", "vs"}
+    for required in REQUIRED:
+        pieces = [piece for piece in (_canonical(p) for p in re.split(r"[\s-]+", required)) if piece]
+        enumerated.update((*pieces, "".join(pieces)))
     for label in REQUIRED:
         parts = [part for part in (_canonical(piece) for piece in re.split(r"[\s-]+", label))]
-        if words[0] == "".join(parts) and not _ENUMERATION.intersection(words[1:]):
+        if words[0] == "".join(parts) and not enumerated.intersection(words[1:]):
             return label
     return None
 

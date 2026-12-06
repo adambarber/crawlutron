@@ -182,6 +182,9 @@ ENUMERATION_HEADING = (
     ""
 )
 
+#: ``Walk-past`` canonicalises to one token, so a heading naming it second enumerates too.
+WALKPAST_ENUMERATION_HEADING = "## Architecture review\n\n### Reach walk-past\n\n### Design\nOne door.\n"
+
 #: Four leading spaces make a markdown code block, so these bullets are an example, not labels.
 INDENTED_CODE_BLOCK = (
     "## Architecture review\n"
@@ -330,6 +333,13 @@ def test_an_enumeration_heading_labels_nothing(tmp_path: Path) -> None:
     completed = _verdict(tmp_path, ENUMERATION_HEADING)
     assert completed.returncode == 1, completed.stdout
     assert "missing required labels: Reach" in completed.stdout, completed.stdout
+
+
+def test_a_walkpast_enumeration_heading_labels_nothing(tmp_path: Path) -> None:
+    """``### Reach walk-past`` names two labels; the fused second token must not slip past."""
+    completed = _verdict(tmp_path, WALKPAST_ENUMERATION_HEADING)
+    assert completed.returncode == 1, completed.stdout
+    assert "missing required labels: Reach, Walk-past" in completed.stdout, completed.stdout
 
 
 def test_a_four_space_indented_bullet_is_a_code_block(tmp_path: Path) -> None:
