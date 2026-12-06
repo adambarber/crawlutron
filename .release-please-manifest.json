@@ -1,5 +1,5 @@
 {
-  ".": "0.6.0",
+  ".": "0.6.1",
   "packages/core": "0.6.0",
   "packages/crawlutron-admit": "0.2.0",
   "packages/extract": "0.6.0",

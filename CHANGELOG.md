@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/adambarber/crawlutron/compare/crawlutron-v0.6.0...crawlutron-v0.6.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **admission:** document-slot witness hardening ([#2004](https://github.com/adambarber/crawlutron/issues/2004)) ([#2027](https://github.com/adambarber/crawlutron/issues/2027)) ([b9ec7c6](https://github.com/adambarber/crawlutron/commit/b9ec7c6159739ef0d0121da4c6074b6894a69ff0))
+
 ## [0.6.0](https://github.com/adambarber/crawlutron/compare/crawlutron-v0.5.2...crawlutron-v0.6.0) (2026-12-06)
 
 
