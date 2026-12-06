@@ -1,0 +1,7 @@
+name: adambarber/crawlutron-log-redaction
+version: 0.0.0
+library: true
+extensionTargets:
+  codeql/python-all: "*"
+dataExtensions:
+  - models/*.model.yml
