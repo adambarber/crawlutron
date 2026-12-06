@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import gc
+import inspect
 import io
 
 import pytest
@@ -66,7 +67,7 @@ async def _drain_bounded() -> None:
     from tests._async_harnesses import _drain_running_crawls
 
     try:
-        await asyncio.wait_for(_drain_running_crawls(guard=0.05), timeout=HANG_GUARD_SECONDS)
+        await asyncio.wait_for(_drain_running_crawls(), timeout=HANG_GUARD_SECONDS)
     except TimeoutError as exc:
         raise AssertionError(
             f"the drain never returned within {HANG_GUARD_SECONDS}s: it is not cancelling"
@@ -75,29 +76,40 @@ async def _drain_bounded() -> None:
 
 
 async def _retire(job_id: str, task: asyncio.Task[object]) -> None:
-    """Retire the crawl through the lifecycle door, delivering the exact cancellations
-    the arrangement swallows: the count ends it, never a wall-clock window."""
+    """Retire the crawl through the tracked-task door, then join it by name.
+
+    Teardown runs after the row is terminal, so an assertion the task died of is
+    reported by name instead of vanishing into a suppressed join (#1492 review).
+    """
+    from tests._async_harnesses import settle_reporting
+
     for _ in range(_STUBBORN_CANCELS):
         if task.done():
-            return
+            break
         job_lifecycle.cancel_job_task(job_id)
         await asyncio.sleep(0)
-    with contextlib.suppress(asyncio.CancelledError, Exception):
-        await task
+    joined = await settle_reporting(task, f"crawl task for {job_id}", timeout=HANG_GUARD_SECONDS)
+    if joined is not None:
+        raise AssertionError(joined)
 
 
 def _retire_on_loop(loop: asyncio.AbstractEventLoop, job_id: str, live: asyncio.Task[object] | None) -> None:
     """Teardown for the foreign-loop test: deliver the swallowed cancellations, then
-    await under the hang guard so a red run releases its task."""
+    join under the hang guard so a red run releases its task."""
     if live is None:
         return
+    from tests._async_harnesses import settle_reporting
+
     for _ in range(_STUBBORN_CANCELS):
         if live.done():
-            return
+            break
         job_lifecycle.cancel_job_task(job_id)
         loop.run_until_complete(asyncio.sleep(0))
-    with contextlib.suppress(asyncio.CancelledError, Exception):
-        loop.run_until_complete(asyncio.wait_for(live, timeout=HANG_GUARD_SECONDS))
+    joined = loop.run_until_complete(
+        settle_reporting(live, f"crawl task for {job_id}", timeout=HANG_GUARD_SECONDS)
+    )
+    if joined is not None:
+        raise AssertionError(joined)
 
 
 async def test_drain_cancels_and_awaits_the_live_task():
@@ -204,7 +216,7 @@ def test_loop_teardown_has_no_pending_task_after_drain():
     assert not left_pending, "the drain left the crawl task pending at loop teardown"
 
 
-async def _drain_reports_outlived(**kwargs) -> AssertionError:
+async def _drain_reports_outlived() -> AssertionError:
     """The failure the drain raises for a task it cannot stop, under the hang guard.
 
     A hang-guard timeout is a DIFFERENT outcome and is never accepted here: accepting
@@ -213,7 +225,7 @@ async def _drain_reports_outlived(**kwargs) -> AssertionError:
     from tests._async_harnesses import _drain_running_crawls
 
     try:
-        await asyncio.wait_for(_drain_running_crawls(**kwargs), timeout=HANG_GUARD_SECONDS)
+        await asyncio.wait_for(_drain_running_crawls(), timeout=HANG_GUARD_SECONDS)
     except TimeoutError as exc:
         raise AssertionError("the drain hit the hang guard, so the outlived report is unreachable") from exc
     except AssertionError as exc:
@@ -221,18 +233,20 @@ async def _drain_reports_outlived(**kwargs) -> AssertionError:
     raise AssertionError("the drain returned normally and reported nothing")
 
 
-def test_the_outlived_report_fits_inside_the_hang_guard():
-    """The windows ADD UP, per drain and not per job, so the report stays reachable.
+def test_the_drain_declares_no_settle_window():
+    """The drain owns ONE window: there is no wait-then-write phase to name.
 
-    With a per-job budget the worst case grows with every stuck row, which is how a
-    ten-second settle made the outlived message dead code behind a five-second guard.
+    The retire window is the only window the drain spends, and it must stay inside the
+    hang guard so a stuck crawl never hides behind a timeout instead of its report.
     """
-    from tests._async_harnesses import DRAIN_GUARD_SECONDS, DRAIN_RETIRE_SECONDS
+    from tests._async_harnesses import DRAIN_RETIRE_SECONDS, _drain_running_crawls
 
-    worst_case = DRAIN_GUARD_SECONDS + DRAIN_RETIRE_SECONDS
-    assert worst_case < HANG_GUARD_SECONDS, (
-        "the drain's worst case is shared across every job and must stay inside the"
-        f" hang guard: {worst_case}s >= {HANG_GUARD_SECONDS}s"
+    assert DRAIN_RETIRE_SECONDS < HANG_GUARD_SECONDS, (
+        f"the drain's window must stay inside the hang guard: {DRAIN_RETIRE_SECONDS}s"
+        f" >= {HANG_GUARD_SECONDS}s"
+    )
+    assert "guard" not in inspect.signature(_drain_running_crawls).parameters, (
+        "the drain takes no settle window: a single-read guard implied a wait that never ran"
     )
 
 
@@ -349,34 +363,74 @@ class _Fatal(BaseException):
     """
 
 
-def _fatal_factory(started: asyncio.Event):
-    """A crawl that dies of a ``BaseException`` when its cancel arrives."""
+def _dying_factory(started: asyncio.Event, failure: BaseException):
+    """A crawl that dies of ``failure`` when its cancel arrives."""
 
-    async def fatal_crawl():
+    async def dying_crawl():
         started.set()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
-            raise _Fatal("the crawl died while shutting down") from None
+            raise failure from None
 
-    return fatal_crawl
+    return dying_crawl
+
+
+async def _plant_dying(job_id: str, failure: BaseException) -> None:
+    """Plant a crawl that dies of ``failure`` when the drain's cancel arrives."""
+    started = asyncio.Event()
+    job_lifecycle.start_tracked_task(job_id, _dying_factory(started, failure))
+    await await_signalled(started, "the dying crawl to start running")
+
+
+async def test_a_failing_crawl_assertion_surfaces_instead_of_a_timeout(monkeypatch):
+    """A crawl that dies of an AssertionError is a verdict, never a silent settle.
+
+    The fallthrough swallowed the retired task's outcome, so a failed assertion inside
+    the crawl read as a clean retire; it must surface as the AssertionError it is.
+    """
+    job_id = _hanging_row("https://drain-assertion.test/")
+    await _plant_dying(job_id, AssertionError("the crawl's own assertion"))
+    _refusing_door(monkeypatch)
+    try:
+        with pytest.raises(AssertionError, match=r"died of AssertionError: the crawl's own assertion"):
+            await _drain_bounded()
+    finally:
+        from tests._async_harnesses import _drain_running_crawls
+
+        await _drain_running_crawls()
+
+
+async def test_a_governed_stop_reports_the_crawls_own_failure():
+    """The door suppresses the retired task's outcome, so the drain reads it itself.
+
+    A door stop that swallowed an AssertionError would report a broken crawl as a
+    clean retire; the assertion must still be the failure the test sees.
+    """
+    job_id = _hanging_row("https://drain-door-assertion.test/")
+    await _plant_dying(job_id, AssertionError("the door retired a broken crawl"))
+    try:
+        with pytest.raises(AssertionError, match="the door retired a broken crawl"):
+            await _drain_bounded()
+    finally:
+        from tests._async_harnesses import _drain_running_crawls
+
+        await _drain_running_crawls()
 
 
 async def test_a_base_exception_out_of_the_task_is_not_swallowed(monkeypatch):
     """A teardown that eats ``SystemExit``/``KeyboardInterrupt`` hides a dying process.
 
-    The refusing door forces the ungoverned backstop, which is where the harness
-    retrieves the task's outcome -- so this probes that exact suppression.
+    The refusing door forces the tracked-task fallthrough, which is where the harness
+    retrieves the task's outcome -- so this probes that exact retrieval.
     """
     job_id = _hanging_row("https://drain-fatal.test/")
-    started = asyncio.Event()
-    job_lifecycle.start_tracked_task(job_id, _fatal_factory(started))
-    await await_signalled(started, "the fatal crawl to start running")
     _refusing_door(monkeypatch)
+    await _plant_dying(job_id, _Fatal("the crawl died while shutting down"))
     try:
         with pytest.raises(_Fatal):
             await _drain_bounded()
     finally:
         from tests._async_harnesses import _drain_running_crawls
 
-        await _drain_running_crawls(guard=0.0)
+        await _drain_running_crawls()
