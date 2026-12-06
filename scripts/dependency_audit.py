@@ -1,7 +1,7 @@
-"""Prove the audit sees the whole lock: the export must equal it, the report must account for it.
+"""Prove the audit sees the whole lock; every verdict is a content marker, never an exit code.
 
-pip-audit's exit status cannot tell a clean closure from a truncated one, so each verdict is a
-content marker: clean, advisories, feed-unavailable, report-incomplete or closure-truncated.
+pip-audit exits non-zero for advisories AND a dead feed, so the marker separates clean,
+advisories, feed-unavailable, report-incomplete, closure-truncated and bad export input.
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ import re
 import tomllib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+
+from tests._walk_primitives import read_file_text
 
 CLEAN = "dependency-audit: clean"
 ADVISORIES = "dependency-audit: advisories-found"
@@ -31,8 +33,12 @@ Requirement = tuple[str, str, str]
 
 
 def read_text(path: Path) -> str:
-    """The module's single read door: every file this gate judges is read through here."""
-    return path.read_text(encoding="utf-8")
+    """The module's single read door: every file this gate judges is read through here.
+
+    Delegates to the sanctioned door: ``Path.read_text`` is a detected raw-FS traversal
+    site, and a single known path is a read, not the directory traversal that gate targets.
+    """
+    return read_file_text(path)
 
 
 def _logical_lines(text: str) -> list[str]:
