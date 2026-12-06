@@ -27,6 +27,7 @@ from tests._clocks import await_until
 from tests._extract_admission_harness import (
     BREACHED_DEADLINE,
     URL,
+    await_extraction_quiescence,
     batch,
     finish,
     pdf_client,
@@ -118,10 +119,7 @@ async def test_a_parse_breach_and_an_admission_refusal_are_distinguishable(monke
     assert breached.flags == [EXTRACTION_DEADLINE_FLAG]
     assert breached.metadata["refusal"] == EXTRACTION_DEADLINE_FLAG
     assert breached.metadata["refusal"] != refused.metadata["refusal"]
-    await await_until(
-        lambda: offload_mod.document_extraction_in_flight() == 0,
-        "the abandoned breach never released its in-flight count",
-    )
+    await await_extraction_quiescence("the abandoned breach never refunded its admission slot")
 
 
 async def test_a_parked_submission_never_blocks_ambient_thread_work(monkeypatch):
@@ -157,10 +155,7 @@ async def test_a_document_refusal_flag_reaches_the_log(monkeypatch, caplog):
             release.set()
     assert text == "", "a breached document degraded to text"
     assert EXTRACTION_DEADLINE_FLAG in caplog.text, "the refusal flag was discarded before the caller"
-    await await_until(
-        lambda: offload_mod.document_extraction_in_flight() == 0,
-        "the abandoned document parse never released its in-flight count",
-    )
+    await await_extraction_quiescence("the abandoned document parse never refunded its admission slot")
 
 
 async def test_a_saturated_gate_refuses_under_the_default_ceiling():
