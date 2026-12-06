@@ -10,8 +10,8 @@ on the release PR; `tests/invariants/test_doc_drift_contract.py` fails if it dri
 <!-- SUPPORTED_VERSIONS:BEGIN -->
 | Version | Supported     |
 |---------|---------------|
-| 0.5.x   | Yes (current) |
-| < 0.5   | No            |
+| 0.6.x   | Yes (current) |
+| < 0.6   | No            |
 <!-- SUPPORTED_VERSIONS:END -->
 
 ## Reporting a Vulnerability

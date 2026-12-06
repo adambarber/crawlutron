@@ -14,10 +14,10 @@ authors = [{ name = "Adam Barber" }]
 dependencies = [
     # The FastAPI surface this app serves. `packages/rest` stays the library;
     # this app is the deployable unit that declares how it runs.
-    "crawlutron-rest>=0.5.0",
+    "crawlutron-rest>=0.6.0",
     # The settings home the runtime contract resolves its knobs through, and the
     # env reader it bounds the worker count with.
-    "crawlutron-core>=0.5.0",
+    "crawlutron-core>=0.6.0",
     # The server the container command starts; pinned to the lock's resolution.
     "uvicorn[standard]==0.54.0",
 ]

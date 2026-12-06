@@ -639,7 +639,7 @@ wheels = [
 
 [[package]]
 name = "crawlutron"
-version = "0.5.2"
+version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "crawlutron-admit" },
@@ -721,12 +721,12 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "crawlutron-admit"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/crawlutron-admit" }
 
 [[package]]
 name = "crawlutron-cli-app"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "apps/cli" }
 dependencies = [
     { name = "crawlutron-core" },
@@ -741,7 +741,7 @@ requires-dist = [
 
 [[package]]
 name = "crawlutron-core"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/core" }
 dependencies = [
     { name = "brotli" },
@@ -776,7 +776,7 @@ requires-dist = [
 
 [[package]]
 name = "crawlutron-extract"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/extract" }
 dependencies = [
     { name = "crawlutron-safe-url" },
@@ -793,7 +793,7 @@ requires-dist = [
 
 [[package]]
 name = "crawlutron-mcp"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/mcp" }
 dependencies = [
     { name = "crawlutron-core" },
@@ -808,7 +808,7 @@ requires-dist = [
 
 [[package]]
 name = "crawlutron-mcp-app"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "apps/mcp" }
 dependencies = [
     { name = "crawlutron-core" },
@@ -827,7 +827,7 @@ requires-dist = [
 
 [[package]]
 name = "crawlutron-rest"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/rest" }
 dependencies = [
     { name = "crawlutron-core" },
@@ -846,7 +846,7 @@ requires-dist = [
 
 [[package]]
 name = "crawlutron-safe-url"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/safe-url" }
 dependencies = [
     { name = "publicsuffixlist" },
@@ -861,7 +861,7 @@ requires-dist = [
 
 [[package]]
 name = "crawlutron-sdk"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/sdk" }
 dependencies = [
     { name = "httpx" },
@@ -876,7 +876,7 @@ requires-dist = [
 
 [[package]]
 name = "crawlutron-service-app"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "apps/service" }
 dependencies = [
     { name = "crawlutron-core" },
