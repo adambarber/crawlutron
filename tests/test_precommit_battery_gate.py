@@ -17,6 +17,7 @@ from scripts import gate_fanout
 from scripts.gate_fanout import ENGINE_MODULE, _gate_argv
 from tests._ci_contract import (
     CONFIG_PATH,
+    COVERAGE_FLOOR_DOORS,
     ENFORCEMENT_TRIGGER_PATTERN,
     _entry,
     _field,
@@ -85,8 +86,8 @@ def test_the_push_stage_checks_no_coverage() -> None:
     push = [(hook_id, block) for hook_id, block in hooks if "pre-push" in str(_field(block, "stages"))]
     for hook_id, block in push:
         entry = _entry(block)
-        assert "scripts.coverage_gate" not in entry, f"{hook_id} restores the push coverage gate"
-        assert "scripts.coverage_floor_gate" not in entry, f"{hook_id} restores the push floor gate"
+        for door in COVERAGE_FLOOR_DOORS:
+            assert door not in entry, f"{hook_id} restores the push coverage gate ({door})"
 
 
 def test_the_fanout_discovers_every_precommit_pytest_child() -> None:

@@ -65,14 +65,15 @@ def main() -> int:
     data = REPO_ROOT / DATA_FILE
     if not data.exists():
         print(
-            f"coverage gate: {DATA_FILE} is missing; the pre-commit battery writes it, so commit first",
+            f"coverage gate: {DATA_FILE} is missing; the CI coverage job combines it before this door "
+            "runs (locally, run the suite with --cov first)",
             file=sys.stderr,
         )
         return 1
     reason = staleness_reason(data, newest_tracked_mtime())
     if reason is not None:
         print(
-            f"coverage gate: refusing stale coverage data ({reason}); re-run the commit gate",
+            f"coverage gate: refusing stale coverage data ({reason}); re-run the measurement",
             file=sys.stderr,
         )
         return 1
@@ -82,7 +83,7 @@ def main() -> int:
     if incomplete:
         print(
             "coverage gate: measurement incomplete "
-            f"(no data for {', '.join(incomplete)}); re-run the commit battery",
+            f"(no data for {', '.join(incomplete)}); re-run the measurement",
             file=sys.stderr,
         )
         return 1

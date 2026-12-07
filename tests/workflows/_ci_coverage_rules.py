@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Iterator
 
+from tests._ci_contract import COVERAGE_FLOOR_DOORS
 from tests.workflows._model import Job, Workflow
 from tests.workflows._policy import Finding, RuleId
 
@@ -140,16 +142,33 @@ def ci_coverage_single_artifact(workflow: Workflow, job: Job) -> Iterator[Findin
         )
 
 
-_COVERAGE_FLOOR_DOORS = ("scripts.coverage_gate", "scripts.coverage_floor_gate")
+def _argv(run: str) -> list[str]:
+    """One run script as argv tokens, with shell comments dropped."""
+    return shlex.split(run, comments=True)
+
+
+def _runs_module(argv: list[str], module: str) -> bool:
+    """True when argv invokes `python -m <module>` as a real command."""
+    return any(first == "-m" and second == module for first, second in zip(argv, argv[1:], strict=False))
+
+
+def _first_index(argvs: list[list[str]], module: str, *, word: str | None = None) -> int | None:
+    for index, argv in enumerate(argvs):
+        if _runs_module(argv, module) and (word is None or word in argv):
+            return index
+    return None
 
 
 def ci_coverage_floors_enforced(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    """The coverage job fails the required gate on either floor breach."""
+    """The coverage job runs both doors after combining and before reporting."""
     if workflow.stem != "ci" or job.key != "coverage":
         return
-    runs = [str(step.run or "") for step in job.steps]
-    for door in _COVERAGE_FLOOR_DOORS:
-        if not any(door in run for run in runs):
+    argvs = [_argv(str(step.run or "")) for step in job.steps]
+    combine = _first_index(argvs, "coverage", word="combine")
+    report = _first_index(argvs, "scripts.coverage_reports")
+    for door in COVERAGE_FLOOR_DOORS:
+        sites = [index for index, argv in enumerate(argvs) if _runs_module(argv, door)]
+        if not sites:
             yield Finding(
                 RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
                 workflow.stem,
@@ -157,3 +176,21 @@ def ci_coverage_floors_enforced(workflow: Workflow, job: Job) -> Iterator[Findin
                 job.line,
                 f"{workflow.path}:{job.line}: coverage job does not enforce {door}",
             )
+            continue
+        for site in sites:
+            if combine is None or site < combine:
+                yield Finding(
+                    RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
+                    workflow.stem,
+                    job.key,
+                    job.line,
+                    f"{workflow.path}:{job.line}: {door} does not run after `coverage combine`",
+                )
+            if report is not None and site > report:
+                yield Finding(
+                    RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
+                    workflow.stem,
+                    job.key,
+                    job.line,
+                    f"{workflow.path}:{job.line}: {door} runs after the coverage reports",
+                )

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests.workflows._cache_keys import CACHE_ENDPOINTS, find_unrendered_cache_keys
-from tests.workflows._model import Job, parent_workflow, workflow
+from tests.workflows._model import Job, Step, parent_workflow, workflow
 from tests.workflows._rules import (
     ci_actionlint_hook,
     ci_browser_fpgen_model,
@@ -299,6 +299,16 @@ def _assert_rule_names_the_injected_violation(rule, broken) -> None:
     assert parent.path.name in findings[0].message
 
 
+def _enforce_before_combine() -> tuple[Step, ...]:
+    """The live coverage steps with the floor step moved ahead of the combine."""
+    steps = _ci_coverage().steps
+    enforce = next(step for step in steps if step.run and "scripts.coverage_gate" in step.run)
+    combine = next(step for step in steps if step.run and "coverage combine" in step.run)
+    rest = tuple(step for step in steps if step is not enforce)
+    index = rest.index(combine)
+    return (*rest[:index], enforce, *rest[index:])
+
+
 _COVERAGE_FLOOR_BITES = (
     (
         ci_coverage_floors_enforced,
@@ -333,6 +343,23 @@ _COVERAGE_FLOOR_BITES = (
                 "steps": tuple(
                     step.model_copy(update={"run": ".venv/bin/python -m scripts.coverage_gate"})
                     if step.run and "scripts.coverage_floor_gate" in step.run
+                    else step
+                    for step in _ci_coverage().steps
+                )
+            }
+        ),
+    ),
+    (
+        ci_coverage_floors_enforced,
+        _ci_coverage().model_copy(update={"steps": _enforce_before_combine()}),
+    ),
+    (
+        ci_coverage_floors_enforced,
+        _ci_coverage().model_copy(
+            update={
+                "steps": tuple(
+                    step.model_copy(update={"run": "# scripts.coverage_gate\n# scripts.coverage_floor_gate"})
+                    if step.run and "scripts.coverage_gate" in step.run
                     else step
                     for step in _ci_coverage().steps
                 )

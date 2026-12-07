@@ -1,7 +1,7 @@
-"""Behavioral tests for scripts/coverage_gate.py: the push gate reads, never re-runs.
+"""Behavioral tests for scripts/coverage_gate.py: the CI floor door reads, never re-runs.
 
 Each test names the mutant it kills. The door's whole value is that the number it
-refuses on is the one the commit battery measured.
+refuses on is the one the CI battery measured and the coverage job combined.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ _FAR_FUTURE = 10**12
 
 
 class _StubCoverage:
-    """The one measurement the battery left: a total, with no pytest in sight."""
+    """The one measurement the coverage job combined: a total, with no pytest in sight."""
 
     def __init__(self, total: float) -> None:
         self.total = total
@@ -57,12 +57,12 @@ def test_a_missing_measurement_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert coverage_gate.main() == 1
 
 
-def test_a_total_below_the_floor_blocks_the_push(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_total_below_the_floor_fails_the_gate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Kills the lowered-floor mutant: one point under the artifact's floor reds."""
     assert _door(monkeypatch, tmp_path, OVERALL_FLOOR - 1.0, None) == 1
 
 
-def test_a_total_on_the_floor_clears_the_push(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_total_on_the_floor_clears_the_gate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """The boundary in the other direction: the floor itself is a pass."""
     assert _door(monkeypatch, tmp_path, OVERALL_FLOOR, None) == 0
 

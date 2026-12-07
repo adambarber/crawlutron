@@ -16,10 +16,16 @@ STRICT = ConfigDict(extra="forbid", frozen=True)
 class Hook(BaseModel):
     model_config = STRICT
     id: str = Field(min_length=1)
-    stages: tuple[str, ...]
+    # None means the config declared no `stages:` key: pre-commit then runs the
+    # hook at EVERY stage, so absence must never be read as pre-commit only.
+    stages: tuple[str, ...] | None = None
     entry: str
     files: str | None = None
     line: int
+
+    def runs_at(self, stage: str) -> bool:
+        """Whether the hook runs at this stage; an undeclared stage list runs everywhere."""
+        return self.stages is None or stage in self.stages
 
 
 class Precommit(BaseModel):
@@ -62,11 +68,11 @@ def parse_precommit(path: Path) -> Precommit:
             if not isinstance(raw, dict) or "id" not in raw:
                 continue
             hook_id = str(raw["id"])
-            stages = raw.get("stages") or ["pre-commit"]
+            declared = raw.get("stages")
             hooks.append(
                 Hook(
                     id=hook_id,
-                    stages=tuple(str(stage) for stage in stages),
+                    stages=None if declared is None else tuple(str(stage) for stage in declared),
                     entry=str(raw.get("entry", "")),
                     files=None if raw.get("files") is None else str(raw["files"]),
                     line=hook_lines.get(hook_id, 0),

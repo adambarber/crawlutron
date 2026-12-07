@@ -23,6 +23,9 @@ MAKEFILE_PATH = SERVICE_ROOT / "Makefile"
 
 WORKFLOW_PATH = SERVICE_ROOT / ".github" / "workflows" / "ci.yml"
 
+#: The two doors that own coverage policy: the global floor and the per-package floors.
+COVERAGE_FLOOR_DOORS = ("scripts.coverage_gate", "scripts.coverage_floor_gate")
+
 
 def workflow_files(root: Path) -> tuple[Path, ...]:
     """Every workflow file on disk, in both extensions GitHub accepts."""

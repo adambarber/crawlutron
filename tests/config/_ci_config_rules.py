@@ -6,6 +6,7 @@ import shlex
 from collections.abc import Iterator
 
 from scripts.jscpd_gate import configured_floor
+from tests._ci_contract import COVERAGE_FLOOR_DOORS
 from tests.config._bundle import STRICT_STAGES, Bundle, _finding
 from tests.config._policy import Finding, RuleId
 
@@ -32,7 +33,7 @@ def precommit_hook_surface(bundle: Bundle) -> Iterator[Finding]:
             f"ci runs hook {hook_id!r} that the config does not declare",
         )
     for hook in bundle.precommit.hooks:
-        if not set(hook.stages) <= STRICT_STAGES:
+        if hook.stages is not None and not set(hook.stages) <= STRICT_STAGES:
             yield _finding(
                 RuleId.PRECOMMIT_HOOK_SURFACE,
                 bundle.precommit.path.name,
@@ -84,12 +85,12 @@ def jscpd_single_gate(bundle: Bundle) -> Iterator[Finding]:
 
 def coverage_ci_only(bundle: Bundle) -> Iterator[Finding]:
     """No push hook enforces coverage; the CI coverage job owns both floors."""
-    doors = ("scripts.coverage_gate", "scripts.coverage_floor_gate")
     for hook in bundle.precommit.hooks:
-        if "pre-push" not in hook.stages:
+        if not hook.runs_at("pre-push"):
             continue
-        for door in doors:
-            if door in hook.entry:
+        tokens = set(shlex.split(hook.entry, comments=True))
+        for door in COVERAGE_FLOOR_DOORS:
+            if door in tokens:
                 yield _finding(
                     RuleId.COVERAGE_CI_ONLY,
                     bundle.precommit.path.name,

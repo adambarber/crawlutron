@@ -160,13 +160,12 @@ Security = "https://github.com/adambarber/crawlutron/blob/main/SECURITY.md"
 # selection is bypassed outright.
 bypass-selection = true
 
-# Coverage engine config -- the ONE declaration the pre-push coverage hook and
-# any future CI consumer read. `core = "sysmon"` (PEP 669 sys.monitoring) is
+# Coverage engine config -- the ONE declaration the CI coverage job and the
+# two floor doors it runs read. `core = "sysmon"` (PEP 669 sys.monitoring) is
 # the overhead lever on Python 3.14: tracing via the interpreter's native
 # monitoring hooks instead of the C trace function roughly halves the cost of
-# the tracer (measured below, see the hook's comment). `branch` stays off for
-# the default surface -- statement coverage is the measured number; branch is
-# the deeper weekly surface (see the pre-push hook's config comment).
+# the tracer. `branch` stays off for the default surface -- statement coverage
+# is the measured number; branch is the deeper weekly surface.
 # `source_pkgs` lists 10 import names derived from the uv workspace members.
 # `source` adds the one directory yoyo loads outside that package spec: it names
 # each migration module after its absolute path, so only a path can match it.
