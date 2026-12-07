@@ -255,7 +255,11 @@ class TestAsyncCrawlApi:
         assert resp.status_code == 202, resp.text
         assert "secret" not in resp.text
         assert "[REDACTED]" in resp.json()["webhook_url"]
-        assert list(recorded) == []
+        completed = await poll_crawl_completion(crawl_api.client, resp.json()["request_id"])
+        assert completed.status_code == 200
+        delivered = await poll_webhook_delivery(recorded)
+        assert len(recorded) == 1, f"expected exactly one delivered webhook POST, saw {len(recorded)}"
+        assert "secret" not in str(delivered), f"delivered body leaked the webhook secret: {delivered}"
 
     async def test_v1_crawl_http_webhook_refused(self, crawl_api):
         """A non-https callback target would ride the signature and payload

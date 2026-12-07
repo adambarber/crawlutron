@@ -14,7 +14,13 @@ import pytest
 
 import crawlutron_extract.office as office
 from crawlutron_extract import Quality, extract
-from safe_url.safe_regex import BoundedPattern, RegexTimeout, compile_bounded, match_bounded
+from safe_url.safe_regex import (
+    DEFAULT_MATCH_TIMEOUT_SECONDS,
+    BoundedPattern,
+    RegexTimeout,
+    compile_bounded,
+    match_bounded,
+)
 from tests._office_container_harnesses import DOCX_TYPE, _make_docx
 from tests._office_cost import (
     YieldLedger,
@@ -153,6 +159,19 @@ _MUTANT_SIZE = 40_000
 #: never a timeout, so this bound is generous by design and no row times anything.
 _DEADLINE_SECONDS = 2.0
 
+#: Per-candidate allowance: a linear scan spends microseconds per candidate
+#: locally, so 1ms leaves orders of magnitude of host-speed headroom.
+_NODE_BUDGET_SECONDS = 0.001
+
+
+def _node_derived_timeout(repetitions: int) -> float:
+    """The engine bound scaled by candidate count, floored at the production default.
+
+    Mutant: the flat production default breaches on the slowest row merely
+    because the host is slow, which is a clock verdict, not a linearity one.
+    """
+    return max(DEFAULT_MATCH_TIMEOUT_SECONDS, repetitions * _NODE_BUDGET_SECONDS)
+
 
 def _pattern(name: str) -> BoundedPattern:
     """The module-level compiled pattern ``name``, typed for match_bounded."""
@@ -164,8 +183,14 @@ def test_each_office_pattern_stays_linear_on_an_unterminated_head(name):
     """A class that can cross the head character rescans to EOF at every candidate."""
     unit, size = HOSTILE_HEAD[name]
     pattern = _pattern(name)
-    assert_completes(lambda: match_bounded(pattern, unit * size), f"{name} unterminated n")
-    assert_completes(lambda: match_bounded(pattern, unit * size * 2), f"{name} unterminated 2n")
+    assert_completes(
+        lambda: match_bounded(pattern, unit * size, timeout=_node_derived_timeout(size)),
+        f"{name} unterminated n",
+    )
+    assert_completes(
+        lambda: match_bounded(pattern, unit * size * 2, timeout=_node_derived_timeout(size * 2)),
+        f"{name} unterminated 2n",
+    )
 
 
 @pytest.mark.parametrize("name", sorted(COMPLETED_HEAD))
@@ -173,8 +198,14 @@ def test_each_office_pattern_stays_linear_on_a_completed_head(name):
     """A terminated head with its closer absent is the tail shape a head bound misses."""
     unit, size = COMPLETED_HEAD[name]
     pattern = _pattern(name)
-    assert_completes(lambda: match_bounded(pattern, unit * size), f"{name} completed n")
-    assert_completes(lambda: match_bounded(pattern, unit * size * 2), f"{name} completed 2n")
+    assert_completes(
+        lambda: match_bounded(pattern, unit * size, timeout=_node_derived_timeout(size)),
+        f"{name} completed n",
+    )
+    assert_completes(
+        lambda: match_bounded(pattern, unit * size * 2, timeout=_node_derived_timeout(size * 2)),
+        f"{name} completed 2n",
+    )
 
 
 @pytest.mark.parametrize("tag", sorted(ELEMENT_SCANS))

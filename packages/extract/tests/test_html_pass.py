@@ -166,26 +166,23 @@ def test_deep_nesting_does_not_raise():
 
 
 def test_boilerplate_check_scales_with_depth_not_quadratically(monkeypatch):
-    """Doubling the nesting depth doubles the parse-node visits, and the text is
-    IDENTICAL at both depths: work per node is constant, so a per-node scan of the
-    open-element stack (quadratic in depth) is the mutant this kills.
+    """Depth doubling doubles parse-node visits, text identical (a per-node
+    stack scan is the mutant; feeding twice also doubles the count) (#2017).
     """
-    visits = 0
+    visits: list[int] = []
     original = html_parser.HTMLParser.parse_starttag
 
     def counting(self, i):
-        nonlocal visits
-        visits += 1
+        visits.append(i)
         return original(self, i)
 
     def _visits(depth: int) -> int:
-        nonlocal visits
-        visits = 0
+        visits.clear()
         result = extract(b"<div>" * depth + b"deep" + b"</div>" * depth, "text/html")
         assert "deep" in result.text
-        return visits
+        return len(visits)
 
-    monkeypatch.setattr(html_parser.HTMLParser, "parse_starttag", counting)
+    monkeypatch.setattr("crawlutron_extract.html_pass._HTMLExtractor.parse_starttag", counting)
     shallow, deep = _visits(1_000), _visits(2_000)
     assert shallow == 1_000, f"one visit per start tag expected, saw {shallow}"
     assert deep == 2_000, f"one visit per start tag expected, saw {deep}"

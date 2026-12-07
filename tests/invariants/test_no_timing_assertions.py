@@ -11,6 +11,8 @@ import pathlib
 from collections.abc import Iterator
 from functools import cache
 
+import pytest
+
 from tests._walk_primitives import nodes_of
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at
@@ -30,6 +32,19 @@ from tests.rules import Bites, Registry, Rule
 _ELAPSED = " asserts on elapsed time: hand the code a Timeline and assert the state it produced (#1608)"
 _TIMED = " decides on a timeout: await the observable it was waiting for, unconditionally (#1608)"
 _TIMING_SURFACE_PATHS = tuple(path for path, _ in _test_trees())
+
+
+def _test_home_of(path: pathlib.Path) -> pathlib.Path:
+    """The nearest ancestor directory named ``tests``: the surface path's home."""
+    for parent in path.parents:
+        if parent.name == "tests":
+            return parent
+    raise AssertionError(f"{path} has no tests home in the timing surface")
+
+
+#: One test home per surface root, derived from the surface itself: the clean
+#: check runs per home so no single test walks (and parses) the whole tree.
+_TEST_HOMES = tuple(sorted({_test_home_of(path) for path in _TIMING_SURFACE_PATHS}))
 
 
 @cache
@@ -314,9 +329,13 @@ RULES = Registry(
 )
 
 
-def test_no_elapsed_time_assertions() -> None:
-    """Every test proves behavior from state, events and counts -- never a duration (#1608)."""
-    RULES.check_all_clean()
+@pytest.mark.parametrize("home", _TEST_HOMES, ids=[str(home.relative_to(REPO_ROOT)) for home in _TEST_HOMES])
+def test_no_elapsed_time_assertions(home: pathlib.Path) -> None:
+    """Every test proves behavior from state, never a duration -- checked per test home."""
+    trees = tuple((path, tree) for path, tree in _test_trees() if _test_home_of(path) == home)
+    assert trees, f"the timing surface has no modules under {home}: a vacuous pass"
+    for rule in RULES.rules:
+        rule.check_clean(trees)
 
 
 def test_every_clause_has_a_working_bite() -> None:

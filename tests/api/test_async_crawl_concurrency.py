@@ -10,6 +10,8 @@ import asyncio
 import threading
 from http.server import BaseHTTPRequestHandler
 
+import pytest
+
 from crawlutron.runtime import process_state
 from tests._assertions import accepted_crawl, poll_crawl_completion
 from tests._async_harnesses import crawl_api as _crawl_api
@@ -20,6 +22,14 @@ from tests.helpers.server import spawn_threaded_server
 # The shared client + origin + webhook-sink fixture; the alias keeps the module's
 # payload helpers in one place.
 crawl_api = _crawl_api
+
+
+@pytest.fixture(autouse=True)
+def _probe_handler_starts_clean():
+    """Class-global probe state never crosses a test boundary in this module."""
+    OverlapProbeHandler.reset()
+    yield
+    OverlapProbeHandler.reset()
 
 
 class OverlapProbeHandler(BaseHTTPRequestHandler):
@@ -61,16 +71,25 @@ class OverlapProbeHandler(BaseHTTPRequestHandler):
 
 
 class RecordingSlot:
-    """The real crawl semaphore, recording each admission attempt and edge in order."""
+    """The real crawl semaphore, recording attempts in order; the first acquirer
+    parks on a test-owned hold so all three attempts are observed (#2017).
+    """
 
     def __init__(self, inner: asyncio.Semaphore) -> None:
         self._inner = inner
         self.log: list[str] = []
+        self.hold = asyncio.Event()
+        self.parked = asyncio.Event()
+        self._first = True
 
     async def __aenter__(self) -> RecordingSlot:
         self.log.append("attempt")
         await self._inner.acquire()
         self.log.append("acquired")
+        if self._first:
+            self._first = False
+            self.parked.set()
+            await self.hold.wait()
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
@@ -96,14 +115,15 @@ async def test_v1_crawl_async_mode_concurrent_limit(crawl_api, monkeypatch):
         payload = make_crawl_payload(f"http://127.0.0.1:{server.server_port}/", async_mode=True)
         submitted = await asyncio.gather(*(accepted_crawl(crawl_api.client, payload) for _ in range(3)))
         await await_until(
-            lambda: slot.log.count("attempt") == 3,
-            "all three async crawls to reach the crawl semaphore",
+            lambda: slot.parked.is_set() and slot.log.count("attempt") == 3,
+            "the first acquirer parked with all three crawls at the semaphore",
         )
         # The edge: all three are at the door, so a width-1 slot admits exactly one.
         assert slot.log.count("acquired") == 1, (
             f"the width-1 slot admitted more than one crawl with all three at the door: {slot.log}"
         )
         assert slot.log[:2] == ["attempt", "acquired"], f"observed door order {slot.log}"
+        slot.hold.set()
         OverlapProbeHandler.release.set()
         for body in submitted:
             request_id = str(body["request_id"])
@@ -112,6 +132,7 @@ async def test_v1_crawl_async_mode_concurrent_limit(crawl_api, monkeypatch):
             assert response.json()["success"] is True
         assert OverlapProbeHandler.peak == 1, "bound not honoured: overlapping crawls"
     finally:
+        slot.hold.set()
         OverlapProbeHandler.release.set()
         server.shutdown()
         server.server_close()

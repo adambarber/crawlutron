@@ -19,8 +19,8 @@ from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
 from tests._policy_factories import canonical
 from tests._timing_harnesses import await_until
 
-_DRIP_INTERVAL = 0.25
-_READ_TIMEOUT = 0.30
+_DRIP_INTERVAL = 0.005
+_END_TO_END_SECONDS = 0.5
 _WAIT_FOR_BOUND = 5.0  # outer hang guard; never asserted against
 
 
@@ -91,7 +91,7 @@ class TestDripFeedEndToEndDeadline:
             request = FetchRequest(
                 headers={"Host": "127.0.0.1"},
                 url=canonical(f"http://127.0.0.1:{port}/"),
-                timeout_seconds=_READ_TIMEOUT,
+                timeout_seconds=_END_TO_END_SECONDS,
             )
             transport = HttpxTransport()
 
@@ -118,7 +118,7 @@ class TestDripFeedEndToEndDeadline:
             await self._fetch(_drip_handler)
         assert len(spy.budgets) == 1, f"the hop opened {len(spy.budgets)} deadlines, not one: {spy.budgets}"
         budget = spy.budgets[0]
-        assert budget is not None and 0 < budget <= _READ_TIMEOUT, (
+        assert budget is not None and 0.4 < budget <= _END_TO_END_SECONDS, (
             f"the hop's end-to-end deadline was not the caller's budget: {budget}"
         )
 
@@ -145,6 +145,7 @@ class TestDripFeedEndToEndDeadline:
                     await asyncio.sleep(_DRIP_INTERVAL)
             except OSError:
                 pass
+            lifecycle["parked"] = True
             lifecycle["cleaned"] = True
             await release.wait()
 
@@ -153,8 +154,7 @@ class TestDripFeedEndToEndDeadline:
             grace=Grace(_WAIT_FOR_BOUND),
         ) as scope:
             handle = await scope.spawn(lambda: self._fetch(gated_handler))
-            await await_until(lambda: lifecycle.get("cleaned", False), "handler cleanup")
-            await asyncio.sleep(0.1)
+            await await_until(lambda: lifecycle.get("parked", False), "handler parked on release")
             assert not handle.task.done(), "fetch returned while its handler was still active"
             release.set()
             with pytest.raises(TimeoutError):

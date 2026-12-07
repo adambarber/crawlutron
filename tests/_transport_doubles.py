@@ -168,8 +168,16 @@ class ParkedResolver:
 
     def __init__(self, monkeypatch) -> None:
         self._hold = threading.Event()
+        self._entered = 0
+        self._entered_lock = threading.Lock()
+        self._all_entered = threading.Event()
+        self._expected = 0
 
         def parked_getaddrinfo(hostname, *args, **kwargs):
+            with self._entered_lock:
+                self._entered += 1
+                if self._entered >= self._expected:
+                    self._all_entered.set()
             self._hold.wait(timeout=10.0)
             raise socket.gaierror("parked resolver released")
 
@@ -185,13 +193,22 @@ class ParkedResolver:
             except Exception as failure:  # the budget expiry after release; nothing to report
                 _ = failure
 
+        self._expected = count
+        with self._entered_lock:
+            self._entered = 0
+        self._all_entered.clear()
         for _ in range(count):
             worker = threading.Thread(target=call, daemon=True)
             worker.start()
             self._callers.append(worker)
+        # Event-signalled state, never a sleep-poll: every worker reached the
+        # resolver, strictly after its caller thread submitted the resolve.
+        assert self._all_entered.wait(timeout=5.0), "parked workers never reached the resolver"
+        # Registration lands on the caller thread just after submit, so it can
+        # lag resolver entry by a scheduling slice: yield-spin to the state.
         deadline = time.monotonic() + 5.0
         while pinned_dns.dns_in_flight_resolves() < count and time.monotonic() < deadline:
-            time.sleep(0.01)
+            time.sleep(0)
         assert pinned_dns.dns_in_flight_resolves() >= count, "parked workers never registered"
 
     def release(self, pinned_dns) -> None:
@@ -199,9 +216,9 @@ class ParkedResolver:
         self._hold.set()
         for worker in self._callers:
             worker.join(timeout=10.0)
-        deadline = time.monotonic() + 5.0
-        while pinned_dns.dns_in_flight_resolves() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        # Joins are the synchronization: a joined worker has already run the
+        # registry's finally, so the count is a state assert, not a poll.
+        assert pinned_dns.dns_in_flight_resolves() == 0, "parked workers never left the registry"
 
 
 def patch_http_fetcher_transport(

@@ -53,6 +53,18 @@ _SPIN = 100
 _SHORT_CEILING = "0.05"
 
 
+def _assert_extraction_gate_is_clean() -> None:
+    """A leaked parse from an earlier test fails here by name, never silently."""
+    assert extraction_is_quiescent(), "a previous test left an admission slot spent into this one"
+
+
+@pytest.fixture(autouse=True)
+def assert_no_leaked_extraction_in_flight_at_entry():
+    """No earlier test may pass a spent admission slot into this one."""
+    _assert_extraction_gate_is_clean()
+    yield
+
+
 def _package_extractor_spy(calls: list[bytes]):
     """A package-extractor stand-in that records a breach instead of parsing."""
 
@@ -84,7 +96,7 @@ async def test_a_saturated_pool_parks_the_next_submission_before_any_fetch(monke
         # gather schedules every submission at once and stays an awaitable, so the
         # 9th submission can be inspected while the 8 admitted ones are parked.
         admitted = asyncio.gather(*[doc_mod.extract_document_text(canonical(URL)) for _ in range(capacity)])
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         assert len(entered) == capacity, "the admitted extractions never fetched"
         parked = asyncio.gather(doc_mod.extract_document_text(canonical(URL)))
         await _spend_turns(parked.done)
@@ -213,11 +225,11 @@ async def _assert_the_slots_stay_spent(capacity: int) -> None:
     fetch_release = asyncio.Event()
     with pdf_patch(gated_client(entered, fetch_release)):
         parked = asyncio.gather(doc_mod.extract_document_text(canonical(URL)))
-        await _spend_turns(parked.done)
+        fetch_release.set()
+        assert list(await finish(parked, "the parked submission")) == [""]
         assert entered == [], (
             "a timed-out parse refunded its admission slot while its worker thread was still parsing"
         )
-        fetch_release.set()
 
 
 async def test_a_timed_out_document_keeps_its_slot_until_its_thread_ends(monkeypatch):
@@ -266,6 +278,28 @@ async def test_a_zero_in_flight_reading_does_not_prove_the_slots_came_back(monke
                 "the gate never gave the refunded slots back"
             )
     assert loop_failures == [], f"an unhandled loop failure escaped the witness: {loop_failures!r}"
+
+
+async def test_the_entry_assertion_fails_while_an_admission_slot_is_spent(monkeypatch):
+    """The entry check reads the gate, not a parse count that drops before a refund."""
+    refuse_app_dns(monkeypatch)
+    held: list[offload_mod.DocumentSlot] = []
+    original_release = offload_mod.DocumentSlot.release
+
+    def hold(slot: offload_mod.DocumentSlot) -> None:
+        held.append(slot)
+
+    try:
+        with patch.object(offload_mod.DocumentSlot, "release", hold):
+            with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("held")):
+                assert await doc_mod.extract_document_text(canonical(URL)) == "held"
+        assert offload_mod.document_extraction_in_flight() == 0, "the parse never ended"
+        with pytest.raises(AssertionError, match="left an admission slot"):
+            _assert_extraction_gate_is_clean()
+    finally:
+        for slot in held:
+            original_release(slot)
+    await await_extraction_quiescence("the refunded gate never read quiet")
 
 
 async def test_the_quiescence_wait_holds_while_a_refund_is_withheld(monkeypatch):
@@ -375,7 +409,7 @@ async def test_a_parked_submission_gives_up_at_the_configured_acquire_ceiling(mo
     release = asyncio.Event()
     with saturate(entered, release, capacity):
         admitted = batch(capacity)
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         refused = await finish(doc_mod.extract_document_text(canonical(URL)), "the parked submission")
         release.set()
         assert list(await finish(admitted, "the admitted extractions")) == [""] * capacity
@@ -392,7 +426,7 @@ async def test_the_sync_door_refuses_at_the_ceiling_instead_of_blocking(monkeypa
     release = asyncio.Event()
     with saturate(entered, release, capacity):
         admitted = batch(capacity)
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         refused = await finish(
             asyncio.to_thread(extract_off_loop_sync, b"%PDF-1.7 body", "application/pdf"),
             "the blocking sync door",
@@ -419,7 +453,7 @@ async def test_html_extraction_never_queues_behind_a_saturated_document_gate(mon
     )
     with saturate(entered, release, capacity):
         admitted = batch(capacity)
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         extracted = await finish(asyncio.to_thread(extract_sync, job), "the HTML hot path")
         release.set()
         await finish(admitted, "the admitted documents")
@@ -436,7 +470,7 @@ async def test_a_non_positive_ceiling_refuses_without_queueing(monkeypatch, ceil
     release = asyncio.Event()
     with saturate(entered, release, capacity):
         admitted = batch(capacity)
-        await _spend_turns(lambda: len(entered) == capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
         refused = await finish(doc_mod.extract_document_text(canonical(URL)), "the bounded submission")
         release.set()
         await finish(admitted, "the admitted extractions")

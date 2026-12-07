@@ -5,7 +5,7 @@ webhook sink); the sink is process-global, so clearing and draining are its."""
 
 import asyncio
 import contextlib
-from collections.abc import AsyncGenerator, Generator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
 from dataclasses import dataclass
 
 import pytest
@@ -62,6 +62,17 @@ async def crawl_api(async_client, base_url) -> AsyncGenerator[CrawlApi]:
         await _drain_running_crawls()
 
 
+async def _wait_rows_land(acting: Callable[[], Awaitable[list[str]]], guard: float) -> None:
+    """Poll the store until no row is acting, bounded by the guard."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + guard
+    while True:
+        still_acting = await acting()
+        if not still_acting or loop.time() >= deadline:
+            return
+        await asyncio.sleep(0)
+
+
 async def _drain_running_crawls(*, guard: float = 10.0) -> None:
     """Wait for active jobs, then retire their tasks through the door.
 
@@ -85,22 +96,15 @@ async def _drain_running_crawls(*, guard: float = 10.0) -> None:
         # materialising every result payload to ask a question about the status column.
         return [row["job_id"] for row in await job_store.alist_jobs() if row["status"] not in terminal_codes]
 
-    async def drained() -> bool:
-        await asyncio.sleep(0)
-        return not await acting()
-
-    try:
-        await asyncio.wait_for(drained(), timeout=guard)
-    except (AssertionError, TimeoutError):
-        # A stuck crawl is reported, not raised: raising here would mask the assertion of the test that
-        # actually caused it.
-        pass
+    # On guard expiry the backstop below cancels, and a survivor raises naming itself.
+    await _wait_rows_land(acting, guard)
 
     # A stale row bleeds into the next test's quota, so the terminal write stays
     # as a backstop; the task itself is cancelled and awaited through the door.
-    pending = frozenset({JobStatus.PENDING, JobStatus.RUNNING})
+    open_statuses = frozenset({JobStatus.PENDING, JobStatus.RUNNING})
     clock = asyncio.get_running_loop().time
-    for job_id in await acting():
+    attempted = await acting()
+    for job_id in attempted:
         deadline = clock() + budget
         while clock() < deadline:
             owned = job_lifecycle.tracked_task(job_id)
@@ -118,7 +122,14 @@ async def _drain_running_crawls(*, guard: float = 10.0) -> None:
                 continue
             break
         with allow_on_loop():
-            job_store.set_status(job_id, JobStatus.CANCELLED, expected=pending)
+            job_store.set_status(job_id, JobStatus.CANCELLED, expected=open_statuses)
+
+    stragglers = sorted(
+        set(await acting())
+        | {job_id for job_id in attempted if job_lifecycle.tracked_task(job_id) is not None}
+    )
+    if stragglers:
+        raise AssertionError(f"_drain_running_crawls: crawls survived drain and cancel: {stragglers}")
 
 
 async def run_loop_rebind_scenario(get_client, *, guard: float | None = None):
