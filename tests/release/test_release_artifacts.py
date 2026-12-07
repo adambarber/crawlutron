@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from tests.release._script_loader import load_script
 from tests.release._test_base import _make_script_runner
+from utils.paths import file_bytes
 
 _run_script = _make_script_runner("release_artifacts.py")
 
+# sha256 of the exact fixture bytes the checksum tests write.
+_WHEEL_SHA256 = "9ceb18f15662bb87e54af2f5953c0484d2ef76f5444d87913360b9ef87d7296d"
+_SDIST_SHA256 = "3493dfe12f9879d916893954eb5c64591ab724bd752d2d79a7b55e15b2417239"
 
-def _completed(returncode: int) -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess(args=[], returncode=returncode)
+
+def _dist(tmp_path: Path) -> Path:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    return dist
 
 
 def test_missing_tag_is_error() -> None:
@@ -43,32 +49,76 @@ def test_missing_dist_dir_is_exit_3(
     assert "no dist/ directory found" in capsys.readouterr().err
 
 
-def test_checksum_generation_targets_dist(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Checksums are built inside dist/ through one shell invocation."""
-    module = load_script("release_artifacts")
-    commands: list[list[str]] = []
-
-    def record(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        commands.append(cmd)
-        return _completed(0)
-
-    monkeypatch.setattr(module, "_run", record)
-    module._build_checksums()
-    assert commands[0][:2] == ["sh", "-c"]
-    assert "dist" in commands[0][2]
-    assert "sha256sum" in commands[0][2]
-
-
-def test_checksum_failure_is_exit_3(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_checksums_are_the_exact_sha256_of_each_artifact_sorted_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failing checksum command refuses with exit 3."""
+    """SHA256SUMS pairs each artifact with its sha256, in name order."""
     module = load_script("release_artifacts")
-    monkeypatch.setattr(module, "_run", lambda cmd, **kwargs: _completed(1))
+    dist = _dist(tmp_path)
+    (dist / "zzz-1.0-py3-none-any.whl").write_bytes(b"wheel-bytes")
+    (dist / "aaa-1.0.tar.gz").write_bytes(b"sdist-bytes")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
+    module._build_checksums()
+
+    assert file_bytes(dist / "SHA256SUMS") == (
+        f"{_SDIST_SHA256}  aaa-1.0.tar.gz\n{_WHEEL_SHA256}  zzz-1.0-py3-none-any.whl\n".encode()
+    )
+
+
+def test_an_empty_dist_writes_an_empty_checksum_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """nullglob semantics: no artifacts means no lines, never a literal glob."""
+    module = load_script("release_artifacts")
+    dist = _dist(tmp_path)
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
+    module._build_checksums()
+
+    assert file_bytes(dist / "SHA256SUMS") == b""
+
+
+def test_a_missing_dist_is_a_checksum_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No dist/ directory refuses with exit 3 instead of a traceback."""
+    module = load_script("release_artifacts")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
     with pytest.raises(SystemExit) as exc:
         module._build_checksums()
+
     assert exc.value.code == 3
     assert "Checksum generation failed" in capsys.readouterr().err
+
+
+def test_a_directory_masquerading_as_an_artifact_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A *.whl directory cannot be hashed; the failure is exit 3, not a traceback."""
+    module = load_script("release_artifacts")
+    dist = _dist(tmp_path)
+    (dist / "fake.whl").mkdir()
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
+    with pytest.raises(SystemExit) as exc:
+        module._build_checksums()
+
+    assert exc.value.code == 3
+    assert "Checksum generation failed" in capsys.readouterr().err
+
+
+def test_only_wheel_and_sdist_names_are_hashed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Other names are ignored, and a space in a matched name is preserved."""
+    module = load_script("release_artifacts")
+    dist = _dist(tmp_path)
+    (dist / "my pkg-1.0.whl").write_bytes(b"wheel-bytes")
+    (dist / "notes.zip").write_bytes(b"not-an-artifact")
+    (dist / "UPPER.WHL").write_bytes(b"wrong-case")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
+    module._build_checksums()
+
+    assert file_bytes(dist / "SHA256SUMS") == f"{_WHEEL_SHA256}  my pkg-1.0.whl\n".encode()
 
 
 def test_collects_wheel_sdist_and_checksum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,6 +146,21 @@ def test_no_wheel_fails_collection(
         module._collect_files()
     assert exc.value.code == 3
     assert "no wheel or sdist found" in capsys.readouterr().err
+
+
+def test_missing_checksum_file_fails_collection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A wheel without SHA256SUMS refuses instead of uploading an unverifiable set."""
+    module = load_script("release_artifacts")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "pkg.whl").touch()
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        module._collect_files()
+    assert exc.value.code == 3
+    assert "SHA256SUMS not found" in capsys.readouterr().err
 
 
 def test_main_uploads_the_collected_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
