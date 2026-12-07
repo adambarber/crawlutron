@@ -141,10 +141,11 @@ _B64_CHUNK = 3 * 64 * 1024  # a multiple of 3: no chunk carries padding, so the 
 
 
 def _body_b64(body: bytes) -> str:
-    """The body as base64, encoded in chunks so the peak stays near body + output.
+    """The body as base64, one bounded chunk per call so no full copy is materialised.
 
-    The chunked ``str +=`` append relies on CPython's in-place string growth; the
-    peak IS the contract here, and test_serialize_b64_peak pins it."""
+    Chunking is the contract; the peak it yields is allocator-dependent, so the
+    test pins the per-call sizes, never the in-place ``str +=`` growth (#2037).
+    """
     encoded = ""
     for start in range(0, len(body), _B64_CHUNK):
         encoded += base64.b64encode(body[start : start + _B64_CHUNK]).decode("ascii")

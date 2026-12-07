@@ -397,9 +397,47 @@ def test_brotli_streaming_clamps_accumulated_output(monkeypatch):
         decompress_body(b"\x00" * (16_384 * 3), "br", max_output_bytes=cap)
 
 
+def test_the_bounded_decoder_is_told_the_cap(monkeypatch):
+    # Structural pin (the mechanism): the capped decoder is handed a bound of cap + 1, so it stops one byte
+    # past the limit instead of expanding first. The peak row below is only a coarse guard.
+    limits: list[int | None] = []
+
+    class LimitRecorder:
+        def decompress(self, data, max_output_bytes=None):
+            limits.append(max_output_bytes)
+            return b"ok"
+
+    monkeypatch.setattr(brotli, "Decompressor", LimitRecorder)
+    cap = 1_000_000
+    assert decompress_body(b"\x00" * 64, "br", max_output_bytes=cap) == b"ok"
+    assert limits == [cap + 1], f"decoder bounds {limits}"
+
+
+def test_the_brotli_stream_consults_the_cap_on_every_slice(monkeypatch):
+    # Structural pin for the streaming API: each process() call is asked for only the budget still left, so
+    # the size argument shrinks as output accumulates. A constant or zero size asks for no bound at all.
+    sizes: list[int] = []
+
+    class SliceRecorder:
+        def process(self, data, size, /):
+            sizes.append(size)
+            return b"Z" * 4_000
+
+        def is_finished(self):
+            return False
+
+    monkeypatch.setattr(brotli, "Decompressor", SliceRecorder)
+    cap = 10_000
+    with pytest.raises(DecompressionTooLargeError):
+        decompress_body(b"\x00" * 64, "br", max_output_bytes=cap)
+    assert len(sizes) > 1, f"one slice for the whole budget: {sizes}"
+    assert max(sizes) <= cap + 1, f"a slice asked for {max(sizes)} of a {cap + 1} budget"
+    assert sizes[-1] < sizes[0], f"the budget never shrank: {sizes}"
+
+
 def test_the_brotli_cap_bounds_allocation_not_just_the_result():
-    # Red for the OOM-class: the old clamp ran after process() materialised a slice's whole expansion, so a
-    # single-slice bomb peaked O(expansion); with a size bound per call it must peak O(cap).
+    # Coarse regression guard: the bounded decode measures ~2.03x cap; any expansion-following path peaks
+    # near the 8MB expansion instead. The bound census above pins the mechanism.
     import tracemalloc
 
     # On-wire body far under the 16KB step so one process() call sees the entire expansion.
@@ -418,7 +456,7 @@ def test_the_brotli_cap_bounds_allocation_not_just_the_result():
     tracemalloc.stop()
     # process() sizes its internal buffer up to ~cap and extends into the accumulating
     # bytearray, so ~2x cap is reached; any expansion-following path peaks far higher.
-    assert peak <= cap * 2 + 65_536, f"peak {peak} exceeds 2x cap (+64KiB)"
+    assert peak <= cap * 3, f"peak {peak} exceeds 3x cap"
 
 
 def test_brotli_refuses_uncapped_fallback(monkeypatch):
