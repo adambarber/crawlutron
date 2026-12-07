@@ -388,6 +388,18 @@ the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers against the bod
 The endpoint is loopback-only and rejects non-loopback `Origin` headers (DNS
 rebinding defense).
 
+## API documentation (served)
+
+- Swagger UI: `/docs`
+- OpenAPI JSON: `/openapi.json`
+- Agent hints: `/v1/agent-hints`
+- Capabilities: `/v1/capabilities`
+- Service descriptor: `/.well-known/crawler-service`
+
+The `/v1/render` request body is a typed `RenderRequest` (`url`/`urls` plus an
+`options` object with `timeout_seconds`, `max_retries`, `respect_robots`,
+`include_html`, `include_text`). Malformed bodies are rejected with `422`.
+
 ## Configuration
 
 All settings are read from `CRAWLUTRON_*` environment variables (defaults shown):
@@ -577,18 +589,6 @@ API docs (Swagger UI) are available at `/docs` and the machine-readable schema a
 `/openapi.json`. For local-hostname routing (e.g. `http://crawlutron.local`),
 front the container with Caddy or another reverse proxy that owns the `.local`
 zone.
-
-## API documentation (served)
-
-- Swagger UI: `/docs`
-- OpenAPI JSON: `/openapi.json`
-- Agent hints: `/v1/agent-hints`
-- Capabilities: `/v1/capabilities`
-- Service descriptor: `/.well-known/crawler-service`
-
-The `/v1/render` request body is a typed `RenderRequest` (`url`/`urls` plus an
-`options` object with `timeout_seconds`, `max_retries`, `respect_robots`,
-`include_html`, `include_text`). Malformed bodies are rejected with `422`.
 
 ## SQLite schema migrations
 
