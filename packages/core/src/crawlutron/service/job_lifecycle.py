@@ -49,9 +49,11 @@ def tracked_task(job_id: str) -> asyncio.Task | None:
 
 
 #: How long runners get to observe the shutdown event and persist PAUSED.
-_SHUTDOWN_GRACE_SECONDS = 5.0
-#: How long a cancelled runner may take to finish before the drain abandons it.
-_SHUTDOWN_SETTLE_SECONDS = 5.0
+SHUTDOWN_GRACE_SECONDS = 5.0
+#: How long the cancelled batch may take to settle before the drain abandons it.
+SHUTDOWN_SETTLE_SECONDS = 5.0
+#: Worst-case runner drain the container stop grace must cover.
+SHUTDOWN_DRAIN_BUDGET_SECONDS = SHUTDOWN_GRACE_SECONDS + 2 * SHUTDOWN_SETTLE_SECONDS
 
 
 async def _settle(
@@ -61,8 +63,6 @@ async def _settle(
 
     The caller decides what an unsettled task means (cancel, name, abandon).
     """
-    if not tracked:
-        return []
     _done, unsettled = await asyncio.wait([task for _job_id, task in tracked], timeout=timeout)
     return [(job_id, task) for job_id, task in tracked if task in unsettled]
 
@@ -82,13 +82,13 @@ def _name_abandoned(unsettled: list[tuple[str, asyncio.Task]]) -> None:
 
 async def shutdown_job_runner(
     *,
-    grace_seconds: float = _SHUTDOWN_GRACE_SECONDS,
-    settle_seconds: float = _SHUTDOWN_SETTLE_SECONDS,
+    grace_seconds: float = SHUTDOWN_GRACE_SECONDS,
+    settle_seconds: float = SHUTDOWN_SETTLE_SECONDS,
 ) -> None:
     """Drain every job task: bounded grace, then cancel, then a bounded settle.
 
-    Runners get ``grace_seconds`` to observe shutdown and persist PAUSED; a
-    straggler is cancelled and gets ``settle_seconds`` before being abandoned.
+    Runners get ``grace_seconds`` to observe shutdown and persist PAUSED; the
+    cancelled batch then shares ``settle_seconds`` before stragglers are abandoned.
     """
     tracked = list(_tasks.items())
     _tasks.clear()  # taken up front: anything registered meanwhile is seen below, never erased
@@ -99,12 +99,20 @@ async def shutdown_job_runner(
                 task.cancel()
         _name_abandoned(await _settle(tracked, timeout=settle_seconds))
     _name_task_failures(tracked)
-    late = list(_tasks.items())
-    _tasks.clear()
-    for _job_id, task in late:
+    deadline = asyncio.get_running_loop().time() + settle_seconds
+    remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+    while _tasks and remaining > 0.0:
+        late = list(_tasks.items())
+        _tasks.clear()
+        for _job_id, task in late:
+            task.cancel()
+        _name_abandoned(await _settle(late, timeout=remaining))
+        _name_task_failures(late)
+        remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+    for _job_id, task in _tasks.items():
         task.cancel()
-    _name_abandoned(await _settle(late, timeout=settle_seconds))
-    _name_task_failures(late)
+    _name_abandoned(list(_tasks.items()))
+    _tasks.clear()
     # A cancellation can land after a job's terminal write but before its webhook
     # POST; drain the shielded deliveries so that callback is never dropped at exit.
     from crawlutron.service.webhooks import drain_webhook_deliveries

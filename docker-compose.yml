@@ -25,6 +25,9 @@ services:
     image: crawlutron:local
     restart: unless-stopped
     init: true
+    # Worst-case teardown is derived in sweep_lifecycle.shutdown_budget_seconds()
+    # (~111s: sweep stop + runner drain + one webhook drain); keep this above it.
+    stop_grace_period: 2m
     mem_limit: 3g
     environment:
       <<: *sidecar-policy

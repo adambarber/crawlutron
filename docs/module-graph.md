@@ -1778,10 +1778,12 @@ graph LR
     main --> fastapi
     main --> starlette
     sweep_lifecycle --> service_cache_sweep
+    sweep_lifecycle --> service_job_lifecycle
     sweep_lifecycle --> service_job_runner
     sweep_lifecycle --> service_retention_sweep
     sweep_lifecycle --> service_spill_sweep
     sweep_lifecycle --> service_watch_sweep
+    sweep_lifecycle --> service_webhooks
     sweep_lifecycle --> storage_result_store
     sweep_lifecycle --> task_scope
     sweep_lifecycle --> host_policy

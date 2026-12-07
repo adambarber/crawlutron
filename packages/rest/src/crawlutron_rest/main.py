@@ -368,12 +368,13 @@ async def _recover_jobs_and_start_sweep(
 
     shutdown_event = asyncio.Event()
     _app.state.shutdown_event = shutdown_event
-
-    await recover_at_startup(_app.state.job_store, settings, shutdown_event, start_job)
-    await start_sweeps(_app, settings, shutdown_event)
     from crawlutron.service.job_runner import shutdown_job_runner
 
+    # Registered before recovery so any path that spawned runners unwinds them;
+    # sweeps are appended later and still stop first in reverse order.
     startup_steps.append(("job_runner", shutdown_job_runner))
+    await recover_at_startup(_app.state.job_store, settings, shutdown_event, start_job)
+    await start_sweeps(_app, settings, shutdown_event)
     from crawlutron_rest.sweep_lifecycle import stop_sweeps
 
     sweep_scope = getattr(_app.state, "sweep_scope", None)

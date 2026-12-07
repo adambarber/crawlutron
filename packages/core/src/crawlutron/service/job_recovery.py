@@ -78,13 +78,18 @@ async def _drain_backlog(
     shutdown_event: asyncio.Event,
     start_runner: _StartRunner,
 ) -> None:
-    """Start queued backlog rows as recovery slots free, never above ``limit``."""
+    """Start queued backlog rows as recovery slots free, never above ``limit``.
+
+    A set shutdown event starts nothing new: the grace window frees slots on purpose.
+    """
     for job_id in backlog:
         if shutdown_event.is_set():
             return
         if len(live) >= limit:
             done, live = await asyncio.wait(live, return_when=asyncio.FIRST_COMPLETED)
             live -= done
+        if shutdown_event.is_set():
+            return
         live.add(start_runner(job_id, job_store, settings, shutdown_event))
     if live:
         # Hold the last slots until their runners exit so the drain never
