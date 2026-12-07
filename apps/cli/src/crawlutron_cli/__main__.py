@@ -19,6 +19,7 @@ from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
 
 from .client import CrawlClient, CrawlClientError
+from .dispatch import looks_like_url, usage_error
 from .output import _BufferlessSinkError, write_bytes
 
 __all__ = ["main"]
@@ -51,8 +52,11 @@ _EXTRACTION_METHODS = tuple(member.value for member in CrawlExtractionMethod)
 
 _HELP = (
     "usage: crawlutron <url> [options]\n"
-    "       crawlutron up --image IMAGE --tag TAG\n"
+    "       crawlutron crawl <url> [options]\n"
+    "       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
     "       crawlutron service up --image IMAGE --tag TAG\n"
+    "A bare first token that parses as a URL (scheme or host.tld shape) crawls;\n"
+    "anything else is a usage error.\n"
     "exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
     "       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
     "       5 stdout cannot\n"
@@ -416,7 +420,11 @@ def run_crawl(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entry point: parse argv, dispatch to crawl or docker lifecycle."""
+    """Entry point: parse argv and dispatch to a subcommand or the crawl door.
+
+    Dispatch rule (apps/cli dispatch.py): known subcommands win; a bare token is
+    a crawl URL only when it parses as one; anything else is a usage error.
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
         _print_help()
@@ -429,7 +437,14 @@ def main(argv: list[str] | None = None) -> int:
         return run_up(rest[1:])
     if head == "up":
         return run_up(rest)
-    return run_crawl(argv)
+    if head == "crawl":
+        return run_crawl(rest)
+    if head.startswith("-") or looks_like_url(head):
+        # Flags belong to the crawl parser (--help, --exit-on, ...); a bare
+        # token that parses as a URL is the documented convenience form.
+        return run_crawl(argv)
+    _report(usage_error(head).encode("utf-8"))
+    return EXIT_USAGE
 
 
 if __name__ == "__main__":

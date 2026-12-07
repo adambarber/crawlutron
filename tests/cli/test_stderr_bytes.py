@@ -275,8 +275,11 @@ def test_the_help_text_is_pinned_word_for_word_on_the_error_stream(monkeypatch):
     sys.stderr.flush()
     assert raw.getvalue() == (
         b"usage: crawlutron <url> [options]\n"
-        b"       crawlutron up --image IMAGE --tag TAG\n"
+        b"       crawlutron crawl <url> [options]\n"
+        b"       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
         b"       crawlutron service up --image IMAGE --tag TAG\n"
+        b"A bare first token that parses as a URL (scheme or host.tld shape) crawls;\n"
+        b"anything else is a usage error.\n"
         b"exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
         b"       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
         b"       5 stdout cannot\n"

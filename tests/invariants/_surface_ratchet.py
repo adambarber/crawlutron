@@ -358,6 +358,9 @@ DECLARED_SURFACE_RATCHET = {
     # Issue #710: crawl CLI facade. Counts derived by running the gate, not
     # predicted. #1947 keeps the sink code and error class private: 10/2 unchanged.
     "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
+    # The dispatch rule: the subcommand table and the URL/usage deciders; the
+    # host.tld shape check stays private beneath looks_like_url.
+    "apps/cli/src/crawlutron_cli/dispatch.py": (4, 3),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),
     # #1543 Wave 2: the service runtime contract and console script; #1925 RAISED to

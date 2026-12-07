@@ -1,0 +1,164 @@
+"""Dispatch disambiguation for the top-level ``crawlutron`` command.
+
+Known subcommands win; a bare token crawls only when it parses as a URL;
+anything else is a usage error naming the closest valid command, never dialed.
+"""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from crawlutron_cli.__main__ import EXIT_SUCCESS, EXIT_USAGE, main
+from crawlutron_cli.client import CrawlClient
+
+URL = "https://example.com/page"
+
+
+class _RecordingTransport:
+    """A transport that records every request and answers a crawl envelope."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        body = json.dumps({"request_id": "r1", "success": True, "results": []}).encode()
+        return httpx.Response(200, content=body, headers={"content-type": "application/json"})
+
+
+def _main_with_client(argv: list[str], client: CrawlClient, monkeypatch) -> int:
+    """Run main() with the production crawl path bound to ``client``."""
+    import functools
+
+    import crawlutron_cli.__main__ as cli
+
+    monkeypatch.setattr(cli, "run_crawl", functools.partial(cli.run_crawl, client=client))
+    return main(argv)
+
+
+def _refused(argv: list[str], monkeypatch, capsys) -> tuple[int, str, list[httpx.Request]]:
+    """main(argv) with the production client bound: returns (code, stderr, requests)."""
+    recording = _RecordingTransport()
+    with httpx.Client(transport=httpx.MockTransport(recording.handler)) as http_client:
+        client = CrawlClient(
+            base_url="http://service.example", api_key=None, timeout=300.0, client=http_client
+        )
+        code = _main_with_client(argv, client, monkeypatch)
+    return code, capsys.readouterr().err, recording.requests
+
+
+def _routed(argv: list[str], monkeypatch, target: str) -> list[list[str]]:
+    """Route ``main(argv)`` through a recording stub and return the argv it passed."""
+    calls: list[list[str]] = []
+
+    def record(passed: list[str]) -> int:
+        calls.append(list(passed))
+        return EXIT_SUCCESS
+
+    monkeypatch.setattr(f"crawlutron_cli.__main__.{target}", record)
+    assert main(argv) == EXIT_SUCCESS
+    return calls
+
+
+def test_unknown_token_that_is_not_a_url_is_a_usage_error_without_dialing(monkeypatch, capsys):
+    """`crawlutron keys` is a usage error: no request is sent, no service is dialed."""
+    code, stderr, requests = _refused(["keys"], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == [], "a non-URL token must never reach the service"
+    assert "valid commands: crawl, up, service" in stderr, stderr
+
+
+def test_scheme_url_routes_to_crawl(monkeypatch):
+    """A scheme-bearing token is the bare-URL convenience: it crawls."""
+    assert _routed([URL], monkeypatch, "run_crawl") == [[URL]]
+
+
+def test_host_tld_token_routes_to_crawl(monkeypatch):
+    """A host.tld-shaped token parses as a URL and crawls."""
+    assert _routed(["example.com/page"], monkeypatch, "run_crawl") == [["example.com/page"]]
+
+
+def test_up_is_a_subcommand_not_a_url(monkeypatch):
+    """`crawlutron up` dispatches to the deployment door, never to crawl."""
+    assert _routed(["up", "--tag", "1.2.3"], monkeypatch, "run_up") == [["--tag", "1.2.3"]]
+
+
+def test_crawl_spelling_passes_only_the_rest(monkeypatch):
+    """The explicit `crawlutron crawl <url>` spelling drops its own name."""
+    assert _routed(["crawl", URL], monkeypatch, "run_crawl") == [[URL]]
+
+
+def test_service_up_reaches_the_deployment_door(monkeypatch):
+    """`crawlutron service up` keeps dispatching to the deployment door."""
+    assert _routed(["service", "up", "--tag", "1.2.3"], monkeypatch, "run_up") == [["--tag", "1.2.3"]]
+
+
+def test_leading_flag_reaches_the_crawl_parser(monkeypatch, capsys):
+    """`crawlutron --help` is parsed by the crawl parser, not refused as a token."""
+    code = main(["--help"])
+    assert code == EXIT_SUCCESS
+    assert capsys.readouterr().out
+
+
+def test_bare_token_with_no_match_names_the_valid_commands(monkeypatch, capsys):
+    """A non-URL token with no near neighbor lists the valid commands."""
+    code, stderr, requests = _refused(["zzz"], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == []
+    assert "crawl" in stderr and "up" in stderr and "service" in stderr, stderr
+
+
+def test_near_neighbor_names_the_closest_command(monkeypatch, capsys):
+    """`crawlutron upd` is a usage error that names `up` as the closest command."""
+    code, stderr, requests = _refused(["upd"], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == []
+    assert "did you mean 'up'" in stderr, stderr
+
+
+def test_host_tld_requires_a_real_tld_not_a_single_label(monkeypatch, capsys):
+    """`crawlutron keys` (single label, no TLD shape) stays a usage error."""
+    code, _stderr, requests = _refused(["keys"], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == []
+
+
+def test_uppercase_token_is_neither_subcommand_nor_url(monkeypatch, capsys):
+    """Dispatch is exact-match: `crawlutron UP` is a usage error, not `up`."""
+    code, _stderr, requests = _refused(["UP"], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == []
+
+
+def test_other_schemes_are_not_crawl_urls(monkeypatch, capsys):
+    """ftp:/ file:/ javascript:/ tokens are not bare crawl URLs."""
+    code, _stderr, requests = _refused(["ftp://example.com/file"], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == []
+
+
+def test_scheme_without_host_is_not_a_url(monkeypatch, capsys):
+    """`https:` alone parses no host, so it is a usage error, not a crawl."""
+    code, _stderr, requests = _refused(["https:"], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == []
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["10.0.0.1", "1.2", "version", "-x", "UP", "ftp://example.com/file", "https:", "keys"],
+)
+def test_tokens_that_must_refuse_never_dial(monkeypatch, capsys, token):
+    """Every refusal-bound token shape leaves the network untouched."""
+    code, _stderr, requests = _refused([token], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == []
+
+
+def test_help_still_prints_and_exits_successfully(capsys):
+    """`crawlutron --help` keeps its exit code and its help text."""
+    assert main(["--help"]) == EXIT_SUCCESS
+    assert capsys.readouterr().out
