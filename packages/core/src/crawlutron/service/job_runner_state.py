@@ -3,39 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from collections.abc import Sequence
 from dataclasses import replace
 
-from crawlutron.service.job_lifecycle import shielded_with_naming
+from crawlutron.service.job_liveness import hand_back_claim, hand_back_if_owned
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStatus, JobStore
-
-_logger = logging.getLogger(__name__)
-
-
-def _log_hand_back(job_id: str, restore: JobStatus, future: asyncio.Future) -> None:
-    """Name a hand-back that lost its CAS or failed after the caller was cancelled."""
-    if not (not future.cancelled() and future.exception() is None and future.result()):
-        _logger.warning(
-            "claim_hand_back_incomplete",
-            extra={"job_id": job_id, "restore": restore.value},
-        )
-
-
-async def _hand_back_claim(job_store: JobStore, job_id: str, token: str, restore: JobStatus) -> None:
-    """Give an owned claim back as ``restore``; a cancellation cannot abort the write."""
-    await shielded_with_naming(
-        job_store.aset_status(
-            job_id,
-            restore,
-            expected=JobStatus.RUNNING,
-            claimed_by=token,
-            require_owner=True,
-            clear_claim=True,
-        ),
-        lambda future: _log_hand_back(job_id, restore, future),
-    )
 
 
 async def load_and_claim(
@@ -53,25 +26,31 @@ async def load_and_claim(
     restore = JobStatus.PAUSED if preclaimed else JobStatus.PENDING
     if shutdown_event.is_set():
         if preclaimed:
-            await _hand_back_claim(job_store, job_id, claim_token, restore)
+            await hand_back_claim(job_store, job_id, claim_token, restore)
         return None
     now = time.time()
-    if preclaimed:
-        if not await job_store.arenew_job_claim(job_id, claim_token, now=now):
+    try:
+        if preclaimed:
+            if not await job_store.arenew_job_claim(job_id, claim_token, now=now):
+                return None
+        elif not await job_store.aset_status(
+            job_id,
+            JobStatus.RUNNING,
+            expected=JobStatus.PENDING,
+            claimed_by=claim_token,
+            claim_now=now,
+            claim_seconds=claim_seconds,
+        ):
             return None
-    elif not await job_store.aset_status(
-        job_id,
-        JobStatus.RUNNING,
-        expected=JobStatus.PENDING,
-        claimed_by=claim_token,
-        claim_now=now,
-        claim_seconds=claim_seconds,
-    ):
-        return None
+    except BaseException:
+        # The claim write is thread-offloaded: a cancellation can land after it
+        # committed, so return the row before the cancel propagates.
+        await hand_back_if_owned(job_store, job_id, claim_token, restore)
+        raise
     if shutdown_event.is_set():
         # The check and the claim are separated by awaits, so shutdown can land
         # between them: hand the row back instead of leaving it RUNNING unowned.
-        await _hand_back_claim(job_store, job_id, claim_token, restore)
+        await hand_back_claim(job_store, job_id, claim_token, restore)
         return None
     return replace(job, status=JobStatus.RUNNING, claimed_by=claim_token, claimed_at=now)
 

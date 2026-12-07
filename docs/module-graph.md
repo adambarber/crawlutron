@@ -575,6 +575,7 @@ graph LR
     service_job_cores --> host_policy
     service_job_lifecycle --> runtime_process_state
     service_job_lifecycle --> service_webhooks
+    service_job_liveness --> service_job_lifecycle
     service_job_liveness --> storage_job_store
     service_job_liveness --> task_scope
     service_job_recovery --> config_settings
@@ -604,7 +605,7 @@ graph LR
     service_job_runner --> normalized_url
     service_job_runner --> url_redaction
     service_job_runner_lease --> storage_ids
-    service_job_runner_state --> service_job_lifecycle
+    service_job_runner_state --> service_job_liveness
     service_job_runner_state --> storage_job_store
     service_main_helpers --> delta
     service_main_helpers --> models_job_status_response

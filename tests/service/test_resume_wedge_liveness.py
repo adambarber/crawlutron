@@ -15,7 +15,7 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.service import job_lifecycle, job_runner
 from crawlutron.service.job_liveness import predecessor_still_running
 from crawlutron.storage.job_store import JobStatus
-from crawlutron.storage.safe_db import StorageError
+from crawlutron.storage.safe_db import StorageError, allow_on_loop
 from tests._clocks import HANG_GUARD_SECONDS, await_signalled
 from tests._job_harnesses import ScriptedExecute
 from tests._result_builders import GRAPH_ROOT, engine_result
@@ -234,3 +234,97 @@ async def test_a_cancelled_runner_still_hands_its_claim_back(job_store, monkeypa
             break
         assert loop.time() < deadline, f"the hand-back never landed after cancellation: {claim}"
         await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize(
+    ("preclaimed", "restore"),
+    [(False, JobStatus.PENDING), (True, JobStatus.PAUSED)],
+)
+async def test_a_runner_cancelled_during_its_claim_write_returns_the_row(
+    job_store, monkeypatch, preclaimed, restore
+):
+    """A cancellation after the claim write committed still returns the row."""
+    token = "resume-owner"
+    if preclaimed:
+        job = _paused_row(job_store)
+        with allow_on_loop():
+            assert job_store.set_status(
+                job.job_id,
+                JobStatus.RUNNING,
+                expected=JobStatus.PAUSED,
+                claimed_by=token,
+                claim_now=1000.0,
+            )
+    else:
+        job = job_store.create(GRAPH_ROOT, CrawlPolicy())
+    committed = asyncio.Event()
+    armed = True
+
+    async def _block_after_commit(write):
+        nonlocal armed
+        result = await write
+        if armed:
+            armed = False
+            committed.set()
+            await asyncio.Event().wait()
+        return result
+
+    real_status = job_store.aset_status
+    real_renew = job_store.arenew_job_claim
+
+    async def status_after_commit(*args, **kwargs):
+        return await _block_after_commit(real_status(*args, **kwargs))
+
+    async def renew_after_commit(*args, **kwargs):
+        return await _block_after_commit(real_renew(*args, **kwargs))
+
+    monkeypatch.setattr(job_store, "aset_status", status_after_commit)
+    monkeypatch.setattr(job_store, "arenew_job_claim", renew_after_commit)
+    task = asyncio.create_task(
+        job_runner.run_job(
+            job.job_id,
+            job_store,
+            CrawlerSettings.from_mapping({}),
+            asyncio.Event(),
+            preclaimed=preclaimed,
+            claim_token=token if preclaimed else None,
+        )
+    )
+    await await_signalled(committed, "the claim write to commit")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    claim = await job_store.arunning_claim(job.job_id)
+    assert claim is not None and claim[0] is None and claim[2] == restore.value, (
+        f"a cancellation after the claim write left {claim}; it must return the row to {restore.value}"
+    )
+
+
+async def test_a_resume_cancelled_during_its_claim_write_returns_the_row(job_store, monkeypatch):
+    """A cancellation after resume's claim CAS committed still returns the row."""
+    job = _paused_row(job_store)
+    committed = asyncio.Event()
+    calls = 0
+    real_status = job_store.aset_status
+
+    async def _status_then_wait(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = await real_status(*args, **kwargs)
+        if calls == 1:
+            committed.set()
+            await asyncio.Event().wait()
+        return result
+
+    monkeypatch.setattr(job_store, "aset_status", _status_then_wait)
+    resume = asyncio.create_task(
+        job_runner.resume_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event())
+    )
+    await await_signalled(committed, "resume's claim write to commit")
+    resume.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await resume
+    claim = await job_store.arunning_claim(job.job_id)
+    assert claim is not None and claim[0] is None and claim[2] == JobStatus.PAUSED.value, (
+        f"a cancellation after resume's claim CAS left {claim}"
+    )

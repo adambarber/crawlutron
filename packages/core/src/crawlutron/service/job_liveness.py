@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
+from crawlutron.service.job_lifecycle import shielded_with_naming
 from crawlutron.storage.job_store import JobStatus, JobStore
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
@@ -49,16 +51,53 @@ async def retire_predecessor(old: asyncio.Task, grace_seconds: float) -> bool:
     return True
 
 
+def _log_hand_back(job_id: str, restore: JobStatus, future: asyncio.Future) -> None:
+    """Name a hand-back that lost its CAS or failed after the caller was cancelled."""
+    if not (not future.cancelled() and future.exception() is None and future.result()):
+        logger.warning("claim_hand_back_incomplete", extra={"job_id": job_id, "restore": restore.value})
+
+
+async def hand_back_claim(job_store: JobStore, job_id: str, token: str, restore: JobStatus) -> bool:
+    """Give an owned claim back as ``restore``; a cancellation cannot abort the write."""
+    handed_back = await shielded_with_naming(
+        job_store.aset_status(
+            job_id,
+            restore,
+            expected=JobStatus.RUNNING,
+            claimed_by=token,
+            require_owner=True,
+            clear_claim=True,
+        ),
+        lambda future: _log_hand_back(job_id, restore, future),
+    )
+    return bool(handed_back)
+
+
+async def hand_back_if_owned(job_store: JobStore, job_id: str, token: str, restore: JobStatus) -> None:
+    """Return a claim a cancellation committed but abandoned; never another's."""
+    claim = await job_store.arunning_claim(job_id)
+    if claim is not None and claim[0] == token:
+        await hand_back_claim(job_store, job_id, token, restore)
+
+
+async def claim_for_resume(job_store: JobStore, job_id: str, token: str, claim_seconds: float) -> str:
+    """Claim a PAUSED row for ``token``; a cancellation returns the claim as PAUSED."""
+    try:
+        if await job_store.aset_status(
+            job_id,
+            JobStatus.RUNNING,
+            expected=JobStatus.PAUSED,
+            claimed_by=token,
+            claim_now=time.time(),
+            claim_seconds=claim_seconds,
+        ):
+            return "ok"
+        return "missing" if await job_store.aload(job_id) is None else "conflict"
+    except BaseException:
+        await hand_back_if_owned(job_store, job_id, token, JobStatus.PAUSED)
+        raise
+
+
 async def revert_to_paused(job_store: JobStore, job_id: str, token: str) -> bool:
     """Hand a claimed row back as PAUSED so the caller can resume it again."""
-    reverted = await job_store.aset_status(
-        job_id,
-        JobStatus.PAUSED,
-        expected=JobStatus.RUNNING,
-        claimed_by=token,
-        require_owner=True,
-        clear_claim=True,
-    )
-    if not reverted:
-        logger.warning("resume_hand_back_lost", extra={"job_id": job_id})
-    return reverted
+    return await hand_back_claim(job_store, job_id, token, JobStatus.PAUSED)

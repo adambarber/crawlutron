@@ -189,7 +189,7 @@ async def recover_and_start_pending_jobs(
         extra={
             "rewound": rewound,
             "started": pending.started,
-            "queued": len(pending.backlog),
+            "queued": None if pending.stopped else len(pending.backlog),
             "unresumable_left": None if pending.stopped else pending.skipped,
             "scanned": pending.scanned,
             "stopped": pending.stopped,

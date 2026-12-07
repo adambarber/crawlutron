@@ -319,6 +319,9 @@ class TestRecoveryPassContract:
             assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
             pass_record = next(r for r in caplog.records if r.message == "recovery_pass")
             assert getattr(pass_record, "stopped", None) is True
+            assert getattr(pass_record, "queued", "absent") is None, (
+                "a stopped pass queued nothing; it must not report an empty backlog"
+            )
             assert getattr(pass_record, "unresumable_left", "absent") is None, (
                 "a stopped pass classified nothing; it must not report zero unresumable"
             )

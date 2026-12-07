@@ -138,7 +138,7 @@ class TestResumeOwnsTheShutdownInvariant:
 
         monkeypatch.setattr(store, "aset_status", _losing_status)
         try:
-            with caplog.at_level("WARNING", logger="crawlutron.service.job_runner_state"):
+            with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
                 task = job_runner.start_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)
                 await task
             assert any("claim_hand_back_incomplete" in r.message for r in caplog.records), (
@@ -165,8 +165,48 @@ class TestResumeOwnsTheShutdownInvariant:
             with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
                 reverted = await revert_to_paused(store, job.job_id, "not-the-owner")
             assert reverted is False
-            assert any("resume_hand_back_lost" in r.message for r in caplog.records), (
+            assert any("claim_hand_back_incomplete" in r.message for r in caplog.records), (
                 "a hand-back that lost its CAS must be named, not silently dropped"
             )
+        finally:
+            store.close()
+
+    async def test_a_preclaimed_runner_shut_down_during_renew_returns_the_row(self, tmp_path, monkeypatch):
+        """Kills the mutant that skips the post-renew hand-back for a preclaimed runner."""
+        store = make_job_store(tmp_path)
+        job = _paused_row(store)
+        token = "resume-owner"
+        with allow_on_loop():
+            assert store.set_status(
+                job.job_id,
+                JobStatus.RUNNING,
+                expected=JobStatus.PAUSED,
+                claimed_by=token,
+                claim_now=1000.0,
+            )
+        shutdown = asyncio.Event()
+        renewals = 0
+        real_renew = store.arenew_job_claim
+
+        async def renew_then_shutdown(*args, **kwargs):
+            nonlocal renewals
+            renewals += 1
+            renewed = await real_renew(*args, **kwargs)
+            shutdown.set()
+            return renewed
+
+        monkeypatch.setattr(store, "arenew_job_claim", renew_then_shutdown)
+        try:
+            await job_runner.run_job(
+                job.job_id,
+                store,
+                CrawlerSettings.from_mapping({}),
+                shutdown,
+                preclaimed=True,
+                claim_token=token,
+            )
+            assert renewals == 1, "the runner renewed again after shutdown instead of handing back"
+            claim = await store.arunning_claim(job.job_id)
+            assert claim is not None and claim[0] is None and claim[2] == JobStatus.PAUSED.value
         finally:
             store.close()

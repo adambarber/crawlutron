@@ -36,6 +36,7 @@ from crawlutron.service.job_lifecycle import (
     tracked_task,
 )
 from crawlutron.service.job_liveness import (
+    claim_for_resume,
     predecessor_still_running,
     retire_predecessor,
     revert_to_paused,
@@ -411,15 +412,9 @@ async def resume_job(
     if shutdown_event.is_set():
         return "conflict"
     token = new_claim_token(job_id)
-    if not await job_store.aset_status(
-        job_id,
-        JobStatus.RUNNING,
-        expected=JobStatus.PAUSED,
-        claimed_by=token,
-        claim_now=time.time(),
-        claim_seconds=claim_seconds,
-    ):
-        return "missing" if await job_store.aload(job_id) is None else "conflict"
+    outcome = await claim_for_resume(job_store, job_id, token, claim_seconds)
+    if outcome != "ok":
+        return outcome
     if shutdown_event.is_set():
         # The CAS won after shutdown was set: hand the row back before reporting.
         await revert_to_paused(job_store, job_id, token)
