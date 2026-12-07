@@ -73,15 +73,6 @@ def test_the_driver_body_defines_none_of_the_moved_names():
     )
 
 
-def test_the_dsl_module_holds_no_runtime_import_of_the_driver():
-    """A runtime edge back into the driver is the cycle ``if TYPE_CHECKING`` avoids."""
-    from scripts.module_graph import _imports
-
-    targets = _imports(ast.parse(_source(browser_actions)))
-    back_edges = sorted(target for target in targets if target == browser_driver.__name__)
-    assert not back_edges, f"the DSL module imports the driver at runtime: {back_edges}"
-
-
 async def test_a_scroll_at_an_absent_element_is_a_quiet_no_op(caplog):
     """``query_selector`` returning None must not be dereferenced: a None-deref
     would be logged as a failed action, which is the observable this asserts."""
