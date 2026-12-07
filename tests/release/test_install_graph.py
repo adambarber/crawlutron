@@ -41,7 +41,7 @@ def _declared_member_dirs(base: pathlib.Path) -> tuple[pathlib.Path, ...]:
     return tuple(
         sorted(
             path.parent
-            for path in discovered_files(base, "*/pyproject.toml")
+            for path in discovered_files(base, "**/pyproject.toml")
             if any(
                 pathlib.PurePosixPath(path.parent.relative_to(base).as_posix()).match(pattern)
                 for pattern in declared
@@ -138,6 +138,37 @@ class TestImportMembersDerivation:
         base = _stand_up_workspace(tmp_path, "real_pkg")
         (base / "packages" / "member0" / "src" / "not_a_package").mkdir()
 
+        assert _shipped_src_packages(base) == ("real_pkg",)
+
+    def test_the_disk_roster_finds_a_member_below_the_declared_glob(self, tmp_path: pathlib.Path) -> None:
+        """Member discovery crosses the whole glob, not one directory level."""
+        base = _stand_up_workspace(tmp_path, "real_pkg")
+
+        assert _declared_member_dirs(base) == (base / "packages" / "member0",)
+        assert _shipped_src_packages(base) == ("real_pkg",)
+
+    def test_the_disk_roster_ignores_a_package_nested_below_a_src_package(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """A ``src/*/`` match stays inside one segment: a submodule is not an import root."""
+        base = _stand_up_workspace(tmp_path, "outer")
+        inner = base / "packages" / "member0" / "src" / "outer" / "inner"
+        inner.mkdir()
+        (inner / "__init__.py").write_text("", encoding="utf-8")
+
+        assert _shipped_src_packages(base) == ("outer",)
+
+    def test_the_disk_roster_ignores_a_project_outside_the_declared_globs(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """Only members the root manifest's globs name are walked, never a vendored project."""
+        base = _stand_up_workspace(tmp_path, "real_pkg")
+        vendored = base / "vendor" / "tool"
+        (vendored / "src" / "ghost_pkg").mkdir(parents=True)
+        (vendored / "src" / "ghost_pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (vendored / "pyproject.toml").write_text('[project]\nname = "ghost"\n', encoding="utf-8")
+
+        assert _declared_member_dirs(base) == (base / "packages" / "member0",)
         assert _shipped_src_packages(base) == ("real_pkg",)
 
     def test_the_disk_roster_refuses_a_workspace_with_no_packages(self, tmp_path: pathlib.Path) -> None:
