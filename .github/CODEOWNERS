@@ -32,7 +32,7 @@
 .github/actions/prepare/action.yml @adambarber
 .github/zizmor.yml @adambarber
 .github/versions.toml @adambarber
-scripts/release_roster.py @adambarber
+scripts/release/_common.py @adambarber
 scripts/release/image.py @adambarber
 scripts/agent_review.py @adambarber
 scripts/review_probes.py @adambarber

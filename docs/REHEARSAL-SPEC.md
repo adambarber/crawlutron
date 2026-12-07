@@ -8,9 +8,9 @@ Frozen contract for `scripts/release/*` entrypoints (to be created by B1) and sc
 - Members from `[tool.uv.workspace].members = ["packages/*", "apps/*"]`: core, extract, mcp-sdk, rest, safe-url, sdk, crawlutron-admit (seven library wheels) plus the app members api, cli and mcp (the cli app ships `crawlutron_cli` and the `crawlutron` console script; the service app ships `crawlutron_service`, the `crawlutron-service` console script and the image's Dockerfile; the mcp app ships `crawlutron_mcp_app` and the `crawlutron-mcp` console script).
 - Per-package include patterns for coverage are derived from these members (`<member>/src` for each member), never hand-typed.
 
-## scripts/release_roster.py (exists — reference contract)
+## scripts/release_roster.py (retired; the roster functions live in scripts/release/_common.py)
 
-CLI: `python3 scripts/release_roster.py [--released] [--selected]`
+CLI (retired, #2033): the emit entrypoint calls `released()`/`selected_component()` in-process, so no subprocess hop remains.
 Env contract:
 - `RELEASE_TAG`: legitimately empty on a tag push (`"" or None` ⇒ resolve tags at HEAD). Non-empty names a specific tag.
 - `GITHUB_EVENT_NAME`, `GITHUB_REF_NAME`: no longer used by the selection; the tag comes via `RELEASE_TAG`.
@@ -35,10 +35,10 @@ Stdout: one-line summary (`N package(s) tagged; root=...; selected=...`), never 
 Semantic validation: `RELEASE_TAG` empty is valid (not an error); an unknown tag yields an empty released set (not an error).
 Exit codes: 0 success; 2 usage or env error; 3 roster or git failure.
 GITHUB_OUTPUT contract (emitted by emit_roster.py itself):
-  - `packages=<JSON array>` — released roster entries (same entries `release_roster.py --released` prints)
+  - `packages=<JSON array>` — released roster entries (same entries `released()` returns)
   - `root_version=<string>` — version of the `crawlutron` entry, or `""`
   - `selected=<JSON array>` — zero or one entry, the component this event selects for side effects
-Coherence: `release_roster.py` prints its stdout JSON array pretty (`indent=2`, scripts/release_roster.py:114); emit_roster.py reads that array and re-serializes it compactly into `GITHUB_OUTPUT packages=<JSON array>`, matching the compact form `release.yml:92-94` uses. `selected` is always re-resolved via `release_roster.py --selected`, never copied from a stale value.
+Coherence: `emit_roster.py` serializes the entries compactly into `GITHUB_OUTPUT packages=<JSON array>`, matching the compact form `release.yml:92-94` uses. `selected` is always re-resolved via `selected_component`, never copied from a stale value.
 
 ### Distribution build + version assert (release.yml:101-163, `publish-build`)
 
@@ -127,6 +127,6 @@ Contract: every output path is deterministic and relative to the repo root; no h
 
 ## Verification notes
 
-- `RELEASE_TAG` empty on tag push is intentional and valid, not a missing value: `release_roster.py` treats `""` as "tags at HEAD".
+- `RELEASE_TAG` empty on tag push is intentional and valid, not a missing value: `released()` treats `""` as "tags at HEAD".
 - `codecov.yml` exists at repo root (informational status targets, `carryforward: true`).
 - No `release-please.yml` / `scorecard.yml` edits are in scope.
