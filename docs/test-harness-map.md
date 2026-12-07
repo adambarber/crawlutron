@@ -2,7 +2,7 @@
 
 One line per `tests/_*.py` support module (docstrings are the source; this page
 is a directory, not a tutorial — see `docs/testing.md` for the design "why").
-79 modules as of this writing; add a row when adding a module.
+80 modules as of this writing; add a row when adding a module.
 
 ## tests/ (top level)
 
@@ -82,6 +82,7 @@ is a directory, not a tutorial — see `docs/testing.md` for the design "why").
 | Module | Purpose |
 | --- | --- |
 | `_armed_detectors` | The hand-rolled detectors the arming audit must also sweep. |
+| `_doc_source_scans` | The derived live-source walk the retired-vocabulary scans share. |
 | `_encoding_sets` | The encoding-name sets the decodable-header invariant reads. |
 | `_env_knobs` | The environment-knob walk the documentation gates share. |
 | `_proof_paths` | Shared proof-site paths and tree scopes for the ownership invariant modules. |

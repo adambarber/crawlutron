@@ -1,0 +1,179 @@
+"""Live release, coverage and module-graph claims defer to the generators that own them."""
+
+from __future__ import annotations
+
+import json
+import re
+from functools import lru_cache
+
+from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
+from scripts import module_graph
+from scripts.release._common import roster as _release_matrix
+from tests.invariants._doc_source_scans import read_doc
+
+_SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
+_ROSTER_ANCHOR = "cover every project the release matrix publishes:"
+_BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
+
+
+def _enforced_overall_floor() -> int:
+    """The one declared overall floor: the JSON artifact the push door reads."""
+    floors = json.loads(read_doc("coverage-floors.json"))
+    return int(floors["overall_floor"])
+
+
+def _coverage_offenders(text: str, document: str) -> list[str]:
+    floor = _enforced_overall_floor()
+    if "[![codecov]" not in read_doc("README.md"):
+        return []
+    offenders: list[str] = []
+    if re.search(r"no coverage badge", text, re.I):
+        offenders.append(f"{document}: denies the live codecov badge")
+    if f"{floor}%" not in text:
+        offenders.append(f"{document}: does not state the enforced {floor}% floor")
+    if "coverage-floors.json" not in text:
+        offenders.append(f"{document}: does not name coverage-floors.json")
+    return offenders
+
+
+def _release_offenders(text: str) -> list[str]:
+    probe = _SMOKE_VERSION.search(read_doc("scripts/release/image.py"))
+    assert probe, "release smoke probe changed; re-derive this gate"
+    offenders: list[str] = []
+    if probe.group(0) not in text:
+        offenders.append("docs/RELEASE.md: does not name the live smoke version probe")
+    for number, raw in enumerate(text.splitlines(), start=1):
+        if re.search(r"crawlutron\.__version__[^|\n]{0,80}equals", raw, re.I):
+            offenders.append(f"docs/RELEASE.md:{number}: claims __version__ is the root-version probe")
+    return offenders
+
+
+@lru_cache(maxsize=1)
+def _expected_module_graph() -> str:
+    modules, _importers = module_graph.build_graph()
+    return f"```mermaid\n{module_graph.mermaid(modules)}\n```\n"
+
+
+def _graph_offenders(text: str) -> list[str]:
+    expected = _expected_module_graph()
+    if text != expected:
+        generated, documented = set(expected.splitlines()), set(text.splitlines())
+        return [
+            "docs/module-graph.md: generated graph differs from the live import graph; "
+            f"generated-only {sorted(generated - documented)[:12]}; "
+            f"doc-only {sorted(documented - generated)[:12]}"
+        ]
+    return []
+
+
+def _extraction_list_offenders(text: str) -> list[str]:
+    match = re.search(r"supported_extractions`?\s*=\s*`\[([^\]]+)\]`", text)
+    expected = [method.value for method in CrawlExtractionMethod]
+    if match is None:
+        return ["manual plan: supported_extractions assertion is missing"]
+    listed = [item.strip() for item in match.group(1).split(",")]
+    if listed != expected:
+        return [f"manual plan: supported_extractions {listed} != live {expected}"]
+    return []
+
+
+def test_coverage_claims_match_the_enforced_floor():
+    failures = [
+        hit
+        for relative in ("README.md", "docs/architecture-governance.md")
+        for hit in _coverage_offenders(read_doc(relative), relative)
+    ]
+    assert not failures, "; ".join(failures)
+
+
+def test_coverage_gate_bites_a_stale_no_badge_refusal():
+    planted = "No coverage badge or coverage ratchet is claimed. No threshold, no fail-under."
+    offenders = _coverage_offenders(planted, "docs/architecture-governance.md")
+    assert any("denies the live codecov badge" in hit for hit in offenders), offenders
+
+
+def test_release_smoke_names_the_live_version_probe():
+    assert not (failures := _release_offenders(read_doc("docs/RELEASE.md"))), "; ".join(failures)
+
+
+def test_release_smoke_gate_bites_a_false_version_claim():
+    planted = "asserting the baked `crawlutron.__version__` equals the root version"
+    assert any("claims __version__ is the root-version probe" in hit for hit in _release_offenders(planted))
+
+
+def _matrix_names() -> tuple[str, ...]:
+    """The matrix the workflows publish: each entry's manifest-declared name."""
+    return tuple(entry["name"] for entry in _release_matrix())
+
+
+def _declared_names() -> tuple[str, ...]:
+    """The names release-please declares, one per package it versions."""
+    packages = json.loads(read_doc("release-please-config.json"))["packages"]
+    return tuple(entry["package-name"] for entry in packages.values())
+
+
+def _documented_roster(text: str) -> tuple[str, ...]:
+    """The projects the runbook's token step names, from the one clause declaring them."""
+    matched = [block for block in text.split("\n\n") if _ROSTER_ANCHOR in " ".join(block.split())]
+    assert matched, "docs/RELEASE.md: the token step declares no project roster"
+    clause = " ".join(matched[0].split()).split(_ROSTER_ANCHOR, 1)[1]
+    return tuple(_BACKTICK_NAME.findall(clause.split(".", 1)[0]))
+
+
+def _roster_offenders(text: str) -> list[str]:
+    """Both drift directions: a matrix project the doc omits, and a project it invents."""
+    matrix = sorted(_matrix_names())
+    documented = sorted(_documented_roster(text))
+    offenders = [
+        f"docs/RELEASE.md: token step omits release-matrix project {name!r}"
+        for name in sorted(set(matrix) - set(documented))
+    ]
+    offenders.extend(
+        f"docs/RELEASE.md: token step names {name!r}, which the release matrix does not publish"
+        for name in sorted(set(documented) - set(matrix))
+    )
+    if not offenders and documented != matrix:
+        offenders.append(f"docs/RELEASE.md: token step repeats a project: {documented}")
+    return offenders
+
+
+def test_release_token_step_names_the_live_release_matrix():
+    """One account-scoped token must cover the roster the matrix publishes, not a hand list."""
+    declared = sorted(_declared_names())
+    matrix = sorted(_matrix_names())
+    assert declared == matrix, (
+        f"release-please-config and the release matrix disagree: config-only "
+        f"{sorted(set(declared) - set(matrix))}, matrix-only {sorted(set(matrix) - set(declared))}"
+    )
+    assert not (failures := _roster_offenders(read_doc("docs/RELEASE.md"))), "; ".join(failures)
+
+
+def test_release_token_gate_bites_a_project_scoped_roster():
+    """A roster missing a project and one inventing a project must both be named."""
+    planted = (
+        "cover every project the release matrix publishes: `crawlutron`, `crawlutron-core`,\n"
+        "`crawlutron-bogus`.\n"
+    )
+    offenders = _roster_offenders(planted)
+    assert any("omits release-matrix project 'crawlutron-admit'" in hit for hit in offenders), offenders
+    assert any("names 'crawlutron-bogus'" in hit for hit in offenders), offenders
+
+
+def test_module_graph_matches_the_generated_import_graph():
+    assert not (failures := _graph_offenders(read_doc("docs/module-graph.md"))), "; ".join(failures)
+
+
+def test_module_graph_gate_bites_a_stale_edge():
+    planted = _expected_module_graph().replace("```mermaid\n", "```mermaid\n    stale --> edge\n", 1)
+    assert any("generated graph differs" in hit for hit in _graph_offenders(planted))
+
+
+def test_manual_plan_extraction_list_matches_the_live_enum():
+    plan = read_doc("docs/references/crawlutron-manual-test-plan.md")
+    assert not (failures := _extraction_list_offenders(plan)), "; ".join(failures)
+
+
+def test_manual_plan_extraction_list_gate_bites_a_planted_value():
+    plan = read_doc("docs/references/crawlutron-manual-test-plan.md")
+    planted = plan.replace("dom]", "dom, extra]", 1)
+    assert any("!= live" in hit for hit in _extraction_list_offenders(planted))
