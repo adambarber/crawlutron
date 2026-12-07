@@ -50,19 +50,6 @@ The 18 tools, verified from the registry:
 - An unknown tool is `-32602` with a `code` naming it, so a typo reads as a typo rather
   than as a method error.
 
-## The one console script is Docker bring-up
-
-`crawlutron-mcp-up` starts the service container and waits for `/health`:
-
-```bash
-crawlutron-mcp-up --image ghcr.io/adambarber/crawlutron --tag 0.6.0 --yes
-```
-
-`--tag` is required and `latest` is refused, so a bring-up never resolves to whatever was
-published last. It exits non-zero, with a named reason, when `docker` is not on `PATH` or
-when the image cannot be pulled or started. It does not run the MCP server — that is
-`crawlutron-mcp` from the app member, which speaks stdio.
-
 ## Where it sits
 
 - Imports `crawlutron-core` (the engine and the Docker lifecycle entry point) and
