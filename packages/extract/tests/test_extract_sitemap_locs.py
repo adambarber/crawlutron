@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
+import pytest
+
 import crawlutron_extract.sitemap as sitemap
 from crawlutron_extract import ExtractLimits, extract_sitemap_locs
+from safe_url import HostPolicy, NormalizedUrl
+from safe_url.safe_regex import DEFAULT_MATCH_TIMEOUT_SECONDS, BoundedPattern
 
 
 def test_flat_urlset():
@@ -138,37 +144,130 @@ def test_large_input_completes_and_is_correct():
     ]
 
 
+#: Loc counts for the doubling row: 400 and 800, both under the default ``max_links``.
+#: Each loc is one budgeted sub, so 3_000/6_000 put 9_003 on the 0.5 s hinge and redded.
+_LOCS = 400
+
+
+@dataclass(frozen=True)
+class _Document:
+    """What one document cost the door: admissions paid and children returned."""
+
+    paid: int
+    returned: int
+
+
+def _sitemap_index(count: int) -> str:
+    """One ``sitemapindex`` body holding ``count`` child sitemaps."""
+    parts = ["<sitemapindex>"]
+    for i in range(count):
+        parts.append(f"<sitemap><loc>http://example.com/s{i}.xml</loc></sitemap>")
+    parts.append("</sitemapindex>")
+    return "".join(parts)
+
+
+def _doubling(
+    monkeypatch: pytest.MonkeyPatch, locs: int = _LOCS, *, rescans: bool = False
+) -> tuple[_Document, _Document]:
+    """Admissions and children for a ``locs`` document and its double.
+
+    ``rescans`` replays every successful admission, the way a rescan of
+    already-seen output does; the honest door admits each loc once.
+    """
+    paid: list[int] = []
+    original = sitemap.resolve_or_admit
+
+    def counting(raw: str, base: NormalizedUrl | None, policy: HostPolicy) -> NormalizedUrl | None:
+        first = original(raw, base, policy)
+        paid.append(1)
+        if rescans and first is not None:
+            original(raw, base, policy)
+            paid.append(1)
+        return first
+
+    monkeypatch.setattr(sitemap, "resolve_or_admit", counting)
+    documents: list[_Document] = []
+    for size in (locs, locs * 2):
+        del paid[:]
+        _, children = extract_sitemap_locs(_sitemap_index(size))
+        documents.append(_Document(paid=len(paid), returned=len(children)))
+    return documents[0], documents[1]
+
+
+def _assert_one_admission_per_loc(locs: int, documents: tuple[_Document, _Document]) -> None:
+    """Every loc is admitted exactly once, and the returned set doubles with it."""
+    small, large = documents
+    assert small.returned == locs and large.returned == locs * 2, (
+        f"returned {small.returned} and {large.returned}, want {locs} and {locs * 2}"
+    )
+    assert small.paid == small.returned, f"one admission per loc expected, saw {small.paid}"
+    assert large.paid == large.returned, f"one admission per loc expected, saw {large.paid}"
+    assert large.paid == 2 * small.paid
+
+
 def test_doubling_loc_count_doubles_the_admissions_not_their_cost(monkeypatch):
     """Doubling the loc count doubles the admissions and the resolved sets alike:
     every loc is admitted exactly once, so a rescan of already-seen output (the
     quadratic mutant) admits more than one per loc. No seconds are measured.
     """
+    _assert_one_admission_per_loc(_LOCS, _doubling(monkeypatch))
 
-    def build(count: int) -> str:
-        parts = ["<sitemapindex>"]
-        for i in range(count):
-            parts.append(f"<sitemap><loc>http://example.com/s{i}.xml</loc></sitemap>")
-        parts.append("</sitemapindex>")
-        return "".join(parts)
 
-    admitted: list[str] = []
-    original = sitemap.resolve_or_admit
+def test_a_rescan_admitting_each_loc_twice_reds_the_doubling_counts(monkeypatch):
+    """Mutation: one extra admission per loc is the defect the doubling row sees."""
+    with pytest.raises(AssertionError, match="one admission per loc"):
+        _assert_one_admission_per_loc(_LOCS, _doubling(monkeypatch, rescans=True))
 
-    def counting(raw, base, *args):
-        admitted.append(raw)
-        return original(raw, base, *args)
 
-    monkeypatch.setattr(sitemap, "resolve_or_admit", counting)
-    _, small = extract_sitemap_locs(build(3_000), limits=ExtractLimits(max_links=6_000))
-    small_admissions = len(admitted)
-    admitted.clear()
-    _, large = extract_sitemap_locs(build(6_000), limits=ExtractLimits(max_links=6_000))
-    large_admissions = len(admitted)
+def test_the_doubling_property_holds_at_the_smallest_loc_counts(monkeypatch):
+    """The smallest doubling is still a doubling, so no scale is load-bearing."""
+    _assert_one_admission_per_loc(1, _doubling(monkeypatch, 1))
 
-    assert len(small) == 3_000 and len(large) == 6_000
-    assert small_admissions == 3_000, f"one admission per loc expected, saw {small_admissions}"
-    assert large_admissions == 6_000, f"one admission per loc expected, saw {large_admissions}"
-    assert large_admissions == 2 * small_admissions
+
+class _BudgetedSub:
+    """Delegating ``_WHITESPACE_RE`` double that counts each budgeted call it pays."""
+
+    def __init__(self, pattern: BoundedPattern) -> None:
+        self._pattern = pattern
+        self.calls = 0
+
+    def sub(self, replacement: str, text: str, *, timeout: float = DEFAULT_MATCH_TIMEOUT_SECONDS) -> str:
+        self.calls += 1
+        return self._pattern.sub(replacement, text, timeout=timeout)
+
+
+def test_each_doubling_document_pays_one_budgeted_call_per_loc(monkeypatch):
+    """A wall-clock budget is paid per call, so a document may buy at most one call
+    per loc: 3_000/6_000 bought 9_003 stands on the 0.5 s hinge, which is a clock
+    verdict under load and not a linearity one.
+    """
+    counter = _BudgetedSub(sitemap._WHITESPACE_RE)
+    monkeypatch.setattr(sitemap, "_WHITESPACE_RE", counter)
+    scans = 0
+    original = sitemap.match_bounded
+
+    def counting_scans(
+        compiled: BoundedPattern,
+        *args: object,
+        op: str = "search",
+        timeout: float = DEFAULT_MATCH_TIMEOUT_SECONDS,
+        **kwargs: object,
+    ) -> object:
+        nonlocal scans
+        scans += 1
+        return original(compiled, *args, op=op, timeout=timeout, **kwargs)
+
+    monkeypatch.setattr(sitemap, "match_bounded", counting_scans)
+    cap = ExtractLimits().max_links
+    for size in (_LOCS, _LOCS * 2):
+        counter.calls = 0
+        scans = 0
+        # The cap is raised to ``size`` so the row measures per-loc cost, not truncation.
+        _, children = extract_sitemap_locs(_sitemap_index(size), limits=ExtractLimits(max_links=size))
+        budgeted = counter.calls + scans
+        assert budgeted == size + 3, f"{size} locs: {budgeted} budgeted calls"
+        assert budgeted <= cap, f"{size} locs: {budgeted} budgeted calls against the cap {cap}"
+        assert len(children) == size, f"{size} locs: {len(children)} returned"
 
 
 def test_doubled_input_keeps_the_same_leading_and_trailing_locs():
