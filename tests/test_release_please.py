@@ -209,11 +209,12 @@ def test_the_minted_pattern_follows_the_declared_grammar(
     assert _minted_tag_patterns(config) == expected
 
 
-def test_a_per_package_grammar_override_is_refused() -> None:
+@pytest.mark.parametrize("override", [{"include-component-in-tag": False}, {"tag-separator": "/"}])
+def test_a_per_package_grammar_override_is_refused(override: dict[str, object]) -> None:
     """A package override is how one component silently leaves the pinned grammar."""
     config = {
         **_config(),
-        "packages": {"apps/cli": {"component": "crawlutron-cli", "tag-separator": "/"}},
+        "packages": {"apps/cli": {"component": "crawlutron-cli", **override}},
     }
     with pytest.raises(AssertionError, match="override the tag grammar"):
         _tag_grammar(config)

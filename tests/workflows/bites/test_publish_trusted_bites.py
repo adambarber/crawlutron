@@ -38,16 +38,17 @@ def _job(*steps: Step, **fields: object) -> Job:
     return Job.create(raw)
 
 
-def _workflow(job: Job) -> Workflow:
-    return Workflow.create(
-        {
-            "stem": "release",
-            "path": ".github/workflows/release.yml",
-            "name": "release",
-            "on": {"push": {}},
-            "jobs": {job.key: job},
-        }
-    )
+def _workflow(job: Job, env: dict[str, object] | None = None) -> Workflow:
+    raw: dict[str, object] = {
+        "stem": "release",
+        "path": ".github/workflows/release.yml",
+        "name": "release",
+        "on": {"push": {}},
+        "jobs": {job.key: job},
+    }
+    if env is not None:
+        raw["env"] = env
+    return Workflow.create(raw)
 
 
 def _findings(**fields: object) -> list[Finding]:
@@ -81,6 +82,22 @@ def test_an_env_wired_credential_is_named(key: str) -> None:
 def test_an_unrelated_env_is_quiet() -> None:
     """The refusal is the credential inputs, not every env key: the boundary is exact."""
     findings = _findings_with_env({"ACTIONS_STEP_DEBUG": "true"}, permissions=_GRANTED)
+    assert findings == []
+
+
+@pytest.mark.parametrize("key", ["INPUT_PASSWORD", "INPUT_USERNAME"])
+def test_a_workflow_level_env_credential_is_named(key: str) -> None:
+    """GitHub inherits workflow env into every step: the rule must read that level too."""
+    job = _job(_publish(), permissions=_GRANTED)
+    findings = list(publish_trusted_only(_workflow(job, {key: _TOKEN}), job))
+    assert findings, f"{key} at workflow level wired a credential and the rule stayed quiet"
+    assert key in findings[0].message
+
+
+def test_a_benign_workflow_level_env_is_quiet() -> None:
+    """A workflow-level env that names no credential stays quiet, like the step-level one."""
+    job = _job(_publish(), permissions=_GRANTED)
+    findings = list(publish_trusted_only(_workflow(job, {"ACTIONS_STEP_DEBUG": "true"}), job))
     assert findings == []
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import yaml
 
 import scripts.pin_verify as pv
-from tests._ci_contract import RELEASE_WORKFLOW_PATH, WORKFLOW_PATH
+from tests._ci_contract import ENV_CREDENTIAL_INPUTS, RELEASE_WORKFLOW_PATH, WORKFLOW_PATH
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -43,8 +43,8 @@ def _steps_of(job: dict[str, object]) -> list[dict[str, object]]:
     return [step for step in steps if isinstance(step, dict)]
 
 
-def _permission(job: dict[str, object], scope: str) -> str | None:
-    permissions = job.get("permissions")
+def _permission(block: dict[str, object], scope: str) -> str | None:
+    permissions = block.get("permissions")
     if not isinstance(permissions, dict):
         return None
     value = permissions.get(scope)
@@ -68,6 +68,19 @@ def _attestation_step_sites(document: dict[str, object] | None = None) -> dict[s
         if uses:
             sites[name] = uses
     return sites
+
+
+def _attestation_scope_offenders(document: dict[str, object]) -> list[str]:
+    """Grants that miss or exceed the attestation steps they scope."""
+    attesters = set(_attestation_step_sites(document))
+    offenders = ["workflow-level"] if _permission(document, "attestations") == "write" else []
+    for name, job in _jobs(document).items():
+        grant = _permission(job, "attestations")
+        if name in attesters and grant != "write":
+            offenders.append(f"{name} attests without attestations: write")
+        elif name not in attesters and grant == "write":
+            offenders.append(f"{name} holds attestations: write without attesting")
+    return offenders
 
 
 class TestPublishBoundaryTrust:
@@ -175,15 +188,37 @@ class TestPublishBoundaryTrust:
         checked: set[tuple[str, str]] = set()
         for path in (RELEASE_WORKFLOW_PATH, WORKFLOW_PATH):
             document = _workflow(path)
-            attesters = set(_attestation_step_sites(document))
-            for name, job in _jobs(document).items():
-                grant = _permission(job, "attestations")
-                if name in attesters:
-                    assert grant == "write", f"{path.name} {name} attests, so it needs attestations: write"
-                else:
-                    assert grant != "write", f"{path.name} {name} must not hold attestations: write"
-                checked.add((path.name, name))
+            offenders = _attestation_scope_offenders(document)
+            assert not offenders, f"{path.name}: {offenders}"
+            checked |= {(path.name, name) for name in _jobs(document)}
         assert ("ci.yml", "testpypi") in checked, "the TestPyPI publish job must be covered"
+
+    def test_a_workflow_level_attestations_grant_is_an_offender(self) -> None:
+        """GitHub merges document permissions into every job: the job walk alone misses it."""
+        document = _workflow(RELEASE_WORKFLOW_PATH)
+        granted = {**document, "permissions": {"contents": "read", "attestations": "write"}}
+        assert _attestation_scope_offenders(granted) == ["workflow-level"]
+
+    def test_each_job_level_attestation_mismatch_is_an_offender(self) -> None:
+        """Both directions bite: an attester without the grant, and a grant without a step."""
+        jobs = _jobs()
+        image = {**jobs["image"], "permissions": {"contents": "read"}}
+        assert _attestation_scope_offenders({**_workflow(), "jobs": {**jobs, "image": image}}) == [
+            "image attests without attestations: write"
+        ]
+        publish = {**jobs["publish"], "permissions": {"id-token": "write", "attestations": "write"}}
+        assert _attestation_scope_offenders({**_workflow(), "jobs": {**jobs, "publish": publish}}) == [
+            "publish holds attestations: write without attesting"
+        ]
+
+    def test_the_env_credential_inputs_are_the_marker_family(self) -> None:
+        """One family, two detectors: a marker dropped from either leaves the other blind."""
+        named = {key.removeprefix("INPUT_") for key in ENV_CREDENTIAL_INPUTS}
+        assert named, "the credential input set is empty: the env scan would be vacuous"
+        marked = {
+            marker for marker in _CREDENTIAL_MARKERS if any(marker in key for key in ENV_CREDENTIAL_INPUTS)
+        }
+        assert marked == named, f"the marker scan and the input set disagree: {sorted(marked ^ named)}"
 
     def test_the_oidc_boundary_is_the_image_and_upload_boundary(self) -> None:
         """The image job signs the pushed image; the publish job signs its upload."""
