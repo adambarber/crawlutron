@@ -52,3 +52,8 @@ def _arch_reference(reference: str, platform: str) -> str:
     repository, separator, tag = reference.rpartition(":")
     arch = platform.rsplit(_SEPARATOR, 1)[-1]
     return f"{repository}{separator}{tag}-{arch}"
+
+
+def _manifest_sources(reference: str, platforms: Sequence[str]) -> tuple[str, ...]:
+    """The staging refs an index for `reference` assembles, all in its own registry."""
+    return tuple(_arch_reference(reference, platform) for platform in platforms)

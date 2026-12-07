@@ -30,8 +30,8 @@ _setup_paths()
 from scripts.release._common import _require_env, _run
 from scripts.release.image_manifest import (
     Document,
-    _arch_reference,
     _manifest_platforms,
+    _manifest_sources,
     _platform_gap,
 )
 from tests._support._image_types import _HasCookies
@@ -370,18 +370,16 @@ def _index_digest(reference: str) -> str:
 
 
 def _publish(images: tuple[str, ...], local: dict[str, str]) -> str:
-    """Push every platform, then one index per tag; return the primary index digest."""
-    primary = images[0]
-    sources: list[str] = []
-    for platform, local_tag in local.items():
-        staged = _arch_reference(primary, platform)
-        _stage_image(local_tag, staged)
-        _push_image(staged)
-        sources.append(staged)
+    """Push every platform for every target, then one index per tag."""
+    sources = {image: _manifest_sources(image, tuple(local)) for image in images}
     for image in images:
-        _publish_manifest(image, sources)
+        for platform, source in zip(local, sources[image], strict=True):
+            _stage_image(local[platform], source)
+            _push_image(source)
+    for image in images:
+        _publish_manifest(image, sources[image])
         _assert_index_platforms(image)
-    return _index_digest(primary)
+    return _index_digest(images[0])
 
 
 def _export_outputs(digest: str, sbom_path: pathlib.Path) -> None:
