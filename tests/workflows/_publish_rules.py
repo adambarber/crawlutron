@@ -18,6 +18,8 @@ _STRUCTURE = re.compile(r"\b(if|then|elif|else|fi)\b")
 _EXPANSION = re.compile(r"\$\{\{")
 _EXIT_NONZERO = re.compile(r"\bexit\s+[1-9]\d*\b")
 _ERROR_ANNOTATION = re.compile(r"::error::")
+_AND_BRACE = re.compile(r"\s*\]?\s*&&\s*\{")
+_COMMENT_START = " \t\n;&|("
 
 
 def _publish_step(job: Job) -> Step | None:
@@ -47,7 +49,10 @@ def _bound_names(step: Step, secret: str) -> tuple[str, ...]:
 
 
 def _zero_test(name: str) -> re.Pattern[str]:
-    return re.compile(rf'-z\s+"\$(?:\{{{re.escape(name)}\}}|{re.escape(name)})"')
+    """The `-z` presence test for a bound secret, default-expansion forms included."""
+    braced = rf"\$\{{{re.escape(name)}(?::-?[^}}]*)?\}}"
+    bare = rf"\${re.escape(name)}"
+    return re.compile(rf'-z\s+"(?:{braced}|{bare})"')
 
 
 def _expansion(name: str) -> re.Pattern[str]:
@@ -64,26 +69,45 @@ class _IfFrame:
     end: int | None = None
 
 
-def _masked(run: str) -> str:
-    """Quoted spans blanked so shell words inside strings are not structure."""
+@dataclass(frozen=True)
+class _IfBlock:
+    """One complete `if ... fi` block: its full span and the parts a guard cares about."""
+
+    open: int
+    close: int
+    condition: tuple[int, int]
+    branch: tuple[int, int]
+
+
+def _masked(run: str, *, quotes: bool = True) -> str:
+    """Comment text blanked, quoted spans too when `quotes`, so neither is structure."""
     out: list[str] = []
     quote = ""
-    for char in run:
+    index = 0
+    while index < len(run):
+        char = run[index]
+        if char == "#" and not quote and (index == 0 or run[index - 1] in _COMMENT_START):
+            end = run.find("\n", index)
+            end = len(run) if end == -1 else end
+            out.extend(" " * (end - index))
+            index = end
+            continue
         if quote:
             if char == quote:
                 quote = ""
-            out.append("\n" if char == "\n" else " ")
+            out.append("\n" if char == "\n" else (" " if quotes else char))
         elif char in "'\"":
             quote = char
-            out.append(" ")
+            out.append(" " if quotes else char)
         else:
             out.append(char)
+        index += 1
     return "".join(out)
 
 
-def _if_blocks(run: str) -> list[tuple[tuple[int, int], tuple[int, int]]]:
-    """(condition, then-branch) spans for every `if ... fi` block in a run."""
-    blocks: list[tuple[tuple[int, int], tuple[int, int]]] = []
+def _if_blocks(run: str) -> list[_IfBlock]:
+    """Every complete `if ... fi` block in a run, with its condition and then-branch."""
+    blocks: list[_IfBlock] = []
     frames: list[_IfFrame] = []
     for match in _STRUCTURE.finditer(_masked(run)):
         word = match.group(1)
@@ -93,7 +117,8 @@ def _if_blocks(run: str) -> list[tuple[tuple[int, int], tuple[int, int]]]:
             frame = frames.pop()
             end = frame.end if frame.end is not None else match.start()
             if frame.condition is not None and frame.branch is not None:
-                blocks.append(((frame.start, frame.condition), (frame.branch, end)))
+                condition = (frame.start, frame.condition)
+                blocks.append(_IfBlock(frame.start, match.end(), condition, (frame.branch, end)))
         elif word == "then" and frames and frames[-1].condition is None:
             frames[-1].condition = match.start()
             frames[-1].branch = match.end()
@@ -102,16 +127,56 @@ def _if_blocks(run: str) -> list[tuple[tuple[int, int], tuple[int, int]]]:
     return blocks
 
 
-def _guard_branches(run: str, names: tuple[str, ...]) -> list[tuple[tuple[int, int], tuple[int, int]]]:
-    """(presence-test, then-branch) spans for each -z test in an if condition."""
-    found: list[tuple[tuple[int, int], tuple[int, int]]] = []
-    for condition, branch in _if_blocks(run):
-        text = run[condition[0] : condition[1]]
+def _nested(test: tuple[int, int], blocks: list[_IfBlock], own: int) -> bool:
+    """True when the presence test sits inside a different `if ... fi` block."""
+    return any(block.open < test[0] < block.close for block in blocks if block.open != own)
+
+
+def _brace_branch(structure: str, test_end: int) -> tuple[int, int] | None:
+    """The `{ ... }` branch after a `-z ... && {` test, when that idiom is used."""
+    match = _AND_BRACE.match(structure, test_end)
+    if match is None:
+        return None
+    depth = 0
+    expansions = 0
+    for index in range(match.end() - 1, len(structure)):
+        char = structure[index]
+        if char == "{" and index > 0 and structure[index - 1] == "$":
+            expansions += 1
+        elif char == "}" and expansions:
+            expansions -= 1
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return (match.end(), index)
+    return None
+
+
+def _guard_branches(run: str, names: tuple[str, ...]) -> list[tuple[tuple[int, int], tuple[int, int], bool]]:
+    """(presence-test, branch, nested) spans for every `-z` guard in a run."""
+    found: list[tuple[tuple[int, int], tuple[int, int], bool]] = []
+    blocks = _if_blocks(run)
+    visible = _masked(run, quotes=False)
+    structure = _masked(run)
+    for block in blocks:
+        text = run[block.condition[0] : block.condition[1]]
         for name in names:
             match = _zero_test(name).search(text)
-            if match is not None:
-                found.append(((condition[0] + match.start(), condition[0] + match.end()), branch))
-                break
+            if match is None:
+                continue
+            test = (block.condition[0] + match.start(), block.condition[0] + match.end())
+            found.append((test, block.branch, _nested(test, blocks, block.open)))
+            break
+    for name in names:
+        for match in _zero_test(name).finditer(visible):
+            if any(block.condition[0] <= match.start() < block.condition[1] for block in blocks):
+                continue
+            branch = _brace_branch(structure, match.end())
+            if branch is not None:
+                test = (match.start(), match.end())
+                found.append((test, branch, _nested(test, blocks, -1)))
     return found
 
 
@@ -145,16 +210,21 @@ def _guard_problems(step: Step, secret: str) -> list[str]:
     if not branches:
         problems.append("the guard never tests the secret with -z")
         return problems
-    tests = [test for test, _ in branches]
-    bodies = [body for _, body in branches]
-    if _EXPANSION.search(run):
+    top = [item for item in branches if not item[2]]
+    if not top:
+        problems.append("the guard is nested inside another conditional, so it can be skipped")
+        return problems
+    visible = _masked(run, quotes=False)
+    tests = [test for test, _, _ in top]
+    bodies = [body for _, body, _ in top]
+    if _EXPANSION.search(visible):
         problems.append("the guard expands a ${{ }} workflow expression, so the secret can leak")
-    if _expands_outside(run, names, tests):
+    if _expands_outside(visible, names, tests):
         problems.append("the guard expands the secret outside the -z presence test")
-    errors = [match.span() for match in _ERROR_ANNOTATION.finditer(run)]
+    errors = [match.span() for match in _ERROR_ANNOTATION.finditer(visible)]
     if not any(_within(span, bodies) for span in errors):
         problems.append("the guard refuses without a named ::error:: inside the -z branch")
-    exits = [match.span() for match in _EXIT_NONZERO.finditer(run)]
+    exits = [match.span() for match in _EXIT_NONZERO.finditer(visible)]
     if not any(_within(span, bodies) for span in exits):
         problems.append("the guard does not exit non-zero inside the -z branch")
     return problems

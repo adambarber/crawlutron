@@ -154,6 +154,64 @@ def test_a_guard_without_the_presence_test_is_named() -> None:
     assert "never tests the secret with -z" in findings[0].message
 
 
+@pytest.mark.parametrize(
+    "comment",
+    ["  # bail fi\n", "  # if empty\n", "  # otherwise else\n"],
+)
+def test_a_comment_holding_a_structure_word_does_not_break_the_guard(comment: str) -> None:
+    """A shell comment is text, never an if/else/fi token."""
+    run = 'if [ -z "$TOKEN" ]; then\n' + comment + '  echo "::error::TOKEN is empty"\n  exit 1\nfi\n'
+    assert not _findings(_guard(run=run), _publish())
+
+
+def test_a_guard_using_the_and_brace_idiom_is_accepted() -> None:
+    """`[ -z ... ] && { ... }` is the same refusal as the if/then form."""
+    run = '[ -z "$TOKEN" ] && {\n  echo "::error::TOKEN is empty"\n  exit 1\n}\n'
+    assert not _findings(_guard(run=run), _publish())
+
+
+def test_a_guard_using_a_default_expansion_presence_test_is_accepted() -> None:
+    """`-z "${TOKEN:-}"` is still the empty-token shape."""
+    run = 'if [ -z "${TOKEN:-}" ]; then\n  echo "::error::TOKEN is empty"\n  exit 1\nfi\n'
+    assert not _findings(_guard(run=run), _publish())
+
+
+def test_a_bare_presence_test_without_a_branch_is_named() -> None:
+    """A `-z` test that refuses nothing is not a guard."""
+    findings = _findings(_guard(run='[ -z "$TOKEN" ] || exit 1\n'), _publish())
+    assert findings
+    assert "never tests the secret with -z" in findings[0].message
+
+
+def test_an_unterminated_brace_branch_is_named() -> None:
+    """A guard whose `{` never closes cannot be trusted to run its refusal."""
+    run = '[ -z "$TOKEN" ] && {\n  echo "::error::empty"\n  exit 1\n'
+    findings = _findings(_guard(run=run), _publish())
+    assert findings
+    assert "never tests the secret with -z" in findings[0].message
+
+
+def test_an_unquoted_expansion_inside_the_brace_body_stays_quiet() -> None:
+    """A `${OTHER}` inside the branch is not the secret and does not unbalance the brace walk."""
+    run = '[ -z "$TOKEN" ] && { echo ${OTHER}; echo "::error::empty"; exit 1; }\n'
+    assert not _findings(_guard(run=run), _publish())
+
+
+def test_a_guard_nested_in_a_never_taken_branch_is_named() -> None:
+    """A guard that only runs inside `if false` can be skipped, so it is refused."""
+    run = (
+        "if false; then\n"
+        '  if [ -z "$TOKEN" ]; then\n'
+        '    echo "::error::TOKEN is empty"\n'
+        "    exit 1\n"
+        "  fi\n"
+        "fi\n"
+    )
+    findings = _findings(_guard(run=run), _publish())
+    assert findings
+    assert "nested" in findings[0].message
+
+
 def test_a_guard_that_can_skip_itself_is_named() -> None:
     findings = _findings(_guard(if_="${{ false }}"), _publish())
     assert findings
