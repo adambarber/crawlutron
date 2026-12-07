@@ -301,7 +301,7 @@ def test_a_non_utf8_tag_name_returns_the_roster_failure_code(
 def test_an_absolute_member_pattern_returns_the_roster_failure_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A non-relative member pattern exits 3; ``Path.glob`` rejects it as a RuntimeError."""
+    """A relative-path refusal exits 3 even when the absolute path does not exist."""
     root = stand_up(tmp_path / "repo")
     write(
         root / "pyproject.toml",
@@ -312,7 +312,59 @@ def test_an_absolute_member_pattern_returns_the_roster_failure_code(
     code, output = _emit(monkeypatch, root, tmp_path)
 
     assert code == 3
-    assert "Non-relative patterns are unsupported" in capsys.readouterr().err
+    stderr = capsys.readouterr().err
+    assert "must be a relative path inside the repository root" in stderr
+    assert "Traceback" not in stderr
+    assert not output.exists()
+
+
+def test_an_absolute_existing_member_directory_returns_the_roster_failure_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An absolute pattern naming a real directory outside the root exits 3.
+
+    Without the absolute refusal the directory branch accepts it and ``_entry``'s
+    ``relative_to`` raises a bare ValueError the emit boundary never catches.
+    """
+    root = stand_up(tmp_path / "repo")
+    elsewhere = tmp_path / "elsewhere"
+    write(elsewhere / "pyproject.toml", '[project]\nname = "elsewhere"\nversion = "9.9.9"\n')
+    write(
+        root / "pyproject.toml",
+        f'[tool.uv.workspace]\nmembers = ["{elsewhere}"]\n\n'
+        '[project]\nname = "crawlutron"\nversion = "1.0.0"\n',
+    )
+
+    code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
+
+    assert code == 3
+    stderr = capsys.readouterr().err
+    assert "must be a relative path inside the repository root" in stderr
+    assert "Traceback" not in stderr
+    assert not output.exists()
+
+
+def test_a_member_pattern_escaping_the_root_returns_the_roster_failure_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A relative pattern naming a directory outside the root exits 3, not a traceback.
+
+    ``..`` is relative yet reaches a real manifest outside the root, so only the
+    inside-the-root clause refuses it; an absolute-only check leaves this row red.
+    """
+    root = stand_up(tmp_path / "repo")
+    write(tmp_path / "pyproject.toml", '[project]\nname = "outside"\nversion = "3.0.0"\n')
+    write(
+        root / "pyproject.toml",
+        '[tool.uv.workspace]\nmembers = [".."]\n\n[project]\nname = "crawlutron"\nversion = "1.0.0"\n',
+    )
+
+    code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
+
+    assert code == 3
+    stderr = capsys.readouterr().err
+    assert "must be a relative path inside the repository root" in stderr
+    assert "Traceback" not in stderr
     assert not output.exists()
 
 
@@ -324,6 +376,48 @@ def test_an_empty_member_pattern_names_no_member(
     write(
         root / "pyproject.toml",
         '[tool.uv.workspace]\nmembers = [""]\n\n[project]\nname = "crawlutron"\nversion = "1.0.0"\n',
+    )
+
+    code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
+
+    assert code == 0
+    assert [entry["name"] for entry in json.loads(_lines(output)["packages"])] == ["crawlutron"]
+    assert capsys.readouterr().out.strip() == "1 package(s) tagged; root=1.0.0; selected=(none)"
+
+
+def test_a_dot_member_pattern_names_the_root_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A self-referential ``.`` pattern names no member, so the root is emitted once.
+
+    Reverting the self-reference guard to the emptiness-only check appends the root a
+    second time: ``packages`` becomes ``["crawlutron", "crawlutron"]`` and the count 2.
+    """
+    root = stand_up(tmp_path / "repo")
+    write(
+        root / "pyproject.toml",
+        '[tool.uv.workspace]\nmembers = ["."]\n\n[project]\nname = "crawlutron"\nversion = "1.0.0"\n',
+    )
+
+    code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
+
+    assert code == 0
+    assert [entry["name"] for entry in json.loads(_lines(output)["packages"])] == ["crawlutron"]
+    assert capsys.readouterr().out.strip() == "1 package(s) tagged; root=1.0.0; selected=(none)"
+
+
+def test_an_absolute_member_pattern_naming_the_root_names_no_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An absolute pattern resolving to the root is ignored, not refused.
+
+    Dropping the resolve-equality guard sends this pattern into the absolute refusal,
+    so the row reds at exit 3 while the ``.`` row stays green.
+    """
+    root = stand_up(tmp_path / "repo")
+    write(
+        root / "pyproject.toml",
+        f'[tool.uv.workspace]\nmembers = ["{root}"]\n\n[project]\nname = "crawlutron"\nversion = "1.0.0"\n',
     )
 
     code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
