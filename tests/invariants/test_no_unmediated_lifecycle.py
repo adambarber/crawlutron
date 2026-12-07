@@ -125,6 +125,18 @@ def test_door_test_admission_is_by_relative_path_not_basename(admitted_path: str
     _assert_door_test_admission(admitted_path)
 
 
+def test_replacement_shapes_and_class_scope_admission_bite() -> None:
+    """Kills the class-scope, constant-noop and non-noop fall-through mutants."""
+    scoped = _probe("class TaskScope:\n    def start(self):\n        asyncio.create_task(make())\n")
+    assert scoped["spawn"] == []
+    constant = _probe("def test_x(monkeypatch):\n    monkeypatch.setattr(mod, 'shutdown', None)\n")
+    assert constant["substitution"] == ["tests/_lifecycle_probe.py:2 lifecycle seam substituted"]
+    attribute = _probe(
+        "def test_x(monkeypatch, obj):\n    monkeypatch.setattr(mod, 'shutdown', obj.handler)\n"
+    )
+    assert attribute["substitution"] == []
+
+
 def test_framework_narrowings_and_the_door_do_not_fire() -> None:
     admitted = _probe(
         "async def f(scope):\n"
