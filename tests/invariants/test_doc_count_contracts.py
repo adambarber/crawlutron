@@ -7,13 +7,15 @@ import pathlib
 import re
 from functools import lru_cache
 
+import pytest
+
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_mcp.registry import TOOL_SPECS
 from scripts import module_graph
 from scripts.release._common import roster as _release_matrix
-from tests._walk_primitives import discovered_files
+from tests._walk_primitives import discovered_files, import_roots
 from tests.chokepoint_paths import REPO_ROOT
 
 _CLASSIFICATION_COUNT_CLAIMS = (
@@ -133,20 +135,7 @@ _ACTIVE_DOCS = (
 _BACKTICK = re.compile(r"`[^`\n]*`")
 _REMOVED_LIBS = ("markitdown", "markdownify")
 _DELETED_METHOD = "trafilatura"
-_LIVE_DELETED_METHOD_SOURCES = (
-    "NOTICE",
-    "packages/core/src/crawlutron/vocabulary/extraction.py",
-    "packages/core/src/crawlutron/models/crawl_extraction_method.py",
-    "packages/core/src/crawlutron/models/crawl_policy.py",
-    "packages/core/src/crawlutron/models/unified_crawl_result.py",
-    "packages/core/src/crawlutron/transport/http_classify.py",
-    "packages/rest/src/crawlutron_rest/main.py",
-    "packages/rest/src/crawlutron_rest/api/crawl_router.py",
-    "apps/cli/src/crawlutron_cli/__main__.py",
-    "packages/rest/src/crawlutron_rest/discovery/agent_hints.py",
-    "packages/rest/src/crawlutron_rest/discovery/capabilities.py",
-    "packages/mcp/src/crawlutron_mcp/registry.py",
-)
+_NOTICE_SOURCE = "NOTICE"
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
 _ROSTER_ANCHOR = "cover every project the release matrix publishes:"
 _BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
@@ -388,6 +377,34 @@ def _deleted_text_offenders(text: str, document: str) -> list[str]:
     ]
 
 
+def _derived_source_files() -> dict[pathlib.Path, str]:
+    """Every discovered python file under each derived import root, keyed by path."""
+    files: dict[pathlib.Path, str] = {}
+    for root in import_roots():
+        files.update(discovered_files(REPO_ROOT / root, "*.py", include_content=True))
+    return files
+
+
+def _scan_hole_offenders(derived: tuple[str, ...], files: dict[pathlib.Path, str]) -> list[str]:
+    """Two distinct holes: a root the scan skipped, and a root with nothing to scan."""
+    offenders: list[str] = []
+    for root in derived:
+        base = REPO_ROOT / root
+        if any(base in path.parents for path in files):
+            continue
+        shipped = discovered_files(base, "*.py")
+        if shipped:
+            offenders.append(f"{root}: ships {len(shipped)} python file(s) the deleted-value scan never read")
+        else:
+            offenders.append(f"{root}: derived import root ships no python file, so the scan is vacuous")
+    return offenders
+
+
+def _source_text_offenders(texts: dict[str, str]) -> list[str]:
+    """Name the deleted value in every labelled source text."""
+    return [hit for label, text in texts.items() for hit in _deleted_text_offenders(text, label)]
+
+
 def _deleted_method_offenders() -> list[str]:
     offenders = [
         f"CrawlExtractionMethod: revived deleted value {method.value!r}"
@@ -399,8 +416,11 @@ def _deleted_method_offenders() -> list[str]:
         for key, description in EXTRACTION_DESCRIPTIONS.items()
         if _DELETED_METHOD in key.lower() or _DELETED_METHOD in description.lower()
     )
-    for relative in _LIVE_DELETED_METHOD_SOURCES + _ACTIVE_DOCS:
-        offenders.extend(_deleted_text_offenders(_read(relative), relative))
+    files = _derived_source_files()
+    offenders.extend(_scan_hole_offenders(import_roots(), files))
+    sources = {path.relative_to(REPO_ROOT).as_posix(): text for path, text in files.items()}
+    sources.update({relative: _read(relative) for relative in (_NOTICE_SOURCE, *_ACTIVE_DOCS)})
+    offenders.extend(_source_text_offenders(sources))
     return offenders
 
 
@@ -418,3 +438,47 @@ def test_deleted_extraction_value_gate_bites_a_source_value():
     planted = 'EXTRACTION_TRAFILATURA: str = "trafilatura"'
     offenders = _deleted_text_offenders(planted, "packages/core/src/crawlutron/vocabulary/extraction.py")
     assert any("revived deleted extraction value" in hit for hit in offenders), offenders
+
+
+def test_deleted_value_scan_reaches_every_derived_import_root():
+    """Reach is read back from the scanned files, not the roots the loop assumed."""
+    holes = _scan_hole_offenders(import_roots(), _derived_source_files())
+    assert not holes, "; ".join(holes)
+
+
+def _imitate_live_sources(base: pathlib.Path, root: str, body: str) -> pathlib.Path:
+    """A throwaway tree holding every pinned file and one derived import root."""
+    for relative in (_NOTICE_SOURCE, *_ACTIVE_DOCS):
+        (base / relative).parent.mkdir(parents=True, exist_ok=True)
+        (base / relative).write_text("clean\n", encoding="utf-8")
+    planted = base / root / "module.py"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text(body, encoding="utf-8")
+    return planted
+
+
+def test_a_newly_derived_member_is_scanned_for_the_deleted_value(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A member the retired literal roster never listed must be read, not skipped."""
+    root = "packages/new/src/new_pkg"
+    _imitate_live_sources(tmp_path, root, f'METHOD = "{_DELETED_METHOD}"\n')
+    monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(f"{__name__}.import_roots", lambda: (root,))
+    offenders = _deleted_method_offenders()
+    assert any(f"{root}/module.py:1: revived deleted extraction value" in hit for hit in offenders), offenders
+
+
+def test_scan_hole_gate_distinguishes_a_skipped_root_from_an_empty_one(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A root with unread files and one with none must report two different holes."""
+    monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
+    skipped, empty = "packages/new/src/new_pkg", "packages/empty/src/empty_pkg"
+    _imitate_live_sources(tmp_path, skipped, "VALUE = 1\n")
+    assert _scan_hole_offenders((skipped,), {}) == [
+        f"{skipped}: ships 1 python file(s) the deleted-value scan never read"
+    ]
+    assert _scan_hole_offenders((empty,), {}) == [
+        f"{empty}: derived import root ships no python file, so the scan is vacuous"
+    ]
