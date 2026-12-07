@@ -111,6 +111,14 @@ _THROTTLE_BLOCK = (
     "crawler_resource_throttle_batches_total 1.0\n"
 )
 
+_COOKIE_REFUSAL_BLOCK = (
+    "# HELP crawler_cookie_writes_refused Shared cookie writes refused because persistence "
+    "has no encryption key configured. Non-zero means cookies set during crawls are not"
+    " being persisted (a gauge: process-local, so it resets with the process).\n"
+    "# TYPE crawler_cookie_writes_refused gauge\n"
+    "crawler_cookie_writes_refused 0\n"
+)
+
 
 def _assemble_golden() -> str:
     return (
@@ -122,6 +130,7 @@ def _assemble_golden() -> str:
         + _GAUGES_BLOCK
         + _CPU_GAUGE_BLOCK
         + _THROTTLE_BLOCK
+        + _COOKIE_REFUSAL_BLOCK
     )
 
 

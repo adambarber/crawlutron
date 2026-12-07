@@ -18,6 +18,7 @@ from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_pool_exhausted import BrowserPoolExhaustedError
 from crawlutron.models.taxonomy import Classification, CrawlStrategyName
 from crawlutron.storage.safe_db import ReadRejected, WriteRejected
+from crawlutron.transport.browser_egress import DirectEgressRefused
 from crawlutron.transport.decompression import DecompressionError, DecompressionTooLargeError
 from crawlutron.transport.pinned_dns import ResolverBudgetExceeded
 from crawlutron.transport.scheduler_exceptions import CircuitBreakerOpen
@@ -40,6 +41,9 @@ CLASSIFICATION_BY_EXCEPTION: tuple[tuple[tuple[type[BaseException], ...], Classi
     # The renderer never started: our own machinery, not the page, so a retry buys
     # a second failed launch and this takes the terminal pipeline-error verdict.
     ((BrowserLaunchFailed,), Classification.value_error),
+    # A launch refused for missing egress settings is our machinery too, and no
+    # retry conjures settings: the same terminal verdict as a failed launch.
+    ((DirectEgressRefused,), Classification.value_error),
     # Storage read/write refusals are programming or capacity errors, never page
     # failures: they keep a named verdict instead of the network_error fallback.
     ((ReadRejected,), Classification.connection_error),

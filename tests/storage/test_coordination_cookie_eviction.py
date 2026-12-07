@@ -248,6 +248,39 @@ def test_merge_without_a_key_succeeds_unpersisted_and_counts_the_refusal(
     assert len(warned) == 1, "the refusal warns once per store, not once per merge"
 
 
+def test_every_refused_write_reaches_the_observer_not_only_the_first(tmp_path: Path) -> None:
+    """The callback is a per-write counter, not a once-per-store alarm.
+
+    A store that only signalled the first loss would report 1 for two lost cookies,
+    which is the same silently-undercounted shape the gauge exists to expose.
+    """
+    seen: list[int] = []
+    with closing(
+        SharedCookieStore(tmp_path / "cookies.db", on_refused_write=lambda: seen.append(1))
+    ) as store:
+        store.merge("", "example.com", {"session": "SECRET123"})
+        store.merge("", "example.com", {"theme": "dark"})
+
+        assert store.refused_writes == 2
+        assert len(seen) == 2, seen
+
+
+def test_a_keyed_store_never_calls_the_observer(tmp_path: Path) -> None:
+    """The quiet half: a successful write must not signal a loss."""
+    seen: list[int] = []
+    with closing(
+        SharedCookieStore(
+            tmp_path / "cookies.db",
+            encryption_key="test-cookie-key",
+            on_refused_write=lambda: seen.append(1),
+        )
+    ) as store:
+        store.merge("", "example.com", {"session": "SECRET123"})
+
+        assert store.refused_writes == 0
+        assert seen == []
+
+
 def test_the_second_ingest_door_refuses_identically_and_a_keyed_store_does_not(
     tmp_path: Path,
 ) -> None:

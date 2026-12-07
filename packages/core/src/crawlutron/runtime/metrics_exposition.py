@@ -179,6 +179,16 @@ FAMILIES: tuple[ExpositionFamily, ...] = (
         "Crawl batches shrunk by resource admission control (memory and/or CPU pressure).",
         field="resource_throttle_batches_total",
     ),
+    ExpositionFamily(
+        "crawler_cookie_writes_refused",
+        "Shared cookie writes refused because persistence has no encryption key configured."
+        " Non-zero means cookies set during crawls are not being persisted (a gauge:"
+        " process-local, so it resets with the process).",
+        kind="gauge",
+        field="cookie_writes_refused",
+        store=True,
+        fmt=".0f",
+    ),
 )
 COUNTER_FAMILIES = tuple(f for f in FAMILIES if f.kind == "counter" and f.label is None and f.header)
 

@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal, Protocol, TypedDict, TypeVar
+from urllib.parse import urlsplit, urlunsplit
 
 from camoufox.async_api import AsyncCamoufox
 
@@ -15,6 +16,7 @@ from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.vocabulary.browser import BrowserAction
 from crawlutron.vocabulary.limits import DEFAULT_LAZY_SCROLL_DELAY_SECONDS, DEFAULT_LAZY_SCROLL_STEPS
+from safe_url import is_loopback_bind
 
 # Records keep the driver's name: a test pins the refusal's logger, and the
 # validator moved here without moving its surface.
@@ -162,6 +164,25 @@ def validate_storage_state_path(storage_state: str, cache_dir: str | Path | None
     return None
 
 
+def _proxy_kwarg(proxy_url: str) -> dict[str, str]:
+    """Camoufox ``proxy`` mapping, with a loopback endpoint spelled ``localhost``.
+
+    Camoufox raises ``proxy_without_geoip`` for a proxied launch whose server
+    lacks that literal, and pytest turns the warning into an error.
+    """
+    try:
+        parts = urlsplit(proxy_url)
+        host = parts.hostname or ""
+        port = parts.port
+    except ValueError:  # malformed port: hand it through untouched
+        return {"server": proxy_url}
+    if not is_loopback_bind(host):
+        return {"server": proxy_url}
+    userinfo = f"{parts.netloc.rsplit('@', 1)[0]}@" if "@" in parts.netloc else ""
+    port_suffix = f":{port}" if port is not None else ""
+    return {"server": urlunsplit(parts._replace(netloc=f"{userinfo}localhost{port_suffix}"))}
+
+
 def browser_kwargs(
     browser_profile: BrowserProfileRecord | None,
     cache_dir: str | Path | None,
@@ -189,7 +210,7 @@ def browser_kwargs(
 
     # S4: loopback egress proxy; browser hands hostnames to proxy (#991).
     if proxy_url:
-        kwargs["proxy"] = {"server": proxy_url}
+        kwargs["proxy"] = _proxy_kwarg(proxy_url)
 
     return kwargs
 

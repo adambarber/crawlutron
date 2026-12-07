@@ -19,6 +19,7 @@ from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
 from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
+from crawlutron.transport.browser_egress import EgressPolicy
 from crawlutron.transport.driver_config import (
     ACTION_WAIT_MS,
     LAZY_SCROLL_DELAY_SECONDS,
@@ -41,7 +42,6 @@ from crawlutron.transport.driver_pages import (
     flatten_shadow_dom,
     safe_close_page,
 )
-from crawlutron.transport.egress_proxy_runtime import egress_proxy_url
 from crawlutron.transport.render_page import RenderPage
 from crawlutron.transport.timeouts import bounded_evaluate
 from crawlutron.vocabulary.browser import ACTIONS_REQUIRING_SELECTOR, BROWSER_ACTION_TYPES, BrowserAction
@@ -49,7 +49,6 @@ from crawlutron.vocabulary.limits import (
     DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS,
     DEFAULT_MAX_BROWSER_RENDERS,
 )
-from safe_url.host_policy import HostPolicy
 from safe_url.url_redaction import redact_url, redact_urls_in_text
 
 if TYPE_CHECKING:
@@ -158,8 +157,12 @@ class BrowserDriver:
         lazy_scroll_delay_seconds: float = LAZY_SCROLL_DELAY_SECONDS,
         harvest_timeout_seconds: float = DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS,
         settings: CrawlerSettings | None = None,
+        allow_direct_egress: bool = False,
     ) -> None:
         self._browser_factory = browser_factory or self.create_camoufox_browser
+        self._egress = EgressPolicy(
+            settings, allow_direct_egress=allow_direct_egress, real_launcher=browser_factory is None
+        )
         self._sleep = sleep
         self._max_browser_renders = (
             max_browser_renders
@@ -189,8 +192,6 @@ class BrowserDriver:
             if settings is None
             else float(settings.browser_cookie_harvest_timeout_seconds)
         )
-        # Store settings for proxy URL access (Issue #1364 S4)
-        self._settings = settings
         self._browser_cm: BrowserContextManager | None = None
         self._browser: BrowserHandle | None = None
         self._browser_reused = False
@@ -250,14 +251,8 @@ class BrowserDriver:
         return validate_storage_state_path(storage_state, self._cache_dir)
 
     def _egress_proxy_url(self) -> str | None:
-        """Loopback egress proxy URL for browser launch (Issue #1364 S4).
-
-        The browser never resolves targets; the proxy owns SSRF validation and
-        dialing. Returns None only when settings are absent (test doubles).
-        """
-        if self._settings is None:
-            return None
-        return egress_proxy_url(HostPolicy.from_settings(self._settings), settings=self._settings)
+        """Loopback egress proxy URL for browser launch (Issue #1364 S4)."""
+        return self._egress.proxy_url()
 
     def browser_kwargs(self, browser_profile: BrowserProfileRecord | None) -> dict[str, object]:
         """Launch kwargs for Camoufox; includes loopback egress proxy when configured."""

@@ -385,3 +385,55 @@ def test_decoy_named_egress_proxy_still_fires_for_socket_ops() -> None:
     ]
     home = REPO_ROOT / "packages" / "core" / "src" / "crawlutron" / "transport" / "egress_proxy.py"
     assert _direct_dial_offenders(parsed_source("socket.socket()\n", filename=str(home)), home) == []
+
+
+#: The documented manual probe dials an arbitrary site with no configured proxy.
+_PROBE_SCRIPT = "scripts/probe_session.py"
+
+
+def _browser_driver_constructions(tree: ast.AST) -> list[ast.Call]:
+    """Every ``BrowserDriver(...)`` construction in ``tree``, import aliases resolved."""
+    return [
+        node
+        for node in call_nodes(tree)
+        if resolved_call_name(tree, node).rsplit(".", 1)[-1] == "BrowserDriver"
+    ]
+
+
+def _states_allow_direct_egress(call: ast.Call) -> bool:
+    """Whether ``call`` passes the literal ``allow_direct_egress=True`` escape."""
+    return any(
+        keyword.arg == "allow_direct_egress"
+        and isinstance(keyword.value, ast.Constant)
+        and keyword.value.value is True
+        for keyword in call.keywords
+    )
+
+
+def test_the_admitted_probe_dialer_states_its_direct_egress_intent() -> None:
+    """The documented probe command launches with no settings, so it must opt in.
+
+    Dropping the explicit escape turns it into DirectEgressRefused for an operator.
+    """
+    tree = next((tree for path, tree in _governed_trees() if relative_posix(path) == _PROBE_SCRIPT), None)
+    assert tree is not None, f"{_PROBE_SCRIPT} is outside the direct-dial walk"
+    calls = _browser_driver_constructions(tree)
+    assert calls, f"{_PROBE_SCRIPT} constructs no BrowserDriver: this gate now proves nothing"
+    missing = [call for call in calls if not _states_allow_direct_egress(call)]
+    assert not missing, (
+        f"{_PROBE_SCRIPT}: BrowserDriver(...) at line {missing[0].lineno} must pass "
+        "allow_direct_egress=True; the documented probe dials with no configured proxy"
+    )
+
+
+def test_the_direct_egress_escape_detector_discriminates() -> None:
+    """Omitting the kwarg, passing False, and passing a non-literal must all be seen."""
+    for source, expected in (
+        ("driver = BrowserDriver(allow_direct_egress=True)\n", True),
+        ("driver = BrowserDriver(allow_direct_egress=False)\n", False),
+        ("driver = BrowserDriver()\n", False),
+        ("driver = BrowserDriver(settings=settings)\n", False),
+        ("driver = BrowserDriver(allow_direct_egress=flag)\n", False),
+    ):
+        call = _browser_driver_constructions(parsed_source(source))[0]
+        assert _states_allow_direct_egress(call) is expected, source

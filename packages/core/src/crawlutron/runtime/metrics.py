@@ -41,6 +41,9 @@ class MetricsStore:
         self._known_series: dict[tuple[str, str], str] = {}
         self.resource_memory_utilization: float = 0.0
         self.resource_cpu_utilization: float = 0.0
+        #: Shared cookie writes refused for want of an encryption key; process-local
+        #: because the refusing store is per-process even when counters are shared.
+        self.cookie_writes_refused: float = 0.0
 
     # Writes happen in observe/record; reads build one CountersSnapshot from one source dict.
 
@@ -207,6 +210,10 @@ class MetricsStore:
         self._add(name, 1)
         self._flush_pending()
 
+    def record_cookie_write_refusal(self) -> None:
+        """Count one shared cookie write the store refused to persist."""
+        self.cookie_writes_refused += 1.0
+
     async def record_throttle(self) -> None:
         await self._commit("resource_throttle_batches_total")
 
@@ -261,6 +268,7 @@ class MetricsStore:
             self._local.clear()
         self.resource_memory_utilization = 0.0
         self.resource_cpu_utilization = 0.0
+        self.cookie_writes_refused = 0.0
 
     async def as_prometheus(self, *, caller_detail: bool = True) -> str:
         """Render the exposition; ``caller_detail`` gates the per-caller families."""

@@ -397,11 +397,26 @@ async def _load_cookie_jar(settings: CrawlerSettings, _app: FastAPI, database_pa
     if not settings.cookie_persistence_enabled:
         return
     os.makedirs(settings.cache_dir, exist_ok=True)
+    from crawlutron.runtime.metrics import get_metrics
     from crawlutron.storage.coordination_cookies import SharedCookieStore
     from crawlutron.transport import cookie_jar as cookie_jar_module
     from crawlutron.transport.cookie_jar import CookieJar
 
-    jar = CookieJar(SharedCookieStore(database_path, encryption_key=settings.cookie_encryption_key))
+    if not settings.cookie_encryption_key:
+        # Persistence is on but unkeyed: every write will be refused and counted, so say so
+        # once at boot, before the first cookie silently fails to persist.
+        logging.getLogger(__name__).warning(
+            "cookie_persistence_unconfigured: CRAWLUTRON_COOKIE_ENCRYPTION_KEY is empty;"
+            " shared cookie writes will be refused and counted as crawler_cookie_writes_refused"
+        )
+
+    jar = CookieJar(
+        SharedCookieStore(
+            database_path,
+            encryption_key=settings.cookie_encryption_key,
+            on_refused_write=get_metrics().record_cookie_write_refusal,
+        )
+    )
     await asyncio.to_thread(jar.import_file_into, settings.cookie_jar_path)
     if jar.store is not None:
         await asyncio.to_thread(jar.store.migrate_legacy_slots)

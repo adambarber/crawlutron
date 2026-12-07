@@ -118,8 +118,9 @@ class TestMultiWorkerInvariants:
 class TestAppLifecycleEdges:
     """Cover remaining branches in main.py"""
 
-    async def test_a_legacy_cookie_file_boots_without_a_key(self, monkeypatch, tmp_path):
+    async def test_a_legacy_cookie_file_boots_without_a_key(self, monkeypatch, tmp_path, caplog):
         """An upgrading deployment with no key still starts; its cookies are dropped, not fatal."""
+        from crawlutron.runtime.metrics import get_metrics
         from crawlutron.storage.coordination_cookies import CookiePersistenceRefused
         from crawlutron.transport.cookie_jar import CookieJar
         from tests._policy_factories import canonical
@@ -128,15 +129,46 @@ class TestAppLifecycleEdges:
         legacy.write_text('{"example.com": {"session": "SECRET123"}}', encoding="utf-8")
         app = _booted_app(monkeypatch, cookie_jar_path=str(legacy))
 
+        caplog.set_level(logging.WARNING)
         async with app.router.lifespan_context(app):
             jar = app.state.cookie_jar
             assert isinstance(jar, CookieJar)
             assert jar.store is not None and jar.store.refused_writes >= 1
             assert isinstance(jar.store.last_refusal, CookiePersistenceRefused)
+            # The drop must reach an operator surface, not only this object: the
+            # gauge is that report, and its value is the count that was refused.
+            assert jar.store.refused_writes == 1, jar.store.refused_writes
+            text = await get_metrics().as_prometheus(caller_detail=False)
+            assert "crawler_cookie_writes_refused 1" in text, text
             target = canonical("http://example.com/")
             await jar.aadd_cookie_header(target, "fresh=1; Path=/")  # a request still succeeds
             assert await jar.acookie_header_for(target) == ""
-            assert await asyncio.to_thread(jar.store.slots_for_namespace, "") == {}
+            slots = await asyncio.to_thread(jar.store.slots_for_namespace, "")
+            # An unkeyed store may keep an emptied host row; what must never persist is a cookie.
+            assert all(not cookies for cookies in slots.values()), slots
+        # The boot itself names the misconfiguration before the first request.
+        assert "cookie_persistence_unconfigured" in caplog.text
+
+    async def test_a_keyed_cookie_store_persists_without_a_refusal(self, monkeypatch, tmp_path, caplog):
+        """The quiet half: a configured key persists writes and counts no refusal."""
+        from crawlutron.runtime.metrics import get_metrics
+        from tests._policy_factories import canonical
+
+        monkeypatch.setenv("CRAWLUTRON_COOKIE_ENCRYPTION_KEY", "test-cookie-key")
+        app = _booted_app(monkeypatch, cookie_jar_path=str(tmp_path / "absent.json"))
+
+        caplog.set_level(logging.WARNING)
+        async with app.router.lifespan_context(app):
+            jar = app.state.cookie_jar
+            assert jar.store is not None
+            target = canonical("http://example.com/")
+            await jar.aadd_cookie_header(target, "persisted=1; Path=/")
+            assert "persisted=1" in await jar.acookie_header_for(target)
+            assert jar.store.refused_writes == 0
+            text = await get_metrics().as_prometheus(caller_detail=False)
+            assert "crawler_cookie_writes_refused 0" in text, text
+        # A configured key is not a misconfiguration, so the boot stays quiet.
+        assert "cookie_persistence_unconfigured" not in caplog.text
 
     def test_main_import_error_handling(self, monkeypatch):
         """Re-import with fastapi unimportable so the module's ImportError branch

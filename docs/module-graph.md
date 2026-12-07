@@ -923,6 +923,7 @@ graph LR
     transport_browser --> models_result_factory
     transport_browser --> models_taxonomy
     transport_browser --> transport_browser_driver
+    transport_browser --> transport_browser_egress
     transport_browser --> transport_browser_render_phases
     transport_browser --> transport_browser_targets
     transport_browser --> transport_classification
@@ -948,15 +949,16 @@ graph LR
     transport_browser_driver --> models_browser_profile_record
     transport_browser_driver --> models_screenshot_diagnostics
     transport_browser_driver --> runtime_logging_config
+    transport_browser_driver --> transport_browser_egress
     transport_browser_driver --> transport_driver_config
     transport_browser_driver --> transport_driver_pages
-    transport_browser_driver --> transport_egress_proxy_runtime
     transport_browser_driver --> transport_render_page
     transport_browser_driver --> transport_timeouts
     transport_browser_driver --> vocabulary_browser
     transport_browser_driver --> vocabulary_limits
-    transport_browser_driver --> host_policy
     transport_browser_driver --> url_redaction
+    transport_browser_egress --> transport_egress_proxy_runtime
+    transport_browser_egress --> host_policy
     transport_browser_pool --> config_settings
     transport_browser_pool --> models_browser_pool_exhausted
     transport_browser_pool --> models_crawl_job
@@ -1017,6 +1019,7 @@ graph LR
     transport_classification --> models_browser_pool_exhausted
     transport_classification --> models_taxonomy
     transport_classification --> storage_safe_db
+    transport_classification --> transport_browser_egress
     transport_classification --> transport_decompression
     transport_classification --> transport_pinned_dns
     transport_classification --> transport_scheduler_exceptions

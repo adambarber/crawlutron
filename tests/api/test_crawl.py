@@ -283,9 +283,12 @@ class TestShadowDomApi(_AsgiEndpointTests):
     async def test_v1_crawl_shadow_dom_flattened(self):
         # One real browser per test invocation, created and torn down on the
         # test's own loop so no Camoufox process leaks into later tests.
+        from crawlutron.config.settings_cache import get_cached_settings
         from crawlutron.transport.browser_pool import close_browser_pool, initialize_browser_pool
 
-        await initialize_browser_pool()
+        # The production shape: the app hands the pool its settings, which install
+        # the loopback SSRF proxy; a bare pool now refuses at launch (#1814).
+        await initialize_browser_pool(get_cached_settings())
         try:
             # #1154: headed Firefox empties the 35s sync door; async door polls completion instead.
             # Poll deadline = 45s declared timeout_seconds + 5s margin = 50s; under the 120s ceiling.
