@@ -83,6 +83,21 @@ def test_the_cli_transport_error_is_the_sdk_transport_error():
     assert isinstance(caught.value, CrawlutronTransportError)
 
 
+@pytest.mark.parametrize(
+    ("method", "arguments"),
+    [("crawl", ({"url": DEFAULT_URL},)), ("result", ("r1",)), ("trace", ("r1",)), ("health", ())],
+)
+def test_every_cli_method_maps_a_transport_refusal(method, arguments):
+    """Each of the four doors maps httpx's refusal onto the one SDK error type."""
+    transport = httpx.MockTransport(_refusing_transport)
+    with CrawlClient(
+        base_url=SERVICE_BASE, api_key=None, timeout=5.0, client=httpx.Client(transport=transport)
+    ) as client:
+        with pytest.raises(TransportError) as caught:
+            getattr(client, method)(*arguments)
+    assert isinstance(caught.value, CrawlutronTransportError)
+
+
 def test_api_key_sent_as_x_api_key_header(monkeypatch):
     """The --key flag is the only header source: run_crawl reads it and the
     constructed client sends X-API-Key; nothing is preset on the client."""

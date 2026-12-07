@@ -58,6 +58,12 @@ async def test_rest_get_with_non_http_scheme_origin_is_rejected(async_client):
     assert resp.status_code == 403
 
 
+async def test_rest_get_with_unparsable_origin_is_rejected(async_client):
+    """A malformed Origin (unclosed IPv6 bracket) is refused, never a 500."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://[::1"})
+    assert resp.status_code == 403
+
+
 async def test_hostile_origin_403_does_not_echo_the_origin_header(async_client):
     """#655: the details bag must not launder attacker-controlled header text
     back out -- the response names the code, never the caller's Origin value."""
