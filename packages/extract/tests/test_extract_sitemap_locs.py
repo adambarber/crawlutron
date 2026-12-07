@@ -51,6 +51,33 @@ def test_loc_whitespace_and_newlines_stripped():
     assert [str(loc) for loc in locs] == ["http://example.com/a"]
 
 
+def test_a_whitespace_only_loc_contributes_nothing():
+    """Sitemaps in the wild emit empty locs: a loc that normalizes to "" is skipped.
+
+    Pins behaviour rather than a lone line: dropping the skip changes no result,
+    because an empty string is refused by the URL door either way.
+    """
+    xml = (
+        "<urlset><url><loc> \n\t </loc></url>"
+        "<url><loc>http://example.com/a</loc></url>"
+        "<url><loc></loc></url></urlset>"
+    )
+    locs, sitemaps = extract_sitemap_locs(xml)
+    assert [str(loc) for loc in locs] == ["http://example.com/a"]
+    assert sitemaps == []
+
+
+def test_a_repeated_loc_is_admitted_once():
+    """Dedupe by admitted URL: a sitemap that lists a URL twice yields it once."""
+    xml = (
+        "<urlset><url><loc>http://example.com/a</loc></url>"
+        "<url><loc>http://example.com/a</loc></url>"
+        "<url><loc>http://example.com/b</loc></url></urlset>"
+    )
+    locs, _ = extract_sitemap_locs(xml)
+    assert [str(loc) for loc in locs] == ["http://example.com/a", "http://example.com/b"]
+
+
 def test_dtd_declared_document_refused():
     xml = '<!DOCTYPE urlset [<!ENTITY x "y">]><urlset><url><loc>http://example.com/a</loc></url></urlset>'
     assert extract_sitemap_locs(xml) == ([], [])
@@ -126,6 +153,21 @@ def test_input_within_limit_still_parsed():
     xml = "<urlset><url><loc>http://example.com/a</loc></url></urlset>"
     locs, _ = extract_sitemap_locs(xml, limits=limits)
     assert [str(loc) for loc in locs] == ["http://example.com/a"]
+
+
+def test_bytes_input_within_the_limit_is_decoded_and_parsed():
+    """The documented ``bytes | str`` door parses bytes, not only refuses them."""
+    xml = b"<sitemapindex><sitemap><loc>http://example.com/s2.xml</loc></sitemap></sitemapindex>"
+    locs, sitemaps = extract_sitemap_locs(xml, limits=ExtractLimits(max_input_bytes=10_000))
+    assert locs == []
+    assert [str(sitemap) for sitemap in sitemaps] == ["http://example.com/s2.xml"]
+
+
+def test_str_input_over_the_limit_is_refused():
+    """The byte ceiling applies to str input too, not only to the bytes branch."""
+    limits = ExtractLimits(max_input_bytes=10)
+    xml = "<urlset><url><loc>http://example.com/a</loc></url></urlset>"
+    assert extract_sitemap_locs(xml, limits=limits) == ([], [])
 
 
 def test_large_input_completes_and_is_correct():
