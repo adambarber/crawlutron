@@ -53,15 +53,15 @@ _SPIN = 100
 _SHORT_CEILING = "0.05"
 
 
+def _assert_extraction_gate_is_clean() -> None:
+    """A leaked parse from an earlier test fails here by name, never silently."""
+    assert extraction_is_quiescent(), "a previous test left an admission slot spent into this one"
+
+
 @pytest.fixture(autouse=True)
 def assert_no_leaked_extraction_in_flight_at_entry():
-    """A leaked parse from an earlier test fails here by name, never silently.
-
-    Mutant: dropping this fixture lets a stranded parse through unnoticed.
-    """
-    assert offload_mod.document_extraction_in_flight() == 0, (
-        "a previous test leaked an in-flight extraction parse into this one"
-    )
+    """No earlier test may pass a spent admission slot into this one."""
+    _assert_extraction_gate_is_clean()
     yield
 
 
@@ -278,6 +278,28 @@ async def test_a_zero_in_flight_reading_does_not_prove_the_slots_came_back(monke
                 "the gate never gave the refunded slots back"
             )
     assert loop_failures == [], f"an unhandled loop failure escaped the witness: {loop_failures!r}"
+
+
+async def test_the_entry_assertion_fails_while_an_admission_slot_is_spent(monkeypatch):
+    """The entry check reads the gate, not a parse count that drops before a refund."""
+    refuse_app_dns(monkeypatch)
+    held: list[offload_mod.DocumentSlot] = []
+    original_release = offload_mod.DocumentSlot.release
+
+    def hold(slot: offload_mod.DocumentSlot) -> None:
+        held.append(slot)
+
+    try:
+        with patch.object(offload_mod.DocumentSlot, "release", hold):
+            with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("held")):
+                assert await doc_mod.extract_document_text(canonical(URL)) == "held"
+        assert offload_mod.document_extraction_in_flight() == 0, "the parse never ended"
+        with pytest.raises(AssertionError, match="left an admission slot"):
+            _assert_extraction_gate_is_clean()
+    finally:
+        for slot in held:
+            original_release(slot)
+    await await_extraction_quiescence("the refunded gate never read quiet")
 
 
 async def test_the_quiescence_wait_holds_while_a_refund_is_withheld(monkeypatch):
