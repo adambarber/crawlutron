@@ -1,3 +1,5 @@
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16937/badge)](https://www.bestpractices.dev/projects/16937)
+
 # crawlutron
 
 [![CI](https://github.com/adambarber/crawlutron/actions/workflows/ci.yml/badge.svg)](https://github.com/adambarber/crawlutron/actions/workflows/ci.yml)
@@ -20,18 +22,18 @@ architecture rather than an add-on (`docs/architecture-ssrf.md`).
 Every piece has its own page; this one is the service, the wire contract, and how
 to run it.
 
-| Piece | Distribution | What it is |
+| Distribution | What it is | README |
 | --- | --- | --- |
-| [`apps/service`](apps/service/README.md) | `crawlutron-api` | `crawlutron-service`, the process you deploy |
-| [`apps/cli`](apps/cli/README.md) | `crawlutron-cli` | the `crawlutron` command line |
-| [`apps/mcp`](apps/mcp/README.md) | `crawlutron-mcp` | the stdio MCP server an MCP host launches |
-| [`packages/core`](packages/core/README.md) | `crawlutron-core` | the engine: transport, extraction, storage, service |
-| [`packages/rest`](packages/rest/README.md) | `crawlutron-rest` | the FastAPI app and its REST routes |
-| [`packages/mcp`](packages/mcp/README.md) | `crawlutron-mcp-sdk` | MCP protocol, tool registry, and handlers |
-| [`packages/extract`](packages/extract/README.md) | `crawlutron-extract` | bounded, deterministic content extraction |
-| [`packages/safe-url`](packages/safe-url/README.md) | `crawlutron-safe-url` | URL admission, host policy, SSRF classification |
-| [`packages/crawlutron-admit`](packages/crawlutron-admit/README.md) | `crawlutron-admit` | resource sensing and paced admission |
-| [`packages/sdk`](packages/sdk/README.md) | `crawlutron-sdk` | the async and sync Python client |
+| `crawlutron-core` | engine | [`packages/core/README.md`](packages/core/README.md) |
+| `crawlutron-rest` | FastAPI facade | [`packages/rest/README.md`](packages/rest/README.md) |
+| `crawlutron-mcp-sdk` | MCP endpoint library | [`packages/mcp/README.md`](packages/mcp/README.md) |
+| `crawlutron-extract` | bounded extraction | [`packages/extract/README.md`](packages/extract/README.md) |
+| `crawlutron-safe-url` | URL admission + SSRF | [`packages/safe-url/README.md`](packages/safe-url/README.md) |
+| `crawlutron-admit` | cgroup sensing | [`packages/crawlutron-admit/README.md`](packages/crawlutron-admit/README.md) |
+| `crawlutron-sdk` | client SDK | [`packages/sdk/README.md`](packages/sdk/README.md) |
+| `crawlutron-api` | the service app | [`apps/service/README.md`](apps/service/README.md) |
+| `crawlutron-cli` | the command line (the `crawlutron` command) | [`apps/cli/README.md`](apps/cli/README.md) |
+| `crawlutron-mcp` | the MCP app | [`apps/mcp/README.md`](apps/mcp/README.md) |
 
 ## Quickstart — first crawl in 30 seconds
 
