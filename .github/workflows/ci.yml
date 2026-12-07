@@ -715,6 +715,16 @@ jobs:
         with:
           name: dev-dist
           path: dist/
+      # An empty secret makes the publish action fall back to OIDC, whose failure
+      # names an environment variable instead of the missing repository secret.
+      - name: Refuse an empty TestPyPI API token
+        env:
+          PYPI_TEST_API_TOKEN: ${{ secrets.PYPI_TEST_API_TOKEN }}
+        run: |
+          if [ -z "$PYPI_TEST_API_TOKEN" ]; then
+            echo "::error::PYPI_TEST_API_TOKEN is empty: set the repository secret (publish aborted; no OIDC fallback)"
+            exit 1
+          fi
       - name: Publish to TestPyPI (repository API token)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
