@@ -92,7 +92,7 @@ _BROWSER_TASK_RAM_BYTES = get_env_int(
 )
 
 
-# Fixed per-process reservation (markitdown + parsers load once, live forever);
+# Fixed per-process reservation (in-house document extractor + parsers load once, live forever);
 # conservative end of the measured 100-300 MiB because the ceiling OOM-kills.
 _DOC_TASK_RAM_BYTES = get_env_int(
     "CRAWLUTRON_DOC_TASK_RAM_BYTES",

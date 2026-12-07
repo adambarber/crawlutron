@@ -123,6 +123,8 @@ def test_stale_claim_detectors_bite(tmp_path: pathlib.Path):
     assert any("hand-lists MCP tools" in item for item in _listed_tool_offenders(text))
 
 
+# An explicit roster, not a derived walk: the historical performance review and the
+# legacy changelog name the retired libraries on purpose, so only live docs are scanned.
 _ACTIVE_DOCS = (
     "README.md",
     "SECURITY.md",
@@ -166,17 +168,16 @@ def _description_offenders(descriptions: dict[str, str]) -> list[str]:
 
 
 def _production_offenders() -> list[str]:
-    sources = (
-        "packages/core/src/crawlutron/vocabulary/extraction.py",
-        "packages/core/src/crawlutron/models/crawl_policy.py",
-        "packages/core/src/crawlutron/models/crawl_extraction_method.py",
+    """Every derived source file, plus the roots the walk skipped or found empty."""
+    files = _derived_source_files()
+    offenders = _scan_hole_offenders(import_roots(), files, "removed-library")
+    offenders.extend(
+        f"{path.relative_to(REPO_ROOT).as_posix()}: names removed extraction library {name!r}"
+        for path, text in files.items()
+        for name in _REMOVED_LIBS
+        if re.search(rf"\b{name}\b", text, re.I)
     )
-    return [
-        f"{relative}: names removed library {name!r}"
-        for relative in sources
-        for name in ("markitdown", "markdownify")
-        if re.search(rf"\b{name}\b", _read(relative), re.I)
-    ]
+    return offenders
 
 
 def _enforced_overall_floor() -> int:
@@ -265,6 +266,22 @@ def test_discovery_descriptions_gate_bites_a_planted_claim():
 
 def test_extraction_source_names_no_removed_library():
     assert not (failures := _production_offenders()), "; ".join(failures)
+
+
+def test_removed_library_scan_names_every_derived_member(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A member the retired three-file roster never listed must still be named."""
+    for root, removed in (
+        ("packages/sdk/src/crawlutron_sdk", "markitdown"),
+        ("packages/core/src/crawlutron", "markdownify"),
+    ):
+        _imitate_live_sources(tmp_path, root, f'METHOD = "{removed}"\n')
+        monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
+        monkeypatch.setattr(f"{__name__}.import_roots", lambda root=root: (root,))
+        expected = f"{root}/module.py: names removed extraction library {removed!r}"
+        offenders = _production_offenders()
+        assert expected in offenders, f"{root} plant went unnamed: {offenders}"
 
 
 def test_coverage_claims_match_the_enforced_floor():
@@ -385,18 +402,18 @@ def _derived_source_files() -> dict[pathlib.Path, str]:
     return files
 
 
-def _scan_hole_offenders(derived: tuple[str, ...], files: dict[pathlib.Path, str]) -> list[str]:
-    """Two distinct holes: a root the scan skipped, and a root with nothing to scan."""
+def _scan_hole_offenders(roots: tuple[str, ...], files: dict[pathlib.Path, str], contract: str) -> list[str]:
+    """Two distinct holes: a root whose files went unread, and a root with nothing to scan."""
     offenders: list[str] = []
-    for root in derived:
+    for root in roots:
         base = REPO_ROOT / root
         if any(base in path.parents for path in files):
             continue
         shipped = discovered_files(base, "*.py")
         if shipped:
-            offenders.append(f"{root}: ships {len(shipped)} python file(s) the deleted-value scan never read")
+            offenders.append(f"{root}: ships {len(shipped)} python file(s) the {contract} scan never read")
         else:
-            offenders.append(f"{root}: derived import root ships no python file, so the scan is vacuous")
+            offenders.append(f"{root}: import root ships no python file, so the {contract} scan is vacuous")
     return offenders
 
 
@@ -417,7 +434,7 @@ def _deleted_method_offenders() -> list[str]:
         if _DELETED_METHOD in key.lower() or _DELETED_METHOD in description.lower()
     )
     files = _derived_source_files()
-    offenders.extend(_scan_hole_offenders(import_roots(), files))
+    offenders.extend(_scan_hole_offenders(import_roots(), files, "deleted-value"))
     sources = {path.relative_to(REPO_ROOT).as_posix(): text for path, text in files.items()}
     sources.update({relative: _read(relative) for relative in (_NOTICE_SOURCE, *_ACTIVE_DOCS)})
     offenders.extend(_source_text_offenders(sources))
@@ -438,12 +455,6 @@ def test_deleted_extraction_value_gate_bites_a_source_value():
     planted = 'EXTRACTION_TRAFILATURA: str = "trafilatura"'
     offenders = _deleted_text_offenders(planted, "packages/core/src/crawlutron/vocabulary/extraction.py")
     assert any("revived deleted extraction value" in hit for hit in offenders), offenders
-
-
-def test_deleted_value_scan_reaches_every_derived_import_root():
-    """Reach is read back from the scanned files, not the roots the loop assumed."""
-    holes = _scan_hole_offenders(import_roots(), _derived_source_files())
-    assert not holes, "; ".join(holes)
 
 
 def _imitate_live_sources(base: pathlib.Path, root: str, body: str) -> pathlib.Path:
@@ -476,9 +487,13 @@ def test_scan_hole_gate_distinguishes_a_skipped_root_from_an_empty_one(
     monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
     skipped, empty = "packages/new/src/new_pkg", "packages/empty/src/empty_pkg"
     _imitate_live_sources(tmp_path, skipped, "VALUE = 1\n")
-    assert _scan_hole_offenders((skipped,), {}) == [
+    assert _scan_hole_offenders((skipped,), {}, "deleted-value") == [
         f"{skipped}: ships 1 python file(s) the deleted-value scan never read"
     ]
-    assert _scan_hole_offenders((empty,), {}) == [
-        f"{empty}: derived import root ships no python file, so the scan is vacuous"
+    assert _scan_hole_offenders((empty,), {}, "deleted-value") == [
+        f"{empty}: import root ships no python file, so the deleted-value scan is vacuous"
     ]
+    monkeypatch.setattr(f"{__name__}.import_roots", lambda: (skipped,))
+    monkeypatch.setattr(f"{__name__}._derived_source_files", lambda: {})
+    assert any("the deleted-value scan never read" in hit for hit in _deleted_method_offenders())
+    assert any("the removed-library scan never read" in hit for hit in _production_offenders())

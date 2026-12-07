@@ -142,7 +142,7 @@ def worker_count() -> int:
 
 
 def doc_worker_count() -> int:
-    """Persistent markitdown worker count *for this process* -- the single home,
+    """Persistent document-extractor worker count *for this process* -- the single home,
     so the spawned pool and the RAM reservation can't drift. The knob is per
     process (a fleet total is configured x worker_count(), exactly).
     """
