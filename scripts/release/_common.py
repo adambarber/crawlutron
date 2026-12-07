@@ -80,8 +80,18 @@ def _members(table) -> tuple[str, ...]:
 
 
 def _expand(root: Path, pattern: str) -> tuple[Path, ...]:
-    """The directories a member pattern names; a glob expands to its matches."""
+    """The directories a member pattern names; a glob expands to its matches.
+
+    An empty, self-referential, or absolute-equal-root pattern names nothing; any other
+    absolute pattern, or one escaping the root, raises ``RuntimeError`` for the exit-3 contract.
+    """
+    if not pattern or (root / pattern).resolve() == root.resolve():
+        return ()
     candidate = root / pattern
+    if Path(pattern).is_absolute() or not candidate.resolve().is_relative_to(root.resolve()):
+        raise RuntimeError(
+            f"workspace member pattern must be a relative path inside the repository root: {pattern!r}"
+        )
     if candidate.is_dir():
         return (candidate,)
     return tuple(sorted(path for path in root.glob(pattern) if path.is_dir()))

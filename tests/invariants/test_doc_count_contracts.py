@@ -12,7 +12,7 @@ from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_mcp.registry import TOOL_SPECS
 from scripts import module_graph
-from scripts.release_roster import roster as _release_matrix
+from scripts.release._common import roster as _release_matrix
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 

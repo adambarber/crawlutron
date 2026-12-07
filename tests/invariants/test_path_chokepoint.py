@@ -294,8 +294,8 @@ def _fs_sweep() -> list[str]:
 
 
 #: Raw-FS traversal ceiling, pinned AT the measured count: never raised, and a fall
-#: is re-pinned by the commit that earns it (#2014 also routed the lifecycle walk's rglob).
-_FS_CEILING = 342
+#: is re-pinned by the commit that earns it (#2014 routed the lifecycle walk's rglob).
+_FS_CEILING = 339
 
 
 def test_fs_traversal_sites_never_grow() -> None:

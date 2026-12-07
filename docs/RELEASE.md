@@ -55,13 +55,15 @@ channel -- its dependency graph is stale and it has no SLA.
 `.github/workflows/release.yml` runs on a tag push or `workflow_dispatch` and
 publishes exactly one component per event. The pushed tag (or the explicit
 `workflow_dispatch tag` input) selects a single released component via
-`scripts/release_roster.py --selected`, which fails closed (returns nothing)
+`scripts/release/emit_roster.py` resolves the roster from the tags at HEAD and
+selects a single released component via `scripts/release/_common.py`, which fails
+closed (returns nothing)
 when the tag resolves to zero or more than one released entry — so a sibling
 tag at the same commit can never publish the root, and vice versa.
 
 | Job | Publishes | Guard |
 |---|---|---|
-| `released` | nothing (gate only) | `scripts/release_roster.py --released` derives the released set from the tags at HEAD; `--selected` picks exactly one component |
+| `released` | nothing (gate only) | `scripts/release/emit_roster.py` derives the released set from the tags at HEAD and selects exactly one component |
 | `ci` | runs the full CI suite on the tagged commit | only when `selected` is non-empty |
 | `publish-build` | builds the selected package's distribution | one matrix job over the selected component |
 | `publish` | one package (sdist + wheel) to **PyPI** | asserts the built wheel's `Version` equals the tag, then `twine check --strict`; `skip-existing` resumes a partial upload |
@@ -151,7 +153,7 @@ place before the first release:
   the workflows and enforced in repository settings.
 - **CODEOWNERS**: `.github/CODEOWNERS` lists release-owning paths
   (`.github/workflows/release.yml`, `.github/actions/prepare/action.yml`,
-  `scripts/release_roster.py`, `docs/RELEASE.md`); changes to those files
+  `scripts/release/_common.py`, `docs/RELEASE.md`); changes to those files
   require release-owner review.
 - **`pypi` environment required reviewers**: ≥1 release owner must approve every
   publish.
