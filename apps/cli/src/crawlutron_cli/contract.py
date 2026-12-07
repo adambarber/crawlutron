@@ -7,6 +7,8 @@ by name when the service does not offer what the CLI must dial.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from string import Formatter
+from urllib.parse import urlparse
 
 import httpx
 
@@ -25,8 +27,6 @@ _REQUIRED_LINKS = ("liveness", "capabilities", "result_retrieval", "trace")
 #: The operation the crawl command performs; matched by terminal segment so a
 #: service that moves the path is followed rather than refused.
 _CRAWL_OPERATION = "crawl"
-
-_REQUEST_ID_PLACEHOLDER = "{request_id}"
 
 
 class ContractMismatch(Exception):
@@ -92,11 +92,15 @@ def _crawl_path(well_known: dict[str, JsonValue]) -> str:
 
 
 def _rooted_path(path: str) -> str:
-    """Refuse a dialed path that is not rooted or carries embedded whitespace."""
+    """Refuse a dialed path that is not rooted, printable, and whitespace-free."""
     if not path.startswith("/"):
         raise ContractMismatch(f"advertised crawl path is not a rooted path: {path!r}")
     if any(character.isspace() for character in path):
         raise ContractMismatch(f"advertised crawl path carries whitespace: {path!r}")
+    if urlparse(path).netloc:
+        raise ContractMismatch(f"advertised crawl path carries a network location: {path!r}")
+    if not path.isprintable():
+        raise ContractMismatch(f"advertised crawl path carries non-printable characters: {path!r}")
     return path
 
 
@@ -136,18 +140,20 @@ def _check_extractions(capabilities: dict[str, JsonValue], caps_path: str) -> No
 
 
 def _template(links: dict[str, str], key: str) -> str:
-    """A retrieval link carries the placeholder the client fills, and nothing else."""
+    """A retrieval link carries exactly one plain ``{request_id}`` field, nothing else."""
     template = links[key]
-    if _REQUEST_ID_PLACEHOLDER not in template:
-        raise ContractMismatch(
-            f"{WELL_KNOWN_LINK} advertises a '{key}' link without {_REQUEST_ID_PLACEHOLDER}: {template!r}"
-        )
     try:
-        template.format(request_id="probe")
-    except (KeyError, IndexError, ValueError) as exc:
+        fields = [(field, spec, conversion) for _text, field, spec, conversion in Formatter().parse(template)]
+    except ValueError as exc:
         raise ContractMismatch(
             f"{WELL_KNOWN_LINK} advertises a '{key}' link that cannot be formatted: {template!r} ({exc})"
         ) from exc
+    named = [field for field in fields if field[0] is not None]
+    if not named or any(name != "request_id" or spec or conversion for name, spec, conversion in named):
+        raise ContractMismatch(
+            f"{WELL_KNOWN_LINK} advertises a '{key}' link that cannot be formatted as one "
+            f"{{request_id}} field: {template!r}"
+        )
     return template
 
 

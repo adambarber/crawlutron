@@ -149,7 +149,10 @@ def _base_origin(base_url: str, host_port: int) -> str:
     parsed = urlparse(base_url)
     if parsed.port is not None:
         return base_url.rstrip("/")
-    return f"{parsed.scheme or 'http'}://{parsed.hostname or '127.0.0.1'}:{host_port}"
+    host = parsed.hostname or "127.0.0.1"
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{parsed.scheme or 'http'}://{host}:{host_port}"
 
 
 def _image_present(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> bool:
@@ -334,8 +337,8 @@ def _invalid_up_argv(args: argparse.Namespace, docker_bin: str | None) -> int | 
 
 
 def _docker_mode(args: argparse.Namespace, docker_bin: str | None) -> bool:
-    """Docker is the door unless --no-docker, or no binary and no build intent."""
-    return not args.no_docker and (docker_bin is not None or args.build)
+    """Docker is the door unless --no-docker, or no binary and no docker intent."""
+    return not args.no_docker and (docker_bin is not None or args.build or args.pull)
 
 
 def _ensure_image(
@@ -388,7 +391,9 @@ def _run_docker(
 ) -> str | None:
     """Daemon, then image (pull/build), then start; returns the ref, None if declined."""
     if docker_bin is None:
-        raise DockerBinaryMissing("docker is not on PATH (--build needs it); install Docker or drop --build")
+        raise DockerBinaryMissing(
+            "docker is not on PATH (--build/--pull need it); install Docker or drop --build/--pull"
+        )
     _daemon_reachable(run)
     image_ref = f"{args.image}:{args.tag}"
     if args.build:

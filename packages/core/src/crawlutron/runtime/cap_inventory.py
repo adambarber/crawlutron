@@ -16,5 +16,6 @@ __all__ = ["CAPS", "LITERAL_CAP_RATCHET"]
 
 CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *RESOURCE_CAPS)
 
-#: The measured literal-cap count when the gate landed; deriving a cap lowers it.
-LITERAL_CAP_RATCHET: Final[int] = 89
+#: The measured literal-cap count; deriving a cap lowers it. Re-measured 89 -> 91
+#: when the detector's BinOp blind spot closed: BODY_CAP and MAX_JSON_INPUT_BYTES.
+LITERAL_CAP_RATCHET: Final[int] = 91

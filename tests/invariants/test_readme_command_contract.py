@@ -189,13 +189,13 @@ _NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
     _Needs("README.md", "uv run pytest -q", "suite: the suite this module already runs inside"),
     _Needs(
         "apps/cli/README.md",
-        "crawlutron crawl <url>",
+        "crawlutron https://example.com",
         "live-service: forwards the URL to a running service",
         _SERVED,
     ),
     _Needs(
         "apps/cli/README.md",
-        "crawlutron crawl <url> --deep-crawl bfs",
+        "crawlutron https://example.com --deep-crawl bfs",
         "live-service: forwards a recursive crawl to a running service",
         _SERVED,
     ),
@@ -399,7 +399,7 @@ def test_an_unknown_subcommand_reds_with_its_readme_line(_scratch: Path) -> None
     """The `crawlutron down` shape: a documented subcommand the CLI never had."""
     documents = readme_texts()
     documents["apps/cli/README.md"] = documents["apps/cli/README.md"].replace(
-        "crawlutron crawl <url>", "crawlutron down", 1
+        "crawlutron https://example.com", "crawlutron down", 1
     )
     failures = _offenders(_scratch, documents=documents)
     assert any(failure.startswith("apps/cli/README.md:8:") for failure in failures), failures
@@ -442,10 +442,10 @@ def test_a_stale_skip_row_reds(_scratch: Path) -> None:
 
 def test_a_live_service_row_that_declares_no_verdict_reds() -> None:
     """A runnable kind may not opt out by omission: `live-service` must say what it expects."""
-    quiet = _Needs("apps/cli/README.md", "crawlutron crawl <url>", "live-service: forwards the URL")
-    declarations = tuple(row for row in _NEEDS_ENVIRONMENT if row.command != "crawlutron crawl <url>") + (
-        quiet,
-    )
+    quiet = _Needs("apps/cli/README.md", "crawlutron https://example.com", "live-service: forwards the URL")
+    declarations = tuple(
+        row for row in _NEEDS_ENVIRONMENT if row.command != "crawlutron https://example.com"
+    ) + (quiet,)
     live = {(row.document, row.command) for row in declarations}
     assert [
         failure

@@ -10,6 +10,8 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 from crawlutron.deployment import (
     DockerBinaryMissing,
     DockerDaemonUnreachable,
@@ -18,6 +20,7 @@ from crawlutron.deployment import (
     run_up,
 )
 from crawlutron_cli.__main__ import EXIT_SERVER_OR_TRANSPORT, EXIT_SUCCESS, EXIT_USAGE
+from tests._clocks import Timeline
 
 
 class _FakeProc:
@@ -260,14 +263,22 @@ def test_native_start_without_waiting_returns_before_the_health_probe(monkeypatc
 
 
 def test_native_service_alive_but_unhealthy_reports_the_url(monkeypatch, capsys):
-    """A live process that never answers /health is a transport error naming the URL."""
+    """A live process that never answers /health is a transport error naming the URL.
+
+    The clock is scripted, so the 30 s budget costs no wall time; the exact probe
+    count pins the deadline arithmetic (one busy pre-check, then one per poll).
+    """
     monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
     run = _ScriptedRun(curl_codes=(1,))
     spawn = _ScriptedSpawn(poll=None)
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
+    timeline = Timeline()
+    monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
     code = run_up(["--no-docker"], run=run, spawn=spawn)
     assert code == EXIT_SERVER_OR_TRANSPORT
     assert "did not become healthy" in capsys.readouterr().err
+    curls = [call for call in run.calls if call[0] == "curl"]
+    assert len(curls) == 31, "30 s at 1 s polls: one busy pre-check plus 30 health probes"
 
 
 def test_a_spawn_that_cannot_exec_is_a_typed_start_error(monkeypatch, capsys):
@@ -397,3 +408,34 @@ def test_a_port_less_base_url_probes_the_port_it_publishes(monkeypatch, capsys):
     curls = [c for c in run.calls if c[0] == "curl"]
     assert curls and curls[0][-1] == "http://127.0.0.1:8765/health", curls
     assert "--port 8765" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected_probe"),
+    [
+        ("http://[::1]", "http://[::1]:8765/health"),
+        ("http://[::1]:9000", "http://[::1]:9000/health"),
+    ],
+)
+def test_a_bracketed_ipv6_base_url_keeps_its_brackets(monkeypatch, base_url, expected_probe):
+    """Mutant killed: rebuilding a parsed IPv6 host without its brackets."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    run = _ScriptedRun(curl_codes=(1, 0))
+    spawn = _ScriptedSpawn()
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
+    code = run_up(["--no-docker", "--base-url", base_url], run=run, spawn=spawn)
+    assert code == EXIT_SUCCESS
+    curls = [call for call in run.calls if call[0] == "curl"]
+    assert curls[0][-1] == expected_probe, curls[0]
+    published_port = expected_probe.rsplit(":", 1)[1].split("/")[0]
+    assert spawn.argvs[0][1:5] == ["--host", "127.0.0.1", "--port", published_port]
+
+
+def test_pull_without_a_docker_binary_refuses_instead_of_nativizing(monkeypatch, capsys):
+    """--pull is docker intent: a missing binary refuses, it never starts natively."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: None)
+    spawn = _ScriptedSpawn()
+    code = run_up(["--tag", "1.2.3", "--pull"], run=_ScriptedRun(), spawn=spawn)
+    assert code == EXIT_USAGE
+    assert spawn.argvs == [], "docker intent must never fall back to the native door"
+    assert "docker is not on PATH" in capsys.readouterr().err

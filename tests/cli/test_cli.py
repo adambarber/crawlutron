@@ -114,7 +114,7 @@ def test_cli_package_has_no_admission_policy_or_ssrf_imports():
                 tree = ast.parse(handle.read())
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
-                    allowed = node.module is not None and node.module.startswith(permitted)
+                    allowed = node.module in permitted
                     assert (
                         allowed
                         or node.module is None
@@ -122,7 +122,7 @@ def test_cli_package_has_no_admission_policy_or_ssrf_imports():
                     ), f"{path} imports {node.module}"
                 elif isinstance(node, ast.Import):
                     for alias in node.names:
-                        allowed = alias.name.startswith(permitted)
+                        allowed = alias.name in permitted
                         assert allowed or not any(
                             alias.name.startswith(forbidden_mod) for forbidden_mod in forbidden
                         ), f"{path} imports {alias.name}"

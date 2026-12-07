@@ -18,6 +18,7 @@ from crawlutron_cli.__main__ import (
 from crawlutron_cli.__main__ import (
     run_up as cli_run_up,
 )
+from tests._clocks import Timeline
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import discovered_files
 
@@ -148,7 +149,7 @@ def test_run_up_uses_base_url_derived_host_port():
     assert run_calls[0][dash_p + 1] == "127.0.0.1:9999:8765"
 
 
-def test_run_up_curl_attempt_carries_bounded_max_time():
+def test_run_up_curl_attempt_carries_bounded_max_time(monkeypatch):
     """Each curl /health attempt carries --max-time bounded by the remaining budget."""
     calls: list[list[str]] = []
 
@@ -156,21 +157,25 @@ def test_run_up_curl_attempt_carries_bounded_max_time():
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, "ok", "")
 
+    monkeypatch.setattr("crawlutron.deployment.time.monotonic", lambda: 0.0)
     code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"], run=run)
     assert code == EXIT_SUCCESS
     curl_calls = [c for c in calls if c[0] == "curl"]
     assert curl_calls, "no curl call recorded"
     assert "--max-time" in curl_calls[0], f"curl call missing --max-time: {curl_calls[0]}"
+    max_time = curl_calls[0][curl_calls[0].index("--max-time") + 1]
+    assert max_time == "0.05", f"the whole remaining budget, exactly: {max_time}"
 
 
-def test_run_up_curl_max_time_is_the_remaining_budget_not_the_default():
-    """--max-time is the health budget, so it is positive and never exceeds it."""
+def test_run_up_curl_max_time_is_the_remaining_budget_not_the_default(monkeypatch):
+    """--max-time is the health budget, so it is exactly the budget at the first probe."""
     calls: list[list[str]] = []
 
     def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, "ok", "")
 
+    monkeypatch.setattr("crawlutron.deployment.time.monotonic", lambda: 0.0)
     code = run_up(
         ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.5"],
         run=run,
@@ -178,9 +183,8 @@ def test_run_up_curl_max_time_is_the_remaining_budget_not_the_default():
     assert code == EXIT_SUCCESS
     curl_calls = [c for c in calls if c[0] == "curl"]
     assert curl_calls, "no curl call recorded"
-    mt_index = curl_calls[0].index("--max-time")
-    max_time = float(curl_calls[0][mt_index + 1])
-    assert 0.0 < max_time <= 0.5, f"--max-time must be the remaining budget, not a default: {max_time}"
+    max_time = float(curl_calls[0][curl_calls[0].index("--max-time") + 1])
+    assert max_time == 0.5, f"--max-time must be the remaining budget, not a default: {max_time}"
 
 
 def test_run_up_unbracketed_ipv6_refuses(monkeypatch, capsys):
@@ -292,13 +296,16 @@ def test_run_up_never_becomes_healthy(monkeypatch):
             return subprocess.CompletedProcess(argv, 1, "", "")
         return subprocess.CompletedProcess(argv, 0, "container-1", "")
 
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
+    timeline = Timeline()
+    monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
     code = run_up(
         ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"],
         run=run,
     )
     assert code == EXIT_SERVER_OR_TRANSPORT
-    assert any(c[0] == "curl" for c in calls)  # at least one curl /health attempt
+    curls = [c for c in calls if c[0] == "curl"]
+    assert len(curls) == 1, "a 0.05 s budget with 1 s polls gets exactly one probe, never zero"
 
 
 def test_cli_up_delegates_to_deployment_helper():

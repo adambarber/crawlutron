@@ -15,6 +15,12 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
     ),
     CapRow(
         "apps/cli/src/crawlutron_cli/body.py",
+        "BODY_CAP",
+        SAFETY,
+        "one service body is buffered at most this many bytes; an endless body is refused mid-stream",
+    ),
+    CapRow(
+        "apps/cli/src/crawlutron_cli/body.py",
         "DISCOVERY_MAX_DEPTH",
         SAFETY,
         "nested JSON in a discovery document is refused past this depth (parse bombs)",
@@ -90,6 +96,12 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "_PROVIDER_JSON_MAX_DEPTH",
         SAFETY,
         "nested JSON from a search provider is refused past this depth",
+    ),
+    CapRow(
+        "packages/core/src/crawlutron/safety/json_safe.py",
+        "MAX_JSON_INPUT_BYTES",
+        SAFETY,
+        "untrusted JSON is refused above this size before parsing, so a hostile body is never buffered",
     ),
     CapRow(
         "packages/core/src/crawlutron/service/job_frontier.py",

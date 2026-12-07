@@ -249,3 +249,9 @@ class TestParseJson:
 
     def test_parse_json_unicode_escape_parses(self):
         assert parse_json(r'{"a":"\u0022"}', expected=dict, max_depth=5) == {"a": '"'}
+
+    def test_parse_json_admits_a_tuple_of_expected_types(self):
+        """The door declares ``type | tuple[type, ...]``; a tuple names every member."""
+        assert parse_json('{"a": 1}', expected=(dict, list), max_depth=5) == {"a": 1}
+        with pytest.raises(ParseRefused, match="dict or list"):
+            parse_json('"x"', expected=(dict, list), max_depth=5)

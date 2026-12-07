@@ -13,7 +13,7 @@ import httpx
 __all__ = ["BODY_CAP", "DISCOVERY_MAX_DEPTH", "BodyTooLarge", "ServiceBody", "read_body"]
 
 #: Bytes the CLI will ever buffer from one service body.
-BODY_CAP = 16 * 1024 * 1024
+BODY_CAP = 16_777_216
 
 #: Deepest JSON nesting a discovery document may use before the parse door refuses.
 DISCOVERY_MAX_DEPTH = 32
@@ -32,13 +32,14 @@ class ServiceBody:
 
 
 def _declared_length(header_value: str | None) -> int | None:
-    """The declared byte length, or ``None`` when absent or not a number."""
+    """The declared byte length, or ``None`` when absent, negative, or not a number."""
     if header_value is None:
         return None
     try:
-        return int(header_value)
+        declared = int(header_value)
     except ValueError:
         return None
+    return declared if declared >= 0 else None
 
 
 def read_body(response: httpx.Response, cap: int | None = None, *, label: str = "service body") -> bytes:

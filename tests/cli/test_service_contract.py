@@ -7,6 +7,7 @@ does not offer what this CLI must dial is refused by name before a crawl is sent
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 import httpx
@@ -14,6 +15,7 @@ import pytest
 
 import crawlutron_cli
 from crawlutron.discovery.links import WELL_KNOWN_LINK
+from crawlutron.safety.json_safe import ParseRefused, parse_json
 from crawlutron_cli import body
 from crawlutron_cli.__main__ import (
     EXIT_PROTOCOL,
@@ -267,10 +269,16 @@ def test_a_retrieval_get_that_cannot_connect_is_a_transport_error():
 
 
 def test_the_cli_sources_no_endpoint_table_of_its_own():
-    """Mutant killed: any literal route, not only a /vN/ or /.well-known/ one."""
+    """Mutant killed: any literal route, not only a /vN/ or /.well-known/ one.
+
+    An assembled route (``"/" + "health"``) escapes this walk by construction:
+    it sees ``ast.Constant`` string literals only, never a concatenation's result.
+    """
     package = Path(crawlutron_cli.__file__).parent
+    sources = discovered_files(package, "*.py", include_content=True)
+    assert sources, "the walk found no CLI sources; it would guard nothing"
     literals: set[str] = set()
-    for text in discovered_files(package, "*.py", include_content=True).values():
+    for text in sources.values():
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if node.value.startswith("/") and len(node.value) > 1:
@@ -292,6 +300,22 @@ def test_a_crawl_endpoint_with_whitespace_refuses(capsys):
     code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
     assert code == EXIT_PROTOCOL
     assert "whitespace" in capsys.readouterr().err
+
+
+def test_a_crawl_endpoint_carrying_a_network_location_refuses(capsys):
+    """Mutant killed: accepting a path whose leading // parses as a host."""
+    well_known = dict(WELL_KNOWN, recommended_endpoints=["POST //evil.example/crawl"])
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
+    assert code == EXIT_PROTOCOL
+    assert "network location" in capsys.readouterr().err
+
+
+def test_a_crawl_endpoint_with_a_control_character_refuses(capsys):
+    """Mutant killed: forwarding a NUL to httpx, whose InvalidURL exits 70."""
+    well_known = dict(WELL_KNOWN, recommended_endpoints=["POST /v1/cra\x00wl/crawl"])
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
+    assert code == EXIT_PROTOCOL
+    assert "non-printable" in capsys.readouterr().err
 
 
 def test_a_retrieval_template_with_an_unknown_field_refuses(capsys):
@@ -360,3 +384,48 @@ def test_a_crawl_body_over_the_cap_is_a_client_error(monkeypatch):
             client.result("r1")
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "/v1/jobs/{request_id.foo}",
+        "/v1/jobs/{request_id[foo]}",
+        "/v1/jobs/{request_id!r}",
+        "/v1/jobs/{request_id:>5}",
+    ],
+)
+def test_a_retrieval_template_that_is_not_one_plain_request_id_field_refuses(capsys, template):
+    """Mutant killed: format() raising AttributeError/TypeError past the refusal door."""
+    well_known = dict(WELL_KNOWN, links=dict(LINKS, result_retrieval=template))
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
+    assert code == EXIT_PROTOCOL
+    assert "cannot be formatted" in capsys.readouterr().err
+
+
+def test_the_discovery_depth_cap_admits_exactly_its_value():
+    """Mutant killed: an off-by-one at the depth boundary (31 admitted, 32 refused)."""
+    document: object = {"leaf": True}
+    for _ in range(body.DISCOVERY_MAX_DEPTH - 1):
+        document = {"a": document}
+    assert parse_json(json.dumps(document), expected=object, max_depth=body.DISCOVERY_MAX_DEPTH) == document
+    with pytest.raises(ParseRefused, match="depth"):
+        parse_json(json.dumps({"a": document}), expected=object, max_depth=body.DISCOVERY_MAX_DEPTH)
+
+
+def test_a_discovery_document_nested_past_the_depth_cap_refuses(capsys):
+    """Mutant killed: dropping max_depth at the discovery parse door."""
+    document: object = {"leaf": True}
+    for _ in range(body.DISCOVERY_MAX_DEPTH):
+        document = {"a": document}
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=document)))
+    assert code == EXIT_PROTOCOL
+    assert "depth" in capsys.readouterr().err
+
+
+def test_a_retrieval_template_with_an_unbalanced_brace_refuses(capsys):
+    """Mutant killed: Formatter().parse() raising ValueError past the refusal door."""
+    well_known = dict(WELL_KNOWN, links=dict(LINKS, result_retrieval="/v1/jobs/{request_id"))
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
+    assert code == EXIT_PROTOCOL
+    assert "cannot be formatted" in capsys.readouterr().err
