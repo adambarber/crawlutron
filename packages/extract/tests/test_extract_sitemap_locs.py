@@ -12,10 +12,14 @@ from crawlutron_extract import ExtractLimits, extract_sitemap_locs
 from safe_url import HostPolicy, NormalizedUrl
 from safe_url.safe_regex import DEFAULT_MATCH_TIMEOUT_SECONDS, BoundedPattern
 
-#: A document pays one budgeted call per loc plus three whole-document scans, so
-#: the door's default ``max_links`` is the largest honest per-document bound.
-_MAX_BUDGETED_CALLS = ExtractLimits().max_links
+#: The pin counts this module's calls: one whitespace sub per loc plus three scans.
+#: Each admitted loc pays two more bounded scans inside ``safe_url``, unwrapped.
 _DOCUMENT_SCANS = 3
+_MAX_BUDGETED_CALLS = ExtractLimits().max_links
+#: Truncation runs after the paying sub, so distinct locs cost at most max_links+1
+#: subs; the honest bound is the cap, that one sub, and the three scans.
+_TRUNCATION_SUB = 1
+_BUDGETED_CALL_CAP = _MAX_BUDGETED_CALLS + _TRUNCATION_SUB + _DOCUMENT_SCANS
 
 
 def test_flat_urlset():
@@ -177,10 +181,9 @@ def test_str_input_over_the_limit_is_refused():
 
 
 def test_large_input_completes_and_is_correct():
-    """A document at the door's cap completes, in order, without truncation.
+    """A document at the budgeted-call bound completes, in order, untruncated.
 
-    The scale is the cap that governs the door: 50_000 locs armed 50_003 of the
-    0.5 s budgets, and one descheduled worker crosses one of them.
+    n = max_links - 3 = 997 locs pays 997 subs plus three scans: the cap's 1_000.
     """
     n = _MAX_BUDGETED_CALLS - _DOCUMENT_SCANS
     parts = ["<urlset>"]
@@ -200,8 +203,8 @@ def test_large_input_completes_and_is_correct():
 #: Loc counts for the doubling rows: 400 and 800, inside the default ``max_links``.
 #: Each loc is one budgeted sub, so 3_000/6_000 put 9_006 on the 0.5 s hinge and redded.
 _LOCS = 400
-#: A rescanned document pays two budgeted calls per loc, so its scale is halved to
-#: stay inside the cap while still crossing the one-admission-per-loc assertion.
+#: A rescan replays every admission, doubling ``resolve_or_admit`` passes the ledger
+#: does not count; the base is halved only to keep its wall cost beside the doublers.
 _RESCAN_LOCS = _LOCS // 2
 
 
@@ -328,7 +331,10 @@ class _Ledger:
 
 @pytest.fixture(autouse=True)
 def budgeted_calls(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Ledger]:
-    """Hold every row of this module to the door's per-document budgeted-call cap."""
+    """Hold every row to the per-document budgeted-call bound.
+
+    See ``_BUDGETED_CALL_CAP``: the cap, one truncation sub, and the scans.
+    """
     ledger = _Ledger()
     original = sitemap.match_bounded
 
@@ -348,7 +354,7 @@ def budgeted_calls(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
         yield ledger
     finally:
         # Teardown, not the test body: a green row cannot pass by not asking.
-        ledger.assert_within(_MAX_BUDGETED_CALLS, row=request.node.name)
+        ledger.assert_within(_BUDGETED_CALL_CAP, row=request.node.name)
 
 
 def test_each_doubling_document_pays_one_budgeted_call_per_loc(monkeypatch, budgeted_calls):
@@ -366,14 +372,28 @@ def test_each_doubling_document_pays_one_budgeted_call_per_loc(monkeypatch, budg
         assert len(children) == size, f"{size} locs: {len(children)} returned"
 
 
-def test_the_budgeted_call_pin_reds_a_document_one_call_over_the_cap(budgeted_calls):
-    """Mutation: the module pin is what reds a document that creeps past its cap."""
-    budgeted_calls.subs = _MAX_BUDGETED_CALLS
-    budgeted_calls.assert_within(_MAX_BUDGETED_CALLS, row="at the cap")
-    budgeted_calls.subs = _MAX_BUDGETED_CALLS + 1
+def test_the_budgeted_call_ledger_reds_exactly_one_call_over_the_cap(budgeted_calls):
+    """Ledger-shape probe: ``assert_within`` reds exactly one call past the cap.
+
+    It pokes the ledger directly instead of building a document.
+    """
+    budgeted_calls.subs = _BUDGETED_CALL_CAP
+    budgeted_calls.assert_within(_BUDGETED_CALL_CAP, row="at the cap")
+    budgeted_calls.subs = _BUDGETED_CALL_CAP + 1
     with pytest.raises(AssertionError, match="budgeted calls against the cap"):
-        budgeted_calls.assert_within(_MAX_BUDGETED_CALLS, row="one over")
-    budgeted_calls.subs = _MAX_BUDGETED_CALLS
+        budgeted_calls.assert_within(_BUDGETED_CALL_CAP, row="one over")
+    budgeted_calls.subs = 0
+
+
+def test_a_document_over_the_cap_pays_one_truncation_sub_within_the_bound(budgeted_calls):
+    """A loc that trips the truncation still paid its sub, so the bound is cap+1.
+
+    The row truncates; its body asserts the exact count, and the pin must hold it.
+    """
+    budgeted_calls.reset()
+    _, children = extract_sitemap_locs(_sitemap_index(_MAX_BUDGETED_CALLS + 1))
+    assert len(children) == _MAX_BUDGETED_CALLS
+    assert budgeted_calls.total == _BUDGETED_CALL_CAP
 
 
 def test_doubled_input_keeps_the_same_leading_and_trailing_locs(budgeted_calls):
