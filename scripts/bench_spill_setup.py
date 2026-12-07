@@ -25,8 +25,8 @@ _REPEATS = 60
 _STORE_ITERS = 500
 
 
-def _answer(url, headers, timeout_seconds, max_content_length=0):
-    """Hermetic fetch answer: every page returns a small, identical HTML body."""
+def _answer(*_args: object):
+    """Ignore the fetcher's argument tuple: every page returns one small, identical body."""
     return make_fetch(status=200, body=b"<html><body>hello</body></html>")
 
 

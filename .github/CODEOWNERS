@@ -12,7 +12,7 @@
 # file copy — so it named nothing and matched no file. The owner moved off
 # `@dev-stack` for the same reason: it was a placeholder from the pre-extraction
 # layout rather than anyone who reviews anything.
-jscpd-expectations.json @adambarber
+.jscpd.json @adambarber
 
 # Release tooling: changes to the release workflow, prepare action, roster,
 # and runbook require release-owner review. These files sit on the trust
@@ -42,3 +42,7 @@ docs/RELEASE.md @adambarber
 # The image definition the release script resolves: the app's own Dockerfile sits on the
 # publish boundary, so changing how the image is built needs the same review.
 apps/service/Dockerfile @adambarber
+
+# Everything else is owned by the same account. The last matching pattern wins,
+# so this catch-all deliberately sits after every path-specific row above.
+* @adambarber

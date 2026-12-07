@@ -17,8 +17,9 @@ name: Release
 on:
   push:
     tags:
-      # Derived from the roster, not hand-listed: tests/_release_tags.py owns the
-      # vocabulary and tests/test_release_tags.py fails on a missing or stale entry.
+      # Hand-listed, and pinned to the roster by equality in both directions:
+      # tests/_release_tags.py owns the vocabulary, and the drift checks live in
+      # tests/workflows/test_hygiene_contract.py and tests/test_release_roster.py.
       - "v*"
       - "crawlutron-v*"
       - "crawlutron-admit-v*"

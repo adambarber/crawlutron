@@ -1,6 +1,6 @@
 # crawlutron developer Makefile.
-# Convenience entrypoints that mirror scripts/run-tests.sh without
-# requiring zsh.
+# Convenience entrypoints that mirror scripts/run-tests.sh, the repository's
+# own bash test runner.
 
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 SUITE_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))

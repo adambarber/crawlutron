@@ -1,9 +1,16 @@
-#!/usr/bin/env zsh
+#!/usr/bin/env bash
 # The pytest suite's entry point: forwards all arguments to pytest.
 
 set -e -u -o pipefail
 
-HERE="$(cd "$(dirname "${(%):-%N}")" && pwd)"
+# Resolve the script's own directory with no external command: `dirname` runs
+# before PATH is trusted, and a failed lookup used to hand back the caller's cwd.
+SELF="${BASH_SOURCE[0]}"
+case "${SELF}" in
+    */*) SELF_DIR="${SELF%/*}" ;;
+    *) SELF_DIR="." ;;
+esac
+HERE="$(cd -- "${SELF_DIR}" && pwd)"
 SUITE_DIR="${HERE}/.."
 
 cd "${SUITE_DIR}"
@@ -15,7 +22,7 @@ if [[ -n "${CRAWLUTRON_PYTHON:-}" ]]; then
 elif [[ -x .venv/bin/python ]]; then
     PYTHON=".venv/bin/python"
 else
-    print -u2 "run-tests.sh: no CRAWLUTRON_PYTHON and no .venv/bin/python; using unpinned PATH python3"
+    printf '%s\n' "run-tests.sh: no CRAWLUTRON_PYTHON and no .venv/bin/python; using unpinned PATH python3" >&2
     PYTHON="python3"
 fi
 
