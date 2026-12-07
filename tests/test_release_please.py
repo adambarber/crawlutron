@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from fnmatch import fnmatchcase
 
 import yaml
 
 from tests._ci_contract import workflow_files
-from tests._walk_primitives import workspace_package_dirs, workspace_project
+from tests._walk_primitives import read_file_text, workspace_package_dirs, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -122,6 +124,57 @@ def test_release_uses_an_app_token_and_no_sha_dispatch() -> None:
     )
     assert "steps.app-token.outputs.token" in text
     assert "steps.release.outputs.pr || '{}'" in text, "an empty release output must not break fromJSON"
+
+
+def _release_triggers() -> set[str]:
+    """Every tag pattern ``release.yml`` fires on."""
+    document = yaml.safe_load(read_file_text(SERVICE_ROOT / ".github/workflows/release.yml"))
+    triggers = document[True] if True in document else document["on"]
+    return {str(pattern) for pattern in triggers["push"]["tags"]}
+
+
+def _minted_tag_patterns(packages: Mapping[str, object]) -> set[str]:
+    """The tag glob release-please mints for each declared component."""
+    return {f"{_mapping(entry)['component']}-v*" for entry in packages.values()}
+
+
+def test_release_please_mints_exactly_the_tag_patterns_the_release_fires_on() -> None:
+    """The pre-rename components tagged ``-app`` under names release.yml never watched.
+
+    The roster checks derive from each manifest's ``project.name``; release-please stamps
+    the separate ``component`` field, so only this direction catches a drifted stamp.
+    """
+    minted = _minted_tag_patterns(_mapping(_config()["packages"]))
+    declared = _release_triggers()
+    assert minted <= declared, f"tags release-please mints that fire no release: {sorted(minted - declared)}"
+    assert declared - {"v*"} == minted, (
+        f"release.yml fires on tags no component mints: {sorted(declared - minted - {'v*'})}"
+    )
+
+
+def test_the_tag_grammar_detector_names_the_pre_rename_app_drift() -> None:
+    """Bite: the historical ``-app`` stamp is the reddening input the detector must name."""
+    packages = _mapping(_config()["packages"])
+    legacy = {
+        path: {**_mapping(entry), "component": f"{_mapping(entry)['component']}-app"}
+        for path, entry in packages.items()
+    }
+    missing = _minted_tag_patterns(legacy) - _release_triggers()
+    assert missing == {f"{_mapping(entry)['component']}-app-v*" for entry in packages.values()}
+    assert _minted_tag_patterns(packages) <= _release_triggers()
+
+
+def test_a_retired_app_suffixed_tag_matches_no_live_trigger_pattern() -> None:
+    """Kills the mutant that widens a pattern to ``<name>*``: a legacy tag must stay silent."""
+    legacy = ("crawlutron-cli-app-v0.2.0", "crawlutron-mcp-app-v0.2.0", "crawlutron-service-app-v0.2.0")
+    for tag in legacy:
+        assert not [pattern for pattern in _release_triggers() if fnmatchcase(tag, pattern)], tag
+
+
+def test_no_release_component_still_carries_the_retired_app_suffix() -> None:
+    """Kills the mutant that stamps a component back to its pre-rename distribution."""
+    components = {str(_mapping(entry)["component"]) for entry in _mapping(_config()["packages"]).values()}
+    assert not [component for component in components if component.endswith("-app")], components
 
 
 def test_config_lets_commit_types_choose_the_bump() -> None:
