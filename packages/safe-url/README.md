@@ -90,7 +90,7 @@ redact_url("https://x.test/p?token=abc&a=1")  # 'https://x.test/p?token=[REDACTE
 ## Where it sits
 
 - Imports nothing from this workspace: it is a leaf whose only dependencies are two
-  pinned hard requirements, `regex==2026.11.25` and `publicsuffixlist==1.1.2.20261101`.
+  pinned hard requirements, `regex==2026.11.30` and `publicsuffixlist==1.1.2.20261101`.
   Both are required — there is no extras surface and no degraded path, because a
   heuristic public-suffix guess changes policy site-grouping.
 - Imported by `crawlutron-extract` (same-site detection), `crawlutron-core` (admission,

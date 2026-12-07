@@ -2,8 +2,9 @@
 
 The FastAPI application: the REST routes, the discovery documents an agent reads before it
 calls anything, and the MCP endpoint. It is the embeddable app, not the process — the
-deployable unit is `crawlutron-service` (`apps/service`), and the `crawl` command line
-lives in its own app member (`apps/cli`).
+deployable unit is the `crawlutron-api` wheel's `crawlutron-service` (`apps/service`), and
+the `crawlutron` command line lives in its own app member (`apps/cli`, the
+`crawlutron-cli` wheel).
 
 ```python
 import asyncio

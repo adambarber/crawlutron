@@ -1,9 +1,9 @@
-# crawlutron-service — the process that serves the crawl API
+# crawlutron-api — the process that serves the crawl API
 
-`crawlutron-service` is the deployable unit of crawlutron: one uvicorn listener in front
-of the FastAPI app in `packages/rest`, with the worker, memory, and browser-pool sizing
-that goes with it. Run it directly for development, or run the image built from
-`apps/service/Dockerfile`, which is the same command with the same defaults.
+The `crawlutron-api` wheel builds one console script, `crawlutron-service`: one uvicorn
+listener in front of the FastAPI app in `packages/rest`, with the worker, memory, and
+browser-pool sizing that goes with it. Run it directly for development, or run the image
+built from `apps/service/Dockerfile`, which is the same command with the same defaults.
 It is not a crawling library and not a job scheduler: callers own queueing, dedupe, and
 persistence, and `packages/rest` exposes the routes if what you want to embed is the app.
 
@@ -74,7 +74,7 @@ by the worker count. Two consequences that surprise people:
 
 - `README.md`: the service's policy model, SSRF architecture, and environment surface.
 - `docs/references/crawlutron-agent-contract.md`: the routes and payloads this process serves.
-- `apps/cli/README.md`: the `crawl` client that talks to it.
+- `apps/cli/README.md`: the `crawlutron` client that talks to it.
 
 ## License
 

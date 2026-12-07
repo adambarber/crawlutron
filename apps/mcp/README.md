@@ -9,7 +9,7 @@ unreachable, or speaking a different tool contract.
 
 ```bash
 # 1. Start the service first (needs docker; TAG is a released image tag, never `latest`).
-crawl up --tag TAG
+crawlutron up --tag TAG
 
 # 2. Launch the server against it: bash uses the env, an MCP host usually uses flags.
 CRAWLUTRON_BASE_URL=http://127.0.0.1:8765 crawlutron-mcp
@@ -84,7 +84,7 @@ The 18 tools mirror REST doors one for one: `admit`, `search`, `crawl`,
 
 ## Where to read next
 
-- `apps/cli/README.md`: `crawl` and `crawl up`, the client this server assumes.
+- `apps/cli/README.md`: `crawlutron` and `crawlutron up`, the client this server assumes.
 - `apps/service/README.md`: the process that answers `POST /mcp`.
 - `docs/references/crawlutron-agent-contract.md`: the durable contract both apps share.
 

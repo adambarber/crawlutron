@@ -128,6 +128,11 @@ _NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
         "external-service: a third-party binary against a service that must already be running",
     ),
     _Needs("README.md", "pip install crawlutron-sdk", "network: resolves and installs a wheel"),
+    _Needs(
+        "packages/sdk/README.md",
+        "pip install crawlutron-sdk",
+        "network: resolves and installs a wheel",
+    ),
     _Needs("README.md", "docker compose build crawlutron", "docker: needs a compose daemon"),
     _Needs("README.md", "docker compose up -d", "long-running: starts a container stack"),
     _Needs(

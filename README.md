@@ -5,10 +5,105 @@
 [![PyPI](https://img.shields.io/pypi/v/crawlutron.svg)](https://pypi.org/project/crawlutron/)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/adambarber/crawlutron/badge)](https://securityscorecards.dev/viewer/?uri=github.com/adambarber/crawlutron)
 
-A policy-driven, self-hosted web crawler and content-extraction service built around
-FastAPI. It exposes a single, machine-readable crawl contract that supports:
+One self-hosted service that turns URLs into bounded, classified crawl results:
+policy-driven fetching, headless rendering in a real Firefox, deterministic
+extraction, and one machine-readable contract, behind a per-caller security
+boundary that you own.
 
-**Positioning.** crawlutron is a self-hosted, policy-driven crawler for public pages. Its caller security boundary is built-in per-caller authentication (API keys issued and revoked through `/v1/keys`, operator-token gated; keyed jobs and results are readable only under their key, anonymous crawls share a bounded identity). SSRF is architecture, not an add-on: every egress target is classified, fresh-resolved, IP-pinned, and re-validated per hop and per browser subresource — `when the private-target guard is enabled`, warned once per enabled value at first use (`packages/safe-url/src/safe_url/host_policy.py:88-100`). A transport-auth reverse proxy is recommended when exposing beyond localhost (TLS termination, `Server` header stripping, request-id logging), but built-in per-caller auth is the caller security boundary; the proxy is transport hardening, not a substitute for it. The rule framework (`tests/invariants/`) arms and bites every rule, and the pre-commit hook chain gates every commit. See `docs/architecture-ssrf.md`, `docs/architecture-governance.md`, and `SECURITY.md`.
+It refuses instead of working around. No CAPTCHA solving, no proxy rotation, no
+identity injection, and no continuing past an explicit denial: every terminal
+outcome comes back as a classification the caller can branch on, and SSRF is
+architecture rather than an add-on (`docs/architecture-ssrf.md`).
+
+## The family
+
+Every piece has its own page; this one is the service, the wire contract, and how
+to run it.
+
+| Piece | Distribution | What it is |
+| --- | --- | --- |
+| [`apps/service`](apps/service/README.md) | `crawlutron-api` | `crawlutron-service`, the process you deploy |
+| [`apps/cli`](apps/cli/README.md) | `crawlutron-cli` | the `crawlutron` command line |
+| [`apps/mcp`](apps/mcp/README.md) | `crawlutron-mcp` | the stdio MCP server an MCP host launches |
+| [`packages/core`](packages/core/README.md) | `crawlutron-core` | the engine: transport, extraction, storage, service |
+| [`packages/rest`](packages/rest/README.md) | `crawlutron-rest` | the FastAPI app and its REST routes |
+| [`packages/mcp`](packages/mcp/README.md) | `crawlutron-mcp-sdk` | MCP protocol, tool registry, and handlers |
+| [`packages/extract`](packages/extract/README.md) | `crawlutron-extract` | bounded, deterministic content extraction |
+| [`packages/safe-url`](packages/safe-url/README.md) | `crawlutron-safe-url` | URL admission, host policy, SSRF classification |
+| [`packages/crawlutron-admit`](packages/crawlutron-admit/README.md) | `crawlutron-admit` | resource sensing and paced admission |
+| [`packages/sdk`](packages/sdk/README.md) | `crawlutron-sdk` | the async and sync Python client |
+
+## Quickstart — first crawl in 30 seconds
+
+Pull the published image and run it, then POST one public URL. No API key is
+needed on localhost; keyless callers use a bounded shared identity.
+
+```bash
+docker pull ghcr.io/adambarber/crawlutron:latest
+docker run -d --name crawlutron -p 8765:8765 -e CRAWLUTRON_HOST=0.0.0.0 ghcr.io/adambarber/crawlutron:latest
+curl --retry-connrefused --retry 30 --retry-delay 1 -fsS http://127.0.0.1:8765/health > /dev/null
+
+curl -sS -X POST http://127.0.0.1:8765/v1/crawl \
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://example.com/"}'
+```
+
+The image is published for linux/amd64 and linux/arm64 as one multi-architecture
+manifest, so an Apple-Silicon or ARM host pulls its own architecture; the
+Camoufox browser runtime is baked in, so JavaScript-dependent pages render
+headless with no extra volumes or env. The same manifest is mirrored to Docker
+Hub, so `docker pull docker.io/adambarber135/crawlutron:latest` is
+interchangeable with the ghcr reference above.
+
+The `200` response is a unified envelope. Trimmed to its top-level fields:
+
+```json
+{
+  "request_id": "crawl_...",
+  "submitted_count": 1,
+  "policy_schema_version": "2026-06-23",
+  "success": true,
+  "results": [ ... ]
+}
+```
+
+Each entry in `results` carries the per-URL outcome: `status`, `classification`,
+and the extracted `text`. `markdown` is opt-in: set
+`policy.browser_profile.include_markdown` to `true` and it is returned beside
+`text` (default `false`, so a default crawl returns `markdown: null`). The
+authoritative field and classification sets are
+served by `GET /v1/capabilities`; the durable request/response contract is in
+`docs/references/crawlutron-agent-contract.md`.
+
+### Python SDK
+
+```bash
+pip install crawlutron-sdk
+```
+
+```python
+import asyncio
+
+from crawlutron_sdk import CrawlRequest, CrawlutronClient
+
+
+async def main():
+    async with CrawlutronClient() as client:
+        accepted = await client.crawl_async(CrawlRequest(url="https://example.com/"))
+        result = await client.wait_for(accepted.request_id)
+        print(result.success, result.submitted_count)
+
+
+asyncio.run(main())
+```
+
+`CrawlutronClient` defaults to `http://127.0.0.1:8765`. `crawl_async` submits
+and returns a `request_id`; `wait_for` polls the crawl result route until the
+outcome is terminal. Use `crawl` for a single blocking call instead.
+
+---
+
+## What it does
 
 - **HTTP fetch strategies** — transparent declared-crawler HTTP and TLS-fingerprint
   impersonation (curl_cffi).
@@ -93,75 +188,8 @@ The service is intended to be deployed as a Docker container. A standalone
 `docker-compose.yml` lives at the repository root for local development;
 production deployments typically front it with a transport-auth reverse proxy (TLS termination, `Server` header stripping, request-id logging); built-in per-caller auth (`/v1/keys`, `X-API-Key`/`Authorization: Bearer`) is the caller security boundary, and the proxy is transport hardening, not a substitute for it.
 
-## Quickstart — first crawl in 30 seconds
-
-Pull the published image and run it, then POST one public URL. No API key is
-needed on localhost; keyless callers use a bounded shared identity.
-
-```bash
-docker pull ghcr.io/adambarber/crawlutron:latest
-docker run -d --name crawlutron -p 8765:8765 -e CRAWLUTRON_HOST=0.0.0.0 ghcr.io/adambarber/crawlutron:latest
-curl --retry-connrefused --retry 30 --retry-delay 1 -fsS http://127.0.0.1:8765/health > /dev/null
-
-curl -sS -X POST http://127.0.0.1:8765/v1/crawl \
-  -H 'Content-Type: application/json' \
-  -d '{"url": "https://example.com/"}'
-```
-
-The image is published for linux/amd64 and linux/arm64 as one multi-architecture
-manifest, so an Apple-Silicon or ARM host pulls its own architecture; the
-Camoufox browser runtime is baked in, so JavaScript-dependent pages render
-headless with no extra volumes or env. The same manifest is mirrored to Docker
-Hub, so `docker pull docker.io/adambarber135/crawlutron:latest` is
-interchangeable with the ghcr reference above.
-
-The `200` response is a unified envelope. Trimmed to its top-level fields:
-
-```json
-{
-  "request_id": "crawl_...",
-  "submitted_count": 1,
-  "policy_schema_version": "2026-06-23",
-  "success": true,
-  "results": [ ... ]
-}
-```
-
-Each entry in `results` carries the per-URL outcome: `status`, `classification`,
-and the extracted `text`. `markdown` is opt-in: set
-`policy.browser_profile.include_markdown` to `true` and it is returned beside
-`text` (default `false`, so a default crawl returns `markdown: null`). The
-authoritative field and classification sets are
-served by `GET /v1/capabilities`; the durable request/response contract is in
-`docs/references/crawlutron-agent-contract.md`.
-
-### Python SDK
-
-```bash
-pip install crawlutron-sdk
-```
-
-```python
-import asyncio
-
-from crawlutron_sdk import CrawlRequest, CrawlutronClient
-
-
-async def main():
-    async with CrawlutronClient() as client:
-        accepted = await client.crawl_async(CrawlRequest(url="https://example.com/"))
-        result = await client.wait_for(accepted.request_id)
-        print(result.success, result.submitted_count)
-
-
-asyncio.run(main())
-```
-
-`CrawlutronClient` defaults to `http://127.0.0.1:8765`. `crawl_async` submits
-and returns a `request_id`; `wait_for` polls the crawl result route until the
-outcome is terminal. Use `crawl` for a single blocking call instead.
-
 ---
+
 
 ## Security Posture
 

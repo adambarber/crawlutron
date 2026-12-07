@@ -1,29 +1,29 @@
-# crawlutron CLI
+# crawlutron-cli — the command line for a running crawlutron service
 
-`crawl` is the command line for a running crawlutron service: one URL in, one crawl result out, for a terminal or a shell script.
+The `crawlutron` command is the client for a running crawlutron service: one URL in, one crawl result out, for a terminal or a shell script.
 It is not a crawler: it never fetches a page, validates a target, or reads robots.txt, because the service owns those decisions and the CLI only carries the answer back.
 
 ```sh
-# A service must already be listening; `crawl up` below starts the container.
-crawl <url>                      # one page, JSON to stdout
-crawl <url> --deep-crawl bfs     # recursive crawl, depth 2 unless --max-depth is given
-crawl up --image IMAGE --tag TAG # start the service container, then crawl
+# A service must already be listening; `crawlutron up` below starts the container.
+crawlutron <url>                      # one page, JSON to stdout
+crawlutron <url> --deep-crawl bfs     # recursive crawl, depth 2 unless --max-depth is given
+crawlutron up --image IMAGE --tag TAG # start the service container, then crawl
 ```
 
 ## Install
 
 Python 3.12 and a running service. From a checkout of this repository,
 `uv sync --extra dev` builds `.venv/` and installs every workspace member's console
-script, `crawl` included, at `.venv/bin/crawl`. The client ships with the workspace
+script, `crawlutron` included, at `.venv/bin/crawlutron`. The client ships with the workspace
 rather than as a separate install, so it always matches the service in the same tree.
 
 ## Start a service to crawl
 
-`crawl up --tag 0.5.2` starts a published image, publishes it on the default base URL,
+`crawlutron up --tag 0.5.2` starts a published image, publishes it on the default base URL,
 and waits for `/health`. `--tag` is required and `latest` is refused, so a deployment
 cannot silently roll forward. Passing `latest` prints one stderr line,
 `refusing to auto-deploy 'latest'; pass an explicit --tag`, and exits `2`.
-`crawl service up ...` reaches the same code path.
+`crawlutron service up ...` reaches the same code path.
 
 Docker must be on `PATH`. `--pull` pulls a missing image without asking,
 `--no-wait-for-health` returns as soon as the container is started, and
@@ -66,7 +66,7 @@ with neither, the request is anonymous.
 
 ## Exit codes
 
-The exit code is the machine-readable verdict. `crawl` with no arguments prints this
+The exit code is the machine-readable verdict. `crawlutron` with no arguments prints this
 table to stderr and exits `2`.
 
 | Code | Meaning |
@@ -92,7 +92,7 @@ results, so a script can tell the two apart.
   refused instead of held in memory.
 - The report echo redacts URL spans, so a credential embedded in a URL never reaches the
   terminal.
-- `crawl up` needs an explicit `--tag` and a docker binary on `PATH`. It never defaults
+- `crawlutron up` needs an explicit `--tag` and a docker binary on `PATH`. It never defaults
   an image version and never deploys `latest`.
 
 ## Where to read next
