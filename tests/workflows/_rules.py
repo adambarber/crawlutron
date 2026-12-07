@@ -41,7 +41,7 @@ from tests.workflows._nightly_rules import (
 from tests.workflows._policy import Finding, RuleId, Scope
 from tests.workflows._publish_rules import (
     publish_no_cache_restore,
-    publish_requires_token_secret,
+    publish_trusted_only,
 )
 from tests.workflows._weekly_rules import (
     weekly_artifacts as weekly_artifacts,
@@ -419,10 +419,10 @@ JOB_RULES = (
         publish_no_cache_restore,
     ),
     Rule(
-        RuleId.PUBLISH_REQUIRES_TOKEN_SECRET.value,
+        RuleId.PUBLISH_TRUSTED_ONLY.value,
         Scope.WITH_STEPS,
-        "publish jobs refuse an empty token secret before uploading",
-        publish_requires_token_secret,
+        "publish jobs authenticate with trusted publishing only",
+        publish_trusted_only,
     ),
 )
 

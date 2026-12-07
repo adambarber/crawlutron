@@ -1,12 +1,12 @@
 name: Release
 
-# TOP-LEVEL, not reusable: publishing authenticates with the repository's
-# PyPI API token, and no signed attestation is minted, so nothing here needs
-# OIDC. Keeping the job beside the `needs: ci` gate is what makes the tagged
-# commit's gates the admission control. Everything gate-shaped is reused
-# instead: the first job calls ci.yml, so the gates run on the exact tagged
-# commit inside THIS run and `needs` is the gate. That is the whole replacement
-# for workflow_run -- no cross-run conclusion lookup, no polling, no dangerous
+# TOP-LEVEL, not reusable: publishing authenticates with PyPI Trusted
+# Publishing (OIDC), so the job invoking pypi-publish must hold id-token: write
+# and live here, beside the `needs: ci` gate that makes the tagged commit's
+# gates the admission control. Everything gate-shaped is reused instead: the
+# first job calls ci.yml, so the gates run on the exact tagged commit inside
+# THIS run and `needs` is the gate. That is the whole replacement for
+# workflow_run -- no cross-run conclusion lookup, no polling, no dangerous
 # trigger.
 #
 # Two entry points:
@@ -45,8 +45,11 @@ permissions:
   contents: read
 
 concurrency:
-  # Component tags at one commit are separate events; one release per commit.
-  group: release-${{ github.sha }}
+  # Keyed on the tag, never the commit: GitHub cancels superseded PENDING runs
+  # within a group even when cancel-in-progress is false, and component tags
+  # share one commit, so a commit key let one tag cancel the other ten. A push
+  # carries no inputs.tag, so the key falls back to the pushed ref name.
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -151,6 +154,8 @@ jobs:
     environment: pypi
     permissions:
       contents: read
+      # Trusted publishing mints the upload credential from this grant.
+      id-token: write
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -162,27 +167,16 @@ jobs:
         with:
           name: dist-${{ matrix.package.selector }}
           path: dist/
-      # An empty secret makes the publish action fall back to OIDC, whose failure
-      # names an environment variable instead of the missing repository secret.
-      - name: Refuse an empty PyPI API token
-        env:
-          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        run: |
-          if [ -z "$PYPI_API_TOKEN" ]; then
-            echo "::error::PYPI_API_TOKEN is empty: set the repository secret (publish aborted; no OIDC fallback)"
-            exit 1
-          fi
-      - name: Publish to PyPI (repository API token)
+      - name: Publish to PyPI (trusted publishing)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
           # A partial upload is resumed, never repeated: file hashes are
           # immutable, so an existing file is the same file.
           skip-existing: true
-          # No PEP 740 attestation: the job holds no OIDC credential to sign
-          # one, so the capability is pinned OFF rather than left to its default.
-          attestations: false
-          password: ${{ secrets.PYPI_API_TOKEN }}
+          # PEP 740 attestations are the trusted flow's default; pinned
+          # explicitly so the capability cannot silently regress.
+          attestations: true
 
   install-graph:
     name: Verify ${{ matrix.package.name }} resolves from the published index

@@ -35,6 +35,9 @@ RELEASE_WORKFLOW_PATH = SERVICE_ROOT / ".github" / "workflows" / "release.yml"
 RELEASED_WORKFLOW_PATH = SERVICE_ROOT / ".github" / "workflows" / "released.yml"
 PACKAGING_WORKFLOW_PATH = SERVICE_ROOT / ".github" / "workflows" / "packaging.yml"
 
+#: Docker-action env inputs that wire a credential, bypassing with.password.
+ENV_CREDENTIAL_INPUTS = frozenset({"INPUT_PASSWORD", "INPUT_USERNAME"})
+
 # The one gate environment every job starts from.
 PREPARE_ACTION_PATH = SERVICE_ROOT / ".github" / "actions" / "prepare" / "action.yml"
 

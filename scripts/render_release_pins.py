@@ -12,6 +12,7 @@ from pathlib import Path
 
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import workspace_package_dirs
 
 _REPO_ROOT = REPO_ROOT
 _MANIFEST = ".release-please-manifest.json"
@@ -35,6 +36,11 @@ def _table(root: Path, filename: str) -> dict[str, object]:
     return {str(key): value for key, value in loaded.items()}
 
 
+def _workspace_paths(root: Path) -> frozenset[str]:
+    """Every package path the root workspace manifest declares, root included."""
+    return frozenset(workspace_package_dirs(root))
+
+
 def member_versions(root: Path) -> dict[str, str]:
     """Canonical distribution name to manifest version, joined via the config."""
     manifest = _table(root, _MANIFEST)
@@ -42,8 +48,11 @@ def member_versions(root: Path) -> dict[str, str]:
     if not isinstance(packages, dict):
         raise ValueError(f"{_CONFIG} declares no packages table")
     entries = {str(path): entry for path, entry in packages.items()}
-    if set(manifest) != set(entries):
-        raise ValueError("manifest and config name different package paths")
+    workspace = _workspace_paths(root)
+    if set(manifest) != workspace:
+        raise ValueError(f"{_MANIFEST} does not name exactly the workspace members")
+    if set(entries) != workspace:
+        raise ValueError(f"{_CONFIG} does not name exactly the workspace members")
     versions: dict[str, str] = {}
     for path, version in manifest.items():
         entry = entries[path]
@@ -63,11 +72,10 @@ def _root_version(root: Path) -> str:
 
 
 def _manifest_paths(root: Path) -> tuple[Path, ...]:
-    """Every manifest whose internal pins this render owns, root first."""
-    paths = [root / "pyproject.toml"]
-    for rel in sorted(_table(root, _MANIFEST)):
-        if rel != ".":
-            paths.append(root / rel / "pyproject.toml")
+    """Every workspace member's manifest whose internal pins this render owns, root first."""
+    paths = []
+    for rel in sorted(_workspace_paths(root)):
+        paths.append(root / "pyproject.toml" if rel == "." else root / rel / "pyproject.toml")
     return tuple(paths)
 
 

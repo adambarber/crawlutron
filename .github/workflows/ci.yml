@@ -709,31 +709,23 @@ jobs:
     environment: testpypi
     permissions:
       contents: read
+      # Trusted publishing mints the upload credential from this grant.
+      id-token: write
     steps:
       - name: Download the dev distributions
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dev-dist
           path: dist/
-      # An empty secret makes the publish action fall back to OIDC, whose failure
-      # names an environment variable instead of the missing repository secret.
-      - name: Refuse an empty TestPyPI API token
-        env:
-          PYPI_TEST_API_TOKEN: ${{ secrets.PYPI_TEST_API_TOKEN }}
-        run: |
-          if [ -z "$PYPI_TEST_API_TOKEN" ]; then
-            echo "::error::PYPI_TEST_API_TOKEN is empty: set the repository secret (publish aborted; no OIDC fallback)"
-            exit 1
-          fi
-      - name: Publish to TestPyPI (repository API token)
+      - name: Publish to TestPyPI (trusted publishing)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
           packages-dir: dist/
           skip-existing: true
-          # No OIDC credential here, so no PEP 740 attestation is signed.
-          attestations: false
-          password: ${{ secrets.PYPI_TEST_API_TOKEN }}
+          # PEP 740 attestations are the trusted flow's default; pinned
+          # explicitly so the capability cannot silently regress.
+          attestations: true
 
   # Packaging is downstream of every gate on every path (PR, main, tag), and
   # publishes nothing. Calling it from here means the release workflows get

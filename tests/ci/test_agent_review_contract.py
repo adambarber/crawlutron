@@ -234,7 +234,9 @@ def test_review_plane_uses_app_token_and_nvidia_secret() -> None:
     app_steps = _uses(steps, "actions/create-github-app-token")
     assert app_steps
     app_with = _mapping(app_steps[0].get("with"))
-    assert app_with.get("app-id") == "${{ vars.REVIEW_APP_ID }}"
+    assert app_with.get("client-id") == "${{ vars.REVIEW_APP_ID }}", (
+        "create-github-app-token documents client-id; app-id is the legacy input"
+    )
     assert app_with.get("private-key") == "${{ secrets.REVIEW_APP_PRIVATE_KEY }}"
     env_names = _env_names(review_job)
     assert "NVIDIA_API_KEY" in env_names

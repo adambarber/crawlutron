@@ -24,11 +24,8 @@ rules:
       - agent-review.yml
   use-trusted-publishing:
     ignore:
-      # Owner ruling on #2036 renamed every published distribution, and a
-      # trusted publisher is registered per project name. Both publish paths
-      # therefore authenticate with an environment API token (PYPI_API_TOKEN,
-      # PYPI_TEST_API_TOKEN) and sign no PEP 740 attestation until the projects
-      # are re-registered as trusted publishers.
+      # Both publish steps ride Trusted Publishing (id-token: write, no
+      # password). Retained until an online zizmor run proves it redundant.
       - ci.yml
       - release.yml
 # Read-only posture is enforced by the default excessive-permissions audit

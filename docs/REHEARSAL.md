@@ -16,8 +16,9 @@ make rehearsal-bites  # Run fast-path rehearsal without id-token (lint/ruff only
 ## Safety posture (zizmor.yml)
 
 - `cache-poisoning` rule ignores `ci.yml` and `packaging.yml` (read-only gate jobs, no publish path)
-- `use-trusted-publishing` rule ignores `ci.yml` and `release.yml`: the #2036 rename
-  retires the per-project name trusted publishers, so both paths take an environment token
+- `use-trusted-publishing` rule ignores `ci.yml` and `release.yml`: both upload
+  steps ride GitHub OIDC (`id-token: write`), so the ignore is retained policy,
+  not a token path
 - No posture override exists: the default excessive-permissions audit and the contract tests enforce read-only
 
 ## Code owners
@@ -34,11 +35,11 @@ Each row names its deferred check.
 
 | Surface | Where | Deferred check |
 |---|---|---|
-| `publish-build` | `release.yml:74-112` | `contents: read` build verification; no credentials, no attestation |
-| `publish` | `release.yml:144-175` | PyPI upload with the `PYPI_API_TOKEN` environment secret, `attestations: false` structurally verified; real check on next tagged release |
-| `image` | `release.yml:199-244` | GHCR push + SBOM attestation structurally verified; real check on next tagged release |
-| `sbom`, `release-artifacts` | `release.yml:245-end` | Structurally verified; real check on next tagged release |
-| TestPyPI publish | `ci.yml:703-736` | One owner-approved observation on green main `34666cb4`: all seven distributions propagated (sdist + wheel); guard unchanged, a repeat push no-ops on version-exists |
+| `publish-build` | `release.yml:78-115` | `contents: read` build verification; no credentials, no attestation |
+| `publish` | `release.yml:148-179` | PyPI upload with Trusted Publishing (`id-token: write`, `pypi` environment) and `attestations: true` structurally verified; real check on next tagged release |
+| `image` | `release.yml:211-256` | GHCR push + SBOM attestation structurally verified; real check on next tagged release |
+| `sbom`, `release-artifacts` | `release.yml:257-end` | Structurally verified; real check on next tagged release |
+| TestPyPI publish | `ci.yml:703-728` | One owner-approved observation on green main `34666cb4`: all seven distributions propagated (sdist + wheel); guard unchanged, a repeat push no-ops on version-exists |
 
 The TestPyPI observation was a push-path event, not a rehearsal capability: no dispatch
 input was added and rehearsal's `contents: read` posture is unchanged.
@@ -47,7 +48,7 @@ input was added and rehearsal's `contents: read` posture is unchanged.
 
 The file `tests/test_release_contract.py` verifies:
 1. Attach-parity: rehearsal entrypoints are pinned to the frozen spec; B1 adopts them in release.yml
-2. Image job twin: release.yml:233-317 has documented unrehearsed-surface entry
+2. Image job twin: release.yml:211-256 has documented unrehearsed-surface entry
 3. PR-path list: tag globs match release.yml and the spec's tag vocabulary
 4. Every non-publish release job has a rehearsal twin with same entrypoint, env contract, needs edges
 5. No shell control flow in rehearsal run blocks
