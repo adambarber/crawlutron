@@ -59,13 +59,15 @@ class TestBrowserActionKeysAreClosed:
         from crawlutron.vocabulary.browser import BROWSER_ACTION_KEYS
         from tests.chokepoint_walks import attribute_calls, string_argument
 
-        source = (TRANSPORT_DIR / "browser_driver.py").read_text()
+        # The chain spans two files after the verb split (#2064): the reader has to
+        # union both, or a key moved beside its verb reads as unread.
         read: set[str] = set()
-        for node, func in attribute_calls(ast.parse(source)):
-            if func.attr == "get" and isinstance(func.value, ast.Name) and func.value.id == "action":
-                key = string_argument(node)
-                if key is not None:
-                    read.add(key)
+        for module in ("browser_driver.py", "browser_actions.py"):
+            for node, func in attribute_calls(ast.parse((TRANSPORT_DIR / module).read_text())):
+                if func.attr == "get" and isinstance(func.value, ast.Name) and func.value.id == "action":
+                    key = string_argument(node)
+                    if key is not None:
+                        read.add(key)
 
         assert read == set(BROWSER_ACTION_KEYS), (
             f"the chain and the table disagree: chain-only={read - set(BROWSER_ACTION_KEYS)}, "

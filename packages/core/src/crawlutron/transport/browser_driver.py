@@ -10,21 +10,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from crawlutron.config.env import get_env_int
 from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
 from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
+from crawlutron.transport.browser_actions import ACTION_STEPS
 from crawlutron.transport.browser_egress import EgressPolicy
 from crawlutron.transport.driver_config import (
-    ACTION_WAIT_MS,
     LAZY_SCROLL_DELAY_SECONDS,
     LAZY_SCROLL_STEPS,
-    MAX_ACTION_WAIT_SECONDS,
     PageKwargs,
     async_sleep,
     browser_kwargs,
@@ -44,7 +43,7 @@ from crawlutron.transport.driver_pages import (
 )
 from crawlutron.transport.render_page import RenderPage
 from crawlutron.transport.timeouts import bounded_evaluate
-from crawlutron.vocabulary.browser import ACTIONS_REQUIRING_SELECTOR, BROWSER_ACTION_TYPES, BrowserAction
+from crawlutron.vocabulary.browser import BROWSER_ACTION_TYPES, BrowserAction
 from crawlutron.vocabulary.limits import (
     DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS,
     DEFAULT_MAX_BROWSER_RENDERS,
@@ -81,63 +80,6 @@ class BrowserContextManager(Protocol):
     async def __aenter__(self) -> object: ...
 
     async def __aexit__(self, *exc: object) -> object: ...
-
-
-async def _click_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.click(str(action.get("selector", "")))
-
-
-async def _fill_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.fill(str(action.get("selector", "")), str(action.get("value", "")))
-
-
-async def _hover_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.hover(str(action.get("selector", "")))
-
-
-async def _scroll_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    element = await page.query_selector(str(action.get("selector", "")))
-    if element is not None:
-        await element.scroll_into_view_if_needed()
-
-
-async def _scroll_bottom_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
-
-
-async def _wait_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.wait_for_selector(str(action.get("selector", "")), timeout=ACTION_WAIT_MS(action))
-
-
-async def _wait_seconds_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await driver._async_sleep(min(float(action.get("seconds", 1)), MAX_ACTION_WAIT_SECONDS))
-
-
-async def _refuse_execute_js(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    """Refuse arbitrary JS execution (RCE-class risk)."""
-    return None
-
-
-class _ActionStep(NamedTuple):
-    handler: Callable[[BrowserDriver, RenderPage, BrowserAction], Awaitable[None]]
-    needs_selector: bool
-
-
-#: The bounded vocabulary the chain executes. ``needs_selector`` derives from
-#: the shared vocabulary so the table and the model refusal cannot drift.
-ACTION_STEPS: dict[str, _ActionStep] = {
-    name: _ActionStep(handler, name in ACTIONS_REQUIRING_SELECTOR)
-    for name, handler in (
-        ("click", _click_verb),
-        ("fill", _fill_verb),
-        ("hover", _hover_verb),
-        ("scroll", _scroll_verb),
-        ("scroll_bottom", _scroll_bottom_verb),
-        ("wait", _wait_verb),
-        ("wait_seconds", _wait_seconds_verb),
-        ("execute_js", _refuse_execute_js),
-    )
-}
 
 
 class BrowserDriver:
@@ -404,7 +346,7 @@ class BrowserDriver:
                 )
 
     async def _dispatch_action(self, page: RenderPage, action: BrowserAction, action_type: str) -> None:
-        """Perform ONE recognised action via :data:`_ACTION_STEPS`.
+        """Perform ONE recognised action via :data:`crawlutron.transport.browser_actions.ACTION_STEPS`.
         ``execute_js`` is recognised and refused here as at the model, because this
         is the chokepoint a policy arriving by any route cannot run script through.
         """

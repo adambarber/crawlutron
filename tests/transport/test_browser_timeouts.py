@@ -9,7 +9,8 @@ import asyncio
 import pytest
 
 from crawlutron.models.render_options import RenderOptions
-from crawlutron.transport.browser_driver import MAX_ACTION_WAIT_SECONDS, BrowserDriver
+from crawlutron.transport.browser_driver import BrowserDriver
+from crawlutron.transport.driver_config import MAX_ACTION_WAIT_SECONDS
 from safe_url.normalized_url import NormalizedUrl
 from tests._browser_doubles import BrowserFakePage, pinned_page_renderer
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
@@ -75,7 +76,7 @@ class TestWaitActionClamp:
     async def test_wait_timeout_is_bounded(self, timeout, assert_timeout):
         page = _TimeoutRecordingPage()
         await BrowserDriver().run_action_chain(page, [{"type": "wait", "selector": "#x", "timeout": timeout}])
-        assert_timeout(page.wait_timeouts)
+        assert assert_timeout(page.wait_timeouts), page.wait_timeouts
 
 
 class _HangingPage(BrowserFakePage):
