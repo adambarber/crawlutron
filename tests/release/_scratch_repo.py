@@ -11,8 +11,8 @@ from tests._release_git import git_env
 GIT = shutil.which("git") or "git"
 
 
-def _git(root: Path, *arguments: str) -> None:
-    """Run git pinned to ``root`` by path and environment, so no hook can redirect it."""
+def _environment(root: Path) -> dict[str, str]:
+    """git pinned to ``root`` by path and environment, so no hook can redirect it."""
     environment = git_env()
     environment.update(
         {
@@ -25,7 +25,14 @@ def _git(root: Path, *arguments: str) -> None:
             "GIT_COMMITTER_EMAIL": "test@crawlutron.local",
         }
     )
-    subprocess.run([GIT, *arguments], cwd=root, env=environment, check=True, capture_output=True)
+    return environment
+
+
+def _git(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+    """Run one git command in ``root``, failing the test when git refuses."""
+    return subprocess.run(
+        [GIT, *arguments], cwd=root, env=_environment(root), check=True, capture_output=True
+    )
 
 
 def write(path: Path, text: str) -> None:
@@ -56,3 +63,13 @@ def commit(root: Path, message: str) -> None:
 def tag(root: Path, name: str) -> None:
     """Create ``name`` at ``root``'s HEAD."""
     _git(root, "tag", name)
+
+
+def pack_tag(root: Path, raw_name: bytes) -> None:
+    """Record a tag at HEAD whose name may carry bytes no filename accepts."""
+    head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    # `git update-ref` validates ref names and a loose ref must be a filename, so
+    # packed-refs is the remaining door; a fresh repo has no refs to preserve.
+    (root / ".git/packed-refs").write_bytes(
+        b"# pack-refs with: peeled fully-peeled sorted\n" + head + b" refs/tags/" + raw_name + b"\n"
+    )

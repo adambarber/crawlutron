@@ -80,7 +80,13 @@ def _members(table) -> tuple[str, ...]:
 
 
 def _expand(root: Path, pattern: str) -> tuple[Path, ...]:
-    """The directories a member pattern names; a glob expands to its matches."""
+    """The directories a member pattern names; a glob expands to its matches.
+
+    An empty pattern names nothing; a non-relative one raises ``NotImplementedError``,
+    which the emit boundary already contracts as a ``RuntimeError``.
+    """
+    if not pattern:
+        return ()
     candidate = root / pattern
     if candidate.is_dir():
         return (candidate,)

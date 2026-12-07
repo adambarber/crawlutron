@@ -47,9 +47,9 @@ def main(root: Path = REPO_ROOT) -> int:
     try:
         entries = _roster_entries(root, tag, release_tag)
         selected_entry = selected_component(released(root, tag), tag)
-    except (RuntimeError, OSError, tomllib.TOMLDecodeError, KeyError) as error:
-        # Known manifest/tag failures keep the documented exit-3 contract; an
-        # unexpected error is not a roster verdict, so it still crashes loudly.
+    except (RuntimeError, OSError, tomllib.TOMLDecodeError, KeyError, UnicodeDecodeError) as error:
+        # Known manifest/tag failures keep the documented exit-3 contract, and a manifest
+        # or tag name that is not UTF-8 is one of them; anything else still crashes loudly.
         print(f"Roster resolution failed: {error}", file=sys.stderr)
         return 3
 

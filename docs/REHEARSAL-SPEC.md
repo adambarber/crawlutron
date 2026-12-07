@@ -33,7 +33,7 @@ Env contract:
 - `GITHUB_OUTPUT`: emit_roster.py itself appends the contract lines — it is the caller; no separate caller is implied.
 Stdout: one-line summary (`N package(s) tagged; root=...; selected=...`), never the contract lines.
 Semantic validation: `RELEASE_TAG` empty is valid (not an error); an unknown tag yields an empty released set (not an error).
-Exit codes: 0 success; 2 usage or env error; 3 roster or tag-listing failure — a missing, unreadable, malformed, or incomplete manifest, or a failed `git tag` read, reported as one `Roster resolution failed: …` line on stderr; 4 the release tag does not resolve to HEAD (`TAG_TREE_MISMATCH`). Any other exception is a bug rather than a roster verdict, so it propagates as a traceback (exit 1).
+Exit codes: 0 success; 2 usage or env error; 3 roster or tag-listing failure — a missing, unreadable (including bytes that are not UTF-8), malformed, or incomplete manifest, or a failed `git tag` read (including a tag name that is not UTF-8), reported as one `Roster resolution failed: …` line on stderr; 4 the release tag does not resolve to HEAD (`TAG_TREE_MISMATCH`). Any other exception is a bug rather than a roster verdict, so it propagates as a traceback (exit 1).
 GITHUB_OUTPUT contract (emitted by emit_roster.py itself):
   - `packages=<JSON array>` — released roster entries (same entries `released()` returns)
   - `root_version=<string>` — version of the `crawlutron` entry, or `""`

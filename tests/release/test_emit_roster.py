@@ -10,7 +10,7 @@ import pytest
 
 from scripts.release import emit_roster
 from scripts.release.emit_roster import TAG_TREE_MISMATCH, main
-from tests.release._scratch_repo import commit, stand_up, tag, write
+from tests.release._scratch_repo import commit, pack_tag, stand_up, tag, write
 
 ONE_ENTRY = {
     "name": "one",
@@ -244,6 +244,111 @@ def test_a_missing_manifest_returns_the_roster_failure_code(
     assert "Traceback" not in stderr
     assert len(stderr.strip().splitlines()) == 1
     assert not output.exists()
+
+
+NON_UTF8_MANIFESTS = (
+    pytest.param("pyproject.toml", id="root-non-utf8"),
+    pytest.param("packages/one/pyproject.toml", id="member-non-utf8"),
+)
+
+
+@pytest.mark.parametrize("relative", NON_UTF8_MANIFESTS)
+def test_a_non_utf8_manifest_returns_the_roster_failure_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    relative: str,
+) -> None:
+    """A manifest whose bytes are not UTF-8 exits 3, not a UnicodeDecodeError traceback.
+
+    ``UnicodeDecodeError`` is a ``ValueError``, not an ``OSError``, so only an explicit
+    entry in the boundary tuple contracts it; the same manifest read as valid UTF-8 stays green.
+    """
+    root = stand_up(tmp_path / "repo")
+    (root / relative).write_bytes(b'[project]\nname = "crawl\xffutron"\nversion = "1.0.0"\n')
+
+    code, output = _emit(monkeypatch, root, tmp_path)
+
+    assert code == 3
+    stderr = capsys.readouterr().err
+    assert "Roster resolution failed" in stderr
+    assert "Traceback" not in stderr
+    assert len(stderr.strip().splitlines()) == 1
+    assert not output.exists()
+
+
+def test_a_non_utf8_tag_name_returns_the_roster_failure_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A tag whose name is not UTF-8 bytes exits 3, not a decode traceback.
+
+    The raw byte cannot live in a ref filename here, so it is packed; git still reads it
+    and ``git tag --points-at`` hands back bytes no UTF-8 decode accepts.
+    """
+    root = stand_up(tmp_path / "repo")
+    pack_tag(root, b"one-v2.0.0-\xff")
+
+    code, output = _emit(monkeypatch, root, tmp_path)
+
+    assert code == 3
+    stderr = capsys.readouterr().err
+    assert "Roster resolution failed" in stderr
+    assert "Traceback" not in stderr
+    assert len(stderr.strip().splitlines()) == 1
+    assert not output.exists()
+
+
+def test_an_absolute_member_pattern_returns_the_roster_failure_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A non-relative member pattern exits 3; ``Path.glob`` rejects it as a RuntimeError."""
+    root = stand_up(tmp_path / "repo")
+    write(
+        root / "pyproject.toml",
+        '[tool.uv.workspace]\nmembers = ["/no-such-member-root"]\n\n'
+        '[project]\nname = "crawlutron"\nversion = "1.0.0"\n',
+    )
+
+    code, output = _emit(monkeypatch, root, tmp_path)
+
+    assert code == 3
+    assert "Non-relative patterns are unsupported" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_an_empty_member_pattern_names_no_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty pattern names nothing, so the root is not emitted as a duplicate member."""
+    root = stand_up(tmp_path / "repo")
+    write(
+        root / "pyproject.toml",
+        '[tool.uv.workspace]\nmembers = [""]\n\n[project]\nname = "crawlutron"\nversion = "1.0.0"\n',
+    )
+
+    code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
+
+    assert code == 0
+    assert [entry["name"] for entry in json.loads(_lines(output)["packages"])] == ["crawlutron"]
+    assert capsys.readouterr().out.strip() == "1 package(s) tagged; root=1.0.0; selected=(none)"
+
+
+def test_a_member_pattern_naming_a_directory_is_that_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A pattern naming one directory expands to it, not through the glob branch."""
+    root = stand_up(tmp_path / "repo")
+    write(
+        root / "pyproject.toml",
+        '[tool.uv.workspace]\nmembers = ["packages/one"]\n\n'
+        '[project]\nname = "crawlutron"\nversion = "1.0.0"\n',
+    )
+
+    code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
+
+    assert code == 0
+    assert [entry["name"] for entry in json.loads(_lines(output)["packages"])] == ["crawlutron", "one"]
+    assert capsys.readouterr().out.strip() == "2 package(s) tagged; root=1.0.0; selected=(none)"
 
 
 def test_an_unexpected_error_still_crashes_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
