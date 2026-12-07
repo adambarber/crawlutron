@@ -10,7 +10,8 @@ import ast
 import pathlib
 from collections.abc import Iterable
 
-from tests._walk_primitives import canonical_tree
+from tests._double_fidelity import class_members, class_table, standin_members
+from tests._walk_primitives import canonical_tree, read_file_text
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
 
 _PROTOCOL_HOME = APP_ROOT / "transport" / "render_page.py"
@@ -39,28 +40,7 @@ def _member_names(node: ast.ClassDef) -> frozenset[str]:
     """The members one class body declares: annotations, defs, and the ``self.X``
     attributes ``__init__`` establishes -- a fake's ``self.url = ...`` is the
     same declaration a Protocol's ``url: str`` annotation is."""
-    names: set[str] = set()
-    for stmt in node.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.AnnAssign)):
-            if isinstance(stmt, ast.AnnAssign):
-                if not isinstance(stmt.target, ast.Name):
-                    continue
-                name = stmt.target.id
-            else:
-                name = stmt.name
-            if not name.startswith("_"):
-                names.add(name)
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "__init__":
-                for inner in ast.walk(stmt):
-                    if (
-                        isinstance(inner, ast.Assign)
-                        and isinstance(inner.targets[0], ast.Attribute)
-                        and isinstance(inner.targets[0].value, ast.Name)
-                        and inner.targets[0].value.id == "self"
-                        and not inner.targets[0].attr.startswith("_")
-                    ):
-                        names.add(inner.targets[0].attr)
-    return frozenset(names)
+    return class_members(node)
 
 
 def _protocol_members() -> dict[str, frozenset[str]]:
@@ -82,24 +62,14 @@ def _protocol_census(body: Iterable[ast.stmt]) -> dict[str, frozenset[str]]:
 def _page_double_classes(home: pathlib.Path = _PAGE_DOUBLE_HOME) -> dict[str, ast.ClassDef]:
     """The page-double module's classes, by name; `home` is injectable so the
     mutation probe can drive a mutated tree without touching the workspace."""
-    tree = ast.parse(home.read_text(encoding="utf-8"))
+    tree = ast.parse(read_file_text(home))
     return {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
 
 
 def _standin_members(fake: str, home: pathlib.Path = _PAGE_DOUBLE_HOME) -> frozenset[str]:
     """The members `fake` carries, including everything it inherits from its base."""
-    classes = _page_double_classes(home)
-    if fake not in classes:
-        return frozenset()
-    seen: set[str] = set()
-    stack = [classes[fake]]
-    while stack:
-        node = stack.pop()
-        seen |= _member_names(node)
-        for base in node.bases:
-            if isinstance(base, ast.Name) and base.id in classes:
-                stack.append(classes[base.id])
-    return frozenset(seen)
+    source = read_file_text(home)
+    return standin_members(source, fake) if fake in class_table(source) else frozenset()
 
 
 def _roster_findings(
