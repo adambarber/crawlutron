@@ -100,12 +100,12 @@ def _interpreter_is_a_shell(source: str) -> bool:
 
 
 def shell_scripts() -> tuple[pathlib.Path, ...]:
-    """Every tracked shell script in scripts/, suffixed or shebang-named, scripts/gate included.
+    """Every tracked shell script at any depth under scripts/, suffixed or shebang-named.
 
-    The surface is the tree, not a tuple: a new .sh file or an extensionless door joins the sweep the
+    The surface is the tree, not a tuple: a new .sh file -- nested or not -- joins the sweep the
     moment git tracks it, so the gate can no longer go blind because nobody extended a list.
     """
-    tracked = discovered_files(REPO_ROOT, "scripts/*", include_content=True)
+    tracked = discovered_files(REPO_ROOT, "scripts/**", include_content=True)
     found = tuple(
         path
         for path, source in sorted(tracked.items())
@@ -214,6 +214,19 @@ def test_every_tracked_shell_script_is_inside_the_comment_budget_surface() -> No
         assert long_comment_runs(planted), f"{path.name}: the detector must fire on a planted run"
     # The shebang counts toward a run, so a helper banner is never free.
     assert long_comment_runs("#!/bin/sh\n# one\n# two\n# three\n") == [(1, 4)]
+
+
+def test_a_nested_shell_script_joins_the_sweep(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A script one directory down is swept: the shallow filter used to drop it while git listed it."""
+    nested = tmp_path / "scripts" / "tools" / "nested.sh"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("#!/bin/sh\necho nested\n", encoding="utf-8")
+    (tmp_path / "scripts" / "gate").write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(f"{TARGET}.REPO_ROOT", tmp_path)
+    derived = [path.relative_to(tmp_path).as_posix() for path in shell_scripts()]
+    assert derived == ["scripts/gate", "scripts/tools/nested.sh"]
 
 
 def test_the_shell_widening_never_narrows_the_python_sweep(
