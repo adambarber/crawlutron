@@ -8,7 +8,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
-from types import CodeType
+from types import CodeType, SimpleNamespace
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.params import Depends as DependsParameter
@@ -129,6 +129,39 @@ async def _ignores_the_caller(request: Request) -> Response:
 async def _reads_the_gate_verdict(request: Request) -> Response:
     """A synthetic handler that acts on the meter's verdict, as /metrics does."""
     return Response(content=str(getattr(request.state, "caller", False)))
+
+
+class _PolicyShaped:
+    """A stand-in carrying a ``caller`` attribute that is not the request's state."""
+
+    caller = True
+
+
+_POLICY = _PolicyShaped()
+
+#: A stand-in whose nested attribute chain also ends in ``caller``.
+_NESTED = SimpleNamespace(meta=SimpleNamespace(caller=True))
+
+
+async def _reads_a_caller_key_from_a_mapping() -> Response:
+    """A mapping key spelled "caller" is a name, not the meter's verdict."""
+    gate: dict[str, bool] = {"caller": True}
+    return Response(content=str(gate["caller"]), status_code=204)
+
+
+async def _reads_a_caller_attribute_off_an_object() -> Response:
+    """``policy.caller`` proves an attribute name, not that the verdict was read."""
+    return Response(content=str(_POLICY.caller), status_code=204)
+
+
+async def _reads_a_nested_caller_attribute() -> Response:
+    """``policy.meta.caller`` reads an attribute, but not off ``request.state``."""
+    return Response(content=str(_NESTED.meta.caller), status_code=204)
+
+
+async def _reads_the_state_caller_directly(request: Request) -> Response:
+    """``request.state.caller`` is the meter's verdict: the one allowed receiver."""
+    return Response(content=str(request.state.caller), status_code=204)
 
 
 async def _names_the_door_without_awaiting_it(request: Request) -> Response:
@@ -279,6 +312,30 @@ def test_each_router_factory_mounts_only_its_banded_guard():
     """The default router mounts the resolving guard; the admin router the refusing one."""
     assert _mounted_guard_names(guarded_router()) == set(ANONYMOUS_RESOLVING_GUARDS)
     assert _mounted_guard_names(admin_guarded_router()) == set(CREDENTIAL_REFUSING_GUARDS)
+
+
+def test_a_mapping_key_named_caller_is_not_the_meters_verdict():
+    """A ``{"caller": ...}`` read spells the name but never touches ``request.state``."""
+    app = _ghost_app([Depends(operator_guard)], _reads_a_caller_key_from_a_mapping)
+    assert _unguarded_routes(app) == [_named(_reads_a_caller_key_from_a_mapping)]
+
+
+def test_a_caller_attribute_off_another_object_is_not_the_meters_verdict():
+    """``policy.caller`` is a different object's attribute, not the meter's verdict."""
+    app = _ghost_app([Depends(operator_guard)], _reads_a_caller_attribute_off_an_object)
+    assert _unguarded_routes(app) == [_named(_reads_a_caller_attribute_off_an_object)]
+
+
+def test_a_nested_attribute_named_caller_is_not_the_meters_verdict():
+    """An attribute chain ending in ``caller`` is still not the ``state`` namespace."""
+    app = _ghost_app([Depends(operator_guard)], _reads_a_nested_caller_attribute)
+    assert _unguarded_routes(app) == [_named(_reads_a_nested_caller_attribute)]
+
+
+def test_the_state_namespace_is_the_one_allowed_caller_receiver():
+    """``request.state.caller`` is the real shape: the walk must keep calling it governed."""
+    app = _ghost_app([Depends(operator_guard)], _reads_the_state_caller_directly)
+    assert _unguarded_routes(app) == []
 
 
 def test_the_layer_guards_partition_by_what_they_do_to_a_credential_free_caller():

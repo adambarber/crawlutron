@@ -321,6 +321,10 @@ async def test_a_5xx_door_is_broken_never_anonymous():
 
 async def test_every_declared_anonymous_door_answers_an_anonymous_caller(async_client: AsyncClient):
     """A row is a product promise the router and the wire can both contradict (#1857)."""
+    assert _anonymous_claim_offenders(ANONYMOUS_METERED) == [], (
+        "an anonymous row names a door the router does not serve or a refusing guard "
+        "now protects: the live 404/405 walk below cannot see a renamed route"
+    )
     declared = {(row.method, row.path) for row in ANONYMOUS_METERED}
     assert not declared & _guarded_keys(), (
         "an anonymous row sits behind a layer-governed door: a guard that resolves the "

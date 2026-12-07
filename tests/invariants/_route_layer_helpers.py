@@ -28,9 +28,12 @@ _REFUSAL_STATUSES = frozenset({401, 403})
 #: A 5xx is the door failing, never an anonymous verdict: it reds as its own class.
 _BROKEN_FLOOR = 500
 
-#: A guard governs only if it refuses a credential-free caller; these ops tell a
-#: handler's own ``caller`` parameter (LOAD_FAST) from a read of ``request.state.caller``.
+#: How a handler spells "caller": an attribute read, or a getattr/dict-key constant.
+#: Whichever the op, the receiver must be ``state`` or the name proves nothing.
 _CALLER_READ_OPS = frozenset({"LOAD_ATTR", "LOAD_CONST"})
+
+#: The attribute a real caller read is reached through: ``request.state``.
+_CALLER_STATE_ATTR = "state"
 
 #: Instructions that load a name before a call: never an attribute read.
 _NAME_LOAD_OPS = frozenset({"LOAD_NAME", "LOAD_GLOBAL", "LOAD_FAST", "LOAD_DEREF"})
@@ -68,10 +71,10 @@ def _live_instructions(code: CodeType) -> tuple[Instruction, ...]:
 
 
 def _calls_and_awaits_the_identity_door(code: CodeType) -> bool:
-    """The handler calls the identity door and awaits the call that follows it.
+    """The handler loads the identity door and the next CALL is awaited.
 
-    The first call after the name load must be the one the next instruction awaits:
-    a dead branch, a bare reference or a dropped coroutine authenticates nobody.
+    The anchor is the first CALL after the name load, not the door's own call: a helper
+    taking the door as an argument reads as auth. No live route does that (residual gap).
     """
     instructions = _live_instructions(code)
     for index, instruction in enumerate(instructions):
@@ -99,14 +102,21 @@ def _route_authenticates_in_handler(route: APIRoute) -> bool:
 
 
 def _reads_the_caller(route: APIRoute) -> bool:
-    """Whether the endpoint reads ``request.state.caller``, not its own parameter."""
+    """Whether the endpoint reads ``request.state.caller``: the name behind a ``state`` load.
+
+    A bare ``policy.caller`` or a ``{"caller": ...}`` key proves the name exists, not that
+    the meter's verdict was read; only an immediate ``state`` receiver counts.
+    """
     code = getattr(route.endpoint, "__code__", None)
     if code is None:
         return False
-    return any(
-        instruction.opname in _CALLER_READ_OPS and instruction.argval == "caller"
-        for instruction in _live_instructions(code)
-    )
+    instructions = _live_instructions(code)
+    for receiver, instruction in zip(instructions, instructions[1:], strict=False):
+        if instruction.argval != "caller" or instruction.opname not in _CALLER_READ_OPS:
+            continue
+        if receiver.opname == "LOAD_ATTR" and receiver.argval == _CALLER_STATE_ATTR:
+            return True
+    return False
 
 
 def _route_meter_read(route: APIRoute) -> bool:
