@@ -39,6 +39,18 @@ async def load_and_claim(
         claim_seconds=claim_seconds,
     ):
         return None
+    if shutdown_event.is_set():
+        # The check and the claim are separated by awaits, so shutdown can land
+        # between them: hand the row back instead of leaving it RUNNING unowned.
+        await job_store.aset_status(
+            job_id,
+            JobStatus.PENDING,
+            expected=JobStatus.RUNNING,
+            claimed_by=claim_token,
+            require_owner=True,
+            clear_claim=True,
+        )
+        return None
     return replace(job, status=JobStatus.RUNNING, claimed_by=claim_token, claimed_at=now)
 
 

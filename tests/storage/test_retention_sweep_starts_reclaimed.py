@@ -13,7 +13,7 @@ import pytest
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.json_value import JsonValue
 from crawlutron.service import job_recovery, job_runner, retention_sweep
-from crawlutron.service.job_lifecycle import shutdown_job_runner, start_tracked_task, tracked_task
+from crawlutron.service.job_lifecycle import start_tracked_task, tracked_task
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.storage.safe_db import allow_on_loop
@@ -134,9 +134,8 @@ async def _await_runner_parked(
     try:
         await asyncio.wait_for(entered.wait(), guard)
     except TimeoutError:
-        row = await store.aload(job_id)
         claim = await store.arunning_claim(job_id)
-        status = row.status.value if row is not None else "missing"
+        status = (claim[2] if claim is not None else None) or "missing"
         if claim is None:
             raise AssertionError(f"job {job_id} was never claimed: no row") from None
         if claim[0] is None and status == JobStatus.PENDING.value:
@@ -187,6 +186,7 @@ class TestFastRestartLeavesNoPENDINGOrphan:
             row = await store.aload(job.job_id)
             assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
         finally:
+            await job_runner.shutdown_job_runner()
             store.close()
             result_store.close()
 
@@ -297,10 +297,9 @@ class TestRecoveryPassContract:
             assert len(started) == 1
             assert count == 1, "a queued backlog row is not a started runner"
         finally:
-            await shutdown_job_runner()
             store.close()
 
-    async def test_a_pass_after_shutdown_leaves_the_row_pending_for_the_next_boot(self, tmp_path):
+    async def test_a_pass_after_shutdown_leaves_the_row_pending_for_the_next_boot(self, tmp_path, caplog):
         """A runner started after shutdown would strand the row in PAUSED with no claim."""
         store = make_job_store(tmp_path)
         job = _wedged(store)
@@ -311,12 +310,18 @@ class TestRecoveryPassContract:
             raise AssertionError(f"started {job_id} after shutdown")
 
         try:
-            count = await job_recovery.recover_and_start_pending_jobs(
-                store, CrawlerSettings.from_mapping({}), shutdown, _refusing_runner
-            )
+            with caplog.at_level("INFO", logger="crawlutron.service.job_recovery"):
+                count = await job_recovery.recover_and_start_pending_jobs(
+                    store, CrawlerSettings.from_mapping({}), shutdown, _refusing_runner
+                )
             assert count == 0
             row = await store.aload(job.job_id)
             assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
+            pass_record = next(r for r in caplog.records if r.message == "recovery_pass")
+            assert getattr(pass_record, "stopped", None) is True
+            assert getattr(pass_record, "unresumable_left", "absent") is None, (
+                "a stopped pass classified nothing; it must not report zero unresumable"
+            )
         finally:
             store.close()
 
@@ -357,6 +362,15 @@ class TestClaimWitnessDiagnostics:
         finally:
             store.close()
 
+    async def test_the_witness_names_a_row_that_does_not_exist(self, tmp_path):
+        """Kills the mutant that derives a status for a row it never found."""
+        store = make_job_store(tmp_path)
+        try:
+            with pytest.raises(AssertionError, match="no row"):
+                await _await_runner_parked(store, "no-such-job", asyncio.Event(), guard=0.01)
+        finally:
+            store.close()
+
 
 class TestTheClaimSiteOwnsTheShutdownInvariant:
     async def test_a_runner_started_after_shutdown_does_not_claim_the_pending_row(self, tmp_path):
@@ -375,8 +389,11 @@ class TestTheClaimSiteOwnsTheShutdownInvariant:
         finally:
             store.close()
 
-    async def test_a_backlog_drain_after_shutdown_starts_no_runner(self, tmp_path, monkeypatch):
-        """Kills the mutant that spawns a backlog row after shutdown."""
+    @pytest.mark.parametrize(("stopped", "expected"), [(True, 1), (False, 2)])
+    async def test_a_backlog_drain_starts_rows_only_while_live(
+        self, tmp_path, monkeypatch, stopped, expected
+    ):
+        """The drain starts queued rows while live, and none once shutdown is set."""
         store = make_job_store(tmp_path)
         first = _wedged(store)
         second = _wedged(store)
@@ -403,11 +420,37 @@ class TestTheClaimSiteOwnsTheShutdownInvariant:
             queued = second if started[0] == first.job_id else first
             drain = tracked_task("_recovery_backlog_drain")
             assert drain is not None, "the queued row must start a drain"
-            shutdown.set()
+            if stopped:
+                shutdown.set()
             gate.set()
             await drain
-            assert len(started) == 1, "the drain started a runner after shutdown"
-            row = await store.aload(queued.job_id)
-            assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
+            assert len(started) == expected
+            if stopped:
+                row = await store.aload(queued.job_id)
+                assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
+        finally:
+            store.close()
+
+    async def test_a_shutdown_between_the_check_and_the_claim_hands_the_row_back(self, tmp_path, monkeypatch):
+        """Kills the mutant that claims without re-reading the shutdown event."""
+        store = make_job_store(tmp_path)
+        job = _wedged(store)
+        shutdown = asyncio.Event()
+        real_status = store.aset_status
+
+        async def claim_then_shutdown(*args, **kwargs):
+            claimed = await real_status(*args, **kwargs)
+            shutdown.set()
+            return claimed
+
+        monkeypatch.setattr(store, "aset_status", claim_then_shutdown)
+        try:
+            await job_runner.start_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)
+            row = await store.aload(job.job_id)
+            assert row is not None, "the seeded row vanished"
+            assert row.status is JobStatus.PENDING and row.claimed_by is None, (
+                f"a shutdown landing between the check and the claim left {row.status.value} "
+                f"claimed by {row.claimed_by} with no runner"
+            )
         finally:
             store.close()

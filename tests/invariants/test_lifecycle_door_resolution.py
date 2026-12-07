@@ -151,7 +151,7 @@ def test_retire_rows_append_door_rows_after_the_base_rows() -> None:
 _DOOR_CONSUMERS = (
     "packages/core/src/crawlutron/service/job_cores.py:180 " + DOOR_CALL_MESSAGE,
     "packages/core/src/crawlutron/service/job_runner.py:370 " + DOOR_CALL_MESSAGE,
-    "packages/core/src/crawlutron/service/job_runner.py:474 " + DOOR_CALL_MESSAGE,
+    "packages/core/src/crawlutron/service/job_runner.py:476 " + DOOR_CALL_MESSAGE,
 )
 
 

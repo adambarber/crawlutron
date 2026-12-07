@@ -54,4 +54,5 @@ async def revert_to_paused(job_store: JobStore, job_id: str, token: str) -> None
         expected=JobStatus.RUNNING,
         claimed_by=token,
         require_owner=True,
+        clear_claim=True,
     )

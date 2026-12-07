@@ -408,9 +408,10 @@ async def resume_job(
     wedge_grace_seconds: float = 5.0,
     claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
 ) -> str:
+    if shutdown_event.is_set():
+        return "conflict"
     token = new_claim_token(job_id)
-    outcome = "conflict"
-    if await job_store.aset_status(
+    if not await job_store.aset_status(
         job_id,
         JobStatus.RUNNING,
         expected=JobStatus.PAUSED,
@@ -418,43 +419,44 @@ async def resume_job(
         claim_now=time.time(),
         claim_seconds=claim_seconds,
     ):
-        outcome = "ok"
-    elif await job_store.aload(job_id) is None:
-        outcome = "missing"
-    if outcome == "ok":
-        old = tracked_task(job_id)
-        if old is not None:
-            try:
-                if await predecessor_still_running(old, wedge_grace_seconds):
-                    if not await retire_predecessor(old, wedge_grace_seconds):
-                        # Predecessor still running; do not start a duplicate runner.
-                        # Revert status to PAUSED so the caller can retry later.
-                        await revert_to_paused(job_store, job_id, token)
-                        return "busy"
-            except BaseException:
-                # A caller cancelled mid-retire gets its claim back as PAUSED rather
-                # than leaving a RUNNING row whose runner never started.
-                try:
+        return "missing" if await job_store.aload(job_id) is None else "conflict"
+    if shutdown_event.is_set():
+        # The CAS won after shutdown was set: hand the row back before reporting.
+        await revert_to_paused(job_store, job_id, token)
+        return "conflict"
+    old = tracked_task(job_id)
+    if old is not None:
+        try:
+            if await predecessor_still_running(old, wedge_grace_seconds):
+                if not await retire_predecessor(old, wedge_grace_seconds):
+                    # Predecessor still running; do not start a duplicate runner.
+                    # Revert status to PAUSED so the caller can retry later.
                     await revert_to_paused(job_store, job_id, token)
-                except Exception as revert_failure:
-                    logger.warning(
-                        "resume_paused_revert_failed",
-                        extra={
-                            "job_id": job_id.replace("\n", "?").replace("\r", "?"),
-                            "error": redact_urls_in_text(str(revert_failure)),
-                        },
-                    )
-                raise
-        start_job(
-            job_id,
-            job_store,
-            settings,
-            shutdown_event,
-            preclaimed=True,
-            claim_token=token,
-            claim_seconds=claim_seconds,
-        )
-    return outcome
+                    return "busy"
+        except BaseException:
+            # A caller cancelled mid-retire gets its claim back as PAUSED rather
+            # than leaving a RUNNING row whose runner never started.
+            try:
+                await revert_to_paused(job_store, job_id, token)
+            except Exception as revert_failure:
+                logger.warning(
+                    "resume_paused_revert_failed",
+                    extra={
+                        "job_id": job_id.replace("\n", "?").replace("\r", "?"),
+                        "error": redact_urls_in_text(str(revert_failure)),
+                    },
+                )
+            raise
+    start_job(
+        job_id,
+        job_store,
+        settings,
+        shutdown_event,
+        preclaimed=True,
+        claim_token=token,
+        claim_seconds=claim_seconds,
+    )
+    return "ok"
 
 
 async def cancel_job(job_id: str, job_store: JobStore) -> str:
