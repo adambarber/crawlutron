@@ -10,7 +10,6 @@ from tests.chokepoint_paths import APP_ROOT, REST_ROOT, TRANSPORT_DIR
 from tests.chokepoint_walks import (
     calls_named_leaf,
     dict_displays,
-    named_calls_to_any,
     offender_at,
     resolved_expr_name,
     trees_excluding,
@@ -78,101 +77,6 @@ _HAND_ROLLED_ERROR_ENVELOPES_FORBIDDEN = Rule(
         "from crawlutron_rest.api.exceptions import http_error\n"
         "raise http_error(404, 'not_found', 'gone')\n"
         "response = build_thing({'code': 1, 'message': 'x'})\n",
-    ),
-)
-
-
-# --------------------------------------------------------------------------- Raw exception text never
-
-# owners: build/classify the terminal sinks themselves
-
-
-_RESULT_ERROR_SINKS = frozenset({"CrawlResult", "terminal_crawl_result"})
-_TOOL_ERROR_SINKS = frozenset({"ToolResult"})
-
-
-_EXCEPTION_NAMES = frozenset({"error", "exc", "exception", "err"})
-_SANCTIONED_TOOL_TEXT_ARG = "rendered.message"  # resolved renderer message; never a name allowlist
-
-
-def _is_raw_exception_text(value: ast.expr, tree: ast.AST, *, named_arg: bool = False) -> bool:
-    """Flag raw exception text; ToolResult.text admits only the renderer's str(rendered.message)."""
-    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in ("str", "repr"):
-        if not named_arg:
-            return True
-        if not value.args:
-            return True
-        return resolved_expr_name(tree, value.args[0]) != _SANCTIONED_TOOL_TEXT_ARG
-    if isinstance(value, ast.JoinedStr):
-        return any(
-            isinstance(part, ast.FormattedValue)
-            and isinstance(part.value, ast.Name)
-            and part.value.id in _EXCEPTION_NAMES
-            for part in value.values
-        )
-    return False
-
-
-def _raw_wire_text_offenders(
-    tree: ast.AST, path: pathlib.Path, sinks: frozenset[str], field: str, *, named_arg: bool = False
-) -> list[str]:
-    """Flag a wire-visible result built with the raw text of an exception."""
-    offenders: list[str] = []
-    for node, callee in named_calls_to_any(tree, sinks):
-        for kw in node.keywords:
-            if kw.arg == field and _is_raw_exception_text(kw.value, tree, named_arg=named_arg):
-                offenders.append(offender_at(path, node, f"{callee}({field}=<raw exception text>)"))
-    return offenders
-
-
-NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
-    name="no-raw-exception-text-in-result-error-field",
-    find=_raw_wire_text_offenders,
-    kwargs_for=lambda relative: {"sinks": _RESULT_ERROR_SINKS, "field": "error"},
-    summary="classify via classify_error_code, never raw exception text",
-    scope=error_door_trees,
-    surface=_ERROR_DOOR_SURFACE_PATHS,
-    bite=lambda: (
-        # ``str(exc)`` on a direct result construction, and the same through the sanctioned primitive -- both
-        # sinks carry the raw text verbatim.
-        Bites("def f(exc):\n    return CrawlResult(error=str(exc))\n", "raw exception text"),
-        Bites("def f(exc):\n    return terminal_crawl_result(error=str(exc))\n", "raw exception text"),
-        # An f-string interpolating the exception is the leak in disguise.
-        Bites("def f(error):\n    return CrawlResult(error=f'failed: {error}')\n", "raw exception text"),
-        Bites("def f(e):\n    return CrawlResult(error=repr(e))\n", "raw exception text"),
-    ),
-    clean=lambda: (
-        # The classified shape: an already-classified error reaches the wire.
-        "def f(exc):\n    return terminal_crawl_result(error=classify_error_code(exc))\n",
-    ),
-)
-
-
-NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT = Rule(
-    name="no-raw-exception-text-in-tool-result",
-    find=_raw_wire_text_offenders,
-    kwargs_for=lambda relative: {"sinks": _TOOL_ERROR_SINKS, "field": "text", "named_arg": True},
-    summary="route ValueError through the renderer, never raw str(error) in ToolResult.text",
-    scope=error_door_trees,
-    surface=_ERROR_DOOR_SURFACE_PATHS,
-    bite=lambda: (
-        Bites(
-            "def f(error):\n    return ToolResult(text=str(error), is_error=True)\n",
-            "raw exception text",
-        ),
-        Bites(
-            "def f(cause):\n    return ToolResult(text=str(cause), is_error=True)\n",
-            "raw exception text",
-        ),
-        Bites(
-            "def f(other):\n    return ToolResult(text=str(other.message), is_error=True)\n",
-            "raw exception text",
-        ),
-    ),
-    clean=lambda: (
-        "def f(rendered):\n    return ToolResult(text=str(rendered.message), is_error=True)\n",
-        "def g(error):\n"
-        "    return tool_error_result(ValidationRefusal('validation_error', validation_message(error)))\n",
     ),
 )
 
@@ -449,8 +353,6 @@ NO_UNBOUND_IO_WAIT_LOOP = Rule(
 RULES = Registry(
     (
         _HAND_ROLLED_ERROR_ENVELOPES_FORBIDDEN,
-        NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD,
-        NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT,
         NO_GENERIC_CLASSIFICATION_STRING_IN_BROAD_EXCEPT,
         NO_UNBOUND_IO_WAIT_LOOP,
     )

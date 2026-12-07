@@ -124,8 +124,10 @@ class _RefusedLaunch:
 
 
 class TestBrowserKwargs:
+    """These drivers only build kwargs; they never launch, so direct egress is opt-in."""
+
     def test_default_viewport_is_desktop(self):
-        driver = BrowserDriver()
+        driver = BrowserDriver(allow_direct_egress=True)
         launch_kwargs = driver.browser_kwargs({})
         assert "viewport" not in launch_kwargs
         assert driver.page_kwargs({})["viewport"] == {"width": 1365, "height": 768}
@@ -138,7 +140,7 @@ class TestBrowserKwargs:
         }
 
     def test_reduced_resource_mode_disables_images(self):
-        driver = BrowserDriver()
+        driver = BrowserDriver(allow_direct_egress=True)
         assert driver.browser_kwargs({"resource_mode": "reduced"})["args"] == [
             "--blink-settings=imagesEnabled=false"
         ]
@@ -146,7 +148,7 @@ class TestBrowserKwargs:
     def test_hardening_declared_intentional_always(self):
         """The per-launch LeakWarning suppression flag always rides the base
         kwargs, surviving profile-driven additions."""
-        driver = BrowserDriver()
+        driver = BrowserDriver(allow_direct_egress=True)
         kwargs = driver.browser_kwargs({"resource_mode": "reduced"})
         assert kwargs["i_know_what_im_doing"] is True
         assert "args" in kwargs, "profile additions must merge alongside the flag"

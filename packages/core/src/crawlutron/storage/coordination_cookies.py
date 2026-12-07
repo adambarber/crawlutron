@@ -89,11 +89,15 @@ class SharedCookieStore(CoordinationStore):
         max_hosts: int = DEFAULT_MAX_HOSTS_PER_NAMESPACE,
         max_slot_bytes: int = DEFAULT_MAX_SLOT_BYTES,
         encryption_key: str = "",
+        on_refused_write: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(db_path)
         self._max_hosts = max(1, int(max_hosts))
         self._max_slot_bytes = max(2, int(max_slot_bytes))
         self._encryption_key = encryption_key
+        #: Fires once per refused write so an operator surface (the metrics gauge)
+        #: sees the loss without polling this object. Never load-bearing: None is silent.
+        self._on_refused_write = on_refused_write
         self.last_load_bounded = False
         self.rejected_reads: dict[str, int] = {reason: 0 for reason in _REJECTION_REASONS}
         self.last_read_rejection: str | None = None
@@ -149,6 +153,9 @@ class SharedCookieStore(CoordinationStore):
         except CookiePersistenceRefused as refusal:
             self.refused_writes += 1
             self.last_refusal = refusal
+            on_refused = self._on_refused_write
+            if on_refused is not None:
+                on_refused()
             if not self._refusal_logged:
                 self._refusal_logged = True
                 _logger.warning("cookie persistence refused: %s", refusal)

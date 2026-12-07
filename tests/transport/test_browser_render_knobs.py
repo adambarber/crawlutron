@@ -88,8 +88,9 @@ def test_browser_knob_defaults_unchanged():
 
 @pytest.mark.parametrize(("raw", "expected"), BOOL_ENV_CASES)
 def test_headless_decision_uses_shared_bool_parser(monkeypatch, raw, expected):
+    """This driver only builds kwargs; it never launches, so direct egress is opt-in."""
     set_optional_env(monkeypatch, "CRAWLUTRON_HEADLESS", raw)
-    assert BrowserDriver().browser_kwargs({})["headless"] is expected
+    assert BrowserDriver(allow_direct_egress=True).browser_kwargs({})["headless"] is expected
 
 
 def test_explicit_cache_dir_wins_over_settings():
