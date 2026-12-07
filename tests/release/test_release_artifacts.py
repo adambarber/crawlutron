@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -49,21 +50,65 @@ def test_missing_dist_dir_is_exit_3(
     assert "no dist/ directory found" in capsys.readouterr().err
 
 
+def _digest(name: str) -> str:
+    return _WHEEL_SHA256 if name.endswith(".whl") else _SDIST_SHA256
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("aaa-1.0.tar.gz", "zzz-1.0-py3-none-any.whl"),
+        ("aaa-1.0-py3-none-any.whl", "zzz-1.0.tar.gz"),
+    ],
+)
 def test_checksums_are_the_exact_sha256_of_each_artifact_sorted_by_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    names: tuple[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """SHA256SUMS pairs each artifact with its sha256, in name order."""
     module = load_script("release_artifacts")
     dist = _dist(tmp_path)
-    (dist / "zzz-1.0-py3-none-any.whl").write_bytes(b"wheel-bytes")
-    (dist / "aaa-1.0.tar.gz").write_bytes(b"sdist-bytes")
+    for name in names:
+        (dist / name).write_bytes(b"wheel-bytes" if name.endswith(".whl") else b"sdist-bytes")
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
 
     module._build_checksums()
 
-    assert file_bytes(dist / "SHA256SUMS") == (
-        f"{_SDIST_SHA256}  aaa-1.0.tar.gz\n{_WHEEL_SHA256}  zzz-1.0-py3-none-any.whl\n".encode()
+    expected = "".join(f"{_digest(name)}  {name}\n" for name in sorted(names))
+    assert file_bytes(dist / "SHA256SUMS") == expected.encode()
+
+
+def test_artifact_names_are_escaped_like_sha256sum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A backslash in a name is doubled and the line is flagged with a leading backslash."""
+    module = load_script("release_artifacts")
+    dist = _dist(tmp_path)
+    (dist / "evil\\name.whl").write_bytes(b"wheel-bytes")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
+    module._build_checksums()
+
+    assert file_bytes(dist / "SHA256SUMS") == f"\\{_WHEEL_SHA256}  evil\\\\name.whl\n".encode()
+
+
+def test_a_surrogate_artifact_name_is_refused() -> None:
+    """os.fsdecode can yield surrogates no UTF-8 file can carry; the name guard refuses them."""
+    module = load_script("release_artifacts")
+    with pytest.raises(UnicodeEncodeError):
+        module._escaped_name(os.fsdecode(b"bad-\xff.whl"))
+
+
+def test_a_non_ascii_name_refuses_with_exit_3(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A name the checksum line cannot carry refuses through the exit-3 contract."""
+    module = load_script("release_artifacts")
+    monkeypatch.setattr(
+        module, "files_matching", lambda root, *patterns: (Path(os.fsdecode(b"bad-\xff.whl")),)
     )
+    monkeypatch.setattr(module, "file_bytes", lambda path: b"wheel-bytes")
+    with pytest.raises(SystemExit) as exc:
+        module._build_checksums()
+    assert exc.value.code == 3
+    assert "Checksum generation failed" in capsys.readouterr().err
 
 
 def test_an_empty_dist_writes_an_empty_checksum_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -122,15 +167,15 @@ def test_only_wheel_and_sdist_names_are_hashed(tmp_path: Path, monkeypatch: pyte
 
 
 def test_collects_wheel_sdist_and_checksum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Upload set is exactly the wheel, sdist, and SHA256SUMS."""
+    """Upload set is the wheel, sdist and SHA256SUMS in name order, sharing the checksum walk."""
     module = load_script("release_artifacts")
     dist = tmp_path / "dist"
     dist.mkdir()
-    for name in ("pkg.whl", "pkg.tar.gz", "SHA256SUMS"):
+    for name in ("zzz.whl", "aaa.tar.gz", "SHA256SUMS"):
         (dist / name).touch()
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
     files = module._collect_files()
-    assert {Path(name).name for name in files} == {"pkg.whl", "pkg.tar.gz", "SHA256SUMS"}
+    assert [Path(name).name for name in files] == ["aaa.tar.gz", "zzz.whl", "SHA256SUMS"]
 
 
 def test_no_wheel_fails_collection(

@@ -7,21 +7,32 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from pathlib import Path
 
 from scripts.release._common import _gh_release_upload, _release_credentials
 from utils.paths import REPO_ROOT, file_bytes, files_matching
+
+
+def _escaped_name(name: str) -> str:
+    """SHA256SUMS name spelling: ASCII-only (strict encode), backslash-escaped."""
+    name.encode("ascii")
+    return name.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+
+
+def _checksum_line(path: Path) -> str:
+    """One SHA256SUMS line; an escaped name flags the line with a leading backslash."""
+    escaped = _escaped_name(path.name)
+    flag = "\\" if escaped != path.name else ""
+    return f"{flag}{hashlib.sha256(file_bytes(path)).hexdigest()}  {escaped}\n"
 
 
 def _build_checksums() -> None:
     """Write SHA256SUMS over the dist artifacts, sorted by name."""
     dist_dir = REPO_ROOT / "dist"
     try:
-        lines = [
-            f"{hashlib.sha256(file_bytes(path)).hexdigest()}  {path.name}\n"
-            for path in files_matching(dist_dir, "*.whl", "*.tar.gz")
-        ]
+        lines = [_checksum_line(path) for path in files_matching(dist_dir, "*.whl", "*.tar.gz")]
         (dist_dir / "SHA256SUMS").write_text("".join(lines), encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         print(f"Checksum generation failed: {error}", file=sys.stderr)
         sys.exit(3)
 
@@ -32,7 +43,7 @@ def _collect_files() -> list[str]:
         print("no dist/ directory found", file=sys.stderr)
         sys.exit(3)
 
-    files = list(dist_dir.glob("*.whl")) + list(dist_dir.glob("*.tar.gz"))
+    files = list(files_matching(dist_dir, "*.whl", "*.tar.gz"))
     if not files:
         print("no wheel or sdist found to upload", file=sys.stderr)
         sys.exit(3)
