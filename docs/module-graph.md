@@ -411,13 +411,13 @@ graph LR
     orchestration_strategy_chain --> transport_strategy_request
     orchestration_strategy_chain --> vocabulary_strategies
     orchestration_strategy_chain --> vocabulary_taxonomy
-    runtime_admit_sensing --> runtime_process_state
-    runtime_admit_sensing --> sensing_cgroup_sense
     runtime_cap_inventory --> runtime_cap_inventory_model
     runtime_cap_inventory --> runtime_cap_inventory_resource_rows
     runtime_cap_inventory --> runtime_cap_inventory_safety_rows
     runtime_cap_inventory_resource_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
+    runtime_capacity_sensing --> runtime_process_state
+    runtime_capacity_sensing --> sensing_cgroup_sense
     runtime_logging_config --> safety_json_safe
     runtime_logging_config --> url_redaction
     runtime_metrics --> models_crawl_result
@@ -425,12 +425,11 @@ graph LR
     runtime_metrics --> runtime_process_state
     runtime_metrics --> storage_safe_db
     runtime_pressure_sizing --> config_env
-    runtime_pressure_sizing --> runtime_admit_sensing
+    runtime_pressure_sizing --> runtime_capacity_sensing
     runtime_pressure_sizing --> runtime_resource_budget
     runtime_pressure_sizing --> gauge
     runtime_pressure_sizing --> sensing_pressure_gates
     runtime_pressure_sizing --> sensing_pressure_memory
-    runtime_pressure_sizing --> sensing_pressure_probes
     runtime_process_state --> process_state
     runtime_readiness_state --> config_env
     runtime_readiness_state --> runtime_metrics
@@ -1313,6 +1312,8 @@ graph LR
     crawlutron_cli___main__ --> models_crawl_extraction_method
     crawlutron_cli___main__ --> service_error_rendering
     crawlutron_cli___main__ --> httpx
+    crawlutron_cli_client --> crawlutron_sdk_errors
+    crawlutron_cli_client --> wire
     crawlutron_cli_client --> httpx
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
@@ -1644,9 +1645,9 @@ graph LR
     api_metrics_router --> fastapi
     api_middleware --> constants
     api_middleware --> protocol
-    api_middleware --> crawlutron_mcp_server
     api_middleware --> api_exceptions
     api_middleware --> fastapi
+    api_middleware --> address_class
     api_middleware --> starlette
     api_policy_router --> models_policy_suggestions_response
     api_policy_router --> service_main_helpers

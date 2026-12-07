@@ -7,10 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from crawlutron.runtime import process_state
-from crawlutron.runtime.pressure_sizing import LoopLagProbe
 from crawlutron_admit.sensing import cgroup_sense
 from crawlutron_admit.sensing.cgroup_sense import read_int
 from crawlutron_admit.sensing.pressure_memory import MemoryGate, ResourceGauge
+from crawlutron_admit.sensing.pressure_probes import LoopLagProbe
 from tests._lag_scheduling import lag_clock, scripted_sleep
 
 

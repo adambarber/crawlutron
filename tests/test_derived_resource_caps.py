@@ -54,8 +54,8 @@ class _FakeStats:
 
 def _host(monkeypatch: pytest.MonkeyPatch, *, cpus: float, ram: int) -> None:
     """Pin the two senses the sizing reads: the CPU allowance and the RAM limit."""
+    monkeypatch.setattr(rb, "read_cpu_quota", lambda: cpus)
     for module in (rp, rb):
-        monkeypatch.setattr(module, "read_cpu_quota", lambda: cpus)
         monkeypatch.setattr(module, "read_memory_stats", lambda: _FakeStats(ram))
 
 

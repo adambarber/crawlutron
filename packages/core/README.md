@@ -71,6 +71,18 @@ closure, which is why the list above is stated rather than implied. Its `__all__
 only `__version__`, so import the submodule you need rather than relying on a flat
 namespace. It ships `py.typed`.
 
+## Two meanings of "admission"
+
+- **URL admission** (`crawlutron.admission`, this package) decides whether one
+  URL may be fetched at all: scheme, host policy, SSRF address ranges, robots
+  rules and credentials. It answers the public `/v1/admit` wire door.
+- **Resource admission (capacity)** decides whether one unit of work may run
+  now: lane ceilings derived from memory and CPU, leases and pacing. It lives in
+  the separate `crawlutron-admit` package.
+
+A URL can pass admission and still wait for capacity; the capacity kernel is not
+a URL judge, and URL admission is not a scheduler.
+
 ## License
 
 MIT. See the repository's `LICENSE`.

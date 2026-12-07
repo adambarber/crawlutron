@@ -1,4 +1,4 @@
-"""Core's registration of the admission package's sensing state with the one seam."""
+"""Core's registration of the capacity package's sensing state with the one seam."""
 
 from crawlutron.runtime import process_state
 from crawlutron_admit.sensing.cgroup_sense import has_cache, reset_cache

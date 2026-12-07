@@ -17,6 +17,9 @@ dependencies = [
     "httpx==0.29.0",
     # The `crawlutron up` door and DEFAULT_BASE_URL live in core's deployment module.
     "crawlutron-core>=0.6.1",
+    # The one wire-construction door: base-URL normalisation, the auth header and
+    # the httpx clients live in `crawlutron_sdk.wire`, not in a second copy.
+    "crawlutron-sdk>=0.6.1",
 ]
 
 [project.scripts]
@@ -25,6 +28,7 @@ crawlutron = "crawlutron_cli.__main__:main"
 
 [tool.uv.sources]
 crawlutron-core = { workspace = true }
+crawlutron-sdk = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/crawlutron_cli"]

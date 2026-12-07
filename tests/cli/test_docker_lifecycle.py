@@ -295,16 +295,17 @@ def test_cli_up_delegates_to_deployment_helper():
     assert cli_run_up is run_up
 
 
-def test_mcp_console_script_targets_deployment_helper():
-    """The MCP wheel ships ``crawlutron-mcp-up`` -> crawlutron.deployment:run_up."""
+def test_mcp_wheel_ships_no_docker_lifecycle_script():
+    """The Docker launcher is the CLI's ``crawlutron up``; the MCP wheel must not ship a second."""
     texts = discovered_files(
         REPO_ROOT / "packages" / "mcp",
         "pyproject.toml",
         include_content=True,
     )
     data = tomllib.loads(texts[REPO_ROOT / "packages" / "mcp" / "pyproject.toml"])
-    scripts = data["project"]["scripts"]
-    assert scripts["crawlutron-mcp-up"] == "crawlutron.deployment:run_up"
+    scripts = data["project"].get("scripts", {})
+    assert "crawlutron-mcp-up" not in scripts
+    assert "crawlutron.deployment:run_up" not in scripts.values()
 
 
 def test_cli_console_script_declares_main():

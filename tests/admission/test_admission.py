@@ -8,7 +8,7 @@ import pytest
 
 from crawlutron.health.readiness import ReadinessState
 from crawlutron.runtime.metrics import get_metrics
-from crawlutron.runtime.pressure_sizing import CpuGate, ResourceGate, read_cpu_quota, read_cpu_usage_seconds
+from crawlutron.runtime.pressure_sizing import CpuGate, ResourceGate
 from crawlutron_admit import (
     AdmissionRefused,
     Count,
@@ -21,6 +21,7 @@ from crawlutron_admit import (
     Want,
 )
 from crawlutron_admit.sensing.pressure_memory import MemoryStats, read_memory_stats
+from crawlutron_admit.sensing.pressure_probes import read_cpu_quota, read_cpu_usage_seconds
 from tests._support._doors import _GENERAL_ONE, _finish, _live
 from tests._support._gate_factory import GateSpec, build_gate
 
@@ -96,6 +97,15 @@ class TestReadinessState:
 
 
 # --- sensing: quota ---
+
+
+def test_pressure_sizing_does_not_re_export_the_kernel_probes():
+    """The sizing seam exposes its own doors only; the probes belong to the kernel."""
+    from crawlutron.runtime import pressure_sizing
+
+    for symbol in ("read_cpu_quota", "read_cpu_usage_seconds", "LoopLagProbe"):
+        assert symbol not in pressure_sizing.__all__
+        assert not hasattr(pressure_sizing, symbol)
 
 
 @pytest.mark.parametrize(

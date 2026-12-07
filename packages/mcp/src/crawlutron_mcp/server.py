@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 from typing import cast
-from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
@@ -38,25 +37,6 @@ from crawlutron_mcp.protocol import (
 )
 
 logger = logging.getLogger(__name__)
-
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
-
-
-def origin_allowed(origin: str | None) -> bool:
-    """Reject cross-origin browser requests (DNS-rebinding defense).
-
-    Callers authenticate by API key (X-API-Key / Bearer; anonymous callers share
-    a bounded identity), so any non-loopback browser origin is rejected with 403.
-    """
-    if not origin:
-        return True
-    try:
-        parts = urlsplit(origin)
-    except ValueError:
-        return False
-    if parts.scheme not in ("http", "https"):
-        return False
-    return (parts.hostname or "").lower() in _LOOPBACK_HOSTS
 
 
 def discover_result() -> dict[str, JsonValue]:
@@ -360,4 +340,4 @@ async def handle_mcp_request(
         return 500, error_response(request_id, INTERNAL_ERROR, "Internal error")
 
 
-__all__ = ["discover_result", "handle_mcp_request", "origin_allowed", "tools_list_result"]
+__all__ = ["discover_result", "handle_mcp_request", "tools_list_result"]

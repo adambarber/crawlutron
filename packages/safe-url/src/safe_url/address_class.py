@@ -55,12 +55,16 @@ def _resolver_numeric_part(part: str) -> int | None:
             return None
         return int(digits, 16)
     if len(part) > 1 and part.startswith("0"):
-        if any(c not in "0123456789" for c in part):
+        if any(c not in "01234567" for c in part):
             return None
         return int(part, 8)
     if not part.isdigit():
         return None
-    return int(part, 10)
+    try:
+        return int(part, 10)
+    except ValueError:
+        # int's digit limit: a component that long overflows a resolver too.
+        return None
 
 
 def _resolver_numeric_ipv4(host: str) -> int | None:
@@ -68,7 +72,7 @@ def _resolver_numeric_ipv4(host: str) -> int | None:
     rejects bare integers, hex and short dotted quads that resolvers accept, so the
     packed value is classified itself. Returns the 32-bit value, or None when not a numeric form.
     """
-    if not host or any(c not in "0123456789abcdefxABCDEF." for c in host):
+    if not host or any(c not in "0123456789abcdefxXABCDEF." for c in host):
         return None
     if "." not in host:
         value = _resolver_numeric_part(host)
@@ -153,6 +157,7 @@ def classify(host: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> Addre
         return AddressClass.CGNAT
     if isinstance(classified, ipaddress.IPv6Address) and classified in _IPV6_UNIQUE_LOCAL_NETWORK:
         return AddressClass.UNIQUE_LOCAL
+    # NAT64 is never local: its embedded IPv4 is reached only through a translator.
     if isinstance(classified, ipaddress.IPv6Address) and any(
         classified in network for network in _NAT64_NETWORKS
     ):
@@ -169,7 +174,8 @@ def is_loopback_bind(host: str) -> bool:
     Asked separately from the egress question: a private-range address is LAN-reachable,
     so reusing egress would call it local. 127.0.0.0/8, ::1 and localhost qualify; unclassifiable = reachable.
     """
-    candidate = (host or "").strip()
+    # A trailing FQDN dot names the same host; libc dials it identically.
+    candidate = (host or "").strip().removesuffix(".")
     if candidate.lower() == "localhost":
         return True
     return classify(candidate) is AddressClass.LOOPBACK

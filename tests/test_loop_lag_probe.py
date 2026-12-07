@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from crawlutron.runtime.pressure_sizing import LoopLagProbe
+from crawlutron_admit.sensing.pressure_probes import LoopLagProbe
 from tests._clocks import await_until
 from tests._lag_scheduling import lag_clock, lagged_gate, scripted_sleep
 
