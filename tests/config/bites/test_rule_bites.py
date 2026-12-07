@@ -245,6 +245,19 @@ MUTATIONS = (
         ),
         "pre-push",
     ),
+    (
+        RuleId.COVERAGE_CI_ONLY,
+        lambda b: _with_hook(
+            b,
+            Hook(
+                id="coverage-empty-stages",
+                stages=(),
+                entry=".venv/bin/python -m scripts.coverage_gate",
+                line=1,
+            ),
+        ),
+        "pre-push",
+    ),
     (RuleId.PREPARE_ACTION_ENV, _downgrade_python, "3.10"),
     (
         RuleId.CONFTEST_BYTECODE_ENABLED,

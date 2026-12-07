@@ -30,7 +30,7 @@ def test_floors_cover_every_derived_package_root() -> None:
 
 
 def test_overall_floor_is_the_owner_ruled_value() -> None:
-    """The artifact's floor is the owner-ruled 90%, and the push door reads this object."""
+    """The artifact's floor is the owner-ruled 90%, and the CI coverage job reads this object."""
     assert OVERALL_FLOOR == 90.0
 
 

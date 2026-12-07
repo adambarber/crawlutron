@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests.workflows._cache_keys import CACHE_ENDPOINTS, find_unrendered_cache_keys
-from tests.workflows._model import Job, Step, parent_workflow, workflow
+from tests.workflows._model import Job, workflow
 from tests.workflows._rules import (
     ci_actionlint_hook,
     ci_browser_fpgen_model,
@@ -13,7 +13,6 @@ from tests.workflows._rules import (
     ci_bytecode_compileall,
     ci_coverage_distinct_junit_paths,
     ci_coverage_download_artifacts,
-    ci_coverage_floors_enforced,
     ci_coverage_if_always,
     ci_coverage_junit_upload,
     ci_coverage_needs,
@@ -27,6 +26,7 @@ from tests.workflows._rules import (
     ci_release_gated_on_ci,
     ci_secret_scan_fetch_depth,
 )
+from tests.workflows.bites._assertions import assert_rule_names_the_injected_violation
 
 
 def _job_from(stem: str, key: str) -> Job:
@@ -286,92 +286,7 @@ def _ci_coverage() -> Job:
     ],
 )
 def test_ci_rule_names_the_injected_violation(rule, broken) -> None:
-    _assert_rule_names_the_injected_violation(rule, broken)
-
-
-def _assert_rule_names_the_injected_violation(rule, broken) -> None:
-    parent = parent_workflow(broken)
-    findings = list(rule(parent, broken))
-    assert findings
-    assert findings[0].workflow == broken.workflow
-    assert findings[0].job == broken.key
-    assert findings[0].rule == rule.__name__.replace("_", "-")
-    assert parent.path.name in findings[0].message
-
-
-def _enforce_before_combine() -> tuple[Step, ...]:
-    """The live coverage steps with the floor step moved ahead of the combine."""
-    steps = _ci_coverage().steps
-    enforce = next(step for step in steps if step.run and "scripts.coverage_gate" in step.run)
-    combine = next(step for step in steps if step.run and "coverage combine" in step.run)
-    rest = tuple(step for step in steps if step is not enforce)
-    index = rest.index(combine)
-    return (*rest[:index], enforce, *rest[index:])
-
-
-_COVERAGE_FLOOR_BITES = (
-    (
-        ci_coverage_floors_enforced,
-        _ci_coverage().model_copy(
-            update={
-                "steps": tuple(
-                    step
-                    for step in _ci_coverage().steps
-                    if not (step.run and "scripts.coverage_gate" in step.run)
-                    and not (step.run and "scripts.coverage_floor_gate" in step.run)
-                )
-            }
-        ),
-    ),
-    (
-        ci_coverage_floors_enforced,
-        _ci_coverage().model_copy(
-            update={
-                "steps": tuple(
-                    step.model_copy(update={"run": ".venv/bin/python -m scripts.coverage_floor_gate"})
-                    if step.run and "scripts.coverage_gate" in step.run
-                    else step
-                    for step in _ci_coverage().steps
-                )
-            }
-        ),
-    ),
-    (
-        ci_coverage_floors_enforced,
-        _ci_coverage().model_copy(
-            update={
-                "steps": tuple(
-                    step.model_copy(update={"run": ".venv/bin/python -m scripts.coverage_gate"})
-                    if step.run and "scripts.coverage_floor_gate" in step.run
-                    else step
-                    for step in _ci_coverage().steps
-                )
-            }
-        ),
-    ),
-    (
-        ci_coverage_floors_enforced,
-        _ci_coverage().model_copy(update={"steps": _enforce_before_combine()}),
-    ),
-    (
-        ci_coverage_floors_enforced,
-        _ci_coverage().model_copy(
-            update={
-                "steps": tuple(
-                    step.model_copy(update={"run": "# scripts.coverage_gate\n# scripts.coverage_floor_gate"})
-                    if step.run and "scripts.coverage_gate" in step.run
-                    else step
-                    for step in _ci_coverage().steps
-                )
-            }
-        ),
-    ),
-)
-
-
-@pytest.mark.parametrize(("rule", "broken"), _COVERAGE_FLOOR_BITES)
-def test_the_coverage_floor_rule_names_each_breach(rule, broken) -> None:
-    _assert_rule_names_the_injected_violation(rule, broken)
+    assert_rule_names_the_injected_violation(rule, broken)
 
 
 def test_release_gating_names_a_publish_job_detached_from_ci() -> None:

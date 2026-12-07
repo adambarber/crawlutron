@@ -28,6 +28,7 @@ from tests._ci_contract import (
 )
 from tests._release_git import git_env
 from tests._walk_primitives import package_roots, read_file_text
+from tests.config._ci_model import PRECOMMIT
 
 # pre-commit exports GIT_* env vars to hook processes; a git subprocess that
 # inherits them ignores -C and answers for THIS repo.
@@ -52,7 +53,9 @@ def test_all_hooks_share_one_trigger() -> None:
     spelled out, so a divergent value cannot silently skip a gate (#557).
     """
     hooks = _hook_blocks(CONFIG_PATH.read_text(encoding="utf-8"))
-    message_stage = {hook_id for hook_id, block in hooks if "commit-msg" in str(_field(block, "stages"))}
+    message_stage = {
+        hook.id for hook in PRECOMMIT.hooks if hook.runs_at("commit-msg") and not hook.runs_at("pre-commit")
+    }
     file_hooks = {hook_id for hook_id, _ in hooks} - message_stage
     triggers = {_field(block, "files") for hook_id, block in hooks if hook_id in file_hooks}
     assert triggers == {ENFORCEMENT_TRIGGER_PATTERN}, (

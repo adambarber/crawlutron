@@ -6,12 +6,14 @@ refuses on is the one the CI battery measured and the coverage job combined.
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from scripts import coverage_gate
+from tests._ci_contract import COVERAGE_FLOOR_DOORS
 from tests.chokepoint_paths import REPO_ROOT
 from tests.invariants._coverage_floors import OVERALL_FLOOR
 
@@ -103,3 +105,9 @@ def test_staleness_reason_names_the_measurement(tmp_path: Path) -> None:
     assert reason is not None
     assert "measurement" in reason
     assert coverage_gate.staleness_reason(data, None) is None
+
+
+def test_every_roster_door_is_a_real_module() -> None:
+    """A roster entry that names no module would make the CI guard vacuous."""
+    for door in COVERAGE_FLOOR_DOORS:
+        assert importlib.util.find_spec(door) is not None, door

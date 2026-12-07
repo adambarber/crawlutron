@@ -294,6 +294,7 @@ jobs:
       - name: Enforce coverage floors (global and per-package)
         run: .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate
       - name: Generate coverage reports
+        if: ${{ !cancelled() }}
         run: .venv/bin/python -m scripts.coverage_reports
       - name: Upload coverage XML to Codecov
         if: ${{ !cancelled() }}

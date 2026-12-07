@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from tests._ci_contract import CONFIG_PATH, PREPARE_ACTION_PATH
 
@@ -26,6 +26,12 @@ class Hook(BaseModel):
     def runs_at(self, stage: str) -> bool:
         """Whether the hook runs at this stage; an undeclared stage list runs everywhere."""
         return self.stages is None or stage in self.stages
+
+    @field_validator("stages")
+    @classmethod
+    def _empty_is_every_stage(cls, value: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        """pre-commit treats an empty stages list as default_stages, i.e. every stage."""
+        return value or None
 
 
 class Precommit(BaseModel):
