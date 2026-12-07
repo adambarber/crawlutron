@@ -3,11 +3,39 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Sequence
 from dataclasses import replace
 
+from crawlutron.service.job_lifecycle import shielded_with_naming
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStatus, JobStore
+
+_logger = logging.getLogger(__name__)
+
+
+def _log_hand_back(job_id: str, restore: JobStatus, future: asyncio.Future) -> None:
+    """Name a hand-back that lost its CAS or failed after the caller was cancelled."""
+    if not (not future.cancelled() and future.exception() is None and future.result()):
+        _logger.warning(
+            "claim_hand_back_incomplete",
+            extra={"job_id": job_id, "restore": restore.value},
+        )
+
+
+async def _hand_back_claim(job_store: JobStore, job_id: str, token: str, restore: JobStatus) -> None:
+    """Give an owned claim back as ``restore``; a cancellation cannot abort the write."""
+    await shielded_with_naming(
+        job_store.aset_status(
+            job_id,
+            restore,
+            expected=JobStatus.RUNNING,
+            claimed_by=token,
+            require_owner=True,
+            clear_claim=True,
+        ),
+        lambda future: _log_hand_back(job_id, restore, future),
+    )
 
 
 async def load_and_claim(
@@ -22,9 +50,10 @@ async def load_and_claim(
     job = await job_store.aload(job_id)
     if job is None:
         return None
+    restore = JobStatus.PAUSED if preclaimed else JobStatus.PENDING
     if shutdown_event.is_set():
-        # The claim site owns the invariant: after shutdown the row stays PENDING
-        # instead of being claimed and paused into an unclaimed PAUSED dead state.
+        if preclaimed:
+            await _hand_back_claim(job_store, job_id, claim_token, restore)
         return None
     now = time.time()
     if preclaimed:
@@ -42,14 +71,7 @@ async def load_and_claim(
     if shutdown_event.is_set():
         # The check and the claim are separated by awaits, so shutdown can land
         # between them: hand the row back instead of leaving it RUNNING unowned.
-        await job_store.aset_status(
-            job_id,
-            JobStatus.PENDING,
-            expected=JobStatus.RUNNING,
-            claimed_by=claim_token,
-            require_owner=True,
-            clear_claim=True,
-        )
+        await _hand_back_claim(job_store, job_id, claim_token, restore)
         return None
     return replace(job, status=JobStatus.RUNNING, claimed_by=claim_token, claimed_at=now)
 

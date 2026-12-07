@@ -373,19 +373,27 @@ class TestClaimWitnessDiagnostics:
 
 
 class TestTheClaimSiteOwnsTheShutdownInvariant:
-    async def test_a_runner_started_after_shutdown_does_not_claim_the_pending_row(self, tmp_path):
+    async def test_a_runner_started_after_shutdown_does_not_claim_the_pending_row(
+        self, tmp_path, monkeypatch
+    ):
         """Kills the mutant that claims before reading the shutdown event."""
         store = make_job_store(tmp_path)
         job = _wedged(store)
-        entered = asyncio.Event()
-        _install_hanging_engine(entered)
         shutdown = asyncio.Event()
         shutdown.set()
+        writes: list[object] = []
+        real_status = store.aset_status
+
+        async def _counted(*args, **kwargs):
+            writes.append(args)
+            return await real_status(*args, **kwargs)
+
+        monkeypatch.setattr(store, "aset_status", _counted)
         try:
             await job_runner.start_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)
+            assert writes == [], "the runner wrote the row after shutdown at entry"
             row = await store.aload(job.job_id)
             assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
-            assert not entered.is_set(), "the runner claimed and reached the engine after shutdown"
         finally:
             store.close()
 

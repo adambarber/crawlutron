@@ -7,10 +7,13 @@ decide the outcome: every wait here is bounded and every failure is named.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from crawlutron.storage.job_store import JobStatus, JobStore
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
+
+logger = logging.getLogger(__name__)
 
 
 async def predecessor_still_running(old: asyncio.Task, grace_seconds: float) -> bool:
@@ -46,9 +49,9 @@ async def retire_predecessor(old: asyncio.Task, grace_seconds: float) -> bool:
     return True
 
 
-async def revert_to_paused(job_store: JobStore, job_id: str, token: str) -> None:
+async def revert_to_paused(job_store: JobStore, job_id: str, token: str) -> bool:
     """Hand a claimed row back as PAUSED so the caller can resume it again."""
-    await job_store.aset_status(
+    reverted = await job_store.aset_status(
         job_id,
         JobStatus.PAUSED,
         expected=JobStatus.RUNNING,
@@ -56,3 +59,6 @@ async def revert_to_paused(job_store: JobStore, job_id: str, token: str) -> None
         require_owner=True,
         clear_claim=True,
     )
+    if not reverted:
+        logger.warning("resume_hand_back_lost", extra={"job_id": job_id})
+    return reverted

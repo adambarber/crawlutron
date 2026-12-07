@@ -197,3 +197,40 @@ async def test_the_prober_cancelled_itself_still_propagates_cancelled_error():
     finally:
         old.cancel()
         await asyncio.wait({old}, timeout=5.0)
+
+
+async def test_a_cancelled_runner_still_hands_its_claim_back(job_store, monkeypatch):
+    """A runner cancelled at the hand-back CAS still returns its claim."""
+    job = job_store.create(GRAPH_ROOT, CrawlPolicy())
+    shutdown = asyncio.Event()
+    hand_back_started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    real_status = job_store.aset_status
+
+    async def _blocking_status(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            claimed = await real_status(*args, **kwargs)
+            shutdown.set()
+            return claimed
+        hand_back_started.set()
+        await release.wait()
+        return await real_status(*args, **kwargs)
+
+    monkeypatch.setattr(job_store, "aset_status", _blocking_status)
+    task = job_runner.start_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), shutdown)
+    await await_signalled(hand_back_started, "the hand-back CAS to start")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + HANG_GUARD_SECONDS
+    while True:
+        claim = await job_store.arunning_claim(job.job_id)
+        if claim is not None and claim[0] is None and claim[2] == JobStatus.PENDING.value:
+            break
+        assert loop.time() < deadline, f"the hand-back never landed after cancellation: {claim}"
+        await asyncio.sleep(0)
