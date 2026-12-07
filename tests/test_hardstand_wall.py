@@ -27,7 +27,6 @@ from tests.chokepoint_paths import REPO_ROOT
 
 CONFIG_PATH = REPO_ROOT / "hardstand.toml"
 DOOR_PATH = REPO_ROOT / "scripts" / "gate"
-ENGINE_PATH = REPO_ROOT / "scripts" / "gate_fanout.py"
 HOOK_CONFIG_PATH = REPO_ROOT / ".pre-commit-config.yaml"
 WALL_KEY = "GATE_FANOUT_WALL_SECONDS"
 
@@ -119,14 +118,16 @@ def test_the_harness_never_inherits_the_suite_own_names(
     assert [name for name in names if name in environment] == []
 
 
-def test_the_door_and_the_engine_declare_the_same_default() -> None:
+def test_the_door_and_the_engine_declare_the_same_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """One fact, one value: a direct engine invocation must not fall back to 60s."""
     door = re.search(r"GATE_FANOUT_WALL_SECONDS:-(\d+)", read_file_text(DOOR_PATH))
-    engine = re.search(r'GATE_FANOUT_WALL_SECONDS", "(\d+)"', read_file_text(ENGINE_PATH))
-    assert door is not None and engine is not None
-    assert door.group(1) == engine.group(1), (
+    assert door is not None
+    monkeypatch.delenv(WALL_KEY, raising=False)
+    assert gate_fanout._wall_seconds() == float(door.group(1)), (
         f"scripts/gate defaults the wall to {door.group(1)}s but scripts/gate_fanout.py "
-        f"falls back to {engine.group(1)}s: a path that bypasses the door gets the other value"
+        f"falls back to {gate_fanout._wall_seconds()}s: a path that bypasses the door gets the other value"
     )
 
 

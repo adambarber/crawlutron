@@ -1,7 +1,8 @@
 # Quality gates for crawlutron. The seven pre-commit-stage hooks run THROUGH
-# scripts/gate_fanout, which starts every gate child at once on the first hook
-# of a run and lets each hook wait only on its own child; the commands after
-# each entry's `--` remain the single declaration of what that gate runs.
+# scripts/gate_fanout. A local run starts every gate child at once on the first
+# hook and lets each hook wait only on its own child; a CI job runs one hook, so
+# there the engine spawns that hook alone. The commands after each entry's `--`
+# remain the single declaration of what that gate runs.
 #
 # This file lives INSIDE the service and IS the repository's own
 # `.pre-commit-config.yaml`: the service is now its own repository, so pre-commit
@@ -50,9 +51,9 @@
 # command, and `scripts/gate` is an enforcement input, so a commit that edits
 # the helper runs the gates.
 #
-# This file is the only place a gate command is written. CI runs
-# `pre-commit run --all-files` rather than restating ruff, mypy, basedpyright and
-# jscpd, and `make lint` / `make typecheck` invoke hooks by id from here instead
+# This file is the only place a gate command is written. CI runs each hook by
+# id (`pre-commit run <id> --all-files`) rather than restating ruff, mypy,
+# basedpyright and jscpd, and `make lint` / `make typecheck` invoke hooks by id from here instead
 # of spelling out their own copies. The Makefile did not always: it carried a
 # second `ruff check crawlutron tests scripts` and a bare `mypy` that had already
 # drifted from these in both scope and interpreter, and nothing compared them,

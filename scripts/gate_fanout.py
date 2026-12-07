@@ -26,9 +26,17 @@ ENGINE_MODULE = "scripts.gate_fanout"
 #: A hook never names a path literal -- a move/landing scans by construction.
 SCAN_ROOTS_MARKER = "{{SCAN_ROOTS}}"
 
-#: Seconds a gate child may hold the run before its session is killed; the door
-#: exports the same default, and this fallback mirrors it so one fact has one value.
-WALL_SECONDS = float(os.environ.get("GATE_FANOUT_WALL_SECONDS", "420"))
+#: Seconds a gate child may hold the run before its session is killed.
+#: Read at CALL time: a test or a retried run may dial a different wall.
+WALL_ENV = "GATE_FANOUT_WALL_SECONDS"
+DEFAULT_WALL_TEXT = "420"
+#: Which gates this run may spawn: every gate (local fan-out) or only the
+#: requesting hook (a CI job runs exactly one hook in a fresh status dir).
+DISPATCH_ENV = "GATE_FANOUT_DISPATCH"
+CI_ENV = "GITHUB_ACTIONS"
+MODE_ALL = "all"
+MODE_OWN = "own"
+DISPATCH_MODES = frozenset({MODE_ALL, MODE_OWN})
 #: Any status artifact this old is a dead run's residue: discard it.
 STALE_SECONDS = 600.0
 #: Distinct failure modes — an agent must tell a crash from a wall kill.
@@ -38,6 +46,44 @@ FAIL_DIED = "CHILD_DIED"
 
 def _python() -> str:
     return str(SERVICE_ROOT / ".venv" / "bin" / "python")
+
+
+def _wall_seconds() -> float:
+    """The wall in force for this call; the door's 420s when nothing declares one."""
+    return float(os.environ.get(WALL_ENV, DEFAULT_WALL_TEXT))
+
+
+def _dispatch_mode() -> str:
+    """Resolve spawn scope: explicit env wins, then CI detection, then every gate.
+
+    A mode this engine cannot honour refuses instead of degrading to a full
+    fan-out, so a misspelling never spawns the roster by accident.
+    """
+    declared = os.environ.get(DISPATCH_ENV, "")
+    if declared:
+        if declared not in DISPATCH_MODES:
+            raise ValueError(
+                f"{DISPATCH_ENV}={declared!r} is not a dispatch mode: use one of {sorted(DISPATCH_MODES)}"
+            )
+        return declared
+    return MODE_OWN if os.environ.get(CI_ENV) else MODE_ALL
+
+
+def _requesting_hook(argv: list[str], gates: dict[str, list[str]]) -> str:
+    """argv[1] as a declared gate, or a refusal naming what is missing.
+
+    Own scope without a determinable hook would wait the whole wall for a child
+    that is never spawned, so that state is refused, never waited out.
+    """
+    if len(argv) < 2:
+        raise ValueError(
+            "no requesting hook supplied (argv[1]); a run is invoked as "
+            "'gate_fanout.py <hook id> -- <command>'"
+        )
+    hook_id = argv[1]
+    if hook_id not in gates:
+        raise ValueError(f"{hook_id!r} is not a declared gate (argv[1]); declared={sorted(gates)}")
+    return hook_id
 
 
 def _expand_scan_roots(argv: list[str]) -> list[str]:
@@ -170,6 +216,12 @@ def _spawn(hook_id: str, argv: list[str], status_dir: Path) -> None:
         pid_out.write(str(child.pid))
 
 
+def _kill_group(pid: int) -> None:
+    """Kill a child's process group, tolerating one already gone or not ours."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, 9)
+
+
 def _child_is_running(pidfile: Path) -> bool:
     """True when a live child of ours still owns this pidfile.
 
@@ -182,15 +234,17 @@ def _child_is_running(pidfile: Path) -> bool:
         return False
     if not _alive(pid):
         return False
-    if time.time() - pidfile.stat().st_mtime <= WALL_SECONDS:
+    if time.time() - pidfile.stat().st_mtime <= _wall_seconds():
         return True
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, 9)
+    _kill_group(pid)
     return False
 
 
-def _dispatch(status_dir: Path) -> None:
+def _dispatch(status_dir: Path, only: str | None = None) -> None:
+    """Spawn every gate without a verdict yet, or only ``only`` when scoped."""
     for hook_id, argv in _gate_argv().items():
+        if only is not None and hook_id != only:
+            continue
         if (status_dir / f"{hook_id}.rc").is_file():
             continue
         pidfile = status_dir / f"{hook_id}.pid"
@@ -220,7 +274,7 @@ def _diagnose(hook_id: str, status_dir: Path, reason: str, child_pid: str, elaps
     """A self-contained failure line: gate, mode, timing, pid, siblings."""
     return (
         f"gate fanout: {hook_id} {reason} "
-        f"elapsed={elapsed:.1f}s wall={WALL_SECONDS:.0f}s "
+        f"elapsed={elapsed:.1f}s wall={_wall_seconds():.0f}s "
         f"child_pid={child_pid or 'none'} "
         f"siblings=[{_sibling_states(status_dir, hook_id)}]"
     )
@@ -232,7 +286,7 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
     start = time.monotonic()
     child_pid = ""
     died = False
-    deadline = time.monotonic() + WALL_SECONDS
+    deadline = time.monotonic() + _wall_seconds()
     while time.monotonic() < deadline:
         if rc.is_file():
             # A torn read (child mid-write) surfaces as an empty file; a file
@@ -254,7 +308,7 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
             pid = int(pid_text)
             child_pid = pid_text
             if _alive(pid):
-                os.killpg(pid, 9)
+                _kill_group(pid)
         pidfile.unlink(missing_ok=True)
     reason = FAIL_DIED if died else FAIL_WALL
     elapsed = time.monotonic() - start
@@ -300,12 +354,24 @@ def main() -> int:
     if "__child__" in sys.argv:
         rest = sys.argv[sys.argv.index("__child__") + 1 :]
         return _child(rest[0], rest[1:])
-    hook_id = sys.argv[1]
+    try:
+        mode = _dispatch_mode()
+    except ValueError as refusal:
+        print(f"gate fanout: {refusal}", file=sys.stderr)
+        return 2
+    try:
+        hook_id = _requesting_hook(sys.argv, _gate_argv())
+    except ValueError as refusal:
+        print(f"gate fanout: mode={mode} refused: {refusal}", file=sys.stderr)
+        return 2
+    own = mode == MODE_OWN
+    if own:
+        print(f"gate fanout: mode={mode} scope={hook_id}", file=sys.stderr)
     status_dir = _status_dir()
     entry_start = time.time()
     _purge(status_dir, entry_start)
     try:
-        _dispatch(status_dir)
+        _dispatch(status_dir, only=hook_id if own else None)
         code = _wait_own(hook_id, status_dir)
         if code != 0:
             log = status_dir / f"{hook_id}.log"

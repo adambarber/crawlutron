@@ -138,14 +138,15 @@ def test_the_fanout_refuses_a_config_with_zero_gates(monkeypatch, tmp_path) -> N
         gate_fanout._gate_argv()
 
 
-def test_fanout_wall_report_names_the_gate_reason_and_timing() -> None:
+def test_fanout_wall_report_names_the_gate_reason_and_timing(monkeypatch) -> None:
     """Kill the ambiguous-message mutant: the wall report must name the gate,
     the distinct reason token, elapsed, wall limit and child pid."""
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "420")
     text = gate_fanout._diagnose("battery", gate_fanout.Path("/none"), gate_fanout.FAIL_WALL, "4242", 61.3)
     assert "battery" in text
     assert gate_fanout.FAIL_WALL in text
     assert "elapsed=61.3s" in text
-    assert f"wall={int(gate_fanout.WALL_SECONDS)}s" in text
+    assert "wall=420s" in text
     assert "child_pid=4242" in text
 
 
@@ -168,7 +169,7 @@ def test_fanout_distinguishes_child_death_from_wall(tmp_path, monkeypatch, capsy
     status.mkdir()
     (status / "battery.pid").write_text("4242")
     monkeypatch.setattr(gate_fanout, "_alive", lambda pid: False)
-    monkeypatch.setattr(gate_fanout, "WALL_SECONDS", 0.01)
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "0.01")
     code = gate_fanout._wait_own("battery", status)
     assert code == 1
     assert gate_fanout.FAIL_DIED in capsys.readouterr().err
@@ -181,7 +182,7 @@ def test_fanout_wall_kill_reports_wall_reason(tmp_path, monkeypatch, capsys) -> 
     (status / "battery.pid").write_text("4242")
     monkeypatch.setattr(gate_fanout, "_alive", lambda pid: True)
     monkeypatch.setattr(gate_fanout.os, "killpg", lambda pid, sig: None)
-    monkeypatch.setattr(gate_fanout, "WALL_SECONDS", 0.01)
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "0.01")
     code = gate_fanout._wait_own("battery", status)
     assert code == 1
     assert gate_fanout.FAIL_WALL in capsys.readouterr().err
@@ -197,7 +198,7 @@ def test_a_stale_pidfile_from_another_runner_is_not_a_hung_child(tmp_path, monke
     status.mkdir()
     pidfile = status / "mypy.pid"
     pidfile.write_text(str(2**31 - 1), encoding="utf-8")  # no such process
-    stale = time.time() - gate_fanout.WALL_SECONDS - 1
+    stale = time.time() - gate_fanout._wall_seconds() - 1
     os.utime(pidfile, (stale, stale))
 
     monkeypatch.setattr(gate_fanout, "_alive", lambda pid: True)  # stale but "live"
@@ -215,7 +216,7 @@ def test_a_foreign_pid_group_is_never_signalled(tmp_path, monkeypatch) -> None:
     status.mkdir()
     pidfile = status / "mypy.pid"
     pidfile.write_text("4242", encoding="utf-8")
-    stale = time.time() - gate_fanout.WALL_SECONDS - 1
+    stale = time.time() - gate_fanout._wall_seconds() - 1
     os.utime(pidfile, (stale, stale))
 
     signalled: list[int] = []
