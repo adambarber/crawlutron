@@ -7,6 +7,8 @@ terminal write raised re-raised out of ``resume_job`` behind a dead claim.
 from __future__ import annotations
 
 import asyncio
+import threading
+from contextlib import contextmanager
 
 import pytest
 
@@ -14,9 +16,10 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.service import job_lifecycle, job_runner
 from crawlutron.service.job_liveness import predecessor_still_running
+from crawlutron.storage import job_store_lease
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import StorageError, allow_on_loop
-from tests._clocks import HANG_GUARD_SECONDS, await_signalled
+from tests._clocks import HANG_GUARD_SECONDS, await_signalled, await_until
 from tests._job_harnesses import ScriptedExecute
 from tests._result_builders import GRAPH_ROOT, engine_result
 
@@ -328,3 +331,114 @@ async def test_a_resume_cancelled_during_its_claim_write_returns_the_row(job_sto
     assert claim is not None and claim[0] is None and claim[2] == JobStatus.PAUSED.value, (
         f"a cancellation after resume's claim CAS left {claim}"
     )
+
+
+def _seed_claim_door(job_store, door: str, token: str):
+    """The row each door starts from: unclaimed, renewed or paused."""
+    if door == "renew":
+        job = _paused_row(job_store)
+        with allow_on_loop():
+            assert job_store.set_status(
+                job.job_id,
+                JobStatus.RUNNING,
+                expected=JobStatus.PAUSED,
+                claimed_by=token,
+                claim_now=1000.0,
+            )
+        return job
+    if door == "resume":
+        return _paused_row(job_store)
+    return job_store.create(GRAPH_ROOT, CrawlPolicy())
+
+
+class _HeldWrite:
+    """Hold the first store write inside its transaction until released."""
+
+    def __init__(self, real_txn):
+        self._real = real_txn
+        self.mid = threading.Event()
+        self.release = threading.Event()
+        self.exited = threading.Event()
+        self._first = True
+
+    @contextmanager
+    def __call__(self, conn, owner="job_store_lease"):
+        with self._real(conn, owner=owner):
+            yield
+            if self._first:
+                self._first = False
+                self.mid.set()
+                self.release.wait()
+        self.exited.set()
+
+
+async def _await_claim_restored(job_store, job_id: str, restore: JobStatus) -> None:
+    """Poll after the write thread exited: the claim must be gone."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + HANG_GUARD_SECONDS
+    while True:
+        claim = await job_store.arunning_claim(job_id)
+        if claim is not None and claim[0] is None and claim[2] == restore.value:
+            return
+        assert loop.time() < deadline, f"the double-cancelled claim was not returned: {claim}"
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize(
+    ("door", "restore"),
+    [("claim", JobStatus.PENDING), ("renew", JobStatus.PAUSED), ("resume", JobStatus.PAUSED)],
+)
+async def test_a_double_cancel_mid_claim_write_still_returns_the_row(
+    job_store, monkeypatch, caplog, door, restore
+):
+    """The handler survives a second cancel: the shielded CAS restores the row.
+
+    The write thread is held inside its transaction across both cancels; the verdict
+    is read only after that thread exits.
+    """
+    token = "resume-owner"
+    job = _seed_claim_door(job_store, door, token)
+    held = _HeldWrite(job_store_lease.txn_write)
+    monkeypatch.setattr(job_store_lease, "txn_write", held)
+    second_write_started = threading.Event()
+    after_cancel = threading.Event()
+    real_sync = job_store.set_status
+
+    def _second_write_then_run(*args, **kwargs):
+        if after_cancel.is_set():
+            second_write_started.set()
+        return real_sync(*args, **kwargs)
+
+    monkeypatch.setattr(job_store, "set_status", _second_write_then_run)
+    settings = CrawlerSettings.from_mapping({})
+    task: asyncio.Task[object]
+    if door == "resume":
+        task = asyncio.create_task(job_runner.resume_job(job.job_id, job_store, settings, asyncio.Event()))
+    else:
+        task = asyncio.create_task(
+            job_runner.run_job(
+                job.job_id,
+                job_store,
+                settings,
+                asyncio.Event(),
+                preclaimed=door == "renew",
+                claim_token=token if door == "renew" else None,
+            )
+        )
+    await await_until(held.mid.is_set, "the claim write to reach its commit")
+    try:
+        with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
+            task.cancel()
+            after_cancel.set()
+            await await_until(second_write_started.is_set, "the hand-back write to start")
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    finally:
+        task.cancel()
+        held.release.set()
+    assert any("claim_hand_back_await_cancelled" in r.message for r in caplog.records), (
+        "the second cancel must be absorbed and named, not replace the original"
+    )
+    await await_until(held.exited.is_set, "the claim write thread to exit")
+    await _await_claim_restored(job_store, job.job_id, restore)

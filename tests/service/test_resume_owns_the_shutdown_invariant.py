@@ -117,8 +117,8 @@ class TestResumeOwnsTheShutdownInvariant:
         finally:
             store.close()
 
-    async def test_a_lost_hand_back_is_named_by_the_runner(self, tmp_path, monkeypatch, caplog):
-        """Kills the mutant that drops the hand-back CAS result."""
+    async def test_a_benign_hand_back_loss_by_the_runner_is_not_named(self, tmp_path, monkeypatch, caplog):
+        """Kills the mutant that warns when another claimant legitimately owns the row."""
         store = make_job_store(tmp_path)
         job = _pending_row(store)
         shutdown = asyncio.Event()
@@ -141,16 +141,14 @@ class TestResumeOwnsTheShutdownInvariant:
             with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
                 task = job_runner.start_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)
                 await task
-            assert any("claim_hand_back_incomplete" in r.message for r in caplog.records), (
-                "a hand-back that lost its CAS must be named, not silently dropped"
-            )
+            assert not [r for r in caplog.records if "claim_hand_back_incomplete" in r.message]
             claim = await store.arunning_claim(job.job_id)
             assert claim is not None and claim[0] == "thief"
         finally:
             store.close()
 
-    async def test_a_lost_resume_hand_back_is_named(self, tmp_path, caplog):
-        """Kills the mutant that discards the hand-back CAS result."""
+    async def test_a_benign_resume_hand_back_loss_is_not_named(self, tmp_path, caplog):
+        """Kills the mutant that warns when another owner legitimately holds the row."""
         store = make_job_store(tmp_path)
         job = _paused_row(store)
         with allow_on_loop():
@@ -164,9 +162,31 @@ class TestResumeOwnsTheShutdownInvariant:
         try:
             with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
                 reverted = await revert_to_paused(store, job.job_id, "not-the-owner")
+            assert reverted is True
+            assert not [r for r in caplog.records if "claim_hand_back_incomplete" in r.message]
+        finally:
+            store.close()
+
+    async def test_a_stranded_resume_hand_back_is_named(self, tmp_path, caplog):
+        """Kills the mutant that stays quiet when the row still names the abandoned claim."""
+        store = make_job_store(tmp_path)
+        job = _paused_row(store)
+        token = "abandoning-owner"
+        with allow_on_loop():
+            assert store.set_status(
+                job.job_id,
+                JobStatus.RUNNING,
+                expected=JobStatus.PAUSED,
+                claimed_by=token,
+                claim_now=1000.0,
+            )
+            assert store.delete(job.job_id)
+        try:
+            with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
+                reverted = await revert_to_paused(store, job.job_id, token)
             assert reverted is False
             assert any("claim_hand_back_incomplete" in r.message for r in caplog.records), (
-                "a hand-back that lost its CAS must be named, not silently dropped"
+                "a hand-back that still owns the row must be named, not silently dropped"
             )
         finally:
             store.close()

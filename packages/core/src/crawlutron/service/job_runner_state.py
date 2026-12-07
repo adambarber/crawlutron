@@ -7,7 +7,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import replace
 
-from crawlutron.service.job_liveness import hand_back_claim, hand_back_if_owned
+from crawlutron.service.job_liveness import hand_back_claim, return_claim
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStatus, JobStore
 
 
@@ -45,7 +45,7 @@ async def load_and_claim(
     except BaseException:
         # The claim write is thread-offloaded: a cancellation can land after it
         # committed, so return the row before the cancel propagates.
-        await hand_back_if_owned(job_store, job_id, claim_token, restore)
+        await return_claim(job_store, job_id, claim_token, restore)
         raise
     if shutdown_event.is_set():
         # The check and the claim are separated by awaits, so shutdown can land

@@ -51,33 +51,51 @@ async def retire_predecessor(old: asyncio.Task, grace_seconds: float) -> bool:
     return True
 
 
+async def _hand_back_write(job_store: JobStore, job_id: str, token: str, restore: JobStatus) -> bool:
+    """CAS the claim back; a lost CAS is benign unless the row still names us."""
+    handed_back = await job_store.aset_status(
+        job_id,
+        restore,
+        expected=JobStatus.RUNNING,
+        claimed_by=token,
+        require_owner=True,
+        clear_claim=True,
+    )
+    if handed_back:
+        return True
+    claim = await job_store.arunning_claim(job_id)
+    return claim is None or claim[0] != token
+
+
 def _log_hand_back(job_id: str, restore: JobStatus, future: asyncio.Future) -> None:
-    """Name a hand-back that lost its CAS or failed after the caller was cancelled."""
+    """Name a hand-back that lost its claim or failed after the caller was cancelled."""
     if not (not future.cancelled() and future.exception() is None and future.result()):
         logger.warning("claim_hand_back_incomplete", extra={"job_id": job_id, "restore": restore.value})
 
 
 async def hand_back_claim(job_store: JobStore, job_id: str, token: str, restore: JobStatus) -> bool:
-    """Give an owned claim back as ``restore``; a cancellation cannot abort the write."""
-    handed_back = await shielded_with_naming(
-        job_store.aset_status(
-            job_id,
-            restore,
-            expected=JobStatus.RUNNING,
-            claimed_by=token,
-            require_owner=True,
-            clear_claim=True,
-        ),
+    """Give an owned claim back as ``restore``; a cancellation cannot abort the write.
+
+    The CAS is attempted unconditionally so it is ordered behind any in-flight
+    claim write; only a lost CAS re-reads, to tell a strand from a benign loss.
+    """
+    return await shielded_with_naming(
+        _hand_back_write(job_store, job_id, token, restore),
         lambda future: _log_hand_back(job_id, restore, future),
     )
-    return bool(handed_back)
 
 
-async def hand_back_if_owned(job_store: JobStore, job_id: str, token: str, restore: JobStatus) -> None:
-    """Return a claim a cancellation committed but abandoned; never another's."""
-    claim = await job_store.arunning_claim(job_id)
-    if claim is not None and claim[0] == token:
+async def return_claim(job_store: JobStore, job_id: str, token: str, restore: JobStatus) -> None:
+    """Hand a claim back after an escape: a second cancel never replaces the original."""
+    try:
         await hand_back_claim(job_store, job_id, token, restore)
+    except asyncio.CancelledError:
+        logger.warning("claim_hand_back_await_cancelled", extra={"job_id": job_id})
+    except Exception as error:
+        logger.warning(
+            "claim_hand_back_failed",
+            extra={"job_id": job_id, "error": type(error).__name__},
+        )
 
 
 async def claim_for_resume(job_store: JobStore, job_id: str, token: str, claim_seconds: float) -> str:
@@ -94,7 +112,7 @@ async def claim_for_resume(job_store: JobStore, job_id: str, token: str, claim_s
             return "ok"
         return "missing" if await job_store.aload(job_id) is None else "conflict"
     except BaseException:
-        await hand_back_if_owned(job_store, job_id, token, JobStatus.PAUSED)
+        await return_claim(job_store, job_id, token, JobStatus.PAUSED)
         raise
 
 
