@@ -45,7 +45,6 @@ from crawlutron_admit import (
 from crawlutron_admit.gauge import ResourceGauge as KernelResourceGauge
 from crawlutron_admit.sensing.pressure_gates import CpuGate, ResourceGate
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
-from crawlutron_admit.sensing.pressure_probes import LoopLagProbe
 
 register_capacity_sensing()
 
@@ -54,7 +53,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CpuGate",
-    "LoopLagProbe",
     "ResourceGate",
     "build_admission_gate",
     "default_executor_workers",

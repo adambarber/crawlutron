@@ -103,10 +103,9 @@ def test_pressure_sizing_does_not_re_export_the_kernel_probes():
     """The sizing seam exposes its own doors only; the probes belong to the kernel."""
     from crawlutron.runtime import pressure_sizing
 
-    assert not hasattr(pressure_sizing, "read_cpu_quota")
-    assert not hasattr(pressure_sizing, "read_cpu_usage_seconds")
-    assert "read_cpu_quota" not in pressure_sizing.__all__
-    assert "read_cpu_usage_seconds" not in pressure_sizing.__all__
+    for symbol in ("read_cpu_quota", "read_cpu_usage_seconds", "LoopLagProbe"):
+        assert symbol not in pressure_sizing.__all__
+        assert not hasattr(pressure_sizing, symbol)
 
 
 @pytest.mark.parametrize(

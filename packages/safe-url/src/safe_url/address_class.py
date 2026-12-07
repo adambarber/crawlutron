@@ -72,7 +72,7 @@ def _resolver_numeric_ipv4(host: str) -> int | None:
     rejects bare integers, hex and short dotted quads that resolvers accept, so the
     packed value is classified itself. Returns the 32-bit value, or None when not a numeric form.
     """
-    if not host or any(c not in "0123456789abcdefxABCDEF." for c in host):
+    if not host or any(c not in "0123456789abcdefxXABCDEF." for c in host):
         return None
     if "." not in host:
         value = _resolver_numeric_part(host)
@@ -157,6 +157,7 @@ def classify(host: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> Addre
         return AddressClass.CGNAT
     if isinstance(classified, ipaddress.IPv6Address) and classified in _IPV6_UNIQUE_LOCAL_NETWORK:
         return AddressClass.UNIQUE_LOCAL
+    # NAT64 is never local: its embedded IPv4 is reached only through a translator.
     if isinstance(classified, ipaddress.IPv6Address) and any(
         classified in network for network in _NAT64_NETWORKS
     ):

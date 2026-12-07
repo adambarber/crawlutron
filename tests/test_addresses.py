@@ -12,7 +12,7 @@ from safe_url.address_class import AddressClass, classify, is_loopback_bind
 # One representative per class. Order matters: the classifier returns the first match, so this table doubles
 # as the precedence document.
 BY_CLASS = [
-    (AddressClass.LOOPBACK, ["127.0.0.1", "127.0.0.53", "::1"]),
+    (AddressClass.LOOPBACK, ["127.0.0.1", "127.0.0.53", "::1", "0X7F000001"]),
     (AddressClass.PRIVATE, ["10.0.0.1", "172.16.0.1", "192.168.1.1"]),
     (AddressClass.LINK_LOCAL, ["169.254.1.1", "fe80::1"]),
     (AddressClass.CGNAT, ["100.64.0.1"]),

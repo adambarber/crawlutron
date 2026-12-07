@@ -430,7 +430,6 @@ graph LR
     runtime_pressure_sizing --> gauge
     runtime_pressure_sizing --> sensing_pressure_gates
     runtime_pressure_sizing --> sensing_pressure_memory
-    runtime_pressure_sizing --> sensing_pressure_probes
     runtime_process_state --> process_state
     runtime_readiness_state --> config_env
     runtime_readiness_state --> runtime_metrics
