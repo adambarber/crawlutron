@@ -13,10 +13,10 @@
 **A self-hosted, policy-driven web crawler for teams that need the results, the
 reasons for them, and the egress — all in their own hands.**
 
-Point it at public URLs and it returns bounded, classified crawl results:
-policy-driven fetching, rendering in a real Firefox when a page needs it,
-deterministic text extraction, and one machine-readable contract, behind a
-per-caller security boundary you own.
+Point it at public URLs and it returns bounded, classified crawl results.
+Fetching follows your policy, pages that need a browser get a real Firefox,
+extraction is deterministic, and the whole surface speaks one machine-readable
+contract behind a per-caller security boundary you own.
 
 It runs on a simple principle: when a site says no, crawlutron records exactly
 what happened and hands it back. Every terminal outcome is a classification the
@@ -64,7 +64,8 @@ headless with no extra volumes or environment. The same manifest is mirrored to
 Docker Hub, so `docker pull docker.io/adambarber135/crawlutron:latest` is
 interchangeable with the ghcr reference above.
 
-The `200` response is a unified envelope. Trimmed to its top-level fields:
+The `200` response is one unified envelope. Here it is trimmed to its top-level
+fields:
 
 ```json
 {
@@ -141,19 +142,18 @@ readable only under that key, and key issuance/revocation is operator-gated
 (`CRAWLUTRON_KEY_ADMIN_TOKEN` via `/v1/keys`). Keyless requests use bounded
 default quotas as the shared anonymous identity, not as an authenticated tenant.
 
-Key verification is rate-limited (#653): five consecutive failed verifications
-from the same presented credential trip a 60-second cooldown that refuses
-further attempts with `429 key_verify_throttled` before the PBKDF2 derivation
-runs again, so the expensive pre-auth hash cannot be invoked for free in a loop.
-Buckets key on a hash of the full presented secret (#675), so garbage under
-another caller's key id cannot lock the rightful owner out. Anonymous surface
-metering keys on the remote address the ASGI transport reports (`client.host`):
-behind a reverse proxy every request shares the proxy's address and its one
-bucket — when fronting the service with a proxy, run metering at the proxy or
-deploy as a single-tenant front.
+Key verification is rate-limited (#653): five consecutive failures with the
+same presented credential trip a 60-second cooldown, and further attempts get
+`429 key_verify_throttled` before the PBKDF2 derivation runs again, so the
+expensive pre-auth hash cannot be hammered for free. Buckets key on a hash of
+the full presented secret (#675), so garbage sent under another caller's key id
+cannot lock the rightful owner out. Anonymous metering keys on the address the
+ASGI transport reports (`client.host`): behind a reverse proxy every request
+shares the proxy's address and its one bucket, so when you front the service
+with a proxy, meter at the proxy or deploy it as a single-tenant front.
 
-Expose it beyond localhost only behind a transport-auth reverse proxy with
-appropriate access controls. Built-in per-caller auth (`/v1/keys`) is the caller
+Go beyond localhost only behind a reverse proxy that handles transport auth
+and access control. The built-in per-caller auth (`/v1/keys`) is the caller
 security boundary; the proxy is transport hardening (TLS termination, header
 stripping, request-id logging), not a substitute for it.
 
@@ -340,12 +340,12 @@ transport status.
   memory/CPU ceiling and throttles recursive-batch dispatch to ride at the
   targets instead of OOMing or tripping the kernel CPU throttle. No operator
   tuning is required.
-- **HTTP-aware admission (item 7)**: browser pages are the memory hog (one
-  ≈700 MiB (≈600–900 MiB RSS) browser process each). The admission kernel gives
-  the HTTP lane a `RideCpuWhenFree(0.5)` scale: when CPU headroom exceeds 50%,
-  cheap HTTP work rides the CPU-implied rate instead of being dragged down by
-  memory held by browser processes. The browser lane keeps the conservative
-  combined memory+CPU gate, and both lanes stay inside their derived ceilings.
+- **HTTP-aware admission**: each browser page is a ≈700 MiB process (≈600–900 MiB
+  RSS), so browser work is gated by memory as much as CPU. The admission kernel
+  gives the HTTP lane a `RideCpuWhenFree(0.5)` scale: above 50% CPU headroom,
+  cheap HTTP work rides the CPU-implied rate instead of waiting behind memory
+  held by browsers. The browser lane keeps the conservative combined
+  memory+CPU gate, and both lanes stay inside their derived ceilings.
 
 ## Web search
 
@@ -454,7 +454,7 @@ hostnames (`_policy_host_entry` in
 `packages/safe-url/src/safe_url/host_policy.py` parses each value via
 `urlparse(...).hostname`); a port in a config value is stripped during
 normalization and never matched — an entry is a hostname, not a `host:port` pair.
-A denied host wins over an allowed host, while an empty allowlist permits every
+A denied host wins over an allowed host, and an empty allowlist permits every
 otherwise-valid public host.
 
 > The container's production command also reads `CRAWLUTRON_WORKERS` (uvicorn
@@ -470,21 +470,21 @@ otherwise-valid public host.
 
 ## Security residuals and environment escape hatches
 
-Two residual weaknesses are known and accepted, with the assumption that guards
-them stated:
+Two residual weaknesses are known and accepted; each one states the assumption
+that guards it:
 
 - **S4 — credential origins ride the egress guard.** Credential origins pass the
   same SSRF egress check as crawl targets: a private/loopback credential origin
   requires `CRAWLUTRON_ALLOW_PRIVATE_TARGETS=1`.
 - **S5 — caller key secrets are verified with salted PBKDF2-SHA256.** Issued
-  secrets are `ck_<key_id>.<body>` where the body is `secrets.token_urlsafe(32)`
-  (256-bit entropy). At rest the key row stores a salted PBKDF2-SHA256 digest
-  (210,000 iterations, per-key 16-byte salt,
-  `packages/core/src/crawlutron/storage/caller_key_store.py`); verification is one
-  primary-key lookup plus one PBKDF2 run, with a miss burning the same derivation
-  against a fixed dummy digest so timing is uniform. Residual: entropy of the
-  secret, not the KDF, is the real guard; do not reuse this pattern for
-  human-chosen secrets.
+  secrets are `ck_<key_id>.<body>`, the body from `secrets.token_urlsafe(32)`
+  (256-bit entropy). At rest only a salted digest is stored (210,000 iterations,
+  per-key 16-byte salt,
+  `packages/core/src/crawlutron/storage/caller_key_store.py`). Verification is
+  one primary-key lookup plus one PBKDF2 run, and a miss burns the same
+  derivation against a fixed dummy digest so timing is uniform. The residual:
+  the secret's entropy, not the KDF, is the real guard; do not reuse this
+  pattern for human-chosen secrets.
 
 ### Dangerous environment escape hatches
 
@@ -620,8 +620,8 @@ PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations r
 
 ## Testing
 
-Behavior tests run against the real stack (a local `http.server`, a real Camoufox
-browser, and real fixtures — no mocks). Use the workspace venv:
+Behavior tests run against the real stack: a local `http.server`, a real
+Camoufox browser, real fixtures. No mocks. Use the workspace venv:
 
 ```bash
 uv sync --extra dev
@@ -639,66 +639,6 @@ The manual test plan lives at
 [`docs/references/crawlutron-manual-test-plan.md`](docs/references/crawlutron-manual-test-plan.md)
 and the agent integration contract at
 [`docs/references/crawlutron-agent-contract.md`](docs/references/crawlutron-agent-contract.md).
-
-## Project layout
-
-<!-- generated by `.venv/bin/python -m scripts.gen_project_layout --render` from the uv workspace manifest -->
-
-```
-.  # repository root (clone of crawlutron)
-├── apps/cli/src/crawlutron_cli/  # the crawlutron command line: thin HTTP client for the service
-├── apps/mcp/src/crawlutron_mcp_app/  # the MCP app wheel: stdio server, client of the service
-├── apps/service/src/crawlutron_service/  # the crawlutron-service entrypoint: how the service runs
-├── packages/core/src/crawlutron/  # core engine: admission kernel, models, transport, storage, service
-├── packages/crawlutron-admit/src/crawlutron_admit/  # resource-admission sensing (cgroup/RAM pressure)
-├── packages/extract/src/crawlutron_extract/  # bounded text shaping (no network, no storage)
-├── packages/mcp/src/crawlutron_mcp/  # MCP protocol endpoint library
-├── packages/rest/src/crawlutron_rest/  # REST facade: FastAPI app + routers
-├── packages/safe-url/src/safe_url/  # URL admission, host policy, SSRF classification
-├── packages/sdk/src/crawlutron_sdk/  # client SDK mirroring the REST wire surface
-├── .dockerignore  # paths excluded from the Docker build context
-├── .gitattributes  # declares no attributes; points at the generated-docs renderer
-├── .dockerseed  # alternate Docker image build entrypoint
-├── .env.example  # template for local environment variables
-├── .github/  # CI, CodeQL and the repo's own workflow gates
-├── .gitignore  # paths excluded from git tracking
-├── .gitleaksignore  # secret-scan allowlist for the gate
-├── .jscpd.json  # code clone detector configuration
-├── .pre-commit-config.yaml  # the gate chain every commit runs through scripts/gate_fanout
-├── .python-version  # pinned Python interpreter for uv
-├── .release-please-manifest.json  # release-please version manifest
-├── AGENTS.md.example  # agent operating conventions template
-├── CHANGELOG-legacy.md  # pre-release-please change history
-├── CHANGELOG.md  # release-please generated change history
-├── CODE_OF_CONDUCT.md  # contributor conduct covenant
-├── CONTRIBUTING.md  # how to contribute to the project
-├── codecov.yml  # coverage reporting configuration
-├── coverage-floors.json  # per-package coverage floors enforced by the gate
-├── docker-compose.dev.yml  # development local stack
-├── docker-compose.egress.yml  # egress-controlled local stack
-├── docker-compose.test.yml  # test-run local stack
-├── docker-compose.yml  # standalone local stack (loopback-only)
-├── docs/  # architecture reviews and reference material (docs/references/)
-├── FUNDING.md  # project funding and sponsorship links
-├── GOVERNANCE.md  # project governance and decision-making
-├── hardstand.toml  # hardstand workspace and gate configuration
-├── LICENSE  # project license text
-├── Makefile  # gates and convenience targets mirroring scripts/run-tests.sh
-├── mypy.ini  # static type checker configuration
-├── NOTICE  # third-party notices and attributions
-├── pyproject.toml  # workspace manifest: members, shared deps, uv.lock pins every pin
-├── pyrightconfig.json  # basedpyright type checker configuration
-├── pytest.ini  # pytest configuration and randomisation defaults
-├── README.md  # project overview and user-facing documentation
-├── release-please-config.json  # release-please release configuration
-├── scripts/  # gate implementations and release helpers
-├── SECURITY.md  # security policy and disclosure process
-├── SUPPORT.md  # support channels and getting help
-├── tests/  # behavior tests (real HTTP + real Camoufox, no mocks)
-├── utils  # shared path and test helper modules
-├── uv.lock  # frozen transitive dependency graph + hashes
-└── uvicorn-log-config.json  # uvicorn access/error logging configuration
-```
 
 ## License
 

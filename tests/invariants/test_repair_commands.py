@@ -150,7 +150,9 @@ def test_the_repair_gate_bites_a_generator_that_rewrites_its_document(tmp_path: 
         doc.write_text("rewritten\n", encoding="utf-8")
         return 0
 
-    offenders = generator_offenders("fake.gen", writing, "doc.md", doc, verdict_for("README.md"))
+    offenders = generator_offenders(
+        "fake.gen", writing, "doc.md", doc, verdict_for("docs/architecture-ssrf.md")
+    )
     assert offenders == ["-m fake.gen wrote doc.md in compare mode"], offenders
 
     def touching(argv: list[str]) -> int:
@@ -158,7 +160,9 @@ def test_the_repair_gate_bites_a_generator_that_rewrites_its_document(tmp_path: 
         doc.write_text(doc.read_text(encoding="utf-8"), encoding="utf-8")
         return 0
 
-    touched = generator_offenders("fake.gen", touching, "doc.md", doc, verdict_for("README.md"))
+    touched = generator_offenders(
+        "fake.gen", touching, "doc.md", doc, verdict_for("docs/architecture-ssrf.md")
+    )
     assert touched == ["-m fake.gen wrote doc.md in compare mode"], touched
 
 
@@ -172,14 +176,17 @@ def test_the_repair_gate_stays_quiet_when_a_generator_only_prints(tmp_path: path
         print("doc.md matches the generated live inventory")
         return 0
 
-    assert generator_offenders("fake.gen", printing, "doc.md", doc, verdict_for("README.md")) == []
+    assert (
+        generator_offenders("fake.gen", printing, "doc.md", doc, verdict_for("docs/architecture-ssrf.md"))
+        == []
+    )
 
 
 def test_the_repair_gate_bites_a_generator_that_reports_drift_then_exits_zero(tmp_path) -> None:
     """A run that prints its drift verdict and still exits 0 must not read as clean."""
     doc = tmp_path / "doc.md"
     doc.write_text("generated\n", encoding="utf-8")
-    verdict = verdict_for("README.md")
+    verdict = verdict_for("docs/architecture-ssrf.md")
 
     def drifting(argv: list[str]) -> int:
         del argv
@@ -203,7 +210,7 @@ def test_the_repair_gate_reads_each_generators_own_verdict(tmp_path: pathlib.Pat
         return 1
 
     expected = f"-m fake.gen: non-zero exit without its drift verdict - gate-exemption-live.md: {inventory}"
-    layout = verdict_for("README.md")
+    layout = verdict_for("docs/architecture-ssrf.md")
     assert generator_offenders("fake.gen", exempting, "doc.md", doc, layout) == [expected]
     assert (
         generator_offenders("fake.gen", exempting, "doc.md", doc, verdict_for("docs/gate-exemption-live.md"))
@@ -224,7 +231,7 @@ def test_the_repair_gate_tells_a_crash_from_a_verdict_less_exit(tmp_path: pathli
         del argv
         return 2
 
-    verdict = verdict_for("README.md")
+    verdict = verdict_for("docs/architecture-ssrf.md")
     assert generator_offenders("fake.gen", crashing, "doc.md", doc, verdict) == [
         "-m fake.gen: crash - ValueError: boom"
     ]
