@@ -1,4 +1,4 @@
-"""Discovery matches a slash pattern the way its git branch lists it, at any depth.
+"""``**`` crosses directories; ``*`` stays within one segment, at any depth.
 
 ``Path.match`` treats ``*`` as one segment, so the walk filter silently lost nested files
 that ``git ls-files`` listed -- the shell surface went blind below ``scripts/`` (#2009).
@@ -41,6 +41,18 @@ def test_the_recursive_pattern_reaches_every_depth(tmp_path: Path) -> None:
         "scripts/tools/deeper/run.sh",
         "scripts/tools/nested.sh",
     ]
+
+
+def test_a_leading_recursive_pattern_crosses_directories(tmp_path: Path) -> None:
+    """Kills the trailing-only mutant: ``**`` ahead of the name still reaches two deep."""
+    root = _tree(tmp_path)
+    assert _relative(root, discovered_files(root, "**/nested.sh")) == ["scripts/tools/nested.sh"]
+
+
+def test_a_medial_recursive_pattern_crosses_directories(tmp_path: Path) -> None:
+    """Kills the trailing-only mutant: ``**`` between segments still reaches two deep."""
+    root = _tree(tmp_path)
+    assert _relative(root, discovered_files(root, "scripts/**/run.sh")) == ["scripts/tools/deeper/run.sh"]
 
 
 def test_a_single_star_stays_inside_its_segment(tmp_path: Path) -> None:
