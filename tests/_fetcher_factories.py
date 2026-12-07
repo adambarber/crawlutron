@@ -5,8 +5,9 @@ import door for a fetch double is ``tests._fetch_doubles`` (#314, 3.3)."""
 
 from __future__ import annotations
 
+import itertools
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 import pytest
@@ -76,11 +77,40 @@ def reserved_loopback_socket() -> socket.socket:
     return sock
 
 
-def reserved_refusal_socket() -> socket.socket:
-    """A live UDP-bound loopback socket owning a port whose TCP dial is refused."""
+def _udp_guard_on(port: int) -> socket.socket:
+    """A UDP loopback guard on ``port`` (0 = any), still owned by the caller."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("127.0.0.1", 0))
+    sock.bind(("127.0.0.1", port))
     return sock
+
+
+def _tcp_side_is_free(port: int) -> bool:
+    """Can a TCP rival bind ``port``? Only then is the dial refused, not answered."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", port))
+    except OSError:
+        return False
+    finally:
+        probe.close()
+    return True
+
+
+def reserved_refusal_socket(candidates: Iterable[int] = ()) -> socket.socket:
+    """A UDP loopback guard on a TCP-free port: the dial is refused, never answered.
+
+    ``candidates`` are tried before fresh ports, so a test can hand in a
+    TCP-occupied one and prove the retry skips it; that port is never returned.
+    """
+    for port in itertools.chain(candidates, itertools.repeat(0, 100)):
+        try:
+            sock = _udp_guard_on(port)
+        except OSError:
+            continue
+        if _tcp_side_is_free(int(sock.getsockname()[1])):
+            return sock
+        sock.close()
+    raise OSError("no TCP-free loopback port for a refusal guard")
 
 
 async def invoke_http_strategy(

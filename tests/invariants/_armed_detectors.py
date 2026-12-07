@@ -216,19 +216,19 @@ def hand_rolled_detectors() -> tuple[ArmedHandRolled, ...]:
             ("public-target", "test_registry_targets.py", "public_target_offenders", "public-target"),
             (
                 "lifecycle-spawn",
-                "test_no_unmediated_lifecycle.py",
+                "_lifecycle_census.py",
                 "_spawn_offenders",
                 "lifecycle-tree",
             ),
             (
                 "lifecycle-retire",
-                "test_no_unmediated_lifecycle.py",
+                "_lifecycle_census.py",
                 "_retire_offenders",
                 "lifecycle-tree",
             ),
             (
                 "lifecycle-substitution",
-                "test_no_unmediated_lifecycle.py",
+                "_lifecycle_census.py",
                 "_substitution_offenders",
                 "lifecycle-tree",
             ),
