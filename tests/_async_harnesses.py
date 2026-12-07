@@ -5,7 +5,7 @@ webhook sink); the sink is process-global, so clearing and draining are its."""
 
 import asyncio
 import contextlib
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
+from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from dataclasses import dataclass
 
 import pytest
@@ -14,6 +14,7 @@ from httpx import ASGITransport, AsyncClient
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.storage.safe_db import allow_on_loop
+from crawlutron_admit.task_scope import Grace
 from tests._timing_harnesses import await_until
 
 
@@ -62,74 +63,117 @@ async def crawl_api(async_client, base_url) -> AsyncGenerator[CrawlApi]:
         await _drain_running_crawls()
 
 
-async def _wait_rows_land(acting: Callable[[], Awaitable[list[str]]], guard: float) -> None:
-    """Poll the store until no row is acting, bounded by the guard."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + guard
-    while True:
-        still_acting = await acting()
-        if not still_acting or loop.time() >= deadline:
-            return
-        await asyncio.sleep(0)
+#: The window the whole drain spends retiring the tasks its row writes cannot stop.
+DRAIN_RETIRE_SECONDS = 2.0
+
+#: The most one governed stop may take out of the retire window, and the least that
+#: may be spent once it is nearly gone: a refusal arriving sooner does not empty it.
+_MAX_STOP_SECONDS = 0.25
+_MIN_STOP_SECONDS = 0.05
+
+#: The part of the retire window held back for the fallthrough, so a door that refuses
+#: everything cannot spend the whole window and leave no cancel for the task itself.
+_SETTLE_RESERVE_SECONDS = 0.5
 
 
-async def _drain_running_crawls(*, guard: float = 10.0) -> None:
-    """Wait for active jobs, then retire their tasks through the door.
+async def _drain_running_crawls() -> None:
+    """Write every terminal row for the crawls still standing, then retire their tasks.
 
-    A status write alone leaves the crawl's connections running into teardown.
+    The failure is aggregated over the whole drain and raised only after every backstop
+    write, so one stuck crawl cannot strand its siblings in the next test's quota.
     """
     import asyncio
 
-    from crawlutron.service import job_lifecycle
     from crawlutron.storage.job_store import TERMINAL_STATUSES, JobStatus
-    from crawlutron_admit import Count, Duration
-    from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
     from tests._app_factory import service_app
 
     job_store = service_app().state.job_store
     terminal_codes = {status.value for status in TERMINAL_STATUSES}
-    grace = Grace(0.05)
-    budget = 1.0
 
     async def acting() -> list[str]:
         # ``list_jobs`` is the status view, not the state, so this reads the row dict rather than
         # materialising every result payload to ask a question about the status column.
         return [row["job_id"] for row in await job_store.alist_jobs() if row["status"] not in terminal_codes]
 
-    # On guard expiry the backstop below cancels, and a survivor raises naming itself.
-    await _wait_rows_land(acting, guard)
-
     # A stale row bleeds into the next test's quota, so the terminal write stays
-    # as a backstop; the task itself is cancelled and awaited through the door.
-    open_statuses = frozenset({JobStatus.PENDING, JobStatus.RUNNING})
+    # as a backstop; the task itself is retired through the door before the next row.
+    pending = frozenset({JobStatus.PENDING, JobStatus.RUNNING})
     clock = asyncio.get_running_loop().time
-    attempted = await acting()
-    for job_id in attempted:
-        deadline = clock() + budget
-        while clock() < deadline:
-            owned = job_lifecycle.tracked_task(job_id)
-            if owned is None:
-                break
-            scope = TaskScope.process(
-                registry=NamedRegistry("test:crawl-drain", Count(1), Duration(0.25)),
-                grace=grace,
-            )
-            try:
-                await scope.stop(scope.adopt(owned), grace)
-            except ScopeRefused:
-                # A task swallowing one cancellation past the grace gets a
-                # fresh handle and another bounded stop within the budget.
-                continue
-            break
+    deadline = clock() + DRAIN_RETIRE_SECONDS
+    outlived: list[str] = []
+    for job_id in await acting():
+        failure = await _retire_tracked_task(job_id, clock=clock, deadline=deadline)
+        if failure is not None:
+            outlived.append(failure)
         with allow_on_loop():
-            job_store.set_status(job_id, JobStatus.CANCELLED, expected=open_statuses)
+            job_store.set_status(job_id, JobStatus.CANCELLED, expected=pending)
+    if outlived:
+        raise AssertionError(
+            f"crawl task(s) outlived the drain's {DRAIN_RETIRE_SECONDS}s retire window: {', '.join(outlived)}"
+        )
 
-    stragglers = sorted(
-        set(await acting())
-        | {job_id for job_id in attempted if job_lifecycle.tracked_task(job_id) is not None}
-    )
-    if stragglers:
-        raise AssertionError(f"_drain_running_crawls: crawls survived drain and cancel: {stragglers}")
+
+async def _retire_tracked_task(job_id: str, *, clock: Callable[[], float], deadline: float) -> str | None:
+    """Retire one tracked crawl task; name it instead when it outlives the window.
+
+    A governed stop is retried while the window allows it; once the window closes, the
+    tracked-task door drops the task, bounded by the time left (#1492 review).
+    """
+    import asyncio
+
+    from crawlutron.service import job_lifecycle
+    from crawlutron_admit import Count, Duration
+    from crawlutron_admit.task_scope import NamedRegistry, ScopeRefused, TaskScope
+
+    what = f"crawl task for {job_id}"
+    while clock() < deadline - _SETTLE_RESERVE_SECONDS:
+        owned = job_lifecycle.tracked_task(job_id)
+        if owned is None:
+            return None
+        stop_budget = min(_MAX_STOP_SECONDS, max(_MIN_STOP_SECONDS, deadline - clock()))
+        stop_grace = Grace(stop_budget)
+        scope = TaskScope.process(
+            registry=NamedRegistry("test:crawl-drain", Count(1), Duration(stop_budget)),
+            grace=stop_grace,
+        )
+        try:
+            await scope.stop(scope.adopt(owned), stop_grace)
+        except ScopeRefused:
+            # A refused stop must not become a synchronous spin: the retry re-enters the
+            # loop, and this yield is what keeps every other coroutine on the loop alive.
+            await asyncio.sleep(0)
+            continue
+        return await settle_reporting(owned, what, timeout=0.0)
+    owned = job_lifecycle.tracked_task(job_id)
+    if owned is None:
+        return None
+    # The window closed with the task still live, so the tracked-task door drops it by id;
+    # each cancel is bounded by the time left rather than by a fresh grace.
+    settle = min(_MIN_STOP_SECONDS, max(0.0, deadline - clock()))
+    while not owned.done() and clock() < deadline:
+        job_lifecycle.cancel_job_task(job_id)
+        await asyncio.wait({owned}, timeout=settle)
+    return await settle_reporting(owned, what, timeout=max(0.0, deadline - clock()))
+
+
+async def settle_reporting(task: asyncio.Task[object], what: str, *, timeout: float) -> str | None:
+    """Join ``task`` for ``timeout`` seconds and report its outcome by name.
+
+    A crawl's own error and a cancellation are teardown noise, a failing assertion is the
+    test's verdict, and a ``BaseException`` is re-raised so it can never be swallowed.
+    """
+    if not task.done() and timeout > 0:
+        await asyncio.wait({task}, timeout=timeout)
+    if not task.done():
+        return f"{what} was still running"
+    if task.cancelled():
+        return None
+    outcome = task.exception()
+    if outcome is None or (isinstance(outcome, Exception) and not isinstance(outcome, AssertionError)):
+        return None
+    if isinstance(outcome, Exception):
+        return f"{what} died of {type(outcome).__name__}: {outcome}"
+    raise outcome
 
 
 async def run_loop_rebind_scenario(get_client, *, guard: float | None = None):
