@@ -24,9 +24,6 @@ from tests._extract_stubs import fast_parse, stalled_parse
 
 #: A deadline short enough to be crossed by a parse the test is still holding open.
 _BREACHED_DEADLINE = 0.05
-#: Bounded poll for a worker that has been handed its body but not yet recorded.
-_POLL_TURNS = 500
-_POLL_INTERVAL = 0.01
 
 
 @pytest.fixture
@@ -39,15 +36,6 @@ def release() -> Iterator[threading.Event]:
 @pytest.fixture
 def refusal_calls() -> list[bytes]:
     return []
-
-
-def _parked_until(reached: Callable[[], bool]) -> bool:
-    """Poll until the predicate holds, bounded by the hang guard: never a bare spin."""
-    deadline = _POLL_TURNS
-    while deadline and not reached():
-        threading.Event().wait(_POLL_INTERVAL)
-        deadline -= 1
-    return reached()
 
 
 def _raising_parse(error: BaseException) -> Callable[..., Extraction]:
@@ -134,7 +122,16 @@ def test_the_sync_door_refuses_past_the_deadline(monkeypatch, release):
 
 async def test_a_sync_parse_runs_through_the_worker_that_owns_its_slot(monkeypatch, release):
     """The sync door hands its body to the slot-owning worker, never an inline parse."""
-    monkeypatch.setattr(crawlutron_extract, "extract", stalled_parse(release))
+    stalled = stalled_parse(release)
+    reached = threading.Event()
+    slot_owners: list[tuple[int, int]] = []
+
+    def parse(*args: object, **kwargs: object) -> Extraction:
+        slot_owners.append((threading.get_ident(), offload_mod.document_extraction_in_flight()))
+        reached.set()
+        return stalled(*args, **kwargs)
+
+    monkeypatch.setattr(crawlutron_extract, "extract", parse)
     parsed: list[Extraction] = []
     caller = threading.Thread(
         target=lambda: parsed.append(
@@ -143,11 +140,29 @@ async def test_a_sync_parse_runs_through_the_worker_that_owns_its_slot(monkeypat
     )
     caller.start()
     try:
-        assert _parked_until(lambda: offload_mod.document_extraction_in_flight() == 1), (
-            "the sync parse never reached the worker that owns its slot"
-        )
+        assert reached.wait(HANG_GUARD_SECONDS), "the sync parse never reached the worker that owns its slot"
     finally:
         release.set()
         caller.join(HANG_GUARD_SECONDS)
     assert not caller.is_alive(), "the sync parse never returned after its worker was released"
     assert len(parsed) == 1 and offload_mod.document_extraction_in_flight() == 0
+    assert len(slot_owners) == 1, "the sync door ran its body more than once"
+    worker_thread, in_flight = slot_owners[0]
+    assert in_flight == 1, "the parse ran outside the slot its worker owns"
+    assert worker_thread != caller.ident, "the sync parse ran inline on the caller's thread"
+
+
+def test_the_slot_is_owned_before_the_parse_body_runs(monkeypatch):
+    """Kills the order mutant moving begin_parse after the parse: entry would read 0."""
+    seen: list[int] = []
+
+    def parse(*args: object, **kwargs: object) -> Extraction:
+        seen.append(offload_mod.document_extraction_in_flight())
+        return Extraction(text="inside", quality=Quality.MEDIUM)
+
+    monkeypatch.setattr(crawlutron_extract, "extract", parse)
+
+    result = extract_off_loop_sync(b"%PDF-1.4 ok", "application/pdf", deadline_seconds=HANG_GUARD_SECONDS)
+
+    assert seen == [1], "the parse body ran before its worker recorded the slot it owns"
+    assert result.flags == []
