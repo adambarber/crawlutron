@@ -34,7 +34,7 @@ def _record_chunks(monkeypatch: pytest.MonkeyPatch, payload: dict[str, object]) 
 
     class RecordingEncoder(json.JSONEncoder):
         def iterencode(self, o: object, _one_shot: bool = False) -> Iterator[str]:
-            # Pytest's own JSON formatting instantiates this class too; identity scopes the census.
+            # Identity, not a name: any other object through this door is not counted.
             counted = o is payload
             for chunk in super().iterencode(o, _one_shot):
                 if counted:
@@ -45,25 +45,30 @@ def _record_chunks(monkeypatch: pytest.MonkeyPatch, payload: dict[str, object]) 
     return sizes
 
 
-def _deliver(payload: dict[str, object]) -> int | None:
-    """One ``post_webhook`` call with the transport mocked out; the delivered size."""
+def _post_webhook(payload: dict[str, object], *, trace: bool) -> tuple[int | None, int | None]:
+    """One ``post_webhook`` with the transport mocked; ``(peak bytes, delivered bytes)``."""
     target = WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted())
     with mock.patch.object(webhooks, "deliver_pinned_webhook", mock.AsyncMock()) as deliver:
+        if trace:
+            tracemalloc.start()
         asyncio.run(webhooks.post_webhook(target, payload))
+        peak: int | None = None
+        if trace:
+            _cur, peak = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
     args = deliver.await_args.args if deliver.await_args is not None else ()
-    return len(args[1]) if deliver.await_count else None
+    return peak, (len(args[1]) if deliver.await_count else None)
+
+
+def _deliver(payload: dict[str, object]) -> int | None:
+    """The byte length handed to the delivery door, or ``None`` when nothing was sent."""
+    return _post_webhook(payload, trace=False)[1]
 
 
 def _probe_peak(payload: dict[str, object]) -> tuple[int, int | None]:
     """Peak traced bytes over one ``post_webhook`` call, plus the delivered size."""
-    target = WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted())
-    with mock.patch.object(webhooks, "deliver_pinned_webhook", mock.AsyncMock()) as deliver:
-        tracemalloc.start()
-        asyncio.run(webhooks.post_webhook(target, payload))
-        _cur, peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-    args = deliver.await_args.args if deliver.await_args is not None else ()
-    delivered = len(args[1]) if deliver.await_count else None
+    peak, delivered = _post_webhook(payload, trace=True)
+    assert peak is not None
     return peak, delivered
 
 

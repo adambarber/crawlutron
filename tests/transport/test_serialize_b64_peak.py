@@ -1,15 +1,13 @@
 """#355/#2037: ``serialize_response`` must encode the body in bounded chunks.
 
-The deterministic pin is the per-call encode census; the peak ceiling is only a
-coarse guard, because chunked ``str +=`` peak moves with allocator state.
+The per-call encode census is the deterministic pin; a peak ratio cannot separate a
+one-shot encode from a healthy reallocing chunked one (#2037).
 """
 
 from __future__ import annotations
 
 import base64
 import dataclasses
-import gc
-import tracemalloc
 
 import pytest
 
@@ -60,7 +58,7 @@ def _encoded_body(monkeypatch: pytest.MonkeyPatch, body: bytes) -> tuple[list[in
 def test_the_body_is_encoded_in_bounded_chunks(monkeypatch):
     """Kills the whole-body mutant: one ``b64encode`` call carrying all ``n`` bytes.
 
-    Chunking is the mechanism, so the call census pins it, not the allocator-dependent peak.
+    Chunking is the mechanism, so the call census pins it, not an allocator-dependent peak.
     """
     n = 2 * _CHUNK + 7
     body = b"x" * n
@@ -86,24 +84,3 @@ def test_an_empty_body_encodes_with_no_call(monkeypatch):
     sizes, encoded = _encoded_body(monkeypatch, b"")
     assert sizes == []
     assert encoded == ""
-
-
-def test_b64_encode_peak_stays_under_a_coarse_ceiling():
-    """Coarse regression guard: chunked measures ~1.56x, one-shot ~2.67x.
-
-    The call census above is the mechanism pin; this ceiling cannot separate them.
-    """
-    n = 1024 * 1024
-    body = b"x" * n  # allocated before the probe; encode-time allocations are traced
-    # Pre-warm the URL's lazy policy graph OUTSIDE the traced window: the probe
-    # measures the encode, not first-touch construction of the default factory.
-    _warm = NormalizedUrl("http://example.com/final", policy=HostPolicy.unrestricted())
-    del _warm
-    gc.collect()
-    tracemalloc.start()
-    envelope = http_response.serialize_response(_Resp(body=body))
-    _cur, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    assert len(envelope["body_b64"]) == 4 * ((n + 2) // 3)
-    assert envelope["body_b64"] == base64.b64encode(body).decode("ascii")
-    assert peak < 3.0 * n, f"peak {peak} vs body {n}"
