@@ -7,7 +7,6 @@ The claim is two literals, one written and one derived; a gate keyed on the lite
 from __future__ import annotations
 
 import re
-from urllib.parse import urlparse
 
 from crawlutron.deployment import DEFAULT_BASE_URL
 from crawlutron_sdk.wire import DEFAULT_BASE_URL as SDK_DEFAULT_BASE_URL
@@ -47,13 +46,12 @@ def test_every_port_a_readme_states_is_the_service_port() -> None:
     assert not (failures := _port_offenders(readme_texts())), "; ".join(failures)
 
 
-def test_the_cli_default_base_url_carries_the_service_port() -> None:
-    """Two mechanisms, one number: the documented default and the container's listen port."""
-    assert urlparse(DEFAULT_BASE_URL).port == SERVICE_PORT
-
-
 def test_the_sdk_and_deployment_default_base_urls_are_one_address() -> None:
-    """Each package declares its own default; they must name one address, and it is the service's."""
+    """Each package declares its own default; they must name one address, and it is the service's.
+
+    This subsumes the former parsed-port pin: it compares the two literals to
+    each other and to SERVICE_PORT, so either side drifting reds.
+    """
     assert SDK_DEFAULT_BASE_URL == DEFAULT_BASE_URL == f"http://127.0.0.1:{SERVICE_PORT}"
 
 

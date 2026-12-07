@@ -53,7 +53,7 @@ def _make_deadline_receive(original_receive: Receive, deadline: float) -> Receiv
 
 
 def origin_allowed(origin: str | None) -> bool:
-    """Reject cross-origin browser requests (DNS-rebinding defense).
+    """Judge a browser Origin for the DNS-rebinding defense.
 
     Absent Origin is tooling; a present one must be an http(s) loopback origin.
     """
