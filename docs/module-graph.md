@@ -1336,7 +1336,10 @@ graph LR
     crawlutron_cli_client --> crawlutron_sdk_errors
     crawlutron_cli_client --> wire
     crawlutron_cli_client --> httpx
+    contract --> discovery_links
     contract --> models_crawl_extraction_method
+    contract --> models_json_value
+    contract --> safety_json_safe
     contract --> httpx
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select

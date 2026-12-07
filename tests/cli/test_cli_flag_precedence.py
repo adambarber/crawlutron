@@ -16,6 +16,7 @@ from crawlutron_cli.__main__ import (
     EXIT_SUCCESS,
     run_crawl,
 )
+from crawlutron_cli.body import ServiceBody
 from crawlutron_cli.client import CrawlClient
 from tests.cli._contract_fixture import CONTRACT
 
@@ -35,14 +36,14 @@ class _RecordingCrawlClient:
         self.api_key = api_key
         type(self).instances.append(self)
 
-    def crawl(self, payload: dict[str, object]) -> httpx.Response:
-        return httpx.Response(200, content=b"{}")
+    def crawl(self, payload: dict[str, object]) -> ServiceBody:
+        return ServiceBody(status_code=200, body=b"{}")
 
-    def result(self, request_id: str) -> httpx.Response:
-        return httpx.Response(404, content=b"")
+    def result(self, request_id: str) -> ServiceBody:
+        return ServiceBody(status_code=404, body=b"")
 
-    def trace(self, request_id: str) -> httpx.Response:
-        return httpx.Response(404, content=b"")
+    def trace(self, request_id: str) -> ServiceBody:
+        return ServiceBody(status_code=404, body=b"")
 
     def close(self) -> None:
         pass

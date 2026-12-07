@@ -33,6 +33,7 @@ __all__ = [
     "NativePortBusy",
     "ServiceEntrypointMissing",
     "DockerBuildContextMissing",
+    "MalformedBaseUrl",
     "run_up",
 ]
 
@@ -47,6 +48,9 @@ EXIT_SERVER_OR_TRANSPORT = 3
 
 #: Max seconds one curl /health attempt may spend; bounded by remaining time.
 _CURL_MAX_TIME = 2.0
+
+#: The docker inspect message that alone means "image absent, pull it".
+_NO_SUCH_IMAGE = "no such image"
 
 #: ``crawlutron up``'s flags: the one console door, so this is data, not a second builder.
 _UP_FLAGS: tuple[Flag, ...] = (
@@ -73,6 +77,10 @@ class ImageMissing(Exception):
 
 class DockerStartError(Exception):
     """``docker run`` failed."""
+
+
+class MalformedBaseUrl(Exception):
+    """``--base-url`` is not a URL the CLI can publish a port from."""
 
 
 class DockerBinaryMissing(Exception):
@@ -131,18 +139,28 @@ def _host_port(base_url: str) -> int:
     """
     try:
         port = urlparse(base_url).port
-    except ValueError:
-        # An unbracketed IPv6 literal is a malformed base URL; refuse through
-        # the existing DockerStartError door rather than an uncaught ValueError.
-        raise DockerStartError(
-            f"malformed base URL {base_url!r}: port could not be cast to integer"
-        ) from None
+    except ValueError as exc:
+        raise MalformedBaseUrl(f"malformed base URL {base_url!r}: {exc}") from exc
     return port if port is not None else 8765
 
 
+def _base_origin(base_url: str, host_port: int) -> str:
+    """The base URL carrying the port this CLI publishes, so probe and bind agree."""
+    parsed = urlparse(base_url)
+    if parsed.port is not None:
+        return base_url.rstrip("/")
+    return f"{parsed.scheme or 'http'}://{parsed.hostname or '127.0.0.1'}:{host_port}"
+
+
 def _image_present(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> bool:
+    """True when the image is local; only a 'no such image' failure means absent."""
     result = run(["docker", "image", "inspect", image_ref])
-    return result.returncode == 0
+    if result.returncode == 0:
+        return True
+    detail = (result.stderr or result.stdout or "").strip()
+    if _NO_SUCH_IMAGE in detail.lower():
+        return False
+    raise DockerDaemonUnreachable(f"docker image inspect failed for {image_ref}: {detail}")
 
 
 def _run_or_fail(
@@ -193,20 +211,39 @@ def _start_container(
     ).stdout.strip()
 
 
+def _probe_health(
+    url: str,
+    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
+    max_time: float = _CURL_MAX_TIME,
+) -> int:
+    """One bounded curl /health attempt; a missing curl is a typed start failure."""
+    try:
+        return run(["curl", "--max-time", str(max_time), "-fsS", url]).returncode
+    except OSError as error:
+        raise DockerStartError(f"curl is not on PATH ({error}); cannot probe {url}") from error
+
+
 def _wait_for_health(
-    base_url: str, health_timeout: float, run: Callable[[list[str]], subprocess.CompletedProcess[str]]
+    base_url: str,
+    health_timeout: float,
+    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
+    poll: Callable[[], int | None] | None = None,
 ) -> bool:
-    """Poll /health using curl (docker's own tool, avoids leaking headers).
+    """Poll /health with bounded curls; a dead native child aborts the wait at once.
 
     Each attempt carries ``--max-time`` bounded by the remaining health budget
     so a single hung connect cannot outlive ``--health-timeout``.
     """
     deadline = time.monotonic() + health_timeout
     while time.monotonic() < deadline:
+        if poll is not None:
+            exit_code = poll()
+            if exit_code is not None:
+                raise DockerStartError(
+                    f"native service exited while waiting for {base_url}/health (exit {exit_code})"
+                )
         remaining = deadline - time.monotonic()
-        max_time = min(_CURL_MAX_TIME, remaining)
-        result = run(["curl", "--max-time", str(max_time), "-fsS", base_url + "/health"])
-        if result.returncode == 0:
+        if _probe_health(base_url + "/health", run, min(_CURL_MAX_TIME, remaining)) == 0:
             return True
         time.sleep(DEFAULT_POLL_INTERVAL)
     return False
@@ -254,19 +291,19 @@ def _run_native(
             "crawlutron-service is not on PATH; install the crawlutron-api package "
             "(uv sync) or install Docker"
         )
-    probe = run(["curl", "--max-time", str(_CURL_MAX_TIME), "-fsS", args.base_url + "/health"])
-    if probe.returncode == 0:
+    probe = _probe_health(args.base_url + "/health", run)
+    if probe == 0:
         raise NativePortBusy(f"native start refused: {args.base_url}/health already answers")
     native_argv = [entrypoint, "--host", "127.0.0.1", "--port", str(host_port)]
     sys.stdout.write(f"starting service natively: {' '.join(native_argv)}\n")
     proc = _spawn_or_fail(native_argv, spawn)
     if args.no_wait_for_health:
         return EXIT_SUCCESS
-    if not _wait_for_health(args.base_url, args.health_timeout, run):
-        poll = proc.poll()
-        if poll is not None:
-            raise DockerStartError(f"native service exited during startup (exit {poll})")
+    if not _wait_for_health(args.base_url, args.health_timeout, run, proc.poll):
         raise DockerStartError(f"service at {args.base_url} did not become healthy")
+    exit_code = proc.poll()
+    if exit_code is not None:
+        raise DockerStartError(f"native service exited after answering /health (exit {exit_code})")
     sys.stdout.write("service up and healthy\n")
     return EXIT_SUCCESS
 
@@ -275,6 +312,12 @@ def _invalid_up_argv(args: argparse.Namespace, docker_bin: str | None) -> int | 
     """Docker-mode flag refusals, in precedence order; None means proceed."""
     if args.build and args.no_docker:
         sys.stderr.write("--build is a docker operation; drop --no-docker\n")
+        return EXIT_USAGE
+    if args.pull and args.no_docker:
+        sys.stderr.write("--pull is a docker operation; drop --no-docker\n")
+        return EXIT_USAGE
+    if args.build and args.pull:
+        sys.stderr.write("--build and --pull are mutually exclusive\n")
         return EXIT_USAGE
     if args.no_docker and (args.image != DEFAULT_IMAGE or args.tag is not None):
         sys.stderr.write("--no-docker ignores --image/--tag; drop them or omit --no-docker\n")
@@ -321,7 +364,15 @@ def _build_image(
             "cannot find apps/service/Dockerfile above the working directory; run from a repository checkout"
         )
     _run_or_fail(
-        ["docker", "build", "-f", "apps/service/Dockerfile", "-t", image_ref, str(context)],
+        [
+            "docker",
+            "build",
+            "-f",
+            str(context / "apps" / "service" / "Dockerfile"),
+            "-t",
+            image_ref,
+            str(context),
+        ],
         run,
         DockerStartError,
         f"docker build failed for {image_ref}",
@@ -380,7 +431,13 @@ def run_up(
     invalid = _invalid_up_argv(args, docker_bin)
     if invalid is not None:
         return invalid
-    host_port = _host_port(args.base_url)
+
+    try:
+        host_port = _host_port(args.base_url)
+    except MalformedBaseUrl as error:
+        sys.stderr.write(f"crawlutron up: {error}; pass a URL like {DEFAULT_BASE_URL}\n")
+        return EXIT_USAGE
+    args.base_url = _base_origin(args.base_url, host_port)
 
     try:
         if not _docker_mode(args, docker_bin):

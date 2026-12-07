@@ -7,20 +7,21 @@ does not offer what this CLI must dial is refused by name before a crawl is sent
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 import httpx
 import pytest
 
 import crawlutron_cli
+from crawlutron.discovery.links import WELL_KNOWN_LINK
+from crawlutron_cli import body
 from crawlutron_cli.__main__ import (
     EXIT_PROTOCOL,
     EXIT_SERVER_OR_TRANSPORT,
+    EXIT_SUCCESS,
     run_crawl,
 )
-from crawlutron_cli.client import CrawlClient, TransportError
-from crawlutron_cli.contract import WELL_KNOWN_PATH
+from crawlutron_cli.client import CrawlClient, CrawlClientError, TransportError
 from tests._walk_primitives import discovered_files
 from tests.cli._contract_fixture import (
     CAPABILITIES,
@@ -113,7 +114,7 @@ def test_contract_is_proven_once_per_client():
         client.crawl({})
         client.result("r1")
     discovery_calls = [
-        request for request in record if request.url.path in {WELL_KNOWN_PATH, CAPABILITIES_PATH}
+        request for request in record if request.url.path in {WELL_KNOWN_LINK, CAPABILITIES_PATH}
     ]
     assert len(discovery_calls) == 2, _dials(record)
 
@@ -157,7 +158,7 @@ def test_a_well_known_answer_that_is_not_json_refuses(capsys):
     """Mutant killed: parsing a non-JSON discovery body as if it were a contract."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_PATH:
+        if request.url.path == WELL_KNOWN_LINK:
             return httpx.Response(200, text="<html>hello</html>")
         return httpx.Response(200, json=CAPABILITIES)
 
@@ -254,7 +255,7 @@ def test_a_retrieval_get_that_cannot_connect_is_a_transport_error():
     """Mutant killed: letting httpx's own transport error escape the GET door unwrapped."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_PATH:
+        if request.url.path == WELL_KNOWN_LINK:
             return httpx.Response(200, json=WELL_KNOWN)
         if request.url.path == CAPABILITIES_PATH:
             return httpx.Response(200, json=CAPABILITIES)
@@ -266,12 +267,96 @@ def test_a_retrieval_get_that_cannot_connect_is_a_transport_error():
 
 
 def test_the_cli_sources_no_endpoint_table_of_its_own():
-    """Mutant killed: a literal /v1/... route creeping back into the CLI package."""
+    """Mutant killed: any literal route, not only a /vN/ or /.well-known/ one."""
     package = Path(crawlutron_cli.__file__).parent
     literals: set[str] = set()
     for text in discovered_files(package, "*.py", include_content=True).values():
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if re.match(r"^/(v\d+/|\.well-known/)", node.value):
+                if node.value.startswith("/") and len(node.value) > 1:
                     literals.add(node.value)
-    assert literals == {WELL_KNOWN_PATH}, f"CLI dials a hand-rolled route literal: {sorted(literals)}"
+    assert literals == set(), f"CLI dials a hand-rolled route literal: {sorted(literals)}"
+
+
+def test_a_crawl_endpoint_that_is_not_rooted_refuses(capsys):
+    """Mutant killed: dialing an unrooted crawl path the record advertised."""
+    well_known = dict(WELL_KNOWN, recommended_endpoints=["POST v1/crawl"])
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
+    assert code == EXIT_PROTOCOL
+    assert "not a rooted path" in capsys.readouterr().err
+
+
+def test_a_crawl_endpoint_with_whitespace_refuses(capsys):
+    """Mutant killed: accepting a crawl path whose middle segment carries a space."""
+    well_known = dict(WELL_KNOWN, recommended_endpoints=["POST /v1/crawl extra/crawl"])
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
+    assert code == EXIT_PROTOCOL
+    assert "whitespace" in capsys.readouterr().err
+
+
+def test_a_retrieval_template_with_an_unknown_field_refuses(capsys):
+    """Mutant killed: deferring a KeyError in the result template to the poll call."""
+    well_known = dict(WELL_KNOWN, links=dict(LINKS, result_retrieval="/v1/jobs/{request_id}/{other}"))
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
+    assert code == EXIT_PROTOCOL
+    assert "cannot be formatted" in capsys.readouterr().err
+
+
+def test_a_trace_template_with_an_unknown_field_refuses(capsys):
+    """Mutant killed: deferring a KeyError in the trace template to the trace call."""
+    well_known = dict(WELL_KNOWN, links=dict(LINKS, trace="/v1/jobs/{request_id}/{other}"))
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
+    assert code == EXIT_PROTOCOL
+    assert "cannot be formatted" in capsys.readouterr().err
+
+
+def test_a_discovery_body_declaring_over_the_cap_refuses(capsys):
+    """Mutant killed: reading a discovery body whose declared length exceeds the cap."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == WELL_KNOWN_LINK:
+            return httpx.Response(200, json=WELL_KNOWN, headers={"Content-Length": str(1 << 30)})
+        return httpx.Response(200, json=CAPABILITIES)
+
+    code = run_crawl([URL], client=_client(handler))
+    assert code == EXIT_PROTOCOL
+    stderr = capsys.readouterr().err
+    assert "declares" in stderr and "-byte cap" in stderr, stderr
+
+
+def test_a_discovery_body_over_the_cap_refuses(monkeypatch, capsys):
+    """Mutant killed: buffering a discovery body past the cap whole."""
+    monkeypatch.setattr(body, "BODY_CAP", 32)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == WELL_KNOWN_LINK:
+            return httpx.Response(200, stream=httpx.ByteStream(b"{" + b"x" * 64))
+        return httpx.Response(200, json=CAPABILITIES)
+
+    code = run_crawl([URL], client=_client(handler))
+    assert code == EXIT_PROTOCOL
+    assert "exceeds the 32-byte cap" in capsys.readouterr().err
+
+
+def test_a_non_numeric_declared_length_falls_back_to_the_streaming_cap(capsys):
+    """Mutant killed: trusting a non-numeric Content-Length as zero or crashing on it."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == WELL_KNOWN_LINK:
+            return httpx.Response(200, json=WELL_KNOWN, headers={"Content-Length": "not-a-number"})
+        return httpx.Response(200, json=CAPABILITIES)
+
+    code = run_crawl([URL], client=_client(handler))
+    assert code == EXIT_SUCCESS, capsys.readouterr().err
+
+
+def test_a_crawl_body_over_the_cap_is_a_client_error(monkeypatch):
+    """Mutant killed: buffering an oversized service body past the cap at the client door."""
+    monkeypatch.setattr(body, "BODY_CAP", 32)
+    http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=b"x" * 64)))
+    client = CrawlClient(base_url=BASE, api_key=None, timeout=5.0, client=http, contract=CONTRACT)
+    try:
+        with pytest.raises(CrawlClientError, match="32-byte cap"):
+            client.result("r1")
+    finally:
+        client.close()

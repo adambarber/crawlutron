@@ -14,6 +14,12 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "default deep-crawl traversal depth; the operator passes a depth per run",
     ),
     CapRow(
+        "apps/cli/src/crawlutron_cli/body.py",
+        "DISCOVERY_MAX_DEPTH",
+        SAFETY,
+        "nested JSON in a discovery document is refused past this depth (parse bombs)",
+    ),
+    CapRow(
         "apps/mcp/src/crawlutron_mcp_app/server.py",
         "_MAX_JSON_DEPTH",
         SAFETY,

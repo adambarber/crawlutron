@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 
+from crawlutron.discovery.links import WELL_KNOWN_LINK
 from crawlutron_cli.__main__ import (
     DEFAULT_DEEP_CRAWL_BFS_DEPTH,
     EXIT_SERVER_OR_TRANSPORT,
@@ -24,7 +25,6 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
-from crawlutron_cli.contract import WELL_KNOWN_PATH
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.cli._contract_fixture import CAPABILITIES, CAPABILITIES_PATH, CONTRACT, WELL_KNOWN
@@ -103,6 +103,8 @@ def test_cli_package_has_no_admission_policy_or_ssrf_imports():
         "crawlutron.safety",
         "validate_wire_policy",
     )
+    # The one safety module every app tree must import: the canonical JSON door.
+    permitted = ("crawlutron.safety.json_safe",)
     for root, _dirs, files in os.walk(package):
         for name in files:
             if not name.endswith(".py"):
@@ -112,14 +114,18 @@ def test_cli_package_has_no_admission_policy_or_ssrf_imports():
                 tree = ast.parse(handle.read())
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
-                    assert node.module is None or not any(
-                        node.module.startswith(forbidden_mod) for forbidden_mod in forbidden
+                    allowed = node.module is not None and node.module.startswith(permitted)
+                    assert (
+                        allowed
+                        or node.module is None
+                        or not any(node.module.startswith(forbidden_mod) for forbidden_mod in forbidden)
                     ), f"{path} imports {node.module}"
                 elif isinstance(node, ast.Import):
                     for alias in node.names:
-                        assert not any(alias.name.startswith(forbidden_mod) for forbidden_mod in forbidden), (
-                            f"{path} imports {alias.name}"
-                        )
+                        allowed = alias.name.startswith(permitted)
+                        assert allowed or not any(
+                            alias.name.startswith(forbidden_mod) for forbidden_mod in forbidden
+                        ), f"{path} imports {alias.name}"
 
 
 def test_cli_imports_no_crawlutron_mcp_symbol():

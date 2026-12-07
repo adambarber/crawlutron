@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import httpx
 
+from crawlutron_cli.body import BodyTooLarge, ServiceBody, read_body
 from crawlutron_cli.contract import ServiceContract, prove_contract
 from crawlutron_sdk import wire
 from crawlutron_sdk.errors import CrawlutronTransportError
@@ -59,31 +60,37 @@ class CrawlClient:
                 raise TransportError(f"cannot reach crawl service at {self._base_url}: {exc}") from exc
         return self._contract
 
-    def _get(self, path: str) -> httpx.Response:
-        """GET a derived path, mapping a network failure to ``TransportError``."""
+    def _get(self, path: str) -> ServiceBody:
+        """GET a derived path with its body buffered under the cap."""
+        return self._send("GET", path)
+
+    def _send(self, method: str, path: str, payload: dict[str, object] | None = None) -> ServiceBody:
+        """One request whose body is streamed, capped, and remapped to typed errors."""
+        url = f"{self._base_url}{path}"
         try:
-            return self._client.get(f"{self._base_url}{path}")
+            with self._client.stream(method, url, json=payload) as response:
+                status = response.status_code
+                content = read_body(response, label=f"{method} {path}")
         except httpx.TransportError as exc:
             raise TransportError(f"cannot reach crawl service at {self._base_url}: {exc}") from exc
+        except BodyTooLarge as exc:
+            raise CrawlClientError(str(exc)) from exc
+        return ServiceBody(status_code=status, body=content)
 
-    def crawl(self, payload: dict[str, object]) -> httpx.Response:
+    def crawl(self, payload: dict[str, object]) -> ServiceBody:
         """POST one crawl request to the service door its contract advertises."""
-        path = self.prove_contract().crawl_path
-        try:
-            return self._client.post(f"{self._base_url}{path}", json=payload)
-        except httpx.TransportError as exc:
-            raise TransportError(f"cannot reach crawl service at {self._base_url}: {exc}") from exc
+        return self._send("POST", self.prove_contract().crawl_path, payload)
 
-    def result(self, request_id: str) -> httpx.Response:
+    def result(self, request_id: str) -> ServiceBody:
         """Poll the stored result for ``request_id`` at the advertised door."""
         template = self.prove_contract().result_template
         return self._get(template.format(request_id=request_id))
 
-    def trace(self, request_id: str) -> httpx.Response:
+    def trace(self, request_id: str) -> ServiceBody:
         """Fetch the strategy trace for ``request_id`` at the advertised door."""
         template = self.prove_contract().trace_template
         return self._get(template.format(request_id=request_id))
 
-    def health(self) -> httpx.Response:
+    def health(self) -> ServiceBody:
         """GET the liveness door the service advertises."""
         return self._get(self.prove_contract().health_path)

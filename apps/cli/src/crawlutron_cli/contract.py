@@ -10,12 +10,14 @@ from dataclasses import dataclass
 
 import httpx
 
+from crawlutron.discovery.links import WELL_KNOWN_LINK
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
+from crawlutron.models.json_value import JsonValue
+from crawlutron.safety.json_safe import ParseRefused, parse_json
 
-__all__ = ["WELL_KNOWN_PATH", "ContractMismatch", "ServiceContract", "prove_contract"]
+from .body import DISCOVERY_MAX_DEPTH, BodyTooLarge, read_body
 
-#: The bootstrap door; its own location is the one path a client must know.
-WELL_KNOWN_PATH = "/.well-known/crawler-service"
+__all__ = ["ContractMismatch", "ServiceContract", "prove_contract"]
 
 #: Links the CLI dials (liveness, result retrieval, trace) plus the caps door.
 _REQUIRED_LINKS = ("liveness", "capabilities", "result_retrieval", "trace")
@@ -41,69 +43,84 @@ class ServiceContract:
     health_path: str
 
 
-def _fetch(client: httpx.Client, base_url: str, path: str, label: str) -> dict[str, object]:
+def _fetch(client: httpx.Client, base_url: str, path: str, label: str) -> dict[str, JsonValue]:
     """GET one discovery document, refusing a non-200 or a non-object body by name."""
-    response = client.get(f"{base_url}{path}")
-    if response.status_code != 200:
-        raise ContractMismatch(f"GET {label} answered {response.status_code}, not 200")
+    with client.stream("GET", f"{base_url}{path}") as response:
+        if response.status_code != 200:
+            raise ContractMismatch(f"GET {label} answered {response.status_code}, not 200")
+        try:
+            body = read_body(response, label=f"GET {label}")
+        except BodyTooLarge as exc:
+            raise ContractMismatch(str(exc)) from exc
     try:
-        payload = response.json()
-    except ValueError:
-        raise ContractMismatch(f"GET {label} did not answer JSON") from None
+        payload = parse_json(body.decode("utf-8"), expected=object, max_depth=DISCOVERY_MAX_DEPTH)
+    except (UnicodeDecodeError, ParseRefused) as exc:
+        raise ContractMismatch(f"GET {label} did not answer JSON ({exc})") from None
     if not isinstance(payload, dict):
         raise ContractMismatch(f"GET {label} answered {type(payload).__name__}, not a JSON object")
     return payload
 
 
-def _links(well_known: dict[str, object]) -> dict[str, str]:
+def _links(well_known: dict[str, JsonValue]) -> dict[str, str]:
     """The advertised links, each required key pinned to a rooted path."""
     links = well_known.get("links")
     if not isinstance(links, dict):
-        raise ContractMismatch(f"{WELL_KNOWN_PATH} does not advertise a links map")
+        raise ContractMismatch(f"{WELL_KNOWN_LINK} does not advertise a links map")
     derived: dict[str, str] = {}
     for key in _REQUIRED_LINKS:
         value = links.get(key)
         if not isinstance(value, str) or not value.startswith("/"):
-            raise ContractMismatch(f"{WELL_KNOWN_PATH} does not advertise a rooted '{key}' link")
+            raise ContractMismatch(f"{WELL_KNOWN_LINK} does not advertise a rooted '{key}' link")
         derived[key] = value
     return derived
 
 
-def _crawl_path(well_known: dict[str, object]) -> str:
+def _crawl_path(well_known: dict[str, JsonValue]) -> str:
     """The advertised POST door whose terminal segment names the crawl operation."""
     advertised = well_known.get("recommended_endpoints")
     if not isinstance(advertised, list):
-        raise ContractMismatch(f"{WELL_KNOWN_PATH} does not advertise recommended_endpoints")
+        raise ContractMismatch(f"{WELL_KNOWN_LINK} does not advertise recommended_endpoints")
     for entry in advertised:
         if not isinstance(entry, str):
             continue
         method, _, path = entry.partition(" ")
         if method == "POST" and path.rstrip("/").rsplit("/", 1)[-1] == _CRAWL_OPERATION:
-            return path
+            return _rooted_path(path)
     raise ContractMismatch(
-        f"{WELL_KNOWN_PATH} advertises no POST {_CRAWL_OPERATION} endpoint; advertised: {advertised!r}"
+        f"{WELL_KNOWN_LINK} advertises no POST {_CRAWL_OPERATION} endpoint; advertised: {advertised!r}"
     )
 
 
-def _identity(payload: dict[str, object], label: str) -> tuple[object, object]:
+def _rooted_path(path: str) -> str:
+    """Refuse a dialed path that is not rooted or carries embedded whitespace."""
+    if not path.startswith("/"):
+        raise ContractMismatch(f"advertised crawl path is not a rooted path: {path!r}")
+    if any(character.isspace() for character in path):
+        raise ContractMismatch(f"advertised crawl path carries whitespace: {path!r}")
+    return path
+
+
+def _identity(payload: dict[str, JsonValue], label: str) -> tuple[object, object]:
     """The service name and version a discovery document declares."""
     if "service" not in payload or "version" not in payload:
         raise ContractMismatch(f"GET {label} does not name its service and version")
     return payload["service"], payload["version"]
 
 
-def _check_identity(well_known: dict[str, object], capabilities: dict[str, object], caps_path: str) -> None:
+def _check_identity(
+    well_known: dict[str, JsonValue], capabilities: dict[str, JsonValue], caps_path: str
+) -> None:
     """Refuse a service whose two discovery documents name different builds."""
-    discovery_identity = _identity(well_known, WELL_KNOWN_PATH)
+    discovery_identity = _identity(well_known, WELL_KNOWN_LINK)
     capability_identity = _identity(capabilities, caps_path)
     if discovery_identity != capability_identity:
         raise ContractMismatch(
             "service identity skew: "
-            f"{WELL_KNOWN_PATH} says {discovery_identity!r}, {caps_path} says {capability_identity!r}"
+            f"{WELL_KNOWN_LINK} says {discovery_identity!r}, {caps_path} says {capability_identity!r}"
         )
 
 
-def _check_extractions(capabilities: dict[str, object], caps_path: str) -> None:
+def _check_extractions(capabilities: dict[str, JsonValue], caps_path: str) -> None:
     """Refuse a service missing an extraction method the CLI offers.
 
     Extra service support is not a CLI defect: a newer service may know methods
@@ -119,18 +136,24 @@ def _check_extractions(capabilities: dict[str, object], caps_path: str) -> None:
 
 
 def _template(links: dict[str, str], key: str) -> str:
-    """A retrieval link must carry the placeholder the client fills in."""
+    """A retrieval link carries the placeholder the client fills, and nothing else."""
     template = links[key]
     if _REQUEST_ID_PLACEHOLDER not in template:
         raise ContractMismatch(
-            f"{WELL_KNOWN_PATH} advertises a '{key}' link without {_REQUEST_ID_PLACEHOLDER}: {template!r}"
+            f"{WELL_KNOWN_LINK} advertises a '{key}' link without {_REQUEST_ID_PLACEHOLDER}: {template!r}"
         )
+    try:
+        template.format(request_id="probe")
+    except (KeyError, IndexError, ValueError) as exc:
+        raise ContractMismatch(
+            f"{WELL_KNOWN_LINK} advertises a '{key}' link that cannot be formatted: {template!r} ({exc})"
+        ) from exc
     return template
 
 
 def prove_contract(client: httpx.Client, base_url: str) -> ServiceContract:
     """Fetch and validate both discovery documents, deriving every dialed route."""
-    well_known = _fetch(client, base_url, WELL_KNOWN_PATH, WELL_KNOWN_PATH)
+    well_known = _fetch(client, base_url, WELL_KNOWN_LINK, WELL_KNOWN_LINK)
     links = _links(well_known)
     caps_path = links["capabilities"]
     capabilities = _fetch(client, base_url, caps_path, caps_path)

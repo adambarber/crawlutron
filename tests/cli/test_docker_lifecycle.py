@@ -9,9 +9,7 @@ import io
 import subprocess
 import tomllib
 
-import pytest
-
-from crawlutron.deployment import DEFAULT_IMAGE, DockerStartError, run_up
+from crawlutron.deployment import DEFAULT_IMAGE, run_up
 from crawlutron_cli.__main__ import (
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SUCCESS,
@@ -34,7 +32,11 @@ class _ScriptedRun:
     def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         self.calls.append(list(argv))
         if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
-            return subprocess.CompletedProcess(argv, 0 if self.image_present else 1, "", "")
+            if self.image_present:
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(
+                argv, 1, "", f"Error response from daemon: No such image: {argv[-1]}"
+            )
         if len(argv) >= 2 and argv[1] == "pull":
             return subprocess.CompletedProcess(argv, 0, "", "")
         if argv[0] == "curl":
@@ -154,7 +156,7 @@ def test_run_up_curl_attempt_carries_bounded_max_time():
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, "ok", "")
 
-    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "10"], run=run)
+    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"], run=run)
     assert code == EXIT_SUCCESS
     curl_calls = [c for c in calls if c[0] == "curl"]
     assert curl_calls, "no curl call recorded"
@@ -181,12 +183,12 @@ def test_run_up_curl_max_time_is_the_remaining_budget_not_the_default():
     assert 0.0 < max_time <= 0.5, f"--max-time must be the remaining budget, not a default: {max_time}"
 
 
-def test_run_up_unbracketed_ipv6_refuses(monkeypatch):
-    """An unbracketed IPv6 literal in --base-url is a malformed base URL:
-    refused through DockerStartError, never an uncaught ValueError."""
+def test_run_up_unbracketed_ipv6_refuses(monkeypatch, capsys):
+    """An unbracketed IPv6 literal is a usage refusal naming a usable base URL."""
     monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *a, **k: "/usr/bin/docker")
-    with pytest.raises(DockerStartError):
-        run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://::1:8765"])
+    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://::1:8765"])
+    assert code == EXIT_USAGE
+    assert "malformed base URL" in capsys.readouterr().err
 
 
 def test_run_up_publishes_the_container_on_an_any_address_bind():
@@ -220,7 +222,9 @@ def test_run_up_reports_why_the_image_could_not_be_pulled(capsys):
         if argv[1:2] == ["info"]:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
-            return subprocess.CompletedProcess(argv, 1, "", "")
+            return subprocess.CompletedProcess(
+                argv, 1, "", "Error response from daemon: No such image: ghcr.io/adambarber/nope:1.2.3"
+            )
         return subprocess.CompletedProcess(argv, 1, "", "manifest unknown")
 
     code = run_up(["--image", "ghcr.io/adambarber/nope", "--tag", "1.2.3", "--yes"], run=run)
@@ -290,7 +294,7 @@ def test_run_up_never_becomes_healthy(monkeypatch):
 
     monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
     code = run_up(
-        ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.2"],
+        ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"],
         run=run,
     )
     assert code == EXIT_SERVER_OR_TRANSPORT

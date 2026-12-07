@@ -10,8 +10,9 @@ from collections.abc import Callable
 
 import httpx
 
+from crawlutron.discovery.links import WELL_KNOWN_LINK
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
-from crawlutron_cli.contract import WELL_KNOWN_PATH, ServiceContract
+from crawlutron_cli.contract import ServiceContract
 
 SERVICE = "crawlutron"
 VERSION = "0.6.0"
@@ -70,7 +71,7 @@ def discovery(
     served_capabilities = CAPABILITIES if capabilities is None else capabilities
 
     def handle(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_PATH:
+        if request.url.path == WELL_KNOWN_LINK:
             return httpx.Response(status, json=served_well_known)
         if request.url.path == caps_path:
             return httpx.Response(200, json=served_capabilities)

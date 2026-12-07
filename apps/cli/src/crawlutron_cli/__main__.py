@@ -11,13 +11,12 @@ import json
 import sys
 import time
 
-import httpx
-
 from crawlutron.console import resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
 
+from .body import ServiceBody
 from .client import CrawlClient, CrawlClientError
 from .contract import ContractMismatch
 from .dispatch import looks_like_url, usage_error
@@ -40,10 +39,6 @@ _EXIT_NO_BYTE_SINK = 5
 #: An unexpected failure inside the CLI, kept apart from EXIT_PARTIAL (1), which means
 #: the SERVICE reported partial results.
 _EXIT_INTERNAL = 70
-
-#: Cap on a single service body the CLI buffers into RAM. Service envelopes are
-#: small JSON; this is a backstop against a hostile payload (no safety imports here).
-_CLIENT_BODY_CAP = 16 * 1024 * 1024
 
 _OUTPUT_FORMATS = ("json", "jsonl", "ndjson", "markdown", "csv")
 _DEEP_CRAWL_MODES = ("none", "bfs")
@@ -237,26 +232,12 @@ def _build_payload(args: argparse.Namespace) -> dict[str, object]:
     return payload
 
 
-def _read_body(response: httpx.Response, cap: int = _CLIENT_BODY_CAP) -> bytes:
-    """Read one service body, capped, streaming through ``iter_bytes``.
-
-    httpx ``.read()`` pulls the whole body into RAM unbounded; this streams and
-    raises at the cap, so the CLI never buffers a hostile body whole.
-    """
-    raw = bytearray()
-    for chunk in response.iter_bytes():
-        raw.extend(chunk)
-        if len(raw) > cap:
-            raise CrawlClientError(f"service body exceeds {cap}-byte cap")
-    return bytes(raw)
-
-
-def _handle_status(code: int, response: httpx.Response) -> int:
+def _handle_status(code: int, response: ServiceBody) -> int:
     """Convert a non-200 service response to an exit code, echoing its envelope.
 
     Verbatim per #1947, except a URL span, whose credential never reaches the terminal."""
     # surrogateescape round-trips invalid UTF-8; escaping off keeps every control byte.
-    echoed = _read_body(response).decode("utf-8", errors="surrogateescape")
+    echoed = response.body.decode("utf-8", errors="surrogateescape")
     _report(mask_urls_for_display(echoed).encode("utf-8", errors="surrogateescape"))
     if 400 <= code < 500:
         return EXIT_USAGE
@@ -324,11 +305,11 @@ def _accepted_request_id(body: bytes) -> str | None:
     return str(request_id) or None
 
 
-def _render_200(response: httpx.Response, args: argparse.Namespace) -> tuple[int, bytes] | None:
+def _render_200(response: ServiceBody, args: argparse.Namespace) -> tuple[int, bytes] | None:
     """Render a 200 service body (write it, compute its exit code) or None."""
     if response.status_code != 200:
         return None
-    body = _read_body(response)
+    body = response.body
     write_bytes(sys.stdout, body, output=args.output, pretty=args.pretty)
     return _exit_code_from_body(body, args.exit_on), body
 
@@ -346,7 +327,7 @@ def _wait_and_print(client: CrawlClient, request_id: str, args: argparse.Namespa
         return _handle_status(response.status_code, response)
 
 
-def _handle_sync(client: CrawlClient, response: httpx.Response, args: argparse.Namespace) -> int:
+def _handle_sync(client: CrawlClient, response: ServiceBody, args: argparse.Namespace) -> int:
     rendered = _render_200(response, args)
     if rendered is None:
         return _handle_status(response.status_code, response)
@@ -361,7 +342,7 @@ def _handle_sync(client: CrawlClient, response: httpx.Response, args: argparse.N
             trace_response = client.trace(request_id)
             if trace_response.status_code == 200:
                 write_bytes(sys.stdout, b"\n")
-                write_bytes(sys.stdout, _read_body(trace_response))
+                write_bytes(sys.stdout, trace_response.body)
             else:
                 return _handle_status(trace_response.status_code, trace_response)
     return exit_code
@@ -393,7 +374,7 @@ def run_crawl(
             payload["async_mode"] = True
         response = client.crawl(payload)
         if async_door and response.status_code == 202:
-            body = _read_body(response)
+            body = response.body
             write_bytes(sys.stdout, body)
             if not args.wait:
                 return EXIT_SUCCESS
