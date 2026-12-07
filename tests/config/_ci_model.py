@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from tests._ci_contract import CONFIG_PATH, PREPARE_ACTION_PATH
+from tests._ci_contract import CONFIG_PATH, PREPARE_ACTION_PATH, runs_at_stage
 
 STRICT = ConfigDict(extra="forbid", frozen=True)
 
@@ -25,7 +25,7 @@ class Hook(BaseModel):
 
     def runs_at(self, stage: str) -> bool:
         """Whether the hook runs at this stage; an undeclared stage list runs everywhere."""
-        return self.stages is None or stage in self.stages
+        return runs_at_stage(self.stages, stage)
 
     @field_validator("stages")
     @classmethod

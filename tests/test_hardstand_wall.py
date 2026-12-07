@@ -15,6 +15,7 @@ import yaml
 
 from scripts import gate_fanout
 from scripts.gate_fanout import ENGINE_MODULE
+from tests._ci_contract import runs_at_stage
 from tests._gate_script_harness import gate_env
 from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import (
@@ -328,19 +329,17 @@ def _engine_ids() -> frozenset[str]:
     return frozenset(gate_fanout._gate_argv())
 
 
-def _stages_by_hook() -> dict[str, frozenset[str]]:
-    """Git hook types that run each hook the engine fans out."""
+def _stages_by_hook() -> dict[str, frozenset[str] | None]:
+    """Git hook types that run each hook the engine fans out; None means every stage."""
     engine = _engine_ids()
-    stages: dict[str, frozenset[str]] = {}
+    stages: dict[str, frozenset[str] | None] = {}
     for hook in _hook_blocks():
         hook_id = str(hook["id"])
         entry = str(hook.get("entry", ""))
         if hook_id not in engine or ENGINE_MODULE not in entry:
             continue
         declared = hook.get("stages")
-        stages[hook_id] = (
-            frozenset(map(str, declared)) if isinstance(declared, list) else frozenset({"pre-commit"})
-        )
+        stages[hook_id] = frozenset(map(str, declared)) if isinstance(declared, list) else None
     return stages
 
 
@@ -357,7 +356,9 @@ def _hook_types(texts: list[str]) -> frozenset[str]:
     return frozenset(found)
 
 
-def _pre_commit_starts(texts: list[str], stages: dict[str, frozenset[str]], name: str) -> frozenset[str]:
+def _pre_commit_starts(
+    texts: list[str], stages: dict[str, frozenset[str] | None], name: str
+) -> frozenset[str]:
     """The hooks one action's ``pre-commit run`` lines start.
 
     ``--all-files`` selects the whole pre-commit stage; a bare id selects one hook.
@@ -373,9 +374,10 @@ def _pre_commit_starts(texts: list[str], stages: dict[str, frozenset[str]], name
                 f"{_where(f'name = "{name}"')}: {name} names {unknown} on a pre-commit run "
                 f"line, which {ENGINE_MODULE} does not fan out, so no budget bounds it"
             )
-            started.update(
-                named or {hook_id for hook_id, declared in stages.items() if "pre-commit" in declared}
-            )
+            at_pre_commit = {
+                hook_id for hook_id, declared in stages.items() if runs_at_stage(declared, "pre-commit")
+            }
+            started.update(named or at_pre_commit)
     return frozenset(started)
 
 
@@ -392,7 +394,9 @@ def _chain_actions(config: dict[str, object]) -> dict[str, frozenset[str]]:
         texts = reachable_command_texts(str(action.get("run", "")), REPO_ROOT)
         started = _pre_commit_starts(texts, stages, name)
         for hook_type in _hook_types(texts):
-            started |= frozenset(hook_id for hook_id, declared in stages.items() if hook_type in declared)
+            started |= frozenset(
+                hook_id for hook_id, declared in stages.items() if runs_at_stage(declared, hook_type)
+            )
         if started:
             roster[name] = started
     assert roster, (

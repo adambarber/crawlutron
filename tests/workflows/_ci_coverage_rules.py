@@ -162,9 +162,12 @@ def _module_sites(argv: list[str], module: str) -> list[int]:
     ]
 
 
+_SWALLOWING = ("||", ";", "|", "&")
+
+
 def _keeps_exit_code(tail: list[str]) -> bool:
-    """The door's exit code survives when no help flag or shell separator follows it."""
-    return "--help" not in tail and "||" not in tail and ";" not in tail
+    """The door's exit code survives unless a help flag or shell operator follows it."""
+    return "--help" not in tail and not set(_SWALLOWING) & set(tail)
 
 
 def _gate_modules(argv: list[str]) -> set[str]:
@@ -192,63 +195,70 @@ def _positions(argvs: list[list[str]], module: str, *, word: str | None = None) 
     return found
 
 
+def _finding(workflow: Workflow, job: Job, line: int, message: str) -> Finding:
+    return Finding(
+        RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
+        workflow.stem,
+        job.key,
+        line,
+        f"{workflow.path}:{line}: {message}",
+    )
+
+
+def _undeclared_doors(workflow: Workflow, job: Job, argvs: list[list[str]]) -> Iterator[Finding]:
+    named = {module for argv in argvs for module in _gate_modules(argv)}
+    for extra in sorted(named - set(COVERAGE_FLOOR_DOORS)):
+        yield _finding(workflow, job, job.line, f"coverage job runs undeclared door {extra}")
+
+
+_ENFORCING_IFS = ("", "${{ always() }}", "${{ !cancelled() }}", "${{ success() }}")
+
+
+def _door_sites(workflow: Workflow, job: Job, argvs: list[list[str]], door: str) -> Iterator[Finding]:
+    """One door's enforcing sites: a runnable step after the last combine, before the reports."""
+    combine = max(_positions(argvs, "coverage", word="combine"), default=None)
+    report = min(_positions(argvs, "scripts.coverage_reports"), default=None)
+    sites = [
+        (step_index, index)
+        for step_index, argv in enumerate(argvs)
+        for index in _module_sites(argv, door)
+        if _keeps_exit_code(argv[index + 2 :])
+    ]
+    if not sites:
+        yield _finding(workflow, job, job.line, f"coverage job does not enforce {door}")
+        return
+    for site in sites:
+        step = job.steps[site[0]]
+        if str(step.if_ or "") not in _ENFORCING_IFS:
+            yield _finding(
+                workflow, job, step.line, f"{door} runs in a step that may be skipped (if: {step.if_})"
+            )
+        if combine is None or site < combine:
+            yield _finding(workflow, job, job.line, f"{door} does not run after `coverage combine`")
+        if report is None or site > report:
+            yield _finding(workflow, job, job.line, f"{door} does not run before the coverage reports")
+
+
+def _report_keeps_running(workflow: Workflow, job: Job, argvs: list[list[str]]) -> Iterator[Finding]:
+    report = min(_positions(argvs, "scripts.coverage_reports"), default=None)
+    if report is None:
+        return
+    step = job.steps[report[0]]
+    if str(step.if_ or "") not in {"${{ !cancelled() }}", "${{ always() }}"}:
+        yield _finding(
+            workflow,
+            job,
+            step.line,
+            "a floor breach skips the coverage reports; give the report step !cancelled()",
+        )
+
+
 def ci_coverage_floors_enforced(workflow: Workflow, job: Job) -> Iterator[Finding]:
     """The coverage job runs both doors after combining and before reporting."""
     if workflow.stem != "ci" or job.key != "coverage":
         return
     argvs = [_argv(str(step.run or "")) for step in job.steps]
-    combine = min(_positions(argvs, "coverage", word="combine"), default=None)
-    report = min(_positions(argvs, "scripts.coverage_reports"), default=None)
-    named = {module for argv in argvs for module in _gate_modules(argv)}
-    for extra in sorted(named - set(COVERAGE_FLOOR_DOORS)):
-        yield Finding(
-            RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
-            workflow.stem,
-            job.key,
-            job.line,
-            f"{workflow.path}:{job.line}: coverage job runs undeclared door {extra}",
-        )
+    yield from _undeclared_doors(workflow, job, argvs)
     for door in COVERAGE_FLOOR_DOORS:
-        sites = [
-            (step_index, index)
-            for step_index, argv in enumerate(argvs)
-            for index in _module_sites(argv, door)
-            if _keeps_exit_code(argv[index + 2 :])
-        ]
-        if not sites:
-            yield Finding(
-                RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
-                workflow.stem,
-                job.key,
-                job.line,
-                f"{workflow.path}:{job.line}: coverage job does not enforce {door}",
-            )
-            continue
-        for site in sites:
-            if combine is None or site < combine:
-                yield Finding(
-                    RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
-                    workflow.stem,
-                    job.key,
-                    job.line,
-                    f"{workflow.path}:{job.line}: {door} does not run after `coverage combine`",
-                )
-            if report is None or site > report:
-                yield Finding(
-                    RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
-                    workflow.stem,
-                    job.key,
-                    job.line,
-                    f"{workflow.path}:{job.line}: {door} does not run before the coverage reports",
-                )
-    if report is not None:
-        report_step = job.steps[report[0]]
-        if str(report_step.if_ or "") not in {"${{ !cancelled() }}", "${{ always() }}"}:
-            yield Finding(
-                RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
-                workflow.stem,
-                job.key,
-                report_step.line,
-                f"{workflow.path}:{report_step.line}: a floor breach skips the coverage reports; "
-                "give the report step !cancelled()",
-            )
+        yield from _door_sites(workflow, job, argvs, door)
+    yield from _report_keeps_running(workflow, job, argvs)

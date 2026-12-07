@@ -65,6 +65,20 @@ def _replace_run(needle: str, run: str) -> Job:
     )
 
 
+def _set_step_if(needle: str, value: str) -> Job:
+    return _coverage_with_steps(
+        tuple(
+            step.model_copy(update={"if_": value}) if step.run and needle in step.run else step
+            for step in _ci_coverage().steps
+        )
+    )
+
+
+def _appended_step(run: str) -> Job:
+    extra = Step.create({"name": "Second combine", "run": run, "line": 99})
+    return _coverage_with_steps((*_ci_coverage().steps, extra))
+
+
 _COVERAGE_FLOOR_BITES = (
     (ci_coverage_floors_enforced, _without_step("scripts.coverage_gate"), "does not enforce"),
     (
@@ -147,6 +161,21 @@ _COVERAGE_FLOOR_BITES = (
             )
         ),
         "give the report step",
+    ),
+    (
+        ci_coverage_floors_enforced,
+        _append_to_run("scripts.coverage_gate", " | tee /dev/null"),
+        "does not enforce",
+    ),
+    (
+        ci_coverage_floors_enforced,
+        _set_step_if("scripts.coverage_gate", "${{ false }}"),
+        "may be skipped",
+    ),
+    (
+        ci_coverage_floors_enforced,
+        _appended_step(".venv/bin/python -m coverage combine"),
+        "does not run after `coverage combine`",
     ),
 )
 
