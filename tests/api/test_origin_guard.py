@@ -6,6 +6,8 @@ bots and agents send no Origin, so absent stays allowed (#224).
 
 from __future__ import annotations
 
+import pytest
+
 
 async def test_rest_get_with_hostile_origin_is_rejected(async_client):
     """A cross-origin browser Origin on a REST GET must be refused, not served."""
@@ -65,6 +67,12 @@ async def test_rest_get_with_ipv6_loopback_origin_allowed(async_client):
     assert resp.status_code == 200
 
 
+async def test_rest_get_with_a_trailing_dot_loopback_origin_allowed(async_client):
+    """A FQDN trailing dot names the same host: ``localhost.`` resolves to loopback."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://localhost.:8765"})
+    assert resp.status_code == 200
+
+
 async def test_rest_get_with_ipv4_mapped_origin_allowed(async_client):
     """[::ffff:127.0.0.1] reaches loopback: the verdict comes from classify's unwrap."""
     resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://[::ffff:127.0.0.1]:8765"})
@@ -80,6 +88,25 @@ async def test_rest_get_with_userinfo_smuggled_host_is_rejected(async_client):
 async def test_rest_get_with_unparsable_origin_is_rejected(async_client):
     """A malformed Origin (unclosed IPv6 bracket) is refused, never a 500."""
     resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://[::1"})
+    assert resp.status_code == 403
+
+
+async def test_rest_get_with_an_invalid_octal_origin_is_rejected(async_client):
+    """``08`` is no octal number: the classifier's parse failure is a refusal, not a 500."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://08.0.0.1"})
+    assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("origin", ["http://2130706433", "http://0177.0.0.1"])
+async def test_rest_get_with_a_resolver_numeric_loopback_origin_allowed(async_client, origin):
+    """Resolvers dial these spellings to 127.0.0.1; the exact-string set refused them."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": origin})
+    assert resp.status_code == 200
+
+
+async def test_rest_get_with_non_loopback_ipv6_origin_is_rejected(async_client):
+    """IPv6 is not blanket-loopback: [::2] is a real, non-local address."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://[::2]"})
     assert resp.status_code == 403
 
 

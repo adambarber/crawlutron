@@ -12,7 +12,7 @@ hatch — each with the file:line or test that proves it.
 ## The classification primitive (address_class.py)
 
 Every address is parsed once, unwrapped once, and read against a range by
-`classify` (`packages/safe-url/src/safe_url/address_class.py:134`). The verdicts are
+`classify` (`packages/safe-url/src/safe_url/address_class.py:138`). The verdicts are
 `PUBLIC`, `PRIVATE`, `LOOPBACK`, `LINK_LOCAL`, `CGNAT` (`100.64.0.0/10`),
 `UNIQUE_LOCAL` (`fc00::/7`), `NAT64` (`64:ff9b::/96` and the RFC 8215
 `64:ff9b:1::/48`), `MULTICAST`, `UNSPECIFIED`, `RESERVED`, and
@@ -151,7 +151,7 @@ admitted and the SSRF boundary is intentionally relaxed.
 
 | Guarantee | Where it lives | Test proving it |
 |---|---|---|
-| Address classification incl. IPv4-mapped/6to4/Teredo, resolver-numeric forms | `classify` (`packages/safe-url/src/safe_url/address_class.py:134`) | `tests/test_addresses.py:14-31`, `tests/transport/test_ssrf.py:62` |
+| Address classification incl. IPv4-mapped/6to4/Teredo, resolver-numeric forms | `classify` (`packages/safe-url/src/safe_url/address_class.py:138`) | `tests/test_addresses.py:14-31`, `tests/transport/test_ssrf.py:62` |
 | Per-fetch fresh pin; validation cached, pin never cached | `resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:187`), `_resolve_ips` (`packages/core/src/crawlutron/transport/pinned_dns.py:123`) | `tests/transport/test_dns_cache.py:25-35` |
 | Redirect re-anchor, hop budget, credential strip | `redirect_target` (`packages/core/src/crawlutron/transport/pinned_transport.py:33`), `MAX_REDIRECT_HOPS` (`packages/core/src/crawlutron/transport/pinned_transport.py:28`), `_stripped_credentials` (`packages/core/src/crawlutron/transport/pinned_transport.py:62`), `RedirectWalker` (`packages/core/src/crawlutron/transport/redirect_walker.py:34`) | `tests/transport/test_redirect_target.py:61-142` |
 | Browser proxy-mediated egress, no browser DNS resolve | `make_ssrf_route_handler` (`packages/core/src/crawlutron/transport/browser_targets.py:48`), `browser_kwargs` (`packages/core/src/crawlutron/transport/driver_config.py:186`) | `tests/transport/test_browser_target_stability.py`, `tests/transport/test_browser_ssrf.py` |

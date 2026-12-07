@@ -62,7 +62,7 @@ def test_an_oversized_resolver_integer_wraps_like_a_resolver_does():
     assert classify(str(2**32 + 0x7F000001)) is AddressClass.LOOPBACK
 
 
-@pytest.mark.parametrize("host", ["example.com", "", "not-an-address", "999.999.999.999"])
+@pytest.mark.parametrize("host", ["example.com", "", "not-an-address", "999.999.999.999", "08.0.0.1"])
 def test_a_name_is_not_an_address(host):
     """A host that is not an address has no range verdict, and says so.
 
@@ -79,6 +79,13 @@ def test_an_oversized_quad_is_not_silently_truncated_into_range():
     truncation on a public address would accept one that was never asked about.
     """
     assert classify("256.0.0.1") is AddressClass.NOT_AN_ADDRESS
+
+
+def test_a_numeric_component_past_the_interpreter_limit_is_not_an_address():
+    """The decimal digit limit is a parse failure like any other: a resolver
+    overflows on such a component too, so the answer is NOT_AN_ADDRESS, never a raise.
+    """
+    assert classify("9" * 5000) is AddressClass.NOT_AN_ADDRESS
 
 
 def test_an_already_parsed_address_is_accepted_as_well_as_a_string():
@@ -100,10 +107,14 @@ def test_an_already_parsed_address_is_accepted_as_well_as_a_string():
         ("::1", True),
         ("localhost", True),
         ("LOCALHOST", True),
+        # A trailing FQDN dot names the same host, and the resolver dials it the same.
+        ("localhost.", True),
+        ("127.0.0.1.", True),
         ("  127.0.0.1  ", True),
         ("0.0.0.0", False),
         ("::", False),
         ("10.0.0.5", False),
+        ("10.0.0.5.", False),
         ("192.168.1.10", False),
         # A name is not known to be local, and must not be assumed.
         ("example.internal", False),

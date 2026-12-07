@@ -65,17 +65,25 @@ async def test_an_unkeyed_endpoint_still_dials_the_normalised_base_url() -> None
 
 
 def test_the_sync_client_is_the_same_door_as_the_async_one() -> None:
-    """The blocking twin normalises the URL and sends the same auth map."""
+    """The blocking twin normalises, sends the same auth map, and dials the given transport."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
     client = wire.sync_client(
         "http://service:8765/",
         "k3y",
         timeout=12.0,
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={})),
+        transport=httpx.MockTransport(handler),
     )
     try:
         assert str(client.base_url) == "http://service:8765"
         assert client.headers["X-API-Key"] == "k3y"
         assert client.timeout == httpx.Timeout(12.0)
+        client.get("/health")
+        assert [str(request.url) for request in seen] == ["http://service:8765/health"]
     finally:
         client.close()
 
