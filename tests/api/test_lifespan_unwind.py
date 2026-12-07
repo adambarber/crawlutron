@@ -19,6 +19,7 @@ def _install_teardown_tracking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     from crawlutron.service import store_shutdown as store_shutdown_mod
     from crawlutron.transport import http_client_pool as http_mod
     from crawlutron_rest import main as main_mod
+    from crawlutron_rest import sweep_lifecycle as sweep_mod
     from tests._lifespan_doubles import stub_heavy_teardown
 
     # Capture real closers before stub_heavy_teardown replaces them;
@@ -29,6 +30,7 @@ def _install_teardown_tracking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     real_gate = engine_mod.resource_gate().close
     real_stores = store_shutdown_mod.close_app_stores
     real_runner = job_runner_mod.shutdown_job_runner
+    real_sweep_stop = sweep_mod.stop_sweeps
 
     stub_heavy_teardown(monkeypatch, close_stores=False)
 
@@ -54,6 +56,7 @@ def _install_teardown_tracking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(engine_mod.resource_gate(), "close", _wrap_sync("gate", real_gate))
     monkeypatch.setattr(store_shutdown_mod, "close_app_stores", _wrap("stores", real_stores))
     monkeypatch.setattr(job_runner_mod, "shutdown_job_runner", _wrap("job_runner", real_runner))
+    monkeypatch.setattr(sweep_mod, "stop_sweeps", _wrap("sweep_stop", real_sweep_stop))
     return closed
 
 
@@ -171,6 +174,9 @@ class TestLifespanTeardownOnce:
 
         for name in ("browser_pool", "cffi", "http_client", "gate", "stores", "job_runner"):
             assert closed.count(name) == 1, f"{name} closed {closed.count(name)} times, expected 1"
+        # Unwinding is REVERSED startup order: sweeps (the producer of runners) stop
+        # before the runner drain. A forward unwind reds this and nothing else did.
+        assert closed.index("sweep_stop") < closed.index("job_runner")
 
     async def test_each_resource_closed_exactly_once_failure(self, monkeypatch):
         """Failure after pool init: every initialized resource closed exactly once."""

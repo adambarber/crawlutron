@@ -170,6 +170,9 @@ async def recover_and_start_pending_jobs(
     rewound = await recover_orphaned_running_jobs(
         job_store, scan_limit=limit, now=now, claim_seconds=claim_seconds
     )
+    # A shutdown pass owns no starts: the drain must not grow during teardown.
+    if shutdown_event.is_set():
+        return 0
     pending = await _start_pending(
         job_store,
         settings,

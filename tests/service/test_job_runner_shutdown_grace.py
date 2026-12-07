@@ -200,9 +200,9 @@ async def test_a_cancelled_claim_is_rewound_and_restarted_by_the_recovery_door(t
             started.append(job_id)
             return asyncio.create_task(asyncio.sleep(0))
 
-        shutdown = asyncio.Event()
-        shutdown.set()
-        assert await job_recovery.recover_and_start_pending_jobs(store, SETTINGS, shutdown, _start) == 1
+        assert (
+            await job_recovery.recover_and_start_pending_jobs(store, SETTINGS, asyncio.Event(), _start) == 1
+        )
         assert started == [claimed.job_id]
     finally:
         job_runner.reset_execute_crawl()
@@ -288,8 +288,14 @@ async def test_a_runner_registered_while_draining_is_taken_by_the_next_pass():
                     await task
 
 
-async def _drive_backlog(store: JobStore, monkeypatch, shutdown: asyncio.Event) -> list[str]:
-    """Run one recovery pass over a widened page; return the started job ids.
+async def _drive_backlog(
+    store: JobStore,
+    monkeypatch,
+    shutdown: asyncio.Event,
+    *,
+    sets_event_on_start: bool = False,
+) -> tuple[int, list[str]]:
+    """Run one recovery pass over a widened page; return (started count, started ids).
 
     The start limit normally caps the scan, so a backlog cannot form; the
     drainer's own precondition is a page wider than the slots.
@@ -303,20 +309,19 @@ async def _drive_backlog(store: JobStore, monkeypatch, shutdown: asyncio.Event) 
 
     def _recording_runner(job_id, job_store, settings, shutdown_event):
         started.append(job_id)
+        if sets_event_on_start:
+            shutdown_event.set()
         return asyncio.create_task(asyncio.sleep(0))
 
     monkeypatch.setattr(store, "alist_jobs", _wider_page)
     _seed_job(store, ROOT, POLICY, frontier=[ROOT])
     _seed_job(store, ROOT, POLICY, frontier=[ROOT])
     count = await job_recovery.recover_and_start_pending_jobs(store, settings, shutdown, _recording_runner)
-    assert count == 1
-    # The drainer is spawned synchronously, so its registration proves the backlog.
-    assert tracked_task("_recovery_backlog_drain") is not None
     await await_until(
         lambda: tracked_task("_recovery_backlog_drain") is None,
         "the backlog drainer to finish",
     )
-    return started
+    return count, started
 
 
 async def test_a_runner_registered_in_the_grace_is_cancelled_when_no_budget_remains():
@@ -347,17 +352,18 @@ async def test_a_runner_registered_in_the_grace_is_cancelled_when_no_budget_rema
                 await task
 
 
-async def test_a_backlog_drainer_starts_nothing_once_shutdown_is_set(tmp_path, monkeypatch):
-    """The drainer refuses to start queued rows after shutdown.
+async def test_a_shutdown_recovery_pass_starts_no_runners(tmp_path, monkeypatch):
+    """A shutdown recovery pass starts nothing: the guard is module-wide.
 
-    Mutation: dropping the shutdown check starts the queued row and reds this.
+    Mutation: drop the caller's guard -> _start_pending starts one runner and
+    this reds.
     """
     store = make_job_store(tmp_path)
     shutdown = asyncio.Event()
     shutdown.set()
     try:
-        started = await _drive_backlog(store, monkeypatch, shutdown)
-        assert len(started) == 1, "the drainer started a queued row after shutdown"
+        count, started = await _drive_backlog(store, monkeypatch, shutdown)
+        assert count == 0 and started == [], "a recovery pass started runners after shutdown"
     finally:
         await job_runner.shutdown_job_runner()
         store.close()
@@ -371,8 +377,22 @@ async def test_a_backlog_drainer_starts_the_queued_row_when_running(tmp_path, mo
     """
     store = make_job_store(tmp_path)
     try:
-        started = await _drive_backlog(store, monkeypatch, asyncio.Event())
-        assert len(started) == 2
+        count, started = await _drive_backlog(store, monkeypatch, asyncio.Event())
+        assert count == 1 and len(started) == 2
+    finally:
+        await job_runner.shutdown_job_runner()
+        store.close()
+
+
+async def test_a_drainer_spawned_before_shutdown_starts_nothing_after_it(tmp_path, monkeypatch):
+    """A shutdown landing inside the start loop leaves the queued row unstarted.
+
+    Mutation: dropping both shutdown checks starts the queued row and reds this.
+    """
+    store = make_job_store(tmp_path)
+    try:
+        _count, started = await _drive_backlog(store, monkeypatch, asyncio.Event(), sets_event_on_start=True)
+        assert len(started) == 1
     finally:
         await job_runner.shutdown_job_runner()
         store.close()
