@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Adam Barber" }]
 dependencies = [
-    "regex==2026.11.25",
+    "regex==2026.11.30",
     "publicsuffixlist==1.1.2.20261101",
 ]
 

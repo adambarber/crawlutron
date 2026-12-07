@@ -20,7 +20,7 @@ dependencies = [
     # and the httpx client live in `crawlutron_sdk.wire` (#1003), not in a fourth copy.
     "crawlutron-sdk>=0.6.0",
     # httpx is the app's own pin as well: the relay post carries its bodies.
-    "httpx==0.28.1",
+    "httpx==0.29.0",
 ]
 
 [project.scripts]

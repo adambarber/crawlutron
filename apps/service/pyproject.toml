@@ -19,7 +19,7 @@ dependencies = [
     # env reader it bounds the worker count with.
     "crawlutron-core>=0.6.0",
     # The server the container command starts; pinned to the lock's resolution.
-    "uvicorn[standard]==0.54.0",
+    "uvicorn[standard]==0.55.0",
 ]
 
 [project.scripts]
