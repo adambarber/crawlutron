@@ -355,6 +355,39 @@ def test_arm_scope_bite_real_rule_reds_outside_claim() -> None:
     )
 
 
+def _vacuous_admissions() -> list[str]:
+    """An admitted narrowing whose rule still walks its whole claim suppresses nothing."""
+    findings: list[str] = []
+    for name, (claimed, _reason) in sorted(ADMITTED_NARROWING.items()):
+        walked = _walked_paths(_rule_named(name))
+        if walked == frozenset(claimed):
+            findings.append(
+                f"{name}: admitted narrowing but walks its whole claimed surface "
+                f"({len(walked)} walked vs {len(walked)} claimed); remove the entry"
+            )
+    return findings
+
+
+def test_every_admitted_narrowing_suppresses_a_real_narrowing() -> None:
+    """An admission must excuse a real narrowing; a walk equal to its claim is dead."""
+    findings = _vacuous_admissions()
+    assert not findings, "vacuous admitted narrowing:\n" + "\n".join(findings)
+
+
+def test_arm_scope_bite_vacuous_admission_reds() -> None:
+    """Bite: an entry whose rule walks its whole claim is reported with both counts."""
+    real = _rule_named("admission-uses-no-concrete-time-or-sleep")
+    claimed = tuple(real.surface or ())
+    ADMITTED_NARROWING[real.name] = (claimed, "planted for the bite")
+    try:
+        findings = _vacuous_admissions()
+    finally:
+        del ADMITTED_NARROWING[real.name]
+    assert any(real.name in f and "walked vs" in f and "claimed" in f for f in findings), (
+        f"the gate must name a planted vacuous admission, got: {findings!r}"
+    )
+
+
 def test_arm_scope_admitted_narrowing_passes_on_real_rule() -> None:
     """Bite: an admitted narrowing of a real rule is not flagged."""
     real = _rule_named("admission-uses-no-concrete-time-or-sleep")

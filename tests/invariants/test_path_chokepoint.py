@@ -294,7 +294,7 @@ def _fs_sweep() -> list[str]:
 
 
 #: Raw-FS traversal ceiling, pinned AT the measured count: never raised, and a fall
-#: is re-pinned by the commit that earns it, so headroom cannot silently reappear.
+#: is re-pinned by the commit that earns it (#2014 routed the lifecycle walk's rglob).
 _FS_CEILING = 344
 
 

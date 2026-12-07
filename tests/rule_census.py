@@ -63,6 +63,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_json_loads_chokepoint.py",
         "tests/invariants/test_knob_contracts.py",
         "tests/invariants/test_layer_exempt_ratchet.py",
+        "tests/invariants/test_lifecycle_door_resolution.py",
         "tests/invariants/test_log_traceback_barrier.py",
         "tests/invariants/test_mcp_framework_seal.py",
         "tests/invariants/test_mcp_service_seal.py",
@@ -114,9 +115,9 @@ PLAIN_ASSERTION_SET = frozenset(
     }
 )
 
-#: Class-B census at #1474: down only, except a new module's named row (#1263,
-#: #741, #1672, #1890, #1944, #1974, #1995 the traceback barrier -- 93 + 1).
-PLAIN_ASSERTION_CEILING = 94
+#: Class-B census at #1474: down only, except a new module's named row (#1263, #741,
+#: #1672, #1890, #1944, #1974, #1995, #2014 the door-resolution split -- 93 + 2).
+PLAIN_ASSERTION_CEILING = 95
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

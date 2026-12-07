@@ -86,13 +86,23 @@ def _imported_module(node: ast.ImportFrom, path: pathlib.Path) -> str:
 
 
 def _module_from_imports(tree: ast.Module, path: pathlib.Path):
-    """Yield ``(absolute, prefix, imported_name, local_name)`` for this tree's from-imports."""
-    for node in tree.body:
-        if not isinstance(node, ast.ImportFrom) or node.module is None:
+    """Yield ``(absolute, prefix, imported_name, local_name)`` for this tree's from-imports.
+
+    Every node counts, not only ``tree.body``: a door imported inside a function still
+    binds there. A dotted ``prefix`` equal to ``absolute`` means an absolute import.
+    """
+    for node in nodes_of(tree):
+        if not isinstance(node, ast.ImportFrom):
             continue
         absolute = _imported_module(node, path)
+        prefix = node.module or ""
         for alias in node.names:
-            yield absolute, node.module, alias.name, alias.asname or alias.name
+            yield absolute, prefix, alias.name, alias.asname or alias.name
+
+
+def _door_defs_in(index: DoorIndex, module: str) -> list[str]:
+    """The door cancel/shutdown definitions that ``module`` defines, per the index."""
+    return sorted(name for name in DOOR_CANCEL_DEFS if is_door_origin(index, f"{module}.{name}"))
 
 
 @cache
@@ -111,15 +121,18 @@ def door_exports(modules: DoorModules) -> tuple[DoorIndex, dict[str, str]]:
 
 
 def _relative_spellings(tree: ast.Module, path: pathlib.Path, index: DoorIndex) -> set[str]:
-    """The call spellings this tree's own relative imports give to a door cancel/shutdown."""
+    """The call spellings this tree's relative imports give to a door cancel/shutdown.
+
+    A symbol import spells ``module.def``; a submodule import (``from . import
+    job_lifecycle``) spells ``local.def``, which no definition index key covers.
+    """
     spellings: set[str] = set()
-    for absolute, prefix, imported, _local in _module_from_imports(tree, path):
-        if (
-            imported in DOOR_CANCEL_DEFS
-            and prefix != absolute
-            and is_door_origin(index, f"{absolute}.{imported}")
-        ):
+    for absolute, prefix, imported, local in _module_from_imports(tree, path):
+        if prefix == absolute:
+            continue
+        if imported in DOOR_CANCEL_DEFS and is_door_origin(index, f"{absolute}.{imported}"):
             spellings.add(f"{prefix}.{imported}")
+        spellings.update(f"{local}.{name}" for name in _door_defs_in(index, f"{absolute}.{imported}"))
     return spellings
 
 

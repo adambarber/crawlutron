@@ -13,7 +13,7 @@ from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT))
-from tests.invariants.test_rule_meta_gate import ADMITTED_NARROWING, _all_rules
+from tests.invariants.test_rule_meta_gate import ADMITTED_NARROWING, _all_rules, _rule_named
 
 DOC = REPO_ROOT / "docs" / "gate-exemption-live.md"
 HEADER = "## Live exemption inventory"
@@ -61,8 +61,11 @@ def _scope_rows() -> list[str]:
 
 def _admitted_rows() -> list[str]:
     rows: list[str] = []
-    for name, (_surface, reason) in sorted(ADMITTED_NARROWING.items()):
-        rows.append(f"| `{name}` | {len(_surface)} walked | admitted narrowing | {reason} |")
+    for name, (claimed, reason) in sorted(ADMITTED_NARROWING.items()):
+        walked = _rule_named(name).trees()
+        rows.append(
+            f"| `{name}` | {len(walked)} walked of {len(claimed)} claimed | admitted narrowing | {reason} |"
+        )
     return rows
 
 
@@ -94,7 +97,7 @@ def render() -> str:
     lines.extend(_scope_rows())
     lines.append("")
     lines.append("### ADMITTED_NARROWING entries")
-    lines.append("| Rule | walked count | kind | reason |")
+    lines.append("| Rule | walked / claimed | kind | reason |")
     lines.append("| --- | --- | --- | --- |")
     lines.extend(_admitted_rows())
     lines.append("")

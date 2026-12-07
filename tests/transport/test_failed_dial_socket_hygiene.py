@@ -64,17 +64,40 @@ async def _refused_dial_fetch_then_reset() -> None:
     await _reclaim_via_reset_seam()
 
 
+def _dial_is_refused(port: int) -> None:
+    """A bare connect to ``port`` must be refused, not accepted and not left hanging."""
+    dialer = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    dialer.settimeout(2)
+    with dialer, pytest.raises(ConnectionRefusedError):
+        dialer.connect(("127.0.0.1", port))
+
+
+def _assert_tcp_side_is_free(port: int) -> None:
+    """A rival TCP bind succeeding is what makes the dial refused rather than answered."""
+    rival = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    with rival:
+        rival.bind(("127.0.0.1", port))
+
+
 def test_the_refusal_guard_port_is_tcp_free_and_refuses_the_dial() -> None:
-    """No TCP listener owns the guard's port: a rival bind succeeds, a connect is refused."""
+    """The guard's own port has no TCP owner: a rival bind succeeds, a connect is refused."""
     with reserved_refusal_socket() as sock:
         port = int(sock.getsockname()[1])
-        rival = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        with rival:
-            rival.bind(("127.0.0.1", port))
-        dialer = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        dialer.settimeout(2)
-        with dialer, pytest.raises(ConnectionRefusedError):
-            dialer.connect(("127.0.0.1", port))
+        _assert_tcp_side_is_free(port)
+        _dial_is_refused(port)
+
+
+def test_the_refusal_guard_skips_a_tcp_occupied_candidate() -> None:
+    """A TCP-occupied candidate is never handed back: the retry takes the next free port."""
+    occupied = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    with occupied:
+        occupied.bind(("127.0.0.1", 0))
+        taken = int(occupied.getsockname()[1])
+        with reserved_refusal_socket(candidates=(taken,)) as sock:
+            port = int(sock.getsockname()[1])
+            assert port != taken, f"the refusal guard handed back the TCP-occupied port {taken}"
+            _assert_tcp_side_is_free(port)
+            _dial_is_refused(port)
 
 
 async def test_a_failed_dial_leaves_no_connected_socket_after_the_reset_seam():
