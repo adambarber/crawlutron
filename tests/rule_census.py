@@ -34,9 +34,10 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_coverage_floor_ratchet.py",
         "tests/invariants/test_detector_accounting.py",
         "tests/invariants/test_discovery_derived.py",
-        "tests/invariants/test_doc_count_contracts.py",
+        "tests/invariants/test_doc_count_claims.py",
         "tests/invariants/test_doc_drift_contract.py",
         "tests/invariants/test_doc_quickstart_contract.py",
+        "tests/invariants/test_doc_release_claims.py",
         "tests/invariants/test_docstring_honesty.py",
         "tests/invariants/test_dynamic_regex.py",
         "tests/invariants/test_encoding_bounds.py",
@@ -90,6 +91,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_registry_robots.py",
         "tests/invariants/test_registry_targets.py",
         "tests/invariants/test_repair_commands.py",
+        "tests/invariants/test_retired_extraction_scan.py",
         "tests/invariants/test_resource_lifecycle.py",
         "tests/invariants/test_rest_mcp_parity.py",
         "tests/invariants/test_route_layer.py",
@@ -117,8 +119,8 @@ PLAIN_ASSERTION_SET = frozenset(
 )
 
 #: Class-B census at #1474: down only, except a new module's named row (#1263, #741,
-#: #1672, #1890, #1944, #1974, #1995, #2013, #2014 -- 93 + 3).
-PLAIN_ASSERTION_CEILING = 96
+#: #1672, #1890, #1944, #1974, #1995, #2013, #2014, #2061 -- 93 + 3 + 2).
+PLAIN_ASSERTION_CEILING = 98
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.
