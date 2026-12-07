@@ -306,60 +306,14 @@ repos:
         pass_filenames: true
         stages: [commit-msg]
 
-      # Coverage enforces a floor at pre-push (owner ruling #1358), from the ONE measurement
-      # the pre-commit battery already took (#1641): the battery child carries the coverage
-      # switches, so it writes `.coverage` on its way past. This hook used to re-run the SAME
-      # suite a second time, ~34s per push for a number the commit gate had already produced.
-      # Now it is read-only: it refuses absent or stale data and evaluates the floor from
-      # coverage-floors.json (overall_floor). --cov-fail-under used to live here spelled as 90;
-      # the floor is the JSON artifact, so the number is declared once.
-      # The engine config lives once in pyproject.toml ([tool.coverage.run], core = "sysmon"
-      # via PEP 669 on Python 3.14, the lever that holds tracer overhead to a measured
-      # median-of-3 figure recorded in the coverage hook's ticket evidence).
-      #
-      # The battery child is `pytest -q` inheriting every ini addopt (marker filter, workers)
-      # plus `--cov=crawlutron --cov-report=`. No `-o addopts=""`, no re-spelled -n/--dist:
-      # re-spelling once executed the browser/slow population the battery deselects and
-      # reddened three pushes on timing tests under tracing (2026-11-12 push-gate audit).
-      #
-      # Depth is NOT configured here: the deeper surface (branch +
-      # dynamic_context="test_function", weekly / pre-release) pairs with the
-      # mutation-proof evidence story and is documented in pyproject's
-      # [tool.coverage] comment block instead of being a second wired command.
-      - id: coverage
-        name: coverage floor from the battery measurement (pre-push)
-        entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
-          .venv/bin/python -m scripts.coverage_gate
-        language: system
-        files: *service_trigger
-        pass_filenames: false
-        stages: [pre-push]
-
-      # The per-package half of the floor. Runs after `coverage` in the same pre-push
-      # stage so the combined .coverage it reads is the one the battery child wrote.
-      # It is a separate hook because hooks run as argv, not a shell: an `&&`
-      # appended to the coverage entry would be passed to the door as a literal argument.
-      - id: coverage-floor
-        name: per-package coverage floors (pre-push)
-        entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
-          .venv/bin/python -m scripts.coverage_floor_gate
-        language: system
-        files: *service_trigger
-        pass_filenames: false
-        stages: [pre-push]
-
       # The full randomized battery: commit admission includes BEHAVIOR, not
       # only tree shape. One pytest invocation runs at pre-commit — this child
-      # IS the whole suite, subsuming the retired invariants-subset child — and it
-      # carries the coverage switches, so the pre-push floors read THIS measurement
-      # instead of re-running the suite (#1641).
+      # IS the whole suite, subsuming the retired invariants-subset child.
       - id: battery
         name: full randomized battery (commit admission control)
         entry: >-
           bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
-          .venv/bin/python -m scripts.gate_fanout battery -- .venv/bin/python -m pytest -q --cov=crawlutron --cov-report=
+          .venv/bin/python -m scripts.gate_fanout battery -- .venv/bin/python -m pytest -q
         language: system
         files: *service_trigger
         pass_filenames: false

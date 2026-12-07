@@ -347,8 +347,8 @@ def _stages_by_hook() -> dict[str, frozenset[str]]:
 def _hook_types(texts: list[str]) -> frozenset[str]:
     """Git hook types one action's commands run, from the git verbs it executes.
 
-    A pre-push hook does not exec the fan-out engine -- its children are the
-    read-only coverage doors -- so a push-only action starts no fan-out hook.
+    No hook outside pre-commit execs the fan-out engine, so a push-only
+    action starts no fan-out hook.
     """
     found: set[str] = set()
     for text in texts:

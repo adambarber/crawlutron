@@ -1,6 +1,6 @@
-"""Pre-push coverage floors read the battery's measurement; they never re-run the suite.
+"""Coverage floors read the measured data; they never re-run the suite.
 
-The pre-commit battery writes `.coverage` while it runs. This door refuses absent or
+The CI coverage job combines the uploaded data. This door refuses absent or
 stale data and evaluates the global floor from coverage-floors.json.
 """
 

@@ -65,11 +65,6 @@ def test_all_hooks_share_one_trigger() -> None:
             f"commit-msg hook {hook_id} must carry NO files trigger: it judges the "
             f"message, not filenames -- a files key only suppressed it (#588)"
         )
-    coverage = [(hook_id, block) for hook_id, block in hooks if hook_id == "coverage"]
-    assert coverage, "the coverage surface must exist as its own hook"
-    assert _field(coverage[0][1], "files") == ENFORCEMENT_TRIGGER_PATTERN, (
-        "coverage must share the derived trigger, not a hard-coded path literal"
-    )
 
 
 def test_a_hook_with_a_divergent_trigger_is_caught() -> None:
@@ -93,11 +88,7 @@ def test_every_gate_fires_on_every_enforcement_input() -> None:
     """
     hooks = _hook_blocks(CONFIG_PATH.read_text(encoding="utf-8"))
     assert hooks
-    # #557: coverage is a measurement surface, not an enforcement gate. It is
-    # exempt here alone; the one-surface law still holds it elsewhere.
     for hook_id, block in hooks:
-        if hook_id == "coverage":
-            continue
         if "files" not in block:
             # A commit-msg hook has no files trigger by law (#588): it judges
             # the message, so the enforcement-input check does not apply.

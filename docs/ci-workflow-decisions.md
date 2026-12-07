@@ -50,7 +50,7 @@ This document records the architectural decisions made in the CI workflow redesi
 **Jobs that MUST NOT carry an `if` condition (always run):**
 - `actionlint`, `ruff`, `ruff-format`, `basedpyright`, `jscpd`, `mypy`, `lock`, `vulture`
 - `battery` — NEVER scoped, always runs (commit admission gate)
-- `coverage` — report-only, depends on battery/real-pbkdf2/test-browser
+- `coverage` — enforces both coverage floors, depends on battery/real-pbkdf2/test-browser
 - `audit`, `secret-scan`, `zizmor`
 - `required` — aggregate gate
 - `packaging` — downstream of required
@@ -65,7 +65,7 @@ This document records the architectural decisions made in the CI workflow redesi
 - `real-pbkdf2` (filtered)
 - `test-browser` (filtered on PRs)
 - `testpypi-build`
-- `coverage` (report-only)
+- `coverage`
 
 **Jobs requiring full checkout (W0-justified):**
 - `release.yml` jobs (tag pushes need tags for version derivation)

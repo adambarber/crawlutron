@@ -5,7 +5,7 @@ from __future__ import annotations
 from tests._ci_contract import REPORTING_JOBS
 from tests.config._bundle import Bundle, Rule
 from tests.config._ci_config_rules import (
-    coverage_at_prepush,
+    coverage_ci_only,
     jscpd_single_gate,
     precommit_hook_surface,
     prepare_action_env,
@@ -58,7 +58,7 @@ RULES: tuple[Rule, ...] = (
     Rule(RuleId.RUFF_KNOWN_FIRST_PARTY, "isort knows every member import", ruff_known_first_party),
     Rule(RuleId.PRECOMMIT_HOOK_SURFACE, "CI cannot invoke an undeclared hook", precommit_hook_surface),
     Rule(RuleId.JSCPD_SINGLE_GATE, "one whole-repo duplication gate", jscpd_single_gate),
-    Rule(RuleId.COVERAGE_AT_PREPUSH, "measurement is a push gate, not a commit gate", coverage_at_prepush),
+    Rule(RuleId.COVERAGE_CI_ONLY, "coverage is a CI gate, not a push gate", coverage_ci_only),
     Rule(RuleId.PREPARE_ACTION_ENV, "one frozen gate environment", prepare_action_env),
     Rule(
         RuleId.CONFTEST_BYTECODE_ENABLED,

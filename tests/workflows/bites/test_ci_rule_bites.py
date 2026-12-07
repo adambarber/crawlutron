@@ -13,6 +13,7 @@ from tests.workflows._rules import (
     ci_bytecode_compileall,
     ci_coverage_distinct_junit_paths,
     ci_coverage_download_artifacts,
+    ci_coverage_floors_enforced,
     ci_coverage_if_always,
     ci_coverage_junit_upload,
     ci_coverage_needs,
@@ -285,6 +286,10 @@ def _ci_coverage() -> Job:
     ],
 )
 def test_ci_rule_names_the_injected_violation(rule, broken) -> None:
+    _assert_rule_names_the_injected_violation(rule, broken)
+
+
+def _assert_rule_names_the_injected_violation(rule, broken) -> None:
     parent = parent_workflow(broken)
     findings = list(rule(parent, broken))
     assert findings
@@ -292,6 +297,54 @@ def test_ci_rule_names_the_injected_violation(rule, broken) -> None:
     assert findings[0].job == broken.key
     assert findings[0].rule == rule.__name__.replace("_", "-")
     assert parent.path.name in findings[0].message
+
+
+_COVERAGE_FLOOR_BITES = (
+    (
+        ci_coverage_floors_enforced,
+        _ci_coverage().model_copy(
+            update={
+                "steps": tuple(
+                    step
+                    for step in _ci_coverage().steps
+                    if not (step.run and "scripts.coverage_gate" in step.run)
+                    and not (step.run and "scripts.coverage_floor_gate" in step.run)
+                )
+            }
+        ),
+    ),
+    (
+        ci_coverage_floors_enforced,
+        _ci_coverage().model_copy(
+            update={
+                "steps": tuple(
+                    step.model_copy(update={"run": ".venv/bin/python -m scripts.coverage_floor_gate"})
+                    if step.run and "scripts.coverage_gate" in step.run
+                    else step
+                    for step in _ci_coverage().steps
+                )
+            }
+        ),
+    ),
+    (
+        ci_coverage_floors_enforced,
+        _ci_coverage().model_copy(
+            update={
+                "steps": tuple(
+                    step.model_copy(update={"run": ".venv/bin/python -m scripts.coverage_gate"})
+                    if step.run and "scripts.coverage_floor_gate" in step.run
+                    else step
+                    for step in _ci_coverage().steps
+                )
+            }
+        ),
+    ),
+)
+
+
+@pytest.mark.parametrize(("rule", "broken"), _COVERAGE_FLOOR_BITES)
+def test_the_coverage_floor_rule_names_each_breach(rule, broken) -> None:
+    _assert_rule_names_the_injected_violation(rule, broken)
 
 
 def test_release_gating_names_a_publish_job_detached_from_ci() -> None:

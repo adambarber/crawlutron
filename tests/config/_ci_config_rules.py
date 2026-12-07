@@ -82,35 +82,20 @@ def jscpd_single_gate(bundle: Bundle) -> Iterator[Finding]:
         )
 
 
-def coverage_at_prepush(bundle: Bundle) -> Iterator[Finding]:
-    """The push floor reads the battery's measurement through a read-only door (#1358, #1641)."""
-    coverage = [hook for hook in bundle.precommit.hooks if hook.id == "coverage"]
-    if len(coverage) != 1:
-        yield _finding(
-            RuleId.COVERAGE_AT_PREPUSH, bundle.precommit.path.name, 1, "exactly one coverage hook required"
-        )
-        return
-    if coverage[0].stages != ("pre-push",):
-        yield _finding(
-            RuleId.COVERAGE_AT_PREPUSH,
-            bundle.precommit.path.name,
-            coverage[0].line,
-            f"coverage stages {list(coverage[0].stages)} must be ['pre-push']",
-        )
-    if "scripts.coverage_gate" not in coverage[0].entry:
-        yield _finding(
-            RuleId.COVERAGE_AT_PREPUSH,
-            bundle.precommit.path.name,
-            coverage[0].line,
-            "the pre-push coverage hook lost the coverage_gate door",
-        )
-    if "-m pytest" in coverage[0].entry:
-        yield _finding(
-            RuleId.COVERAGE_AT_PREPUSH,
-            bundle.precommit.path.name,
-            coverage[0].line,
-            "the pre-push coverage hook re-runs the suite the commit battery already measured",
-        )
+def coverage_ci_only(bundle: Bundle) -> Iterator[Finding]:
+    """No push hook enforces coverage; the CI coverage job owns both floors."""
+    doors = ("scripts.coverage_gate", "scripts.coverage_floor_gate")
+    for hook in bundle.precommit.hooks:
+        if "pre-push" not in hook.stages:
+            continue
+        for door in doors:
+            if door in hook.entry:
+                yield _finding(
+                    RuleId.COVERAGE_CI_ONLY,
+                    bundle.precommit.path.name,
+                    hook.line,
+                    f"hook {hook.id!r} runs {door} at pre-push; the CI coverage job owns it",
+                )
 
 
 def prepare_action_env(bundle: Bundle) -> Iterator[Finding]:

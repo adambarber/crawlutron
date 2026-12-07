@@ -1,4 +1,4 @@
-"""Pre-push per-package coverage floor gate (#1358).
+"""Per-package coverage floor gate (#1358), run by the CI coverage job.
 
 Refuses any package whose measured coverage falls below its seeded floor.
 """
