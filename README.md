@@ -8,7 +8,7 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/adambarber/crawlutron/badge)](https://securityscorecards.dev/viewer/?uri=github.com/adambarber/crawlutron)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16937/badge)](https://www.bestpractices.dev/projects/16937)
 
-[Quickstart](#quickstart--first-crawl-in-30-seconds) · [Why crawlutron](#why-crawlutron) · [What you get](#what-you-get) · [Trust boundary](#trust-boundary) · [Endpoints](#endpoints) · [Configuration](#configuration) · [Testing](#testing)
+[Why crawlutron](#why-crawlutron) · [Quickstart](#quickstart--first-crawl-in-30-seconds) · [What you get](#what-you-get) · [Trust boundary](#trust-boundary) · [Endpoints](#endpoints) · [Configuration](#configuration) · [Testing](#testing)
 
 **A self-hosted, policy-driven web crawler for teams that need the results, the
 reasons for them, and the egress — all in their own hands.**
