@@ -7,9 +7,9 @@
 # `require_code_owner_review` is false in both, so owner review is a convention.
 #
 # Root-relative, because the service is its own repository now. This path used
-# to carry a `docker/browser-crawler/` prefix naming a directory that does not
-# exist here — the same prefix .github/workflows/ci.yml warns cannot survive a
-# file copy — so it named nothing and matched no file. The owner moved off
+# to carry a monorepo prefix naming a directory that does not exist here - the
+# same prefix .github/workflows/ci.yml warns cannot survive a file copy - so it
+# named nothing and matched no file. The owner moved off
 # `@dev-stack` for the same reason: it was a placeholder from the pre-extraction
 # layout rather than anyone who reviews anything.
 .jscpd.json @adambarber

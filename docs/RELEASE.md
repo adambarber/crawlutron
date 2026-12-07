@@ -169,8 +169,8 @@ refusal naming the law that fired:
   `packages/core/src/crawlutron/models/crawl_policy.py` must bump
   `POLICY_SCHEMA_VERSION` in the same commit.
 
-`CHANGELOG.md` and `CHANGELOG-legacy.md` are the existing history;
-`CHANGELOG-legacy.md` preserves the pre-automation record verbatim. Release
+`CHANGELOG.md` is the release-please history; the pre-automation record
+lives in git history. Release
 notes come from release-please's changelogs, built from commit subjects.
 
 ## Deferred

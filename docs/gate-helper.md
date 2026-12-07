@@ -10,7 +10,7 @@ All five hooks used to open with a verbatim copy of the same two-line
 preamble:
 
 ```bash
-bash -c 'cd "$(git rev-parse --show-toplevel)/docker/browser-crawler" 2>/dev/null
+bash -c 'cd "$(git rev-parse --show-toplevel)/docker/crawlutron" 2>/dev/null
 || cd "$(git rev-parse --show-toplevel)"; exec "$@"' gate
 ```
 
@@ -25,9 +25,9 @@ lives in one place.
 
 The entry still names two candidate paths for this file. That is irreducible:
 the helper sits at `scripts/gate` here and at
-`docker/browser-crawler/scripts/gate` when the tree is vendored into a
-monorepo, and pre-commit always runs hooks with the repository root as the
-working directory. One file cannot be named by one relative path in both
+`docker/crawlutron/scripts/gate` when the tree is vendored into a
+monorepo (the legacy nested layout), and pre-commit always runs hooks with
+the repository root as the working directory. One file cannot be named by one relative path in both
 layouts, so the lookup cannot move into the helper. What moved into the helper
 is everything that can move.
 

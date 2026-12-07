@@ -110,11 +110,11 @@ _ENFORCEMENT_BASE_INPUTS = (
 # Images the service can live under: the fixed canonical image plus live docker/*/ siblings. The
 # canonical is a product constant the both-layout tests require; the glob is the derived part.
 DOCKER_IMAGES = (
-    "docker/browser-crawler",
+    "docker/crawlutron",
     *(
         f"docker/{path.name}"
         for path in sorted((SERVICE_ROOT / "docker").glob("*/"))
-        if path.is_dir() and f"docker/{path.name}" != "docker/browser-crawler"
+        if path.is_dir() and f"docker/{path.name}" != "docker/crawlutron"
     ),
 )
 
@@ -412,7 +412,7 @@ def _require_exactly_one_jscpd_gate(config: str) -> tuple[str, dict[str, object]
 
 # A syntactically valid pre-commit config carrying a second, QUOTED jscpd hook
 # that would pass a lax threshold; only the quotes tell it from the real config.
-_FIXTURE_FILES = r"^(docker/browser-crawler/)?.*\.py$"
+_FIXTURE_FILES = r"^(docker/crawlutron/)?.*\.py$"
 
 
 def _fixture_hook(hook_id: str, name: str, entry: str, *, quoted: bool = False) -> str:
