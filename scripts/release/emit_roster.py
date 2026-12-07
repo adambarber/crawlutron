@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tomllib
 from pathlib import Path
 
 from scripts.git_files import run_git
@@ -46,7 +47,9 @@ def main(root: Path = REPO_ROOT) -> int:
     try:
         entries = _roster_entries(root, tag, release_tag)
         selected_entry = selected_component(released(root, tag), tag)
-    except RuntimeError as error:
+    except (RuntimeError, OSError, tomllib.TOMLDecodeError, KeyError) as error:
+        # Known manifest/tag failures keep the documented exit-3 contract; an
+        # unexpected error is not a roster verdict, so it still crashes loudly.
         print(f"Roster resolution failed: {error}", file=sys.stderr)
         return 3
 

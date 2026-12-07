@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import runpy
 from pathlib import Path
 
 import pytest
 
+from scripts.release import emit_roster
 from scripts.release.emit_roster import TAG_TREE_MISMATCH, main
 from tests.release._scratch_repo import commit, stand_up, tag, write
 
@@ -186,5 +188,101 @@ def test_an_unresolvable_roster_returns_the_roster_failure_code(
     code, output = _emit(monkeypatch, root, tmp_path)
 
     assert code == 3
-    assert "Roster resolution failed" in capsys.readouterr().err
+    stderr = capsys.readouterr().err
+    assert "Roster resolution failed" in stderr
+    assert "Traceback" not in stderr
+    assert len(stderr.strip().splitlines()) == 1
     assert not output.exists()
+
+
+BROKEN_MANIFESTS = (
+    pytest.param("pyproject.toml", "[project\nname = broken\n", id="root-malformed"),
+    pytest.param("pyproject.toml", "[tool.uv.workspace]\nmembers = []\n", id="root-no-project"),
+    pytest.param("pyproject.toml", '[project]\nname = "crawlutron"\n', id="root-no-version"),
+    pytest.param("packages/one/pyproject.toml", "[project\nname = one\n", id="member-malformed"),
+)
+
+
+@pytest.mark.parametrize(("relative", "document"), BROKEN_MANIFESTS)
+def test_a_broken_manifest_returns_the_roster_failure_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    relative: str,
+    document: str,
+) -> None:
+    """Every known manifest failure exits 3 with the named roster error.
+
+    Catching only RuntimeError at the emit boundary reds each case with its raw
+    OSError/TOMLDecodeError/KeyError traceback, so a narrower catch cannot pass.
+    """
+    root = stand_up(tmp_path / "repo")
+    write(root / relative, document)
+
+    code, output = _emit(monkeypatch, root, tmp_path)
+
+    assert code == 3
+    stderr = capsys.readouterr().err
+    assert "Roster resolution failed" in stderr
+    assert "Traceback" not in stderr
+    assert len(stderr.strip().splitlines()) == 1
+    assert not output.exists()
+
+
+def test_a_missing_manifest_returns_the_roster_failure_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A repository whose root manifest is gone exits 3, not a FileNotFoundError traceback."""
+    root = stand_up(tmp_path / "repo")
+    (root / "pyproject.toml").unlink()
+
+    code, output = _emit(monkeypatch, root, tmp_path)
+
+    assert code == 3
+    stderr = capsys.readouterr().err
+    assert "Roster resolution failed" in stderr
+    assert "Traceback" not in stderr
+    assert len(stderr.strip().splitlines()) == 1
+    assert not output.exists()
+
+
+def test_an_unexpected_error_still_crashes_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the known manifest/tag classes map to exit 3; a bug must not be masked."""
+    root = stand_up(tmp_path / "repo")
+
+    def explode(*_args: object) -> None:
+        raise ValueError("unexpected programming error")
+
+    monkeypatch.setattr("scripts.release.emit_roster._roster_entries", explode)
+
+    with pytest.raises(ValueError, match="unexpected programming error"):
+        _emit(monkeypatch, root, tmp_path)
+
+
+def test_an_unwritable_github_output_is_an_environment_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An output path that cannot be written exits 2, distinct from the roster codes."""
+    root = stand_up(tmp_path / "repo")
+    monkeypatch.setenv("RELEASE_TAG", "")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path))
+
+    code = main(root)
+
+    assert code == 2
+    assert "Failed to write GITHUB_OUTPUT" in capsys.readouterr().err
+
+
+def test_the_module_entry_guard_exits_with_the_emit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`python -m scripts.release.emit_roster` exits with main's code, not a traceback."""
+    output = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("RELEASE_TAG", "")
+
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(emit_roster.__file__), run_name="__main__")
+
+    assert exit_info.value.code == 0
+    assert output.exists()
