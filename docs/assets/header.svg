@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320">
+  <title>crawlutron header</title>
+  <rect width="1280" height="320" fill="#EDE4CF"/>
+  <rect x="20" y="20" width="1240" height="280" fill="none" stroke="#2A2A2A" stroke-width="4"/>
+  <g fill="#2A2A2A">
+    <circle cx="36" cy="36" r="5"/>
+    <circle cx="1244" cy="36" r="5"/>
+    <circle cx="36" cy="284" r="5"/>
+    <circle cx="1244" cy="284" r="5"/>
+  </g>
+  <g transform="translate(64 32) scale(0.5)">
+    <rect width="512" height="512" fill="#EDE4CF"/>
+    <rect x="28" y="28" width="456" height="456" fill="none" stroke="#2A2A2A" stroke-width="6"/>
+    <g fill="#2A2A2A">
+      <circle cx="52" cy="52" r="7"/>
+      <circle cx="460" cy="52" r="7"/>
+      <circle cx="52" cy="460" r="7"/>
+      <circle cx="460" cy="460" r="7"/>
+    </g>
+    <g fill="none" stroke="#2A2A2A" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+      <polygon points="256,106 385.9,181 385.9,331 256,406 126.1,331 126.1,181"/>
+      <polygon points="256,156 342.6,206 342.6,306 256,356 169.4,306 169.4,206"/>
+      <polygon points="256,206 299.3,231 299.3,281 256,306 212.7,281 212.7,231"/>
+      <path d="M256,256L256,106M256,256L385.9,181M256,256L385.9,331M256,256L256,406M256,256L126.1,331M256,256L126.1,181"/>
+    </g>
+    <g fill="#2A2A2A">
+      <circle cx="256" cy="106" r="9"/>
+      <circle cx="126.1" cy="181" r="9"/>
+      <circle cx="126.1" cy="331" r="9"/>
+      <circle cx="256" cy="406" r="9"/>
+      <circle cx="385.9" cy="331" r="9"/>
+    </g>
+    <circle cx="385.9" cy="181" r="11" fill="#B5472B"/>
+    <circle cx="256" cy="256" r="22" fill="#B5472B"/>
+    <circle cx="256" cy="256" r="8" fill="#EDE4CF"/>
+  </g>
+  <text x="372" y="168" font-family="Futura, 'Century Gothic', 'Avenir Next', Helvetica, Arial, sans-serif" font-size="100" font-weight="700" letter-spacing="6" fill="#2A2A2A">CRAWLUTRON</text>
+  <rect x="372" y="190" width="800" height="4" fill="#2A2A2A"/>
+  <rect x="372" y="200" width="800" height="4" fill="#B5472B"/>
+  <text x="372" y="244" font-family="Futura, 'Century Gothic', 'Avenir Next', Helvetica, Arial, sans-serif" font-size="24" font-weight="600" letter-spacing="4" fill="#B5472B">SELF-HOSTED WEB CRAWLER AND CONTENT EXTRACTION</text>
+  <text x="372" y="278" font-family="Futura, 'Century Gothic', 'Avenir Next', Helvetica, Arial, sans-serif" font-size="18" letter-spacing="3" fill="#2A2A2A">POLICY-DRIVEN  ·  BUILT ON FASTAPI</text>
+</svg>

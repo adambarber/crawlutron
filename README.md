@@ -1,5 +1,7 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16937/badge)](https://www.bestpractices.dev/projects/16937)
 
+![crawlutron](docs/assets/header.png)
+
 # crawlutron
 
 [![CI](https://github.com/adambarber/crawlutron/actions/workflows/ci.yml/badge.svg)](https://github.com/adambarber/crawlutron/actions/workflows/ci.yml)
