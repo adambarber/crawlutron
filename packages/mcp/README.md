@@ -55,7 +55,7 @@ The 18 tools, verified from the registry:
 `crawlutron-mcp-up` starts the service container and waits for `/health`:
 
 ```bash
-crawlutron-mcp-up --image ghcr.io/adambarber/crawlutron --tag 0.5.0 --yes
+crawlutron-mcp-up --image ghcr.io/adambarber/crawlutron --tag 0.6.0 --yes
 ```
 
 `--tag` is required and `latest` is refused, so a bring-up never resolves to whatever was

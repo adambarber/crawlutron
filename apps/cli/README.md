@@ -19,7 +19,7 @@ rather than as a separate install, so it always matches the service in the same 
 
 ## Start a service to crawl
 
-`crawlutron up --tag 0.5.2` starts a published image, publishes it on the default base URL,
+`crawlutron up --tag 0.6.0` starts a published image, publishes it on the default base URL,
 and waits for `/health`. `--tag` is required and `latest` is refused, so a deployment
 cannot silently roll forward. Passing `latest` prints one stderr line,
 `refusing to auto-deploy 'latest'; pass an explicit --tag`, and exits `2`.

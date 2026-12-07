@@ -9,6 +9,8 @@ and the service stays the single source of truth for admission, policy, and extr
 pip install crawlutron-sdk
 ```
 
+`crawlutron-sdk` 0.6.0 requires Python 3.12 or newer (`requires-python = ">=3.12"`).
+
 ```python
 import asyncio
 
