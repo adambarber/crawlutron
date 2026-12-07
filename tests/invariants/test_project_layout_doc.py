@@ -7,10 +7,11 @@ omitted four members, so a reader trusted a tree the repo never had.
 from __future__ import annotations
 
 import pathlib
+from collections.abc import Iterable
 
 import pytest
 
-from scripts.gen_project_layout import _ROOT_ENTRIES, layout_block, render_layout
+from scripts.gen_project_layout import _ROLES, _ROOT_ENTRIES, layout_block, render_layout
 from tests._walk_primitives import (
     discovered_files,
     import_roots,
@@ -275,3 +276,75 @@ def test_the_manifest_roots_are_the_walked_import_roots() -> None:
         "member wheel manifests disagree with the import roots on disk: "
         f"declared {sorted(import_roots())}, walked {sorted(walked)}"
     )
+
+
+def _role_gaps(members: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(members with no _ROLES row, role rows naming no member); "." is not a row."""
+    real = {member for member in members if member != "."}
+    return tuple(sorted(real - _ROLES.keys())), tuple(sorted(_ROLES.keys() - real))
+
+
+def test_every_workspace_member_has_a_role_row() -> None:
+    """A member the generator does not name renders with its bare directory name, so
+    the layout never states what the wheel is for; that fallback is refused here."""
+    missing, _phantom = _role_gaps(workspace_package_dirs())
+    assert not missing, "workspace members have no _ROLES row: " + repr(missing)
+
+
+def test_every_role_row_names_a_workspace_member() -> None:
+    """A row for a member that left the manifest is a phantom: it renders nothing
+    while keeping a stale description of the tree alive."""
+    _missing, phantom = _role_gaps(workspace_package_dirs())
+    assert not phantom, "_ROLES rows name no workspace member: " + repr(phantom)
+
+
+def test_an_eleventh_member_without_a_role_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills the silent fallback: a plant with no role row is reported by name."""
+    planted = dict(workspace_package_dirs())
+    planted["packages/eleventh"] = pathlib.Path("packages/eleventh")
+    monkeypatch.setattr("tests.invariants.test_project_layout_doc.workspace_package_dirs", lambda: planted)
+    missing, phantom = _role_gaps(workspace_package_dirs())
+    assert missing == ("packages/eleventh",)
+    assert phantom == ()
+
+
+def test_a_phantom_role_row_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills trust in _ROLES as a source of truth: a ghost row is reported by name."""
+    monkeypatch.setitem(_ROLES, "packages/ghost", "a wheel that does not exist")
+    missing, phantom = _role_gaps(workspace_package_dirs())
+    assert missing == ()
+    assert phantom == ("packages/ghost",)
+
+
+def test_missing_and_phantom_rows_are_reported_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills an early return: one departure plus one arrival names BOTH offenders,
+    so neither direction can mask the other."""
+    shrunken = {path: where for path, where in workspace_package_dirs().items() if path != "packages/extract"}
+    shrunken["packages/eleventh"] = pathlib.Path("packages/eleventh")
+    monkeypatch.setattr("tests.invariants.test_project_layout_doc.workspace_package_dirs", lambda: shrunken)
+    missing, phantom = _role_gaps(workspace_package_dirs())
+    assert missing == ("packages/eleventh",)
+    assert phantom == ("packages/extract",)
+
+
+def test_a_miskeyed_role_row_is_a_phantom_not_a_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills prefix/normalised matching: ``packages/core/`` is not ``packages/core``,
+    so the near miss is named and the real row is still satisfied."""
+    monkeypatch.setitem(_ROLES, "packages/core/", "a trailing-slash near miss")
+    missing, phantom = _role_gaps(workspace_package_dirs())
+    assert missing == ()
+    assert phantom == ("packages/core/",)
+
+
+def test_the_root_project_needs_no_role_row() -> None:
+    """Kills a bare set-equality: the derived mapping always carries ".", which the
+    layout renders separately and which must count as neither missing nor phantom."""
+    missing, phantom = _role_gaps({".", *_ROLES})
+    assert missing == ()
+    assert phantom == ()
