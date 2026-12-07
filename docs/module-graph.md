@@ -411,13 +411,13 @@ graph LR
     orchestration_strategy_chain --> transport_strategy_request
     orchestration_strategy_chain --> vocabulary_strategies
     orchestration_strategy_chain --> vocabulary_taxonomy
-    runtime_admit_sensing --> runtime_process_state
-    runtime_admit_sensing --> sensing_cgroup_sense
     runtime_cap_inventory --> runtime_cap_inventory_model
     runtime_cap_inventory --> runtime_cap_inventory_resource_rows
     runtime_cap_inventory --> runtime_cap_inventory_safety_rows
     runtime_cap_inventory_resource_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
+    runtime_capacity_sensing --> runtime_process_state
+    runtime_capacity_sensing --> sensing_cgroup_sense
     runtime_logging_config --> safety_json_safe
     runtime_logging_config --> url_redaction
     runtime_metrics --> models_crawl_result
@@ -425,7 +425,7 @@ graph LR
     runtime_metrics --> runtime_process_state
     runtime_metrics --> storage_safe_db
     runtime_pressure_sizing --> config_env
-    runtime_pressure_sizing --> runtime_admit_sensing
+    runtime_pressure_sizing --> runtime_capacity_sensing
     runtime_pressure_sizing --> runtime_resource_budget
     runtime_pressure_sizing --> gauge
     runtime_pressure_sizing --> sensing_pressure_gates

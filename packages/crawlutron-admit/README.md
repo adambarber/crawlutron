@@ -64,6 +64,19 @@ Two classes, and they are told apart by type:
   did not grant it, `NestedAdmitError` is a second `admit` for the same gate inside a live
   lease body, and `ScopeRefused` is a task-scope violation.
 
+## Two meanings of "admission"
+
+- **URL admission** decides whether one URL may be fetched at all: scheme, host
+  policy, SSRF address ranges, robots rules and credentials. It lives in
+  `crawlutron.admission` inside `crawlutron-core` and answers the public
+  `/v1/admit` wire door.
+- **Resource admission (capacity)** decides whether one unit of work may run
+  now: memory- and CPU-derived lane ceilings, leases and pacing. That is this
+  package, `crawlutron-admit`; it never judges a URL.
+
+The two planes share a word, not a job: a URL can be admitted and still wait for
+capacity, and capacity can be free while a URL is refused.
+
 ## Where it sits
 
 - Zero runtime dependencies and no imports from this workspace: a leaf that only reads

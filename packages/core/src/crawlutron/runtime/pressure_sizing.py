@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 
 from crawlutron.config.env import get_env_int
-from crawlutron.runtime.admit_sensing import register as register_admission_sensing
+from crawlutron.runtime.capacity_sensing import register as register_capacity_sensing
 from crawlutron.runtime.resource_budget import (
     BROWSER_RAM_FRACTION,
     BROWSER_RSS_BYTES,
@@ -47,7 +47,7 @@ from crawlutron_admit.sensing.pressure_gates import CpuGate, ResourceGate
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from crawlutron_admit.sensing.pressure_probes import LoopLagProbe, read_cpu_quota, read_cpu_usage_seconds
 
-register_admission_sensing()
+register_capacity_sensing()
 
 if TYPE_CHECKING:
     from crawlutron.orchestration.resource_governor import ResourceGovernor

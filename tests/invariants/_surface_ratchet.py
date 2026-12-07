@@ -164,7 +164,7 @@ DECLARED_SURFACE_RATCHET = {
     # #1137: pre-existing __all__ modules now covered by the derived scan roots
     # (workspace members instead of core-only APP_ROOT).
     "packages/core/src/crawlutron/_time.py": (2, 2),
-    "packages/core/src/crawlutron/runtime/admit_sensing.py": (1, 1),
+    "packages/core/src/crawlutron/runtime/capacity_sensing.py": (1, 1),
     "packages/crawlutron-admit/src/crawlutron_admit/errors.py": (3, 3),
     "packages/crawlutron-admit/src/crawlutron_admit/gate.py": (2, 2),
     "packages/crawlutron-admit/src/crawlutron_admit/gate_decisions.py": (5, 3),

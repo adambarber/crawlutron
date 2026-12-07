@@ -15,7 +15,7 @@ from crawlutron.runtime import process_state
 # Registered owners the registry tests reach into directly (these pin the names).
 # One registry serves both packages: core's modules and safe_url's own both register here.
 KNOWN = (
-    "crawlutron.runtime.admit_sensing",
+    "crawlutron.runtime.capacity_sensing",
     "crawlutron.orchestration.engine",
     "crawlutron.transport.cache",
     "crawlutron.transport.content_cache",
