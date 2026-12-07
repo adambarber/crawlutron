@@ -104,10 +104,33 @@ mints an OIDC credential and no PEP 740 attestation is signed, so
 alone keeps `attestations: write` plus `id-token: write`, because it signs the
 SBOM attachment to the GHCR push.
 
-Each project needs its token provisioned as an environment secret: a PyPI API
-token scoped to the project in the `pypi` environment, and a TestPyPI token in
-`testpypi`. A missing token fails the upload step with an authentication error
-before anything is published, never a silent skip.
+Provisioning is two owner steps, and the second blocks the first tag that
+publishes the server:
+
+1. **One account-scoped token per index.** The publish steps read one secret
+   each — `secrets.PYPI_API_TOKEN` for the `pypi` environment and
+   `secrets.PYPI_TEST_API_TOKEN` for `testpypi` — never one token per
+   project. The token must be ACCOUNT-scoped and cover every project the
+   release matrix publishes: `crawlutron`, `crawlutron-core`,
+   `crawlutron-admit`, `crawlutron-extract`, `crawlutron-mcp-sdk`,
+   `crawlutron-rest`, `crawlutron-safe-url`, `crawlutron-sdk`,
+   `crawlutron-cli`, `crawlutron-mcp`, `crawlutron-api`. A project-scoped
+   token authenticates its own upload and 403s the other ten, because every
+   matrix entry authenticates as its own project. A missing token fails the
+   upload step with an authentication error before anything is published,
+   never a silent skip.
+
+2. **Purge the old `crawlutron-mcp` project files before its `0.2.x` tag.**
+   That PyPI project still holds the retired library's `0.6.x` releases while
+   the name now belongs to the server app, and the root
+   `crawlutron-mcp>=0.2.0` pin cannot outrank a higher release: until those
+   files are deleted, `pip install crawlutron` keeps resolving `0.6.0` and the
+   release ships no MCP server while every job stays green. Delete the old
+   files first, then read the project page back to confirm only server
+   versions remain before cutting the tag. If the owner declares a hold on
+   that deletion, hold the `crawlutron-mcp` publish with it — the ruling lives
+   in the ticket tracking this rename, and a held publish is honest where a
+   server-less release is not.
 
 The `pypi` environment requires a reviewer, so no release publishes without a
 human click.

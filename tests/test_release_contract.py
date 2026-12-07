@@ -13,6 +13,7 @@ REHEARSAL_WORKFLOW = REPO_ROOT / ".github/workflows/rehearsal.yml"
 CI_WORKFLOW = REPO_ROOT / ".github/workflows/ci.yml"
 REHEARSAL_SPEC = REPO_ROOT / "docs/REHEARSAL-SPEC.md"
 SHARED_TEST_DOOR = "$/.github/actions/run-tests"
+_REPO_MODULE_CALL = re.compile(r"python3? -m scripts\.[a-z_]+")
 
 
 def _yaml_section(text: str, job_name: str) -> str:
@@ -237,3 +238,32 @@ class TestRehearsalIsolation:
     def test_rehearsal_released_job_has_no_dead_if(self) -> None:
         """The tautological trigger guard is absent on dispatch-only rehearsal."""
         assert workflow("rehearsal").jobs["released"].if_ is None
+
+
+# Test 8: a job that runs repo code must hold the repo it reads.
+class TestRepoScriptJobsCheckOutTheRepository:
+    """A bare runner starts with an empty workspace, so a repo module cannot import."""
+
+    def test_every_job_running_a_repo_module_checks_out_exactly_once(self) -> None:
+        """Every job whose run block runs a repo module carries exactly one checkout.
+
+        RED: a repo-module job with no checkout, or two; QUIET: artifact-only jobs.
+        """
+        judged: list[str] = []
+        offenders: list[str] = []
+        for adapter in ("release", "rehearsal"):
+            for key, job in workflow(adapter).jobs.items():
+                runs = [str(step.run or "") for step in job.steps]
+                if not any(_REPO_MODULE_CALL.search(run) for run in runs):
+                    continue
+                judged.append(f"{adapter}.yml:{key}")
+                checkouts = sum(
+                    1 for step in job.steps if str(step.uses or "").startswith("actions/checkout@")
+                )
+                if checkouts != 1:
+                    offenders.append(
+                        f"{adapter}.yml job {key} runs a repo module but checks out {checkouts} times; "
+                        "a bare runner has no scripts/ to import"
+                    )
+        assert judged, "no adapter job runs a repo module: the rule is vacuous"
+        assert not offenders, "\n".join(offenders)

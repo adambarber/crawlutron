@@ -12,6 +12,7 @@ from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_mcp.registry import TOOL_SPECS
 from scripts import module_graph
+from scripts.release_roster import roster as _release_matrix
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -147,6 +148,8 @@ _LIVE_DELETED_METHOD_SOURCES = (
     "packages/mcp/src/crawlutron_mcp/registry.py",
 )
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
+_ROSTER_ANCHOR = "cover every project the release matrix publishes:"
+_BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
 
 
 def _removed_from_lock() -> tuple[str, ...]:
@@ -297,6 +300,64 @@ def test_release_smoke_names_the_live_version_probe():
 def test_release_smoke_gate_bites_a_false_version_claim():
     planted = "asserting the baked `crawlutron.__version__` equals the root version"
     assert any("claims __version__ is the root-version probe" in hit for hit in _release_offenders(planted))
+
+
+def _matrix_names() -> tuple[str, ...]:
+    """The matrix the workflows publish: each entry's manifest-declared name."""
+    return tuple(entry["name"] for entry in _release_matrix())
+
+
+def _declared_names() -> tuple[str, ...]:
+    """The names release-please declares, one per package it versions."""
+    packages = json.loads(_read("release-please-config.json"))["packages"]
+    return tuple(entry["package-name"] for entry in packages.values())
+
+
+def _documented_roster(text: str) -> tuple[str, ...]:
+    """The projects the runbook's token step names, from the one clause declaring them."""
+    matched = [block for block in text.split("\n\n") if _ROSTER_ANCHOR in " ".join(block.split())]
+    assert matched, "docs/RELEASE.md: the token step declares no project roster"
+    clause = " ".join(matched[0].split()).split(_ROSTER_ANCHOR, 1)[1]
+    return tuple(_BACKTICK_NAME.findall(clause.split(".", 1)[0]))
+
+
+def _roster_offenders(text: str) -> list[str]:
+    """Both drift directions: a matrix project the doc omits, and a project it invents."""
+    matrix = sorted(_matrix_names())
+    documented = sorted(_documented_roster(text))
+    offenders = [
+        f"docs/RELEASE.md: token step omits release-matrix project {name!r}"
+        for name in sorted(set(matrix) - set(documented))
+    ]
+    offenders.extend(
+        f"docs/RELEASE.md: token step names {name!r}, which the release matrix does not publish"
+        for name in sorted(set(documented) - set(matrix))
+    )
+    if not offenders and documented != matrix:
+        offenders.append(f"docs/RELEASE.md: token step repeats a project: {documented}")
+    return offenders
+
+
+def test_release_token_step_names_the_live_release_matrix():
+    """One account-scoped token must cover the roster the matrix publishes, not a hand list."""
+    declared = sorted(_declared_names())
+    matrix = sorted(_matrix_names())
+    assert declared == matrix, (
+        f"release-please-config and the release matrix disagree: config-only "
+        f"{sorted(set(declared) - set(matrix))}, matrix-only {sorted(set(matrix) - set(declared))}"
+    )
+    assert not (failures := _roster_offenders(_read("docs/RELEASE.md"))), "; ".join(failures)
+
+
+def test_release_token_gate_bites_a_project_scoped_roster():
+    """A roster missing a project and one inventing a project must both be named."""
+    planted = (
+        "cover every project the release matrix publishes: `crawlutron`, `crawlutron-core`,\n"
+        "`crawlutron-bogus`.\n"
+    )
+    offenders = _roster_offenders(planted)
+    assert any("omits release-matrix project 'crawlutron-admit'" in hit for hit in offenders), offenders
+    assert any("names 'crawlutron-bogus'" in hit for hit in offenders), offenders
 
 
 def test_module_graph_matches_the_generated_import_graph():

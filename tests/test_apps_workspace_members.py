@@ -99,7 +99,7 @@ def test_a_python_bearing_app_without_a_wheel_package_reds_the_derivation(tmp_pa
     (app / "src" / "crawlutron_cli").mkdir(parents=True)
     (app / "src" / "crawlutron_cli" / "__init__.py").write_text("")
     (app / "pyproject.toml").write_text(
-        '[project]\nname = "crawlutron-cli-app"\nversion = "0.1.0"\n'
+        '[project]\nname = "crawlutron-cli"\nversion = "0.1.0"\n'
         "[tool.hatch.build.targets.wheel]\nbypass-selection = true\n"
     )
     sibling = tmp_path / "apps" / "svc"
