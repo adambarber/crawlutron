@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crawlutron-safe-url"
-version = "0.6.0"
+version = "0.6.1"
 description = "SSRF-safe URL admission: NormalizedUrl, HostPolicy, IDNA canonicalization, registrable domain, private-target guard, credential-safe redaction"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.1](https://github.com/adambarber/crawlutron/compare/crawlutron-rest-v0.6.0...crawlutron-rest-v0.6.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **rest:** classify every route guard by its refusal evidence ([#1857](https://github.com/adambarber/crawlutron/issues/1857)) ([#2085](https://github.com/adambarber/crawlutron/issues/2085)) ([8c44401](https://github.com/adambarber/crawlutron/commit/8c444010b0fbf5129a7d93cab2cb86721a3067e5))
+
+
+### Documentation
+
+* **extract:** document the extraction door's signature and its exported types ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+* **readme:** rebuild the landing pages from the owner's draft ([#1997](https://github.com/adambarber/crawlutron/issues/1997)) ([#2088](https://github.com/adambarber/crawlutron/issues/2088)) ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+* **safe-url:** extend the README over the regex guard and the measured refusals ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+
 ## [0.6.0](https://github.com/adambarber/crawlutron/compare/crawlutron-rest-v0.5.0...crawlutron-rest-v0.6.0) (2026-12-06)
 
 

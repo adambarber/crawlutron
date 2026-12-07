@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crawlutron-sdk"
-version = "0.6.0"
+version = "0.6.1"
 description = "Python client for the Crawlutron execution service"
 readme = "README.md"
 requires-python = ">=3.12"

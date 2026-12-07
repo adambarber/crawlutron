@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.1](https://github.com/adambarber/crawlutron/compare/crawlutron-extract-v0.6.0...crawlutron-extract-v0.6.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **tests:** root-cause ten flake families and harden the admission fixture ([#2017](https://github.com/adambarber/crawlutron/issues/2017)) ([#2044](https://github.com/adambarber/crawlutron/issues/2044)) ([a570922](https://github.com/adambarber/crawlutron/commit/a57092233ad8be33fc11e4808b0aee1a39234667))
+
+
+### Documentation
+
+* **extract:** document the extraction door's signature and its exported types ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+* **readme:** rebuild the landing pages from the owner's draft ([#1997](https://github.com/adambarber/crawlutron/issues/1997)) ([#2088](https://github.com/adambarber/crawlutron/issues/2088)) ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+* **safe-url:** extend the README over the regex guard and the measured refusals ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+
 ## [0.6.0](https://github.com/adambarber/crawlutron/compare/crawlutron-extract-v0.5.0...crawlutron-extract-v0.6.0) (2026-12-06)
 
 
