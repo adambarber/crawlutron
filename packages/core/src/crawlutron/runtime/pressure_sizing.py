@@ -45,7 +45,7 @@ from crawlutron_admit import (
 from crawlutron_admit.gauge import ResourceGauge as KernelResourceGauge
 from crawlutron_admit.sensing.pressure_gates import CpuGate, ResourceGate
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
-from crawlutron_admit.sensing.pressure_probes import LoopLagProbe, read_cpu_quota, read_cpu_usage_seconds
+from crawlutron_admit.sensing.pressure_probes import LoopLagProbe
 
 register_capacity_sensing()
 
@@ -61,8 +61,6 @@ __all__ = [
     "derived_global_concurrency",
     "kernel_admit",
     "kernel_lane_specs",
-    "read_cpu_quota",
-    "read_cpu_usage_seconds",
 ]
 
 
