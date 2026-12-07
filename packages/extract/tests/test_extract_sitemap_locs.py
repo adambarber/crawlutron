@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import pytest
@@ -10,6 +11,11 @@ import crawlutron_extract.sitemap as sitemap
 from crawlutron_extract import ExtractLimits, extract_sitemap_locs
 from safe_url import HostPolicy, NormalizedUrl
 from safe_url.safe_regex import DEFAULT_MATCH_TIMEOUT_SECONDS, BoundedPattern
+
+#: A document pays one budgeted call per loc plus three whole-document scans, so
+#: the door's default ``max_links`` is the largest honest per-document bound.
+_MAX_BUDGETED_CALLS = ExtractLimits().max_links
+_DOCUMENT_SCANS = 3
 
 
 def test_flat_urlset():
@@ -171,24 +177,32 @@ def test_str_input_over_the_limit_is_refused():
 
 
 def test_large_input_completes_and_is_correct():
-    n = 50_000
-    limits = ExtractLimits(max_links=n)
+    """A document at the door's cap completes, in order, without truncation.
+
+    The scale is the cap that governs the door: 50_000 locs armed 50_003 of the
+    0.5 s budgets, and one descheduled worker crosses one of them.
+    """
+    n = _MAX_BUDGETED_CALLS - _DOCUMENT_SCANS
     parts = ["<urlset>"]
     for i in range(n):
         parts.append(f"<url><loc>http://example.com/{i}</loc></url>")
     parts.append("</urlset>")
-    locs, _ = extract_sitemap_locs("".join(parts), limits=limits)
+    locs, _ = extract_sitemap_locs("".join(parts))
     assert len(locs) == n
     assert [str(loc) for loc in locs[:3]] == [
         "http://example.com/0",
         "http://example.com/1",
         "http://example.com/2",
     ]
+    assert str(locs[-1]) == f"http://example.com/{n - 1}"
 
 
-#: Loc counts for the doubling row: 400 and 800, both under the default ``max_links``.
-#: Each loc is one budgeted sub, so 3_000/6_000 put 9_003 on the 0.5 s hinge and redded.
+#: Loc counts for the doubling rows: 400 and 800, inside the default ``max_links``.
+#: Each loc is one budgeted sub, so 3_000/6_000 put 9_006 on the 0.5 s hinge and redded.
 _LOCS = 400
+#: A rescanned document pays two budgeted calls per loc, so its scale is halved to
+#: stay inside the cap while still crossing the one-admission-per-loc assertion.
+_RESCAN_LOCS = _LOCS // 2
 
 
 @dataclass(frozen=True)
@@ -209,7 +223,11 @@ def _sitemap_index(count: int) -> str:
 
 
 def _doubling(
-    monkeypatch: pytest.MonkeyPatch, locs: int = _LOCS, *, rescans: bool = False
+    monkeypatch: pytest.MonkeyPatch,
+    ledger: _Ledger,
+    locs: int = _LOCS,
+    *,
+    rescans: bool = False,
 ) -> tuple[_Document, _Document]:
     """Admissions and children for a ``locs`` document and its double.
 
@@ -231,6 +249,7 @@ def _doubling(
     documents: list[_Document] = []
     for size in (locs, locs * 2):
         del paid[:]
+        ledger.reset()
         _, children = extract_sitemap_locs(_sitemap_index(size))
         documents.append(_Document(paid=len(paid), returned=len(children)))
     return documents[0], documents[1]
@@ -247,45 +266,70 @@ def _assert_one_admission_per_loc(locs: int, documents: tuple[_Document, _Docume
     assert large.paid == 2 * small.paid
 
 
-def test_doubling_loc_count_doubles_the_admissions_not_their_cost(monkeypatch):
+def test_doubling_loc_count_doubles_the_admissions_not_their_cost(monkeypatch, budgeted_calls):
     """Doubling the loc count doubles the admissions and the resolved sets alike:
     every loc is admitted exactly once, so a rescan of already-seen output (the
     quadratic mutant) admits more than one per loc. No seconds are measured.
     """
-    _assert_one_admission_per_loc(_LOCS, _doubling(monkeypatch))
+    _assert_one_admission_per_loc(_LOCS, _doubling(monkeypatch, budgeted_calls))
 
 
-def test_a_rescan_admitting_each_loc_twice_reds_the_doubling_counts(monkeypatch):
+def test_a_rescan_admitting_each_loc_twice_reds_the_doubling_counts(monkeypatch, budgeted_calls):
     """Mutation: one extra admission per loc is the defect the doubling row sees."""
     with pytest.raises(AssertionError, match="one admission per loc"):
-        _assert_one_admission_per_loc(_LOCS, _doubling(monkeypatch, rescans=True))
+        _assert_one_admission_per_loc(
+            _RESCAN_LOCS, _doubling(monkeypatch, budgeted_calls, _RESCAN_LOCS, rescans=True)
+        )
 
 
-def test_the_doubling_property_holds_at_the_smallest_loc_counts(monkeypatch):
+def test_the_doubling_property_holds_at_the_smallest_loc_counts(monkeypatch, budgeted_calls):
     """The smallest doubling is still a doubling, so no scale is load-bearing."""
-    _assert_one_admission_per_loc(1, _doubling(monkeypatch, 1))
+    _assert_one_admission_per_loc(1, _doubling(monkeypatch, budgeted_calls, 1))
 
 
 class _BudgetedSub:
     """Delegating ``_WHITESPACE_RE`` double that counts each budgeted call it pays."""
 
-    def __init__(self, pattern: BoundedPattern) -> None:
+    def __init__(self, pattern: BoundedPattern, ledger: _Ledger) -> None:
         self._pattern = pattern
-        self.calls = 0
+        self._ledger = ledger
 
     def sub(self, replacement: str, text: str, *, timeout: float = DEFAULT_MATCH_TIMEOUT_SECONDS) -> str:
-        self.calls += 1
+        self._ledger.subs += 1
         return self._pattern.sub(replacement, text, timeout=timeout)
 
 
-def test_each_doubling_document_pays_one_budgeted_call_per_loc(monkeypatch):
-    """A wall-clock budget is paid per call, so a document may buy at most one call
-    per loc: 3_000/6_000 bought 9_003 stands on the 0.5 s hinge, which is a clock
-    verdict under load and not a linearity one.
-    """
-    counter = _BudgetedSub(sitemap._WHITESPACE_RE)
-    monkeypatch.setattr(sitemap, "_WHITESPACE_RE", counter)
-    scans = 0
+class _Ledger:
+    """Budgeted calls one document paid, and the worst any document paid."""
+
+    def __init__(self) -> None:
+        self.subs = 0
+        self.scans = 0
+        self.peak = 0
+
+    @property
+    def total(self) -> int:
+        return self.subs + self.scans
+
+    def reset(self) -> None:
+        """Close the current document and start counting the next one."""
+        self.peak = max(self.peak, self.total)
+        self.subs = 0
+        self.scans = 0
+
+    @property
+    def worst(self) -> int:
+        return max(self.peak, self.total)
+
+    def assert_within(self, cap: int, *, row: str) -> None:
+        """Red when the worst document a row built paid more than ``cap`` calls."""
+        assert self.worst <= cap, f"{row}: a document paid {self.worst} budgeted calls against the cap {cap}"
+
+
+@pytest.fixture(autouse=True)
+def budgeted_calls(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Ledger]:
+    """Hold every row of this module to the door's per-document budgeted-call cap."""
+    ledger = _Ledger()
     original = sitemap.match_bounded
 
     def counting_scans(
@@ -295,24 +339,44 @@ def test_each_doubling_document_pays_one_budgeted_call_per_loc(monkeypatch):
         timeout: float = DEFAULT_MATCH_TIMEOUT_SECONDS,
         **kwargs: object,
     ) -> object:
-        nonlocal scans
-        scans += 1
+        ledger.scans += 1
         return original(compiled, *args, op=op, timeout=timeout, **kwargs)
 
+    monkeypatch.setattr(sitemap, "_WHITESPACE_RE", _BudgetedSub(sitemap._WHITESPACE_RE, ledger))
     monkeypatch.setattr(sitemap, "match_bounded", counting_scans)
-    cap = ExtractLimits().max_links
+    try:
+        yield ledger
+    finally:
+        # Teardown, not the test body: a green row cannot pass by not asking.
+        ledger.assert_within(_MAX_BUDGETED_CALLS, row=request.node.name)
+
+
+def test_each_doubling_document_pays_one_budgeted_call_per_loc(monkeypatch, budgeted_calls):
+    """A budgeted call is a wall-clock budget, so a document may buy at most one
+    per loc: the module-level pin holds every row to the cap that governs it.
+    """
+    cap = _MAX_BUDGETED_CALLS
     for size in (_LOCS, _LOCS * 2):
-        counter.calls = 0
-        scans = 0
+        budgeted_calls.reset()
         # The cap is raised to ``size`` so the row measures per-loc cost, not truncation.
         _, children = extract_sitemap_locs(_sitemap_index(size), limits=ExtractLimits(max_links=size))
-        budgeted = counter.calls + scans
-        assert budgeted == size + 3, f"{size} locs: {budgeted} budgeted calls"
+        budgeted = budgeted_calls.total
+        assert budgeted == size + _DOCUMENT_SCANS, f"{size} locs: {budgeted} budgeted calls"
         assert budgeted <= cap, f"{size} locs: {budgeted} budgeted calls against the cap {cap}"
         assert len(children) == size, f"{size} locs: {len(children)} returned"
 
 
-def test_doubled_input_keeps_the_same_leading_and_trailing_locs():
+def test_the_budgeted_call_pin_reds_a_document_one_call_over_the_cap(budgeted_calls):
+    """Mutation: the module pin is what reds a document that creeps past its cap."""
+    budgeted_calls.subs = _MAX_BUDGETED_CALLS
+    budgeted_calls.assert_within(_MAX_BUDGETED_CALLS, row="at the cap")
+    budgeted_calls.subs = _MAX_BUDGETED_CALLS + 1
+    with pytest.raises(AssertionError, match="budgeted calls against the cap"):
+        budgeted_calls.assert_within(_MAX_BUDGETED_CALLS, row="one over")
+    budgeted_calls.subs = _MAX_BUDGETED_CALLS
+
+
+def test_doubled_input_keeps_the_same_leading_and_trailing_locs(budgeted_calls):
     """Structural equality at both sizes: the first and last resolved locs are the
     same URLs regardless of how many are between them."""
 
@@ -323,9 +387,11 @@ def test_doubled_input_keeps_the_same_leading_and_trailing_locs():
             + "</urlset>"
         )
 
-    small, _ = extract_sitemap_locs(build(500), limits=ExtractLimits(max_links=6_000))
-    large, _ = extract_sitemap_locs(build(1_000), limits=ExtractLimits(max_links=6_000))
+    budgeted_calls.reset()
+    small, _ = extract_sitemap_locs(build(_LOCS))
+    budgeted_calls.reset()
+    large, _ = extract_sitemap_locs(build(_LOCS * 2))
 
     assert [str(loc) for loc in small[:2]] == [str(loc) for loc in large[:2]]
-    assert str(small[-1]) == "http://example.com/499"
-    assert str(large[-1]) == "http://example.com/999"
+    assert str(small[-1]) == "http://example.com/399"
+    assert str(large[-1]) == "http://example.com/799"
