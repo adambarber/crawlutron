@@ -23,20 +23,28 @@ dependencies = [
     # rest is the FastAPI-carrying package; core is framework-free and never
     # imports this wheel. The /health and /ready wire door lives here, too.
     "crawlutron-core>=0.6.1",
-    # rest imports crawlutron_mcp (the Docker lifecycle owner at deployment.py)
-    # in api/middleware.py, api/mcp_router.py, api/throttle.py,
-    # discovery/capabilities.py and discovery/agent_hints.py; declaring the
-    # sibling wheel keeps the closure explicit (premise correction on #1542).
+    # rest imports crawlutron_mcp in api/middleware.py, api/mcp_router.py,
+    # api/throttle.py, discovery/capabilities.py and discovery/agent_hints.py;
+    # declaring the sibling wheel keeps the closure explicit (premise
+    # correction on #1542). The Docker lifecycle (`run_up`) is core's
+    # deployment module, not this wheel's.
     "crawlutron-mcp-sdk>=0.7.0",
+    # rest judges bind posture and admits hosts through safe_url
+    # (bind_posture.py, api/crawl_endpoint.py, api/watch_router.py), and leases
+    # the sweep through crawlutron_admit (sweep_lifecycle.py).
+    "crawlutron-admit>=0.2.1",
+    "crawlutron-safe-url>=0.6.1",
     "fastapi==0.165.0",
     "uvicorn[standard]==0.55.0",
 ]
 
 [tool.uv.sources]
-# Resolve the sibling wheel from the workspace, not PyPI: core and mcp are
-# members of this workspace and their versions are git-derived at build time.
+# Resolve the sibling wheels from the workspace, not PyPI: they are members of
+# this workspace and their versions are git-derived at build time.
 crawlutron-core = { workspace = true }
 crawlutron-mcp-sdk = { workspace = true }
+crawlutron-admit = { workspace = true }
+crawlutron-safe-url = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/crawlutron_rest"]
