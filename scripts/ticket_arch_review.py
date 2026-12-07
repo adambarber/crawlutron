@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from itertools import chain, permutations
 
 REQUIRED = ("Reach", "Design", "Walk-past")
 #: A verdict is the review heading's level (0 when absent) plus the labels found inside it.
@@ -33,6 +34,24 @@ def _canonical(text: str) -> str:
     return re.sub(r"[^a-z]", "", text.casefold())
 
 
+_LABEL_PARTS = tuple(
+    tuple(part for part in (_canonical(piece) for piece in re.split(r"[\s-]+", label)) if part)
+    for label in REQUIRED
+)
+#: Every spelling that NAMES a label: one word of it, the whole label, or whole labels fused.
+#: A heading containing any of these is prose about the vocabulary, not a label (#2009).
+_ENUMERATED = frozenset(
+    {"and", "or", "vs"}
+    | set(chain.from_iterable(_LABEL_PARTS))
+    | {"".join(parts) for parts in _LABEL_PARTS}
+    | {
+        "".join(chain.from_iterable(fused))
+        for size in range(2, len(REQUIRED) + 1)
+        for fused in permutations(_LABEL_PARTS, size)
+    }
+)
+
+
 def _label_of(text: str) -> str | None:
     """The required label this heading or bullet leads with, or None.
 
@@ -42,13 +61,8 @@ def _label_of(text: str) -> str | None:
     words = [word for word in (_canonical(token) for token in text.split(":", 1)[0].split()) if word]
     if not words:
         return None
-    enumerated = {"and", "or", "vs"}
-    for required in REQUIRED:
-        pieces = [piece for piece in (_canonical(p) for p in re.split(r"[\s-]+", required)) if piece]
-        enumerated.update((*pieces, "".join(pieces)))
-    for label in REQUIRED:
-        parts = [part for part in (_canonical(piece) for piece in re.split(r"[\s-]+", label))]
-        if words[0] == "".join(parts) and not enumerated.intersection(words[1:]):
+    for label, parts in zip(REQUIRED, _LABEL_PARTS, strict=True):
+        if words[0] == "".join(parts) and not _ENUMERATED.intersection(words[1:]):
             return label
     return None
 
