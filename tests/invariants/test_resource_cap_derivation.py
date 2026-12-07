@@ -9,6 +9,9 @@ from __future__ import annotations
 import ast
 import pathlib
 import re
+import sys
+
+import pytest
 
 from crawlutron.runtime.cap_inventory import CAPS, LITERAL_CAP_RATCHET
 from crawlutron.runtime.cap_inventory_model import CONFIGURED, DERIVED, FIELD_DEFAULT, SAFETY
@@ -57,6 +60,9 @@ def _arithmetic(node: ast.BinOp) -> int | float | None:
     if isinstance(node.op, ast.LShift) and isinstance(left, int) and isinstance(right, int):
         if 0 <= right <= 64:
             return left << right
+    if isinstance(node.op, ast.Pow) and isinstance(left, int) and isinstance(right, int):
+        if 0 <= right <= 64:
+            return left**right
     return None
 
 
@@ -101,7 +107,11 @@ def _caps_in_body(body: list[ast.stmt]) -> list[tuple[str, int, int | float]]:
 
 
 def _caps_in_tree(tree: ast.Module) -> list[tuple[str, int, int | float]]:
-    """Every numeric cap in a module and its class bodies; function locals are out of scope."""
+    """Every numeric cap in a module and its class bodies; function locals are out of scope.
+
+    Admitted: name or tuple targets whose value folds from numeric constants
+    (+, *, <<, **, unary -); call defaults and attribute targets are not caps.
+    """
     return _caps_in_body(tree.body)
 
 
@@ -160,7 +170,9 @@ def live_caps() -> dict[tuple[str, str], tuple[int, int | float]]:
     for path, tree in _production_trees():
         module = _relative(path)
         for name, line, value in _caps_in_tree(tree):
-            found[(module, name)] = (line, value)
+            key = (module, name)
+            assert key not in found, f"two caps share {module}:{name}; the ledger would collapse them"
+            found[key] = (line, value)
     assert found, "the walk resolved no literal caps; it would silently guard nothing"
     return found
 
@@ -274,3 +286,29 @@ def test_a_function_local_cap_is_out_of_scope() -> None:
     """The walk's pinned scope: module statements and class bodies, never function locals."""
     tree = ast.parse("def f():\n    MAX_LOCAL = 5\n    return MAX_LOCAL\n")
     assert _caps_in_tree(tree) == []
+
+
+def test_power_arithmetic_is_a_literal_cap() -> None:
+    """Mutant killed: 2 ** 20 read as an opaque expression."""
+    tree = ast.parse("MAX_BYTES = 2 ** 20\n")
+    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MAX_BYTES", 1048576)]
+
+
+def test_a_call_valued_default_is_not_a_literal_cap() -> None:
+    """The documented scope: field(default=...) is a model default, not a literal."""
+    tree = ast.parse("class M:\n    MAX_X = field(default=5)\n")
+    assert _caps_in_tree(tree) == []
+
+
+def test_a_cap_inside_a_conditional_is_out_of_scope() -> None:
+    """The documented scope: only direct module/class statements are admitted."""
+    tree = ast.parse("if True:\n    MAX_X = 5\n")
+    assert _caps_in_tree(tree) == []
+
+
+def test_two_caps_with_one_name_in_one_module_do_not_collapse(monkeypatch) -> None:
+    """Mutant killed: a ledger dict keyed by (module, name) keeping only the last."""
+    tree = ast.parse("MAX_A = 1\nMAX_A = 2\n")
+    monkeypatch.setattr(sys.modules[__name__], "_production_trees", lambda: ((pathlib.Path("x.py"), tree),))
+    with pytest.raises(AssertionError, match="MAX_A"):
+        live_caps()

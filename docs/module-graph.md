@@ -64,6 +64,7 @@ graph LR
     delta --> models_crawl_result
     delta --> models_unified_crawl_result
     deployment --> console
+    deployment --> address_class
     extraction_classify --> models_classification_evidence
     extraction_classify --> models_taxonomy
     extraction_classify --> safety_bounded_io

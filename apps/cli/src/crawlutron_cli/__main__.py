@@ -370,11 +370,11 @@ def run_crawl(
         return EXIT_USAGE
     payload = _build_payload(args)
 
-    own_client = False
-    if client is None:
-        client = CrawlClient(base_url=base_url, api_key=api_key, timeout=_DEFAULT_HTTP_TIMEOUT)
-        own_client = True
+    owned: CrawlClient | None = None
     try:
+        if client is None:
+            owned = CrawlClient(base_url=base_url, api_key=api_key, timeout=_DEFAULT_HTTP_TIMEOUT)
+            client = owned
         async_door = args.wait or args.async_mode or bool(args.webhook)
         if async_door:
             payload = dict(payload)
@@ -407,8 +407,16 @@ def run_crawl(
         _report(_internal_error(exc))
         return _EXIT_INTERNAL
     finally:
-        if own_client:
-            client.close()
+        if owned is not None:
+            owned.close()
+
+
+def _up(argv: list[str]) -> int:
+    """The up door: an interrupt is the documented 130, never a traceback."""
+    try:
+        return run_up(argv)
+    except KeyboardInterrupt:
+        return EXIT_SIGINT
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -426,9 +434,9 @@ def main(argv: list[str] | None = None) -> int:
         if not rest or rest[0] != "up":
             _print_help()
             return EXIT_USAGE
-        return run_up(rest[1:])
+        return _up(rest[1:])
     if head == "up":
-        return run_up(rest)
+        return _up(rest)
     if head == "crawl":
         return run_crawl(rest)
     if head.startswith("-") or looks_like_url(head):

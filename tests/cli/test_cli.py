@@ -375,3 +375,7 @@ def test_a_malformed_base_url_is_a_usage_refusal(capsys):
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert "invalid base URL" in stderr and "8765" in stderr, stderr
+    code = run_crawl([DEFAULT_URL, "--base-url", "http://user:secret@::1:8765"])
+    assert code == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "[REDACTED]" in stderr and "secret" not in stderr, stderr

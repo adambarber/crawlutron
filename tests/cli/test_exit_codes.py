@@ -16,6 +16,7 @@ from crawlutron_cli.__main__ import (
     EXIT_PROTOCOL,
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SUCCESS,
+    main,
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
@@ -254,3 +255,23 @@ def test_wait_polls_a_usable_accepted_body_and_returns_the_result():
     accepted = json.dumps({"request_id": "r9"}).encode()
     code = _run([DEFAULT_URL, "--wait", "--poll-interval", "0"], _accepted_then_polled(accepted))
     assert code == EXIT_SUCCESS
+
+
+def test_a_non_ascii_api_key_is_one_reported_line_not_a_crash(capsys):
+    """A key no header can carry is exit 70 with one reported line, never a traceback."""
+    code = run_crawl([DEFAULT_URL, "--key", "bäd-key"])
+    assert code == 70
+    stderr = capsys.readouterr().err
+    assert len(stderr.splitlines()) == 1, stderr
+    assert stderr.startswith("crawlutron: internal error:"), stderr
+
+
+@pytest.mark.parametrize("argv", [["up", "--tag", "1.2.3"], ["service", "up", "--tag", "1.2.3"]])
+def test_an_interrupt_at_the_up_door_is_130(monkeypatch, argv):
+    """The up door reports an interrupt as the documented 130, never a traceback."""
+
+    def interrupted(_argv: list[str]) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("crawlutron_cli.__main__.run_up", interrupted)
+    assert main(argv) == 130

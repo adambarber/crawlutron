@@ -17,6 +17,7 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from crawlutron.console import Flag, console_parser
+from safe_url.address_class import is_loopback_bind
 
 __all__ = [
     "DEFAULT_IMAGE",
@@ -257,7 +258,10 @@ def _confirm_pull(image_ref: str) -> bool:
     """Ask once on stdin; return True only for an explicit ``y``."""
     sys.stderr.write(f"image {image_ref} is not present locally; pull it now? [y/N] ")
     sys.stderr.flush()
-    line = sys.stdin.readline()
+    try:
+        line = sys.stdin.readline()
+    except (OSError, ValueError):
+        return False
     return line.strip().lower() == "y"
 
 
@@ -299,7 +303,7 @@ def _run_native(
     if probe == 0:
         raise NativePortBusy(f"native start refused: {args.base_url}/health already answers")
     host = urlparse(args.base_url).hostname or "127.0.0.1"
-    if host not in {"127.0.0.1", "::1", "localhost"}:
+    if not is_loopback_bind(host):
         sys.stderr.write(f"warning: binding the service to non-loopback host {host!r}\n")
     native_argv = [entrypoint, "--host", host, "--port", str(host_port)]
     sys.stdout.write(f"starting service natively: {' '.join(native_argv)}\n")

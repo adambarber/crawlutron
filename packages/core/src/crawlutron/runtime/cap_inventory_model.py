@@ -13,7 +13,7 @@ DERIVED: Final[str] = "derived"
 CONFIGURED: Final[str] = "configured"
 #: A safety bound: refuses abuse (bombs, floods, unbounded growth) and stays fixed.
 SAFETY: Final[str] = "safety"
-#: A class attribute default: the effective bound comes from the instance's caller or policy.
+#: A class attribute default: the instance, caller, policy, or environment supplies the value.
 FIELD_DEFAULT: Final[str] = "field-default"
 
 

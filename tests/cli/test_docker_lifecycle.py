@@ -349,3 +349,17 @@ def test_cli_does_not_redeclare_default_base_url():
     source = sources[path]
     assert "DEFAULT_BASE_URL = " not in source, "__main__.py must not redeclare DEFAULT_BASE_URL"
     assert "from crawlutron.deployment import DEFAULT_BASE_URL" in source
+
+
+def test_a_closed_stdin_on_the_pull_prompt_is_a_usage_refusal(monkeypatch):
+    """A stdin that cannot be read declines the pull instead of raising."""
+
+    class _ClosedStdin:
+        def readline(self) -> str:
+            raise ValueError("I/O operation on closed file")
+
+    monkeypatch.setattr("crawlutron.deployment.sys.stdin", _ClosedStdin())
+    run = _docker_run_script(image_present=False)
+    code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3"])
+    assert code == EXIT_USAGE
+    assert not any(c[1] == "pull" for c in run.calls)
