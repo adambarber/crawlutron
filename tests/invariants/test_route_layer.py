@@ -1,37 +1,42 @@
-"""Every mounted route is governed: layer guard, handler auth, or a ratified
-exemption; the walk covers every mounted door derived from the app (#1033).
+"""Every mounted route must be governed: a credential-refusing guard, a handler that
+really authenticates, or a ratified exemption. A 200-on-miss guard governs nothing --
+the soft operator gate is a meter, so only a handler reading its verdict is guarded.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
+from types import CodeType
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request, Response
+from fastapi.params import Depends as DependsParameter
 from fastapi.routing import APIRoute
 
+from crawlutron_rest.api.caller_auth import get_caller_identity
 from crawlutron_rest.api.route_layer import (
     LAYER_EXEMPT_RATCHET,
     LAYER_GUARDS,
+    guard_request,
+    operator_guard,
 )
-from tests.invariants._route_layer_helpers import _offender_module, _route_authenticates_in_handler
+from tests._app_harnesses import harness_app
+from tests.invariants._route_layer_helpers import (
+    _HARD_GUARDS,
+    _IDENTITY_DOOR,
+    _SOFT_GUARDS,
+    _calls_and_awaits_the_identity_door,
+    _offender_module,
+    _route_authenticates_in_handler,
+    _route_is_governed,
+)
 
 #: Declared-exempt (method, path) doors, ratified by the boot validator. A
 #: conditioned row keeps its condition, so it can never exempt a whole route.
 _EXEMPT_DOORS = frozenset((row.method, row.path) for row in LAYER_EXEMPT_RATCHET)
 
-
-def _guard_names(route: APIRoute) -> set[str]:
-    """The dependency function names the route's dependant tree carries."""
-    names: set[str] = set()
-    for dep in route.dependant.dependencies:
-        if dep.call is not None:
-            names.add(dep.call.__name__)
-    return names
-
-
-def _route_is_layer_guarded(route: APIRoute) -> bool:
-    """Whether the route's dependency set includes a layer guard."""
-    return bool(_guard_names(route) & LAYER_GUARDS)
+#: A test-owned endpoint is harness pollution, not the app's served surface.
+_TESTS_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _route_is_declared_exempt(route: APIRoute) -> bool:
@@ -60,14 +65,22 @@ def _mounted_api_routes(app: FastAPI) -> list[APIRoute]:
     return routes
 
 
-def _unguarded_routes(app: FastAPI) -> list[tuple[str, int, str]]:
-    """Mounted routes outside the layer, handler auth, and the exemption ratchet.
+def _lives_in_tests(route: APIRoute) -> bool:
+    """Whether the endpoint's own source file sits under this suite."""
+    return _TESTS_ROOT in Path(route.endpoint.__code__.co_filename).resolve().parents
 
-    Each offender names its own file:line; default closed, never skipped.
+
+def _unguarded_routes(app: FastAPI, *, surface_only: bool = False) -> list[tuple[str, int, str]]:
+    """Mounted routes outside the governing layer, handler auth, and the exemption ratchet.
+
+    Each offender names its own file:line; default closed, never skipped. ``surface_only``
+    drops test-owned endpoints, which a harness may mount onto a shared app.
     """
     offenders: list[tuple[str, int, str]] = []
     for route in _mounted_api_routes(app):
-        if _route_is_layer_guarded(route):
+        if surface_only and _lives_in_tests(route):
+            continue
+        if _route_is_governed(route):
             continue
         if _route_authenticates_in_handler(route):
             continue
@@ -77,24 +90,54 @@ def _unguarded_routes(app: FastAPI) -> list[tuple[str, int, str]]:
     return offenders
 
 
-def _probe_route(router: APIRouter) -> APIRoute:
-    """The single route a probe router carries, proven an ``APIRoute``."""
-
-    async def _probe() -> None:
-        """A route body with nothing to govern."""
-
-    router.add_api_route("/probe", _probe, methods=["GET"])
-    route = router.routes[0]
-    assert isinstance(route, APIRoute)
-    return route
+async def _ignores_the_caller(request: Request) -> Response:
+    """A synthetic handler that never looks at who called."""
+    return Response(status_code=204)
 
 
-def test_the_offender_module_names_the_endpoint_source_file():
-    """A defect report strips the product tree prefix, and keeps a foreign path whole."""
-    route = _probe_route(APIRouter())
-    assert _offender_module(route).endswith("tests/invariants/test_route_layer.py")
-    route.endpoint.__code__ = route.endpoint.__code__.replace(co_filename="/srv/app/crawlutron/api/probe.py")
-    assert _offender_module(route) == "api/probe.py"
+async def _reads_the_gate_verdict(request: Request) -> Response:
+    """A synthetic handler that acts on the soft gate's verdict, as /metrics does."""
+    return Response(content=str(getattr(request.state, "caller", False)))
+
+
+async def _names_the_door_without_awaiting_it(request: Request) -> Response:
+    """A synthetic handler that names the identity door and never calls it."""
+    return Response(content=get_caller_identity.__name__, status_code=204)
+
+
+async def _calls_the_door_without_awaiting_it(request: Request) -> Response:
+    """A synthetic handler that calls the identity door and drops the pending coroutine."""
+    dropped = get_caller_identity(request)
+    return Response(content=type(dropped).__name__, status_code=204)
+
+
+_DEAD_BRANCH_SOURCE = (
+    "async def endpoint(request):\n"
+    "    if False:\n"
+    "        await get_caller_identity(request)\n"
+    "    return 204\n"
+)
+
+
+def _dead_branch_code() -> CodeType:
+    """The compiled body of a handler whose only identity call sits in dead code."""
+    module = compile(_DEAD_BRANCH_SOURCE, "<dead-branch>", "exec")
+    return next(const for const in module.co_consts if isinstance(const, CodeType))
+
+
+def _ghost_app(
+    dependencies: Sequence[DependsParameter],
+    endpoint: Callable[[Request], Awaitable[Response]],
+) -> FastAPI:
+    """A synthetic app mounting one route no table declares."""
+    router = APIRouter(dependencies=list(dependencies))
+    router.add_api_route("/v1/ghost", endpoint, methods=["GET"])
+    return harness_app(router)
+
+
+def _named(endpoint: Callable[..., object]) -> tuple[str, int, str]:
+    """The offender tuple the walk must emit for a synthetic handler."""
+    return ("tests/invariants/test_route_layer.py", endpoint.__code__.co_firstlineno, "/v1/ghost")
 
 
 def test_every_mounted_route_is_guarded_or_handler_authenticated():
@@ -107,8 +150,58 @@ def test_every_mounted_route_is_guarded_or_handler_authenticated():
     app = service_app()
     walked = _mounted_api_routes(app)
     assert any(route.path == "/mcp" for route in walked), "the walk no longer covers the mounted MCP door"
-    offenders = _unguarded_routes(app)
+    offenders = _unguarded_routes(app, surface_only=True)
     assert not offenders, (
         "mounted routes outside the auth+metering layer, handler authentication, "
         "and the exemption ratchet: " + "; ".join(f"{mod}:{line} {path}" for mod, line, path in offenders)
     )
+
+
+def test_an_undeclared_route_is_named_with_its_own_file_and_line():
+    """A mounted door outside every governed set reds, named at its definition."""
+    declared = {(row.method, row.path) for row in LAYER_EXEMPT_RATCHET}
+    assert ("get", "/v1/ghost") not in declared
+    assert _unguarded_routes(_ghost_app([], _ignores_the_caller)) == [_named(_ignores_the_caller)]
+
+
+def test_a_soft_guard_alone_does_not_govern_a_route():
+    """``operator_guard`` refuses no anonymous caller, so a guarded-by-it-only route is ungoverned."""
+    app = _ghost_app([Depends(operator_guard)], _ignores_the_caller)
+    assert _unguarded_routes(app) == [_named(_ignores_the_caller)]
+
+
+def test_a_soft_guard_governs_where_its_verdict_is_read():
+    """The soft gate is a meter; a handler acting on its verdict is the governed shape."""
+    app = _ghost_app([Depends(operator_guard)], _reads_the_gate_verdict)
+    assert _unguarded_routes(app) == []
+
+
+def test_a_hard_guard_governs_without_the_handler_reading_the_caller():
+    """A guard that refuses anonymous callers is enough on its own."""
+    app = _ghost_app([Depends(guard_request)], _ignores_the_caller)
+    assert _unguarded_routes(app) == []
+
+
+def test_a_dead_branch_keeps_its_name_but_not_its_instructions():
+    """``co_names`` lists a dead branch's identity call; the instruction walk does not."""
+    code = _dead_branch_code()
+    assert _IDENTITY_DOOR in code.co_names
+    assert not _calls_and_awaits_the_identity_door(code)
+
+
+def test_a_reference_without_a_call_does_not_authenticate():
+    """Naming the door authenticates nobody: only a live await is auth."""
+    app = _ghost_app([], _names_the_door_without_awaiting_it)
+    assert _unguarded_routes(app) == [_named(_names_the_door_without_awaiting_it)]
+
+
+def test_calling_the_door_without_awaiting_it_does_not_authenticate():
+    """A discarded coroutine never runs, so a bare call is not authentication either."""
+    app = _ghost_app([], _calls_the_door_without_awaiting_it)
+    assert _unguarded_routes(app) == [_named(_calls_the_door_without_awaiting_it)]
+
+
+def test_every_layer_guard_is_classified_hard_or_soft():
+    """A new layer guard must be classified before it can govern a route."""
+    assert _HARD_GUARDS | _SOFT_GUARDS == LAYER_GUARDS
+    assert not _HARD_GUARDS & _SOFT_GUARDS
