@@ -34,10 +34,10 @@ def validate_exempt_routes(app: FastAPI) -> None:
     """Fail closed when a declared exemption row has no mounted door or a false claim.
 
     A condition cannot narrow an exemption: a row naming a guard must actually
-    carry it, and a row naming the layer's hard guard reds the boot.
+    carry it, and a row behind a credential-refusing guard reds the boot.
     """
     from crawlutron_rest.api import route_layer
-    from crawlutron_rest.api.route_layer import GUARD_NAME, LAYER_EXEMPT_RATCHET
+    from crawlutron_rest.api.route_layer import LAYER_EXEMPT_RATCHET
 
     # Resolved from the layer's own roster of guard names: no second list to drift.
     guard_by_name: dict[str, object] = {}
@@ -47,8 +47,8 @@ def validate_exempt_routes(app: FastAPI) -> None:
             raise RuntimeError(f"LAYER_GUARDS names {name}, which the layer does not export; refusing boot")
         guard_by_name[name] = guard
 
-    # Everything but the anonymous-resolving door refuses a credential-free caller.
-    refusing = frozenset(call for name, call in guard_by_name.items() if name != GUARD_NAME)
+    # The layer's own partition, not a second roster of names that can drift (#1857).
+    refusing = frozenset(guard_by_name[name] for name in sorted(route_layer.CREDENTIAL_REFUSING_GUARDS))
 
     def _guard_calls(route: APIRoute) -> frozenset[object]:
         return frozenset(dep.call for dep in route.dependant.dependencies if dep.call is not None)
