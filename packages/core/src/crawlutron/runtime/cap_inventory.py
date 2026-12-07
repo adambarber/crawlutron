@@ -8,14 +8,15 @@ from __future__ import annotations
 
 from typing import Final
 
+from crawlutron.runtime.cap_inventory_member_safety_rows import MEMBER_SAFETY_CAPS
 from crawlutron.runtime.cap_inventory_model import CapRow
 from crawlutron.runtime.cap_inventory_resource_rows import RESOURCE_CAPS
 from crawlutron.runtime.cap_inventory_safety_rows import SAFETY_CAPS
 
 __all__ = ["CAPS", "LITERAL_CAP_RATCHET"]
 
-CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *RESOURCE_CAPS)
+CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *MEMBER_SAFETY_CAPS, *RESOURCE_CAPS)
 
-#: The measured literal-cap count; deriving a cap lowers it. Re-measured 89 -> 91
-#: when the detector's BinOp blind spot closed: BODY_CAP and MAX_JSON_INPUT_BYTES.
-LITERAL_CAP_RATCHET: Final[int] = 91
+#: The measured literal-cap count; deriving a cap lowers it. It moved only when the
+#: detector's scope widened (a re-measurement, never a budget raise): 89 -> 111.
+LITERAL_CAP_RATCHET: Final[int] = 111

@@ -30,26 +30,55 @@ _CAP_NAME = re.compile(
 
 
 def _literal(node: ast.expr | None) -> int | float | None:
-    """The numeric value of a module-level literal assignment, or None."""
+    """The numeric value of a constant expression (literals, +, *, <<), or None."""
     if (
         isinstance(node, ast.Constant)
         and isinstance(node.value, (int, float))
         and not isinstance(node.value, bool)
     ):
         return node.value
-    if (
-        isinstance(node, ast.UnaryOp)
-        and isinstance(node.op, ast.USub)
-        and isinstance(node.operand, ast.Constant)
-    ):
-        operand = node.operand.value
-        if isinstance(operand, (int, float)) and not isinstance(operand, bool):
-            return -operand
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        operand = _literal(node.operand)
+        return -operand if operand is not None else None
+    if isinstance(node, ast.BinOp):
+        return _arithmetic(node)
     return None
 
 
+def _arithmetic(node: ast.BinOp) -> int | float | None:
+    """Fold a constant Add/Mult/LShift; a non-constant or unsupported form is None."""
+    left, right = _literal(node.left), _literal(node.right)
+    if left is None or right is None:
+        return None
+    if isinstance(node.op, ast.Add):
+        return left + right
+    if isinstance(node.op, ast.Mult):
+        return left * right
+    if isinstance(node.op, ast.LShift) and isinstance(left, int) and isinstance(right, int):
+        if 0 <= right <= 64:
+            return left << right
+    return None
+
+
+def _name_targets(target: ast.expr, value: ast.expr | None) -> list[tuple[ast.Name, ast.expr | None]]:
+    """Name targets with their values; a tuple unpack pairs element-wise."""
+    if isinstance(target, ast.Name):
+        return [(target, value)]
+    if (
+        isinstance(target, (ast.Tuple, ast.List))
+        and isinstance(value, (ast.Tuple, ast.List))
+        and len(target.elts) == len(value.elts)
+    ):
+        return [
+            pair
+            for element, item in zip(target.elts, value.elts, strict=True)
+            for pair in _name_targets(element, item)
+        ]
+    return []
+
+
 def _caps_in_tree(tree: ast.Module) -> list[tuple[str, int, int | float]]:
-    """Every ``NAME = <number>`` in one module whose name reads as a cap."""
+    """Every numeric ``NAME = <expr>`` in one module whose name reads as a cap."""
     found: list[tuple[str, int, int | float]] = []
     for node in tree.body:
         if isinstance(node, ast.Assign):
@@ -60,12 +89,11 @@ def _caps_in_tree(tree: ast.Module) -> list[tuple[str, int, int | float]]:
             raw = node.value
         else:
             continue
-        value = _literal(raw)
-        if value is None:
-            continue
         for target in targets:
-            if isinstance(target, ast.Name) and _CAP_NAME.search(target.id):
-                found.append((target.id, target.lineno, value))
+            for name, assigned in _name_targets(target, raw):
+                value = _literal(assigned)
+                if value is not None and _CAP_NAME.search(name.id):
+                    found.append((name.id, name.lineno, value))
     return found
 
 
@@ -192,3 +220,31 @@ def test_configured_caps_name_a_documented_knob() -> None:
         assert row.knob in documented, f"{row.knob} is not documented in .env.example"
         assert row.module in trees, f"{row.module} is not a production module"
         assert row.knob in ast.unparse(trees[row.module]), f"{row.knob} is documented but no module reads it"
+
+
+def test_constant_arithmetic_is_a_literal_cap() -> None:
+    """Mutant killed: a detector that only sees a single-token literal."""
+    tree = ast.parse("MAX_BYTES = 16 * 1024 * 1024\nMIN_SLOTS = 1 << 4\nMAX_MIXED = (2 + 1) * 8\n")
+    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [
+        ("MAX_BYTES", 16777216),
+        ("MIN_SLOTS", 16),
+        ("MAX_MIXED", 24),
+    ]
+
+
+def test_a_planted_arithmetic_cap_is_named_with_its_line() -> None:
+    """The detector must report a planted arithmetic cap, not pass over it."""
+    offenders = _unregistered_in_tree(ast.parse("\nMAX_QUEUE_DEPTH = 32 * 2\n"), pathlib.Path("planted.py"))
+    assert offenders == ["planted.py:2 MAX_QUEUE_DEPTH = 64"]
+
+
+def test_a_non_constant_arithmetic_cap_is_not_a_literal() -> None:
+    """A cap computed from a call is not a literal: it must be derived, not inventoried."""
+    tree = ast.parse("MAX_THINGS = get_env_int('X', 1) * 2\n")
+    assert _caps_in_tree(tree) == []
+
+
+def test_tuple_unpack_targets_are_paired_with_their_values() -> None:
+    """Mutant killed: dropping a cap-shaped name bound by tuple unpacking."""
+    tree = ast.parse("MAX_A, other = 5, 1\n")
+    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MAX_A", 5)]

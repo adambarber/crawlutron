@@ -38,7 +38,9 @@ __all__ = [
 ]
 
 DEFAULT_IMAGE = "ghcr.io/adambarber/crawlutron"
-DEFAULT_BASE_URL = "http://127.0.0.1:8765"
+#: The port the service listens on inside its container, and the default host port.
+_SERVICE_PORT = 8765
+DEFAULT_BASE_URL = f"http://127.0.0.1:{_SERVICE_PORT}"
 DEFAULT_HEALTH_TIMEOUT = 30.0
 DEFAULT_POLL_INTERVAL = 1.0
 
@@ -141,18 +143,17 @@ def _host_port(base_url: str) -> int:
         port = urlparse(base_url).port
     except ValueError as exc:
         raise MalformedBaseUrl(f"malformed base URL {base_url!r}: {exc}") from exc
-    return port if port is not None else 8765
+    return port if port is not None else _SERVICE_PORT
 
 
 def _base_origin(base_url: str, host_port: int) -> str:
-    """The base URL carrying the port this CLI publishes, so probe and bind agree."""
+    """The origin this CLI dials: published port kept, credential and path dropped."""
     parsed = urlparse(base_url)
-    if parsed.port is not None:
-        return base_url.rstrip("/")
     host = parsed.hostname or "127.0.0.1"
     if ":" in host:
         host = f"[{host}]"
-    return f"{parsed.scheme or 'http'}://{host}:{host_port}"
+    port = parsed.port if parsed.port is not None else host_port
+    return f"{parsed.scheme or 'http'}://{host}:{port}"
 
 
 def _image_present(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> bool:
@@ -192,7 +193,7 @@ def _pull(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess
 def _start_container(
     image_ref: str,
     run: Callable[[list[str]], subprocess.CompletedProcess[str]],
-    host_port: int = 8765,
+    host_port: int = _SERVICE_PORT,
 ) -> str:
     return (
         _run_or_fail(
@@ -201,7 +202,7 @@ def _start_container(
                 "run",
                 "-d",
                 "-p",
-                f"127.0.0.1:{host_port}:8765",
+                f"127.0.0.1:{host_port}:{_SERVICE_PORT}",
                 # The image binds loopback by default; a published port needs 0.0.0.0 inside.
                 "-e",
                 "CRAWLUTRON_HOST=0.0.0.0",
@@ -297,7 +298,13 @@ def _run_native(
     probe = _probe_health(args.base_url + "/health", run)
     if probe == 0:
         raise NativePortBusy(f"native start refused: {args.base_url}/health already answers")
-    native_argv = [entrypoint, "--host", "127.0.0.1", "--port", str(host_port)]
+    native_argv = [
+        entrypoint,
+        "--host",
+        urlparse(args.base_url).hostname or "127.0.0.1",
+        "--port",
+        str(host_port),
+    ]
     sys.stdout.write(f"starting service natively: {' '.join(native_argv)}\n")
     proc = _spawn_or_fail(native_argv, spawn)
     if args.no_wait_for_health:

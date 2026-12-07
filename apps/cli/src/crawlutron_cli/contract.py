@@ -62,7 +62,7 @@ def _fetch(client: httpx.Client, base_url: str, path: str, label: str) -> dict[s
 
 
 def _links(well_known: dict[str, JsonValue]) -> dict[str, str]:
-    """The advertised links, each required key pinned to a rooted path."""
+    """The advertised links, each required key pinned to a dialable rooted path."""
     links = well_known.get("links")
     if not isinstance(links, dict):
         raise ContractMismatch(f"{WELL_KNOWN_LINK} does not advertise a links map")
@@ -71,7 +71,7 @@ def _links(well_known: dict[str, JsonValue]) -> dict[str, str]:
         value = links.get(key)
         if not isinstance(value, str) or not value.startswith("/"):
             raise ContractMismatch(f"{WELL_KNOWN_LINK} does not advertise a rooted '{key}' link")
-        derived[key] = value
+        derived[key] = _dialable_path(value, what=f"advertised '{key}' link")
     return derived
 
 
@@ -85,22 +85,22 @@ def _crawl_path(well_known: dict[str, JsonValue]) -> str:
             continue
         method, _, path = entry.partition(" ")
         if method == "POST" and path.rstrip("/").rsplit("/", 1)[-1] == _CRAWL_OPERATION:
-            return _rooted_path(path)
+            return _dialable_path(path, what="advertised crawl path")
     raise ContractMismatch(
         f"{WELL_KNOWN_LINK} advertises no POST {_CRAWL_OPERATION} endpoint; advertised: {advertised!r}"
     )
 
 
-def _rooted_path(path: str) -> str:
+def _dialable_path(path: str, *, what: str) -> str:
     """Refuse a dialed path that is not rooted, printable, and whitespace-free."""
     if not path.startswith("/"):
-        raise ContractMismatch(f"advertised crawl path is not a rooted path: {path!r}")
+        raise ContractMismatch(f"{what} is not a rooted path: {path!r}")
     if any(character.isspace() for character in path):
-        raise ContractMismatch(f"advertised crawl path carries whitespace: {path!r}")
+        raise ContractMismatch(f"{what} carries whitespace: {path!r}")
     if urlparse(path).netloc:
-        raise ContractMismatch(f"advertised crawl path carries a network location: {path!r}")
+        raise ContractMismatch(f"{what} carries a network location: {path!r}")
     if not path.isprintable():
-        raise ContractMismatch(f"advertised crawl path carries non-printable characters: {path!r}")
+        raise ContractMismatch(f"{what} carries non-printable characters: {path!r}")
     return path
 
 
@@ -140,7 +140,7 @@ def _check_extractions(capabilities: dict[str, JsonValue], caps_path: str) -> No
 
 
 def _template(links: dict[str, str], key: str) -> str:
-    """A retrieval link carries exactly one plain ``{request_id}`` field, nothing else."""
+    """A retrieval link carries exactly one plain ``{request_id}`` field, and formats dialable."""
     template = links[key]
     try:
         fields = [(field, spec, conversion) for _text, field, spec, conversion in Formatter().parse(template)]
@@ -149,11 +149,12 @@ def _template(links: dict[str, str], key: str) -> str:
             f"{WELL_KNOWN_LINK} advertises a '{key}' link that cannot be formatted: {template!r} ({exc})"
         ) from exc
     named = [field for field in fields if field[0] is not None]
-    if not named or any(name != "request_id" or spec or conversion for name, spec, conversion in named):
+    if len(named) != 1 or any(name != "request_id" or spec or conversion for name, spec, conversion in named):
         raise ContractMismatch(
             f"{WELL_KNOWN_LINK} advertises a '{key}' link that cannot be formatted as one "
             f"{{request_id}} field: {template!r}"
         )
+    _dialable_path(template.format(request_id="probe"), what=f"advertised '{key}' link")
     return template
 
 

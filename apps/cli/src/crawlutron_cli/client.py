@@ -9,7 +9,7 @@ from __future__ import annotations
 import httpx
 
 from crawlutron_cli.body import BodyTooLarge, ServiceBody, read_body
-from crawlutron_cli.contract import ServiceContract, prove_contract
+from crawlutron_cli.contract import ContractMismatch, ServiceContract, prove_contract
 from crawlutron_sdk import wire
 from crawlutron_sdk.errors import CrawlutronTransportError
 
@@ -58,6 +58,8 @@ class CrawlClient:
                 self._contract = prove_contract(self._client, self._base_url)
             except httpx.TransportError as exc:
                 raise TransportError(f"cannot reach crawl service at {self._base_url}: {exc}") from exc
+            except httpx.InvalidURL as exc:
+                raise ContractMismatch(f"service advertised an undialable URL: {exc}") from exc
         return self._contract
 
     def _get(self, path: str) -> ServiceBody:
@@ -73,6 +75,8 @@ class CrawlClient:
                 content = read_body(response, label=f"{method} {path}")
         except httpx.TransportError as exc:
             raise TransportError(f"cannot reach crawl service at {self._base_url}: {exc}") from exc
+        except httpx.InvalidURL as exc:
+            raise ContractMismatch(f"service route is not dialable: {exc}") from exc
         except BodyTooLarge as exc:
             raise CrawlClientError(str(exc)) from exc
         return ServiceBody(status_code=status, body=content)

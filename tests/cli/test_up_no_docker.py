@@ -411,13 +411,13 @@ def test_a_port_less_base_url_probes_the_port_it_publishes(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(
-    ("base_url", "expected_probe"),
+    ("base_url", "expected_probe", "expected_host"),
     [
-        ("http://[::1]", "http://[::1]:8765/health"),
-        ("http://[::1]:9000", "http://[::1]:9000/health"),
+        ("http://[::1]", "http://[::1]:8765/health", "::1"),
+        ("http://[::1]:9000", "http://[::1]:9000/health", "::1"),
     ],
 )
-def test_a_bracketed_ipv6_base_url_keeps_its_brackets(monkeypatch, base_url, expected_probe):
+def test_a_bracketed_ipv6_base_url_keeps_its_brackets(monkeypatch, base_url, expected_probe, expected_host):
     """Mutant killed: rebuilding a parsed IPv6 host without its brackets."""
     monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
     run = _ScriptedRun(curl_codes=(1, 0))
@@ -428,7 +428,30 @@ def test_a_bracketed_ipv6_base_url_keeps_its_brackets(monkeypatch, base_url, exp
     curls = [call for call in run.calls if call[0] == "curl"]
     assert curls[0][-1] == expected_probe, curls[0]
     published_port = expected_probe.rsplit(":", 1)[1].split("/")[0]
-    assert spawn.argvs[0][1:5] == ["--host", "127.0.0.1", "--port", published_port]
+    assert spawn.argvs[0][1:5] == ["--host", expected_host, "--port", published_port]
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected_probe", "expected_host"),
+    [
+        ("http://user:secret@[::1]:9000/sub", "http://[::1]:9000/health", "::1"),
+        ("http://user:secret@127.0.0.1/sub", "http://127.0.0.1:8765/health", "127.0.0.1"),
+    ],
+)
+def test_a_base_url_credential_or_path_is_never_re_emitted(
+    monkeypatch, capsys, base_url, expected_probe, expected_host
+):
+    """Mutant killed: returning the input verbatim whenever it already carries a port."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    run = _ScriptedRun(curl_codes=(1, 0))
+    spawn = _ScriptedSpawn()
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
+    code = run_up(["--no-docker", "--base-url", base_url], run=run, spawn=spawn)
+    assert code == EXIT_SUCCESS
+    curls = [call for call in run.calls if call[0] == "curl"]
+    assert curls[0][-1] == expected_probe, curls[0]
+    assert spawn.argvs[0][2] == expected_host
+    assert "secret" not in " ".join(" ".join(call) for call in run.calls)
 
 
 def test_pull_without_a_docker_binary_refuses_instead_of_nativizing(monkeypatch, capsys):

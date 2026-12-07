@@ -157,7 +157,9 @@ def test_run_up_curl_attempt_carries_bounded_max_time(monkeypatch):
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, "ok", "")
 
-    monkeypatch.setattr("crawlutron.deployment.time.monotonic", lambda: 0.0)
+    timeline = Timeline()
+    monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
     code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"], run=run)
     assert code == EXIT_SUCCESS
     curl_calls = [c for c in calls if c[0] == "curl"]
@@ -175,7 +177,9 @@ def test_run_up_curl_max_time_is_the_remaining_budget_not_the_default(monkeypatc
         calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, "ok", "")
 
-    monkeypatch.setattr("crawlutron.deployment.time.monotonic", lambda: 0.0)
+    timeline = Timeline()
+    monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
     code = run_up(
         ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.5"],
         run=run,
