@@ -10,6 +10,7 @@ import re
 from urllib.parse import urlparse
 
 from crawlutron.deployment import DEFAULT_BASE_URL
+from crawlutron_sdk.wire import DEFAULT_BASE_URL as SDK_DEFAULT_BASE_URL
 from crawlutron_service.runtime import SERVICE_PORT
 from tests.invariants._readme_documents import readme_texts
 
@@ -49,6 +50,11 @@ def test_every_port_a_readme_states_is_the_service_port() -> None:
 def test_the_cli_default_base_url_carries_the_service_port() -> None:
     """Two mechanisms, one number: the documented default and the container's listen port."""
     assert urlparse(DEFAULT_BASE_URL).port == SERVICE_PORT
+
+
+def test_the_sdk_and_deployment_default_base_urls_are_one_address() -> None:
+    """Each package declares its own default; they must name one address, and it is the service's."""
+    assert SDK_DEFAULT_BASE_URL == DEFAULT_BASE_URL == f"http://127.0.0.1:{SERVICE_PORT}"
 
 
 def test_the_port_gate_reds_every_readme_when_the_constant_moves() -> None:
