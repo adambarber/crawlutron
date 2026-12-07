@@ -14,7 +14,7 @@ authors = [{ name = "Adam Barber" }]
 dependencies = [
     # The CLI is a thin HTTP client for the service; it imports httpx directly
     # rather than borrowing the SDK's copy, so the pin is declared here.
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     # The `crawlutron up` door and DEFAULT_BASE_URL live in core's deployment module.
     "crawlutron-core>=0.6.0",
 ]
