@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/adambarber/crawlutron/compare/crawlutron-admit-v0.2.0...crawlutron-admit-v0.2.1) (2026-12-07)
+
+
+### Documentation
+
+* **extract:** document the extraction door's signature and its exported types ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+* **readme:** rebuild the landing pages from the owner's draft ([#1997](https://github.com/adambarber/crawlutron/issues/1997)) ([#2088](https://github.com/adambarber/crawlutron/issues/2088)) ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+* **safe-url:** extend the README over the regex guard and the measured refusals ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+
 ## [0.2.0](https://github.com/adambarber/crawlutron/compare/crawlutron-admit-v0.1.0...crawlutron-admit-v0.2.0) (2026-12-06)
 
 

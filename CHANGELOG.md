@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.6.2](https://github.com/adambarber/crawlutron/compare/crawlutron-v0.6.1...crawlutron-v0.6.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **gates:** dispatch only the requesting hook in CI ([#2013](https://github.com/adambarber/crawlutron/issues/2013)) ([#2058](https://github.com/adambarber/crawlutron/issues/2058)) ([f964a89](https://github.com/adambarber/crawlutron/commit/f964a898c8f5a62c37c5750ad1c7112bb067f72a))
+* **gates:** structural ticket arch review and shell-comment derivation ([#2009](https://github.com/adambarber/crawlutron/issues/2009)) ([06c4d96](https://github.com/adambarber/crawlutron/commit/06c4d96a07553f7236ac063353a20c5c9ab3d6cb))
+* **layout:** gate _ROLES against the workspace member roster ([#2060](https://github.com/adambarber/crawlutron/issues/2060)) ([#2076](https://github.com/adambarber/crawlutron/issues/2076)) ([32d63a9](https://github.com/adambarber/crawlutron/commit/32d63a904d125bcfdefb2f6bc5910c0bb1030a83))
+* **lifecycle:** pin the cancel-door ratchet and its re-exports ([#2014](https://github.com/adambarber/crawlutron/issues/2014)) ([#2051](https://github.com/adambarber/crawlutron/issues/2051)) ([52448e8](https://github.com/adambarber/crawlutron/commit/52448e899e63d24572e010082e0379fe6526eafb))
+* **release:** match wheels by normalized distribution name ([#2035](https://github.com/adambarber/crawlutron/issues/2035)) ([#2048](https://github.com/adambarber/crawlutron/issues/2048)) ([f858994](https://github.com/adambarber/crawlutron/commit/f858994e0277b183969f463d0f2b82605e6e44c1))
+* **rest:** classify every route guard by its refusal evidence ([#1857](https://github.com/adambarber/crawlutron/issues/1857)) ([#2085](https://github.com/adambarber/crawlutron/issues/2085)) ([8c44401](https://github.com/adambarber/crawlutron/commit/8c444010b0fbf5129a7d93cab2cb86721a3067e5))
+* **review:** strict pydantic verdict contract ([#2012](https://github.com/adambarber/crawlutron/issues/2012)) ([#2042](https://github.com/adambarber/crawlutron/issues/2042)) ([0c4cb5c](https://github.com/adambarber/crawlutron/commit/0c4cb5c3b1dee467cc571bb7c4001123fed3ec77))
+* **tests:** root-cause ten flake families and harden the admission fixture ([#2017](https://github.com/adambarber/crawlutron/issues/2017)) ([#2044](https://github.com/adambarber/crawlutron/issues/2044)) ([a570922](https://github.com/adambarber/crawlutron/commit/a57092233ad8be33fc11e4808b0aee1a39234667))
+* **tooling:** bash runner, release comment, bench params, CODEOWNERS ([#2011](https://github.com/adambarber/crawlutron/issues/2011)) ([#2038](https://github.com/adambarber/crawlutron/issues/2038)) ([56a19ea](https://github.com/adambarber/crawlutron/commit/56a19ea8cccd76e6ac4e02fa96065cbecbb611aa))
+* **transport:** close sockets and cancel tasks through the lifecycle door ([#1492](https://github.com/adambarber/crawlutron/issues/1492)) ([#2084](https://github.com/adambarber/crawlutron/issues/2084)) ([2c3605b](https://github.com/adambarber/crawlutron/commit/2c3605be783c081f2dd61484c7e09ca6948c2321))
+
+
+### Documentation
+
+* **extract:** document the extraction door's signature and its exported types ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+* **readme:** rebuild the landing pages from the owner's draft ([#1997](https://github.com/adambarber/crawlutron/issues/1997)) ([#2088](https://github.com/adambarber/crawlutron/issues/2088)) ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+* **safe-url:** extend the README over the regex guard and the measured refusals ([45655e1](https://github.com/adambarber/crawlutron/commit/45655e1f49774d6ef1a1b56cd44535d1fbe62bd4))
+
 ## [0.6.1](https://github.com/adambarber/crawlutron/compare/crawlutron-v0.6.0...crawlutron-v0.6.1) (2026-12-06)
 
 
