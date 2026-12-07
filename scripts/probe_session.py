@@ -32,7 +32,9 @@ _PROBE_OUTPUT = os.environ.get("CRAWLUTRON_PROBE_OUTPUT", str(_REPO_ROOT / "tmp"
 async def _run() -> None:
     out = []
 
-    driver = BrowserDriver()
+    # A manual probe of an arbitrary site with no configured proxy, so state the
+    # direct-egress intent the sanctioned-script ratchet row already admits.
+    driver = BrowserDriver(allow_direct_egress=True)
     try:
         # open_page, not acquire-then-new_page: a caller that wants a page has no
         # reason to know the browser is recycled underneath it.

@@ -22,7 +22,10 @@ _SANCTIONED_TOOL_TEXT_ARG = "rendered.message"  # resolved renderer message; nev
 
 
 def _declared_as_classified_error(tree: ast.AST, node: ast.Name) -> bool:
-    """Whether ``node`` names a parameter annotated as the classified error model."""
+    """Whether ``node`` names a parameter annotated as the classified error model.
+
+    Deliberately narrow: an ``except CrawlError as exc`` binder is not licensed (no live victim).
+    """
     innermost: ast.FunctionDef | ast.AsyncFunctionDef | None = None
     for fn in ast.walk(tree):
         if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
