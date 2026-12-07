@@ -6,16 +6,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.routing import APIRoute
 
 from crawlutron_rest.api.route_layer import (
     LAYER_EXEMPT_RATCHET,
     LAYER_GUARDS,
 )
-from tests.invariants._route_layer_helpers import _offender_module
-
-_IDENTITY_DOOR = "get_caller_identity"
+from tests.invariants._route_layer_helpers import _offender_module, _route_authenticates_in_handler
 
 #: Declared-exempt (method, path) doors, ratified by the boot validator. A
 #: conditioned row keeps its condition, so it can never exempt a whole route.
@@ -34,16 +32,6 @@ def _guard_names(route: APIRoute) -> set[str]:
 def _route_is_layer_guarded(route: APIRoute) -> bool:
     """Whether the route's dependency set includes a layer guard."""
     return bool(_guard_names(route) & LAYER_GUARDS)
-
-
-def _route_authenticates_in_handler(route: APIRoute) -> bool:
-    """Prove structurally: the endpoint's own code names the identity door.
-
-    A comment claiming auth is not enough; ``co_names`` must reference
-    ``get_caller_identity`` (or its successor).
-    """
-    code = getattr(route.endpoint, "__code__", None)
-    return code is not None and _IDENTITY_DOOR in code.co_names
 
 
 def _route_is_declared_exempt(route: APIRoute) -> bool:
@@ -87,6 +75,26 @@ def _unguarded_routes(app: FastAPI) -> list[tuple[str, int, str]]:
             continue
         offenders.append((_offender_module(route), route.endpoint.__code__.co_firstlineno, route.path))
     return offenders
+
+
+def _probe_route(router: APIRouter) -> APIRoute:
+    """The single route a probe router carries, proven an ``APIRoute``."""
+
+    async def _probe() -> None:
+        """A route body with nothing to govern."""
+
+    router.add_api_route("/probe", _probe, methods=["GET"])
+    route = router.routes[0]
+    assert isinstance(route, APIRoute)
+    return route
+
+
+def test_the_offender_module_names_the_endpoint_source_file():
+    """A defect report strips the product tree prefix, and keeps a foreign path whole."""
+    route = _probe_route(APIRouter())
+    assert _offender_module(route).endswith("tests/invariants/test_route_layer.py")
+    route.endpoint.__code__ = route.endpoint.__code__.replace(co_filename="/srv/app/crawlutron/api/probe.py")
+    assert _offender_module(route) == "api/probe.py"
 
 
 def test_every_mounted_route_is_guarded_or_handler_authenticated():
