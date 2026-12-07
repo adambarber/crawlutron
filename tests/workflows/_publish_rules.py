@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 from tests.workflows._cache_keys import CACHE_ENDPOINTS
 from tests.workflows._model import Job, Step, Workflow
@@ -13,7 +14,10 @@ _PUBLISH_ACTION = "gh-action-pypi-publish"
 # Actions whose sole purpose is restoring or saving a build cache.
 _CACHE_ACTIONS = (*CACHE_ENDPOINTS, "/actions/prepare")
 _SECRET_EXPRESSION = re.compile(r"\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+_STRUCTURE = re.compile(r"\b(if|then|elif|else|fi)\b")
+_EXPANSION = re.compile(r"\$\{\{")
 _EXIT_NONZERO = re.compile(r"\bexit\s+[1-9]\d*\b")
+_ERROR_ANNOTATION = re.compile(r"::error::")
 
 
 def _publish_step(job: Job) -> Step | None:
@@ -50,6 +54,72 @@ def _expansion(name: str) -> re.Pattern[str]:
     return re.compile(rf"\$\{{?{re.escape(name)}\b")
 
 
+@dataclass
+class _IfFrame:
+    """One open `if` while the block parser walks a run's structure."""
+
+    start: int
+    condition: int | None = None
+    branch: int | None = None
+    end: int | None = None
+
+
+def _masked(run: str) -> str:
+    """Quoted spans blanked so shell words inside strings are not structure."""
+    out: list[str] = []
+    quote = ""
+    for char in run:
+        if quote:
+            if char == quote:
+                quote = ""
+            out.append("\n" if char == "\n" else " ")
+        elif char in "'\"":
+            quote = char
+            out.append(" ")
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _if_blocks(run: str) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """(condition, then-branch) spans for every `if ... fi` block in a run."""
+    blocks: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    frames: list[_IfFrame] = []
+    for match in _STRUCTURE.finditer(_masked(run)):
+        word = match.group(1)
+        if word == "if":
+            frames.append(_IfFrame(match.start()))
+        elif word == "fi" and frames:
+            frame = frames.pop()
+            end = frame.end if frame.end is not None else match.start()
+            if frame.condition is not None and frame.branch is not None:
+                blocks.append(((frame.start, frame.condition), (frame.branch, end)))
+        elif word == "then" and frames and frames[-1].condition is None:
+            frames[-1].condition = match.start()
+            frames[-1].branch = match.end()
+        elif word in ("elif", "else") and frames and frames[-1].branch is not None:
+            frames[-1].end = match.start()
+    return blocks
+
+
+def _guard_branches(run: str, names: tuple[str, ...]) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """(presence-test, then-branch) spans for each -z test in an if condition."""
+    found: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    for condition, branch in _if_blocks(run):
+        text = run[condition[0] : condition[1]]
+        for name in names:
+            match = _zero_test(name).search(text)
+            if match is not None:
+                found.append(((condition[0] + match.start(), condition[0] + match.end()), branch))
+                break
+    return found
+
+
+def _within(span: tuple[int, int], bounds: list[tuple[int, int]]) -> bool:
+    """True when a span sits wholly inside one of the given bounds."""
+    return any(start <= span[0] and span[1] <= end for start, end in bounds)
+
+
 def _expands_outside(run: str, names: tuple[str, ...], spans: list[tuple[int, int]]) -> bool:
     """True when the script expands the secret anywhere but the -z presence test."""
     for name in names:
@@ -71,16 +141,22 @@ def _guard_problems(step: Step, secret: str) -> list[str]:
     problems: list[str] = []
     if step.if_ is not None:
         problems.append("the guard carries a step-level if that can skip the refusal")
-    spans = [match.span() for name in names for match in _zero_test(name).finditer(run)]
-    if not spans:
+    branches = _guard_branches(run, names)
+    if not branches:
         problems.append("the guard never tests the secret with -z")
         return problems
-    if _expands_outside(run, names, spans):
+    tests = [test for test, _ in branches]
+    bodies = [body for _, body in branches]
+    if _EXPANSION.search(run):
+        problems.append("the guard expands a ${{ }} workflow expression, so the secret can leak")
+    if _expands_outside(run, names, tests):
         problems.append("the guard expands the secret outside the -z presence test")
-    if "::error::" not in run:
-        problems.append("the guard refuses without a named ::error:: annotation")
-    if not _EXIT_NONZERO.search(run):
-        problems.append("the guard does not exit non-zero")
+    errors = [match.span() for match in _ERROR_ANNOTATION.finditer(run)]
+    if not any(_within(span, bodies) for span in errors):
+        problems.append("the guard refuses without a named ::error:: inside the -z branch")
+    exits = [match.span() for match in _EXIT_NONZERO.finditer(run)]
+    if not any(_within(span, bodies) for span in exits):
+        problems.append("the guard does not exit non-zero inside the -z branch")
     return problems
 
 

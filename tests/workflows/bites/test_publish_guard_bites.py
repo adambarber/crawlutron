@@ -12,6 +12,10 @@ _PIN = "a" * 40
 _TOKEN = "${{ secrets.TOKEN }}"
 _GUARD_RUN = 'if [ -z "$TOKEN" ]; then\n  echo "::error::TOKEN is empty"\n  exit 1\nfi\n'
 _LIVE = (("ci", "testpypi"), ("release", "publish"))
+_DECOY_EXIT = (
+    'if [ -z "$TOKEN" ]; then\n  echo "::error::TOKEN is empty"\nelse\n  exit 1\nfi\n'
+    "if false; then\n  exit 1\nfi\n"
+)
 
 
 def _guard(run: str = _GUARD_RUN, env: dict[str, object] | None = None, if_: str | None = None) -> Step:
@@ -104,6 +108,44 @@ def test_a_guard_that_expands_the_secret_outside_the_presence_test_is_named(leak
     findings = _findings(_guard(run=_GUARD_RUN + leak), _publish())
     assert findings
     assert "expands the secret outside" in findings[0].message
+
+
+def test_an_exit_outside_the_presence_branch_does_not_satisfy_the_guard() -> None:
+    findings = _findings(_guard(run=_DECOY_EXIT), _publish())
+    assert findings
+    assert "exit non-zero inside the -z branch" in findings[0].message
+
+
+def test_an_exit_only_in_the_else_branch_does_not_satisfy_the_guard() -> None:
+    run = 'if [ -z "$TOKEN" ]; then\n  echo "::error::TOKEN is empty"\nelse\n  exit 1\nfi\n'
+    findings = _findings(_guard(run=run), _publish())
+    assert findings
+    assert "exit non-zero inside the -z branch" in findings[0].message
+
+
+def test_an_error_outside_the_presence_branch_does_not_satisfy_the_guard() -> None:
+    run = 'echo "::error::TOKEN is empty"\nif [ -z "$TOKEN" ]; then\n  exit 1\nfi\n'
+    findings = _findings(_guard(run=run), _publish())
+    assert findings
+    assert "::error:: inside the -z branch" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        'echo "${{ env.TOKEN }}"\n',
+        'echo "${{ secrets.TOKEN }}"\n',
+        'echo "${{ github.event.inputs.token }}"\n',
+    ],
+)
+def test_a_guard_that_expands_a_workflow_expression_is_named(expression: str) -> None:
+    findings = _findings(_guard(run=_GUARD_RUN + expression), _publish())
+    assert findings
+    assert "expands a ${{ }} workflow expression" in findings[0].message
+
+
+def test_a_decoy_branch_beside_a_complete_guard_stays_quiet() -> None:
+    assert not _findings(_guard(run=_GUARD_RUN + "if false; then\n  exit 1\nfi\n"), _publish())
 
 
 def test_a_guard_without_the_presence_test_is_named() -> None:
