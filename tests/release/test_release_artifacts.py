@@ -77,16 +77,27 @@ def test_checksums_are_the_exact_sha256_of_each_artifact_sorted_by_name(
     assert file_bytes(dist / "SHA256SUMS") == expected.encode()
 
 
-def test_artifact_names_are_escaped_like_sha256sum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A backslash in a name is doubled and the line is flagged with a leading backslash."""
+@pytest.mark.parametrize(
+    ("name", "escaped"),
+    [
+        ("evil\\name.whl", r"evil\\name.whl"),
+        ("bad\nname.whl", r"bad\nname.whl"),
+        ("bad\rname.whl", r"bad\rname.whl"),
+        ("a\\\nb.whl", r"a\\\nb.whl"),
+    ],
+)
+def test_artifact_names_are_escaped_like_sha256sum(
+    name: str, escaped: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every problematic name is escaped like coreutils and flags the line with a backslash."""
     module = load_script("release_artifacts")
     dist = _dist(tmp_path)
-    (dist / "evil\\name.whl").write_bytes(b"wheel-bytes")
+    (dist / name).write_bytes(b"wheel-bytes")
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
 
     module._build_checksums()
 
-    assert file_bytes(dist / "SHA256SUMS") == f"\\{_WHEEL_SHA256}  evil\\\\name.whl\n".encode()
+    assert file_bytes(dist / "SHA256SUMS") == f"\\{_WHEEL_SHA256}  {escaped}\n".encode()
 
 
 def test_a_surrogate_artifact_name_is_refused() -> None:
@@ -96,14 +107,15 @@ def test_a_surrogate_artifact_name_is_refused() -> None:
         module._escaped_name(os.fsdecode(b"bad-\xff.whl"))
 
 
+@pytest.mark.parametrize("name", ["café.whl", os.fsdecode(b"bad-\xff.whl")])
 def test_a_non_ascii_name_refuses_with_exit_3(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A name the checksum line cannot carry refuses through the exit-3 contract."""
     module = load_script("release_artifacts")
-    monkeypatch.setattr(
-        module, "files_matching", lambda root, *patterns: (Path(os.fsdecode(b"bad-\xff.whl")),)
-    )
+    _dist(tmp_path)
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(module, "files_matching", lambda root, *patterns: (Path(name),))
     monkeypatch.setattr(module, "file_bytes", lambda path: b"wheel-bytes")
     with pytest.raises(SystemExit) as exc:
         module._build_checksums()
@@ -112,7 +124,7 @@ def test_a_non_ascii_name_refuses_with_exit_3(
 
 
 def test_an_empty_dist_writes_an_empty_checksum_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """nullglob semantics: no artifacts means no lines, never a literal glob."""
+    """No artifacts means an empty SHA256SUMS, never a literal glob."""
     module = load_script("release_artifacts")
     dist = _dist(tmp_path)
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
@@ -167,7 +179,7 @@ def test_only_wheel_and_sdist_names_are_hashed(tmp_path: Path, monkeypatch: pyte
 
 
 def test_collects_wheel_sdist_and_checksum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Upload set is the wheel, sdist and SHA256SUMS in name order, sharing the checksum walk."""
+    """Upload set is the wheel and sdist in name order, with SHA256SUMS appended."""
     module = load_script("release_artifacts")
     dist = tmp_path / "dist"
     dist.mkdir()
@@ -176,6 +188,24 @@ def test_collects_wheel_sdist_and_checksum(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
     files = module._collect_files()
     assert [Path(name).name for name in files] == ["aaa.tar.gz", "zzz.whl", "SHA256SUMS"]
+
+
+def test_collection_survives_a_directory_named_like_an_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fake *.whl directory is collected; refusing it is the attach step's contract."""
+    module = load_script("release_artifacts")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "fake.whl").mkdir()
+    (dist / "pkg.whl").touch()
+    (dist / "SHA256SUMS").touch()
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    assert [Path(name).name for name in module._collect_files()] == [
+        "fake.whl",
+        "pkg.whl",
+        "SHA256SUMS",
+    ]
 
 
 def test_no_wheel_fails_collection(
