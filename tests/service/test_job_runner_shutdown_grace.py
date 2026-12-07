@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.json_value import JsonValue
@@ -30,7 +31,11 @@ class _GateExecute:
 
 
 async def _drain_mid_batch(
-    store: JobStore, gate: asyncio.Event | None, *, grace_seconds: float
+    store: JobStore,
+    gate: asyncio.Event | None,
+    *,
+    grace_seconds: float,
+    settle_seconds: float = 5.0,
 ) -> tuple[CrawlJobState, CrawlJobState | None, asyncio.Task[object]]:
     """Start a runner mid-batch, set the event, drain, return (claimed, after, task).
 
@@ -46,7 +51,9 @@ async def _drain_mid_batch(
     claimed = await store.aload(job.job_id)
     assert claimed is not None and claimed.status is JobStatus.RUNNING and claimed.claimed_by is not None
     shutdown.set()
-    drain = asyncio.create_task(job_runner.shutdown_job_runner(grace_seconds=grace_seconds))
+    drain = asyncio.create_task(
+        job_runner.shutdown_job_runner(grace_seconds=grace_seconds, settle_seconds=settle_seconds)
+    )
     try:
         await await_until(task.done, "the drain to finish the runner it owns")
     finally:
@@ -63,8 +70,6 @@ async def test_a_failing_runner_is_named_and_does_not_block_the_drain(caplog):
 
     Mutation: drop the exception arm -> the failure escapes shutdown instead.
     """
-    import logging
-
     from crawlutron.service import job_lifecycle
 
     async def _boom() -> None:
@@ -142,3 +147,70 @@ async def test_a_cancelled_claim_is_rewound_and_restarted_by_the_recovery_door(t
     finally:
         job_runner.reset_execute_crawl()
         store.close()
+
+
+async def test_a_runner_that_suppresses_cancellation_is_named_and_abandoned(caplog):
+    """A task ignoring its cancel is named at the settle bound, never waited forever.
+
+    Mutation: await the cancelled task unbounded -> this test never returns, since
+    the release event it waits on is only set after the drain.
+    """
+    from crawlutron.service import job_lifecycle
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _stubborn() -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+
+    task = job_lifecycle.start_tracked_task("stubborn-runner", _stubborn)
+    await started.wait()
+    try:
+        with caplog.at_level(logging.WARNING):
+            await job_runner.shutdown_job_runner(grace_seconds=0, settle_seconds=0)
+        assert "job_runner_shutdown_task_abandoned" in caplog.text
+        assert job_lifecycle.tracked_task("stubborn-runner") is None
+    finally:
+        release.set()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+async def test_a_runner_registered_during_the_drain_is_cancelled_too():
+    """A task registered while draining is taken by the second pass, never erased.
+
+    Mutation: clear the registry after one pass -> the late runner keeps running
+    and this test reds because the drain never finished it.
+    """
+    from crawlutron.service import job_lifecycle
+
+    spawner_started = asyncio.Event()
+    registered: list[asyncio.Task[None]] = []
+
+    async def _late() -> None:
+        await asyncio.Event().wait()
+
+    async def _spawner() -> None:
+        spawner_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            registered.append(job_lifecycle.start_tracked_task("late-runner", _late))
+
+    job_lifecycle.start_tracked_task("spawner-runner", _spawner)
+    await spawner_started.wait()
+    try:
+        await job_runner.shutdown_job_runner(grace_seconds=0)
+        assert registered, "the spawner never registered the late runner"
+        assert registered[0].done() and registered[0].cancelled()
+    finally:
+        for task in registered:
+            task.cancel()
+        for task in registered:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task

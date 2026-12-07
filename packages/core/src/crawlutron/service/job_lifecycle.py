@@ -48,35 +48,63 @@ def tracked_task(job_id: str) -> asyncio.Task | None:
     return task if task is not None and not task.done() else None
 
 
-#: How long a runner gets to observe the shutdown event and persist PAUSED
-#: before its task is cancelled.
+#: How long runners get to observe the shutdown event and persist PAUSED.
 _SHUTDOWN_GRACE_SECONDS = 5.0
+#: How long a cancelled runner may take to finish before the drain abandons it.
+_SHUTDOWN_SETTLE_SECONDS = 5.0
 
 
-async def shutdown_job_runner(*, grace_seconds: float = _SHUTDOWN_GRACE_SECONDS) -> None:
-    """Cancel all running job tasks and await their exit, then drain webhooks.
+async def _settle(
+    tracked: list[tuple[str, asyncio.Task]], *, timeout: float
+) -> list[tuple[str, asyncio.Task]]:
+    """Wait ``timeout`` for tracked tasks; return the pairs still running.
 
-    Runners first get ``grace_seconds`` to observe the shutdown event and pause
-    their row; only what is still running afterwards is cancelled.
+    The caller decides what an unsettled task means (cancel, name, abandon).
     """
-    drained = list(_tasks.items())
-    if drained:
-        await asyncio.wait([task for _job_id, task in drained], timeout=grace_seconds)
-        # A runner that finished during the grace has already left the registry;
-        # keep its pair so its exception is awaited, and add anything spawned since.
-        known = {id(task) for _job_id, task in drained}
-        drained += [(job_id, task) for job_id, task in _tasks.items() if id(task) not in known]
-        for _job_id, task in drained:
+    if not tracked:
+        return []
+    _done, unsettled = await asyncio.wait([task for _job_id, task in tracked], timeout=timeout)
+    return [(job_id, task) for job_id, task in tracked if task in unsettled]
+
+
+def _name_task_failures(tracked: list[tuple[str, asyncio.Task]]) -> None:
+    """Retrieve and name every tracked task that ended with an exception."""
+    for job_id, task in tracked:
+        if task.done() and not task.cancelled() and task.exception() is not None:
+            logger.warning("job_runner_shutdown_task_error", extra={"job_id": job_id})
+
+
+def _name_abandoned(unsettled: list[tuple[str, asyncio.Task]]) -> None:
+    """Name every task the settle bound gave up on; its row claim stays with it."""
+    for job_id, _task in unsettled:
+        logger.warning("job_runner_shutdown_task_abandoned", extra={"job_id": job_id})
+
+
+async def shutdown_job_runner(
+    *,
+    grace_seconds: float = _SHUTDOWN_GRACE_SECONDS,
+    settle_seconds: float = _SHUTDOWN_SETTLE_SECONDS,
+) -> None:
+    """Drain every job task: bounded grace, then cancel, then a bounded settle.
+
+    Runners get ``grace_seconds`` to observe shutdown and persist PAUSED; a
+    straggler is cancelled and gets ``settle_seconds`` before being abandoned.
+    """
+    tracked = list(_tasks.items())
+    _tasks.clear()  # taken up front: anything registered meanwhile is seen below, never erased
+    if tracked:
+        await _settle(tracked, timeout=grace_seconds)
+        for _job_id, task in tracked:
             if not task.done():
                 task.cancel()
-    for job_id, task in drained:
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-        except Exception:
-            logger.warning("job_runner_shutdown_task_error", extra={"job_id": job_id})
+        _name_abandoned(await _settle(tracked, timeout=settle_seconds))
+    _name_task_failures(tracked)
+    late = list(_tasks.items())
     _tasks.clear()
+    for _job_id, task in late:
+        task.cancel()
+    _name_abandoned(await _settle(late, timeout=settle_seconds))
+    _name_task_failures(late)
     # A cancellation can land after a job's terminal write but before its webhook
     # POST; drain the shielded deliveries so that callback is never dropped at exit.
     from crawlutron.service.webhooks import drain_webhook_deliveries
