@@ -216,8 +216,14 @@ class ParkedResolver:
         self._hold.set()
         for worker in self._callers:
             worker.join(timeout=10.0)
-        # Joins are the synchronization: a joined worker has already run the
-        # registry's finally, so the count is a state assert, not a poll.
+            # A join that times out returns silently, so a worker still running
+            # must not be reported as a worker that leaked its registration.
+            assert not worker.is_alive(), "a parked worker did not finish inside the hang guard"
+        # The joins prove OUR workers landed; the registry is shared, so poll
+        # the drain to a bound before claiming it exactly -- never race it.
+        deadline = time.monotonic() + 5.0
+        while pinned_dns.dns_in_flight_resolves() and time.monotonic() < deadline:
+            time.sleep(0)
         assert pinned_dns.dns_in_flight_resolves() == 0, "parked workers never left the registry"
 
 

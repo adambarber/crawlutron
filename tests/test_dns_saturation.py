@@ -139,6 +139,41 @@ def _join_via_polling(seconds: float = 5.0) -> None:
 
 
 @pytest.mark.real_sleeps
+def test_release_waits_for_the_registry_instead_of_racing_a_sibling_worker(monkeypatch):
+    """release() joins only its own callers, so a registration held by any other
+    thread is a sister survivor, not a leak: the door must wait for the shared
+    registry to drain before it claims the zero (#2066).
+    """
+    parked = ParkedResolver(monkeypatch)
+    parked.occupy(pt, 1)
+    outcome: dict[str, object] = {}
+
+    def releaser():
+        try:
+            # A decoy resolver: it owns no callers, so only the shared registry
+            # can make the drain assertion fail.
+            ParkedResolver(monkeypatch).release(pt)
+            outcome["released"] = True
+        except BaseException as exc:  # reported by the assertions below
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=releaser, daemon=True)
+    worker.start()
+    try:
+        worker.join(timeout=0.2)
+        assert worker.is_alive(), (
+            "release() asserted the shared registry was drained while a sibling "
+            f"registration was still live (outcome={outcome})"
+        )
+    finally:
+        # Runs on the red path too: the module's registry fixture asserts a drain.
+        parked.release(pt)
+    worker.join(timeout=10.0)
+    assert not worker.is_alive(), "release() never returned after the registry drained"
+    assert "error" not in outcome, f"release() raised: {outcome['error']!r}"
+
+
+@pytest.mark.real_sleeps
 def test_a_timed_out_wait_still_counts_the_worker(monkeypatch):
     """The registry must hold a future until the RESOLVER THREAD completes, not until the caller's wait times
     out: a getaddrinfo still running after the wait expires is exactly the blind window the saturation law
