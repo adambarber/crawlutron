@@ -16,6 +16,7 @@ else:
         import review_support as _support
 
 from tests._support._review_contract import (
+    SEVERITIES,
     AgentDefinition,
     ProbeDefinition,
     ReviewRegistry,
@@ -31,7 +32,6 @@ __all__ = [
     "select_agent",
 ]
 
-SEVERITIES: Final[frozenset[str]] = frozenset({"P0", "P1", "P2", "P3"})
 PROBE_COMMANDS: Final[frozenset[str]] = frozenset({"structural-diff", "ci-gates", "invariants"})
 AGENT_FIELDS: Final[frozenset[str]] = frozenset({"model", "prompt", "probes", "severity_threshold"})
 PROBE_FIELDS: Final[frozenset[str]] = frozenset({"command", "description"})

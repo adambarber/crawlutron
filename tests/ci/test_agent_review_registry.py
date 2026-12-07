@@ -73,7 +73,11 @@ def _probe_artifacts(probe_dir: Path) -> None:
                 "stdout_sha256": hashlib.sha256(stdout_path.read_bytes()).hexdigest(),
                 "stderr_sha256": hashlib.sha256(stderr_path.read_bytes()).hexdigest(),
             },
-            "data": {"changed_files": []} if name == "structural-diff" else {},
+            "data": {"changed_files": []}
+            if name == "structural-diff"
+            else {"run_id": "1", "gates": {}}
+            if name == "ci-gates"
+            else {"passed": True, "tests": []},
         }
         (probe_dir / f"{name}.json").write_text(json.dumps(payload), encoding="utf-8")
 
@@ -293,13 +297,13 @@ def test_validate_verdict_rejects_unknown_and_malformed_fields() -> None:
         '{"verdict":"REQUEST_CHANGES","findings":[],"summary":"A source-grounded failure"}'
     )
     assert valid.verdict == "REQUEST_CHANGES"
-    with pytest.raises(ValueError, match="Missing required field: verdict"):
+    with pytest.raises(ValueError, match="Field required"):
         validate_verdict('{"findings":[],"summary":"missing"}')
     with pytest.raises(ValueError, match="[Ii]nvalid verdict value"):
         validate_verdict('{"verdict":"INVALID","findings":[],"summary":"bad"}')
-    with pytest.raises(ValueError, match="missing required field"):
+    with pytest.raises(ValueError, match="Field required"):
         validate_verdict('{"verdict":"APPROVE","findings":[{"file":"x.py"}],"summary":"bad"}')
-    with pytest.raises(ValueError, match="unknown fields"):
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
         validate_verdict('{"verdict":"APPROVE","findings":[],"summary":"bad","extra":true}')
     with pytest.raises(ValueError, match="repository-relative"):
         validate_verdict(

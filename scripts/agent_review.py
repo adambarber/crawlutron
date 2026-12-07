@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import sys
-from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
@@ -25,77 +24,26 @@ else:
         import review_support as _support
         from review_verdict_bounds import cap_findings, truncate_rationale
 
-from tests._support._review_contract import Verdict, VerdictFinding
+from tests._support._review_contract import (
+    ProbeArtifact,
+    Verdict,
+    structural_changed_files,
+)
 
 NVIDIA_CHAT_URL: Final[str] = "https://integrate.api.nvidia.com/v1/chat/completions"
-VERDICTS: Final[frozenset[str]] = frozenset({"APPROVE", "REQUEST_CHANGES"})
-SEVERITIES: Final[frozenset[str]] = frozenset({"P0", "P1", "P2", "P3"})
-CONFIDENCES: Final[frozenset[str]] = frozenset({"High", "Medium", "Low"})
 MAX_SUMMARY_LENGTH: Final[int] = 60_000
 
 
-def _validate_finding_path(value: str, index: int) -> str:
-    path = PurePosixPath(value)
-    if path.is_absolute() or not path.parts or ".." in path.parts or "\\" in value:
-        raise ValueError(f"finding {index} file must be a repository-relative path")
-    return value
-
-
 def _validate_verdict_payload(payload: object) -> Verdict:
-    payload = _support.as_mapping(payload, "verdict")
-    allowed_root = {"verdict", "findings", "summary"}
-    unknown_root = sorted(set(payload) - allowed_root)
-    if unknown_root:
-        raise ValueError(f"verdict has unknown fields: {unknown_root}")
-    if "verdict" not in payload:
-        raise ValueError("Missing required field: verdict")
-    if "findings" not in payload:
-        raise ValueError("Missing required field: findings")
-    if "summary" not in payload:
-        raise ValueError("Missing required field: summary")
-    verdict = _support.non_empty_string(payload.get("verdict"), "verdict")
-    if verdict not in VERDICTS:
-        raise ValueError(f"Invalid verdict value: {verdict}")
-    summary = _support.non_empty_string(payload.get("summary"), "summary")
-    raw_findings = payload.get("findings")
-    if not isinstance(raw_findings, list):
-        raise ValueError("findings must be a list")
-    findings: list[VerdictFinding] = []
-    allowed_finding = {"file", "line", "severity", "rule", "rationale", "confidence"}
-    for index, raw_finding in enumerate(raw_findings):
-        finding = _support.as_mapping(raw_finding, f"finding {index}")
-        unknown_finding = sorted(set(finding) - allowed_finding)
-        if unknown_finding:
-            raise ValueError(f"finding {index} has unknown fields: {unknown_finding}")
-        missing_finding = sorted(allowed_finding - set(finding))
-        if missing_finding:
-            raise ValueError(f"finding {index} missing required field: {missing_finding[0]}")
-        line = finding.get("line")
-        if isinstance(line, bool) or not isinstance(line, int) or line < 0:
-            raise ValueError(f"finding {index} line must be a non-negative integer")
-        severity = _support.non_empty_string(finding.get("severity"), f"finding {index} severity")
-        if severity not in SEVERITIES:
-            raise ValueError(f"finding {index} invalid severity: {severity}")
-        confidence = _support.non_empty_string(finding.get("confidence"), f"finding {index} confidence")
-        if confidence not in CONFIDENCES:
-            raise ValueError(f"finding {index} invalid confidence: {confidence}")
-        findings.append(
-            VerdictFinding(
-                file=_validate_finding_path(
-                    _support.non_empty_string(finding.get("file"), f"finding {index} file"),
-                    index,
-                ),
-                line=line,
-                severity=severity,
-                rule=_support.non_empty_string(finding.get("rule"), f"finding {index} rule"),
-                rationale=truncate_rationale(
-                    _support.non_empty_string(finding.get("rationale"), f"finding {index} rationale")
-                ),
-                confidence=confidence,
-            )
-        )
-    findings = cap_findings(findings)
-    return Verdict(verdict=verdict, findings=tuple(findings), summary=summary)
+    try:
+        verdict = Verdict.model_validate(payload)
+    except ValueError as error:
+        raise ValueError(f"invalid verdict payload: {error}") from error
+    findings = [
+        finding.model_copy(update={"rationale": truncate_rationale(finding.rationale)})
+        for finding in verdict.findings
+    ]
+    return Verdict(verdict=verdict.verdict, findings=cap_findings(findings), summary=verdict.summary)
 
 
 def load_verdict(path: Path) -> Verdict:
@@ -194,8 +142,8 @@ def _verify_probe_output(probe_dir: Path, recorded_path: str, expected_digest: s
 def _load_probe_artifacts(
     probe_dir: Path,
     required_probes: tuple[str, ...],
-) -> dict[str, dict[str, object]]:
-    artifacts: dict[str, dict[str, object]] = {}
+) -> dict[str, ProbeArtifact]:
+    artifacts: dict[str, ProbeArtifact] = {}
     for probe_name in required_probes:
         artifact_path = probe_dir / f"{probe_name}.json"
         if not artifact_path.exists():
@@ -204,48 +152,23 @@ def _load_probe_artifacts(
             probe_name,
             _support.load_json_object(artifact_path, f"probe artifact {probe_name}"),
         )
-        result = _support.as_probe_result_record(
-            artifact.get("result"), f"probe artifact {probe_name} result"
-        )
-        if _support.probe_exit_code(result) != 0:
+        result = artifact.result
+        if result.exit_code != 0:
             raise ValueError(f"required probe failed: {probe_name}")
-        stdout_path = _support.non_empty_string(
-            _support.probe_stdout_path(result), f"probe artifact {probe_name} stdout_path"
-        )
-        stderr_path = _support.non_empty_string(
-            _support.probe_stderr_path(result), f"probe artifact {probe_name} stderr_path"
-        )
-        stdout_digest = _support.non_empty_string(
-            _support.probe_stdout_sha256(result), f"probe artifact {probe_name} stdout_sha256"
-        )
-        stderr_digest = _support.non_empty_string(
-            _support.probe_stderr_sha256(result), f"probe artifact {probe_name} stderr_sha256"
-        )
-        _verify_probe_output(probe_dir, stdout_path, stdout_digest, f"{probe_name} stdout")
-        _verify_probe_output(probe_dir, stderr_path, stderr_digest, f"{probe_name} stderr")
+        _verify_probe_output(probe_dir, result.stdout_path, result.stdout_sha256, f"{probe_name} stdout")
+        _verify_probe_output(probe_dir, result.stderr_path, result.stderr_sha256, f"{probe_name} stderr")
         artifacts[probe_name] = artifact
     return artifacts
 
 
 def _artifact_payload(
-    artifacts: dict[str, dict[str, object]],
+    artifacts: dict[str, ProbeArtifact],
 ) -> dict[str, object]:
-    payload: dict[str, object] = {}
-    for name, artifact in artifacts.items():
-        data = _support.as_mapping(artifact.get("data", {}), f"probe artifact {name} data")
-        payload[name] = data
-    return payload
+    return {name: artifact.data.model_dump(mode="json") for name, artifact in artifacts.items()}
 
 
-def _changed_files(artifacts: dict[str, dict[str, object]]) -> tuple[str, ...]:
-    diff = artifacts.get("structural-diff")
-    if diff is None:
-        return ()
-    data = _support.as_mapping(diff.get("data"), "structural-diff data")
-    paths = data.get("changed_files")
-    if not isinstance(paths, list):
-        return ()
-    return tuple(path for path in paths if isinstance(path, str))
+def _changed_files(artifacts: dict[str, ProbeArtifact]) -> tuple[str, ...]:
+    return structural_changed_files(artifacts.get("structural-diff"))
 
 
 def _prompt_text(agent: _registry.AgentDefinition) -> str:
@@ -259,7 +182,7 @@ def _prompt_text(agent: _registry.AgentDefinition) -> str:
 
 def build_review_prompt(
     agent: _registry.AgentDefinition,
-    artifacts: dict[str, dict[str, object]],
+    artifacts: dict[str, ProbeArtifact],
     pr_number: int,
     head_sha: str,
 ) -> str:
@@ -293,16 +216,12 @@ Review the pull request using only this evidence. Return ONLY the JSON verdict e
 
 def _write_verdict(path: Path, verdict: Verdict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "verdict": verdict.verdict,
-        "findings": [asdict(finding) for finding in verdict.findings],
-        "summary": verdict.summary,
-    }
+    payload = verdict.model_dump(mode="json")
     path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def _failure_verdict(message: str) -> Verdict:
-    return Verdict(verdict="REQUEST_CHANGES", findings=(), summary=message[:MAX_SUMMARY_LENGTH])
+    return Verdict(verdict="REQUEST_CHANGES", findings=[], summary=message[:MAX_SUMMARY_LENGTH])
 
 
 def run_review(
@@ -374,7 +293,7 @@ def publish_check(verdict_path: Path, token: str, pr_number: int, head_sha: str)
             "title": f"Automated Code Review (PR #{pr_number})",
             "summary": verdict.summary[:MAX_SUMMARY_LENGTH],
             "text": json.dumps(
-                [asdict(finding) for finding in verdict.findings],
+                [finding.model_dump(mode="json") for finding in verdict.findings],
                 indent=2,
             ),
         },
