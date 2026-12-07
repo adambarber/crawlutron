@@ -462,3 +462,31 @@ def test_pull_without_a_docker_binary_refuses_instead_of_nativizing(monkeypatch,
     assert code == EXIT_USAGE
     assert spawn.argvs == [], "docker intent must never fall back to the native door"
     assert "docker is not on PATH" in capsys.readouterr().err
+
+
+def test_docker_mode_missing_curl_is_a_typed_refusal_not_a_traceback(monkeypatch, capsys):
+    """Mutant killed: leaving the health wait outside run_up's typed handler."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "curl":
+            raise FileNotFoundError(2, "No such file or directory", "curl")
+        return subprocess.CompletedProcess(argv, 0, "container-1", "")
+
+    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes"], run=run)
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert "curl is not on PATH" in capsys.readouterr().err
+
+
+def test_a_non_loopback_native_bind_warns(monkeypatch, capsys):
+    """The loopback posture is the default; a wider bind is named on stderr."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    spawn = _ScriptedSpawn()
+    code = run_up(
+        ["--no-docker", "--base-url", "http://0.0.0.0:9001", "--no-wait-for-health"],
+        run=_ScriptedRun(curl_codes=(1,)),
+        spawn=spawn,
+    )
+    assert code == EXIT_SUCCESS
+    assert spawn.argvs[0][2] == "0.0.0.0"
+    assert "non-loopback" in capsys.readouterr().err

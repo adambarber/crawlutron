@@ -11,7 +11,7 @@ import pathlib
 import re
 
 from crawlutron.runtime.cap_inventory import CAPS, LITERAL_CAP_RATCHET
-from crawlutron.runtime.cap_inventory_model import CONFIGURED, DERIVED, SAFETY
+from crawlutron.runtime.cap_inventory_model import CONFIGURED, DERIVED, FIELD_DEFAULT, SAFETY
 from tests._walk_primitives import canonical_tree, discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import trees_under
@@ -77,10 +77,13 @@ def _name_targets(target: ast.expr, value: ast.expr | None) -> list[tuple[ast.Na
     return []
 
 
-def _caps_in_tree(tree: ast.Module) -> list[tuple[str, int, int | float]]:
-    """Every numeric ``NAME = <expr>`` in one module whose name reads as a cap."""
+def _caps_in_body(body: list[ast.stmt]) -> list[tuple[str, int, int | float]]:
+    """Caps bound in one statement body; a class body recurses, a function does not."""
     found: list[tuple[str, int, int | float]] = []
-    for node in tree.body:
+    for node in body:
+        if isinstance(node, ast.ClassDef):
+            found.extend(_caps_in_body(node.body))
+            continue
         if isinstance(node, ast.Assign):
             targets: list[ast.expr] = list(node.targets)
             raw: ast.expr | None = node.value
@@ -95,6 +98,11 @@ def _caps_in_tree(tree: ast.Module) -> list[tuple[str, int, int | float]]:
                 if value is not None and _CAP_NAME.search(name.id):
                     found.append((name.id, name.lineno, value))
     return found
+
+
+def _caps_in_tree(tree: ast.Module) -> list[tuple[str, int, int | float]]:
+    """Every numeric cap in a module and its class bodies; function locals are out of scope."""
+    return _caps_in_body(tree.body)
 
 
 def _caps_in(path: pathlib.Path) -> list[tuple[str, int, int | float]]:
@@ -203,7 +211,7 @@ def test_the_literal_cap_ledger_only_shrinks() -> None:
 
 def test_every_inventory_row_states_a_decision() -> None:
     """A row is a reason, not a label: an unknown class or a stub rationale is a defect."""
-    allowed = {DERIVED, CONFIGURED, SAFETY}
+    allowed = {DERIVED, CONFIGURED, SAFETY, FIELD_DEFAULT}
     for row in CAPS:
         assert row.klass in allowed, f"{row.module}:{row.name} has unknown class {row.klass!r}"
         assert len(row.rationale.split()) >= 5, f"{row.module}:{row.name} has no written reason"
@@ -248,3 +256,21 @@ def test_tuple_unpack_targets_are_paired_with_their_values() -> None:
     """Mutant killed: dropping a cap-shaped name bound by tuple unpacking."""
     tree = ast.parse("MAX_A, other = 5, 1\n")
     assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MAX_A", 5)]
+
+
+def test_a_class_level_cap_is_a_literal_cap() -> None:
+    """Mutant killed: walking only module-level statements."""
+    tree = ast.parse("class Limits:\n    MAX_ROWS = 10\n")
+    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MAX_ROWS", 10)]
+
+
+def test_a_nested_class_cap_is_walked_too() -> None:
+    """A class inside a class is still a class body: the walk recurses."""
+    tree = ast.parse("class Outer:\n    class Inner:\n        MIN_SLOTS = 3\n")
+    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MIN_SLOTS", 3)]
+
+
+def test_a_function_local_cap_is_out_of_scope() -> None:
+    """The walk's pinned scope: module statements and class bodies, never function locals."""
+    tree = ast.parse("def f():\n    MAX_LOCAL = 5\n    return MAX_LOCAL\n")
+    assert _caps_in_tree(tree) == []

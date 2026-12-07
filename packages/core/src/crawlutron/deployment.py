@@ -298,13 +298,10 @@ def _run_native(
     probe = _probe_health(args.base_url + "/health", run)
     if probe == 0:
         raise NativePortBusy(f"native start refused: {args.base_url}/health already answers")
-    native_argv = [
-        entrypoint,
-        "--host",
-        urlparse(args.base_url).hostname or "127.0.0.1",
-        "--port",
-        str(host_port),
-    ]
+    host = urlparse(args.base_url).hostname or "127.0.0.1"
+    if host not in {"127.0.0.1", "::1", "localhost"}:
+        sys.stderr.write(f"warning: binding the service to non-loopback host {host!r}\n")
+    native_argv = [entrypoint, "--host", host, "--port", str(host_port)]
     sys.stdout.write(f"starting service natively: {' '.join(native_argv)}\n")
     proc = _spawn_or_fail(native_argv, spawn)
     if args.no_wait_for_health:
@@ -457,6 +454,9 @@ def run_up(
                 sys.stderr.write("docker not found; starting natively (--image/--tag ignored)\n")
             return _run_native(args, host_port, run, spawn)
         image_ref = _run_docker(args, docker_bin, host_port, run, cwd)
+        if image_ref is None:
+            return EXIT_USAGE
+        return _report_started(args, run, image_ref)
     except (DockerBinaryMissing, DockerBuildContextMissing) as error:
         sys.stderr.write(f"crawlutron up: {error}\n")
         return EXIT_USAGE
@@ -469,7 +469,3 @@ def run_up(
     ) as error:
         sys.stderr.write(f"crawlutron up: {error}\n")
         return EXIT_SERVER_OR_TRANSPORT
-
-    if image_ref is None:
-        return EXIT_USAGE
-    return _report_started(args, run, image_ref)

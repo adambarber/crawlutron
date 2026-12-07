@@ -89,3 +89,14 @@ def test_port_gate_bites_stale_prose() -> None:
     assert _port_offenders(documents) == [
         f"fake/README.md:1: states port 8000; SERVICE_PORT is {SERVICE_PORT}"
     ]
+
+
+def test_every_production_declaration_of_the_service_port_agrees() -> None:
+    """Four modules declare the service port; one value, or this names the drift."""
+    from crawlutron.config.sidecar import SidecarConfig
+    from crawlutron_sdk.wire import DEFAULT_BASE_URL as SDK_BASE_URL
+
+    ingress = SidecarConfig.for_ingress({})
+    assert ingress.bind_port == SERVICE_PORT
+    assert ingress.upstream_port == SERVICE_PORT
+    assert urlparse(SDK_BASE_URL).port == SERVICE_PORT

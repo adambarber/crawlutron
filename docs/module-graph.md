@@ -418,6 +418,7 @@ graph LR
     runtime_cap_inventory --> runtime_cap_inventory_model
     runtime_cap_inventory --> runtime_cap_inventory_resource_rows
     runtime_cap_inventory --> runtime_cap_inventory_safety_rows
+    runtime_cap_inventory_class_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_member_safety_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_resource_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
