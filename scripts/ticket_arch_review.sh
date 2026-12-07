@@ -1,8 +1,5 @@
 #!/bin/sh
-# Structural architectural-review check for one GitHub issue: PASS needs a review
-# heading with Reach, Design and Walk-past as labels, never prose mentions.
-# The shell owns the one gh call; the grammar lives in ticket_arch_review.py.
-# Usage: scripts/ticket_arch_review.sh <issue-number>
+# Review gate: PASS needs Reach, Design, Walk-past as labels; the one gh call is here, grammar in .py.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if [ "$#" -ne 1 ]; then

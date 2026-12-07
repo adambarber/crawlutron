@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Lane occupancy gate: fails when fewer than LANE_TARGET agents are active.
-# Reads the plugin's task ledger in opencode.db, so it cannot disagree with task_list.
+# Lane occupancy gate: fails when fewer than LANE_TARGET agents are active in the plugin's opencode.db.
 set -uo pipefail
 TARGET="${LANE_TARGET:-8}"
 STATE="${OPENCODE_STATE_DIR:-${HOME:-}/.local/share/opencode}"

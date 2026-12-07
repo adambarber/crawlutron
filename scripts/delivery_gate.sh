@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Delivery gate: a pushed work branch with no PR is invisible to CI and to every
-# reviewer. An unverifiable state is a FAILED state, never a clean one.
+# Delivery gate: a pushed work branch with no PR is invisible to CI and reviewers, so silence is failure.
 set -uo pipefail
 # The root is derived from the checkout under test, so the gate runs in any worktree.
 REPO="${REPO:-$(git rev-parse --show-toplevel 2>/dev/null)}"
