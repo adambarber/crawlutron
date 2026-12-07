@@ -122,6 +122,10 @@ async def _start_pending(
     backlog: list[str] = []
     pending = await job_store.alist_jobs(statuses=(JobStatus.PENDING.value,), limit=limit)
     _warn_if_saturated("pending", len(pending), limit)
+    if shutdown_event.is_set():
+        # A runner started after shutdown pauses itself into PAUSED with no claim,
+        # a state boot recovery never scans: leave the rows PENDING for next boot.
+        return _PendingPass(started=0, backlog=[], live=set(), scanned=len(pending), skipped=0)
     for summary in pending:
         if not _is_resumable_kind(summary["kind"]):
             if retire_unresumable:
