@@ -10,12 +10,38 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 
+def _load_manifest(path: Path) -> dict[str, object]:
+    """One parsed manifest: the module's single raw-filesystem read site."""
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _section(table: dict[str, object], key: str) -> dict[str, object]:
+    """One nested table of a manifest, or an empty table when the key is absent."""
+    value = table.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _member_patterns(table: dict[str, object]) -> list[str]:
+    """The `[tool.uv.workspace].members` patterns a root manifest declares."""
+    members = _section(_section(_section(table, "tool"), "uv"), "workspace").get("members") or []
+    return [item for item in members if isinstance(item, str)] if isinstance(members, list) else []
+
+
+def _member_manifests(root: Path, patterns: list[str]) -> list[Path]:
+    """The root manifest, then one manifest path per declared member pattern."""
+    manifests = [root / "pyproject.toml"]
+    for pattern in patterns:
+        base, _, leaf = pattern.rpartition("/")
+        manifests.extend(sorted((root / base).glob(f"{leaf}/pyproject.toml")))
+    return manifests
+
+
 def declared_versions(root: Path) -> dict[str, str]:
-    """Every distribution this checkout would publish, from its own manifest."""
-    manifests = (root / "pyproject.toml", *sorted((root / "packages").glob("*/pyproject.toml")))
+    """Every distribution this checkout would publish, from the workspace members."""
+    table = _load_manifest(root / "pyproject.toml")
     versions: dict[str, str] = {}
-    for path in manifests:
-        project = tomllib.loads(path.read_text(encoding="utf-8")).get("project", {})
+    for path in _member_manifests(root, _member_patterns(table)):
+        project = _section(_load_manifest(path), "project")
         name = project.get("name")
         version = project.get("version")
         if isinstance(name, str) and isinstance(version, str):

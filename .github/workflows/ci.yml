@@ -649,9 +649,10 @@ jobs:
           # Filtered surfaces are no-op steps inside jobs that still report
           # success; a skipped job would fail this aggregate by design.
 
-  # Dev builds go to TestPyPI on green main pushes only. Trusted publishing
-  # rejects OIDC from a called workflow, so both jobs live here at top level;
-  # the guard is load-bearing and must not be widened to dispatch or tags.
+  # Dev builds go to TestPyPI on green main pushes only. Publishing
+  # authenticates with the repository's TestPyPI API token, so neither job
+  # needs OIDC; both live here at top level and the guard is load-bearing and
+  # must not be widened to dispatch or tags.
   # Skip only when every declared distribution is already on TestPyPI; a new
   # member with an existing root version must still publish.
   testpypi-build:
@@ -708,20 +709,21 @@ jobs:
     environment: testpypi
     permissions:
       contents: read
-      # TestPyPI trusted publishing mints its short-lived OIDC token here.
-      id-token: write
     steps:
       - name: Download the dev distributions
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dev-dist
           path: dist/
-      - name: Publish to TestPyPI (trusted publishing)
+      - name: Publish to TestPyPI (repository API token)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
           packages-dir: dist/
           skip-existing: true
+          # No OIDC credential here, so no PEP 740 attestation is signed.
+          attestations: false
+          password: ${{ secrets.PYPI_TEST_API_TOKEN }}
 
   # Packaging is downstream of every gate on every path (PR, main, tag), and
   # publishes nothing. Calling it from here means the release workflows get

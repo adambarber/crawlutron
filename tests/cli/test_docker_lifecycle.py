@@ -1,4 +1,4 @@
-"""Docker lifecycle: ``crawl up`` publishes the base-url-derived host port and
+"""Docker lifecycle: ``crawlutron up`` publishes the base-url-derived host port and
 bounds each curl /health attempt with ``--max-time``. Hermetic: scripted
 subprocess, no Docker daemon or network.
 """
@@ -291,7 +291,7 @@ def test_run_up_never_becomes_healthy(monkeypatch):
 
 
 def test_cli_up_delegates_to_deployment_helper():
-    """``crawl up`` / ``crawl service up`` delegate to the one deployment helper."""
+    """``crawlutron up`` / ``crawlutron service up`` delegate to the one deployment helper."""
     assert cli_run_up is run_up
 
 
@@ -308,7 +308,7 @@ def test_mcp_console_script_targets_deployment_helper():
 
 
 def test_cli_console_script_declares_main():
-    """The CLI app wheel ships ``crawl`` -> crawlutron_cli.__main__:main."""
+    """The CLI app wheel ships ``crawlutron`` -> crawlutron_cli.__main__:main."""
     texts = discovered_files(
         REPO_ROOT / "apps" / "cli",
         "pyproject.toml",
@@ -316,7 +316,7 @@ def test_cli_console_script_declares_main():
     )
     data = tomllib.loads(texts[REPO_ROOT / "apps" / "cli" / "pyproject.toml"])
     scripts = data["project"]["scripts"]
-    assert scripts["crawl"] == "crawlutron_cli.__main__:main"
+    assert scripts["crawlutron"] == "crawlutron_cli.__main__:main"
 
 
 def test_cli_does_not_redeclare_default_base_url():

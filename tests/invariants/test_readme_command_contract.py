@@ -181,13 +181,13 @@ _NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
     _Needs("README.md", "uv run pytest -q", "suite: the suite this module already runs inside"),
     _Needs(
         "apps/cli/README.md",
-        "crawl <url>",
+        "crawlutron <url>",
         "live-service: forwards the URL to a running service",
         _SERVED,
     ),
     _Needs(
         "apps/cli/README.md",
-        "crawl <url> --deep-crawl bfs",
+        "crawlutron <url> --deep-crawl bfs",
         "live-service: forwards a recursive crawl to a running service",
         _SERVED,
     ),
@@ -368,9 +368,11 @@ def test_every_fenced_command_is_executed_or_declared(tmp_path: Path) -> None:
 
 
 def test_an_unknown_subcommand_reds_with_its_readme_line(tmp_path: Path) -> None:
-    """The `crawl down` shape: a documented subcommand the CLI never had."""
+    """The `crawlutron down` shape: a documented subcommand the CLI never had."""
     documents = readme_texts()
-    documents["apps/cli/README.md"] = documents["apps/cli/README.md"].replace("crawl <url>", "crawl down", 1)
+    documents["apps/cli/README.md"] = documents["apps/cli/README.md"].replace(
+        "crawlutron <url>", "crawlutron down", 1
+    )
     failures = _offenders(tmp_path, documents=documents)
     assert any(failure.startswith("apps/cli/README.md:8:") for failure in failures), failures
 
@@ -401,17 +403,19 @@ def test_a_declared_row_names_a_live_line_and_a_matching_kind() -> None:
 
 def test_a_stale_skip_row_reds(tmp_path: Path) -> None:
     """The `_UNPINNED` shape: an exemption that outlived the line it exempted."""
-    stale = _Needs("apps/cli/README.md", "crawl down", "live-service: the subcommand was removed", _SERVED)
+    stale = _Needs(
+        "apps/cli/README.md", "crawlutron down", "live-service: the subcommand was removed", _SERVED
+    )
     failures = _offenders(tmp_path, declared=_NEEDS_ENVIRONMENT + (stale,))
     assert any(
-        "crawl down" in failure and "names no live fenced command" in failure for failure in failures
+        "crawlutron down" in failure and "names no live fenced command" in failure for failure in failures
     ), failures
 
 
 def test_a_live_service_row_that_declares_no_verdict_reds() -> None:
     """A runnable kind may not opt out by omission: `live-service` must say what it expects."""
-    quiet = _Needs("apps/cli/README.md", "crawl <url>", "live-service: forwards the URL")
-    declarations = tuple(row for row in _NEEDS_ENVIRONMENT if row.command != "crawl <url>") + (quiet,)
+    quiet = _Needs("apps/cli/README.md", "crawlutron <url>", "live-service: forwards the URL")
+    declarations = tuple(row for row in _NEEDS_ENVIRONMENT if row.command != "crawlutron <url>") + (quiet,)
     live = {(row.document, row.command) for row in declarations}
     assert [
         failure

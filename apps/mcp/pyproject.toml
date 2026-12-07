@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "crawlutron-mcp-app"
+name = "crawlutron-mcp"
 version = "0.2.0"
 description = "The Crawlutron MCP app: thin HTTP client surface"
 readme = "README.md"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Adam Barber" }]
 dependencies = [
     # The protocol/registry/shaping library and its one declared transport port.
-    "crawlutron-mcp>=0.6.0",
+    "crawlutron-mcp-sdk>=0.6.0",
     # The shared settings/env home the app resolves its service URL through.
     "crawlutron-core>=0.6.0",
     # The one wire-client construction door: base-URL normalisation, the auth header
@@ -29,7 +29,7 @@ crawlutron-mcp = "crawlutron_mcp_app.__main__:main"
 
 [tool.uv.sources]
 crawlutron-core = { workspace = true }
-crawlutron-mcp = { workspace = true }
+crawlutron-mcp-sdk = { workspace = true }
 crawlutron-sdk = { workspace = true }
 
 [tool.hatch.build.targets.wheel]

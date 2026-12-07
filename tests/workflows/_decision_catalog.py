@@ -12,15 +12,23 @@ def test_nightly_runs_the_full_marker_set() -> None:
     assert "-m" not in (step.run or "").replace("-m pytest", "")
 
 
-@decision("release", Decision.OIDC_AT_PUBLISH_ONLY, jobs=("publish",))
-def test_only_the_publish_job_holds_the_publish_credential() -> None:
+@decision("release", Decision.TOKEN_AT_PUBLISH_ONLY, jobs=("publish",))
+def test_publish_authenticates_with_a_token_and_no_oidc() -> None:
     release = workflow("release")
     publish = release.jobs["publish"]
-    assert publish.permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
+    assert PermissionScope.ID_TOKEN not in publish.permissions
+    assert PermissionScope.ATTESTATIONS not in publish.permissions
+    step = publish.step_named("Publish to PyPI (repository API token)")
+    assert step.with_.get("password") == "${{ secrets.PYPI_API_TOKEN }}"
+    assert step.with_.get("attestations") is False
+    testpypi = workflow("ci").jobs["testpypi"]
+    assert PermissionScope.ID_TOKEN not in testpypi.permissions
+    test_step = testpypi.step_named("Publish to TestPyPI (repository API token)")
+    assert test_step.with_.get("password") == "${{ secrets.PYPI_TEST_API_TOKEN }}"
     assert release.jobs["image"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     assert release.jobs["ci"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     for name, job in release.jobs.items():
-        if name not in {"ci", "publish", "image"}:
+        if name not in {"ci", "image"}:
             assert PermissionScope.ID_TOKEN not in job.permissions
 
 

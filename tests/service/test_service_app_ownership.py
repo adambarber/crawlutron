@@ -17,7 +17,7 @@ import yaml
 from tests._walk_primitives import discovered_files, import_roots, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
 
-SERVICE_APP = "crawlutron-service-app"
+SERVICE_APP = "crawlutron-api"
 SCRIPT = "crawlutron-service"
 EXPECTED_TARGET = "crawlutron_service.__main__:main"
 IMPORT_NAME = "crawlutron_service"

@@ -1,4 +1,4 @@
-"""``crawl up``: start the crawl service in Docker.
+"""``crawlutron up``: start the crawl service in Docker.
 
 Explicit image/tag (never latest). Host port from --base-url; health curl
 bounded by --max-time so a hung connect cannot outlive --health-timeout.
@@ -40,7 +40,7 @@ EXIT_SERVER_OR_TRANSPORT = 3
 #: Max seconds one curl /health attempt may spend; bounded by remaining time.
 _CURL_MAX_TIME = 2.0
 
-#: ``crawl up``'s flags: the one console door, so this is data, not a second builder.
+#: ``crawlutron up``'s flags: the one console door, so this is data, not a second builder.
 _UP_FLAGS: tuple[Flag, ...] = (
     Flag("--image", help="Image name (default %(default)s).", default=DEFAULT_IMAGE),
     Flag("--tag", help="Image tag (required; never 'latest' by default).", required=True),
@@ -171,7 +171,7 @@ def run_up(
     run: Callable[[list[str]], subprocess.CompletedProcess[str]] = _default_run,
 ) -> int:
     """Start the crawl service in Docker and wait for /health."""
-    args = console_parser("crawl up", _UP_FLAGS).parse_args(argv)
+    args = console_parser("crawlutron up", _UP_FLAGS).parse_args(argv)
 
     if args.tag == "latest":
         sys.stderr.write("refusing to auto-deploy 'latest'; pass an explicit --tag\n")
@@ -192,13 +192,13 @@ def run_up(
         try:
             _pull(image_ref, run)
         except ImageMissing as error:
-            sys.stderr.write(f"crawl up: {error}\n")
+            sys.stderr.write(f"crawlutron up: {error}\n")
             return EXIT_SERVER_OR_TRANSPORT
 
     try:
         _start_container(image_ref, run, host_port)
     except DockerStartError as error:
-        sys.stderr.write(f"crawl up: {error}\n")
+        sys.stderr.write(f"crawlutron up: {error}\n")
         return EXIT_SERVER_OR_TRANSPORT
 
     if args.no_wait_for_health:

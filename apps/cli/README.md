@@ -1,23 +1,23 @@
-# crawlutron-cli-app
+# crawlutron-cli
 
-The `crawl` command line for crawlutron: a thin HTTP client that forwards URL and
-flags to a running service, which is the single source of truth for admission,
-policy, and extraction.
+The `crawlutron` command line for crawlutron: a thin HTTP client that forwards URL
+and flags to a running service, which is the single source of truth for
+admission, policy, and extraction.
 
 ```sh
-crawl <url>                      # one page, JSON to stdout
-crawl <url> --deep-crawl bfs     # recursive crawl
-crawl up --image IMAGE --tag TAG # start the service container
+crawlutron <url>                      # one page, JSON to stdout
+crawlutron <url> --deep-crawl bfs     # recursive crawl
+crawlutron up --image IMAGE --tag TAG # start the service container
 ```
 
 The CLI performs no SSRF, policy, or URL validation of its own; it refuses what
 the service refuses. The service must already be reachable (or started with
-`crawl up`).
+`crawlutron up`).
 
 ## Exit codes
 
-`crawl` exits with one of these codes; `crawl` with no arguments prints the same
-table to stderr and exits `2`.
+`crawlutron` exits with one of these codes; `crawlutron` with no arguments prints
+the same table to stderr and exits `2`.
 
 | Code | Meaning |
 | ---- | ------- |

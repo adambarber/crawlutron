@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from scripts.release._common import _require_env, _run
+from utils.paths import REPO_ROOT, member_import_names
 
 
 def _validate_env() -> tuple[str, str]:
@@ -62,16 +63,9 @@ def _pip_check(pip: str) -> None:
         sys.exit(4)
 
 
-def _import_members(python: str) -> None:
-    member_packages = [
-        "crawlutron",
-        "crawlutron_extract",
-        "crawlutron_mcp",
-        "crawlutron_rest.main",
-        "crawlutron_sdk",
-        "safe_url",
-    ]
-    for pkg in member_packages:
+def _import_members(python: str, base: Path = REPO_ROOT) -> None:
+    """Import every package the workspace members ship, derived from their own manifests."""
+    for pkg in member_import_names(base):
         import_result = _run(
             [python, "-c", f"import {pkg}"],
             capture=True,

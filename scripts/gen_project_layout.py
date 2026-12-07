@@ -77,7 +77,7 @@ _ROLES: dict[str, str] = {
     "packages/rest": "REST facade: FastAPI app + routers",
     "packages/safe-url": "URL admission, host policy, SSRF classification",
     "packages/sdk": "client SDK mirroring the REST wire surface",
-    "apps/cli": "the crawl console script: thin HTTP client for the service",
+    "apps/cli": "the crawlutron command line: thin HTTP client for the service",
     "apps/mcp": "the MCP app wheel: stdio server, client of the service",
     "apps/service": "the crawlutron-service entrypoint: how the service runs",
 }

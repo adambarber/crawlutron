@@ -1,7 +1,6 @@
-"""The release attestation surface: PyPI provenance, image SBOM, boundaries.
+"""The release attestation surface: image SBOM, and the token-publish boundary.
 
-Attestations are capability additions at the publish boundary ONLY; build
-jobs stay OIDC-free and the publish job stays a logic-free adapter.
+Attestation lives at the image boundary only; the token publish signs nothing.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
 IMAGE_SCRIPT = SERVICE_ROOT / "scripts" / "release" / "image.py"
-SUPPORTED_ACTIONS = ("actions/attest-build-provenance", "actions/attest-sbom")
+SUPPORTED_ACTIONS = ("actions/attest-sbom",)
 
 
 def _workflow() -> dict[str, object]:
@@ -64,10 +63,10 @@ def _attestation_step_sites() -> dict[str, list[str]]:
 
 
 class TestPublishBoundaryAttestations:
-    """PEP 740 attestations ride the publish job, never a build job."""
+    """Publishing authenticates with a token; no distribution is attested."""
 
-    def test_pypi_publish_declares_attestations_true(self) -> None:
-        """The pypi-publish step opts into PEP 740 attestations explicitly."""
+    def test_pypi_publish_pins_attestations_off(self) -> None:
+        """The pypi-publish step disables PEP 740 explicitly, not by default."""
         publish = _jobs().get("publish")
         assert publish is not None, "the publish job is missing"
         publish_steps = [
@@ -77,27 +76,41 @@ class TestPublishBoundaryAttestations:
         for step in publish_steps:
             with_block = step.get("with")
             assert isinstance(with_block, dict), "pypi-publish must declare its with block"
-            assert with_block.get("attestations") is True, (
-                "pypi-publish must set attestations: true (PEP 740 provenance)"
+            assert with_block.get("attestations") is False, (
+                "pypi-publish must set attestations: false; the job holds no OIDC to sign one"
             )
 
-    def test_attest_build_provenance_lives_only_in_the_publish_job(self) -> None:
-        """The dist-provenance step is in publish, with subject-path dist/*."""
-        sites = _attestation_step_sites()
-        holders = {name for name, uses in sites.items() if any("attest-build-provenance" in u for u in uses)}
-        assert holders == {"publish"}, (
-            f"attest-build-provenance must run only in the publish job, found {sorted(holders)}"
-        )
-        publish = _jobs()["publish"]
+    def test_pypi_publish_reads_the_api_token_secret(self) -> None:
+        """The upload authenticates with the environment's declared API token."""
+        publish = _jobs().get("publish")
+        assert publish is not None, "the publish job is missing"
         steps = [
-            step for step in _steps_of(publish) if "attest-build-provenance" in str(step.get("uses", ""))
+            step for step in _steps_of(publish) if "pypa/gh-action-pypi-publish" in str(step.get("uses", ""))
         ]
-        assert len(steps) == 1, "one provenance step per publish job"
-        with_block = steps[0].get("with")
-        assert isinstance(with_block, dict), "attest-build-provenance must declare its inputs"
-        assert with_block.get("subject-path") == "dist/*", (
-            "the provenance subjects are the verified distributions under dist/"
-        )
+        assert steps, "the publish job must run pypi-publish"
+        for step in steps:
+            with_block = step.get("with")
+            assert isinstance(with_block, dict), "pypi-publish must declare its with block"
+            assert with_block.get("password") == "${{ secrets.PYPI_API_TOKEN }}", (
+                "the upload must read the `pypi` environment's PYPI_API_TOKEN secret"
+            )
+
+    def test_no_distribution_attestation_step_remains(self) -> None:
+        """attest-build-provenance no longer appears anywhere in the release."""
+        sites = _attestation_step_sites()
+
+        def attests_distributions(uses: list[str]) -> bool:
+            return any("attest-build-provenance" in ref for ref in uses)
+
+        holders = sorted(name for name, uses in sites.items() if attests_distributions(uses))
+        assert not holders, f"no job may attest distributions from a token-only publish, found {holders}"
+
+    def test_the_publish_job_holds_no_oidc_or_attestation_scope(self) -> None:
+        """A job that uploads a token never holds a signing capability."""
+        publish = _jobs().get("publish")
+        assert publish is not None, "the publish job is missing"
+        assert _permission(publish, "id-token") is None, "the publish job must be OIDC-free"
+        assert _permission(publish, "attestations") != "write", "the publish job must not attest"
 
     def test_publish_job_holds_the_attestations_write_scope(self) -> None:
         """attestations: write is granted only where an attestation step signs."""
@@ -109,13 +122,13 @@ class TestPublishBoundaryAttestations:
             else:
                 assert grant != "write", f"{name} must not hold attestations: write"
 
-    def test_the_oidc_boundary_is_the_publish_boundary(self) -> None:
-        """A job able to attest must be a job holding the OIDC credential."""
+    def test_the_oidc_boundary_is_the_image_boundary(self) -> None:
+        """The only job that signs anything is the image job."""
         holders = set(_attestation_step_sites())
-        assert holders, "the release must attest something"
-        oidc = _oidc_jobs()
-        strays = holders - oidc
-        assert not strays, f"attestation steps outside the OIDC boundary: {sorted(strays)}"
+        assert holders == {"image"}, f"the image job is the only attester, found {sorted(holders)}"
+        assert _oidc_jobs() == {"ci", "image"}, (
+            f"only the called-coverage and image jobs may hold id-token, found {sorted(_oidc_jobs())}"
+        )
 
     def test_build_jobs_stay_oidc_free(self) -> None:
         """A build backend executes arbitrary code; it never holds id-token."""

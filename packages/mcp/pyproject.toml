@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "crawlutron-mcp"
+name = "crawlutron-mcp-sdk"
 version = "0.6.0"
 description = "Transport-agnostic Model Context Protocol (2026-07-28) surface for the Crawlutron crawler"
 readme = "README.md"

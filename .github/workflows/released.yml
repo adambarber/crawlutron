@@ -2,7 +2,7 @@ name: Resolve released packages
 
 # One definition of the roster resolution both release adapters need. It stays
 # read-only and publishes nothing; release.yml keeps its publishing jobs
-# top-level because PyPI trusted publishing rejects OIDC in a called workflow.
+# top-level so the token secret is readable there and `needs: ci` is the gate.
 on:
   workflow_call:
     inputs:

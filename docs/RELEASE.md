@@ -42,12 +42,13 @@ Called workflows need `id-token: write` in the caller's grant, so both
 pre-commit set is unchanged; coverage is CI-only measurement.
 
 On a green push to `main` only, `testpypi-build` builds the declared versions
-and stages the distributions; `testpypi` then publishes them with trusted
-publishing from a minimal OIDC job. The build job has no `id-token`, because a
-build backend executes arbitrary code. Repeated pushes reuse the same declared
-version and `skip-existing` makes the upload a no-op until release-please bumps
-it. TestPyPI is a rehearsal stage, not a distribution channel -- its dependency
-graph is stale and it has no SLA.
+and stages the distributions; `testpypi` then publishes them with the
+repository's TestPyPI API token (`secrets.PYPI_TEST_API_TOKEN`, `testpypi`
+environment). Neither job needs OIDC, and the build job holds no credential at
+all, because a build backend executes arbitrary code. Repeated pushes reuse the
+same declared version and `skip-existing` makes the upload a no-op until
+release-please bumps it. TestPyPI is a rehearsal stage, not a distribution
+channel -- its dependency graph is stale and it has no SLA.
 
 ## What CI does with the tags
 
@@ -95,18 +96,41 @@ The same probe is runnable locally: `uv build --all-packages --out-dir dist` the
 
 ## One-time PyPI setup (owner)
 
-Publishing uses **trusted publishing** (OIDC) only: the workflow identity is
-the credential. There is no long-lived PyPI credential in this repository.
+Publishing authenticates with **repository API tokens**: the `publish` job
+reads `secrets.PYPI_API_TOKEN` from the `pypi` environment, and `testpypi`
+reads `secrets.PYPI_TEST_API_TOKEN` from the `testpypi` environment. No job
+mints an OIDC credential and no PEP 740 attestation is signed, so
+`attestations` is pinned off rather than left at its default. The image job
+alone keeps `attestations: write` plus `id-token: write`, because it signs the
+SBOM attachment to the GHCR push.
 
-Each project needs one trusted publisher configured on pypi.org. Pending
-publishers are deduplicated on the workflow identity and bound to one project
-name, consumed by that name's first upload. Register one, release, register the
-next: owner `adambarber`, repository `crawlutron`, workflow `release.yml`,
-environment `pypi`.
+Provisioning is two owner steps, and the second blocks the first tag that
+publishes the server:
 
-The dev-build path needs a second registration on **test.pypi.org** for every
-project: same owner and repository, workflow `ci.yml`, environment `testpypi`.
-That environment has no required reviewers; `pypi` keeps its reviewer gate.
+1. **One account-scoped token per index.** The publish steps read one secret
+   each — `secrets.PYPI_API_TOKEN` for the `pypi` environment and
+   `secrets.PYPI_TEST_API_TOKEN` for `testpypi` — never one token per
+   project. The token must be ACCOUNT-scoped and cover every project the
+   release matrix publishes: `crawlutron`, `crawlutron-core`,
+   `crawlutron-admit`, `crawlutron-extract`, `crawlutron-mcp-sdk`,
+   `crawlutron-rest`, `crawlutron-safe-url`, `crawlutron-sdk`,
+   `crawlutron-cli`, `crawlutron-mcp`, `crawlutron-api`. A project-scoped
+   token authenticates its own upload and 403s the other ten, because every
+   matrix entry authenticates as its own project. A missing token fails the
+   upload step with an authentication error before anything is published,
+   never a silent skip.
+
+2. **Purge the old `crawlutron-mcp` project files before its `0.2.x` tag.**
+   That PyPI project still holds the retired library's `0.6.x` releases while
+   the name now belongs to the server app, and the root
+   `crawlutron-mcp>=0.2.0` pin cannot outrank a higher release: until those
+   files are deleted, `pip install crawlutron` keeps resolving `0.6.0` and the
+   release ships no MCP server while every job stays green. Delete the old
+   files first, then read the project page back to confirm only server
+   versions remain before cutting the tag. If the owner declares a hold on
+   that deletion, hold the `crawlutron-mcp` publish with it — the ruling lives
+   in the ticket tracking this rename, and a held publish is honest where a
+   server-less release is not.
 
 The `pypi` environment requires a reviewer, so no release publishes without a
 human click.

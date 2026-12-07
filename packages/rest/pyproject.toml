@@ -27,7 +27,7 @@ dependencies = [
     # in api/middleware.py, api/mcp_router.py, api/throttle.py,
     # discovery/capabilities.py and discovery/agent_hints.py; declaring the
     # sibling wheel keeps the closure explicit (premise correction on #1542).
-    "crawlutron-mcp>=0.6.0",
+    "crawlutron-mcp-sdk>=0.6.0",
     "fastapi==0.165.0",
     "uvicorn[standard]==0.54.0",
 ]
@@ -36,7 +36,7 @@ dependencies = [
 # Resolve the sibling wheel from the workspace, not PyPI: core and mcp are
 # members of this workspace and their versions are git-derived at build time.
 crawlutron-core = { workspace = true }
-crawlutron-mcp = { workspace = true }
+crawlutron-mcp-sdk = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/crawlutron_rest"]

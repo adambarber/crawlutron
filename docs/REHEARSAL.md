@@ -16,6 +16,8 @@ make rehearsal-bites  # Run fast-path rehearsal without id-token (lint/ruff only
 ## Safety posture (zizmor.yml)
 
 - `cache-poisoning` rule ignores `ci.yml` and `packaging.yml` (read-only gate jobs, no publish path)
+- `use-trusted-publishing` rule ignores `ci.yml` and `release.yml`: the #2036 rename
+  retires the per-project name trusted publishers, so both paths take an environment token
 - No posture override exists: the default excessive-permissions audit and the contract tests enforce read-only
 
 ## Code owners
@@ -32,11 +34,11 @@ Each row names its deferred check.
 
 | Surface | Where | Deferred check |
 |---|---|---|
-| `publish-build` | `release.yml:83-119` | `contents: read` build verification; no credentials, no attestation |
-| `publish` | `release.yml:121-158` | PyPI upload + PEP 740 attestation structurally verified; real check on next tagged release |
-| `image` | `release.yml:182-218` | GHCR push + SBOM attestation structurally verified; real check on next tagged release |
-| `sbom`, `release-artifacts` | `release.yml:220-end` | Structurally verified; real check on next tagged release |
-| TestPyPI publish | `ci.yml:702-723` | One owner-approved observation on green main `34666cb4`: all seven distributions propagated (sdist + wheel); guard unchanged, a repeat push no-ops on version-exists |
+| `publish-build` | `release.yml:74-112` | `contents: read` build verification; no credentials, no attestation |
+| `publish` | `release.yml:144-175` | PyPI upload with the `PYPI_API_TOKEN` environment secret, `attestations: false` structurally verified; real check on next tagged release |
+| `image` | `release.yml:199-244` | GHCR push + SBOM attestation structurally verified; real check on next tagged release |
+| `sbom`, `release-artifacts` | `release.yml:245-end` | Structurally verified; real check on next tagged release |
+| TestPyPI publish | `ci.yml:703-736` | One owner-approved observation on green main `34666cb4`: all seven distributions propagated (sdist + wheel); guard unchanged, a repeat push no-ops on version-exists |
 
 The TestPyPI observation was a push-path event, not a rehearsal capability: no dispatch
 input was added and rehearsal's `contents: read` posture is unchanged.

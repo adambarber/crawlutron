@@ -20,8 +20,8 @@
       "component": "crawlutron-extract"
     },
     "packages/mcp": {
-      "package-name": "crawlutron-mcp",
-      "component": "crawlutron-mcp"
+      "package-name": "crawlutron-mcp-sdk",
+      "component": "crawlutron-mcp-sdk"
     },
     "packages/rest": {
       "package-name": "crawlutron-rest",
@@ -36,16 +36,16 @@
       "component": "crawlutron-sdk"
     },
     "apps/cli": {
-      "package-name": "crawlutron-cli-app",
-      "component": "crawlutron-cli-app"
+      "package-name": "crawlutron-cli",
+      "component": "crawlutron-cli"
     },
     "apps/mcp": {
-      "package-name": "crawlutron-mcp-app",
-      "component": "crawlutron-mcp-app"
+      "package-name": "crawlutron-mcp",
+      "component": "crawlutron-mcp"
     },
     "apps/service": {
-      "package-name": "crawlutron-service-app",
-      "component": "crawlutron-service-app"
+      "package-name": "crawlutron-api",
+      "component": "crawlutron-api"
     }
   }
 }

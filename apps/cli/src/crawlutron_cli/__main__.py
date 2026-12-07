@@ -1,4 +1,4 @@
-"""``crawl`` command line: thin HTTP client forwarding to the crawl service.
+"""``crawlutron`` command line: thin HTTP client forwarding to the crawl service.
 
 The CLI performs no SSRF, policy, or URL validation; it forwards URL and flags
 to the service, which is the single source of truth.
@@ -50,9 +50,9 @@ _EXTRACTION_METHODS = tuple(member.value for member in CrawlExtractionMethod)
 
 
 _HELP = (
-    "usage: crawl <url> [options]\n"
-    "       crawl up --image IMAGE --tag TAG\n"
-    "       crawl service up --image IMAGE --tag TAG\n"
+    "usage: crawlutron <url> [options]\n"
+    "       crawlutron up --image IMAGE --tag TAG\n"
+    "       crawlutron service up --image IMAGE --tag TAG\n"
     "exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
     "       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
     "       5 stdout cannot\n"
@@ -74,7 +74,7 @@ def _print_help() -> None:
 
 
 def _crawl_args() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="crawl")
+    parser = argparse.ArgumentParser(prog="crawlutron")
     parser.add_argument("url", help="URL to crawl.")
     _add_output_and_recursion_args(parser)
     _add_limit_args(parser)
@@ -274,12 +274,12 @@ def _internal_error(exc: Exception) -> bytes:
     doorway echo in the text cannot forge a second line.
     """
     detail = redact_urls_in_text(f"{type(exc).__name__}: {exc}")
-    return f"crawl: internal error: {detail}".encode("utf-8", errors="backslashreplace")
+    return f"crawlutron: internal error: {detail}".encode("utf-8", errors="backslashreplace")
 
 
 def _report_bufferless_sink() -> int:
     """Report a text-only stdout as one line; a traceback would read as a crash."""
-    _report(b"crawl: cannot write service bytes: stdout has no byte buffer")
+    _report(b"crawlutron: cannot write service bytes: stdout has no byte buffer")
     return _EXIT_NO_BYTE_SINK
 
 

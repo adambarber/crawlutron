@@ -15,7 +15,7 @@ _F = TypeVar("_F", bound=Callable[..., object])
 
 class Decision(StrEnum):
     FULL_MARKER_SET = "full-marker-set"
-    OIDC_AT_PUBLISH_ONLY = "oidc-at-publish-only"
+    TOKEN_AT_PUBLISH_ONLY = "token-at-publish-only"
     COVERAGE_NO_RERUN = "coverage-no-rerun"
     NO_WRITE_SCOPES = "no-write-scopes"
     ROSTER_OUTPUTS = "roster-outputs"

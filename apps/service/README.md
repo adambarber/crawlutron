@@ -1,4 +1,4 @@
-# crawlutron-service-app — owns the Dockerfile and the running container
+# crawlutron-api — owns the Dockerfile and the running container
 
 `apps/service` is the deployable unit. It owns `Dockerfile` (the image definition,
 built from the repository root context) and `crawlutron_service`, the runtime that
