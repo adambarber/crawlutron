@@ -8,10 +8,11 @@ import subprocess
 import pytest
 
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import discovered_files
 from tests.release._fake_run import FakeRun
 from tests.release._script_loader import load_script
 from tests.release._test_base import _make_script_runner
-from utils.paths import member_import_names
+from utils.paths import member_import_names, uv_workspace_members
 
 SCRIPT = REPO_ROOT / "scripts" / "release" / "install_graph.py"
 SOURCE = SCRIPT.read_text()
@@ -32,6 +33,34 @@ def _stand_up_workspace(root: pathlib.Path, *import_names: str) -> pathlib.Path:
         )
     (root / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["packages/*"]\n', encoding="utf-8")
     return root
+
+
+def _declared_member_dirs(base: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    """Member dirs the root manifest's globs name, matched as pure paths."""
+    declared = uv_workspace_members(base) or ()
+    return tuple(
+        sorted(
+            path.parent
+            for path in discovered_files(base, "*/pyproject.toml")
+            if any(
+                pathlib.PurePosixPath(path.parent.relative_to(base).as_posix()).match(pattern)
+                for pattern in declared
+            )
+        )
+    )
+
+
+def _shipped_src_packages(base: pathlib.Path) -> tuple[str, ...]:
+    """Import names as a filesystem fact: each member's ``src/*/__init__.py`` dirs."""
+    names = sorted(
+        {
+            package.parent.name
+            for member in _declared_member_dirs(base)
+            for package in discovered_files(member, "src/*/__init__.py")
+        }
+    )
+    assert names, f"no importable src packages under {base}"
+    return tuple(names)
 
 
 class TestInstallGraph:
@@ -79,6 +108,44 @@ class TestImportMembersDerivation:
 
         expected = [["probe-python", "-c", f"import {name}"] for name in member_import_names(REPO_ROOT)]
         assert run.commands == expected
+
+    def test_the_live_roster_imports_every_shipped_src_package(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An independent fact: every importable src package on disk is probed."""
+        module = load_script("install_graph")
+        run = FakeRun()
+        monkeypatch.setattr(module, "_run", run)
+
+        module._import_members("probe-python")
+
+        imported = {command[2].removeprefix("import ") for command in run.commands}
+        shipped = set(_shipped_src_packages(REPO_ROOT))
+        assert shipped - imported == set(), f"probe skipped shipped packages: {sorted(shipped - imported)}"
+        extra = sorted(imported - shipped)
+        assert imported - shipped == set(), f"probe imports packages absent from disk: {extra}"
+
+    def test_the_disk_roster_names_a_member_its_wheel_list_omits(self, tmp_path: pathlib.Path) -> None:
+        """Independence decoy: emptying a wheel list drops it from the door's roster, not from disk."""
+        base = _stand_up_workspace(tmp_path, "alpha_pkg", "beta_pkg")
+        (base / "packages" / "member1" / "pyproject.toml").write_text(
+            '[project]\nname = "dist1"\nversion = "0.1.0"\n', encoding="utf-8"
+        )
+
+        assert member_import_names(base) == ("alpha_pkg",)
+        assert _shipped_src_packages(base) == ("alpha_pkg", "beta_pkg")
+
+    def test_the_disk_roster_skips_src_dirs_that_are_not_packages(self, tmp_path: pathlib.Path) -> None:
+        """A ``src`` dir without ``__init__.py`` is not importable and is never demanded."""
+        base = _stand_up_workspace(tmp_path, "real_pkg")
+        (base / "packages" / "member0" / "src" / "not_a_package").mkdir()
+
+        assert _shipped_src_packages(base) == ("real_pkg",)
+
+    def test_the_disk_roster_refuses_a_workspace_with_no_packages(self, tmp_path: pathlib.Path) -> None:
+        """An empty roster raises rather than passing vacuously."""
+        base = _stand_up_workspace(tmp_path)
+
+        with pytest.raises(AssertionError, match="no importable src packages"):
+            _shipped_src_packages(base)
 
     def test_imports_exactly_the_derived_roster(
         self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
