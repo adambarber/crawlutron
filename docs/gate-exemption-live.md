@@ -22,7 +22,6 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `models-and-vocabulary-import-nothing-above` | `packages/core/src/crawlutron/models/crawl_request.py` | skip (path-keyed) | reason at call site |
 | `models-and-vocabulary-import-nothing-above` | `packages/core/src/crawlutron/models/credential.py` | skip (path-keyed) | reason at call site |
 | `models-and-vocabulary-import-nothing-above` | `packages/core/src/crawlutron/models/fetch_validators.py` | skip (path-keyed) | reason at call site |
-| `egress-only-through-fetchers` | `apps/cli/src/crawlutron_cli/client.py` | skip (path-keyed) | reason at call site |
 | `egress-only-through-fetchers` | `packages/sdk/src/crawlutron_sdk/client.py` | skip (path-keyed) | reason at call site |
 | `egress-only-through-fetchers` | `packages/sdk/src/crawlutron_sdk/wire.py` | skip (path-keyed) | reason at call site |
 | `settings-only-at-or-above-service-layer` | `packages/core/src/crawlutron/config/settings_cache.py` | skip (path-keyed) | reason at call site |
@@ -121,7 +120,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 ### ADMITTED_NARROWING entries
 | Rule | walked / claimed | kind | reason |
 | --- | --- | --- | --- |
-| `fetch-fakes-come-from-the-sanctioned-builder` | 1047 walked of 1048 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
+| `fetch-fakes-come-from-the-sanctioned-builder` | 1048 walked of 1049 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
 | `no-hand-rolled-error-envelopes` | 455 walked of 457 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
 | `storage-reads-funnel-through-the-read-door` | 418 walked of 448 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
 | `storage-writes-funnel-through-the-write-door` | 418 walked of 448 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
