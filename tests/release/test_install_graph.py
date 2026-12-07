@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import subprocess
 
 import pytest
 
@@ -17,17 +18,19 @@ SOURCE = SCRIPT.read_text()
 _run_script = _make_script_runner("install_graph.py")
 
 
-def _stand_up_member_workspace(root: pathlib.Path, *import_names: str) -> pathlib.Path:
+def _stand_up_workspace(root: pathlib.Path, *import_names: str) -> pathlib.Path:
     """A scratch UV workspace whose members each ship exactly one import package."""
-    (root / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["packages/*"]\n')
-    for name in import_names:
-        member = root / "packages" / name.split("_")[0]
-        (member / "src" / name).mkdir(parents=True)
-        (member / "src" / name / "__init__.py").write_text("")
+    for index, name in enumerate(import_names):
+        member = root / "packages" / f"member{index}"
+        package = member / "src" / name
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
         (member / "pyproject.toml").write_text(
-            f'[project]\nname = "{name.replace("_", "-")}"\nversion = "0.1.0"\n'
-            f'[tool.hatch.build.targets.wheel]\npackages = ["src/{name}"]\n'
+            f'[project]\nname = "dist{index}"\nversion = "0.1.0"\n'
+            f'[tool.hatch.build.targets.wheel]\npackages = ["src/{name}"]\n',
+            encoding="utf-8",
         )
+    (root / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["packages/*"]\n', encoding="utf-8")
     return root
 
 
@@ -55,6 +58,15 @@ class TestInstallGraph:
         """pip check is run after install."""
         assert "pip check" in SOURCE
 
+    def test_no_rm_rf_subprocess(self) -> None:
+        """No rm -rf subprocess call (uses shutil.rmtree)."""
+        assert "shutil.rmtree" in SOURCE
+        assert '["rm", "-rf"' not in SOURCE
+
+
+class TestImportMembersDerivation:
+    """The probe's import roster is derived from the workspace manifests, never a literal."""
+
     def test_the_probe_imports_the_manifest_derived_member_names(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -68,30 +80,42 @@ class TestInstallGraph:
         expected = [["probe-python", "-c", f"import {name}"] for name in member_import_names(REPO_ROOT)]
         assert run.commands == expected
 
-    def test_a_planted_member_joins_the_probe_never_a_hand_list(
+    def test_imports_exactly_the_derived_roster(
         self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A member no hand list ever carried is imported: the roster is the manifest's."""
-        _stand_up_member_workspace(tmp_path, "crawlutron", "planted_extra")
+        """Every member a scratch manifest ships (incl. a planted twelfth) is imported, in order."""
+        base = _stand_up_workspace(tmp_path, "alpha_pkg", "beta_pkg", "twelfth_pkg")
+        fake = FakeRun()
         module = load_script("install_graph")
-        run = FakeRun()
-        monkeypatch.setattr(module, "_run", run)
+        monkeypatch.setattr(module, "_run", fake)
 
-        module._import_members("probe-python", tmp_path)
+        module._import_members("probe-python", base=base)
 
-        assert [command[-1] for command in run.commands] == ["import crawlutron", "import planted_extra"]
+        assert fake.commands == [
+            ["probe-python", "-c", f"import {name}"] for name in member_import_names(base)
+        ]
 
-    def test_a_member_that_will_not_import_fails_the_probe(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A refused import exits 4 instead of leaving a green run with a broken graph."""
+    def test_names_the_member_that_failed_to_import(
+        self, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed import names the exact member and exits 4, stopping at the first failure."""
+        base = _stand_up_workspace(tmp_path, "alpha_pkg", "beta_pkg", "gamma_pkg")
         module = load_script("install_graph")
-        monkeypatch.setattr(module, "_run", FakeRun(returncode=1, stderr="ModuleNotFoundError"))
+        roster = list(member_import_names(base))
+        failing = roster[1]
+        seen: list[str] = []
 
-        with pytest.raises(SystemExit) as refusal:
-            module._import_members("probe-python")
+        def selective_run(command, *, capture=True, check=False, env=None, input=None):
+            name = command[2].removeprefix("import ")
+            seen.append(name)
+            code = 4 if name == failing else 0
+            return subprocess.CompletedProcess(command, code, "", f"boom {name}" if code else "")
 
-        assert refusal.value.code == 4
+        monkeypatch.setattr(module, "_run", selective_run)
 
-    def test_no_rm_rf_subprocess(self) -> None:
-        """No rm -rf subprocess call (uses shutil.rmtree)."""
-        assert "shutil.rmtree" in SOURCE
-        assert '["rm", "-rf"' not in SOURCE
+        with pytest.raises(SystemExit) as excinfo:
+            module._import_members("probe-python", base=base)
+
+        assert excinfo.value.code == 4
+        assert seen == [roster[0], failing]
+        assert f"Import failed for {failing}" in capsys.readouterr().err
