@@ -1,5 +1,3 @@
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16937/badge)](https://www.bestpractices.dev/projects/16937)
-
 ![crawlutron](docs/assets/header.png)
 
 # crawlutron
@@ -8,6 +6,9 @@
 [![codecov](https://codecov.io/gh/adambarber/crawlutron/graph/badge.svg)](https://codecov.io/gh/adambarber/crawlutron)
 [![PyPI](https://img.shields.io/pypi/v/crawlutron.svg)](https://pypi.org/project/crawlutron/)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/adambarber/crawlutron/badge)](https://securityscorecards.dev/viewer/?uri=github.com/adambarber/crawlutron)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16937/badge)](https://www.bestpractices.dev/projects/16937)
+
+[Quickstart](#quickstart--first-crawl-in-30-seconds) · [What it does](#what-it-does) · [The family](#the-family) · [Security posture](#security-posture) · [Endpoints](#endpoints) · [Configuration](#configuration) · [Testing](#testing)
 
 One self-hosted service that turns URLs into bounded, classified crawl results:
 policy-driven fetching, headless rendering in a real Firefox, deterministic
@@ -18,24 +19,6 @@ It refuses instead of working around. No CAPTCHA solving, no proxy rotation, no
 identity injection, and no continuing past an explicit denial: every terminal
 outcome comes back as a classification the caller can branch on, and SSRF is
 architecture rather than an add-on (`docs/architecture-ssrf.md`).
-
-## The family
-
-Every piece has its own page; this one is the service, the wire contract, and how
-to run it.
-
-| Distribution | What it is | README |
-| --- | --- | --- |
-| `crawlutron-core` | engine | [`packages/core/README.md`](packages/core/README.md) |
-| `crawlutron-rest` | FastAPI facade | [`packages/rest/README.md`](packages/rest/README.md) |
-| `crawlutron-mcp-sdk` | MCP endpoint library | [`packages/mcp/README.md`](packages/mcp/README.md) |
-| `crawlutron-extract` | bounded extraction | [`packages/extract/README.md`](packages/extract/README.md) |
-| `crawlutron-safe-url` | URL admission + SSRF | [`packages/safe-url/README.md`](packages/safe-url/README.md) |
-| `crawlutron-admit` | cgroup sensing | [`packages/crawlutron-admit/README.md`](packages/crawlutron-admit/README.md) |
-| `crawlutron-sdk` | client SDK | [`packages/sdk/README.md`](packages/sdk/README.md) |
-| `crawlutron-api` | the service app | [`apps/service/README.md`](apps/service/README.md) |
-| `crawlutron-cli` | the command line (the `crawlutron` command) | [`apps/cli/README.md`](apps/cli/README.md) |
-| `crawlutron-mcp` | the MCP app | [`apps/mcp/README.md`](apps/mcp/README.md) |
 
 ## Quickstart — first crawl in 30 seconds
 
@@ -132,15 +115,23 @@ outcome is terminal. Use `crawl` for a single blocking call instead.
 - **Webhooks, batching, recursion, rate limiting, robots.txt respect** — best-effort,
   caller-owned frontier semantics.
 
-## Platforms
+## The family
 
-Linux and macOS are supported; Windows is not. The service is built on POSIX
-primitives the Windows runtime does not provide: `fcntl` advisory file locking
-(`packages/core/src/crawlutron/safety/atomic_write.py`, `packages/core/src/crawlutron/orchestration/engine.py`,
-`packages/core/src/crawlutron/transport/content_cache.py`), `resource`/sysconf-based memory
-sizing (`packages/crawlutron-admit/src/crawlutron_admit/sensing/pressure_memory.py`), and cgroup filesystem
-readings for the resource gauges (`packages/crawlutron-admit/src/crawlutron_admit/sensing/cgroup_sense.py`).
-Deploy it as a Linux container or run it directly on Linux/macOS.
+Every piece has its own page; this one is the service, the wire contract, and how
+to run it.
+
+| Distribution | What it is | README |
+| --- | --- | --- |
+| `crawlutron-core` | engine | [`packages/core/README.md`](packages/core/README.md) |
+| `crawlutron-rest` | FastAPI facade | [`packages/rest/README.md`](packages/rest/README.md) |
+| `crawlutron-mcp-sdk` | MCP endpoint library | [`packages/mcp/README.md`](packages/mcp/README.md) |
+| `crawlutron-extract` | bounded extraction | [`packages/extract/README.md`](packages/extract/README.md) |
+| `crawlutron-safe-url` | URL admission + SSRF | [`packages/safe-url/README.md`](packages/safe-url/README.md) |
+| `crawlutron-admit` | cgroup sensing | [`packages/crawlutron-admit/README.md`](packages/crawlutron-admit/README.md) |
+| `crawlutron-sdk` | client SDK | [`packages/sdk/README.md`](packages/sdk/README.md) |
+| `crawlutron-api` | the service app | [`apps/service/README.md`](apps/service/README.md) |
+| `crawlutron-cli` | the command line (the `crawlutron` command) | [`apps/cli/README.md`](apps/cli/README.md) |
+| `crawlutron-mcp` | the MCP app | [`apps/mcp/README.md`](apps/mcp/README.md) |
 
 ## Security residuals and environment escape hatches
 
