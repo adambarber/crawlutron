@@ -31,6 +31,18 @@ def steps(job: object) -> list[dict[str, object]]:
     return [mapping(step, "a step") for step in steps]
 
 
+def jobs(document: dict[object, object]) -> dict[str, dict[str, object]]:
+    """One workflow's jobs, each narrowed to a string-keyed mapping."""
+    raw = document.get("jobs")
+    assert isinstance(raw, dict), "the workflow declares no jobs"
+    return {str(name): job for name, job in raw.items() if isinstance(job, dict)}
+
+
+def runner_steps(job: object) -> list[dict[str, object]]:
+    """A job's steps, or none when the job is a reusable-workflow call."""
+    return steps(job) if mapping(job, "a job").get("steps") is not None else []
+
+
 def triggers(document: dict[object, object]) -> dict[str, object]:
     """The ``on`` block as a mapping, from each spelling GitHub accepts.
 
