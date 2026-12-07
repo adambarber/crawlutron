@@ -341,3 +341,54 @@ def test_a_malformed_wall_never_masks_the_verdict_in_cleanup(
     monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "not-a-number")
     gate_fanout._cleanup(status)
     assert (status / "battery.pid").exists()
+
+
+@pytest.mark.parametrize("declared", ["0", "-1", "nan", "inf", "1e999"])
+def test_a_non_positive_or_non_finite_wall_refuses_before_any_work(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    declared: str,
+) -> None:
+    """Kills the float-accepts-anything mutant: nan/inf/0/negative cannot bound a wait.
+
+    A ``nan`` wall makes every deadline comparison false; ``1e999`` parses to
+    infinity. Each must refuse with the named exit 2 before spawning anything.
+    """
+    spy = _spy(monkeypatch, tmp_path)
+    _main_argv(monkeypatch, "ruff")
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", declared)
+    assert gate_fanout.main() == 2
+    err = capsys.readouterr().err
+    assert "GATE_FANOUT_WALL_SECONDS" in err
+    assert declared in err
+    assert spy.status_calls == 0
+    assert spy.dispatch_calls == []
+    assert spy.wait_calls == []
+
+
+def test_a_positive_finite_wall_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """QUIET: a normal wall still runs the gate, so the guard bounds only bad values."""
+    spy = _spy(monkeypatch, tmp_path)
+    _main_argv(monkeypatch, "ruff")
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "30")
+    assert gate_fanout.main() == 0
+    assert spy.dispatch_calls == [None]
+    assert spy.wait_calls == ["ruff"]
+    assert capsys.readouterr().err == ""
+
+
+def test_an_unreadable_status_dir_never_raises_in_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the iterdir-escapes mutant: an OSError there must not mask the verdict."""
+    status = tmp_path / "status"
+    status.mkdir()
+
+    def unreadable(_path: Path) -> object:
+        raise PermissionError("status dir unreadable")
+
+    monkeypatch.setattr(Path, "iterdir", unreadable)
+    gate_fanout._cleanup(status)

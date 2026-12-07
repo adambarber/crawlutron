@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import math
 import os
 import shlex
 import shutil
@@ -51,14 +52,17 @@ def _python() -> str:
 def _wall_seconds() -> float:
     """The wall in force for this call; the door's 420s when nothing declares one.
 
-    A value that is not a number refuses here, naming the variable, so it can
-    never surface later inside a cleanup's finally and mask the child's verdict.
+    A value that is not a number, not finite, or not positive refuses here, naming
+    the variable, so it can never surface inside a cleanup or bound a wait absurdly.
     """
     text = os.environ.get(WALL_ENV, DEFAULT_WALL_TEXT)
     try:
-        return float(text)
+        wall = float(text)
     except ValueError:
         raise ValueError(f"{WALL_ENV}={text!r} is not a number of seconds") from None
+    if not (math.isfinite(wall) and wall > 0):
+        raise ValueError(f"{WALL_ENV}={text!r} is not a positive number of seconds")
+    return wall
 
 
 def _is_ci() -> bool:
@@ -334,10 +338,10 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
 
 
 def _cleanup(status_dir: Path) -> None:
-    """Discard a finished run's status artifacts; never raise into main's finally.
+    """Best-effort discard of a finished run's status artifacts; never raises.
 
-    The child has already written its verdict, so an unreadable pidfile or a
-    malformed wall must leave that verdict standing rather than replace it.
+    The child has already written its verdict, so an unreadable pidfile, wall,
+    or status directory must leave that verdict standing rather than replace it.
     """
     for pidfile in status_dir.glob("*.pid"):
         try:
@@ -345,9 +349,10 @@ def _cleanup(status_dir: Path) -> None:
                 return
         except (OSError, ValueError):
             return
-    for path in status_dir.iterdir():
-        if path.is_file():
-            path.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        for path in status_dir.iterdir():
+            if path.is_file():
+                path.unlink(missing_ok=True)
 
 
 def _run_gate(argv: list[str]) -> subprocess.CompletedProcess[str]:
