@@ -150,3 +150,19 @@ async def test_a_sync_parse_runs_through_the_worker_that_owns_its_slot(monkeypat
     worker_thread, in_flight = slot_owners[0]
     assert in_flight == 1, "the parse ran outside the slot its worker owns"
     assert worker_thread != caller.ident, "the sync parse ran inline on the caller's thread"
+
+
+def test_the_slot_is_owned_before_the_parse_body_runs(monkeypatch):
+    """Kills the order mutant moving begin_parse after the parse: entry would read 0."""
+    seen: list[int] = []
+
+    def parse(*args: object, **kwargs: object) -> Extraction:
+        seen.append(offload_mod.document_extraction_in_flight())
+        return Extraction(text="inside", quality=Quality.MEDIUM)
+
+    monkeypatch.setattr(crawlutron_extract, "extract", parse)
+
+    result = extract_off_loop_sync(b"%PDF-1.4 ok", "application/pdf", deadline_seconds=HANG_GUARD_SECONDS)
+
+    assert seen == [1], "the parse body ran before its worker recorded the slot it owns"
+    assert result.flags == []
