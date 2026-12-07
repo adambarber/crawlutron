@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib
+import inspect
 import pathlib
 
 import pytest
 
 from crawlutron.console import CLIENT_FLAGS, Flag, console_parser, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL
-from tests._walk_primitives import discovered_files
+from tests._walk_primitives import discovered_files, workspace_package_dirs, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
 
 #: The connection knobs, and the one module that may read their env values.
@@ -160,3 +162,60 @@ def test_the_shared_parser_is_the_one_argparse_door() -> None:
     parser = console_parser("crawlutron-service", (Flag("--port", help="port", value_type=int),))
     assert isinstance(parser, argparse.ArgumentParser)
     assert parser.prog == "crawlutron-service"
+
+
+def _workspace_scripts() -> dict[str, str]:
+    """Every console script the workspace members declare, name to ``module:attr``."""
+    scripts: dict[str, str] = {}
+    for directory in workspace_package_dirs().values():
+        declared = workspace_project(directory).get("scripts")
+        if isinstance(declared, dict):
+            scripts.update({str(name): str(target) for name, target in declared.items()})
+    return scripts
+
+
+def _entry_point_offenders(scripts: dict[str, str]) -> list[str]:
+    """Scripts whose target cannot run as a console script: imported and called with no argv."""
+    offenders: list[str] = []
+    for name, target in sorted(scripts.items()):
+        module_name, _, attribute = target.partition(":")
+        try:
+            module = importlib.import_module(module_name)
+        except Exception as error:
+            offenders.append(f"{name} -> {target}: module does not import ({type(error).__name__})")
+            continue
+        func = getattr(module, attribute, None)
+        if not callable(func):
+            offenders.append(f"{name} -> {target}: {attribute!r} is not a callable attribute")
+            continue
+        try:
+            inspect.signature(func).bind()
+        except TypeError:
+            offenders.append(f"{name} -> {target}: requires arguments a console script cannot pass")
+    return offenders
+
+
+def test_every_declared_console_script_runs_with_no_arguments() -> None:
+    """A console script is generated as ``target()``; a required positional breaks it on every run."""
+    scripts = _workspace_scripts()
+    assert scripts, "the workspace declares no console scripts at all"
+    assert not (offenders := _entry_point_offenders(scripts)), "; ".join(offenders)
+
+
+def test_the_console_script_gate_bites_a_required_argv_target() -> None:
+    """The live defect shape: ``run_up(argv)`` shipped as a script and raised TypeError."""
+    scripts = {"bite": "crawlutron.console:console_parser", "quiet": "crawlutron.deployment:run_up"}
+    assert _entry_point_offenders(scripts) == [
+        "bite -> crawlutron.console:console_parser: requires arguments a console script cannot pass"
+    ]
+
+
+def test_the_console_script_gate_names_an_import_failure_differently() -> None:
+    """A missing module and a wrong signature are different defects; the gate must tell them apart."""
+    offenders = _entry_point_offenders({"gone": "crawlutron.no_such_module:main"})
+    assert offenders == [
+        "gone -> crawlutron.no_such_module:main: module does not import (ModuleNotFoundError)"
+    ]
+    assert _entry_point_offenders({"attr": "crawlutron.console:nope"}) == [
+        "attr -> crawlutron.console:nope: 'nope' is not a callable attribute"
+    ]

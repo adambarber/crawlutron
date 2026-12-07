@@ -15,8 +15,6 @@ from collections.abc import Callable
 from functools import partial
 from typing import NamedTuple
 
-from scripts import gen_project_layout
-from scripts.doc_blocks import replace_fenced_body
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -48,12 +46,6 @@ def _ssrf_index_rejected(text: str) -> str:
     return text + "\n`classify` (`no_such_module.py:1`)\n"
 
 
-def _layout_stale(text: str) -> str:
-    """A layout block that no longer names the manifest's members."""
-    repaired = replace_fenced_body(text, gen_project_layout.HEADER, gen_project_layout.FENCE, "STALE LAYOUT")
-    return repaired or text
-
-
 # Verdicts are pinned literals, never the generators' own constants: reading the text
 # the module prints would compare the artifact against itself and could never red.
 GENERATORS: tuple[_RepairCase, ...] = (
@@ -70,13 +62,6 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "symbol index does not resolve against the live tree",
         _ssrf_index_stale,
         _ssrf_index_rejected,
-    ),
-    _RepairCase(
-        "scripts.gen_project_layout",
-        "README.md",
-        "project layout drifted from the workspace manifest",
-        _layout_stale,
-        _layout_stale,
     ),
 )
 

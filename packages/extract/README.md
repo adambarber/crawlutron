@@ -1,39 +1,55 @@
-# crawlutron-extract
+# crawlutron-extract — bounded, deterministic content extraction
 
-Bounded, deterministic, never-raise content extraction. Converts a byte stream plus a
-content type into a single `Extraction` payload — capped text/markdown, links, frames,
-forms, tables, schema records, a quality grade, and degradation flags — for HTML, office
-containers (DOCX/XLSX/PPTX/EPUB), text formats (CSV/JSON/XML), and a PDF tier-1 text
-sweep via pdfminer.six.
+One call turns a byte stream plus a content type into a single `Extraction`: capped
+text/markdown, links, frames, forms, tables, schema records, a quality grade, and
+degradation flags. HTML, office containers (DOCX/XLSX/PPTX/EPUB), text formats
+(CSV/JSON/XML), and a PDF text sweep all go through the same door, and every cap is a
+declared `ExtractLimits` field rather than an implicit one.
 
-There is exactly one entry point, `extract()`. Everything else is derived from its
-`Extraction` result.
+It is not a crawler, a fetcher, or a browser. There is no network I/O, no DNS, no JS
+execution, and no OCR; nothing is kept between calls. It never raises on hostile input —
+malformed bytes yield `quality="failed"` (or a lower grade) with a flag naming why.
 
-## The single entry point
+## The door
 
 ```python
-from crawlutron_extract import extract, DEFAULT_LIMITS
-from crawlutron_extract.models import Extraction
+from crawlutron_extract import extract
 
-result: Extraction = extract(
-    content: bytes,
-    content_type: str,
-    *,
-    url: str | None = None,
-    limits: ExtractLimits = DEFAULT_LIMITS,
-)
+html = b"<html><body><main><h1>Hi</h1><p>" + b"paragraph text " * 30 + b"</p></main></body></html>"
+result = extract(html, "text/html")
+
+result.quality.value  # 'high' — main content, above RICH_TEXT_FLOOR
+len(result.links)  # 0 — this document has no links
+result == extract(html, "text/html")  # True — same bytes, same result
 ```
 
-`extract` is the single entry point for every format. It:
+The door is
+`extract(content: bytes, content_type: str, *, url: str | None = None, limits: ExtractLimits = DEFAULT_LIMITS) -> Extraction`:
+the two inputs are positional, the page URL and the limits are keyword-only, and
+`url` is used only to resolve relative links. `extract` is the single entry point for
+every format. It:
 
-* never raises — hostile or malformed input yields `quality="failed"` plus a flag,
+* never raises — hostile or malformed input yields a graded result plus a flag,
 * refuses input above `limits.max_input_bytes` (`input_refused`),
 * dispatches by content type to the HTML, office, PDF, or text-format path,
 * returns a fresh, deterministic `Extraction` on every call (two calls on the same bytes
-  are byte-identical).
+  are byte-identical),
+* admits every link through `crawlutron-safe-url` (`NormalizedUrl`) and counts refusals in
+  `links_refused`; DNS pinning stays the caller's job.
 
-Links are admitted through `crawlutron-safe-url` (`NormalizedUrl`), syntax-checked and
-refused when unsafe; DNS-level pinning is the caller's job, not the extractor's.
+Install the workspace rather than the wheel; `crawlutron-extract` declares no extras, and
+its version is owned by release-please.
+
+## Where it sits
+
+- Imports `crawlutron-safe-url` (link admission; its own closure `regex` and
+  `publicsuffixlist` is hard), `pdfminer.six` (PDF text sweep), and `lxml` (strict XML).
+  All three are plain imports: a broken install fails at import, there is no lazy or
+  fallback path.
+- Imported by `crawlutron-core` only, which is the sole caller in the workspace: extraction
+  is a pure `bytes` → `Extraction` function, so the engine owns fetch, cache, and shaping.
+- Credentials and URLs are object-invariant: `NormalizedUrl` is the sole URL chokepoint (it
+  rejects userinfo), and a secret never surfaces unless it is intentionally consumed.
 
 ## Public types
 
@@ -67,7 +83,9 @@ All public symbols live in `crawlutron_extract` (see `__all__`).
 * `extract_records(html, schema, *, url=None, limits=None) -> Extraction`
 
 **Selectors**: `validate_css(selector)`, `validate_xpath(expr)`, both raise
-`SelectorError` when an expression is outside the supported subset.
+`SelectorError` when an expression is outside the supported subset. `SelectorChain` is
+the exported alias for a parsed selector — a list of steps, each a list of token tuples
+plus an optional combinator — which is what the matcher accepts.
 
 Other public doors: `extract_discovered_links`, `extract_js_endpoints`,
 `extract_sitemap_locs`, `html_diagnostics`, `detect_pagination`, `LinkRecord`.
@@ -163,8 +181,8 @@ a given path is inert on that path.
 | `max_pdf_page_chars` | 50,000 | characters walked per page on the tier-2 layout pass |
 | `max_pdf_inflated_bytes` | 10,000,000 | cumulative inflated bytes, PDF streams |
 
-`RICH_TEXT_FLOOR = 200` is the minimum body-text length for `quality="high"` (requires a
-main-content element and a non-lossy decode).
+`RICH_TEXT_FLOOR = 200` (`crawlutron_extract.limits`) is the minimum body-text length for
+`quality="high"` (it also requires a main-content element and a non-lossy decode).
 
 ## Quality ladder
 
@@ -185,7 +203,9 @@ result is never above `LOW`.
 Flags describe degradation, never silent data loss. `extract` never returns partial data
 without saying so: `truncated` is true whenever output was cut or refused, and a flag
 names what qualified the result. The table below is the complete vocabulary; it is
-derived from the package's own declarations and checked row for row.
+derived from the package's own declarations and checked row for row by
+`tests/invariants/test_extract_readme_contract.py` (both tables, both directions: a flag
+emitted but undocumented and a documented flag nobody emits each red the gate).
 
 | Flag | Meaning |
 |---|---|
@@ -242,19 +262,6 @@ derived from the package's own declarations and checked row for row.
 Text is never discarded because markdown cannot express a shape: nested tables flatten into
 the enclosing cell (pipes escaped, `nested_table_flattened` set), `colspan` repeats content
 and `rowspan` carries it down, and the grid stays rectangular.
-
-## Hard dependency set
-
-`crawlutron-extract` ships no extras and is not stdlib-only. The hard dependencies are
-imported plainly — a broken install fails at import, there is no lazy/fallback path:
-
-* `crawlutron-safe-url` — `NormalizedUrl` and `HostPolicy`; its own closure is also hard:
-  * `regex` — bounded matcher
-  * `publicsuffixlist` — public suffix list
-* `pdfminer.six` — PDF tier-1 text sweep
-
-Credentials and URLs are object-invariant: a `NormalizedUrl` is the sole validation
-chokepoint (it rejects userinfo), and secrets never surface unless intentionally consumed.
 
 ## Deliberate non-features
 

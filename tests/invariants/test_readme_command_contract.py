@@ -13,7 +13,10 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
+
+import pytest
 
 from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import discovered_files, member_src_roots
@@ -128,6 +131,11 @@ _NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
         "external-service: a third-party binary against a service that must already be running",
     ),
     _Needs("README.md", "pip install crawlutron-sdk", "network: resolves and installs a wheel"),
+    _Needs(
+        "packages/sdk/README.md",
+        "pip install crawlutron-sdk",
+        "network: resolves and installs a wheel",
+    ),
     _Needs("README.md", "docker compose build crawlutron", "docker: needs a compose daemon"),
     _Needs("README.md", "docker compose up -d", "long-running: starts a container stack"),
     _Needs(
@@ -284,12 +292,32 @@ def _stub_environment(scratch: Path) -> dict[str, str]:
 
 def _run(target: str, args: list[str], scratch: Path) -> tuple[int, str]:
     """Execute one documented console-script command in this interpreter, bounded."""
+    return _cached_run(target, tuple(args), str(scratch))
+
+
+@pytest.fixture(scope="session")
+def _scratch(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One scratch directory per session, so a command's verdict is computed once.
+
+    The verdict depends on the command and the tree, never on the directory, so
+    a per-test ``tmp_path`` made five tests repeat the same six subprocess runs.
+    """
+    return tmp_path_factory.mktemp("readme-commands")
+
+
+@cache
+def _cached_run(target: str, args: tuple[str, ...], scratch: str) -> tuple[int, str]:
+    """One command's verdict, executed once per session however many tests ask.
+
+    The verdict is a pure function of the command and the tree, so five tests
+    re-running the same six commands measured the same seconds four extra times.
+    """
     module, _, attribute = target.partition(":")
     program = f"import sys; from {module} import {attribute}; sys.exit({attribute}(sys.argv[1:]))"
     try:
         run_cmd(
             [sys.executable, "-c", program, *args],
-            env=_stub_environment(scratch),
+            env=_stub_environment(Path(scratch)),
             timeout=_EXECUTION_TIMEOUT,
             input="",
             check=True,
@@ -363,33 +391,33 @@ def _offenders(
     return offenders
 
 
-def test_every_fenced_command_is_executed_or_declared(tmp_path: Path) -> None:
-    assert not (failures := _offenders(tmp_path)), "\n".join(failures)
+def test_every_fenced_command_is_executed_or_declared(_scratch: Path) -> None:
+    assert not (failures := _offenders(_scratch)), "\n".join(failures)
 
 
-def test_an_unknown_subcommand_reds_with_its_readme_line(tmp_path: Path) -> None:
+def test_an_unknown_subcommand_reds_with_its_readme_line(_scratch: Path) -> None:
     """The `crawlutron down` shape: a documented subcommand the CLI never had."""
     documents = readme_texts()
     documents["apps/cli/README.md"] = documents["apps/cli/README.md"].replace(
         "crawlutron <url>", "crawlutron down", 1
     )
-    failures = _offenders(tmp_path, documents=documents)
+    failures = _offenders(_scratch, documents=documents)
     assert any(failure.startswith("apps/cli/README.md:8:") for failure in failures), failures
 
 
-def test_a_command_that_exits_non_zero_reds_with_its_readme_line(tmp_path: Path) -> None:
+def test_a_command_that_exits_non_zero_reds_with_its_readme_line(_scratch: Path) -> None:
     """A real script refusing the documented flags is still a red."""
     documents = readme_texts()
     documents["apps/cli/README.md"] = documents["apps/cli/README.md"].replace("--tag TAG", "--tag latest", 1)
-    failures = _offenders(tmp_path, documents=documents)
+    failures = _offenders(_scratch, documents=documents)
     assert any(
         failure.startswith("apps/cli/README.md:10:") and "exit 2" in failure for failure in failures
     ), failures
 
 
-def test_a_command_that_is_not_a_script_reds(tmp_path: Path) -> None:
+def test_a_command_that_is_not_a_script_reds(_scratch: Path) -> None:
     documents = {"fake/README.md": "```sh\nbogus-tool --flag\n```\n"}
-    assert _offenders(tmp_path, documents=documents, declared=())[0].startswith("fake/README.md:2:")
+    assert _offenders(_scratch, documents=documents, declared=())[0].startswith("fake/README.md:2:")
 
 
 def test_a_declared_row_names_a_live_line_and_a_matching_kind() -> None:
@@ -401,12 +429,12 @@ def test_a_declared_row_names_a_live_line_and_a_matching_kind() -> None:
     assert [row for row in _NEEDS_ENVIRONMENT if _row_offenders(row, live)] == []
 
 
-def test_a_stale_skip_row_reds(tmp_path: Path) -> None:
+def test_a_stale_skip_row_reds(_scratch: Path) -> None:
     """The `_UNPINNED` shape: an exemption that outlived the line it exempted."""
     stale = _Needs(
         "apps/cli/README.md", "crawlutron down", "live-service: the subcommand was removed", _SERVED
     )
-    failures = _offenders(tmp_path, declared=_NEEDS_ENVIRONMENT + (stale,))
+    failures = _offenders(_scratch, declared=_NEEDS_ENVIRONMENT + (stale,))
     assert any(
         "crawlutron down" in failure and "names no live fenced command" in failure for failure in failures
     ), failures
