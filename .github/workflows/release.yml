@@ -45,8 +45,11 @@ permissions:
   contents: read
 
 concurrency:
-  # Component tags at one commit are separate events; one release per commit.
-  group: release-${{ github.sha }}
+  # Keyed on the tag, never the commit: GitHub cancels superseded PENDING runs
+  # within a group even when cancel-in-progress is false, and component tags
+  # share one commit, so a commit key let one tag cancel the other ten. A push
+  # carries no inputs.tag, so the key falls back to the pushed ref name.
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:

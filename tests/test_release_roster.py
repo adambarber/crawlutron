@@ -88,12 +88,44 @@ def test_selected_component_returns_none_for_untagged(tmp_path: Path) -> None:
     assert selected_component(entries, "crawlutron-v1.0.0") is None
 
 
-def test_tag_runs_for_one_commit_share_a_concurrency_group() -> None:
-    """Two component tags at one commit must not race each other's releases."""
+def _release_concurrency() -> dict[str, object]:
+    """The release workflow's concurrency block, as a string-keyed mapping."""
     document = yaml.safe_load(RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8"))
-    concurrency = document["concurrency"]
-    assert concurrency["group"] == "release-${{ github.sha }}"
+    block = document["concurrency"]
+    assert isinstance(block, dict)
+    return {str(key): value for key, value in block.items()}
+
+
+def test_component_tag_runs_serialize_per_tag_never_per_commit() -> None:
+    """GitHub cancels superseded *pending* runs even with cancel-in-progress false.
+
+    A sha-keyed group cancelled nine of eleven component tags, so the group must key on
+    the tag itself: one release per tag, queued rather than superseded.
+    """
+    concurrency = _release_concurrency()
+    assert concurrency["group"] == "release-${{ inputs.tag || github.ref_name }}"
     assert concurrency["cancel-in-progress"] is False
+
+
+def test_the_concurrency_group_never_keys_on_the_commit_sha() -> None:
+    """Kills the mutant that restores `release-${{ github.sha }}` (nine cancelled runs)."""
+    group = str(_release_concurrency()["group"])
+    assert "github.sha" not in group
+
+
+def test_the_concurrency_group_falls_back_from_the_dispatch_input_to_the_tag_ref() -> None:
+    """Kills the mutant `release-${{ inputs.tag }}`: empty on push, so it groups nothing.
+
+    The fallback must be the tag ref; the sha is the wrong key and the wrong fallback.
+    """
+    group = " ".join(str(_release_concurrency()["group"]).split())
+    assert "inputs.tag" in group
+    assert group.endswith("|| github.ref_name }}"), group
+
+
+def test_a_queued_release_is_never_cancelled_by_a_superseding_tag_run() -> None:
+    """Kills the mutant that flips cancel-in-progress to true (pending runs die)."""
+    assert _release_concurrency()["cancel-in-progress"] is False
 
 
 def test_per_component_selection_runs_the_gates_and_publishes() -> None:
