@@ -96,10 +96,10 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `result-builders-import-only-through-the-door` | scope=declares surface | scope declaration | — |
 | `result-builders-door-surface-is-exactly-the-one-builder` | scope=declares surface | scope declaration | — |
 | `no-hand-rolled-error-envelopes` | scope=declares surface | scope declaration | — |
-| `no-raw-exception-text-in-result-error-field` | scope=declares surface | scope declaration | — |
-| `no-raw-exception-text-in-tool-result` | scope=declares surface | scope declaration | — |
 | `no-generic-classification-string-in-broad-except` | scope=declares surface | scope declaration | — |
 | `no-unbound-io-wait-loop` | scope=declares surface | scope declaration | — |
+| `no-raw-exception-text-in-result-error-field` | scope=declares surface | scope declaration | — |
+| `no-raw-exception-text-in-tool-result` | scope=declares surface | scope declaration | — |
 | `orchestration-leaves-admission-decisions-to-the-kernel` | scope=declares surface | scope declaration | — |
 | `store-doubles-import-only-through-the-door` | scope=declares surface | scope declaration | — |
 | `suite-waits-are-bounded` | scope=declares surface | scope declaration | — |
@@ -121,9 +121,9 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 ### ADMITTED_NARROWING entries
 | Rule | walked / claimed | kind | reason |
 | --- | --- | --- | --- |
-| `fetch-fakes-come-from-the-sanctioned-builder` | 1041 walked of 1042 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
-| `no-hand-rolled-error-envelopes` | 454 walked of 456 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
-| `storage-reads-funnel-through-the-read-door` | 417 walked of 447 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
-| `storage-writes-funnel-through-the-write-door` | 417 walked of 447 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
+| `fetch-fakes-come-from-the-sanctioned-builder` | 1043 walked of 1044 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
+| `no-hand-rolled-error-envelopes` | 455 walked of 457 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
+| `storage-reads-funnel-through-the-read-door` | 418 walked of 448 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
+| `storage-writes-funnel-through-the-write-door` | 418 walked of 448 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
 
 Detector-internal filename gates are not declarative on :class:`Rule` (they live inside detector call bodies), so they are not enumerated here.
