@@ -372,7 +372,6 @@ async def _recover_jobs_and_start_sweep(
     async def _set_shutdown_event() -> None:
         shutdown_event.set()
 
-    startup_steps.append(("shutdown_event", _set_shutdown_event))
     await recover_at_startup(_app.state.job_store, settings, shutdown_event, start_job)
     await start_sweeps(_app, settings, shutdown_event)
     from crawlutron.service.job_runner import shutdown_job_runner
@@ -387,6 +386,10 @@ async def _recover_jobs_and_start_sweep(
             await stop_sweeps(sweep_scope)
 
         startup_steps.append(("sweep_scope", _stop_sweeps_scope))
+
+    # Appended LAST so teardown sets it FIRST: a step that cancels a runner must
+    # observe shutdown already set, or the graceful pause path is unreachable.
+    startup_steps.append(("shutdown_event", _set_shutdown_event))
 
 
 async def _load_cookie_jar(settings: CrawlerSettings, _app: FastAPI, database_path: str) -> None:

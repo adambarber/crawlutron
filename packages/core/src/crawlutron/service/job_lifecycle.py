@@ -48,11 +48,28 @@ def tracked_task(job_id: str) -> asyncio.Task | None:
     return task if task is not None and not task.done() else None
 
 
-async def shutdown_job_runner() -> None:
-    """Cancel all running job tasks and await their exit, then drain webhooks."""
-    for task in list(_tasks.values()):
-        task.cancel()
-    for job_id, task in list(_tasks.items()):
+#: How long a runner gets to observe the shutdown event and persist PAUSED
+#: before its task is cancelled.
+_SHUTDOWN_GRACE_SECONDS = 5.0
+
+
+async def shutdown_job_runner(*, grace_seconds: float = _SHUTDOWN_GRACE_SECONDS) -> None:
+    """Cancel all running job tasks and await their exit, then drain webhooks.
+
+    Runners first get ``grace_seconds`` to observe the shutdown event and pause
+    their row; only what is still running afterwards is cancelled.
+    """
+    drained = list(_tasks.items())
+    if drained:
+        await asyncio.wait([task for _job_id, task in drained], timeout=grace_seconds)
+        # A runner that finished during the grace has already left the registry;
+        # keep its pair so its exception is awaited, and add anything spawned since.
+        known = {id(task) for _job_id, task in drained}
+        drained += [(job_id, task) for job_id, task in _tasks.items() if id(task) not in known]
+        for _job_id, task in drained:
+            if not task.done():
+                task.cancel()
+    for job_id, task in drained:
         try:
             await task
         except asyncio.CancelledError:
