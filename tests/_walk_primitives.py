@@ -2,6 +2,7 @@
 
 import ast
 import copy
+import fnmatch
 import hashlib
 import io
 import os
@@ -113,6 +114,27 @@ def clear_discovery_cache() -> None:
     _discovered_files.cache_clear()
 
 
+def _pattern_matches(relative: str, pattern: str) -> bool:
+    """Whether one tracked path matches ``pattern``: a bare name at any depth, ``**`` crossing
+    directories, and a single ``*`` staying inside one segment."""
+    if "/" not in pattern:
+        return pathlib.PurePosixPath(relative).match(pattern)
+    segments, wanted = relative.split("/"), pattern.split("/")
+
+    def match(index: int, position: int) -> bool:
+        if position == len(wanted):
+            return index == len(segments)
+        if wanted[position] == "**":
+            return match(index, position + 1) or (index < len(segments) and match(index + 1, position))
+        return (
+            index < len(segments)
+            and fnmatch.fnmatchcase(segments[index], wanted[position])
+            and match(index + 1, position + 1)
+        )
+
+    return match(0, 0)
+
+
 def _index_is_empty(root: pathlib.Path) -> bool:
     """True only when git lists no path at all: a pathspec miss is not an empty index."""
     listed = run_git("ls-files", "-z", root=root)
@@ -129,7 +151,7 @@ def _discovered_files(
         dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRECTORIES]
         for name in filenames:
             path = pathlib.Path(dirpath) / name
-            if path.match(pattern):
+            if _pattern_matches(path.relative_to(root).as_posix(), pattern):
                 keep.append(path)
     if not (root / ".git").exists():
         selected = tuple(sorted(keep))

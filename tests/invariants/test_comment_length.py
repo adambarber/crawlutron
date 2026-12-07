@@ -14,11 +14,14 @@ from collections.abc import Callable
 import pytest
 
 from scripts.extract_comments import over_line_docstrings
-from tests._walk_primitives import SCAN_ROOTS, canonical_tree, declared_root_files
+from tests._walk_primitives import SCAN_ROOTS, canonical_tree, declared_root_files, discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
 #: The most consecutive full-line ``#`` comments a block may run.
 LIMIT = 2
+
+#: This module's own import path, so a monkeypatch target cannot drift from the file it names.
+TARGET = "tests.invariants.test_comment_length"
 
 #: Compile-time, runtime and test docstrings may run no longer than three lines.
 DOC_LIMIT = 3
@@ -81,26 +84,54 @@ def dangling_comment_blocks(source: str) -> list[tuple[int, int, str]]:
     ]
 
 
-# Extensionless-ish entry points the project actually runs, swept with the .py
-# files so a long run in them IS caught.
-_ENTRY_POINTS = ("scripts/gate", "scripts/run-tests.sh")
+#: A shell script is selected by suffix or shebang, never by a name list the tree can leave behind.
+_SHELL_INTERPRETERS = frozenset({"sh", "bash", "dash", "zsh", "ksh"})
 
 
-def _root_findings[T](
-    root: str, collect: Callable[[str], list[T]], *, include_gate_bash: bool = False
-) -> dict[str, list[T]]:
-    """Every ``collect`` hit under one root, as ``{file: [findings]}``. ``include_gate_bash`` adds the
-    entry-point scripts (scripts/gate and scripts/run-tests.sh) to the sweep; the docstring scan never
-    asks for them. ``collect`` gets the file's source; tree readers use ``canonical_tree``.
+def _interpreter_is_a_shell(source: str) -> bool:
+    """Whether the shebang's interpreter (optional ``env``, options skipped) names a shell."""
+    first = source.splitlines()[:1]
+    if not first or not first[0].startswith("#!"):
+        return False
+    words = first[0][2:].split()
+    if words and pathlib.PurePath(words[0]).name == "env":
+        words = [word for word in words[1:] if not word.startswith("-")]
+    return bool(words) and pathlib.PurePath(words[0]).name in _SHELL_INTERPRETERS
+
+
+def shell_scripts() -> tuple[pathlib.Path, ...]:
+    """Every tracked shell script at any depth under scripts/, suffixed or shebang-named.
+
+    The surface is the tree, not a tuple: a new .sh file -- nested or not -- joins the sweep the
+    moment git tracks it, so the gate can no longer go blind because nobody extended a list.
     """
+    tracked = discovered_files(REPO_ROOT, "scripts/**", include_content=True)
+    found = tuple(
+        path
+        for path, source in sorted(tracked.items())
+        if path.suffix == ".sh" or _interpreter_is_a_shell(source)
+    )
+    if not found:
+        raise AssertionError(
+            f"no shell scripts discovered under {REPO_ROOT / 'scripts'}: the sweep would be vacuous"
+        )
+    return found
+
+
+def _swept_files(root: str) -> tuple[pathlib.Path, ...]:
+    """The files one root's source sweep reads: its .py modules plus, for scripts/, every shell script."""
     files = list(declared_root_files(root))
-    if include_gate_bash and root == "scripts":
-        for name in _ENTRY_POINTS:
-            path = REPO_ROOT / name
-            if path.exists():
-                files.append(path)
+    if root == "scripts":
+        files.extend(shell_scripts())
+    return tuple(files)
+
+
+def _root_findings[T](root: str, collect: Callable[[str], list[T]]) -> dict[str, list[T]]:
+    """Every ``collect`` hit under one root, as ``{file: [findings]}``; tree readers use
+    ``_root_tree_findings``. ``collect`` gets the file's source, shell scripts included in scripts/.
+    """
     found: dict[str, list[T]] = {}
-    for path in files:
+    for path in _swept_files(root):
         findings = collect(path.read_text(encoding="utf-8"))
         if findings:
             found[path.relative_to(REPO_ROOT).as_posix()] = findings
@@ -118,16 +149,6 @@ def _root_tree_findings[T](
         if findings:
             found[path.relative_to(REPO_ROOT).as_posix()] = findings
     return found
-
-
-def _root_runs(root: str) -> dict[str, list[tuple[int, int]]]:
-    """Every long run under one root, as ``{file: [(start, end), ...]}``."""
-    return _root_findings(root, long_comment_runs, include_gate_bash=True)
-
-
-def _root_docstrings(root: str) -> dict[str, list[tuple[int, int, str]]]:
-    """Every over-limit docstring under one root, as ``{file: [(start, end, kind)]}."""
-    return _root_tree_findings(root, lambda tree, _path: over_line_docstrings(tree, DOC_LIMIT))
 
 
 def demoted_docstrings(tree: ast.Module) -> list[tuple[int, int, str]]:
@@ -156,29 +177,122 @@ def _root_all_blocks(root: str) -> dict[str, list[tuple[int, int, str]]]:
     return _root_findings(root, dangling_comment_blocks)
 
 
-def test_scripts_is_part_of_the_comment_budget_surface() -> None:
-    """The gate sweeps scripts/, including the extensionless gate helper.
+def _planted_module(tmp_path: pathlib.Path, name: str, source: str) -> pathlib.Path:
+    """One file under a temporary ``scripts/`` root, written with ``source``."""
+    path = tmp_path / "scripts" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    return path
 
-    The banner used to survive because scripts/ was outside the comment-budget
-    surface and a bash script has no ``.py`` suffix to be picked up by the glob.
+
+def _planted_offenders(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    modules: tuple[pathlib.Path, ...] = (),
+    shells: tuple[pathlib.Path, ...] = (),
+) -> list[str]:
+    """The enforcement sweep's messages over one planted ``scripts/`` root, nothing else read."""
+    monkeypatch.setattr(f"{TARGET}.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(f"{TARGET}.declared_root_files", lambda _root: modules)
+    monkeypatch.setattr(f"{TARGET}.shell_scripts", lambda: shells)
+    monkeypatch.setattr(f"{TARGET}.SCAN_ROOTS", ("scripts",))
+    return [_format_long_comment_run(name, item) for name, item in _zero_everywhere(long_comment_runs)]
+
+
+def test_every_tracked_shell_script_is_inside_the_comment_budget_surface() -> None:
+    """The tree decides the surface: every tracked shell script is swept, extensionless doors too.
+
+    The banner used to survive because scripts/ sat outside the comment-budget surface and a
+    bash script has no ``.py`` suffix for the glob to pick up.
     """
-    assert _root_runs("scripts") == {}
-    # A three-line block in the helper surface fires; the banner shape is gone.
+    derived = shell_scripts()
+    assert any(not path.suffix for path in derived), "scripts/gate must be derived by its shebang"
+    assert set(derived) <= set(_swept_files("scripts"))
+    for path in derived:
+        planted = path.read_text(encoding="utf-8") + "\n# one\n# two\n# three\n"
+        assert long_comment_runs(planted), f"{path.name}: the detector must fire on a planted run"
+    # The shebang counts toward a run, so a helper banner is never free.
     assert long_comment_runs("#!/bin/sh\n# one\n# two\n# three\n") == [(1, 4)]
 
 
-def test_the_run_tests_entry_point_is_inside_the_surface() -> None:
-    # scripts/run-tests.sh is swept: a planted long run in it FAILS the budget.
-    # The file was invisible after its move into scripts/.
+def test_a_nested_shell_script_joins_the_sweep(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A script one directory down is swept: the shallow filter used to drop it while git listed it."""
+    nested = tmp_path / "scripts" / "tools" / "nested.sh"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("#!/bin/sh\necho nested\n", encoding="utf-8")
+    (tmp_path / "scripts" / "gate").write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(f"{TARGET}.REPO_ROOT", tmp_path)
+    derived = [path.relative_to(tmp_path).as_posix() for path in shell_scripts()]
+    assert derived == ["scripts/gate", "scripts/tools/nested.sh"]
 
-    surface_files = sorted((REPO_ROOT / "scripts").rglob("*.py")) + [
-        p for name in _ENTRY_POINTS if (p := REPO_ROOT / name).exists()
-    ]
-    assert REPO_ROOT / "scripts" / "run-tests.sh" in surface_files
-    source = (REPO_ROOT / "scripts" / "run-tests.sh").read_text(encoding="utf-8")
-    assert long_comment_runs(source) == [], "a run here is trimmed, never budgeted"
-    planted = source + "\n# one\n# two\n# three\n"
-    assert long_comment_runs(planted), "the detector must fire on a planted run"
+
+def test_the_shell_widening_never_narrows_the_python_sweep(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A planted .py run still reds through the same sweep; shell files only ever add."""
+    module = _planted_module(tmp_path, "planted.py", "x = 1\n# one\n# two\n# three\n")
+    offenders = _planted_offenders(tmp_path, monkeypatch, modules=(module,))
+    assert offenders == ["scripts/planted.py:2: comment run exceeds the 2-line limit"]
+
+
+def test_a_planted_shell_run_reaches_the_enforcement_sweep(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A long run in a shell script reds the file:line enforcement, not just a membership check."""
+    script = _planted_module(tmp_path, "planted.sh", "#!/bin/sh\n# one\n# two\n# three\n")
+    offenders = _planted_offenders(tmp_path, monkeypatch, shells=(script,))
+    assert offenders == ["scripts/planted.sh:1: comment run exceeds the 2-line limit"]
+
+
+@pytest.mark.parametrize(
+    ("shebang", "is_shell"),
+    [
+        ("#!/bin/sh", True),
+        ("#!/usr/bin/env bash", True),
+        ("#!/usr/bin/env -S bash -e", True),
+        ("#! /bin/zsh -e", True),
+        ("#!/usr/bin/env python3", False),
+        ("#!/usr/bin/env node", False),
+        ("#!/usr/bin/env", False),
+        ("#!/bin/csh", False),
+        ("# not a shebang", False),
+        ("", False),
+    ],
+)
+def test_a_shebang_is_classified_by_its_interpreter(shebang: str, is_shell: bool) -> None:
+    """Only shell interpreters count: no shebang, a bare ``env`` and env options must not fool it."""
+    assert _interpreter_is_a_shell(f"{shebang}\necho body\n") is is_shell
+
+
+def test_a_vacuous_shell_sweep_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A derivation that finds nothing is an error, never a silent empty sweep."""
+    monkeypatch.setattr(f"{TARGET}.discovered_files", lambda *_args, **_kwargs: {})
+    with pytest.raises(AssertionError, match="the sweep would be vacuous"):
+        shell_scripts()
+
+
+def test_only_shell_scripts_join_the_set(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A python-shebang script and a text file stay out; a .sh and an env-bash door join."""
+    files = {
+        tmp_path / "scripts" / "tool": "#!/usr/bin/env python3\n",
+        tmp_path / "scripts" / "notes.txt": "plain text\n",
+        tmp_path / "scripts" / "run.sh": "#!/bin/sh\n",
+        tmp_path / "scripts" / "gate": "#!/usr/bin/env bash\nset -eu\n",
+    }
+    monkeypatch.setattr(f"{TARGET}.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(f"{TARGET}.discovered_files", lambda *_args, **_kwargs: files)
+    assert [path.name for path in shell_scripts()] == ["gate", "run.sh"]
+
+
+def test_only_the_scripts_root_gains_shell_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every other root's sweep is unchanged: shell files only ever add under scripts/."""
+    script = REPO_ROOT / "scripts" / "run.sh"
+    monkeypatch.setattr(f"{TARGET}.shell_scripts", lambda: (script,))
+    assert _swept_files("scripts") == (*declared_root_files("scripts"), script)
+    assert _swept_files("tests") == declared_root_files("tests")
 
 
 def test_blank_lines_do_not_split_a_block() -> None:
@@ -263,6 +377,61 @@ def test_no_comment_block_ends_mid_clause() -> None:
         "a comment block closes mid-clause; finish the thought or split the block -- "
         "the rule is that every block ends on a complete clause, not a dangling "
         "connective or comma:\n" + "\n".join(offenders)
+    )
+
+
+def _planted_gate_red(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, source: str, gate: Callable[[], None]
+) -> str:
+    """The message the real enforcement gate raises over one planted ``scripts/`` file."""
+    path = _planted_module(tmp_path, "planted.py", source)
+    monkeypatch.setattr(f"{TARGET}.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(f"{TARGET}.declared_root_files", lambda _root: (path,))
+    monkeypatch.setattr(f"{TARGET}.shell_scripts", lambda: ())
+    monkeypatch.setattr(f"{TARGET}.SCAN_ROOTS", ("scripts",))
+    with pytest.raises(AssertionError) as raised:
+        gate()
+    return str(raised.value)
+
+
+def test_the_docstring_gate_names_a_planted_violation(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Enforcement, not shape: the real gate reds on a 4-line docstring and names file, line and symbol."""
+    message = _planted_gate_red(
+        tmp_path,
+        monkeypatch,
+        'def f():\n    """one\n    two\n    three\n    four\n    """\n',
+        test_no_overlong_docstring_anywhere,
+    )
+    assert "scripts/planted.py:2: f exceeds the 3-line docstring limit" in message
+
+
+def test_the_demoted_docstring_gate_names_a_planted_violation(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A docstring below the first statement reds the real gate naming the symbol it documents nothing."""
+    message = _planted_gate_red(
+        tmp_path,
+        monkeypatch,
+        'def f():\n    x = 1\n    """doc"""\n',
+        test_no_docstring_sits_below_the_first_statement,
+    )
+    assert "scripts/planted.py:3: f has a docstring that documents nothing" in message
+
+
+def test_the_mid_clause_gate_names_a_planted_violation(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A block ending on a connective reds the real gate naming the block and its text."""
+    message = _planted_gate_red(
+        tmp_path,
+        monkeypatch,
+        "x = 1\n# the cap is a fleet ceiling, and\ny = 2\n",
+        test_no_comment_block_ends_mid_clause,
+    )
+    assert (
+        "scripts/planted.py:2: comment block ends mid-clause (# the cap is a fleet ceiling, and)" in message
     )
 
 
