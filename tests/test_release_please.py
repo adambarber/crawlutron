@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 from fnmatch import fnmatchcase
 
+import pytest
 import yaml
 
 from tests._ci_contract import workflow_files
@@ -133,9 +134,30 @@ def _release_triggers() -> set[str]:
     return {str(pattern) for pattern in triggers["push"]["tags"]}
 
 
-def _minted_tag_patterns(packages: Mapping[str, object]) -> set[str]:
-    """The tag glob release-please mints for each declared component."""
-    return {f"{_mapping(entry)['component']}-v*" for entry in packages.values()}
+#: release-please defaults: the component leads and "-" separates it from "v<version>".
+_DEFAULT_TAG_SEPARATOR = "-"
+
+
+def _tag_grammar(config: Mapping[str, object]) -> tuple[bool, str]:
+    """Effective (component in tag, separator); a package override would rename tags."""
+    packages = _mapping(config["packages"])
+    overridden = [
+        path
+        for path, entry in packages.items()
+        if {"include-component-in-tag", "tag-separator"} & set(_mapping(entry))
+    ]
+    assert not overridden, f"package entries override the tag grammar: {overridden}"
+    include = config.get("include-component-in-tag", True) is not False
+    return include, str(config.get("tag-separator", _DEFAULT_TAG_SEPARATOR))
+
+
+def _minted_tag_patterns(config: Mapping[str, object]) -> set[str]:
+    """The tag glob release-please mints per component under the declared grammar."""
+    include, separator = _tag_grammar(config)
+    if not include:
+        return {"v*"}
+    components = {_mapping(entry)["component"] for entry in _mapping(config["packages"]).values()}
+    return {f"{component}{separator}v*" for component in components}
 
 
 def test_release_please_mints_exactly_the_tag_patterns_the_release_fires_on() -> None:
@@ -144,7 +166,7 @@ def test_release_please_mints_exactly_the_tag_patterns_the_release_fires_on() ->
     The roster checks derive from each manifest's ``project.name``; release-please stamps
     the separate ``component`` field, so only this direction catches a drifted stamp.
     """
-    minted = _minted_tag_patterns(_mapping(_config()["packages"]))
+    minted = _minted_tag_patterns(_config())
     declared = _release_triggers()
     assert minted <= declared, f"tags release-please mints that fire no release: {sorted(minted - declared)}"
     assert declared - {"v*"} == minted, (
@@ -159,9 +181,42 @@ def test_the_tag_grammar_detector_names_the_pre_rename_app_drift() -> None:
         path: {**_mapping(entry), "component": f"{_mapping(entry)['component']}-app"}
         for path, entry in packages.items()
     }
-    missing = _minted_tag_patterns(legacy) - _release_triggers()
+    missing = _minted_tag_patterns({**_config(), "packages": legacy}) - _release_triggers()
     assert missing == {f"{_mapping(entry)['component']}-app-v*" for entry in packages.values()}
-    assert _minted_tag_patterns(packages) <= _release_triggers()
+    assert _minted_tag_patterns(_config()) <= _release_triggers()
+
+
+def test_the_tag_grammar_is_component_dash_v() -> None:
+    """Kills the knob-flip mutant: either knob renames every tag silently."""
+    include, separator = _tag_grammar(_config())
+    assert include is True, "include-component-in-tag: false mints bare v* tags"
+    assert separator == "-", f"tag-separator {separator!r} renames every component tag"
+
+
+@pytest.mark.parametrize(
+    ("knobs", "expected"),
+    [
+        ({}, {"crawlutron-cli-v*"}),
+        ({"include-component-in-tag": False}, {"v*"}),
+        ({"tag-separator": "/"}, {"crawlutron-cli/v*"}),
+    ],
+)
+def test_the_minted_pattern_follows_the_declared_grammar(
+    knobs: dict[str, object], expected: set[str]
+) -> None:
+    """Kills the hardcoded `-v*` mutant: each knob must move the minted pattern."""
+    config = {"packages": {"apps/cli": {"component": "crawlutron-cli"}}, **knobs}
+    assert _minted_tag_patterns(config) == expected
+
+
+def test_a_per_package_grammar_override_is_refused() -> None:
+    """A package override is how one component silently leaves the pinned grammar."""
+    config = {
+        **_config(),
+        "packages": {"apps/cli": {"component": "crawlutron-cli", "tag-separator": "/"}},
+    }
+    with pytest.raises(AssertionError, match="override the tag grammar"):
+        _tag_grammar(config)
 
 
 def test_a_retired_app_suffixed_tag_matches_no_live_trigger_pattern() -> None:

@@ -65,7 +65,7 @@ def _written_probe(tmp_path: Path, body: str) -> Path:
     return workflows
 
 
-_LEGACY_PROBE = """\\nname: probe
+_LEGACY_PROBE = """\nname: probe
 on: push
 jobs:
   token:
@@ -87,7 +87,7 @@ def test_an_app_token_step_on_the_legacy_input_is_named(tmp_path: Path) -> None:
     assert any("client-id" in item for item in offenders), offenders
 
 
-_NO_INPUT_PROBE = """\\nname: probe
+_NO_INPUT_PROBE = """\nname: probe
 on: push
 jobs:
   token:

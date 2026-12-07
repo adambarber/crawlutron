@@ -15,6 +15,8 @@ from tests.chokepoint_paths import REPO_ROOT
 SERVICE_ROOT = REPO_ROOT
 IMAGE_SCRIPT = SERVICE_ROOT / "scripts" / "release" / "image.py"
 SUPPORTED_ACTIONS = ("actions/attest-sbom",)
+#: Env-key markers that name a credential a publish job must never bind.
+_CREDENTIAL_MARKERS = ("PYPI", "TOKEN", "PASSWORD", "USERNAME")
 
 
 def _workflow(path=RELEASE_WORKFLOW_PATH) -> dict[str, object]:
@@ -54,10 +56,10 @@ def _oidc_jobs() -> set[str]:
     return {name for name, job in _jobs().items() if _permission(job, "id-token") == "write"}
 
 
-def _attestation_step_sites() -> dict[str, list[str]]:
+def _attestation_step_sites(document: dict[str, object] | None = None) -> dict[str, list[str]]:
     """Every attestation action as (job name, uses ref) pairs, grouped by job."""
     sites: dict[str, list[str]] = {}
-    for name, job in _jobs().items():
+    for name, job in _jobs(document).items():
         uses = [
             str(step.get("uses"))
             for step in _steps_of(job)
@@ -112,13 +114,16 @@ class TestPublishBoundaryTrust:
             for step in _steps_of(job):
                 env = step.get("env") or {}
                 assert isinstance(env, dict)
-                assert not any("PYPI" in key for key in env), (
-                    f"{path.name} job {name} step {step.get('name')!r} binds a PyPI token secret; "
+                bound = sorted(
+                    str(key) for key in env if any(m in str(key).upper() for m in _CREDENTIAL_MARKERS)
+                )
+                assert not bound, (
+                    f"{path.name} job {name} step {step.get('name')!r} binds a credential ({bound}); "
                     "publishing is OIDC-only"
                 )
-                assert "-z" not in str(step.get("run", "")) or "gh-action-pypi-publish" in str(
-                    step.get("uses", "")
-                ), f"{path.name} job {name} still carries an empty-token guard"
+                assert "-z" not in str(step.get("run", "")), (
+                    f"{path.name} job {name} still carries an empty-token guard"
+                )
 
     def test_publish_jobs_hold_the_oidc_grant(self) -> None:
         """Trusted publishing needs id-token: write, and only on the upload jobs."""
@@ -167,13 +172,18 @@ class TestPublishBoundaryTrust:
 
     def test_publish_job_holds_the_attestations_write_scope(self) -> None:
         """attestations: write is granted only where an attestation step signs."""
-        attesters = set(_attestation_step_sites())
-        for name, job in _jobs().items():
-            grant = _permission(job, "attestations")
-            if name in attesters:
-                assert grant == "write", f"{name} attests, so it needs attestations: write"
-            else:
-                assert grant != "write", f"{name} must not hold attestations: write"
+        checked: set[tuple[str, str]] = set()
+        for path in (RELEASE_WORKFLOW_PATH, WORKFLOW_PATH):
+            document = _workflow(path)
+            attesters = set(_attestation_step_sites(document))
+            for name, job in _jobs(document).items():
+                grant = _permission(job, "attestations")
+                if name in attesters:
+                    assert grant == "write", f"{path.name} {name} attests, so it needs attestations: write"
+                else:
+                    assert grant != "write", f"{path.name} {name} must not hold attestations: write"
+                checked.add((path.name, name))
+        assert ("ci.yml", "testpypi") in checked, "the TestPyPI publish job must be covered"
 
     def test_the_oidc_boundary_is_the_image_and_upload_boundary(self) -> None:
         """The image job signs the pushed image; the publish job signs its upload."""

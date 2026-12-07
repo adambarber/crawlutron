@@ -12,7 +12,7 @@ from scripts.release._common import roster as _release_matrix
 from tests.invariants._doc_source_scans import read_doc
 
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
-_ROSTER_ANCHOR = "cover every project the release matrix publishes:"
+_ROSTER_ANCHOR = "every project the release matrix publishes:"
 _BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
 
 
@@ -113,9 +113,9 @@ def _declared_names() -> tuple[str, ...]:
 
 
 def _documented_roster(text: str) -> tuple[str, ...]:
-    """The projects the runbook's token step names, from the one clause declaring them."""
+    """The projects the runbook's trusted-publisher step names, from the one clause declaring them."""
     matched = [block for block in text.split("\n\n") if _ROSTER_ANCHOR in " ".join(block.split())]
-    assert matched, "docs/RELEASE.md: the token step declares no project roster"
+    assert matched, "docs/RELEASE.md: the trusted-publisher step declares no project roster"
     clause = " ".join(matched[0].split()).split(_ROSTER_ANCHOR, 1)[1]
     return tuple(_BACKTICK_NAME.findall(clause.split(".", 1)[0]))
 
@@ -125,20 +125,20 @@ def _roster_offenders(text: str) -> list[str]:
     matrix = sorted(_matrix_names())
     documented = sorted(_documented_roster(text))
     offenders = [
-        f"docs/RELEASE.md: token step omits release-matrix project {name!r}"
+        f"docs/RELEASE.md: trusted-publisher step omits release-matrix project {name!r}"
         for name in sorted(set(matrix) - set(documented))
     ]
     offenders.extend(
-        f"docs/RELEASE.md: token step names {name!r}, which the release matrix does not publish"
+        f"docs/RELEASE.md: trusted-publisher step names {name!r}, which the release matrix does not publish"
         for name in sorted(set(documented) - set(matrix))
     )
     if not offenders and documented != matrix:
-        offenders.append(f"docs/RELEASE.md: token step repeats a project: {documented}")
+        offenders.append(f"docs/RELEASE.md: trusted-publisher step repeats a project: {documented}")
     return offenders
 
 
-def test_release_token_step_names_the_live_release_matrix():
-    """One account-scoped token must cover the roster the matrix publishes, not a hand list."""
+def test_release_trusted_publisher_step_names_the_live_release_matrix():
+    """One trusted publisher per project must cover the roster the matrix publishes, not a hand list."""
     declared = sorted(_declared_names())
     matrix = sorted(_matrix_names())
     assert declared == matrix, (
@@ -148,11 +148,10 @@ def test_release_token_step_names_the_live_release_matrix():
     assert not (failures := _roster_offenders(read_doc("docs/RELEASE.md"))), "; ".join(failures)
 
 
-def test_release_token_gate_bites_a_project_scoped_roster():
+def test_release_trusted_publisher_gate_bites_a_project_scoped_roster():
     """A roster missing a project and one inventing a project must both be named."""
     planted = (
-        "cover every project the release matrix publishes: `crawlutron`, `crawlutron-core`,\n"
-        "`crawlutron-bogus`.\n"
+        "every project the release matrix publishes: `crawlutron`, `crawlutron-core`,\n`crawlutron-bogus`.\n"
     )
     offenders = _roster_offenders(planted)
     assert any("omits release-matrix project 'crawlutron-admit'" in hit for hit in offenders), offenders

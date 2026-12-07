@@ -9,6 +9,8 @@ from tests.workflows._model import Job, PermissionLevel, PermissionScope, Step, 
 from tests.workflows._policy import Finding, RuleId
 
 _PUBLISH_ACTION = "gh-action-pypi-publish"
+#: Docker-action inputs that wire a credential through env, bypassing with.password.
+_ENV_CREDENTIAL_INPUTS = frozenset({"INPUT_PASSWORD", "INPUT_USERNAME"})
 # Actions whose sole purpose is restoring or saving a build cache.
 _CACHE_ACTIONS = (*CACHE_ENDPOINTS, "/actions/prepare")
 
@@ -43,6 +45,15 @@ def publish_trusted_only(workflow: Workflow, job: Job) -> Iterator[Finding]:
             job,
             publish,
             "publish step wires a password; trusted publishing must ride the job's OIDC grant",
+        )
+    wired = sorted(str(key) for key in publish.env if str(key).upper() in _ENV_CREDENTIAL_INPUTS)
+    if wired:
+        yield _finding(
+            workflow,
+            job,
+            publish,
+            f"publish step wires {', '.join(wired)} through env; "
+            "trusted publishing must ride the job's OIDC grant",
         )
     if job.permissions.get(PermissionScope.ID_TOKEN) != PermissionLevel.WRITE:
         yield _finding(

@@ -42,11 +42,11 @@ Called workflows need `id-token: write` in the caller's grant, so both
 pre-commit set is unchanged; coverage is CI-only measurement.
 
 On a green push to `main` only, `testpypi-build` builds the declared versions
-and stages the distributions; `testpypi` then publishes them with the
-repository's TestPyPI API token (`secrets.PYPI_TEST_API_TOKEN`, `testpypi`
-environment). Neither job needs OIDC, and the build job holds no credential at
-all, because a build backend executes arbitrary code. Repeated pushes reuse the
-same declared version and `skip-existing` makes the upload a no-op until
+and stages the distributions; `testpypi` then publishes them to TestPyPI with
+**Trusted Publishing** (`id-token: write`, the `testpypi` environment), signing
+PEP 740 attestations from that credential. The build job holds no credential
+at all, because a build backend executes arbitrary code. Repeated pushes reuse
+the same declared version and `skip-existing` makes the upload a no-op until
 release-please bumps it. TestPyPI is a rehearsal stage, not a distribution
 channel -- its dependency graph is stale and it has no SLA.
 
@@ -54,7 +54,7 @@ channel -- its dependency graph is stale and it has no SLA.
 
 `.github/workflows/release.yml` runs on a tag push or `workflow_dispatch` and
 publishes exactly one component per event. The pushed tag (or the explicit
-`workflow_dispatch tag` input) selects a single released component via
+`workflow_dispatch tag` input) selects a single released component:
 `scripts/release/emit_roster.py` resolves the roster from the tags at HEAD and
 selects a single released component via `scripts/release/_common.py`, which fails
 closed (returns nothing)
@@ -98,29 +98,28 @@ The same probe is runnable locally: `uv build --all-packages --out-dir dist` the
 
 ## One-time PyPI setup (owner)
 
-Publishing authenticates with **repository API tokens**: the `publish` job
-reads `secrets.PYPI_API_TOKEN` from the `pypi` environment, and `testpypi`
-reads `secrets.PYPI_TEST_API_TOKEN` from the `testpypi` environment. No job
-mints an OIDC credential and no PEP 740 attestation is signed, so
-`attestations` is pinned off rather than left at its default. The image job
-alone keeps `attestations: write` plus `id-token: write`, because it signs the
-SBOM attachment to the GHCR push.
+Publishing authenticates with **Trusted Publishing**: no PyPI API token is
+stored anywhere. The `publish` job holds `id-token: write` and runs in the
+`pypi` environment; `testpypi` in `ci.yml` holds the same grant in the
+`testpypi` environment. The upload action signs PEP 740 attestations from that
+credential (`attestations: true`). The `image` job keeps its own
+`attestations: write` plus `id-token: write`, because it signs the SBOM
+attachment to the GHCR push.
 
 Provisioning is two owner steps, and the second blocks the first tag that
 publishes the server:
 
-1. **One account-scoped token per index.** The publish steps read one secret
-   each — `secrets.PYPI_API_TOKEN` for the `pypi` environment and
-   `secrets.PYPI_TEST_API_TOKEN` for `testpypi` — never one token per
-   project. The token must be ACCOUNT-scoped and cover every project the
-   release matrix publishes: `crawlutron`, `crawlutron-core`,
-   `crawlutron-admit`, `crawlutron-extract`, `crawlutron-mcp-sdk`,
-   `crawlutron-rest`, `crawlutron-safe-url`, `crawlutron-sdk`,
-   `crawlutron-cli`, `crawlutron-mcp`, `crawlutron-api`. A project-scoped
-   token authenticates its own upload and 403s the other ten, because every
-   matrix entry authenticates as its own project. A missing token fails the
-   upload step with an authentication error before anything is published,
-   never a silent skip.
+1. **One trusted publisher per PyPI project.** On PyPI and TestPyPI, add a
+   GitHub trusted publisher to every project the release matrix publishes:
+   `crawlutron`, `crawlutron-core`, `crawlutron-admit`,
+   `crawlutron-extract`, `crawlutron-mcp-sdk`, `crawlutron-rest`,
+   `crawlutron-safe-url`, `crawlutron-sdk`, `crawlutron-cli`, `crawlutron-mcp`,
+   `crawlutron-api`. Each names the owner, the repository, the workflow file
+   (`release.yml` on PyPI, `ci.yml` on TestPyPI) and the environment (`pypi` /
+   `testpypi`). A project with no trusted publisher refuses the upload with an
+   authentication error before anything is published, never a silent skip. A
+   project that does not exist yet gets a pending publisher with the same
+   fields, so its first upload creates it.
 
 2. **Purge the old `crawlutron-mcp` project files before its `0.2.x` tag.**
    That PyPI project still holds the retired library's `0.6.x` releases while

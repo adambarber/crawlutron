@@ -13,13 +13,14 @@ _TOKEN = "${{ secrets.TOKEN }}"
 _LIVE = (("ci", "testpypi"), ("release", "publish"))
 
 
-def _publish(with_: dict[str, object] | None = None) -> Step:
+def _publish(with_: dict[str, object] | None = None, env: dict[str, object] | None = None) -> Step:
     return Step.create(
         {
             "name": "Publish",
             "line": 130,
             "uses": f"pypa/gh-action-pypi-publish@{_PIN}",
             "with": {"packages-dir": "dist/"} if with_ is None else with_,
+            "env": env or {},
         }
     )
 
@@ -57,6 +58,30 @@ def _findings(**fields: object) -> list[Finding]:
 def _findings_with(with_: dict[str, object], **fields: object) -> list[Finding]:
     job = _job(_publish(with_), **fields)
     return list(publish_trusted_only(_workflow(job), job))
+
+
+def _findings_with_env(env: dict[str, object], **fields: object) -> list[Finding]:
+    job = _job(_publish(env=env), **fields)
+    return list(publish_trusted_only(_workflow(job), job))
+
+
+_GRANTED = {"contents": "read", "id-token": "write"}
+
+
+@pytest.mark.parametrize("key", ["INPUT_PASSWORD", "INPUT_USERNAME"])
+def test_an_env_wired_credential_is_named(key: str) -> None:
+    """Docker-action inputs arrive as env: a token with no with.password still counts."""
+    findings = _findings_with_env({key: _TOKEN}, permissions=_GRANTED)
+    assert findings, f"{key} wired a credential and the rule stayed quiet"
+    assert findings[0].rule == "publish-trusted-only"
+    assert key in findings[0].message
+    assert "release.yml:130" in findings[0].message
+
+
+def test_an_unrelated_env_is_quiet() -> None:
+    """The refusal is the credential inputs, not every env key: the boundary is exact."""
+    findings = _findings_with_env({"ACTIONS_STEP_DEBUG": "true"}, permissions=_GRANTED)
+    assert findings == []
 
 
 @pytest.mark.parametrize(
