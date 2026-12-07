@@ -4,9 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    field_validator,
+)
 
 VERDICTS: Final[frozenset[str]] = frozenset({"APPROVE", "REQUEST_CHANGES"})
 SEVERITIES: Final[frozenset[str]] = frozenset({"P0", "P1", "P2", "P3"})
@@ -49,36 +57,8 @@ class ProbeResultRecord(BaseModel):
     stderr_sha256: Sha256
 
 
-def probe_name(record: ProbeResultRecord) -> str:
-    return record.name
-
-
-def probe_argv(record: ProbeResultRecord) -> list[str]:
-    return record.argv
-
-
 def probe_exit_code(record: ProbeResultRecord) -> int:
     return record.exit_code
-
-
-def probe_duration_ms(record: ProbeResultRecord) -> int:
-    return record.duration_ms
-
-
-def probe_stdout_path(record: ProbeResultRecord) -> str:
-    return record.stdout_path
-
-
-def probe_stderr_path(record: ProbeResultRecord) -> str:
-    return record.stderr_path
-
-
-def probe_stdout_sha256(record: ProbeResultRecord) -> str:
-    return record.stdout_sha256
-
-
-def probe_stderr_sha256(record: ProbeResultRecord) -> str:
-    return record.stderr_sha256
 
 
 class StructuralDiffData(BaseModel):
@@ -119,31 +99,48 @@ class InvariantsData(BaseModel):
     tests: list[str]
 
 
-_PROBE_DATA_MODELS: Final[dict[str, type[BaseModel]]] = {
-    "structural-diff": StructuralDiffData,
-    "ci-gates": CiGatesData,
-    "invariants": InvariantsData,
-}
-
-
-class ProbeArtifact(BaseModel):
-    """One structured probe artifact."""
+class StructuralDiffArtifact(BaseModel):
+    """The structural-diff probe artifact, tagged by its name."""
 
     model_config = _STRICT
 
-    name: str
+    name: Literal["structural-diff"]
     result: ProbeResultRecord
-    data: dict[str, object]
+    data: StructuralDiffData
 
-    @field_validator("data")
-    @classmethod
-    def _data_matches_name(cls, data: dict[str, object], info) -> dict[str, object]:
-        name = info.data.get("name")
-        model = _PROBE_DATA_MODELS.get(name) if isinstance(name, str) else None
-        if model is None:
-            raise ValueError(f"unknown probe artifact name: {name!r}")
-        model.model_validate(data)
-        return data
+
+class CiGatesArtifact(BaseModel):
+    """The ci-gates probe artifact, tagged by its name."""
+
+    model_config = _STRICT
+
+    name: Literal["ci-gates"]
+    result: ProbeResultRecord
+    data: CiGatesData
+
+
+class InvariantsArtifact(BaseModel):
+    """The invariants probe artifact, tagged by its name."""
+
+    model_config = _STRICT
+
+    name: Literal["invariants"]
+    result: ProbeResultRecord
+    data: InvariantsData
+
+
+type ProbeArtifact = Annotated[
+    StructuralDiffArtifact | CiGatesArtifact | InvariantsArtifact,
+    Field(discriminator="name"),
+]
+PROBE_ARTIFACT_ADAPTER: Final[TypeAdapter[ProbeArtifact]] = TypeAdapter(ProbeArtifact)
+
+
+def structural_changed_files(artifact: ProbeArtifact | None) -> tuple[str, ...]:
+    """Read the changed-file list from a structural-diff artifact, else nothing."""
+    if not isinstance(artifact, StructuralDiffArtifact):
+        return ()
+    return tuple(artifact.data.changed_files)
 
 
 class VerdictFinding(BaseModel):

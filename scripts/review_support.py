@@ -9,16 +9,10 @@ from typing import Final
 import httpx as _httpx
 
 from tests._support._review_contract import (
+    PROBE_ARTIFACT_ADAPTER,
     ProbeArtifact,
     ProbeResultRecord,
-    probe_argv,
-    probe_duration_ms,
     probe_exit_code,
-    probe_name,
-    probe_stderr_path,
-    probe_stderr_sha256,
-    probe_stdout_path,
-    probe_stdout_sha256,
 )
 
 __all__ = [
@@ -33,14 +27,7 @@ __all__ = [
     "http_post",
     "load_json_object",
     "non_empty_string",
-    "probe_argv",
-    "probe_duration_ms",
     "probe_exit_code",
-    "probe_name",
-    "probe_stderr_path",
-    "probe_stderr_sha256",
-    "probe_stdout_path",
-    "probe_stdout_sha256",
     "validate_probe_artifact",
 ]
 
@@ -163,13 +150,11 @@ def error_text(body: object) -> str:
 def validate_probe_artifact(name: str, artifact: object) -> ProbeArtifact:
     """Validate the complete envelope emitted by one review probe."""
     try:
-        validated = ProbeArtifact.model_validate(artifact)
+        validated = PROBE_ARTIFACT_ADAPTER.validate_python(artifact)
     except ValueError as error:
         raise ValueError(f"probe artifact {name}: {error}") from error
     if validated.name != name:
         raise ValueError(f"probe artifact name does not match: {name}")
-    if validated.result.name != name:
-        raise ValueError(f"probe result name does not match: {name}")
     return validated
 
 

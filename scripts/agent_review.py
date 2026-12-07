@@ -27,6 +27,7 @@ else:
 from tests._support._review_contract import (
     ProbeArtifact,
     Verdict,
+    structural_changed_files,
 )
 
 NVIDIA_CHAT_URL: Final[str] = "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -163,17 +164,11 @@ def _load_probe_artifacts(
 def _artifact_payload(
     artifacts: dict[str, ProbeArtifact],
 ) -> dict[str, object]:
-    return {name: artifact.data for name, artifact in artifacts.items()}
+    return {name: artifact.data.model_dump(mode="json") for name, artifact in artifacts.items()}
 
 
 def _changed_files(artifacts: dict[str, ProbeArtifact]) -> tuple[str, ...]:
-    diff = artifacts.get("structural-diff")
-    if diff is None:
-        return ()
-    paths = diff.data.get("changed_files")
-    if not isinstance(paths, list):
-        return ()
-    return tuple(path for path in paths if isinstance(path, str))
+    return structural_changed_files(artifacts.get("structural-diff"))
 
 
 def _prompt_text(agent: _registry.AgentDefinition) -> str:

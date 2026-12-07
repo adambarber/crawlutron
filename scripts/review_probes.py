@@ -28,7 +28,18 @@ else:
         import review_support as _support
 
 from scripts.git_files import run_git
-from tests._support._review_contract import ProbeArtifact, ProbeResultRecord, probe_exit_code
+from tests._support._review_contract import (
+    CiGatesArtifact,
+    CiGatesData,
+    InvariantsArtifact,
+    InvariantsData,
+    ProbeArtifact,
+    ProbeResultRecord,
+    StructuralDiffArtifact,
+    StructuralDiffData,
+    probe_exit_code,
+    structural_changed_files,
+)
 
 SHA_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _REPOSITORY_SEGMENT: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_.-]+")
@@ -145,13 +156,13 @@ def probe_structural_diff(base_sha: str, head_sha: str, output_path: Path) -> Pr
     succeeded = probe_exit_code(result) == 0
     changed = _changed_files(base_sha, head_sha) if succeeded else []
     diff = stdout_path.read_text(encoding="utf-8") if succeeded else ""
-    data: dict[str, object] = {
-        "base_sha": base_sha,
-        "head_sha": head_sha,
-        "changed_files": changed,
-        "diff": diff,
-    }
-    artifact = ProbeArtifact(name="structural-diff", result=result, data=data)
+    data = StructuralDiffData(
+        base_sha=base_sha,
+        head_sha=head_sha,
+        changed_files=changed,
+        diff=diff,
+    )
+    artifact = StructuralDiffArtifact(name="structural-diff", result=result, data=data)
     _write_artifact(output_path, artifact)
     return artifact
 
@@ -198,8 +209,8 @@ def probe_ci_gates(run_id: str, output_path: Path) -> ProbeArtifact:
                 "conclusion": raw_job.get("conclusion"),
                 "status": raw_job.get("status"),
             }
-    data: dict[str, object] = {"run_id": run_id, "gates": gates}
-    artifact = ProbeArtifact(name="ci-gates", result=result, data=data)
+    data = CiGatesData(run_id=run_id, gates=gates)
+    artifact = CiGatesArtifact(name="ci-gates", result=result, data=data)
     _write_artifact(output_path, artifact)
     return artifact
 
@@ -209,11 +220,8 @@ def probe_invariants(output_path: Path) -> ProbeArtifact:
     stdout_path, stderr_path = _artifact_paths(output_path)
     argv = (sys.executable, "-m", "pytest", *INVARIANT_TESTS, "-q", "--tb=line", "-x")
     result = _run_command("invariants", argv, stdout_path, stderr_path)
-    data: dict[str, object] = {
-        "passed": probe_exit_code(result) == 0,
-        "tests": list(INVARIANT_TESTS),
-    }
-    artifact = ProbeArtifact(name="invariants", result=result, data=data)
+    data = InvariantsData(passed=probe_exit_code(result) == 0, tests=list(INVARIANT_TESTS))
+    artifact = InvariantsArtifact(name="invariants", result=result, data=data)
     _write_artifact(output_path, artifact)
     return artifact
 
@@ -242,14 +250,6 @@ def _run_probe(
     raise ValueError(f"unsupported probe command {probe.command!r}")
 
 
-def _changed_paths(artifact: ProbeArtifact) -> tuple[str, ...]:
-    """Read changed paths from a structural-diff artifact."""
-    value = artifact.data.get("changed_files")
-    if not isinstance(value, list):
-        return ()
-    return tuple(path for path in value if isinstance(path, str))
-
-
 def run_registered_probes(
     registry: _registry.ReviewRegistry,
     output_dir: Path,
@@ -260,7 +260,7 @@ def run_registered_probes(
     """Run the routed agent's registered probe allowlist."""
     output_dir.mkdir(parents=True, exist_ok=True)
     structural = probe_structural_diff(base_sha, head_sha, output_dir / "structural-diff.json")
-    agent = _registry.select_agent(registry, _changed_paths(structural))
+    agent = _registry.select_agent(registry, structural_changed_files(structural))
     artifacts = [structural]
     for probe_name in agent.probes:
         if probe_name == "structural-diff":

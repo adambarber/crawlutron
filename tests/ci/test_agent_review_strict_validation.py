@@ -132,15 +132,17 @@ def test_structural_diff_data_with_the_wrong_shape_is_refused(data: object) -> N
 
 
 def test_structural_diff_data_with_the_right_shape_is_accepted() -> None:
-    """A complete structural-diff payload validates."""
+    """A complete structural-diff payload validates into the typed variant."""
     from scripts.review_support import validate_probe_artifact
+    from tests._support._review_contract import StructuralDiffArtifact
 
     artifact = _artifact(
         "structural-diff",
         {"base_sha": "a" * 40, "head_sha": "b" * 40, "changed_files": ["x.py"], "diff": "d"},
     )
     validated = validate_probe_artifact("structural-diff", artifact)
-    assert validated.data["changed_files"] == ["x.py"]
+    assert isinstance(validated, StructuralDiffArtifact)
+    assert validated.data.changed_files == ["x.py"]
 
 
 @pytest.mark.parametrize(
@@ -177,15 +179,17 @@ def test_ci_gates_data_with_the_wrong_shape_is_refused(data: object) -> None:
 
 
 def test_ci_gates_data_with_the_right_shape_is_accepted() -> None:
-    """A complete ci-gates payload validates."""
+    """A complete ci-gates payload validates into the typed variant."""
     from scripts.review_support import validate_probe_artifact
+    from tests._support._review_contract import CiGatesArtifact
 
     artifact = _artifact(
         "ci-gates",
         {"run_id": "42", "gates": {"CI": {"conclusion": "success", "status": "completed"}}},
     )
     validated = validate_probe_artifact("ci-gates", artifact)
-    assert validated.data["run_id"] == "42"
+    assert isinstance(validated, CiGatesArtifact)
+    assert validated.data.run_id == "42"
 
 
 def test_a_probe_artifact_with_an_unknown_name_is_refused() -> None:
@@ -194,6 +198,58 @@ def test_a_probe_artifact_with_an_unknown_name_is_refused() -> None:
 
     with pytest.raises(ValueError):
         validate_probe_artifact("mystery-probe", _artifact("mystery-probe", {}))
+
+
+def test_an_unknown_artifact_name_is_refused_by_its_tag_not_its_body() -> None:
+    """RED: a name outside the union. QUIET: every real probe shape renders.
+    DISTINGUISH: unknown-name names the expected tags; malformed-body names a
+    missing field, and the two messages never cross.
+    """
+    from scripts.review_support import validate_probe_artifact
+
+    with pytest.raises(ValueError) as unknown:
+        validate_probe_artifact("mystery-probe", _artifact("mystery-probe", {}))
+    unknown_message = str(unknown.value)
+    assert "expected tags" in unknown_message
+    assert "mystery-probe" in unknown_message
+    assert "Field required" not in unknown_message
+
+    malformed_artifact = _artifact("structural-diff", {"changed_files": []})
+    with pytest.raises(ValueError) as malformed:
+        validate_probe_artifact("structural-diff", malformed_artifact)
+    malformed_message = str(malformed.value)
+    assert "Field required" in malformed_message
+    assert "expected tags" not in malformed_message
+    assert malformed_message != unknown_message
+
+
+def test_an_artifact_filed_under_another_probes_name_is_refused() -> None:
+    """A payload's tag must equal the probe slot it was loaded from."""
+    from scripts.review_support import validate_probe_artifact
+
+    ci_payload = _artifact("ci-gates", {"run_id": "42", "gates": {}})
+    with pytest.raises(ValueError, match="name does not match"):
+        validate_probe_artifact("invariants", ci_payload)
+
+
+def _blank_payload(kind: str) -> None:
+    """Validate one payload whose named field holds only spaces."""
+    from scripts.review_support import as_probe_result_record
+
+    blank = "   "
+    if kind == "stdout_path":
+        as_probe_result_record(_probe_result(stdout_path=blank), "probe")
+    elif kind == "summary":
+        _validate(_verdict_payload(summary=blank))
+    else:
+        _validate(_verdict_payload(findings=[_finding(**{kind: blank})]))
+
+
+@pytest.mark.parametrize("kind", ["file", "rule", "summary", "stdout_path"])
+def test_every_whitespace_only_field_is_refused(kind: str) -> None:
+    """A whitespace-only value clears the length floor but names nothing."""
+    with pytest.raises(ValueError, match="non-empty string"):
+        _blank_payload(kind)
 
 
 @pytest.mark.parametrize(

@@ -91,18 +91,8 @@ def test_probe_result_record_has_exactly_eight_keys() -> None:
     }
 
 
-def test_probe_result_record_accessors_return_correct_types() -> None:
-    from scripts.review_support import (
-        ProbeResultRecord,
-        probe_argv,
-        probe_duration_ms,
-        probe_exit_code,
-        probe_name,
-        probe_stderr_path,
-        probe_stderr_sha256,
-        probe_stdout_path,
-        probe_stdout_sha256,
-    )
+def test_probe_exit_code_reads_the_recorded_status() -> None:
+    from scripts.review_support import ProbeResultRecord, probe_exit_code
 
     record = ProbeResultRecord(
         name="test-probe",
@@ -114,14 +104,7 @@ def test_probe_result_record_accessors_return_correct_types() -> None:
         stdout_sha256="a" * 64,
         stderr_sha256="b" * 64,
     )
-    assert probe_name(record) == "test-probe"
-    assert probe_argv(record) == ["probe", "test-probe"]
     assert probe_exit_code(record) == 0
-    assert probe_duration_ms(record) == 42
-    assert probe_stdout_path(record) == "test.stdout.txt"
-    assert probe_stderr_path(record) == "test.stderr.txt"
-    assert probe_stdout_sha256(record) == "a" * 64
-    assert probe_stderr_sha256(record) == "b" * 64
 
 
 def test_probe_result_record_accessors_validate_input() -> None:
@@ -203,7 +186,7 @@ def test_validate_probe_artifact_enforces_exact_eight_keys() -> None:
 
 def test_structural_probe_records_diff_and_output_hashes(tmp_path: Path) -> None:
     from scripts.review_probes import probe_structural_diff
-    from scripts.review_support import probe_exit_code, probe_stdout_sha256
+    from scripts.review_support import probe_exit_code
 
     head = subprocess.run(
         [require_executable("git"), "rev-parse", "HEAD"],
@@ -216,7 +199,6 @@ def test_structural_probe_records_diff_and_output_hashes(tmp_path: Path) -> None
     result = probe_structural_diff(head, head, output_path)
     assert result.name == "structural-diff"
     assert probe_exit_code(result.result) == 0
-    assert probe_stdout_sha256(result.result)
     artifact = _mapping(json.loads(output_path.read_text(encoding="utf-8")))
     data = _mapping(artifact.get("data"))
     assert data.get("base_sha") == head
