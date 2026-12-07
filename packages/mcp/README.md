@@ -1,7 +1,8 @@
-# crawlutron-mcp
+# crawlutron-mcp-sdk
 
 MCP protocol and handler library for crawlutron’s Model Context Protocol
-(MCP 2026-07-28) surface.
+(MCP 2026-07-28) surface. The distribution is `crawlutron-mcp-sdk`; the import
+name stays `crawlutron_mcp`.
 
 This package provides protocol types, request validation, the tool registry,
 and JSON-RPC request handling used by the crawlutron REST service's stateless

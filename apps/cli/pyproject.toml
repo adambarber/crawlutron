@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "crawlutron-cli-app"
+name = "crawlutron-cli"
 version = "0.2.0"
-description = "The Crawlutron CLI app: owns the crawl console script"
+description = "The Crawlutron CLI app: owns the crawlutron console script"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -15,13 +15,13 @@ dependencies = [
     # The CLI is a thin HTTP client for the service; it imports httpx directly
     # rather than borrowing the SDK's copy, so the pin is declared here.
     "httpx==0.28.1",
-    # The `crawl up` door and DEFAULT_BASE_URL live in core's deployment module.
+    # The `crawlutron up` door and DEFAULT_BASE_URL live in core's deployment module.
     "crawlutron-core>=0.6.0",
 ]
 
 [project.scripts]
-# The `crawl` command line: a thin client forwarding to the running service.
-crawl = "crawlutron_cli.__main__:main"
+# The `crawlutron` command line: a thin client forwarding to the running service.
+crawlutron = "crawlutron_cli.__main__:main"
 
 [tool.uv.sources]
 crawlutron-core = { workspace = true }

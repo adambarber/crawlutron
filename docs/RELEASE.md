@@ -42,12 +42,13 @@ Called workflows need `id-token: write` in the caller's grant, so both
 pre-commit set is unchanged; coverage is CI-only measurement.
 
 On a green push to `main` only, `testpypi-build` builds the declared versions
-and stages the distributions; `testpypi` then publishes them with trusted
-publishing from a minimal OIDC job. The build job has no `id-token`, because a
-build backend executes arbitrary code. Repeated pushes reuse the same declared
-version and `skip-existing` makes the upload a no-op until release-please bumps
-it. TestPyPI is a rehearsal stage, not a distribution channel -- its dependency
-graph is stale and it has no SLA.
+and stages the distributions; `testpypi` then publishes them with the
+repository's TestPyPI API token (`secrets.PYPI_TEST_API_TOKEN`, `testpypi`
+environment). Neither job needs OIDC, and the build job holds no credential at
+all, because a build backend executes arbitrary code. Repeated pushes reuse the
+same declared version and `skip-existing` makes the upload a no-op until
+release-please bumps it. TestPyPI is a rehearsal stage, not a distribution
+channel -- its dependency graph is stale and it has no SLA.
 
 ## What CI does with the tags
 
@@ -95,18 +96,18 @@ The same probe is runnable locally: `uv build --all-packages --out-dir dist` the
 
 ## One-time PyPI setup (owner)
 
-Publishing uses **trusted publishing** (OIDC) only: the workflow identity is
-the credential. There is no long-lived PyPI credential in this repository.
+Publishing authenticates with **repository API tokens**: the `publish` job
+reads `secrets.PYPI_API_TOKEN` from the `pypi` environment, and `testpypi`
+reads `secrets.PYPI_TEST_API_TOKEN` from the `testpypi` environment. No job
+mints an OIDC credential and no PEP 740 attestation is signed, so
+`attestations` is pinned off rather than left at its default. The image job
+alone keeps `attestations: write` plus `id-token: write`, because it signs the
+SBOM attachment to the GHCR push.
 
-Each project needs one trusted publisher configured on pypi.org. Pending
-publishers are deduplicated on the workflow identity and bound to one project
-name, consumed by that name's first upload. Register one, release, register the
-next: owner `adambarber`, repository `crawlutron`, workflow `release.yml`,
-environment `pypi`.
-
-The dev-build path needs a second registration on **test.pypi.org** for every
-project: same owner and repository, workflow `ci.yml`, environment `testpypi`.
-That environment has no required reviewers; `pypi` keeps its reviewer gate.
+Each project needs its token provisioned as an environment secret: a PyPI API
+token scoped to the project in the `pypi` environment, and a TestPyPI token in
+`testpypi`. A missing token fails the upload step with an authentication error
+before anything is published, never a silent skip.
 
 The `pypi` environment requires a reviewer, so no release publishes without a
 human click.

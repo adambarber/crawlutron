@@ -9,15 +9,15 @@ members = ["packages/*", "apps/*"]
 # Resolve the member wheels from the workspace, never PyPI: their versions are
 # git-derived at build time and each lives in this repository.
 crawlutron-admit = { workspace = true }
-crawlutron-cli-app = { workspace = true }
+crawlutron-api = { workspace = true }
+crawlutron-cli = { workspace = true }
 crawlutron-core = { workspace = true }
 crawlutron-extract = { workspace = true }
 crawlutron-mcp = { workspace = true }
-crawlutron-mcp-app = { workspace = true }
+crawlutron-mcp-sdk = { workspace = true }
 crawlutron-rest = { workspace = true }
 crawlutron-safe-url = { workspace = true }
 crawlutron-sdk = { workspace = true }
-crawlutron-service-app = { workspace = true }
 
 [project]
 name = "crawlutron"
@@ -58,7 +58,7 @@ dependencies = [
     "crawlutron-admit>=0.2.0",
     "crawlutron-core>=0.6.0",
     "crawlutron-extract>=0.6.0",
-    "crawlutron-mcp>=0.6.0",
+    "crawlutron-mcp-sdk>=0.6.0",
     "crawlutron-rest>=0.6.0",
     "crawlutron-sdk>=0.6.0",
     # The public-suffix dataset is safe-url's optional extra; the crawler wants
@@ -66,9 +66,9 @@ dependencies = [
     "crawlutron-safe-url>=0.6.0",
     # The apps/* members join the same closure: a bare `uv sync` installs them
     # (empty wheels until Stage 2 moves code), keeping the members-only pattern.
-    "crawlutron-cli-app>=0.2.0",
-    "crawlutron-mcp-app>=0.2.0",
-    "crawlutron-service-app>=0.2.0",
+    "crawlutron-api>=0.2.0",
+    "crawlutron-cli>=0.2.0",
+    "crawlutron-mcp>=0.2.0",
 ]
 
 [project.optional-dependencies]

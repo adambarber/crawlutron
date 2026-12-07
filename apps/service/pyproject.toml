@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "crawlutron-service-app"
+name = "crawlutron-api"
 version = "0.2.0"
 description = "The Crawlutron service app: owns the Dockerfile and the running container"
 readme = "README.md"

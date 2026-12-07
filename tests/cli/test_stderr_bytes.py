@@ -170,7 +170,7 @@ def test_a_bufferless_stdout_reports_one_line_and_exits_five(monkeypatch):
     code = _run([DEFAULT_URL], 200, b'{"request_id":"r1"}')
     sys.stderr.flush()
     assert code == EXIT_NO_BYTE_SINK == 5
-    assert raw.getvalue() == b"crawl: cannot write service bytes: stdout has no byte buffer\n"
+    assert raw.getvalue() == b"crawlutron: cannot write service bytes: stdout has no byte buffer\n"
 
 
 def test_a_bufferless_stderr_reports_a_transport_failure_in_one_line(monkeypatch):
@@ -251,7 +251,7 @@ def test_an_unexpected_failure_exits_internal_and_never_borrows_partial(monkeypa
     assert _run_transport(httpx.MockTransport(_crash)) == EXIT_INTERNAL == 70
     sys.stderr.flush()
     written = raw.getvalue().decode("ascii")
-    assert written.startswith("crawl: internal error: RuntimeError: "), written
+    assert written.startswith("crawlutron: internal error: RuntimeError: "), written
     assert "[REDACTED]" in written, written
     assert "hunter2" not in written and "s3cret" not in written, written
     assert "Traceback" not in written
@@ -274,9 +274,9 @@ def test_the_help_text_is_pinned_word_for_word_on_the_error_stream(monkeypatch):
     assert main([]) == EXIT_USAGE
     sys.stderr.flush()
     assert raw.getvalue() == (
-        b"usage: crawl <url> [options]\n"
-        b"       crawl up --image IMAGE --tag TAG\n"
-        b"       crawl service up --image IMAGE --tag TAG\n"
+        b"usage: crawlutron <url> [options]\n"
+        b"       crawlutron up --image IMAGE --tag TAG\n"
+        b"       crawlutron service up --image IMAGE --tag TAG\n"
         b"exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
         b"       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
         b"       5 stdout cannot\n"
@@ -289,7 +289,7 @@ def test_the_help_text_survives_a_text_only_error_sink(monkeypatch):
     sink = io.StringIO()
     monkeypatch.setattr(sys, "stderr", sink)
     assert main([]) == EXIT_USAGE
-    assert sink.getvalue().startswith("usage: crawl <url> [options]\n")
+    assert sink.getvalue().startswith("usage: crawlutron <url> [options]\n")
 
 
 def test_the_help_table_names_every_documented_exit_code(monkeypatch):

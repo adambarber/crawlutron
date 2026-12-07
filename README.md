@@ -597,7 +597,7 @@ with `422`.
 
 ```
 .  # repository root (clone of crawlutron)
-├── apps/cli/src/crawlutron_cli/  # the crawl console script: thin HTTP client for the service
+├── apps/cli/src/crawlutron_cli/  # the crawlutron command line: thin HTTP client for the service
 ├── apps/mcp/src/crawlutron_mcp_app/  # the MCP app wheel: stdio server, client of the service
 ├── apps/service/src/crawlutron_service/  # the crawlutron-service entrypoint: how the service runs
 ├── packages/core/src/crawlutron/  # core engine: admission kernel, models, transport, storage, service

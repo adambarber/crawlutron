@@ -1,12 +1,13 @@
 name: Release
 
-# TOP-LEVEL, not reusable: PyPI trusted publishing rejects OIDC from inside a
-# called workflow, so the job invoking pypi-publish must live here, and the
-# trusted publisher on PyPI stays registered against release.yml. Everything
-# gate-shaped is reused instead: the first job calls ci.yml, so the gates run
-# on the exact tagged commit inside THIS run and `needs` is the gate. That is
-# the whole replacement for workflow_run -- no cross-run conclusion lookup,
-# no polling, no dangerous trigger.
+# TOP-LEVEL, not reusable: publishing authenticates with the repository's
+# PyPI API token, and no signed attestation is minted, so nothing here needs
+# OIDC. Keeping the job beside the `needs: ci` gate is what makes the tagged
+# commit's gates the admission control. Everything gate-shaped is reused
+# instead: the first job calls ci.yml, so the gates run on the exact tagged
+# commit inside THIS run and `needs` is the gate. That is the whole replacement
+# for workflow_run -- no cross-run conclusion lookup, no polling, no dangerous
+# trigger.
 #
 # Two entry points:
 #   - push of a v* tag, created by the release App token;
@@ -23,15 +24,15 @@ on:
       - "v*"
       - "crawlutron-v*"
       - "crawlutron-admit-v*"
-      - "crawlutron-cli-app-v*"
+      - "crawlutron-api-v*"
+      - "crawlutron-cli-v*"
       - "crawlutron-core-v*"
       - "crawlutron-extract-v*"
+      - "crawlutron-mcp-sdk-v*"
       - "crawlutron-mcp-v*"
-      - "crawlutron-mcp-app-v*"
       - "crawlutron-rest-v*"
       - "crawlutron-safe-url-v*"
       - "crawlutron-sdk-v*"
-      - "crawlutron-service-app-v*"
   workflow_dispatch:
     inputs:
       tag:
@@ -150,9 +151,6 @@ jobs:
     environment: pypi
     permissions:
       contents: read
-      # PEP 740 attestations are signed here, where the OIDC credential lives.
-      attestations: write
-      id-token: write
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -164,20 +162,17 @@ jobs:
         with:
           name: dist-${{ matrix.package.selector }}
           path: dist/
-      - name: Publish to PyPI (trusted publishing, OIDC only)
+      - name: Publish to PyPI (repository API token)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
           # A partial upload is resumed, never repeated: file hashes are
           # immutable, so an existing file is the same file.
           skip-existing: true
-          # PEP 740 attestations (default since v1.11); pinned explicitly so
-          # the capability cannot silently regress.
-          attestations: true
-      - name: Attest the published distributions
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*
+          # No PEP 740 attestation: the job holds no OIDC credential to sign
+          # one, so the capability is pinned OFF rather than left to its default.
+          attestations: false
+          password: ${{ secrets.PYPI_API_TOKEN }}
 
   install-graph:
     name: Verify ${{ matrix.package.name }} resolves from the published index

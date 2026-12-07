@@ -39,14 +39,17 @@ def test_the_workspace_manifest_declares_the_apps_split() -> None:
 
 
 def test_every_app_member_is_named_and_versioned() -> None:
-    """Every app member is a manifest with a static name and version."""
+    """Every app member is a manifest with a static, uniquely named distribution."""
+    names: list[str] = []
     for app in _APPS:
         directory = REPO_ROOT / app
         assert (directory / "pyproject.toml").is_file(), f"{app}/pyproject.toml is missing"
         project = workspace_project(directory)
-        leaf = app.split("/")[-1]
-        assert project.get("name") == f"crawlutron-{leaf}-app", f"{app} must be named crawlutron-{leaf}-app"
+        name = str(project.get("name", ""))
+        assert name.startswith("crawlutron-"), f"{app} is named {name!r}, outside the crawlutron family"
         assert isinstance(project.get("version"), str), f"{app} declares no version"
+        names.append(name)
+    assert len(names) == len(set(names)), f"two app members declare one distribution: {sorted(names)}"
 
 
 def test_every_app_member_is_classified_by_its_own_manifest() -> None:

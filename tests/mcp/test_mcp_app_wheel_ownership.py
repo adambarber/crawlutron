@@ -9,7 +9,7 @@ from tests._walk_primitives import discovered_files, import_roots
 from tests.chokepoint_paths import REPO_ROOT
 
 APP_DIR = REPO_ROOT / "apps/mcp"
-DISTRIBUTION = "crawlutron-mcp-app"
+DISTRIBUTION = "crawlutron-mcp"
 IMPORT_NAME = "crawlutron_mcp_app"
 SCRIPT = "crawlutron-mcp"
 EXPECTED_TARGET = "crawlutron_mcp_app.__main__:main"

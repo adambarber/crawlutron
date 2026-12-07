@@ -20,7 +20,7 @@ from crawlutron_sdk.wire import Endpoint
 __all__ = ["HttpServiceTransport"]
 
 #: The app's identity on the wire; the version is the installed wheel's, never a literal.
-_CLIENT_NAME = "crawlutron-mcp-app"
+_CLIENT_NAME = "crawlutron-mcp"
 _CLIENT_VERSION = importlib.metadata.version(_CLIENT_NAME)
 
 #: A stateless relay sends one request per body; the id is its own and echoed back.
