@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from crawlutron_rest.api.router_identity import router_module
 from crawlutron_rest.api.router_registry import ROUTER_MODULES
 from tests._app_factory import service_app
+from tests.invariants._route_layer_helpers import _mounted_router_copies
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
@@ -46,16 +47,6 @@ def _mounted_routers() -> list[tuple[str, int]]:
         module = _router_module(inner)
         routers[module] = routers.get(module, 0) + 1
     return sorted(routers.items())
-
-
-def _mounted_router_copies() -> list[tuple[str, object]]:
-    """Every mounted route's (identity module, backing router object), with repeats."""
-    app = service_app()
-    return [
-        (_router_module(inner), inner)
-        for route in app.router.routes
-        if (inner := getattr(route, "original_router", None)) is not None
-    ]
 
 
 def test_every_mounted_router_is_accounted_for():
