@@ -8,22 +8,44 @@
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/adambarber/crawlutron/badge)](https://securityscorecards.dev/viewer/?uri=github.com/adambarber/crawlutron)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16937/badge)](https://www.bestpractices.dev/projects/16937)
 
-[Quickstart](#quickstart--first-crawl-in-30-seconds) · [What it does](#what-it-does) · [The family](#the-family) · [Security posture](#security-posture) · [Endpoints](#endpoints) · [Configuration](#configuration) · [Testing](#testing)
+[Quickstart](#quickstart--first-crawl-in-30-seconds) · [Why crawlutron](#why-crawlutron) · [What you get](#what-you-get) · [Trust boundary](#trust-boundary) · [Endpoints](#endpoints) · [Configuration](#configuration) · [Testing](#testing)
 
-One self-hosted service that turns URLs into bounded, classified crawl results:
-policy-driven fetching, headless rendering in a real Firefox, deterministic
-extraction, and one machine-readable contract, behind a per-caller security
-boundary that you own.
+**A self-hosted, policy-driven web crawler for teams that need the results, the
+reasons for them, and the egress — all in their own hands.**
 
-It refuses instead of working around. No CAPTCHA solving, no proxy rotation, no
-identity injection, and no continuing past an explicit denial: every terminal
-outcome comes back as a classification the caller can branch on, and SSRF is
-architecture rather than an add-on (`docs/architecture-ssrf.md`).
+Point it at public URLs and it returns bounded, classified crawl results:
+policy-driven fetching, rendering in a real Firefox when a page needs it,
+deterministic text extraction, and one machine-readable contract, behind a
+per-caller security boundary you own.
+
+It runs on a simple principle: when a site says no, crawlutron records exactly
+what happened and hands it back. Every terminal outcome is a classification the
+caller can branch on — not a retry in disguise.
+
+## Why crawlutron
+
+- **It refuses instead of working around.** No CAPTCHA solving, no proxy
+  rotation, no identity injection, and no continuing past an explicit denial.
+  Presenting a browser-shaped client where a site rejects plain HTTP is a
+  declared strategy, not a trick — and a blocked outcome is reported as a
+  classification, never disguised as data. If your crawler has to survive a
+  security review, this is the property that decides it.
+- **SSRF is architecture, not an add-on.** Every egress target is classified,
+  fresh-resolved, IP-pinned, and re-validated per hop and per browser
+  subresource. The browser's own egress goes through the same guard. See
+  [`docs/architecture-ssrf.md`](docs/architecture-ssrf.md).
+- **It sizes itself.** The engine senses its own cgroup memory and CPU ceiling
+  and throttles recursive dispatch to ride the target instead of OOMing or
+  tripping the kernel CPU throttle. No operator tuning required; a 64 GiB host
+  is not throttled to a laptop's width.
+- **Built for agents, not retrofitted for them.** MCP 2026-07-28 over stateless
+  streamable HTTP, plus `.well-known` discovery, capabilities, and agent hints —
+  so a bot can find the contract without being told it.
 
 ## Quickstart — first crawl in 30 seconds
 
-Pull the published image and run it, then POST one public URL. No API key is
-needed on localhost; keyless callers use a bounded shared identity.
+Pull the published image, run it, and POST one public URL. No API key is needed
+on localhost; keyless callers use a bounded shared identity.
 
 ```bash
 docker pull ghcr.io/adambarber/crawlutron:latest
@@ -36,10 +58,10 @@ curl -sS -X POST http://127.0.0.1:8765/v1/crawl \
 ```
 
 The image is published for linux/amd64 and linux/arm64 as one multi-architecture
-manifest, so an Apple-Silicon or ARM host pulls its own architecture; the
+manifest, so an Apple-Silicon or ARM host pulls its own architecture. The
 Camoufox browser runtime is baked in, so JavaScript-dependent pages render
-headless with no extra volumes or env. The same manifest is mirrored to Docker
-Hub, so `docker pull docker.io/adambarber135/crawlutron:latest` is
+headless with no extra volumes or environment. The same manifest is mirrored to
+Docker Hub, so `docker pull docker.io/adambarber135/crawlutron:latest` is
 interchangeable with the ghcr reference above.
 
 The `200` response is a unified envelope. Trimmed to its top-level fields:
@@ -58,9 +80,9 @@ Each entry in `results` carries the per-URL outcome: `status`, `classification`,
 and the extracted `text`. `markdown` is opt-in: set
 `policy.browser_profile.include_markdown` to `true` and it is returned beside
 `text` (default `false`, so a default crawl returns `markdown: null`). The
-authoritative field and classification sets are
-served by `GET /v1/capabilities`; the durable request/response contract is in
-`docs/references/crawlutron-agent-contract.md`.
+authoritative field and classification sets are served by
+`GET /v1/capabilities`; the durable request/response contract is in
+[`docs/references/crawlutron-agent-contract.md`](docs/references/crawlutron-agent-contract.md).
 
 ### Python SDK
 
@@ -84,41 +106,87 @@ async def main():
 asyncio.run(main())
 ```
 
-`CrawlutronClient` defaults to `http://127.0.0.1:8765`. `crawl_async` submits
-and returns a `request_id`; `wait_for` polls the crawl result route until the
+`CrawlutronClient` defaults to `http://127.0.0.1:8765`. `crawl_async` submits and
+returns a `request_id`; `wait_for` polls the crawl result route until the
 outcome is terminal. Use `crawl` for a single blocking call instead.
 
----
+## What you get
 
-## What it does
+| Capability | What it gives you |
+| --- | --- |
+| **Fetch strategies** | An ordered fallback chain: `HTTP_DECLARED_CRAWLER`, `HTTP_CFFI_IMPERSONATE`, `BROWSER_HEADLESS`, `BROWSER_HEADED_WARMED`. Cheap paths first, browser only when it earns its keep. |
+| **Browser rendering** | Headless or headed Firefox via [Camoufox](https://github.com/daijro/camoufox) for JavaScript-dependent pages. |
+| **Document extraction** | Bounded, deterministic parsing via the in-house `crawlutron-extract` engine for PDF, office documents, and text (PDF text via pdfminer.six), plus HTML main-text extraction. |
+| **A classification contract** | A normalized enum — `rendered`, `not_modified`, `captcha_detected`, `waf_challenge_detected`, `robots_disallowed`, `network_error`, and more — each mapped onto `success / blocked / disallowed / retry_exhausted / failed / skipped`. Branch on the outcome, not on transport status. |
+| **Whole-site jobs** | `POST /v1/jobs` owns a durable, resumable frontier with pause, resume, and cancel. |
+| **Revalidation watches** | Register URLs, let sweeps recheck them, receive a webhook when content changes. |
+| **Web search** | `POST /v1/search` turns a query into candidate URLs through a keyed provider (Tavily / Brave / Serper) with a keyless DuckDuckGo fallback. |
+| **Preflight admission** | `POST /v1/admit` gives a verdict on one URL — validity, host policy, egress guard, optional robots — without fetching it. |
+| **Self-tuning admission** | cgroup-aware, two-tier weighted admission that keeps the HTTP lane riding free CPU while the browser lane stays inside its memory ceiling. |
+| **Agent surfaces** | MCP at `POST /mcp`; discovery at `/.well-known/crawler-service`, `/v1/capabilities`, `/v1/agent-hints`. |
+| **Observability** | Prometheus `/metrics`, structured JSONL logs, and a per-URL strategy trace at `/v1/crawl/{request_id}/trace` (statuses, classifications, timings — no page bodies). |
 
-- **HTTP fetch strategies** — transparent declared-crawler HTTP and TLS-fingerprint
-  impersonation (curl_cffi).
-- **Browser rendering** — headless/headed Firefox via [Camoufox](https://github.com/daijro/camoufox)
-  for JavaScript-dependent pages.
-- **Document extraction** — bounded, deterministic parsing via the in-house
-  `crawlutron-extract` engine for PDF, office documents, and text formats (PDF text
-  via pdfminer.six), plus HTML main-text extraction.
-- **Content classification** — a normalized classification enum (examples: `rendered`,
-  `not_modified`, `captcha_detected`, `waf_challenge_detected`, `robots_disallowed`,
-  `network_error`); `GET /v1/capabilities` serves the authoritative value set under
-  `supported_classifications`, so callers branch on outcome rather than guessing and
-  never depend on a count frozen in prose.
-- **Discovery endpoints** — capabilities, agent hints, and a `.well-known` service
-  descriptor so agents/bots can discover the contract without prior knowledge.
-- **Web search** — `POST /v1/search` discovers public URLs from a query through a
-  keyed provider (Tavily / Brave / Serper) with a keyless DuckDuckGo fallback.
-- **MCP** — `POST /mcp` serves the Model Context Protocol (2026-07-28, stateless
-  streamable HTTP); the authoritative tool catalog is published by `tools/list` and
-  mirrored by `GET /v1/capabilities`, so callers discover tools rather than hard-coding a set.
-- **SSRF protection** — target URLs are validated to be public HTTP(S) only.
-- **Webhooks, batching, recursion, rate limiting, robots.txt respect** — best-effort,
-  caller-owned frontier semantics.
+## Trust boundary
+
+crawlutron is **localhost-bound by default**: it binds to `127.0.0.1` unless
+configured otherwise. That is a safe default, not a guarantee of isolation — if
+you bind or expose it beyond localhost, add the controls below.
+
+**Who is calling.** Crawl and MCP surfaces accept requests without an API key as
+a **bounded shared anonymous identity** unless you add access controls. Do not
+expose unauthenticated crawl/MCP endpoints to the public internet or an
+untrusted network. Present `X-API-Key` or `Authorization: Bearer` to
+authenticate as a keyed caller: jobs and results created under a key are
+readable only under that key, and key issuance/revocation is operator-gated
+(`CRAWLUTRON_KEY_ADMIN_TOKEN` via `/v1/keys`). Keyless requests use bounded
+default quotas as the shared anonymous identity, not as an authenticated tenant.
+
+Key verification is rate-limited (#653): five consecutive failed verifications
+from the same presented credential trip a 60-second cooldown that refuses
+further attempts with `429 key_verify_throttled` before the PBKDF2 derivation
+runs again, so the expensive pre-auth hash cannot be invoked for free in a loop.
+Buckets key on a hash of the full presented secret (#675), so garbage under
+another caller's key id cannot lock the rightful owner out. Anonymous surface
+metering keys on the remote address the ASGI transport reports (`client.host`):
+behind a reverse proxy every request shares the proxy's address and its one
+bucket — when fronting the service with a proxy, run metering at the proxy or
+deploy as a single-tenant front.
+
+Expose it beyond localhost only behind a transport-auth reverse proxy with
+appropriate access controls. Built-in per-caller auth (`/v1/keys`) is the caller
+security boundary; the proxy is transport hardening (TLS termination, header
+stripping, request-id logging), not a substitute for it.
+
+**What the egress defenses cover:**
+
+- **DNS pinning on every fetch** — every URL is resolved fresh at fetch time and
+  the resulting IP is pinned for the connection, so a DNS rebind cannot redirect
+  the request mid-flight.
+- **Manual redirect handling** — redirects are followed one hop at a time; each
+  hop re-runs the IP-pinning and private-IP check.
+- **Browser-side SSRF** — browser egress is routed through the loopback egress
+  proxy, which resolves fresh, validates every answer public, and dials that
+  exact IP; the browser keeps the hostname only for `Host`/SNI. Post-redirect
+  URLs are re-validated before being used as document fetch targets.
+- **Body-size guard** — request bodies are capped at 16 MiB before pydantic
+  validation runs.
+- **HTML/DOM size guards** — classification and metadata extraction truncate
+  inputs at 4 MiB before regex / lxml processing.
+- **Per-tenant cookie namespace** — multi-tenant callers should set
+  `request_profile.cookie_namespace` so cookies from different callers are
+  isolated in the shared cookie jar.
+
+See [`SECURITY.md`](SECURITY.md) for the threat model and reporting process, and
+[`docs/reviews/ADVERSARIAL_REVIEW_BROWSER_CRAWLER.md`](docs/reviews/ADVERSARIAL_REVIEW_BROWSER_CRAWLER.md)
+for the dated adversarial review of the crawler.
+
+The service is intended to be deployed as a Docker container. A standalone
+`docker-compose.yml` lives at the repository root for local development.
 
 ## The family
 
-Every piece has its own page; this one is the service, the wire contract, and how
-to run it.
+Every piece has its own page; this one is the service, the wire contract, and
+how to run it.
 
 | Distribution | What it is | README |
 | --- | --- | --- |
@@ -132,224 +200,6 @@ to run it.
 | `crawlutron-api` | the service app | [`apps/service/README.md`](apps/service/README.md) |
 | `crawlutron-cli` | the command line (the `crawlutron` command) | [`apps/cli/README.md`](apps/cli/README.md) |
 | `crawlutron-mcp` | the MCP app | [`apps/mcp/README.md`](apps/mcp/README.md) |
-
-## Security residuals and environment escape hatches
-
-Two residual weaknesses are known and accepted, with the assumption that
-guards them stated:
-
-- **S4 — credential origins ride the egress guard.** Credential origins pass
-  the same SSRF egress check as crawl targets: a private/loopback credential
-  origin requires `CRAWLUTRON_ALLOW_PRIVATE_TARGETS=1`.
-- **S5 — caller key secrets are verified with salted PBKDF2-SHA256.** Issued
-  secrets are `ck_<key_id>.<body>` where the body is `secrets.token_urlsafe(32)`
-  (256-bit entropy). At rest the key row stores a salted PBKDF2-SHA256 digest
-  (210,000 iterations, per-key 16-byte salt,
-  `packages/core/src/crawlutron/storage/caller_key_store.py`); verification is one primary-key
-  lookup plus one PBKDF2 run, with a miss burning the same derivation against
-  a fixed dummy digest so timing is uniform. Residual: entropy of the secret,
-  not the KDF, is the real guard; do not reuse this pattern for human-chosen
-  secrets.
-
-### Dangerous environment escape hatches
-
-Every `CRAWLUTRON_*` variable that weakens a safety default (derived from the
-live settings/env code — `packages/safe-url/src/safe_url/host_policy.py`,
-`packages/core/src/crawlutron/service/webhooks.py`, `packages/core/src/crawlutron/config/settings.py`,
-`packages/core/src/crawlutron/transport/driver_config.py`):
-
-| Variable | Default | Weakened when | Effect |
-| -------- | ------- | ------------- | ------ |
-| `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | unset | `1` | Disables the SSRF private-target guard: caller URLs may reach private, loopback, and link-local addresses including cloud metadata endpoints. Logs a `SSRF private-target guard DISABLED` WARNING. |
-| `CRAWLUTRON_TRUSTED_PROXY_HOPS` | `0` | `N` > 0 | Trusts the rightmost `X-Forwarded-For` entry N hops back as the anonymous meter's client identity. Correct only when exactly N reverse proxies front the service; at `0` the direct peer is used and no forwarded header is read. Logs a `trusted proxy hops ENABLED` WARNING. |
-
-### Ordinary operational knobs
-
-Two variables are sometimes mistaken for safety hatches; they are not. They
-change operational behavior only and are listed in the Configuration table
-below:
-
-- `CRAWLUTRON_RESPECT_ROBOTS` (default `true`) — turns robots.txt
-  enforcement off. Robots compliance is a crawler courtesy/policy choice, not
-  a security boundary of this service.
-- `CRAWLUTRON_HEADLESS` (default `true`) — runs the browser headed instead
-  of headless. Changes the automation surface, weakens no guard.
-
-See `SECURITY.md` for the threat model and reporting process, and
-`docs/reviews/ADVERSARIAL_REVIEW_BROWSER_CRAWLER.md` for the dated adversarial review of
-the crawler.
-
-The service is intended to be deployed as a Docker container. A standalone
-`docker-compose.yml` lives at the repository root for local development;
-production deployments typically front it with a transport-auth reverse proxy (TLS termination, `Server` header stripping, request-id logging); built-in per-caller auth (`/v1/keys`, `X-API-Key`/`Authorization: Bearer`) is the caller security boundary, and the proxy is transport hardening, not a substitute for it.
-
----
-
-
-## Security Posture
-
-crawlutron is **localhost-bound by default**: it binds to `127.0.0.1` unless
-configured otherwise. This is a safe default, not a guarantee of isolation —
-if you bind or expose it beyond localhost, you must add the controls below.
-
-**Caller access and identity.** Crawl and MCP surfaces accept requests without
-an API key as a **bounded shared anonymous identity** unless you add
-additional access controls. Do not expose unauthenticated crawl/MCP endpoints
-to the public internet or an untrusted network. Present `X-API-Key` or
-`Authorization: Bearer` to authenticate as a keyed caller: jobs and results
-created under a key are readable only under that key, and key
-issuance/revocation is operator-gated (`CRAWLUTRON_KEY_ADMIN_TOKEN` via
-`/v1/keys`). Keyless requests use bounded default quotas as the shared
-anonymous identity, not as an authenticated tenant.
-
-Key verification is rate-limited (#653): five consecutive failed verifications
-from the same presented credential trip a 60-second cooldown that refuses
-further attempts with `429 key_verify_throttled` before the PBKDF2 derivation
-runs again, so the expensive pre-auth hash cannot be invoked for free in a
-loop. Buckets key on a hash of the full presented secret (#675), so garbage
-under another caller's key id cannot lock the rightful owner out. Anonymous
-surface metering keys on the REMOTE ADDRESS the ASGI transport reports
-(`client.host`): behind a reverse proxy every request shares the proxy's
-address and its one bucket — when fronting the service with a proxy, run
-metering at the proxy or deploy as a single-tenant front.
-
-Expose it beyond localhost only behind a transport-auth reverse proxy with
-appropriate access controls; built-in per-caller auth (`/v1/keys`) is the
-caller security boundary, and the proxy is transport hardening (TLS
-termination, header stripping, request-id logging), not a substitute for it.
-
-What the SSRF defenses cover:
-
-- **DNS pinning on every fetch** — every URL is resolved fresh at fetch
-  time and the resulting IP is pinned for the connection, so a DNS
-  rebind cannot redirect the request mid-flight.
-- **Manual redirect handling** — redirects are followed one hop at a
-  time; each hop re-runs the IP-pinning and private-IP check.
-- **Browser-side SSRF** — browser egress is routed through the loopback
-  egress proxy, which resolves fresh, validates every answer public, and
-  dials that exact IP; the browser keeps the hostname only for `Host`/SNI.
-  Post-redirect URLs are re-validated before being used as document fetch
-  targets.
-- **Body-size guard** — request bodies are capped at 16 MiB before
-  pydantic validation runs.
-- **HTML/DOM size guards** — classification and metadata extraction
-  truncate inputs at 4 MiB before regex / lxml processing.
-- **Per-tenant cookie namespace** — multi-tenant callers should set
-  `request_profile.cookie_namespace` so cookies from different callers
-  are isolated in the shared cookie jar.
-
-
-## Adversarial Test Coverage
-
-The test suite was grown alongside the adversarial reviews; the following
-suites cover the specific attack classes the security posture is designed
-to defeat:
-
-- **Truncation and drain** (`tests/test_body_cap_state_machine.py`) — chunked
-  handling, `Connection: close` on a truncated request, per-chunk trailers and
-  headers, body-size drain after truncation, the rule that no further bytes are
-  admitted once a chunk trips the cap, and the 413 the shipped app returns on a
-  body over the cap.
-- **File-descriptor ownership** (`tests/invariants/test_ownership.py`) — scratch
-  files are owned by the work writing them; the SQLite spill store replaced the
-  file spill (`tests/storage/test_crawl_spill_store.py`).
-- **Cache locking** (`tests/transport/test_dns_cache.py`,
-  `tests/transport/test_robots_policy_consolidation.py`) — concurrent access to
-  the DNS and robots caches, including that robots reads go through the one
-  chokepoint.
-- **Cookie namespacing** (`tests/transport/test_cookie_namespace.py`) — per-tenant
-  cookies cannot cross a tenant boundary.
-- **Env parsing** (`tests/test_env_parsing.py`) — `parse_bool_env` edge cases,
-  including that a typo cannot silently open a policy.
-- **Webhook TOCTOU** (`tests/api/test_webhook_delivery.py`) — one resolved
-  target per delivery, consolidated at the chokepoint.
-- **Decompression bomb tests** — a real gzip bomb (`~1 KB` compressed →
-  `1 MB` expanded), plus deflate and brotli bomb cases, verify the decompression
-  guard rejects over-cap output before OOM.
-- **SSRF tests** (`tests/test_ssrf_route_subresources.py`, `tests/transport/test_dns_cache.py`, `tests/transport/test_redirect_target.py`, `tests/transport/test_browser_target_stability.py`) — DNS
-  pinning, route-level interception, WebSocket guard, hostname pinning
-  even after a redirect chain, IPv6 private range blocking.
-- **Classification corroboration tests** — all 14 prose signature classes
-  require ≥2 independent signals; the test derives that number from
-  `CLASSIFICATION_SIGNATURES` and asserts a single signal is NOT enough to
-  trigger a defensive classification.
-- **Resource admission control** — fake cgroup gates verify the
-  two-tier weighted admission policy kills stop-the-world pauses under
-  saturation.
-
-This is unusually thorough for an open-source project. New attack
-classes should land alongside a dedicated adversarial test that fails
-without the fix.
-
-**Coverage is enforced at pre-push, not through Codecov.** The Codecov badge
-is informational; the pre-commit battery measures the suite once, and the
-pre-push hook enforces a 90% overall floor plus per-package floors seeded from
-the measured run in `coverage-floors.json`, ratcheting up only. The safety
-boundary stays the invariant suite and the fail-closed SSRF/auth guards. See
-`docs/architecture-governance.md`.
-
----
-
-## Build & Run
-
-The quickstart above is the shortest path to a first crawl; this section is
-about the image build and the browser-rendering prerequisite behind it. The
-service ships with a standalone `docker-compose.yml` and a multi-stage
-Dockerfile owned by the service app (`apps/service/Dockerfile`), so it builds
-from a fresh clone without any parent monorepo.
-
-```bash
-# `docker compose up -d` builds the image on first run; this makes the build
-# explicit. The Camoufox binary is fetched once in an isolated stage.
-docker compose build crawlutron
-
-# Run the stack. The app container publishes no ports; the api-ingress relay
-# owns the loopback host port, so start every service, not just `crawlutron`.
-docker compose up -d
-```
-
-The image build fetches the Camoufox browser binary (~1.3 GB) in a dedicated
-`camoufox-binary` stage that depends only on the `camoufox` requirement line,
-then copies it into the runtime image. That binary is the prerequisite for the
-browser-rendering strategies (`BROWSER_HEADLESS`, `BROWSER_HEADED_WARMED`) used
-for JavaScript-dependent pages; direct HTTP strategies do not invoke it. The
-stage isolation means an unrelated change to `requirements.txt` (for example
-adding `h2`) no longer invalidates the multi-minute binary download.
-
-The stack answers on `127.0.0.1:8765`: the `api-ingress` relay publishes that
-loopback port while the app container stays on the internal network. The served
-API docs (Swagger UI)
-are available at `/docs` and the machine-readable schema at `/openapi.json`.
-For local-hostname routing (e.g. `http://crawlutron.local`), front the
-container with Caddy or another reverse proxy that owns the `.local` zone.
-
----
-
-## SQLite schema migrations
-
-Migrations live in `packages/core/src/crawlutron/storage/migrations/`. Every store schema — jobs, results, metrics, coordination — lives in the single `cache/crawler.db`; startup applies that database's pending migrations under yoyo's lock, and an exact pre-ledger table is stamped instead of recreated. The CLI names the schema explicitly because they share one file.
-
-```bash
-# Apply pending migrations (normally automatic when the store opens).
-PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations apply cache/crawler.db crawl_jobs
-PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations apply cache/crawler.db results
-
-# Add a migration: add a versioned schema to manifest.py, point CURRENT_SCHEMAS at it,
-# then add a yoyo step with apply and rollback SQL under the migration directory.
-$EDITOR packages/core/src/crawlutron/storage/migrations/manifest.py
-$EDITOR packages/core/src/crawlutron/storage/migrations/0001_crawl_jobs_initial.py
-
-# Stamp an existing database after checking it against the declared schema.
-PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations stamp cache/crawler.db crawl_jobs
-PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations stamp cache/crawler.db results
-
-# Roll back one schema's applied migrations in reverse order; do not open the
-# store afterward. Rolling one schema back leaves the others applied.
-PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations rollback cache/crawler.db crawl_jobs
-PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations rollback cache/crawler.db results
-```
-
----
 
 ## Endpoints
 
@@ -374,55 +224,13 @@ PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations r
 | `GET` | `/metrics` | Prometheus-format metrics. Per-caller detail families require the operator token (`X-API-Key: CRAWLUTRON_KEY_ADMIN_TOKEN`); a presented but wrong token records an admin-bucket failure (paced 5/300s), so scrape-guessing griefs the operator doors' cooldown too. |
 | `GET` | `/v1/policy-suggestions` | Candidate host policy rules rolled up from blocked-attempt evidence (proposal only; never applied). |
 
----
-
-## Web search
-
-`POST /v1/search` discovers public URLs from a query and returns SERP-style
-results (`{success, query, provider, limit, data: [{url, title, description}]}`).
-It does **not** crawl result URLs — pipe them into `POST /v1/crawl`.
-
-The backend is operator-configured, not caller-selected:
-
-- `CRAWLUTRON_SEARCH_PROVIDER` (`auto` | `tavily` | `brave` | `serper` | `duckduckgo`).
-- `auto` (default) activates the first configured keyed provider in priority
-  order (Tavily to Brave to Serper) and falls back to the keyless DuckDuckGo
-  HTML endpoint when no API key is set. The keyless endpoint may be
-  captcha-blocked from datacenter IPs, so configure a key for production use.
-- A selected provider without its key returns `503 search_provider_unavailable`
-  naming the missing `CRAWLUTRON_*_API_KEY` variable.
-
-Result URLs pass the same public-URL validation as crawl targets (loopback and
-private targets are dropped). `GET /v1/capabilities` reports the active
-provider and the configured provider list.
-
-## MCP
-
-`POST /mcp` serves the **Model Context Protocol (2026-07-28)** — the stateless
-revision: no `initialize` handshake, no sessions. The authoritative catalog of
-tools is published by `tools/list` on the same endpoint and mirrored by
-`GET /v1/capabilities`; callers should discover the current set from those endpoints
-rather than from a fixed list in prose. Every request carries its protocol
-version and client capabilities in `_meta`, and the transport validates the
-`MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers against the body.
-
-- `server/discover` — supported protocol versions, capabilities, server identity.
-- `tools/list` — the fetch, read, and job tools with JSON-Schema inputs.
-- `tools/call` — invokes a tool; returns text `content` plus
-  `structuredContent`, with `isError` set for execution failures.
-- The tools mirror the REST endpoints and delegate to the same handlers, so
-  **all four strategies and every extraction method are available through MCP**.
-- Webhook/async delivery is not available over MCP.
-
-The endpoint is loopback-only and rejects non-loopback `Origin` headers (DNS
-rebinding defense).
-
 ## Crawl request shape
 
-`POST /v1/crawl` accepts either a single `url` or a list of `urls`, plus optional top-level
-fields: `policy`, `validators` (cached conditional-GET validators), `async_mode`, `webhook_url`,
-and `output_format`. The request/browsing profile knobs — `request_profile`, `browser_profile`,
-`discovery`, `scope`, `css_selector`, `xpath` — live **inside** `policy`.
+`POST /v1/crawl` accepts either a single `url` or a list of `urls`, plus optional
+top-level fields: `policy`, `validators` (cached conditional-GET validators),
+`async_mode`, `webhook_url`, and `output_format`. The request/browsing profile
+knobs — `request_profile`, `browser_profile`, `discovery`, `scope`,
+`css_selector`, `xpath` — live **inside** `policy`.
 
 ```json
 {
@@ -446,9 +254,9 @@ and `output_format`. The request/browsing profile knobs — `request_profile`, `
 
 ### Strategies (fallback chain)
 
-`strategies` is an **ordered fallback chain**. The engine tries each in turn until
-one succeeds, returns a definitive blocked/error classification, or the chain is
-exhausted.
+`strategies` is an **ordered fallback chain**. The engine tries each in turn
+until one succeeds, returns a definitive blocked/error classification, or the
+chain is exhausted.
 
 | Strategy | Description |
 | -------- | ----------- |
@@ -459,26 +267,24 @@ exhausted.
 
 ### Extraction methods (`policy.extraction`)
 
-- `full` (default) — unified in-house pipeline (HTML main text, documents, plain text),
-  returning `text`; `markdown` is opt-in via `policy.browser_profile.include_markdown`.
+- `full` (default) — unified in-house pipeline (HTML main text, documents, plain
+  text), returning `text`; `markdown` is opt-in via
+  `policy.browser_profile.include_markdown`.
 - `document` — document path for PDF/office/text bodies via `crawlutron-extract`.
 - `dom` — raw DOM / selected-element extraction (`css_selector` / `xpath`).
 
----
-
 ## Classifications
 
-Every crawl result carries a `classification` from a fixed enum
-(defined in `packages/core/src/crawlutron/vocabulary/taxonomy.py`, returned live by `GET /v1/capabilities` under
-`supported_classifications` — treat that endpoint as the authoritative value set, not any count in prose).
-Examples: `rendered`, `not_modified`, `captcha_detected`,
-`waf_challenge_detected`, `robots_disallowed`, `navigation_timeout`,
-`private_network_target`, `network_error`, `http_error`, `url_budget_exceeded`,
-`payload_too_large`. Callers should branch on `classification` (whose
-`status: success | blocked | disallowed | retry_exhausted | failed | skipped`
-the taxonomy maps onto) rather than on transport status.
-
----
+Every crawl result carries a `classification` from a fixed enum (defined in
+`packages/core/src/crawlutron/vocabulary/taxonomy.py`, returned live by
+`GET /v1/capabilities` under `supported_classifications` — treat that endpoint
+as the authoritative value set, not any count in prose). Examples: `rendered`,
+`not_modified`, `captcha_detected`, `waf_challenge_detected`, `robots_disallowed`,
+`navigation_timeout`, `private_network_target`, `network_error`, `http_error`,
+`url_budget_exceeded`, `payload_too_large`. Callers should branch on
+`classification` (whose `status: success | blocked | disallowed |
+retry_exhausted | failed | skipped` the taxonomy maps onto) rather than on
+transport status.
 
 ## Behavior notes
 
@@ -498,37 +304,38 @@ the taxonomy maps onto) rather than on transport status.
   at depth 0 when they are the root and at the effective `max_depth` otherwise,
   preventing untracked additional recursion during upgrade.
 - **Whole-site admission:** the engine dispatcher and durable job runner share
-  canonical-identity, scope, analytics, document, robots, crawl-depth, and page-cap
-  admission. When `discovery.sitemaps` is enabled, root sitemap pages enter the
-  durable frontier at depth 0 through that same pipeline. `max_depth=0` is
-  single-page. A positive job `max_pages` counts unique canonical page identities
-  across the root, pending frontier, in-flight recovery,
-  visited pages, and retries. Missing or zero `max_pages` is unbounded for jobs;
+  canonical-identity, scope, analytics, document, robots, crawl-depth, and
+  page-cap admission. When `discovery.sitemaps` is enabled, root sitemap pages
+  enter the durable frontier at depth 0 through that same pipeline. `max_depth=0`
+  is single-page. A positive job `max_pages` counts unique canonical page
+  identities across the root, pending frontier, in-flight recovery, visited
+  pages, and retries. Missing or zero `max_pages` is unbounded for jobs;
   `/v1/crawl` retains its bounded service default. A positive job cap sets
   `cap_truncated=true` in status and `stats.cap_truncated=1` only when it refuses
   or truncates eligible queued or discovered work; normal `BATCH_SIZE` chunking
   does not set it. Already-admitted in-flight work is never dropped: recovery
   preserves at-least-once delivery and records `stats.cap_overcommitted=1`.
 - **Crawl duration & async**: a synchronous `POST /v1/crawl` is bounded by the
-  caller's policy timeout (`limits.timeout_seconds`, 1-120s): a crawl exceeding it
-  is refused as a typed 504 (`effect_timeout`), never an empty 200. Duration scales
-  with `max_depth`, `max_pages`, per-domain politeness delays, and per-URL
+  caller's policy timeout (`limits.timeout_seconds`, 1-120s): a crawl exceeding
+  it is refused as a typed 504 (`effect_timeout`), never an empty 200. Duration
+  scales with `max_depth`, `max_pages`, per-domain politeness delays, and per-URL
   `total_url_budget_seconds`. For large or recursive crawls send
-  `async_mode=true` (or `webhook_url`) to get an immediate `202` + `status_url`, then
-  poll `GET /v1/crawl/{request_id}`; or use `POST /v1/jobs` for durable, resumable,
-  pause/cancel-able whole-site jobs. Read timeouts on the sync path must cover the
-  chosen policy and batch size.
+  `async_mode=true` (or `webhook_url`) to get an immediate `202` + `status_url`,
+  then poll `GET /v1/crawl/{request_id}`; or use `POST /v1/jobs` for durable,
+  resumable, pause/cancel-able whole-site jobs. Read timeouts on the sync path
+  must cover the chosen policy and batch size.
 - **Rate limiting** is enforced via `global_concurrency`, `per_domain_concurrency`,
   and `per_domain_delay_ms`, scoped to a single request: each request runs its
-  own scheduler, so concurrent requests each enforce the limits independently
-  and a service-wide per-domain bound is not provided (callers pacing many
-  concurrent requests own the aggregate). Exceeding `max_batch_size` is rejected.
-- **Webhooks / async**: provide `webhook_url` to receive results asynchronously, or
-  `async_mode=true` to get a `202 Accepted` with a `status_url` to poll
-  `GET /v1/crawl/{request_id}`. Both return immediately instead of blocking on the
-  crawl.
+  own scheduler, so concurrent requests each enforce the limits independently and
+  a service-wide per-domain bound is not provided (callers pacing many concurrent
+  requests own the aggregate). Exceeding `max_batch_size` is rejected.
+- **Webhooks / async**: provide `webhook_url` to receive results asynchronously,
+  or `async_mode=true` to get a `202 Accepted` with a `status_url` to poll
+  `GET /v1/crawl/{request_id}`. Both return immediately instead of blocking on
+  the crawl.
 - **Conditional GETs**: `HTTP_DECLARED_CRAWLER` sends `If-None-Match` /
-  `If-Modified-Since` when prior ETags are known, returning `not_modified` on a `304`.
+  `If-Modified-Since` when prior ETags are known, returning `not_modified` on a
+  `304`.
 - **Resource self-tuning** (`#self-tuning`): the engine senses its own cgroup
   memory/CPU ceiling and throttles recursive-batch dispatch to ride at the
   targets instead of OOMing or tripping the kernel CPU throttle. No operator
@@ -540,12 +347,50 @@ the taxonomy maps onto) rather than on transport status.
   memory held by browser processes. The browser lane keeps the conservative
   combined memory+CPU gate, and both lanes stay inside their derived ceilings.
 
----
+## Web search
+
+`POST /v1/search` discovers public URLs from a query and returns SERP-style
+results (`{success, query, provider, limit, data: [{url, title, description}]}`).
+It does **not** crawl result URLs — pipe them into `POST /v1/crawl`.
+
+The backend is operator-configured, not caller-selected:
+
+- `CRAWLUTRON_SEARCH_PROVIDER` (`auto` | `tavily` | `brave` | `serper` | `duckduckgo`).
+- `auto` (default) activates the first configured keyed provider in priority
+  order (Tavily to Brave to Serper) and falls back to the keyless DuckDuckGo HTML
+  endpoint when no API key is set. The keyless endpoint may be captcha-blocked
+  from datacenter IPs, so configure a key for production use.
+- A selected provider without its key returns `503 search_provider_unavailable`
+  naming the missing `CRAWLUTRON_*_API_KEY` variable.
+
+Result URLs pass the same public-URL validation as crawl targets (loopback and
+private targets are dropped). `GET /v1/capabilities` reports the active provider
+and the configured provider list.
+
+## MCP
+
+`POST /mcp` serves the **Model Context Protocol (2026-07-28)** — the stateless
+revision: no `initialize` handshake, no sessions. The authoritative catalog of
+tools is published by `tools/list` on the same endpoint and mirrored by
+`GET /v1/capabilities`; callers should discover the current set from those
+endpoints rather than from a fixed list in prose. Every request carries its
+protocol version and client capabilities in `_meta`, and the transport validates
+the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers against the body.
+
+- `server/discover` — supported protocol versions, capabilities, server identity.
+- `tools/list` — the fetch, read, and job tools with JSON-Schema inputs.
+- `tools/call` — invokes a tool; returns text `content` plus `structuredContent`,
+  with `isError` set for execution failures.
+- The tools mirror the REST endpoints and delegate to the same handlers, so
+  **all four strategies and every extraction method are available through MCP**.
+- Webhook/async delivery is not available over MCP.
+
+The endpoint is loopback-only and rejects non-loopback `Origin` headers (DNS
+rebinding defense).
 
 ## Configuration
 
-All settings are read from `CRAWLUTRON_*` environment variables (sensible
-defaults shown):
+All settings are read from `CRAWLUTRON_*` environment variables (defaults shown):
 
 | Variable | Default | Meaning |
 | -------- | ------- | ------- |
@@ -583,21 +428,155 @@ defaults shown):
 | `CRAWLUTRON_LOG_BACKUP_COUNT` | `3` | Number of rotated log files to keep. |
 
 Two DNS posture values are **not** env-tunable — they are module constants in
-`packages/core/src/crawlutron/transport/pinned_dns.py`: `DNS_WORKERS` (the dedicated DNS
-resolver thread pool, four threads per measured core within `[4, 32]`) and `DNS_WAIT_SECONDS = 5.0` (the ceiling on a resolver
-wait; a request's own timeout tightens it further). They implement the
-pinned-DNS saturation law: when every worker is inside a live resolve, a new
-resolve refuses fast (`ResolverBudgetExceeded`, classifiable as `dns_error`)
-instead of queueing behind an uncancellable `getaddrinfo`.
+`packages/core/src/crawlutron/transport/pinned_dns.py`: `DNS_WORKERS` (the
+dedicated DNS resolver thread pool, four threads per measured core within
+`[4, 32]`) and `DNS_WAIT_SECONDS = 5.0` (the ceiling on a resolver wait; a
+request's own timeout tightens it further). They implement the pinned-DNS
+saturation law: when every worker is inside a live resolve, a new resolve refuses
+fast (`ResolverBudgetExceeded`, classifiable as `dns_error`) instead of queueing
+behind an uncancellable `getaddrinfo`.
 
-Host policy is applied at the shared public-URL chokepoint before the SSRF/private-target check. Entries are normalized as case-insensitive IDNA hostnames (`_policy_host_entry` in `packages/safe-url/src/safe_url/host_policy.py` parses each value via `urlparse(...).hostname`); a port in a config value is stripped during normalization and never matched — an entry is a hostname, not a `host:port` pair. A denied host wins over an allowed host, while an empty allowlist permits every otherwise-valid public host.
+Host policy is applied at the shared public-URL chokepoint before the
+SSRF/private-target check. Entries are normalized as case-insensitive IDNA
+hostnames (`_policy_host_entry` in
+`packages/safe-url/src/safe_url/host_policy.py` parses each value via
+`urlparse(...).hostname`); a port in a config value is stripped during
+normalization and never matched — an entry is a hostname, not a `host:port` pair.
+A denied host wins over an allowed host, while an empty allowlist permits every
+otherwise-valid public host.
 
-> The container's production command also reads `CRAWLUTRON_WORKERS` (uvicorn worker count): `--workers N` publishes the resolved count to that knob before any pool is sized, so the browser pool and the admission budget are divided by `N` rather than multiplied by it. A non-positive `--workers` is refused with exit code `2` instead of being clamped to one. Measured on a 64 GiB / 32-core host: 46 renderers with one worker, 11 each with four workers.
+> The container's production command also reads `CRAWLUTRON_WORKERS` (uvicorn
+> worker count): `--workers N` publishes the resolved count to that knob before
+> any pool is sized, so the browser pool and the admission budget are divided by
+> `N` rather than multiplied by it. A non-positive `--workers` is refused with
+> exit code `2` instead of being clamped to one. Measured on a 64 GiB / 32-core
+> host: 46 renderers with one worker, 11 each with four workers.
 
 > **Secrets & logs:** Logs and prompt JSONL can contain full page content and
-> request metadata. Do not commit generated logs from the gitignored `logs` directory.
+> request metadata. Do not commit generated logs from the gitignored `logs`
+> directory.
 
----
+## Security residuals and environment escape hatches
+
+Two residual weaknesses are known and accepted, with the assumption that guards
+them stated:
+
+- **S4 — credential origins ride the egress guard.** Credential origins pass the
+  same SSRF egress check as crawl targets: a private/loopback credential origin
+  requires `CRAWLUTRON_ALLOW_PRIVATE_TARGETS=1`.
+- **S5 — caller key secrets are verified with salted PBKDF2-SHA256.** Issued
+  secrets are `ck_<key_id>.<body>` where the body is `secrets.token_urlsafe(32)`
+  (256-bit entropy). At rest the key row stores a salted PBKDF2-SHA256 digest
+  (210,000 iterations, per-key 16-byte salt,
+  `packages/core/src/crawlutron/storage/caller_key_store.py`); verification is one
+  primary-key lookup plus one PBKDF2 run, with a miss burning the same derivation
+  against a fixed dummy digest so timing is uniform. Residual: entropy of the
+  secret, not the KDF, is the real guard; do not reuse this pattern for
+  human-chosen secrets.
+
+### Dangerous environment escape hatches
+
+Every `CRAWLUTRON_*` variable that weakens a safety default (derived from the live
+settings/env code — `packages/safe-url/src/safe_url/host_policy.py`,
+`packages/core/src/crawlutron/service/webhooks.py`,
+`packages/core/src/crawlutron/config/settings.py`,
+`packages/core/src/crawlutron/transport/driver_config.py`):
+
+| Variable | Default | Weakened when | Effect |
+| -------- | ------- | ------------- | ------ |
+| `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | unset | `1` | Disables the SSRF private-target guard: caller URLs may reach private, loopback, and link-local addresses including cloud metadata endpoints. Logs a `SSRF private-target guard DISABLED` WARNING. |
+| `CRAWLUTRON_TRUSTED_PROXY_HOPS` | `0` | `N` > 0 | Trusts the rightmost `X-Forwarded-For` entry N hops back as the anonymous meter's client identity. Correct only when exactly N reverse proxies front the service; at `0` the direct peer is used and no forwarded header is read. Logs a `trusted proxy hops ENABLED` WARNING. |
+
+### Ordinary operational knobs
+
+Two variables are sometimes mistaken for safety hatches; they are not. They
+change operational behavior only and are listed in the Configuration table above:
+
+- `CRAWLUTRON_RESPECT_ROBOTS` (default `true`) — turns robots.txt enforcement off.
+  Robots compliance is a crawler courtesy/policy choice, not a security boundary
+  of this service.
+- `CRAWLUTRON_HEADLESS` (default `true`) — runs the browser headed instead of
+  headless. Changes the automation surface, weakens no guard.
+
+## The trust claims are tested, not asserted
+
+The test suite was grown alongside the adversarial reviews. Each suite below
+exists to cover a specific attack class the security posture is designed to
+defeat, and a new attack class is expected to land with a test that fails without
+the fix.
+
+- **Truncation and drain** (`tests/test_body_cap_state_machine.py`) — chunked
+  handling, `Connection: close` on a truncated request, per-chunk trailers and
+  headers, body-size drain after truncation, the rule that no further bytes are
+  admitted once a chunk trips the cap, and the 413 the shipped app returns on a
+  body over the cap.
+- **File-descriptor ownership** (`tests/invariants/test_ownership.py`) — scratch
+  files are owned by the work writing them; the SQLite spill store replaced the
+  file spill (`tests/storage/test_crawl_spill_store.py`).
+- **Cache locking** (`tests/transport/test_dns_cache.py`,
+  `tests/transport/test_robots_policy_consolidation.py`) — concurrent access to
+  the DNS and robots caches, including that robots reads go through the one
+  chokepoint.
+- **Cookie namespacing** (`tests/transport/test_cookie_namespace.py`) — per-tenant
+  cookies cannot cross a tenant boundary.
+- **Env parsing** (`tests/test_env_parsing.py`) — `parse_bool_env` edge cases,
+  including that a typo cannot silently open a policy.
+- **Webhook TOCTOU** (`tests/api/test_webhook_delivery.py`) — one resolved target
+  per delivery, consolidated at the chokepoint.
+- **Decompression bomb tests** — a real gzip bomb (`~1 KB` compressed → `1 MB`
+  expanded), plus deflate and brotli bomb cases, verify the decompression guard
+  rejects over-cap output before OOM.
+- **SSRF tests** (`tests/test_ssrf_route_subresources.py`,
+  `tests/transport/test_dns_cache.py`, `tests/transport/test_redirect_target.py`,
+  `tests/transport/test_browser_target_stability.py`) — DNS pinning, route-level
+  interception, WebSocket guard, hostname pinning even after a redirect chain,
+  IPv6 private range blocking.
+- **Classification corroboration tests** — all 14 prose signature classes require
+  ≥2 independent signals; the test derives that number from
+  `CLASSIFICATION_SIGNATURES` and asserts a single signal is NOT enough to
+  trigger a defensive classification.
+- **Resource admission control** — fake cgroup gates verify the two-tier weighted
+  admission policy kills stop-the-world pauses under saturation.
+
+**Coverage is enforced at pre-push, not through Codecov.** The Codecov badge is
+informational; the pre-commit battery measures the suite once, and the pre-push
+hook enforces a 90% overall floor plus per-package floors seeded from the measured
+run in `coverage-floors.json`, ratcheting up only. The safety boundary stays the
+invariant suite and the fail-closed SSRF/auth guards. See
+[`docs/architecture-governance.md`](docs/architecture-governance.md).
+
+## Build & Run
+
+The quickstart above is the shortest path to a first crawl; this section is about
+the image build and the browser-rendering prerequisite behind it. The service
+ships with a standalone `docker-compose.yml` and a multi-stage Dockerfile owned by
+the service app (`apps/service/Dockerfile`), so it builds from a fresh clone
+without any parent monorepo.
+
+```bash
+# `docker compose up -d` builds the image on first run; this makes the build
+# explicit. The Camoufox binary is fetched once in an isolated stage.
+docker compose build crawlutron
+
+# Run the stack. The app container publishes no ports; the api-ingress relay
+# owns the loopback host port, so start every service, not just `crawlutron`.
+docker compose up -d
+```
+
+The image build fetches the Camoufox browser binary (~1.3 GB) in a dedicated
+`camoufox-binary` stage that depends only on the `camoufox` requirement line, then
+copies it into the runtime image. That binary is the prerequisite for the
+browser-rendering strategies (`BROWSER_HEADLESS`, `BROWSER_HEADED_WARMED`) used
+for JavaScript-dependent pages; direct HTTP strategies do not invoke it. The stage
+isolation means an unrelated change to `requirements.txt` (for example adding
+`h2`) no longer invalidates the multi-minute binary download.
+
+The stack answers on `127.0.0.1:8765`: the `api-ingress` relay publishes that
+loopback port while the app container stays on the internal network. The served
+API docs (Swagger UI) are available at `/docs` and the machine-readable schema at
+`/openapi.json`. For local-hostname routing (e.g. `http://crawlutron.local`),
+front the container with Caddy or another reverse proxy that owns the `.local`
+zone.
 
 ## API documentation (served)
 
@@ -608,11 +587,58 @@ Host policy is applied at the shared public-URL chokepoint before the SSRF/priva
 - Service descriptor: `/.well-known/crawler-service`
 
 The `/v1/render` request body is a typed `RenderRequest` (`url`/`urls` plus an
-`options` object with `timeout_seconds`, `max_retries`,
-`respect_robots`, `include_html`, `include_text`). Malformed bodies are rejected
-with `422`.
+`options` object with `timeout_seconds`, `max_retries`, `respect_robots`,
+`include_html`, `include_text`). Malformed bodies are rejected with `422`.
 
----
+## SQLite schema migrations
+
+Migrations live in `packages/core/src/crawlutron/storage/migrations/`. Every store
+schema — jobs, results, metrics, coordination — lives in the single
+`cache/crawler.db`; startup applies that database's pending migrations under
+yoyo's lock, and an exact pre-ledger table is stamped instead of recreated. The
+CLI names the schema explicitly because they share one file.
+
+```bash
+# Apply pending migrations (normally automatic when the store opens).
+PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations apply cache/crawler.db crawl_jobs
+PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations apply cache/crawler.db results
+
+# Add a migration: add a versioned schema to manifest.py, point CURRENT_SCHEMAS at it,
+# then add a yoyo step with apply and rollback SQL under the migration directory.
+$EDITOR packages/core/src/crawlutron/storage/migrations/manifest.py
+$EDITOR packages/core/src/crawlutron/storage/migrations/0001_crawl_jobs_initial.py
+
+# Stamp an existing database after checking it against the declared schema.
+PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations stamp cache/crawler.db crawl_jobs
+PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations stamp cache/crawler.db results
+
+# Roll back one schema's applied migrations in reverse order; do not open the
+# store afterward. Rolling one schema back leaves the others applied.
+PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations rollback cache/crawler.db crawl_jobs
+PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations rollback cache/crawler.db results
+```
+
+## Testing
+
+Behavior tests run against the real stack (a local `http.server`, a real Camoufox
+browser, and real fixtures — no mocks). Use the workspace venv:
+
+```bash
+uv sync --extra dev
+make test          # fast hermetic suite (default)
+# or
+uv run pytest -q
+```
+
+Plain `pip` cannot install this workspace: it ignores `[tool.uv.sources]`, so the
+member wheels fall through to PyPI where they are not published. A pip-style
+install of just the packages is `uv pip install -e packages/*`; the pinned test
+and toolchain packages still come from the root `dev` extra via `uv sync`.
+
+The manual test plan lives at
+[`docs/references/crawlutron-manual-test-plan.md`](docs/references/crawlutron-manual-test-plan.md)
+and the agent integration contract at
+[`docs/references/crawlutron-agent-contract.md`](docs/references/crawlutron-agent-contract.md).
 
 ## Project layout
 
@@ -673,28 +699,6 @@ with `422`.
 ├── uv.lock  # frozen transitive dependency graph + hashes
 └── uvicorn-log-config.json  # uvicorn access/error logging configuration
 ```
-
----
-
-## Testing
-
-Behavior tests run against the real stack (a local `http.server`, a real Camoufox
-browser, and real fixtures — no mocks). Use the workspace venv:
-
-```bash
-uv sync --extra dev
-make test          # fast hermetic suite (default)
-# or
-uv run pytest -q
-```
-
-Plain `pip` cannot install this workspace: it ignores `[tool.uv.sources]`, so the
-member wheels fall through to PyPI where they are not published. A pip-style
-install of just the packages is `uv pip install -e packages/*`; the pinned test
-and toolchain packages still come from the root `dev` extra via `uv sync`.
-
-The manual test plan lives at `docs/references/crawlutron-manual-test-plan.md`
-and the agent integration contract at `docs/references/crawlutron-agent-contract.md`.
 
 ## License
 
