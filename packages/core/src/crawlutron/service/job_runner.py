@@ -321,7 +321,12 @@ async def run_job(
 ) -> None:
     token = claim_token or new_claim_token(job_id)
     job = await load_and_claim(
-        job_id, job_store, preclaimed=preclaimed, claim_token=token, claim_seconds=claim_seconds
+        job_id,
+        job_store,
+        preclaimed=preclaimed,
+        claim_token=token,
+        claim_seconds=claim_seconds,
+        shutdown_event=shutdown_event,
     )
     if job is None:
         return

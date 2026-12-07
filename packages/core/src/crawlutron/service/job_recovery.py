@@ -80,6 +80,8 @@ async def _drain_backlog(
 ) -> None:
     """Start queued backlog rows as recovery slots free, never above ``limit``."""
     for job_id in backlog:
+        if shutdown_event.is_set():
+            return
         if len(live) >= limit:
             done, live = await asyncio.wait(live, return_when=asyncio.FIRST_COMPLETED)
             live -= done

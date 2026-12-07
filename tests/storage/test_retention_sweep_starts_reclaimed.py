@@ -13,7 +13,7 @@ import pytest
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.json_value import JsonValue
 from crawlutron.service import job_recovery, job_runner, retention_sweep
-from crawlutron.service.job_lifecycle import shutdown_job_runner, start_tracked_task
+from crawlutron.service.job_lifecycle import shutdown_job_runner, start_tracked_task, tracked_task
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.storage.safe_db import allow_on_loop
@@ -59,11 +59,13 @@ def _quiet_pass():
     return one_pass
 
 
-async def _sweep_one_tick(monkeypatch, store, result_store, *, clock: Clock) -> list[asyncio.Task[object]]:
+async def _sweep_one_tick(
+    monkeypatch, store, result_store, *, clock: Clock, stop_in_pass: bool = False
+) -> list[asyncio.Task[object]]:
     """Run exactly one tick of the real sweep; return the runners it started.
 
-    The runner gets its own shutdown event: the sweep stop ends the test's loop,
-    it is not an order to the runner.
+    The runner gets its own shutdown event; ``stop_in_pass`` restores the coupled
+    shape, where the maintenance pass sets the stop before recovery runs.
     """
     stop = asyncio.Event()
     runner_stop = asyncio.Event()
@@ -73,16 +75,25 @@ async def _sweep_one_tick(monkeypatch, store, result_store, *, clock: Clock) -> 
         started.append(job_runner.start_job(job_id, job_store, settings, runner_stop))
         return started[-1]
 
-    real_recover = retention_sweep.recover_and_start_pending_jobs
+    if stop_in_pass:
+        loop = asyncio.get_running_loop()
 
-    async def recover_then_stop(*args, **kwargs):
-        try:
-            return await real_recover(*args, **kwargs)
-        finally:
-            stop.set()
+        def coupled_pass(job_store, result_store, *, grace_seconds, terminal_retention_seconds, now):
+            loop.call_soon_threadsafe(stop.set)
+            return 0
 
-    monkeypatch.setattr(retention_sweep, "retention_maintenance_once", _quiet_pass())
-    monkeypatch.setattr(retention_sweep, "recover_and_start_pending_jobs", recover_then_stop)
+        monkeypatch.setattr(retention_sweep, "retention_maintenance_once", coupled_pass)
+    else:
+        real_recover = retention_sweep.recover_and_start_pending_jobs
+
+        async def recover_then_stop(*args, **kwargs):
+            try:
+                return await real_recover(*args, **kwargs)
+            finally:
+                stop.set()
+
+        monkeypatch.setattr(retention_sweep, "retention_maintenance_once", _quiet_pass())
+        monkeypatch.setattr(retention_sweep, "recover_and_start_pending_jobs", recover_then_stop)
     await asyncio.wait_for(
         retention_sweep.sweep_retention_forever(
             store,
@@ -126,11 +137,15 @@ async def _await_runner_parked(
         row = await store.aload(job_id)
         claim = await store.arunning_claim(job_id)
         status = row.status.value if row is not None else "missing"
-        if status == JobStatus.PAUSED.value and (claim is None or claim[0] is None):
-            raise AssertionError(
-                f"job {job_id} is stranded: {status} with no claim after the tick started it"
-            ) from None
-        raise AssertionError(f"job {job_id} was never claimed: {status} with claim {claim}") from None
+        if claim is None:
+            raise AssertionError(f"job {job_id} was never claimed: no row") from None
+        if claim[0] is None and status == JobStatus.PENDING.value:
+            raise AssertionError(f"job {job_id} was never claimed: {status} with no claim") from None
+        if claim[0] is None:
+            raise AssertionError(f"job {job_id} is stranded: the claim was cleared in {status}") from None
+        raise AssertionError(
+            f"job {job_id} is claimed but its runner never parked: {claim} in {status}"
+        ) from None
     claim = await store.arunning_claim(job_id)
     assert claim is not None, f"job {job_id} reached the engine with no row"
     assert claim[0] not in (None, DEAD), f"job {job_id} carries no live runner claim: {claim}"
@@ -155,6 +170,23 @@ class TestFastRestartLeavesNoPENDINGOrphan:
             await _await_runner_parked(store, job.job_id, entered)
         finally:
             await job_runner.shutdown_job_runner()
+            store.close()
+            result_store.close()
+
+    async def test_a_stop_set_during_the_pass_starts_no_runner_and_leaves_the_row_pending(
+        self, tmp_path, monkeypatch
+    ):
+        """Kills the mutant that drops the spawn guard: the stop is not a start order."""
+        _state, clock = arrange_clock(NOW)
+        store, result_store = _stores(tmp_path, clock)
+        job = _wedged(store)
+        _install_hanging_engine()
+        try:
+            started = await _sweep_one_tick(monkeypatch, store, result_store, clock=clock, stop_in_pass=True)
+            assert started == [], "a runner was started after the sweep stopped"
+            row = await store.aload(job.job_id)
+            assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
+        finally:
             store.close()
             result_store.close()
 
@@ -305,17 +337,77 @@ class TestRecoveryPassContract:
 
 class TestClaimWitnessDiagnostics:
     @pytest.mark.parametrize(
-        ("status", "message"),
-        [(JobStatus.PAUSED, "stranded"), (JobStatus.PENDING, "never claimed")],
+        ("status", "claimed", "message"),
+        [
+            (JobStatus.PAUSED, False, "stranded"),
+            (JobStatus.PENDING, False, "never claimed"),
+            (JobStatus.PAUSED, True, "never parked"),
+        ],
     )
-    async def test_the_witness_separates_stranded_from_never_claimed(self, tmp_path, status, message):
-        """Kills the mutant that reports every claim gap as never-claimed."""
+    async def test_the_witness_classifies_each_claim_gap(self, tmp_path, status, claimed, message):
+        """Kills the mutant that folds every claim gap into one message."""
         store = make_job_store(tmp_path)
-        job = _wedged(store)
+        job = _wedged(store, claimed_at=NOW if claimed else None, token="witness-token")
         with allow_on_loop():
-            assert store.set_status(job.job_id, status, expected=JobStatus.PENDING)
+            expected = JobStatus.RUNNING if claimed else JobStatus.PENDING
+            assert store.set_status(job.job_id, status, expected=expected)
         try:
             with pytest.raises(AssertionError, match=message):
                 await _await_runner_parked(store, job.job_id, asyncio.Event(), guard=0.01)
+        finally:
+            store.close()
+
+
+class TestTheClaimSiteOwnsTheShutdownInvariant:
+    async def test_a_runner_started_after_shutdown_does_not_claim_the_pending_row(self, tmp_path):
+        """Kills the mutant that claims before reading the shutdown event."""
+        store = make_job_store(tmp_path)
+        job = _wedged(store)
+        entered = asyncio.Event()
+        _install_hanging_engine(entered)
+        shutdown = asyncio.Event()
+        shutdown.set()
+        try:
+            await job_runner.start_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)
+            row = await store.aload(job.job_id)
+            assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
+            assert not entered.is_set(), "the runner claimed and reached the engine after shutdown"
+        finally:
+            store.close()
+
+    async def test_a_backlog_drain_after_shutdown_starts_no_runner(self, tmp_path, monkeypatch):
+        """Kills the mutant that spawns a backlog row after shutdown."""
+        store = make_job_store(tmp_path)
+        first = _wedged(store)
+        second = _wedged(store)
+        gate = asyncio.Event()
+        started: list[str] = []
+
+        def _gated_runner(job_id, job_store, settings, shutdown_event):
+            started.append(job_id)
+            return start_tracked_task(job_id, gate.wait)
+
+        real_list = store.alist_jobs
+
+        async def _unbounded_list(*, statuses, limit):
+            return await real_list(statuses=statuses, limit=None)
+
+        monkeypatch.setattr(job_recovery, "recovery_start_limit", lambda settings: 1)
+        monkeypatch.setattr(store, "alist_jobs", _unbounded_list)
+        shutdown = asyncio.Event()
+        try:
+            await job_recovery.recover_and_start_pending_jobs(
+                store, CrawlerSettings.from_mapping({}), shutdown, _gated_runner
+            )
+            assert len(started) == 1, "one row starts, the other queues"
+            queued = second if started[0] == first.job_id else first
+            drain = tracked_task("_recovery_backlog_drain")
+            assert drain is not None, "the queued row must start a drain"
+            shutdown.set()
+            gate.set()
+            await drain
+            assert len(started) == 1, "the drain started a runner after shutdown"
+            row = await store.aload(queued.job_id)
+            assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
         finally:
             store.close()

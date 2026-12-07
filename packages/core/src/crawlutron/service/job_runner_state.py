@@ -11,10 +11,20 @@ from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStatus
 
 
 async def load_and_claim(
-    job_id: str, job_store: JobStore, *, preclaimed: bool, claim_token: str, claim_seconds: float
+    job_id: str,
+    job_store: JobStore,
+    *,
+    preclaimed: bool,
+    claim_token: str,
+    claim_seconds: float,
+    shutdown_event: asyncio.Event,
 ) -> CrawlJobState | None:
     job = await job_store.aload(job_id)
     if job is None:
+        return None
+    if shutdown_event.is_set():
+        # The claim site owns the invariant: after shutdown the row stays PENDING
+        # instead of being claimed and paused into an unclaimed PAUSED dead state.
         return None
     now = time.time()
     if preclaimed:
