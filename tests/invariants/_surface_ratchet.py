@@ -35,9 +35,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # Delta crawl classification (#714); RAISED to (14, 7) for BaselineEntry and
     # extract_baseline_entries/removed_entry_keys, the per-entry removal substrate.
     "packages/core/src/crawlutron/delta.py": (14, 7),
-    # #1542 layer correction: the Docker lifecycle helper is owned by core so
-    # the CLI never depends on the MCP package; run_up is its entry point.
-    "packages/core/src/crawlutron/deployment.py": (10, 1),
+    # #1542: the Docker lifecycle helper is owned by core so the CLI never depends
+    # on the MCP package. #2080 RAISED to (15, 1): the five typed start refusals.
+    "packages/core/src/crawlutron/deployment.py": (15, 1),
     # RAISED to (10, 8) by #314/F2: connection_data_version is the one PRAGMA read
     # chokepoint outside configure_store_connection, backing the table-trust digest.
     "packages/core/src/crawlutron/storage/sqlite_store.py": (11, 9),
@@ -361,6 +361,9 @@ DECLARED_SURFACE_RATCHET = {
     # The dispatch rule: the subcommand table and the URL/usage deciders; the
     # host.tld shape check stays private beneath looks_like_url.
     "apps/cli/src/crawlutron_cli/dispatch.py": (4, 3),
+    # #2080: the discovery contract -- the bootstrap path, the typed refusal, the
+    # derived route value, and prove_contract, the one door that validates it.
+    "apps/cli/src/crawlutron_cli/contract.py": (4, 1),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),
     # #1543 Wave 2: the service runtime contract and console script; #1925 RAISED to

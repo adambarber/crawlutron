@@ -24,8 +24,10 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
+from crawlutron_cli.contract import WELL_KNOWN_PATH
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
+from tests.cli._contract_fixture import CAPABILITIES, CAPABILITIES_PATH, CONTRACT, WELL_KNOWN
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -77,7 +79,9 @@ def _golden_body(name: str) -> bytes:
 
 def _crawl_client(transport, api_key: str | None = None) -> CrawlClient:
     http_client = httpx.Client(transport=transport)
-    return CrawlClient(base_url=SERVICE_BASE, api_key=api_key, timeout=300.0, client=http_client)
+    return CrawlClient(
+        base_url=SERVICE_BASE, api_key=api_key, timeout=300.0, client=http_client, contract=CONTRACT
+    )
 
 
 def _run(capture: list[httpx.Request], argv: list[str], api_key: str | None = None, transport=None):

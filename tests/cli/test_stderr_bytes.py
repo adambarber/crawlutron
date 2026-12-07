@@ -21,6 +21,7 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient, CrawlClientError
+from tests.cli._contract_fixture import CONTRACT
 
 DEFAULT_URL = "http://127.0.0.1/page"
 
@@ -74,7 +75,7 @@ def _run_transport(
 ) -> int:
     """Run the crawl command against a transport double (a mock, or one that raises)."""
     http_client = httpx.Client(transport=transport)
-    client = CrawlClient(base_url=base_url, api_key=None, timeout=5.0, client=http_client)
+    client = CrawlClient(base_url=base_url, api_key=None, timeout=5.0, client=http_client, contract=CONTRACT)
     try:
         return run_crawl(list(argv or (DEFAULT_URL,)), client=client)
     finally:

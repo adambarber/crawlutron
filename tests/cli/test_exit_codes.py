@@ -19,6 +19,7 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
+from tests.cli._contract_fixture import CONTRACT
 
 DEFAULT_URL = "http://127.0.0.1/page"
 
@@ -45,7 +46,9 @@ def _json_handler(
 
 def _run(argv: list[str], transport) -> int:
     http_client = httpx.Client(transport=transport)
-    client = CrawlClient(base_url="http://service.example", api_key=None, timeout=300.0, client=http_client)
+    client = CrawlClient(
+        base_url="http://service.example", api_key=None, timeout=300.0, client=http_client, contract=CONTRACT
+    )
     try:
         return run_crawl(argv, client=client)
     finally:

@@ -17,6 +17,7 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
+from tests.cli._contract_fixture import CONTRACT
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -66,7 +67,9 @@ def test_webhook_only_submission_handles_the_202_as_async(capsys) -> None:
         return httpx.Response(202, json=envelope, headers={"content-type": "application/json"})
 
     http_client = httpx.Client(transport=httpx.MockTransport(accepted))
-    with CrawlClient(base_url=SERVICE_BASE, api_key=None, timeout=300.0, client=http_client) as client:
+    with CrawlClient(
+        base_url=SERVICE_BASE, api_key=None, timeout=300.0, client=http_client, contract=CONTRACT
+    ) as client:
         code = run_crawl([DEFAULT_URL, "--webhook", "https://hook.example"], client=client)
     assert code == EXIT_SUCCESS
     assert capture[0].url == f"{SERVICE_BASE}/v1/crawl"

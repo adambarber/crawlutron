@@ -19,6 +19,7 @@ from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
 
 from .client import CrawlClient, CrawlClientError
+from .contract import ContractMismatch
 from .dispatch import looks_like_url, usage_error
 from .output import _BufferlessSinkError, write_bytes
 
@@ -333,7 +334,7 @@ def _render_200(response: httpx.Response, args: argparse.Namespace) -> tuple[int
 
 
 def _wait_and_print(client: CrawlClient, request_id: str, args: argparse.Namespace) -> int:
-    """Poll GET /v1/crawl/{request_id} until terminal, then render and exit."""
+    """Poll the advertised retrieval door until terminal, then render and exit."""
     while True:
         response = client.result(request_id)
         rendered = _render_200(response, args)
@@ -404,6 +405,9 @@ def run_crawl(
         return _handle_sync(client, response, args)
     except _BufferlessSinkError:
         return _report_bufferless_sink()
+    except ContractMismatch as exc:
+        _report(_error_message(f"service contract mismatch: {exc}"))
+        return EXIT_PROTOCOL
     except CrawlClientError as exc:
         _report(_error_message(str(exc)))
         return EXIT_SERVER_OR_TRANSPORT

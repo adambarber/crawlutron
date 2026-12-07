@@ -148,6 +148,7 @@ def _capture_handler(capture: list[httpx.Request], response: httpx.Response):
 def _run_cli(capture: list[httpx.Request], argv: list[str]) -> int:
     from crawlutron_cli.__main__ import run_crawl
     from crawlutron_cli.client import CrawlClient
+    from tests.cli._contract_fixture import CONTRACT
 
     handler = _capture_handler(
         capture, httpx.Response(200, json={"request_id": "r1", "success": True, "results": []})
@@ -158,6 +159,7 @@ def _run_cli(capture: list[httpx.Request], argv: list[str]) -> int:
         api_key=None,
         timeout=300.0,
         client=httpx.Client(transport=httpx.MockTransport(handler)),
+        contract=CONTRACT,
     )
     try:
         return run_crawl(argv, client=client)

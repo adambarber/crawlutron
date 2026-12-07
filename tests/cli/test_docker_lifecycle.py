@@ -217,6 +217,8 @@ def test_run_up_reports_why_the_image_could_not_be_pulled(capsys):
     """The operator sees the pull cause, not only 'did not become healthy'."""
 
     def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if argv[1:2] == ["info"]:
+            return subprocess.CompletedProcess(argv, 0, "", "")
         if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
             return subprocess.CompletedProcess(argv, 1, "", "")
         return subprocess.CompletedProcess(argv, 1, "", "manifest unknown")
@@ -229,16 +231,21 @@ def test_run_up_reports_why_the_image_could_not_be_pulled(capsys):
     assert "did not become healthy" not in stderr
 
 
-def test_run_up_when_docker_is_missing_returns_usage(monkeypatch):
-    """docker not on PATH reports usage without touching subprocess."""
+def test_run_up_without_docker_or_the_native_entrypoint_refuses_by_name(monkeypatch, capsys):
+    """No docker and no crawlutron-service: name both remedies, never a traceback."""
     monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *a, **k: None)
-    assert run_up(["--image", "img", "--tag", "1.2.3", "--yes"]) == EXIT_USAGE
+    assert run_up(["--image", "img", "--tag", "1.2.3", "--yes"]) == EXIT_SERVER_OR_TRANSPORT
+    stderr = capsys.readouterr().err
+    assert "starting natively" in stderr
+    assert "install the crawlutron-api package" in stderr and "install Docker" in stderr
 
 
 def test_run_up_reports_a_failed_docker_run(monkeypatch, capsys):
     """A failing ``docker run`` names its cause and exits as a transport error."""
 
     def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[1:2] == ["info"]:
+            return subprocess.CompletedProcess(argv, 0, "", "")
         if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if argv[0] == "curl":
