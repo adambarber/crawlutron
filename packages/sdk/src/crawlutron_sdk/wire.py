@@ -30,6 +30,21 @@ def api_key_headers(api_key: str | None) -> dict[str, str]:
     return {} if api_key is None else {API_KEY_HEADER: api_key}
 
 
+def sync_client(
+    base_url: str = DEFAULT_BASE_URL,
+    api_key: str | None = None,
+    timeout: float | None = DEFAULT_TIMEOUT_SECONDS,
+    transport: httpx.BaseTransport | None = None,
+) -> httpx.Client:
+    """The blocking twin of :meth:`Endpoint.async_client`: same URL and auth doors."""
+    return httpx.Client(
+        base_url=normalized_base_url(base_url),
+        timeout=timeout,
+        headers=api_key_headers(api_key),
+        transport=transport,
+    )
+
+
 @dataclass(frozen=True)
 class Endpoint:
     """One service endpoint: its address, its key, the ceiling, and the transport.

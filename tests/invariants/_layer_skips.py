@@ -39,7 +39,6 @@ EGRESS_FAMILY = frozenset(
 
 SKIP_EGRESS = frozenset(
     {
-        "apps/cli/src/crawlutron_cli/client.py",
         "packages/sdk/src/crawlutron_sdk/client.py",
         # The SDK's one client-construction door: the clients and the relay apps all
         # dial the service from here, never the crawl egress path.

@@ -62,3 +62,29 @@ async def test_an_unkeyed_endpoint_still_dials_the_normalised_base_url() -> None
         assert "X-API-Key" not in client.headers
     finally:
         await client.aclose()
+
+
+def test_the_sync_client_is_the_same_door_as_the_async_one() -> None:
+    """The blocking twin normalises the URL and sends the same auth map."""
+    client = wire.sync_client(
+        "http://service:8765/",
+        "k3y",
+        timeout=12.0,
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={})),
+    )
+    try:
+        assert str(client.base_url) == "http://service:8765"
+        assert client.headers["X-API-Key"] == "k3y"
+        assert client.timeout == httpx.Timeout(12.0)
+    finally:
+        client.close()
+
+
+def test_the_sync_client_is_anonymous_without_a_key() -> None:
+    """No key is the same absent header on the blocking door."""
+    client = wire.sync_client("http://service:8765/")
+    try:
+        assert str(client.base_url) == "http://service:8765"
+        assert "X-API-Key" not in client.headers
+    finally:
+        client.close()

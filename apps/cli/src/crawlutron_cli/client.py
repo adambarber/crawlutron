@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import httpx
 
+from crawlutron_sdk import wire
+from crawlutron_sdk.errors import CrawlutronTransportError
+
 __all__ = ["CrawlClient", "CrawlClientError", "TransportError"]
 
 
@@ -15,7 +18,7 @@ class CrawlClientError(Exception):
     """Raised when the CLI cannot complete a request to the service."""
 
 
-class TransportError(CrawlClientError):
+class TransportError(CrawlClientError, CrawlutronTransportError):
     """Network-level failure: refused connection, DNS, or timeout."""
 
 
@@ -27,16 +30,12 @@ class CrawlClient:
         timeout: float,
         client: httpx.Client | None = None,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = wire.normalized_base_url(base_url)
         if client is not None:
             self._client = client
-            if api_key:
-                client.headers["X-API-Key"] = api_key
+            client.headers.update(wire.api_key_headers(api_key or None))
         else:
-            headers: dict[str, str] = {}
-            if api_key:
-                headers["X-API-Key"] = api_key
-            self._client = httpx.Client(base_url=self._base_url, headers=headers, timeout=timeout)
+            self._client = wire.sync_client(self._base_url, api_key or None, timeout)
 
     def close(self) -> None:
         """Close the underlying HTTP client."""
