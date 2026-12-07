@@ -32,11 +32,34 @@ def test_an_empty_roster_fails_closed() -> None:
 def test_versions_are_derived_from_every_manifest(tmp_path: Path) -> None:
     from scripts.testpypi_guard import declared_versions
 
-    (tmp_path / "pyproject.toml").write_text('[project]\nname="crawlutron"\nversion="0.5.2"\n')
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname="crawlutron"\nversion="0.5.2"\n\n'
+        '[tool.uv.workspace]\nmembers=["packages/*", "apps/*"]\n'
+    )
     member = tmp_path / "packages" / "admit"
     member.mkdir(parents=True)
     (member / "pyproject.toml").write_text('[project]\nname="crawlutron-admit"\nversion="0.1.0"\n')
-    assert declared_versions(tmp_path) == {"crawlutron": "0.5.2", "crawlutron-admit": "0.1.0"}
+    app = tmp_path / "apps" / "cli"
+    app.mkdir(parents=True)
+    (app / "pyproject.toml").write_text('[project]\nname="crawlutron-cli"\nversion="0.2.0"\n')
+    assert declared_versions(tmp_path) == {
+        "crawlutron": "0.5.2",
+        "crawlutron-admit": "0.1.0",
+        "crawlutron-cli": "0.2.0",
+    }
+
+
+def test_the_guard_roster_equals_the_workspace_derivation() -> None:
+    """The skip decision covers every member, not just the packages/* tree."""
+    from scripts.testpypi_guard import declared_versions
+    from tests._walk_primitives import workspace_package_dirs, workspace_project
+    from tests.chokepoint_paths import REPO_ROOT
+
+    derived = {
+        str(workspace_project(directory).get("name"))
+        for directory in workspace_package_dirs(REPO_ROOT).values()
+    }
+    assert set(declared_versions(REPO_ROOT)) == derived
 
 
 def test_plain_http_index_url_is_refused() -> None:
