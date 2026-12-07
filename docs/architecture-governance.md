@@ -36,10 +36,12 @@ compares against are collected and checked against `app_names()`
 
 ## Pre-commit hook chain (.pre-commit-config.yaml)
 
-All gates run whole-tree through `scripts/gate_fanout`, which starts every
-gate child at once and lets each wait only on its own child, so wall time is
-the slowest gate, not the sum; each child is hard-killed after 60 s
-(`scripts/gate_fanout.py:30`). The declared hooks
+All gates run whole-tree through `scripts/gate_fanout`, which starts a gate
+child for every gate and lets each hook wait only on its own child, so wall
+time is the slowest gate, not the sum; each child is hard-killed at the door's
+wall (`GATE_FANOUT_WALL_SECONDS`, 420 s by default, read per call). A local run
+fans out to every gate; a CI job (`GITHUB_ACTIONS` set) spawns only the hook it
+asked for, because it runs one hook in a fresh status dir. The declared hooks
 (hooks: `ruff`, `ruff-format`, `basedpyright`, `jscpd`, `mypy`, `vulture`,
 `commit-citation`, `coverage`, `battery`):
 

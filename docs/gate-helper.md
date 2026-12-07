@@ -55,9 +55,20 @@ The helper fails such a call loudly.
 Every hook runs whole-tree through `scripts/gate_fanout`, which kills each gate
 child at `GATE_FANOUT_WALL_SECONDS`. That default belongs here, at the door every
 hook already runs through, and a caller's value still wins: the helper exports
-`"${GATE_FANOUT_WALL_SECONDS:-420}"` after the interpreter guard. The default is
-420s rather than the engine's own 60s because the full battery runs 70-100s warm
-on a loaded host, so a 60s wall kills the work it guards.
+`"${GATE_FANOUT_WALL_SECONDS:-420}"` after the interpreter guard, and the engine
+reads the value per call with the same 420s fallback. The default is 420s because
+the full battery runs 70-100s warm on a loaded host, so a 60s wall kills the work
+it guards. A value that is not a number refuses with exit 2 naming the variable
+before any child is spawned; the cleanup path treats it as unreadable, so a broken
+wall never replaces a child's verdict with a traceback.
+
+A local run fans out to every gate. A CI job runs exactly one hook in a fresh
+status dir, so the engine detects `GITHUB_ACTIONS=true` (the literal GitHub
+exports; any other value, including `false`, is not CI) and spawns only the
+requesting hook; `GATE_FANOUT_DISPATCH=all|own` overrides that decision, and any
+other value refuses with exit 2 rather than degrading to a full fan-out. An
+own-scope run that cannot name its hook refuses the same way, instead of waiting
+the wall for a child that was never spawned.
 
 The value had been declared a second time in `hardstand.toml` and spread into
 action `env` lists (#1956). That declaration made every `hardstand` command
