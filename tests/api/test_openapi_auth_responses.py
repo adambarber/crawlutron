@@ -14,19 +14,20 @@ from fastapi.routing import APIRoute
 
 from crawlutron_rest.api.caller_auth import get_caller_identity
 from crawlutron_rest.api.route_layer import (
-    ADMIN_GUARD_NAME,
-    GUARD_NAME,
+    ANONYMOUS_RESOLVING_GUARDS,
+    CREDENTIAL_REFUSING_GUARDS,
     LAYER_EXEMPT_RATCHET,
     LAYER_GUARDS,
-    OPERATOR_GUARD_NAME,
+    METER_ONLY_GUARDS,
     guard_request,
     operator_guard,
 )
 from tests._app_factory import service_app
 from tests.invariants._route_layer_helpers import _mounted_router_copies, _route_authenticates_in_handler
 
-#: The layer guards that refuse a bad key, split out of the layer's own roster.
-_AUTH_GUARDS = frozenset({GUARD_NAME, ADMIN_GUARD_NAME})
+#: The layer guards that answer a presented bad key with 401, split out of the layer's
+#: own roster: both the refusing guard and the anonymous-resolving one verify a key.
+_AUTH_GUARDS = CREDENTIAL_REFUSING_GUARDS | ANONYMOUS_RESOLVING_GUARDS
 
 #: The guard planes a mount can serve: two that refuse 401 and two that do not.
 _LAYER_AUTH = "layer-auth"
@@ -69,7 +70,7 @@ def _route_class(route: APIRoute) -> str | None:
         dep.call.__name__ for dep in route.dependant.dependencies if dep.call is not None
     } & LAYER_GUARDS
     if guards:
-        if guards == {OPERATOR_GUARD_NAME}:
+        if guards == METER_ONLY_GUARDS:
             return _OPERATOR
         return _LAYER_AUTH if guards <= _AUTH_GUARDS else None
     ops = _ops_of(route)
@@ -171,7 +172,7 @@ def _planted_router(guard: Callable[..., object] | None) -> APIRouter:
 
 def test_the_guard_split_covers_the_declared_layer_guards():
     """A guard added to the layer must join the auth split or fail this pin."""
-    assert _AUTH_GUARDS | {OPERATOR_GUARD_NAME} == LAYER_GUARDS
+    assert _AUTH_GUARDS | METER_ONLY_GUARDS == LAYER_GUARDS
 
 
 def test_every_mounted_router_serves_exactly_one_guard_plane():

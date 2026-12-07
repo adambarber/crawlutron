@@ -215,6 +215,26 @@ def _named(endpoint: Callable[..., object]) -> tuple[str, int, str]:
     return ("tests/invariants/test_route_layer.py", endpoint.__code__.co_firstlineno, "/v1/ghost")
 
 
+def _probe_route(router: APIRouter) -> APIRoute:
+    """The single route a probe router carries, proven an ``APIRoute``."""
+
+    async def _probe() -> None:
+        """A route body with nothing to govern."""
+
+    router.add_api_route("/probe", _probe, methods=["GET"])
+    route = router.routes[0]
+    assert isinstance(route, APIRoute)
+    return route
+
+
+def test_the_offender_module_names_the_endpoint_source_file():
+    """A defect report names the real file: repo-relative inside, whole when foreign."""
+    route = _probe_route(APIRouter())
+    assert _offender_module(route) == "tests/invariants/test_route_layer.py"
+    route.endpoint.__code__ = route.endpoint.__code__.replace(co_filename="/srv/app/crawlutron/api/probe.py")
+    assert _offender_module(route) == "/srv/app/crawlutron/api/probe.py"
+
+
 def test_every_mounted_route_is_guarded_or_handler_authenticated():
     """Every mounted door is governed; /mcp (handler-auth) is now walked (#1033).
 

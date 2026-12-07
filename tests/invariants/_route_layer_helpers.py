@@ -1,7 +1,6 @@
-"""Shared predicates for the route-governance invariants: who guards a mounted route,
-and whether its handler really authenticates.
+"""Shared doors for the route-governance invariants: guards, handler auth, and app mounts.
 
-Both detectors read these, so the two walks can never disagree about what "governed" means.
+Both walks read these, so two of them can never disagree about what "governed" means.
 """
 
 from __future__ import annotations
@@ -49,6 +48,18 @@ def _offender_module(route: APIRoute) -> str:
         return relative_posix(filename)
     except ValueError:
         return filename.as_posix()
+
+
+def _mounted_router_copies() -> list[tuple[str, object]]:
+    """Every mounted route's (identity module, backing router object), with repeats."""
+    from crawlutron_rest.api.router_identity import router_module
+    from tests._app_factory import service_app
+
+    return [
+        (router_module(inner), inner)
+        for route in service_app().router.routes
+        if (inner := getattr(route, "original_router", None)) is not None
+    ]
 
 
 def _guard_names(route: APIRoute) -> set[str]:
