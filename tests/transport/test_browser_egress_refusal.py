@@ -9,8 +9,14 @@ import dataclasses
 import pytest
 
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.models.render_options import RenderOptions
+from crawlutron.transport.browser import BrowserRenderer
 from crawlutron.transport.browser_driver import BrowserDriver
 from crawlutron.transport.browser_egress import DirectEgressRefused
+from crawlutron.transport.classification import classify_error_code
+from safe_url.host_policy import HostPolicy
+from safe_url.normalized_url import NormalizedUrl
+from tests._browser_doubles import BrowserFakeContextManager
 
 
 def test_a_driver_without_settings_refuses_to_build_launch_kwargs():
@@ -58,5 +64,46 @@ def test_settings_install_the_egress_proxy_and_stay_quiet(caplog):
     driver = BrowserDriver(settings=settings)
     with caplog.at_level("WARNING"):
         kwargs = driver.browser_kwargs({})
-    assert kwargs["proxy"] == {"server": "http://127.0.0.1:3128"}
+    # The launch spelling: Camoufox exempts loopback only as ``localhost``.
+    assert kwargs["proxy"] == {"server": "http://localhost:3128"}
     assert "browser_launch_direct_egress" not in caplog.text
+
+
+def test_only_the_real_launch_path_refuses():
+    """An injected launcher never dials, so the refusal must not reach it.
+
+    Mutant killed: hard-coding ``real_launcher=True`` refuses every test double
+    that injects a browser factory with no settings.
+    """
+
+    def never_dialled(**_kwargs: object) -> BrowserFakeContextManager:
+        raise AssertionError("an injected factory is never called by keyword building")
+
+    kwargs = BrowserDriver(browser_factory=never_dialled).browser_kwargs({})
+    assert "proxy" not in kwargs
+
+
+async def test_the_renderer_refuses_loudly_instead_of_burying_the_refusal():
+    """No-settings renderer raises the named refusal; it never becomes a retry loop.
+
+    Mutant killed: dropping the ``except DirectEgressRefused: raise`` arm in
+    ``render`` classifies it as an unknown error and returns ``retry_exhausted``.
+    """
+    slept: list[float] = []
+    renderer = BrowserRenderer(sleep=slept.append)
+    policy = HostPolicy.unrestricted()
+    url = NormalizedUrl("http://example.com/", policy=policy)
+
+    with pytest.raises(DirectEgressRefused):
+        await renderer.render(url, RenderOptions(max_retries=2), policy=policy)
+
+    assert slept == [], "the refusal is permanent; a retry only spends attempts"
+
+
+def test_the_refusal_is_a_named_terminal_classification():
+    """Named at the worker door, not the untriaged ``network_error`` default.
+
+    Mutant killed: removing the ``DirectEgressRefused`` table row classifies the
+    refusal as ``network_error``, whose retryable verdict hides a config fault.
+    """
+    assert classify_error_code(DirectEgressRefused("no settings")) == "value_error"

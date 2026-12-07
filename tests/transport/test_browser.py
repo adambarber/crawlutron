@@ -4,6 +4,7 @@ import base64
 
 import pytest
 
+from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_result import CrawlResult
 from crawlutron.models.render_options import RenderOptions
 from crawlutron.orchestration.engine import crawl_request
@@ -21,7 +22,9 @@ pytestmark = pytest.mark.browser
 class TestBrowserRenderer:
     @pytest.fixture(autouse=True)
     async def setup_renderer(self):
-        self.renderer = BrowserRenderer()
+        # The production shape: a configured renderer installs the loopback SSRF
+        # proxy. A no-settings renderer now refuses at launch (#1814).
+        self.renderer = BrowserRenderer(settings=get_cached_settings())
         # Reuse a single browser instance across all tests
         yield
         await self.renderer.close()

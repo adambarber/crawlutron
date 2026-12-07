@@ -923,6 +923,7 @@ graph LR
     transport_browser --> models_result_factory
     transport_browser --> models_taxonomy
     transport_browser --> transport_browser_driver
+    transport_browser --> transport_browser_egress
     transport_browser --> transport_browser_render_phases
     transport_browser --> transport_browser_targets
     transport_browser --> transport_classification
@@ -1018,6 +1019,7 @@ graph LR
     transport_classification --> models_browser_pool_exhausted
     transport_classification --> models_taxonomy
     transport_classification --> storage_safe_db
+    transport_classification --> transport_browser_egress
     transport_classification --> transport_decompression
     transport_classification --> transport_pinned_dns
     transport_classification --> transport_scheduler_exceptions

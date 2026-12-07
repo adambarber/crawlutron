@@ -26,6 +26,7 @@ from crawlutron.models.crawl_result import CrawlResult
 from crawlutron.models.result_factory import terminal_crawl_result
 from crawlutron.models.taxonomy import Classification
 from crawlutron.transport.browser_driver import BrowserDriver
+from crawlutron.transport.browser_egress import DirectEgressRefused
 from crawlutron.transport.browser_render_phases import (
     ReleasePlan,
     RenderCollaborators,
@@ -231,6 +232,10 @@ class BrowserRenderer:
             except WebSocketGuardUnavailable:
                 # A missing interception capability is permanent: retrying spends
                 # every attempt and buries the named refusal in retry_exhausted.
+                raise
+            except DirectEgressRefused:
+                # A launch with no egress settings is a configuration refusal, not a
+                # page failure: retrying would bury the named error in retry_exhausted.
                 raise
             except Exception as error:
                 classification: Classification = _render_classification(error)
