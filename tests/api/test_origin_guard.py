@@ -34,6 +34,30 @@ async def test_rest_get_with_loopback_origin_allowed(async_client):
     assert resp.status_code == 200
 
 
+async def test_rest_get_with_another_loopback_address_allowed(async_client):
+    """127.0.0.0/8 is all loopback: an operator bound to 127.0.0.2 must not 403 every browser."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://127.0.0.2:8765"})
+    assert resp.status_code == 200
+
+
+async def test_rest_get_with_loopback_lookalike_origin_is_rejected(async_client):
+    """A hostname that merely starts with a loopback name is not loopback."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://127.0.0.1.evil.example"})
+    assert resp.status_code == 403
+
+
+async def test_rest_get_with_private_non_loopback_origin_is_rejected(async_client):
+    """Private-range is LAN-reachable, not local: 10/8 must stay refused."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": "http://10.1.2.3:8765"})
+    assert resp.status_code == 403
+
+
+async def test_rest_get_with_non_http_scheme_origin_is_rejected(async_client):
+    """Only browser http(s) origins are judged; any other scheme is refused."""
+    resp = await async_client.get("/v1/capabilities", headers={"Origin": "ftp://127.0.0.1"})
+    assert resp.status_code == 403
+
+
 async def test_hostile_origin_403_does_not_echo_the_origin_header(async_client):
     """#655: the details bag must not launder attacker-controlled header text
     back out -- the response names the code, never the caller's Origin value."""

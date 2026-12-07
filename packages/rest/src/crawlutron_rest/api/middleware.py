@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from urllib.parse import urlsplit
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -15,8 +16,8 @@ from starlette.types import Message, Receive
 
 from crawlutron_mcp.constants import INVALID_REQUEST
 from crawlutron_mcp.protocol import error_response
-from crawlutron_mcp.server import origin_allowed
 from crawlutron_rest.api.exceptions import error_envelope
+from safe_url.address_class import is_loopback_bind
 
 MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024
 
@@ -49,6 +50,22 @@ def _make_deadline_receive(original_receive: Receive, deadline: float) -> Receiv
             raise _BodyFramingError from error
 
     return receive
+
+
+def origin_allowed(origin: str | None) -> bool:
+    """Reject cross-origin browser requests (DNS-rebinding defense).
+
+    Absent Origin is tooling; a present one must be an http(s) loopback origin.
+    """
+    if not origin:
+        return True
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https"):
+        return False
+    return is_loopback_bind(parts.hostname or "")
 
 
 async def reject_hostile_origin(request: Request, call_next):
@@ -326,4 +343,10 @@ async def limit_request_body(request: Request, call_next, *, max_bytes: int = MA
     return response
 
 
-__all__ = ["BODY_DEADLINE_SECONDS", "MAX_REQUEST_BODY_BYTES", "limit_request_body", "reject_hostile_origin"]
+__all__ = [
+    "BODY_DEADLINE_SECONDS",
+    "MAX_REQUEST_BODY_BYTES",
+    "limit_request_body",
+    "origin_allowed",
+    "reject_hostile_origin",
+]

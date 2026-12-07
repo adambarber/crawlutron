@@ -1644,9 +1644,9 @@ graph LR
     api_metrics_router --> fastapi
     api_middleware --> constants
     api_middleware --> protocol
-    api_middleware --> crawlutron_mcp_server
     api_middleware --> api_exceptions
     api_middleware --> fastapi
+    api_middleware --> address_class
     api_middleware --> starlette
     api_policy_router --> models_policy_suggestions_response
     api_policy_router --> service_main_helpers

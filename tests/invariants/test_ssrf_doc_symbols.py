@@ -77,14 +77,14 @@ def test_a_missing_file_citation_is_a_defect() -> None:
 
 
 def test_a_dead_line_number_is_a_defect() -> None:
-    """The reviewer's evidence: middleware.py cites :22-41 while the def is at :54."""
+    """The reviewer's evidence: middleware.py cites :22-41 while the def is at :71."""
     offenders = defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:22-41`)\n")
-    assert any("reject_hostile_origin" in offender and "54" in offender for offender in offenders), offenders
+    assert any("reject_hostile_origin" in offender and "71" in offender for offender in offenders), offenders
 
 
 def test_a_correct_line_number_is_spared() -> None:
     """The clean half: a symbol cited at its def line must not fire."""
-    assert defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:54-73`)\n") == []
+    assert defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:71-90`)\n") == []
 
 
 def test_a_prose_span_past_the_file_end_is_a_defect() -> None:
