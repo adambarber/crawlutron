@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from scripts.release._common import TWINE, _require_env, _run
+from scripts.release.build_assert import wheel_name
 from utils.paths import REPO_ROOT
 
 
@@ -16,8 +17,12 @@ def may_publish(validation: Mapping[str, bool], roster: Sequence[str]) -> bool:
     return set(validation) == set(roster) and all(validation.values())
 
 
-def _wheel_version(wheel: Path) -> str:
-    return wheel.name.split("-")[1]
+def _wheel_version(wheel: Path, selector: str) -> str:
+    """The version a wheel named for ``selector`` carries; empty when it names another one."""
+    prefix = f"{wheel_name(selector)}-"
+    if not wheel.name.startswith(prefix):
+        return ""
+    return wheel.name[len(prefix) :].split("-")[0]
 
 
 def _version_segments(version: str) -> tuple[str, ...]:
@@ -30,7 +35,7 @@ def _version_matches(dist: Path, selector: str, version: str) -> bool:
     if not wheels:
         return False
     wanted = _version_segments(version)
-    return all(_version_segments(_wheel_version(wheel)) == wanted for wheel in wheels)
+    return all(_version_segments(_wheel_version(wheel, selector)) == wanted for wheel in wheels)
 
 
 def main() -> int:

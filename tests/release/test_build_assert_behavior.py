@@ -75,6 +75,7 @@ def test_absent_wheel_names_the_selector_and_the_wheels_scanned(
     assert _MODULE.main() == 3
     err = capsys.readouterr().err
     assert "no wheel matching crawlutron-safe-url" in err
+    assert "looked for crawlutron_safe_url-*.whl" in err
     assert "crawlutron_core-0.6.0-py3-none-any.whl" in err
 
 

@@ -68,6 +68,32 @@ def test_gate_checks_every_dist_when_roster_is_complete(tmp_path: Path, monkeypa
     assert any("twine" in command and "--strict" in command for command in run.commands)
 
 
+def test_a_hyphenated_selector_validates_its_normalized_wheel(tmp_path: Path, monkeypatch) -> None:
+    """uv names the wheel after the PEP 427 component, so the selector must match it."""
+    entries = [{"selector": "crawlutron-safe-url", "version": "0.6.0"}]
+    staged = tmp_path / "dist" / "dist-crawlutron-safe-url"
+    staged.mkdir(parents=True)
+    (staged / "crawlutron_safe_url-0.6.0-py3-none-any.whl").write_bytes(b"wheel")
+    _roster(monkeypatch, entries)
+    monkeypatch.setattr(_MODULE, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(_MODULE, "_run", FakeRun())
+
+    assert _MODULE.main() == 0
+
+
+def test_a_foreign_wheel_in_the_staging_dir_does_not_validate(tmp_path: Path, monkeypatch) -> None:
+    """A wheel built for another distribution must not satisfy the selector."""
+    entries = [{"selector": "crawlutron-safe-url", "version": "0.6.0"}]
+    staged = tmp_path / "dist" / "dist-crawlutron-safe-url"
+    staged.mkdir(parents=True)
+    (staged / "crawlutron_core-0.6.0-py3-none-any.whl").write_bytes(b"wheel")
+    _roster(monkeypatch, entries)
+    monkeypatch.setattr(_MODULE, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(_MODULE, "_run", FakeRun())
+
+    assert _MODULE.main() != 0
+
+
 def test_version_segment_mismatch_refuses(tmp_path: Path, monkeypatch) -> None:
     """Version 1.2 must not match wheel 1.20.0 (substring would wrongly pass)."""
     entries = [{"selector": "alpha", "version": "1.2"}]

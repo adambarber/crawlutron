@@ -14,8 +14,10 @@ from utils.paths import REPO_ROOT
 _WHEEL_ESCAPE = re.compile(r"[-_.]+")
 
 
-def _wheel_name(selector: str) -> str:
-    """The distribution component PEP 427 gives a wheel filename."""
+def wheel_name(selector: str) -> str:
+    """The distribution component PEP 427 gives a wheel filename.
+
+    This is the one derivation of that fact; ``validate_all`` imports it."""
     return _WHEEL_ESCAPE.sub("_", selector).lower()
 
 
@@ -33,13 +35,13 @@ def main() -> int:
         return 3
 
     dist = REPO_ROOT / "dist"
-    wheel_name = _wheel_name(selector)
+    expected = wheel_name(selector)
     present_wheels = sorted(dist.glob("*.whl"))
-    wheels = [path for path in present_wheels if path.name.startswith(f"{wheel_name}-")]
+    wheels = [path for path in present_wheels if path.name.startswith(f"{expected}-")]
     if not wheels:
         present = ", ".join(path.name for path in present_wheels) or "none"
         print(
-            f"no wheel matching {selector} (looked for {wheel_name}-*.whl in {dist}; "
+            f"no wheel matching {selector} (looked for {expected}-*.whl in {dist}; "
             f"wheels present: {present})",
             file=sys.stderr,
         )
