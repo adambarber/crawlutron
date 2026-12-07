@@ -51,6 +51,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_facade_sdk_mirror.py",
         "tests/invariants/test_file_size.py",
         "tests/invariants/test_forwarded_header_authority.py",
+        "tests/invariants/test_gate_fanout_dispatch_scope.py",
         "tests/invariants/test_gate_fanout_verdict_identity.py",
         "tests/invariants/test_gc_caller_law.py",
         "tests/invariants/test_handler_factory_collapse.py",
@@ -116,8 +117,8 @@ PLAIN_ASSERTION_SET = frozenset(
 )
 
 #: Class-B census at #1474: down only, except a new module's named row (#1263, #741,
-#: #1672, #1890, #1944, #1974, #1995, #2014 the door-resolution split -- 93 + 2).
-PLAIN_ASSERTION_CEILING = 95
+#: #1672, #1890, #1944, #1974, #1995, #2013, #2014 -- 93 + 3).
+PLAIN_ASSERTION_CEILING = 96
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

@@ -95,10 +95,15 @@ def test_the_unset_mode_spawns_every_gate(monkeypatch: pytest.MonkeyPatch) -> No
     assert gate_fanout._dispatch_mode() == "all"
 
 
-def test_ci_detection_selects_the_own_scope(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Kills the ignore-CI mutant: eleven single-hook jobs fan out again."""
+@pytest.mark.parametrize("declared", ["true", "TRUE", "True"])
+def test_ci_detection_selects_the_own_scope(monkeypatch: pytest.MonkeyPatch, declared: str) -> None:
+    """Kills the ignore-CI and the case-sensitive mutants.
+
+    GitHub exports the literal ``true``; the parser lowercases like every other
+    workflow reader, so a capitalised value still scopes the run to one hook.
+    """
     _clear_mode(monkeypatch)
-    monkeypatch.setenv(CI_ENV, "true")
+    monkeypatch.setenv(CI_ENV, declared)
     assert gate_fanout._dispatch_mode() == "own"
 
 
@@ -106,6 +111,14 @@ def test_an_empty_ci_flag_is_not_ci(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kills the presence-not-value mutant: ``GITHUB_ACTIONS=`` must not scope a run."""
     _clear_mode(monkeypatch)
     monkeypatch.setenv(CI_ENV, "")
+    assert gate_fanout._dispatch_mode() == "all"
+
+
+@pytest.mark.parametrize("declared", ["false", "False", "FALSE", "0", "no"])
+def test_a_false_ci_flag_is_not_ci(monkeypatch: pytest.MonkeyPatch, declared: str) -> None:
+    """Kills the truthiness mutant: a set ``GITHUB_ACTIONS=false`` is not CI."""
+    _clear_mode(monkeypatch)
+    monkeypatch.setenv(CI_ENV, declared)
     assert gate_fanout._dispatch_mode() == "all"
 
 
@@ -292,3 +305,39 @@ def test_the_diagnose_line_reports_the_dialed_wall(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "99")
     text = gate_fanout._diagnose("battery", Path("/none"), gate_fanout.FAIL_WALL, "4242", 61.3)
     assert "wall=99s" in text
+
+
+def test_a_malformed_wall_names_the_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills the bare-float mutant: the refusal says which key is wrong."""
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "64s")
+    with pytest.raises(ValueError, match="GATE_FANOUT_WALL_SECONDS"):
+        gate_fanout._wall_seconds()
+
+
+def test_a_malformed_wall_refuses_before_any_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills the crash mutant: a non-numeric wall is exit 2 naming the variable."""
+    spy = _spy(monkeypatch, tmp_path)
+    _main_argv(monkeypatch, "ruff")
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "soon")
+    assert gate_fanout.main() == 2
+    err = capsys.readouterr().err
+    assert "GATE_FANOUT_WALL_SECONDS" in err
+    assert "soon" in err
+    assert spy.status_calls == 0
+    assert spy.dispatch_calls == []
+    assert spy.wait_calls == []
+
+
+def test_a_malformed_wall_never_masks_the_verdict_in_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the mask mutant: a broken wall in the finally must not raise."""
+    status = tmp_path / "status"
+    status.mkdir()
+    (status / "battery.pid").write_text("4242")
+    monkeypatch.setattr(gate_fanout, "_alive", lambda _pid: True)
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "not-a-number")
+    gate_fanout._cleanup(status)
+    assert (status / "battery.pid").exists()

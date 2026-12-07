@@ -49,8 +49,25 @@ def _python() -> str:
 
 
 def _wall_seconds() -> float:
-    """The wall in force for this call; the door's 420s when nothing declares one."""
-    return float(os.environ.get(WALL_ENV, DEFAULT_WALL_TEXT))
+    """The wall in force for this call; the door's 420s when nothing declares one.
+
+    A value that is not a number refuses here, naming the variable, so it can
+    never surface later inside a cleanup's finally and mask the child's verdict.
+    """
+    text = os.environ.get(WALL_ENV, DEFAULT_WALL_TEXT)
+    try:
+        return float(text)
+    except ValueError:
+        raise ValueError(f"{WALL_ENV}={text!r} is not a number of seconds") from None
+
+
+def _is_ci() -> bool:
+    """GitHub exports the literal ``true``; any other value is not CI.
+
+    Reads the value like every other workflow parser (``lower() == "true"``), so
+    a set-but-false ``GITHUB_ACTIONS`` never narrows a local run to one hook.
+    """
+    return os.environ.get(CI_ENV, "").lower() == "true"
 
 
 def _dispatch_mode() -> str:
@@ -66,7 +83,7 @@ def _dispatch_mode() -> str:
                 f"{DISPATCH_ENV}={declared!r} is not a dispatch mode: use one of {sorted(DISPATCH_MODES)}"
             )
         return declared
-    return MODE_OWN if os.environ.get(CI_ENV) else MODE_ALL
+    return MODE_OWN if _is_ci() else MODE_ALL
 
 
 def _requesting_hook(argv: list[str], gates: dict[str, list[str]]) -> str:
@@ -317,11 +334,16 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
 
 
 def _cleanup(status_dir: Path) -> None:
+    """Discard a finished run's status artifacts; never raise into main's finally.
+
+    The child has already written its verdict, so an unreadable pidfile or a
+    malformed wall must leave that verdict standing rather than replace it.
+    """
     for pidfile in status_dir.glob("*.pid"):
         try:
             if _child_is_running(pidfile):
                 return
-        except OSError:
+        except (OSError, ValueError):
             return
     for path in status_dir.iterdir():
         if path.is_file():
@@ -356,6 +378,11 @@ def main() -> int:
         return _child(rest[0], rest[1:])
     try:
         mode = _dispatch_mode()
+    except ValueError as refusal:
+        print(f"gate fanout: {refusal}", file=sys.stderr)
+        return 2
+    try:
+        _wall_seconds()
     except ValueError as refusal:
         print(f"gate fanout: {refusal}", file=sys.stderr)
         return 2
