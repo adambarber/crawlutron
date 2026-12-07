@@ -120,7 +120,7 @@ class RuleId(StrEnum):
     CI_COVERAGE_UPLOADS_COVERAGE_XML = "ci-coverage-uploads-coverage-xml"
     CI_COVERAGE_SINGLE_ARTIFACT = "ci-coverage-single-artifact"
     PUBLISH_NO_CACHE_RESTORE = "publish-no-cache-restore"
-    PUBLISH_REQUIRES_TOKEN_SECRET = "publish-requires-token-secret"
+    PUBLISH_TRUSTED_ONLY = "publish-trusted-only"
 
 
 class Waiver(BaseModel):
@@ -207,7 +207,7 @@ CEILINGS: Mapping[RuleId, int] = MappingProxyType(
         RuleId.CI_COVERAGE_UPLOADS_COVERAGE_XML: 0,
         RuleId.CI_COVERAGE_SINGLE_ARTIFACT: 0,
         RuleId.PUBLISH_NO_CACHE_RESTORE: 0,
-        RuleId.PUBLISH_REQUIRES_TOKEN_SECRET: 0,
+        RuleId.PUBLISH_TRUSTED_ONLY: 0,
     }
 )
 

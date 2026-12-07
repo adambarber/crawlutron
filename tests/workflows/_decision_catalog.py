@@ -12,23 +12,26 @@ def test_nightly_runs_the_full_marker_set() -> None:
     assert "-m" not in (step.run or "").replace("-m pytest", "")
 
 
-@decision("release", Decision.TOKEN_AT_PUBLISH_ONLY, jobs=("publish",))
-def test_publish_authenticates_with_a_token_and_no_oidc() -> None:
+@decision("release", Decision.TRUSTED_AT_PUBLISH, jobs=("publish", "testpypi"))
+def test_publish_authenticates_with_trusted_publishing_and_no_token() -> None:
     release = workflow("release")
     publish = release.jobs["publish"]
-    assert PermissionScope.ID_TOKEN not in publish.permissions
-    assert PermissionScope.ATTESTATIONS not in publish.permissions
-    step = publish.step_named("Publish to PyPI (repository API token)")
-    assert step.with_.get("password") == "${{ secrets.PYPI_API_TOKEN }}"
-    assert step.with_.get("attestations") is False
+    step = publish.step_named("Publish to PyPI (trusted publishing)")
+    assert "password" not in step.with_
+    assert step.with_.get("attestations") is True
+    assert publish.permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     testpypi = workflow("ci").jobs["testpypi"]
-    assert PermissionScope.ID_TOKEN not in testpypi.permissions
-    test_step = testpypi.step_named("Publish to TestPyPI (repository API token)")
-    assert test_step.with_.get("password") == "${{ secrets.PYPI_TEST_API_TOKEN }}"
+    test_step = testpypi.step_named("Publish to TestPyPI (trusted publishing)")
+    assert "password" not in test_step.with_
+    assert test_step.with_.get("attestations") is True
+    assert testpypi.permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     assert release.jobs["image"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     assert release.jobs["ci"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     for name, job in release.jobs.items():
-        if name not in {"ci", "image"}:
+        if name not in {"ci", "image", "publish"}:
+            assert PermissionScope.ID_TOKEN not in job.permissions
+    for name, job in workflow("ci").jobs.items():
+        if name not in {"testpypi", "coverage"}:
             assert PermissionScope.ID_TOKEN not in job.permissions
 
 

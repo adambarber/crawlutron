@@ -1,6 +1,7 @@
-"""The release attestation surface: image SBOM, and the token-publish boundary.
+"""The release attestation surface: image SBOM, and the trusted-publish boundary.
 
-Attestation lives at the image boundary only; the token publish signs nothing.
+Attestation lives at the image boundary; the distribution publish signs its own
+PEP 740 attestations through Trusted Publishing, never a repository token.
 """
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from __future__ import annotations
 import yaml
 
 import scripts.pin_verify as pv
-from tests._ci_contract import RELEASE_WORKFLOW_PATH
+from tests._ci_contract import RELEASE_WORKFLOW_PATH, WORKFLOW_PATH
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -16,16 +17,21 @@ IMAGE_SCRIPT = SERVICE_ROOT / "scripts" / "release" / "image.py"
 SUPPORTED_ACTIONS = ("actions/attest-sbom",)
 
 
-def _workflow() -> dict[str, object]:
-    document = yaml.safe_load(RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8"))
-    assert isinstance(document, dict), "release.yml is not a workflow"
+def _workflow(path=RELEASE_WORKFLOW_PATH) -> dict[str, object]:
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(document, dict), f"{path.name} is not a workflow"
     return document
 
 
-def _jobs() -> dict[str, dict[str, object]]:
-    jobs = _workflow().get("jobs")
-    assert isinstance(jobs, dict), "release.yml declares no jobs"
-    return {str(name): job for name, job in jobs.items() if isinstance(job, dict)}
+def _jobs(document: dict[str, object] | None = None) -> dict[str, dict[str, object]]:
+    document = _workflow() if document is None else document
+    jobs = document.get("jobs")
+    assert isinstance(jobs, dict), "the workflow declares no jobs"
+    typed: dict[str, dict[str, object]] = {}
+    for name, job in jobs.items():
+        assert isinstance(job, dict), f"job {name} is not a mapping"
+        typed[str(name)] = job
+    return typed
 
 
 def _steps_of(job: dict[str, object]) -> list[dict[str, object]]:
@@ -62,37 +68,91 @@ def _attestation_step_sites() -> dict[str, list[str]]:
     return sites
 
 
-class TestPublishBoundaryAttestations:
-    """Publishing authenticates with a token; no distribution is attested."""
+class TestPublishBoundaryTrust:
+    """Publishing authenticates with Trusted Publishing; no token path remains."""
 
-    def test_pypi_publish_pins_attestations_off(self) -> None:
-        """The pypi-publish step disables PEP 740 explicitly, not by default."""
-        publish = _jobs().get("publish")
-        assert publish is not None, "the publish job is missing"
-        publish_steps = [
-            step for step in _steps_of(publish) if "pypa/gh-action-pypi-publish" in str(step.get("uses", ""))
-        ]
-        assert publish_steps, "the publish job must run pypi-publish"
-        for step in publish_steps:
-            with_block = step.get("with")
-            assert isinstance(with_block, dict), "pypi-publish must declare its with block"
-            assert with_block.get("attestations") is False, (
-                "pypi-publish must set attestations: false; the job holds no OIDC to sign one"
+    def test_publish_steps_authenticate_with_no_password(self) -> None:
+        """Both publish steps ride the job's OIDC credential, never a secret."""
+        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
+            job = _jobs(_workflow(path)).get(name)
+            assert job is not None, f"{path.name} job {name} is missing"
+            steps = [
+                step for step in _steps_of(job) if "pypa/gh-action-pypi-publish" in str(step.get("uses", ""))
+            ]
+            assert steps, f"{path.name} job {name} must run pypi-publish"
+            for step in steps:
+                with_block = step.get("with")
+                assert isinstance(with_block, dict), "pypi-publish must declare its with block"
+                assert "password" not in with_block, (
+                    f"{path.name} job {name} must not wire a password; trusted publishing only"
+                )
+
+    def test_publish_steps_sign_attestations_and_keep_skip_existing(self) -> None:
+        """The trusted flow signs PEP 740 attestations; retries stay resume-only."""
+        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
+            job = _jobs(_workflow(path)).get(name)
+            assert job is not None, f"{path.name} job {name} is missing"
+            for step in _steps_of(job):
+                if "pypa/gh-action-pypi-publish" not in str(step.get("uses", "")):
+                    continue
+                with_block = step.get("with")
+                assert isinstance(with_block, dict), "pypi-publish must declare its with block"
+                assert with_block.get("attestations") is True, (
+                    f"{path.name} job {name} must sign PEP 740 attestations; the trusted flow signs them"
+                )
+                assert with_block.get("skip-existing") is True, (
+                    f"{path.name} job {name} resumes a partial upload instead of repeating it"
+                )
+
+    def test_no_token_refusal_step_remains(self) -> None:
+        """The empty-token guards outlived the token path; nothing may rebind a PyPI secret."""
+        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
+            job = _jobs(_workflow(path)).get(name)
+            assert job is not None, f"{path.name} job {name} is missing"
+            for step in _steps_of(job):
+                env = step.get("env") or {}
+                assert isinstance(env, dict)
+                assert not any("PYPI" in key for key in env), (
+                    f"{path.name} job {name} step {step.get('name')!r} binds a PyPI token secret; "
+                    "publishing is OIDC-only"
+                )
+                assert "-z" not in str(step.get("run", "")) or "gh-action-pypi-publish" in str(
+                    step.get("uses", "")
+                ), f"{path.name} job {name} still carries an empty-token guard"
+
+    def test_publish_jobs_hold_the_oidc_grant(self) -> None:
+        """Trusted publishing needs id-token: write, and only on the upload jobs."""
+        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
+            job = _jobs(_workflow(path)).get(name)
+            assert job is not None, f"{path.name} job {name} is missing"
+            permissions = job.get("permissions") or {}
+            assert isinstance(permissions, dict)
+            assert permissions.get("id-token") == "write", (
+                f"{path.name} job {name} must grant id-token: write for trusted publishing"
             )
 
-    def test_pypi_publish_reads_the_api_token_secret(self) -> None:
-        """The upload authenticates with the environment's declared API token."""
-        publish = _jobs().get("publish")
-        assert publish is not None, "the publish job is missing"
-        steps = [
-            step for step in _steps_of(publish) if "pypa/gh-action-pypi-publish" in str(step.get("uses", ""))
-        ]
-        assert steps, "the publish job must run pypi-publish"
-        for step in steps:
-            with_block = step.get("with")
-            assert isinstance(with_block, dict), "pypi-publish must declare its with block"
-            assert with_block.get("password") == "${{ secrets.PYPI_API_TOKEN }}", (
-                "the upload must read the `pypi` environment's PYPI_API_TOKEN secret"
+    def test_publish_jobs_download_and_upload_only(self) -> None:
+        """A job holding the OIDC grant runs no checkout and no build machinery."""
+        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
+            job = _jobs(_workflow(path)).get(name)
+            assert job is not None, f"{path.name} job {name} is missing"
+            for step in _steps_of(job):
+                uses = str(step.get("uses", ""))
+                assert not uses.startswith("actions/checkout@"), (
+                    f"{path.name} job {name} holds id-token and must not check out or build"
+                )
+                run = str(step.get("run", ""))
+                assert "uv build" not in run and "twine" not in run, (
+                    f"{path.name} job {name} holds id-token and must not execute build code"
+                )
+
+    def test_the_oidc_grant_is_scoped_to_uploaders_and_attesters(self) -> None:
+        """Build machinery never shares a run with the OIDC credential."""
+        for name in ("publish-build", "validate-all", "released"):
+            job = _jobs().get(name)
+            assert job is not None, f"the {name} job is missing"
+            assert _permission(job, "id-token") != "write", (
+                f"{name} must stay OIDC-free; a build backend cannot share a run with id-token"
             )
 
     def test_no_distribution_attestation_step_remains(self) -> None:
@@ -105,13 +165,6 @@ class TestPublishBoundaryAttestations:
         holders = sorted(name for name, uses in sites.items() if attests_distributions(uses))
         assert not holders, f"no job may attest distributions from a token-only publish, found {holders}"
 
-    def test_the_publish_job_holds_no_oidc_or_attestation_scope(self) -> None:
-        """A job that uploads a token never holds a signing capability."""
-        publish = _jobs().get("publish")
-        assert publish is not None, "the publish job is missing"
-        assert _permission(publish, "id-token") is None, "the publish job must be OIDC-free"
-        assert _permission(publish, "attestations") != "write", "the publish job must not attest"
-
     def test_publish_job_holds_the_attestations_write_scope(self) -> None:
         """attestations: write is granted only where an attestation step signs."""
         attesters = set(_attestation_step_sites())
@@ -122,22 +175,14 @@ class TestPublishBoundaryAttestations:
             else:
                 assert grant != "write", f"{name} must not hold attestations: write"
 
-    def test_the_oidc_boundary_is_the_image_boundary(self) -> None:
-        """The only job that signs anything is the image job."""
+    def test_the_oidc_boundary_is_the_image_and_upload_boundary(self) -> None:
+        """The image job signs the pushed image; the publish job signs its upload."""
         holders = set(_attestation_step_sites())
         assert holders == {"image"}, f"the image job is the only attester, found {sorted(holders)}"
-        assert _oidc_jobs() == {"ci", "image"}, (
-            f"only the called-coverage and image jobs may hold id-token, found {sorted(_oidc_jobs())}"
+        assert _oidc_jobs() == {"ci", "image", "publish"}, (
+            f"only the called-coverage, image, and publish jobs may hold id-token, "
+            f"found {sorted(_oidc_jobs())}"
         )
-
-    def test_build_jobs_stay_oidc_free(self) -> None:
-        """A build backend executes arbitrary code; it never holds id-token."""
-        for name in ("publish-build", "released"):
-            job = _jobs().get(name)
-            assert job is not None, f"the {name} job is missing"
-            assert _permission(job, "id-token") != "write", (
-                f"{name} must stay OIDC-free; attestation steps never move into it"
-            )
 
 
 class TestImageSbomSurface:
