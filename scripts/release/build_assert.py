@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import email
+import re
 import sys
 import zipfile
 
 from scripts.release._common import TWINE, UV, _require_env, _run
 from utils.paths import REPO_ROOT
+
+# PEP 427 escapes every run of ``-``, ``_``, ``.`` in the distribution name to ``_``.
+_WHEEL_ESCAPE = re.compile(r"[-_.]+")
+
+
+def _wheel_name(selector: str) -> str:
+    """The distribution component PEP 427 gives a wheel filename."""
+    return _WHEEL_ESCAPE.sub("_", selector).lower()
 
 
 def main() -> int:
@@ -23,9 +32,17 @@ def main() -> int:
         print(f"Build failed: {build_result.stderr}", file=sys.stderr)
         return 3
 
-    wheels = sorted((REPO_ROOT / "dist").glob(f"{selector}-*.whl"))
+    dist = REPO_ROOT / "dist"
+    wheel_name = _wheel_name(selector)
+    present_wheels = sorted(dist.glob("*.whl"))
+    wheels = [path for path in present_wheels if path.name.startswith(f"{wheel_name}-")]
     if not wheels:
-        print("no wheel built", file=sys.stderr)
+        present = ", ".join(path.name for path in present_wheels) or "none"
+        print(
+            f"no wheel matching {selector} (looked for {wheel_name}-*.whl in {dist}; "
+            f"wheels present: {present})",
+            file=sys.stderr,
+        )
         return 3
 
     # Assert each wheel carries the release version
