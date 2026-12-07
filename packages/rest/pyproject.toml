@@ -22,12 +22,12 @@ keywords = [
 dependencies = [
     # rest is the FastAPI-carrying package; core is framework-free and never
     # imports this wheel. The /health and /ready wire door lives here, too.
-    "crawlutron-core>=0.6.0",
+    "crawlutron-core>=0.6.1",
     # rest imports crawlutron_mcp (the Docker lifecycle owner at deployment.py)
     # in api/middleware.py, api/mcp_router.py, api/throttle.py,
     # discovery/capabilities.py and discovery/agent_hints.py; declaring the
     # sibling wheel keeps the closure explicit (premise correction on #1542).
-    "crawlutron-mcp-sdk>=0.6.0",
+    "crawlutron-mcp-sdk>=0.7.0",
     "fastapi==0.165.0",
     "uvicorn[standard]==0.55.0",
 ]
