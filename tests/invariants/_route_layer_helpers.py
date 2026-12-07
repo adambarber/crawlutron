@@ -6,32 +6,34 @@ Both detectors read these, so the two walks can never disagree about what "gover
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dis import Instruction, get_instructions
 from pathlib import Path
 from types import CodeType
 
 from fastapi.routing import APIRoute
+from httpx import AsyncClient
 
 from crawlutron_rest.api.caller_auth import get_caller_identity
-from crawlutron_rest.api.route_layer import (
-    ADMIN_GUARD_NAME,
-    GUARD_NAME,
-    OPERATOR_GUARD_NAME,
-)
+from crawlutron_rest.api.route_layer import CREDENTIAL_REFUSING_GUARDS, METER_ONLY_GUARDS
 from tests.chokepoint_paths import relative_posix
 
 #: The identity door a handler awaits to learn who called.
 _IDENTITY_DOOR = get_caller_identity.__name__
 
-#: Guards that refuse a credential-free caller before the request reaches the handler.
-_HARD_GUARDS = frozenset({GUARD_NAME, ADMIN_GUARD_NAME})
+#: The statuses a credential refusal answers with; 404 is the table walk's business
+#: and 429 is the throttle's, so neither counts as an authentication verdict.
+_REFUSAL_STATUSES = frozenset({401, 403})
 
-#: The soft gate answers 200 on a miss, so it refuses nothing on its own.
-_SOFT_GUARDS = frozenset({OPERATOR_GUARD_NAME})
+#: A 5xx is the door failing, never an anonymous verdict: it reds as its own class.
+_BROKEN_FLOOR = 500
 
-#: Instructions inspected after an identity-door load: ``CALL`` then ``GET_AWAITABLE``.
-_AWAIT_WINDOW = 6
+#: A guard governs only if it refuses a credential-free caller; these ops tell a
+#: handler's own ``caller`` parameter (LOAD_FAST) from a read of ``request.state.caller``.
+_CALLER_READ_OPS = frozenset({"LOAD_ATTR", "LOAD_CONST"})
+
+#: Instructions that load a name before a call: never an attribute read.
+_NAME_LOAD_OPS = frozenset({"LOAD_NAME", "LOAD_GLOBAL", "LOAD_FAST", "LOAD_DEREF"})
 
 
 def _offender_module(route: APIRoute) -> str:
@@ -55,9 +57,9 @@ def _guard_names(route: APIRoute) -> set[str]:
     return names
 
 
-def _route_carries_hard_guard(route: APIRoute) -> bool:
+def _route_carries_refusing_guard(route: APIRoute) -> bool:
     """Whether a guard in the route's dependency tree refuses anonymous callers."""
-    return bool(_guard_names(route) & _HARD_GUARDS)
+    return bool(_guard_names(route) & CREDENTIAL_REFUSING_GUARDS)
 
 
 def _live_instructions(code: CodeType) -> tuple[Instruction, ...]:
@@ -66,19 +68,26 @@ def _live_instructions(code: CodeType) -> tuple[Instruction, ...]:
 
 
 def _calls_and_awaits_the_identity_door(code: CodeType) -> bool:
-    """The handler awaits the identity door, so the call is live at request time.
+    """The handler calls the identity door and awaits the call that follows it.
 
-    ``co_names`` is not evidence: it lists the names of dead branches too, and a
-    mention that is never called authenticates nobody.
+    The first call after the name load must be the one the next instruction awaits:
+    a dead branch, a bare reference or a dropped coroutine authenticates nobody.
     """
     instructions = _live_instructions(code)
     for index, instruction in enumerate(instructions):
-        if instruction.argval != _IDENTITY_DOOR:
+        if instruction.argval != _IDENTITY_DOOR or instruction.opname not in _NAME_LOAD_OPS:
             continue
-        tail = instructions[index + 1 : index + _AWAIT_WINDOW]
-        if any(step.opname == "CALL" for step in tail) and any(
-            step.opname == "GET_AWAITABLE" for step in tail
-        ):
+        call = next(
+            (
+                offset
+                for offset in range(index + 1, len(instructions))
+                if instructions[offset].opname == "CALL"
+            ),
+            None,
+        )
+        if call is None or call + 1 >= len(instructions):
+            continue
+        if instructions[call + 1].opname == "GET_AWAITABLE":
             return True
     return False
 
@@ -90,21 +99,24 @@ def _route_authenticates_in_handler(route: APIRoute) -> bool:
 
 
 def _reads_the_caller(route: APIRoute) -> bool:
-    """Whether the endpoint reads a caller value (``request.state.caller``)."""
+    """Whether the endpoint reads ``request.state.caller``, not its own parameter."""
     code = getattr(route.endpoint, "__code__", None)
     if code is None:
         return False
-    return any(instruction.argval == "caller" for instruction in _live_instructions(code))
+    return any(
+        instruction.opname in _CALLER_READ_OPS and instruction.argval == "caller"
+        for instruction in _live_instructions(code)
+    )
 
 
-def _route_reads_the_soft_gate(route: APIRoute) -> bool:
-    """The soft gate governs only where the handler acts on the verdict it recorded."""
-    return bool(_guard_names(route) & _SOFT_GUARDS) and _reads_the_caller(route)
+def _route_meter_read(route: APIRoute) -> bool:
+    """The meter-only gate governs only where the handler acts on the verdict it recorded."""
+    return bool(_guard_names(route) & METER_ONLY_GUARDS) and _reads_the_caller(route)
 
 
 def _route_is_governed(route: APIRoute) -> bool:
-    """Whether a layer guard governs the route: a hard guard, or a soft gate whose verdict is read."""
-    return _route_carries_hard_guard(route) or _route_reads_the_soft_gate(route)
+    """Whether a layer guard governs the route: a refusing guard, or a meter whose verdict is read."""
+    return _route_carries_refusing_guard(route) or _route_meter_read(route)
 
 
 def _keys_where(routes: list[APIRoute], holds: Callable[[APIRoute], bool]) -> set[tuple[str, str]]:
@@ -114,3 +126,28 @@ def _keys_where(routes: list[APIRoute], holds: Callable[[APIRoute], bool]) -> se
         if holds(route):
             keys.update((method.lower(), route.path) for method in route.methods or ())
     return keys
+
+
+def _anonymous_verdict(status: int) -> str | None:
+    """The verdict that contradicts an anonymous claim, or None when the door answered.
+
+    A 5xx is broken, never "answered anonymously": the two must not share one band.
+    """
+    if status in _REFUSAL_STATUSES:
+        return f"refused the credential-free caller ({status})"
+    if status >= _BROKEN_FLOOR:
+        return f"failed with {status} instead of answering the caller"
+    return None
+
+
+async def _anonymous_offenders(
+    client: AsyncClient, keys: Sequence[tuple[str, str]]
+) -> list[tuple[tuple[str, str], str]]:
+    """Rows whose door refuses a credential-free caller or fails outright."""
+    offenders: list[tuple[tuple[str, str], str]] = []
+    for method, path in keys:
+        response = await client.request(method.upper(), path)
+        verdict = _anonymous_verdict(response.status_code)
+        if verdict is not None:
+            offenders.append(((method, path), verdict))
+    return offenders

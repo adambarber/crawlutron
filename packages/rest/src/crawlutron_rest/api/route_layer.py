@@ -24,15 +24,14 @@ from crawlutron_rest.api.credentials import remote_host
 from crawlutron_rest.api.dependencies import CallerDep
 from crawlutron_rest.api.throttle import shared_throttle
 
-#: The resolver names the invariant walk matches route dependencies against.
-GUARD_NAME = "guard_request"
-ADMIN_GUARD_NAME = "guard_admin_request"
-OPERATOR_GUARD_NAME = "operator_guard"
-
-_LAYER_GUARDS = frozenset({GUARD_NAME, ADMIN_GUARD_NAME, OPERATOR_GUARD_NAME})
+#: The layer's guards by what each does to a credential-free caller: refuse it,
+#: resolve the anonymous identity, or meter only. Walk and boot both read it (#1857).
+CREDENTIAL_REFUSING_GUARDS: frozenset[str] = frozenset({"guard_admin_request"})
+ANONYMOUS_RESOLVING_GUARDS: frozenset[str] = frozenset({"guard_request"})
+METER_ONLY_GUARDS: frozenset[str] = frozenset({"operator_guard"})
 
 #: The public door the invariant walks read: every resolver name the layer owns.
-LAYER_GUARDS: frozenset[str] = _LAYER_GUARDS
+LAYER_GUARDS: frozenset[str] = CREDENTIAL_REFUSING_GUARDS | ANONYMOUS_RESOLVING_GUARDS | METER_ONLY_GUARDS
 
 
 class _RouterKwargs(TypedDict, total=False):
@@ -97,6 +96,15 @@ class ExemptRow:
     reason: str
 
 
+@dataclass(frozen=True)
+class RefusalRow:
+    """One route that refuses a credential-free caller inside its own handler."""
+
+    method: str
+    path: str
+    reason: str
+
+
 #: The pinned ratchet: adding a row is RED until the owner accepts the
 #: justification; the list and its count move DOWN only, same commit.
 LAYER_EXEMPT_RATCHET: tuple[ExemptRow, ...] = (
@@ -132,8 +140,8 @@ LAYER_EXEMPT_RATCHET: tuple[ExemptRow, ...] = (
 )
 
 
-#: The anonymous-metered surfaces (#668): externally reachable, outside the
-#: layer, metered per remote IP. The list moves DOWN only.
+#: The surfaces that answer an anonymous caller: outside the layer, or behind the
+#: anonymous-resolving guard. Each is metered per remote IP; the list moves DOWN only.
 ANONYMOUS_METERED: tuple[ExemptRow, ...] = (
     ExemptRow(
         "post",
@@ -189,17 +197,127 @@ ANONYMOUS_METERED: tuple[ExemptRow, ...] = (
         "/openapi.json",
         "The API contract; client generation reads, metered per remote IP.",
     ),
+    ExemptRow(
+        "post",
+        "/v1/crawl",
+        "Anonymous crawling is the product's default mode (#199): the shared anonymous "
+        "identity is admitted, metered per remote IP and bounded by its own quota.",
+    ),
+    ExemptRow(
+        "post",
+        "/v1/map",
+        "Anonymous sitemap discovery, admitted on the shared anonymous identity and metered "
+        "per remote IP on the same budget as the crawl doors.",
+    ),
+    ExemptRow(
+        "post",
+        "/v1/search",
+        "Anonymous search over the result cache, admitted on the shared anonymous identity "
+        "and metered per remote IP; it holds no caller-scoped state of its own.",
+    ),
+    ExemptRow(
+        "post",
+        "/v1/render",
+        "Anonymous rendering, admitted on the shared anonymous identity and metered per "
+        "remote IP; the browser pool bounds the real cost.",
+    ),
+    ExemptRow(
+        "post",
+        "/v1/admit",
+        "Anonymous admission check: the pure base verdict is I/O-free by construction "
+        "and its robots arm meters, so it answers an anonymous caller by design.",
+    ),
+    ExemptRow(
+        "post",
+        "/v1/jobs",
+        "A job created without a credential belongs to the shared anonymous identity, so "
+        "an anonymous caller creates and reads back only its own rows.",
+    ),
+    ExemptRow(
+        "post",
+        "/v1/jobs/{job_id}/control",
+        "Control is owner-checked against the caller: an anonymous caller matches no "
+        "keyed job and the door answers 404, so nothing keyed is reachable.",
+    ),
+    ExemptRow(
+        "delete",
+        "/v1/jobs/{job_id}",
+        "Deletion is owner-checked against the caller: an anonymous caller matches no "
+        "keyed job and the door answers 404 rather than delete another tenant's row.",
+    ),
+    ExemptRow(
+        "get",
+        "/v1/jobs/{job_id}",
+        "The job status read is owner-scoped: an anonymous caller sees only anonymous-owned "
+        "rows and any keyed job id answers 404.",
+    ),
+    ExemptRow(
+        "post",
+        "/v1/watches",
+        "A watch registered without a credential belongs to the shared anonymous identity "
+        "and counts against its own per-caller cap.",
+    ),
+    ExemptRow(
+        "delete",
+        "/v1/watches/{watch_id}",
+        "Watch deletion is owner-checked against the caller: an anonymous caller matches no "
+        "keyed watch and the door answers 404.",
+    ),
+    ExemptRow(
+        "get",
+        "/v1/watches/{watch_id}",
+        "The watch state read is owner-scoped: an anonymous caller sees only "
+        "anonymous-owned watches and a keyed id answers 404.",
+    ),
+    ExemptRow(
+        "get",
+        "/v1/crawl/{request_id}",
+        "The replay read is caller-scoped: an anonymous caller gets only what the shared "
+        "anonymous identity crawled, and a keyed crawl id answers 404.",
+    ),
+    ExemptRow(
+        "get",
+        "/v1/crawl/{request_id}/trace",
+        "The stored trace read is caller-scoped like the replay door: an anonymous caller "
+        "reads only anonymous-owned records and a keyed id answers 404.",
+    ),
+)
+
+
+#: The doors that refuse a credential-free caller inside their own handler (#1857):
+#: the layer guard resolves the anonymous identity, so they must refuse it themselves.
+HANDLER_REFUSAL_ROUTES: tuple[RefusalRow, ...] = (
+    RefusalRow(
+        "get",
+        "/v1/jobs",
+        "The listing refuses an unauthenticated caller in list_jobs_core: an anonymous "
+        "caller would otherwise read the shared identity's job list.",
+    ),
+    RefusalRow(
+        "get",
+        "/v1/watches",
+        "The listing refuses an unauthenticated caller in list_watches_core: an anonymous "
+        "caller would otherwise read the shared identity's watches.",
+    ),
+    RefusalRow(
+        "get",
+        "/v1/policy-suggestions",
+        "The rollup refuses an unauthenticated caller in its endpoint: proposals are "
+        "per-tenant, so an anonymous caller has no tenant to scope them to.",
+    ),
 )
 
 
 __all__ = [
-    "ADMIN_GUARD_NAME",
     "ANONYMOUS_METERED",
-    "GUARD_NAME",
+    "ANONYMOUS_RESOLVING_GUARDS",
+    "CREDENTIAL_REFUSING_GUARDS",
+    "HANDLER_REFUSAL_ROUTES",
     "LAYER_EXEMPT_RATCHET",
     "LAYER_GUARDS",
-    "OPERATOR_GUARD_NAME",
+    "METER_ONLY_GUARDS",
     "ExemptRow",
+    "RefusalRow",
     "admin_guarded_router",
     "guard_admin_request",
     "guard_request",

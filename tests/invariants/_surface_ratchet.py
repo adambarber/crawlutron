@@ -289,9 +289,9 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/service/watch_cores.py": (4, 4),
     # #644: the one declaration of the module-level feature routers.
     "packages/rest/src/crawlutron_rest/api/router_registry.py": (1, 0),
-    # #664: the auth+metering layer (guards, router factories, ratchet row).
-    # #668: PENDING sealed at zero and left; ANONYMOUS_METERED joined (12, 5).
-    "packages/rest/src/crawlutron_rest/api/route_layer.py": (12, 5),
+    # #664/#668: the auth+metering layer; #1857 collapses the guard rosters into the
+    # one partition (14, 5): refusing, resolving, meter-only, plus the refusal table.
+    "packages/rest/src/crawlutron_rest/api/route_layer.py": (14, 5),
     # #818: the fail-closed boot validator for the layer-exempt ratchet.
     "packages/rest/src/crawlutron_rest/api/exempt_route_boot.py": (2, 2),
     # #668: the anonymous IP-bucket meter over the docs surfaces, /mcp

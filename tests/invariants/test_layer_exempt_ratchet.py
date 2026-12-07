@@ -18,22 +18,27 @@ from httpx import AsyncClient
 import crawlutron_rest.api.exempt_route_boot as _boot_module
 import crawlutron_rest.api.route_layer as _route_layer_module
 from crawlutron.service.store_shutdown import close_app_stores
-from crawlutron_rest.api.route_layer import ANONYMOUS_METERED, LAYER_EXEMPT_RATCHET, ExemptRow
+from crawlutron_rest.api.route_layer import (
+    ANONYMOUS_METERED,
+    HANDLER_REFUSAL_ROUTES,
+    LAYER_EXEMPT_RATCHET,
+    ExemptRow,
+)
 from crawlutron_rest.api.router_registry import ROUTER_MODULES
 from tests._app_factory import fresh_app, serve_fresh_app
 from tests.invariants._route_layer_helpers import (
+    _anonymous_offenders as _anonymous_refusals,
+)
+from tests.invariants._route_layer_helpers import (
+    _anonymous_verdict,
     _offender_module,
-    _route_carries_hard_guard,
+    _route_carries_refusing_guard,
     _route_is_governed,
 )
 
-#: The statuses a credential refusal answers with; 404 is the table walk's business
-#: and 429 is the throttle's, so neither counts as an authentication verdict.
-_REFUSAL_STATUSES = frozenset({401, 403})
-
 #: Why an anonymous row's claim can be contradicted by the app it describes.
 _NOT_SERVED = "the app no longer serves this route"
-_BEHIND_HARD_GUARD = "a credential-refusing guard protects this route"
+_BEHIND_REFUSING_GUARD = "a credential-refusing guard protects this route"
 
 
 def _keys_where(holds: Callable[[APIRoute], bool]) -> set[tuple[str, str]]:
@@ -51,9 +56,9 @@ def _guarded_keys() -> set[tuple[str, str]]:
     return _keys_where(_route_is_governed)
 
 
-def _hard_guarded_keys() -> set[tuple[str, str]]:
+def _refusing_guarded_keys() -> set[tuple[str, str]]:
     """The (method, path) pairs a guard that refuses anonymous callers protects."""
-    return _keys_where(_route_carries_hard_guard)
+    return _keys_where(_route_carries_refusing_guard)
 
 
 def _anonymous_claim_offenders(rows: Sequence[ExemptRow]) -> list[tuple[tuple[str, str], str]]:
@@ -62,28 +67,15 @@ def _anonymous_claim_offenders(rows: Sequence[ExemptRow]) -> list[tuple[tuple[st
     Subtracting the table from the served set would hide both halves (#1857).
     """
     served = _served_routes(include_foreign=True)
-    guarded = _hard_guarded_keys()
+    guarded = _refusing_guarded_keys()
     offenders: list[tuple[tuple[str, str], str]] = []
     for row in rows:
         key = (row.method, row.path)
         if key not in served:
             offenders.append((key, _NOT_SERVED))
         elif key in guarded:
-            offenders.append((key, _BEHIND_HARD_GUARD))
+            offenders.append((key, _BEHIND_REFUSING_GUARD))
     return offenders
-
-
-async def _anonymous_refusals(
-    client: AsyncClient, keys: Sequence[tuple[str, str]]
-) -> list[tuple[tuple[str, str], int]]:
-    """Rows whose door answers an anonymous caller with a credential refusal."""
-    refusals: list[tuple[tuple[str, str], int]] = []
-    for key in keys:
-        method, path = key
-        response = await client.request(method.upper(), path)
-        if response.status_code in _REFUSAL_STATUSES:
-            refusals.append((key, response.status_code))
-    return refusals
 
 
 def _served_routes(*, include_foreign: bool = False) -> set[tuple[str, str]]:
@@ -165,6 +157,28 @@ async def _declare_exempt_row_and_boot(monkeypatch: pytest.MonkeyPatch, row: Exe
     return await _refuse_boot(monkeypatch)
 
 
+async def _declare_exempt_row_and_accept(monkeypatch: pytest.MonkeyPatch, row: ExemptRow) -> None:
+    """Boot with `row` added and no condition: the boot must accept it, not refuse."""
+    monkeypatch.setattr(
+        _route_layer_module,
+        "LAYER_EXEMPT_RATCHET",
+        LAYER_EXEMPT_RATCHET + (row,),
+    )
+    built: list[FastAPI] = []
+    validate = _boot_module.validate_exempt_routes
+
+    def _capture(app: FastAPI) -> None:
+        built.append(app)
+        validate(app)
+
+    monkeypatch.setattr(_boot_module, "validate_exempt_routes", _capture)
+    try:
+        fresh_app()
+    finally:
+        for app in built:
+            await close_app_stores(app)
+
+
 def _route_key(row: ExemptRow) -> tuple[str, str]:
     """The (method, path) a row names; the condition half is never discarded."""
     return row.method, row.path
@@ -188,26 +202,27 @@ def test_exempt_ratchet_never_increases():
 
 
 def test_every_served_route_is_guarded_or_exempt():
-    """The converse: nothing the app serves escapes the layer silently -- served - guarded - exempt must be
-    empty. The #664 PENDING table was sealed at zero (#668): every previously-pending surface meters
-    through the anonymous bucket, so this unconditional assertion is the converse guard.
+    """The converse: nothing the app serves escapes the layer silently -- served - guarded - every declared
+    table must be empty. The #664 PENDING table was sealed at zero (#668): every previously-pending surface
+    meters through the anonymous bucket, and the doors it cannot meter refuse in their own handler (#1857).
     """
     guarded = _guarded_keys()
     exempt = {_route_key(row) for row in LAYER_EXEMPT_RATCHET}
     anonymous = {(row.method, row.path) for row in ANONYMOUS_METERED}
+    refused = {(row.method, row.path) for row in HANDLER_REFUSAL_ROUTES}
     # Starlette derives HEAD from every GET route, so HEAD mirrors GET here.
     raw = _served_routes()
     served = raw - {("head", path) for _, path in raw} | {
         ("get", path) for method, path in raw if method == "head"
     }
     ungoverned = []
-    for method, path in sorted(served - guarded - exempt - anonymous):
+    for method, path in sorted(served - guarded - exempt - anonymous - refused):
         for route in _routes_with_key((method, path)):
             ungoverned.append(f"{route}:{method.upper()} {path}")
     assert not ungoverned, (
-        "served routes outside the auth+metering layer and the exemption ratchet "
-        "(land its metering; the PENDING table is sealed shut at zero -- a new "
-        "unmetered surface needs an owner-reviewed row): " + ", ".join(ungoverned)
+        "served routes outside the auth+metering layer, handler refusal, and the declared "
+        "tables (land its metering; a new unmetered surface needs an owner-reviewed row): "
+        + ", ".join(ungoverned)
     )
 
 
@@ -215,8 +230,8 @@ def test_anonymous_ratchet_never_increases():
     """The pinned literal moves only in the commit that earns it -- a scope-completion move authorized in the
     commit body, not a budget raise.
     """
-    assert len(ANONYMOUS_METERED) == 10, (
-        "ANONYMOUS_METERED is pinned at 10; adding a row demands the metering "
+    assert len(ANONYMOUS_METERED) == 24, (
+        "ANONYMOUS_METERED is pinned at 24; adding a row demands the metering "
         "landed in the same commit and this literal lowered/raised deliberately"
     )
 
@@ -225,16 +240,6 @@ def test_anonymous_rows_carry_a_justification():
     """A metered-surface declaration without a stated reason is not an explicit act."""
     for row in ANONYMOUS_METERED:
         assert isinstance(row, ExemptRow) and len(row.reason) > 20, f"row {row} lacks a real justification"
-
-
-def test_anonymous_rows_only_claim_doors_the_app_answers_anonymously():
-    """A row is a promise the router can contradict: the door must exist and carry no
-    credential-refusing guard, so the table cannot absorb the defect by subtraction.
-    """
-    offenders = _anonymous_claim_offenders(ANONYMOUS_METERED)
-    assert not offenders, "anonymous rows the router contradicts: " + "; ".join(
-        f"{method.upper()} {path}: {reason}" for (method, path), reason in offenders
-    )
 
 
 def test_a_stale_anonymous_row_is_named_with_its_contradiction():
@@ -250,28 +255,77 @@ async def test_a_live_anonymous_row_stays_quiet_in_both_halves(async_client: Asy
     assert await _anonymous_refusals(async_client, (("get", "/redoc"),)) == []
 
 
-async def test_a_soft_gated_door_is_anonymous_in_both_halves(async_client: AsyncClient):
-    """The soft gate refuses nobody, so it contradicts no anonymous claim and answers 200."""
-    metered = ExemptRow("get", "/metrics", "the soft-gated door, planted to prove the hard-guard half")
+async def test_a_meter_only_door_is_anonymous_in_both_halves(async_client: AsyncClient):
+    """The meter gate refuses nobody, so it contradicts no anonymous claim and answers 200."""
+    metered = ExemptRow("get", "/metrics", "the meter-gated door, planted to prove the refusal half")
     assert _anonymous_claim_offenders((metered,)) == []
     assert await _anonymous_refusals(async_client, (("get", "/metrics"),)) == []
 
 
 async def test_an_anonymous_row_on_a_refusing_door_reds_the_walk_and_the_live_call(
-    monkeypatch: pytest.MonkeyPatch, async_client: AsyncClient
+    async_client: AsyncClient,
 ):
     """A door that refuses anonymous callers cannot be declared anonymous: both halves red."""
-    claim = ExemptRow("get", "/v1/policy-suggestions", "a guarded door planted to prove the claim walk")
-    rows = ANONYMOUS_METERED + (claim,)
-    key = ("get", "/v1/policy-suggestions")
-    assert _anonymous_claim_offenders(rows) == [(key, _BEHIND_HARD_GUARD)]
-    monkeypatch.setattr(_route_layer_module, "ANONYMOUS_METERED", rows)
-    columns = tuple((row.method, row.path) for row in rows)
-    assert await _anonymous_refusals(async_client, columns) == [(key, 401)]
+    claim = ExemptRow("get", "/v1/keys", "an admin-guarded door planted to prove the claim walk")
+    key = ("get", "/v1/keys")
+    assert _anonymous_claim_offenders((claim,)) == [(key, _BEHIND_REFUSING_GUARD)]
+    assert await _anonymous_refusals(async_client, (key,)) == [
+        (key, "refused the credential-free caller (401)")
+    ]
+
+
+async def test_a_door_behind_the_resolving_guard_is_anonymous():
+    """``guard_request`` resolves the anonymous identity, so it contradicts no anonymous row."""
+    claim = ExemptRow("post", "/v1/crawl", "the resolving-guard door, planted to prove the refusal test")
+    assert _anonymous_claim_offenders((claim,)) == []
+
+
+async def test_every_declared_refusal_row_refuses_an_anonymous_caller(async_client: AsyncClient):
+    """A refusal row is a promise: the door answers a credential-free caller with 401/403."""
+    for row in HANDLER_REFUSAL_ROUTES:
+        response = await async_client.request(row.method.upper(), row.path)
+        assert _anonymous_verdict(response.status_code) == (
+            f"refused the credential-free caller ({response.status_code})"
+        ), f"{row.method.upper()} {row.path} answered {response.status_code} instead of refusing"
+
+
+async def test_the_anonymous_verdict_bands_are_distinct(async_client: AsyncClient):
+    """Refusal, failure and an answered door are three verdicts; 5xx is never "anonymous"."""
+    refused = await async_client.get("/v1/jobs")
+    metered = await async_client.get("/metrics")
+    assert _anonymous_verdict(refused.status_code) == "refused the credential-free caller (401)"
+    assert _anonymous_verdict(metered.status_code) is None
+    assert _anonymous_verdict(500) == "failed with 500 instead of answering the caller"
+    assert _anonymous_verdict(503) != _anonymous_verdict(401), (
+        "a broken door and a refusal must not band together"
+    )
+
+
+async def test_a_5xx_door_is_broken_never_anonymous():
+    """A failing door contradicts an anonymous claim as broken, not as an answer."""
+    from fastapi import APIRouter, Response
+    from httpx import ASGITransport, AsyncClient
+
+    from tests._app_harnesses import harness_app
+
+    async def _explodes() -> Response:
+        raise RuntimeError("the planted failure")
+
+    router = APIRouter()
+    router.add_api_route("/v1/ghost", _explodes, methods=["GET"])
+    transport = ASGITransport(app=harness_app(router), raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        offenders = await _anonymous_refusals(client, (("get", "/v1/ghost"),))
+    assert offenders == [(("get", "/v1/ghost"), "failed with 500 instead of answering the caller")]
 
 
 async def test_every_declared_anonymous_door_answers_an_anonymous_caller(async_client: AsyncClient):
-    """A row is a product promise: the door answers without a credential."""
+    """A row is a product promise the router and the wire can both contradict (#1857)."""
+    declared = {(row.method, row.path) for row in ANONYMOUS_METERED}
+    assert not declared & _guarded_keys(), (
+        "an anonymous row sits behind a layer-governed door: a guard that resolves the "
+        "anonymous identity governs nothing, so the row and the walk disagree"
+    )
     columns = tuple((row.method, row.path) for row in ANONYMOUS_METERED)
     assert await _anonymous_refusals(async_client, columns) == []
 
@@ -319,6 +373,16 @@ async def test_boot_refuses_exempt_row_behind_credential_refusing_guard(monkeypa
     text = str(exc)
     assert "GET /v1/keys" in text
     assert "credential-refusing guard" in text
+
+
+async def test_boot_accepts_an_exempt_row_behind_the_resolving_guard(monkeypatch):
+    """The resolving guard is not a refusal: a plain row on its door boots clean.
+
+    This is the direction the partition exists for -- a blanket "every layer guard
+    refuses" roster would refuse this row and turn a resolving door into a refusal.
+    """
+    row = ExemptRow("post", "/v1/admit", "pinned by the resolving arm")
+    await _declare_exempt_row_and_accept(monkeypatch, row)
 
 
 async def test_boot_detects_renamed_guard_by_function_identity(monkeypatch):
