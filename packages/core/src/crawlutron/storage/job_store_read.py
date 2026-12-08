@@ -116,7 +116,7 @@ def _merge_live_collections(
     folded_frontier = [
         entry
         if not (canonical_root is not None and entry.url == canonical_root)
-        else FrontierEntry(url=entry.url, depth=0)
+        else FrontierEntry(url=entry.url, depth=0, priority=entry.priority)
         for entry in frontier
     ]
     frontier_by_url = {entry.url: entry for entry in folded_frontier}
@@ -126,6 +126,7 @@ def _merge_live_collections(
             depth=min(entry.depth, frontier_by_url[entry.url].depth)
             if entry.url in frontier_by_url
             else entry.depth,
+            priority=entry.priority,
         )
         for entry in in_flight
         if entry.url not in visited

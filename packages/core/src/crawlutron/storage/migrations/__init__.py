@@ -1,5 +1,6 @@
 """Ordered, reversible SQLite schema migrations."""
 
+from crawlutron.storage.migrations.drift import legacy_stamp_drift, schema_drift
 from crawlutron.storage.migrations.manifest import (
     COMPANION_SCHEMAS,
     CURRENT_SCHEMAS,
@@ -12,8 +13,6 @@ from crawlutron.storage.migrations.manifest import (
     TableSchema,
     create_index_sql,
     create_table_sql,
-    legacy_stamp_drift,
-    schema_drift,
 )
 from crawlutron.storage.migrations.runner import (
     LegacySchemaMismatch,

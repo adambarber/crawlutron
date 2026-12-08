@@ -18,13 +18,12 @@ from yoyo.backends import DatabaseBackend, SQLiteBackend
 from yoyo.connections import DatabaseURI
 from yoyo.migrations import MigrationList, default_migration_table
 
+from crawlutron.storage.migrations.drift import legacy_stamp_drift, schema_drift
 from crawlutron.storage.migrations.manifest import (
     CURRENT_SCHEMAS,
     MIGRATION_IDS,
     MIGRATION_SEQUENCES,
     StoreSchema,
-    legacy_stamp_drift,
-    schema_drift,
 )
 from crawlutron.storage.sqlite_store import process_lock, store_lock_key, table_has_column
 

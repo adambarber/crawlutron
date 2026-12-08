@@ -19,6 +19,7 @@ from crawlutron.storage.migrations.manifest import (
     COORDINATION_COUNTERS_SCHEMA,
     COORDINATION_SYNC_SLOTS_SCHEMA,
     COORDINATION_THROTTLE_BUCKETS_SCHEMA,
+    CRAWL_JOB_FRONTIER_SCHEMA,
     CRAWL_JOBS_SCHEMA,
     CRAWL_SPILL_LEASES_SCHEMA,
     CRAWL_SPILLS_SCHEMA,
@@ -115,6 +116,9 @@ _ADD_COLUMN_SQL: dict[str, list[tuple[str, str, str]]] = {
     "0008_crawl_jobs_add_generation": [
         ("crawl_jobs", "generation", "generation INTEGER NOT NULL DEFAULT 0"),
     ],
+    "0010_crawl_jobs_add_frontier_priority": [
+        ("crawl_job_frontier", "priority", "priority REAL NOT NULL DEFAULT 0"),
+    ],
     "0002_caller_keys_add_previous": [
         ("caller_keys", "previous_hash", "previous_hash TEXT"),
         ("caller_keys", "previous_rotated_at", "previous_rotated_at REAL"),
@@ -126,6 +130,7 @@ _BASE_TABLE_SQL: dict[str, str] = {
     "results": create_table_sql(RESULTS_SCHEMA),
     "watches": create_table_sql(WATCHES_SCHEMA),
     "crawl_jobs": create_table_sql(CRAWL_JOBS_SCHEMA),
+    "crawl_job_frontier": create_table_sql(CRAWL_JOB_FRONTIER_SCHEMA),
     "caller_keys": create_table_sql(CALLER_KEYS_SCHEMA),
 }
 

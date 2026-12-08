@@ -6,11 +6,12 @@ drops what does not survive; identity is derived on read, never from a stored fl
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+import math
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
@@ -80,20 +81,55 @@ TERMINAL_STATUSES = frozenset({JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.
 
 @dataclass(frozen=True)
 class FrontierEntry:
-    """One canonical URL and its admitted crawl depth."""
+    """One canonical URL, its admitted crawl depth, and its focus priority."""
 
     url: NormalizedUrl
     depth: int
+    priority: float = 0.0
+
+    def __post_init__(self) -> None:
+        _finite_priority(self.priority)
 
     def to_dict(self) -> FrontierEntryDict:
-        return {"url": self.url.raw, "depth": self.depth}
+        return _frontier_item(self.url, self.depth, self.priority)
 
 
 class FrontierEntryDict(TypedDict):
-    """The stored wire form of :class:`FrontierEntry`."""
+    """The stored wire form of :class:`FrontierEntry`; a zero priority is absent."""
 
     url: str
     depth: int
+    priority: NotRequired[float]
+
+
+class _FrontierPriorityRefused(ValueError):
+    """A frontier priority that is not a finite number: nan sorts nowhere."""
+
+
+def _finite_priority(value: object) -> float:
+    """``value`` as a finite float, or a named refusal (a bool is not a score)."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise _FrontierPriorityRefused(f"frontier priority must be a finite number, got {value!r}")
+    return float(value)
+
+
+def _frontier_item(url: NormalizedUrl, depth: int, priority: float) -> FrontierEntryDict:
+    """The ONE spelling of a persisted frontier item: digest, JSON column, table row.
+
+    A zero priority is omitted, so no-focus entries keep their historical bytes
+    and an upgraded job's first save stays a no-op.
+    """
+    item: FrontierEntryDict = {"url": url.raw, "depth": depth}
+    if priority:
+        item["priority"] = priority
+    return item
+
+
+def _entry_priority(value: Mapping[str, object]) -> float:
+    """A persisted item's priority: absent is 0.0; malformed is refused, never coerced."""
+    if "priority" not in value:
+        return 0.0
+    return _finite_priority(value["priority"])
 
 
 #: The historical bare-text entry a pre-entry-shape row carried. The reader no
@@ -187,14 +223,14 @@ def normalize_frontier(
     order: list[NormalizedUrl] = []
     dropped: list[str] = []
 
-    def _keep_shallowest(url: NormalizedUrl, entry_depth: int, raw_url: str) -> None:
+    def _keep_shallowest(url: NormalizedUrl, entry_depth: int, raw_url: str, priority: float) -> None:
         """First sighting keeps its slot; a later shallower one replaces it."""
         previous = entries.get(url)
         if previous is None:
-            entries[url] = FrontierEntry(url=url, depth=entry_depth)
+            entries[url] = FrontierEntry(url=url, depth=entry_depth, priority=priority)
             order.append(url)
         elif entry_depth < previous.depth:
-            entries[url] = FrontierEntry(url=url, depth=entry_depth)
+            entries[url] = FrontierEntry(url=url, depth=entry_depth, priority=priority)
         else:
             dropped.append(raw_url)
 
@@ -217,7 +253,7 @@ def normalize_frontier(
             )
             dropped.append(raw_url)
             continue
-        _keep_shallowest(url, entry_depth, raw_url)
+        _keep_shallowest(url, entry_depth, raw_url, _entry_priority(value))
     return [entries[url] for url in order], dropped
 
 

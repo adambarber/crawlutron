@@ -200,6 +200,8 @@ async def admit_job_links(
         max_pages=context.max_pages,
         known=known,
         frontier=job.frontier,
+        # A newly discovered link has no focus score yet: the persisted
+        # priority stays the deliberate zero until a focus policy assigns one.
         make_entry=lambda link: FrontierEntry(url=link.normalized_url, depth=link.depth),
         scope=context.scope,
         want_document_bodies=context.want_document_bodies,
@@ -220,22 +222,23 @@ async def admit_job_links(
 def _requeue_page_identities(
     job: CrawlJobState,
     known: set[NormalizedUrl],
-    candidates: Iterable[tuple[NormalizedUrl, int]],
+    candidates: Iterable[FrontierEntry],
 ) -> tuple[list[FrontierEntry], int]:
-    """Re-admit already-admitted identities, counting how far past the cap they
+    """Re-admit already-admitted entries, counting how far past the cap they
     go -- the one path that may admit past it, since these are retries of already
     paid-for work. ``known`` is mutated, so a duplicate identity admits once.
     """
     accepted: list[FrontierEntry] = []
     overcommitted = 0
     max_pages = job_max_pages(job.policy, job.tier)
-    for identity, depth in candidates:
+    for entry in candidates:
+        identity = entry.url
         if identity in known:
             continue
         capacity = remaining_page_capacity(len(known), max_pages)
         if capacity is not None and capacity <= 0:
             overcommitted += 1
-        accepted.append(FrontierEntry(url=identity, depth=depth))
+        accepted.append(FrontierEntry(url=identity, depth=entry.depth, priority=entry.priority))
         known.add(identity)
     return accepted, overcommitted
 
@@ -252,11 +255,7 @@ def requeue_admitted_pages(
     job state, the shape the first admission used."""
     if known is None:
         known = admitted_page_identities(job, host_policy=context.host_policy)
-    accepted_entries, overcommitted = _requeue_page_identities(
-        job,
-        known,
-        ((entry.url, entry.depth) for entry in entries),
-    )
+    accepted_entries, overcommitted = _requeue_page_identities(job, known, entries)
     job.frontier.extend(accepted_entries)
     if overcommitted:
         record_cap_overcommitted(job)

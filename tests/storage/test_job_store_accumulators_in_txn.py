@@ -15,7 +15,7 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.storage.job_store_accumulators import JobAccumulators
 from crawlutron.storage.job_store_state import CrawlJobState
 from crawlutron.storage.safe_db import WriteRejected
-from tests._policy_factories import canonical
+from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
 
 def _make_conn() -> sqlite3.Connection:
@@ -39,7 +39,7 @@ def _accumulators() -> Generator[tuple[JobAccumulators, sqlite3.Connection]]:
     """A JobAccumulators over a fresh in-memory schema, closed on exit."""
     conn = _make_conn()
     try:
-        yield JobAccumulators(conn), conn
+        yield JobAccumulators(conn, host_policy=UNRESTRICTED_HOST_POLICY), conn
     finally:
         conn.close()
 
