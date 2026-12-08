@@ -151,6 +151,11 @@ Issues = "https://github.com/adambarber/crawlutron/issues"
 Changelog = "https://github.com/adambarber/crawlutron/blob/main/CHANGELOG.md"
 Security = "https://github.com/adambarber/crawlutron/blob/main/SECURITY.md"
 
+[dependency-groups]
+dev = [
+    "pytest-split>=0.11.0",
+]
+
 [tool.hatch.build.targets.wheel]
 # The root project ships no wheel: it is only the uv workspace container. Every
 # importable package (core, rest, the SDK) is a member with its own wheel; the

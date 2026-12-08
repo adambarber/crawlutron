@@ -204,6 +204,13 @@ jobs:
     name: Test suite (battery)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Four duration-balanced shards cut the suite's wall time; the aggregate
+    # needs the job name, so every shard must pass. fail-fast is off so one
+    # red shard cannot cancel the coverage data of the others.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # The battery is the ONLY fast-suite execution. It runs with coverage
     # via PYTEST_ADDOPTS and uploads .coverage* + junit artifacts for the
     # report-only coverage job to consume.
@@ -224,11 +231,14 @@ jobs:
       - name: Pre-warm bytecode for the battery
         run: .venv/bin/python -m compileall -q packages/*/src tests scripts
       - uses: $/.github/actions/run-tests
+        with:
+          shard: ${{ matrix.shard }}
+          splits: ${{ strategy.job-total }}
       - name: Upload coverage data artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: coverage-data
+          name: coverage-data-battery-${{ matrix.shard }}
           path: .coverage*
           if-no-files-found: error
           include-hidden-files: true
@@ -236,7 +246,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: junit-results
+          name: junit-results-${{ matrix.shard }}
           path: junit-*.xml
           if-no-files-found: error
 
@@ -264,14 +274,16 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() }}
         with:
-          name: coverage-data
+          pattern: coverage-data-battery-*
           path: .
+          merge-multiple: true
       - name: Download battery junit results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() }}
         with:
-          name: junit-results
+          pattern: junit-results-*
           path: junit/battery
+          merge-multiple: true
       - name: Download real-pbkdf2 coverage data
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}
