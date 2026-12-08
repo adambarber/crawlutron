@@ -81,4 +81,7 @@ jobs:
           file: apps/service/Dockerfile
           push: false
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Only main pushes own the shared cache: a pull request's entries are
+          # scoped to its merge ref, unreadable by any other PR, and they evict
+          # main's entries from the repo's 10 GB quota. PRs restore, never write.
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}

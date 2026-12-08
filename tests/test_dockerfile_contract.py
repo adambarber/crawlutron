@@ -325,7 +325,9 @@ def test_the_packaging_build_keeps_the_image_in_the_build_cache() -> None:
         assert with_.get("load") is not True, "packaging.yml loads an image nothing consumes"
         assert with_.get("push") is False, "packaging.yml builds only; it must not push"
         assert with_.get("cache-from") == "type=gha", "the build must restore BuildKit layers"
-        assert with_.get("cache-to") == "type=gha,mode=max", "the build must persist every stage"
+        assert with_.get("cache-to") == ("${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}"), (
+            "only main pushes may write the shared layer cache; PR entries evict it"
+        )
 
 
 def test_the_release_workflow_builds_through_the_script() -> None:
