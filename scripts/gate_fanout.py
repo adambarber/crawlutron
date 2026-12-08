@@ -130,7 +130,9 @@ def _gate_argv() -> dict[str, list[str]]:
     for repo in document["repos"]:
         for hook in repo.get("hooks", ()):
             entry = hook.get("entry", "")
-            if "pre-commit" in (hook.get("stages") or []) and ENGINE_MODULE in entry:
+            # pre-commit runs a hook with no stages at every stage (default_stages).
+            stages = hook.get("stages")
+            if (not stages or "pre-commit" in stages) and ENGINE_MODULE in entry:
                 # shlex, not split: the entry after `--` carries shell quoting
                 # (addopts=""), which pre-commit itself would consume.
                 argv = shlex.split(entry.split(" -- ", 1)[1])

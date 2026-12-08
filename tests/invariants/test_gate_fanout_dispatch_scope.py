@@ -392,3 +392,67 @@ def test_an_unreadable_status_dir_never_raises_in_cleanup(
 
     monkeypatch.setattr(Path, "iterdir", unreadable)
     gate_fanout._cleanup(status)
+
+
+_ENGINE_ENTRY = ".venv/bin/python -m scripts.gate_fanout -- ruff ."
+
+
+def _hook(hook_id: str, stages: str | None = None, entry: str = _ENGINE_ENTRY) -> str:
+    """One hook block; ``stages`` is the YAML list text, None omits the key entirely."""
+    block = f"      - id: {hook_id}\n        entry: {entry}\n        language: system\n"
+    return block + (f"        stages: {stages}\n" if stages is not None else "")
+
+
+def _config(tmp_path: Path, *hooks: str) -> Path:
+    path = tmp_path / ".pre-commit-config.yaml"
+    path.write_text("repos:\n  - repo: local\n    hooks:\n" + "".join(hooks), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("stages", "runs"),
+    [
+        (None, True),
+        ("[]", True),
+        ("[pre-commit]", True),
+        ("[pre-push]", False),
+        ("[pre-commit, pre-push]", True),
+    ],
+)
+def test_a_hook_reaches_pre_commit_exactly_as_pre_commit_decides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stages: str | None, runs: bool
+) -> None:
+    """Kills the absent-means-pre-commit-only mutant: pre-commit runs a stageless hook everywhere."""
+    config = _config(tmp_path, _hook("keep", "[pre-commit]"), _hook("probe", stages))
+    monkeypatch.setattr(gate_fanout, "CONFIG_PATH", config)
+    assert ("probe" in gate_fanout._gate_argv()) is runs
+
+
+def test_absent_and_empty_stages_select_the_same_gates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DISTINGUISH: the two spellings of "no restriction" cannot drift apart."""
+    absent = _config(tmp_path, _hook("probe"))
+    monkeypatch.setattr(gate_fanout, "CONFIG_PATH", absent)
+    without_key = gate_fanout._gate_argv()
+    empty = _config(tmp_path, _hook("probe", "[]"))
+    monkeypatch.setattr(gate_fanout, "CONFIG_PATH", empty)
+    assert without_key and gate_fanout._gate_argv() == without_key
+
+
+def test_a_no_stages_hook_without_the_engine_is_still_not_a_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the admit-everything mutant: the stage rule widens no hook into a gate."""
+    config = _config(tmp_path, _hook("keep", "[pre-commit]"), _hook("foreign", None, entry="make lint"))
+    monkeypatch.setattr(gate_fanout, "CONFIG_PATH", config)
+    assert set(gate_fanout._gate_argv()) == {"keep"}
+
+
+def test_the_live_commit_msg_gate_stays_out_of_the_fanout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An explicit non-pre-commit stage is honoured even for the engine: commit-msg is not fanned."""
+    config = _config(tmp_path, _hook("keep", "[pre-commit]"), _hook("citation", "[commit-msg]"))
+    monkeypatch.setattr(gate_fanout, "CONFIG_PATH", config)
+    assert "citation" not in gate_fanout._gate_argv()
