@@ -12,7 +12,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, cast
 
 from crawlutron.config.env import get_env_int
 from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
@@ -21,6 +21,12 @@ from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
 from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.transport.browser_actions import ACTION_STEPS
 from crawlutron.transport.browser_egress import EgressPolicy
+from crawlutron.transport.browser_handles import (
+    BrowserContextManager,
+    BrowserHandle,
+    browser_closed,
+    launch_key,
+)
 from crawlutron.transport.driver_config import (
     LAZY_SCROLL_DELAY_SECONDS,
     LAZY_SCROLL_STEPS,
@@ -55,31 +61,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-
-#: Absent-attribute sentinel: ``None`` is a legal value for a liveness probe.
-_UNKNOWN_LIVENESS = object()
-
-
-class BrowserHandle(Protocol):
-    """What the driver does with a launched browser: open pages, report liveness.
-
-    ``Browser.is_connected`` is the real liveness API; a double must publish it too.
-    """
-
-    async def new_page(self, **kwargs: object) -> RenderPage: ...
-
-    def is_connected(self) -> bool: ...
-
-
-class BrowserContextManager(Protocol):
-    """The ``async with`` wrapper a browser factory hands back. AsyncCamoufox
-    yields ``Browser | BrowserContext``; the driver calls ``new_page`` on it, so
-    the handle is the protocol member, not the class.
-    """
-
-    async def __aenter__(self) -> object: ...
-
-    async def __aexit__(self, *exc: object) -> object: ...
 
 
 class BrowserDriver:
@@ -210,13 +191,13 @@ class BrowserDriver:
         The check-launch-assign critical section is owned by ``self._browser_lock``.
         """
         launch_kwargs = self.browser_kwargs(browser_profile)
-        launch_key = _launch_key(launch_kwargs)
+        key = launch_key(launch_kwargs)
         async with self._browser_lock:
             if (
                 self._browser is None
-                or _browser_closed(self._browser)
+                or browser_closed(self._browser)
                 or self._render_count >= self._max_browser_renders
-                or launch_key != self._launch_key
+                or key != self._launch_key
             ):
                 if self._browser is not None:
                     await self._release_browser()
@@ -238,7 +219,7 @@ class BrowserDriver:
                 self._browser_cm = cm
                 self._browser_reused = False
                 self._render_count = 0
-                self._launch_key = launch_key
+                self._launch_key = key
             else:
                 self._browser_reused = True
             browser = self._browser
@@ -407,29 +388,3 @@ class BrowserDriver:
     async def _async_sleep(self, seconds: float) -> None:
         """Wait between page steps, off the event loop. See :func:`async_sleep`."""
         await async_sleep(self._sleep, seconds)
-
-
-def _launch_key(kwargs: dict[str, object]) -> tuple:
-    """Hashable key of launch kwargs so reuse detects a profile mismatch.
-
-    Keys are sorted for order-independent equality; list values (``args`` from
-    ``resource_mode``) become tuples and keep their order, which is semantic.
-    """
-    frozen: list[tuple[str, object]] = []
-    for key in sorted(kwargs):
-        value = kwargs[key]
-        if isinstance(value, list):
-            value = tuple(value)
-        frozen.append((key, value))
-    return tuple(frozen)
-
-
-def _browser_closed(browser: BrowserHandle) -> bool:
-    """Whether ``browser`` can no longer serve pages.
-
-    Probes Playwright's real ``Browser.is_connected``; an unknown shape stays unusable, not healthy.
-    """
-    probe = getattr(browser, "is_connected", _UNKNOWN_LIVENESS)
-    if probe is _UNKNOWN_LIVENESS:
-        return True
-    return not bool(probe() if callable(probe) else probe)
