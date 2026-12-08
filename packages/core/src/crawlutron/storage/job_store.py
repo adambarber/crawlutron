@@ -389,6 +389,11 @@ class JobStore(JobLease):
         return self._has_job_row(job_id, caller_id)
 
     def active_count_for_caller(self, caller_id: str) -> int:
+        """Live owned rows, PENDING and RUNNING, never terminal: caller backpressure.
+
+        Queued async crawls are RUNNING (the claim precedes the semaphore, #1782)
+        and PENDING is accepted work, so leaving either out unbounds the queue.
+        """
         with self._lock:
             with txn_read(self._conn, owner="job_store.active_count_for_caller"):
                 row = self._conn.execute(

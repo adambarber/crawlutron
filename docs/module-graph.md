@@ -419,6 +419,7 @@ graph LR
     runtime_capacity_sensing --> runtime_process_state
     runtime_capacity_sensing --> sensing_cgroup_sense
     runtime_logging_config --> safety_json_safe
+    runtime_logging_config --> secret_name_opinion
     runtime_logging_config --> url_redaction
     runtime_metrics --> models_crawl_result
     runtime_metrics --> runtime_metrics_exposition

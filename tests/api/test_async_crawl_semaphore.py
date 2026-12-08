@@ -32,18 +32,19 @@ def _seed_single_shot(store, request_id: str) -> None:
     store.create_single_shot(request_id, "http://example.com/", {"url": "http://example.com/"})
 
 
+@pytest.fixture(autouse=True)
+def _width_one(monkeypatch):
+    """Pin the semaphore to width 1 so one held slot blocks the next crawl."""
+    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1")
+    from crawlutron.runtime import process_state
+
+    process_state.reset_all_process_state()
+    yield
+    process_state.reset_all_process_state()
+
+
 class TestSemaphoreHoldsTheCrawlOnly:
     """One placement contract: acquire, claim, crawl, release, then deliver."""
-
-    @pytest.fixture(autouse=True)
-    def _width_one(self, monkeypatch):
-        """Pin the semaphore to width 1 so one held slot blocks the next crawl."""
-        monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1")
-        from crawlutron.runtime import process_state
-
-        process_state.reset_all_process_state()
-        yield
-        process_state.reset_all_process_state()
 
     async def test_a_queued_job_does_not_crawl_until_the_slot_frees(self, job_store, tmp_path):
         """The held slot keeps the queued crawl from executing (#462/#1782)."""
@@ -158,3 +159,135 @@ class TestSemaphoreHoldsTheCrawlOnly:
         assert job.error == "cancelled_shutdown"
         if with_webhook:
             assert deliveries, "the cancelled FAILED terminal must announce itself via the webhook"
+
+
+class _WaitRecorder:
+    """The real slot behind a one-pass gate, recording each acquire attempt."""
+
+    def __init__(self, inner: asyncio.Semaphore) -> None:
+        self._inner = inner
+        self.attempts = 0
+        self.gate = asyncio.Event()
+
+    async def acquire(self) -> bool:
+        self.attempts += 1
+        await self.gate.wait()
+        return await self._inner.acquire()
+
+    def release(self) -> None:
+        self._inner.release()
+
+
+class TestTheQueueWaitIsBounded:
+    """#761: a waiter past its bound is refused, never parked forever."""
+
+    async def test_a_queued_crawl_past_its_wait_bound_fails_terminally(self, job_store, tmp_path):
+        """The bound is the crawl's own budget; past it the row is FAILED, not RUNNING forever."""
+        from crawlutron.service.async_crawl_runner import async_crawl_semaphore
+
+        request_id = "crawl_queue_bounded"
+        _seed_single_shot(job_store, request_id)
+        deliveries: list[dict[str, object]] = []
+
+        async def recording_webhook(target, payload):
+            deliveries.append(payload)
+
+        async def never_runs(*args, **kwargs):
+            raise AssertionError("a crawl that never got a slot must never execute")
+
+        payload = CrawlRequest.model_validate(
+            {"url": "http://example.com/", "policy": {"limits": {"total_url_budget_seconds": 0.1}}}
+        )
+        slot = async_crawl_semaphore()
+        await slot.acquire()
+        results = CrawlResultStore(tmp_path / "results.db")
+        try:
+            with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=never_runs):
+                with patch("crawlutron.service.webhooks.post_webhook_guarded", new=recording_webhook):
+                    async with asyncio.timeout(10):
+                        await run_async_crawl(
+                            request_id,
+                            payload,
+                            admitted_webhook("https://webhook.example.com/cb"),
+                            CrawlerSettings.from_mapping(),
+                            job_store,
+                            results,
+                            asyncio.Event(),
+                        )
+        finally:
+            slot.release()
+            results.close()
+
+        job = await job_store.aload(request_id)
+        assert job.status == JobStatus.FAILED, "a waiter past its bound must leave a terminal FAILED row"
+        assert "crawl_queue_wait_exceeded" in (job.error or ""), job.error
+        assert deliveries, "the bounded waiter must announce its failure via the webhook"
+        assert not slot.locked(), "the timed-out acquire leaked a permit"
+
+    async def test_a_queued_crawl_that_gets_a_slot_within_the_bound_still_runs(
+        self, job_store, tmp_path, monkeypatch
+    ):
+        """The bound is a ceiling, not a deadline: an ordinary queue wait still completes."""
+        from crawlutron.service import async_crawl_runner
+
+        request_id = "crawl_queue_admitted"
+        _seed_single_shot(job_store, request_id)
+        recorder = _WaitRecorder(async_crawl_runner.async_crawl_semaphore())
+        monkeypatch.setattr(async_crawl_runner, "async_crawl_semaphore", lambda: recorder)
+
+        async def quick_crawl(*args, **kwargs):
+            return _quick_crawl_result(request_id)
+
+        results = CrawlResultStore(tmp_path / "results.db")
+        try:
+            with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=quick_crawl):
+                # Open the gate one loop pass in: the acquire genuinely waits, then proceeds.
+                asyncio.get_running_loop().call_soon(recorder.gate.set)
+                async with asyncio.timeout(10):
+                    await run_async_crawl(
+                        request_id,
+                        CrawlRequest.model_validate({"url": "http://example.com/"}),
+                        None,
+                        CrawlerSettings.from_mapping(),
+                        job_store,
+                        results,
+                        asyncio.Event(),
+                    )
+        finally:
+            results.close()
+
+        assert recorder.attempts == 1
+        assert (await job_store.aload(request_id)).status == JobStatus.COMPLETED
+
+    async def test_the_bound_gates_the_wait_not_the_crawl_holding_the_slot(
+        self, job_store, tmp_path, monkeypatch
+    ):
+        """Once admitted, the crawl may outlast the queue budget: only the wait is bounded."""
+        from crawlutron.service import async_crawl_runner
+
+        request_id = "crawl_outlives_queue_budget"
+        _seed_single_shot(job_store, request_id)
+        monkeypatch.setattr(async_crawl_runner, "job_batch_timeout_seconds", lambda payload: 0.0)
+
+        async def yielding_crawl(*args, **kwargs):
+            for _ in range(3):
+                await asyncio.sleep(0)
+            return _quick_crawl_result(request_id)
+
+        results = CrawlResultStore(tmp_path / "results.db")
+        try:
+            with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=yielding_crawl):
+                async with asyncio.timeout(10):
+                    await run_async_crawl(
+                        request_id,
+                        CrawlRequest.model_validate({"url": "http://example.com/"}),
+                        None,
+                        CrawlerSettings.from_mapping(),
+                        job_store,
+                        results,
+                        asyncio.Event(),
+                    )
+        finally:
+            results.close()
+
+        assert (await job_store.aload(request_id)).status == JobStatus.COMPLETED

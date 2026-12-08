@@ -120,6 +120,33 @@ class TestRequestMetadataValidation:
         assert data["supported"] == [_PROTOCOL_VERSION]
         assert data["requested"] == "2025-06-18"
 
+    async def test_an_oversized_protocol_version_is_not_echoed_whole(self, async_client):
+        """#749 F3: the echoed value is bounded; a header-long payload is not reflected."""
+        hostile = "v" * 10_240
+        resp = await _mcp(async_client, _body("server/discover"), {"MCP-Protocol-Version": hostile})
+
+        assert resp.status_code == 400
+        requested = _member(_error_of(resp), "data")["requested"]
+        assert isinstance(requested, str)
+        assert 0 < len(requested) <= 16, len(requested)
+        assert hostile.startswith(requested)
+        assert hostile not in resp.text
+
+    @pytest.mark.parametrize(
+        ("hostile", "marker"),
+        [
+            ({"nested-marker": "value"}, "nested-marker"),
+            ("long-marker" + "m" * 4_096, "long-marker"),
+        ],
+    )
+    async def test_an_attacker_controlled_method_is_never_echoed(self, async_client, hostile, marker):
+        """#749 F3: a dict-valued or huge method is named by the refusal, never reflected."""
+        body = {"jsonrpc": "2.0", "id": 1, "method": hostile, "params": {"_meta": {**_META}}}
+        resp = await _mcp(async_client, body)
+
+        assert resp.status_code in (400, 404), resp.text
+        assert marker not in resp.text
+
     async def test_header_body_protocol_version_mismatch_rejected(self, async_client):
         body = _body("server/discover")
         _meta_of(body)["io.modelcontextprotocol/protocolVersion"] = "2025-06-18"
@@ -185,6 +212,13 @@ class TestDiscover:
         assert result["cacheScope"] == "public"
         assert _member(_member(result, "_meta"), "io.modelcontextprotocol/serverInfo")["name"] == "crawlutron"
         assert "instructions" in result
+
+    async def test_discover_instructions_name_every_served_tool(self, async_client):
+        """#749 F5: an agent reading the instructions must find every tool the registry serves."""
+        result = await _assert_complete(async_client, _body("server/discover"))
+        instructions = str(result["instructions"])
+
+        assert [spec.name for spec in TOOL_SPECS if spec.name not in instructions] == []
 
     async def test_tools_list_exposes_every_tool(self, async_client):
         """The advertised list is the registry itself, in registry order.

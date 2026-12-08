@@ -24,7 +24,7 @@ from crawlutron.runtime.resource_budget import MAX_OPERATOR_CONCURRENCY, derived
 from crawlutron.service.crawl_executor import execute_crawl
 from crawlutron.service.effects import EffectBounds, EffectContainer
 from crawlutron.service.job_lifecycle import shielded_with_naming
-from crawlutron.service.job_runner import arecord_terminal_failure
+from crawlutron.service.job_runner import arecord_terminal_failure, job_batch_timeout_seconds
 from crawlutron.service.main_helpers import record_crawl_completion
 from crawlutron.service.response_shaping import (
     EnvelopeOptions,
@@ -167,6 +167,26 @@ async def run_async_crawl(
         await _record_failure(request_id, job_store, str(exc), webhook_url, claim_token, container)
 
 
+class _QueueWaitExceeded(Exception):
+    """A queued crawl waited past its bound; the runner records FAILED with this text."""
+
+
+async def _acquire_slot(payload: CrawlRequest) -> asyncio.Semaphore:
+    """Acquire a runner slot, bounded by the crawl's own budget.
+
+    A waiter must not wait forever behind another caller's crawl: the bound is what
+    this crawl itself may spend, so the queue never owns more time than the work.
+    """
+    slot = async_crawl_semaphore()
+    wait_bound = job_batch_timeout_seconds(payload)
+    try:
+        async with asyncio.timeout(wait_bound):
+            await slot.acquire()
+    except TimeoutError:
+        raise _QueueWaitExceeded(f"crawl_queue_wait_exceeded after {wait_bound:.0f}s") from None
+    return slot
+
+
 async def _crawl_under_semaphore(
     request_id: str,
     payload: CrawlRequest,
@@ -196,7 +216,8 @@ async def _crawl_under_semaphore(
         _heartbeat_claim(request_id, job_store, claim_token, claim_seconds, stop, abort)
     )
     try:
-        async with async_crawl_semaphore():
+        slot = await _acquire_slot(payload)
+        try:
             response_payload = await _crawl_and_build_response(
                 request_id,
                 payload,
@@ -208,6 +229,8 @@ async def _crawl_under_semaphore(
                 spill_store=spill_store,
                 delta_context=delta_context,
             )
+        finally:
+            slot.release()
     finally:
         stop.set()
         forward.cancel()

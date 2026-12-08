@@ -14,7 +14,8 @@ import traceback
 from datetime import UTC, datetime
 
 from crawlutron.safety.json_safe import json_default
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.secret_name_opinion import NameSink, is_secret_name
+from safe_url.url_redaction import redact_urls_in_text, redacted_marker
 
 _RESERVED_LOGRECORD_ATTRS = {
     "name",
@@ -53,6 +54,14 @@ _UNRENDERABLE = "<unrenderable>"
 TRACEBACK = "traceback"
 
 
+def _credential_named(key: object) -> bool:
+    """Whether an extra's key names a credential by the shared opinion.
+
+    Segment-exact: ``tokenizer`` and ``monkey`` stay data, and only names are judged.
+    """
+    return isinstance(key, str) and is_secret_name(key, sink=NameSink.CALLER_VISIBLE)
+
+
 def redact_traceback(exc: BaseException) -> str:
     """One exception's formatted traceback with every line through the URL door.
 
@@ -79,7 +88,10 @@ def _redact_extra(value: object, depth: int, seen: frozenset[int]) -> object:
         if id(value) in seen:
             return _CYCLE_MARKER
         inner = seen | {id(value)}
-        return {key: _redact_extra(item, depth - 1, inner) for key, item in value.items()}
+        return {
+            key: redacted_marker() if _credential_named(key) else _redact_extra(item, depth - 1, inner)
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple, set, frozenset)):
         if id(value) in seen:
             return _CYCLE_MARKER
@@ -114,7 +126,11 @@ class _JsonFormatter(logging.Formatter):
         for key, value in record.__dict__.items():
             if key in _RESERVED_LOGRECORD_ATTRS or key.startswith("_"):
                 continue
-            payload[key] = _redact_extra(value, _MAX_EXTRA_DEPTH, frozenset())
+            payload[key] = (
+                redacted_marker()
+                if _credential_named(key)
+                else _redact_extra(value, _MAX_EXTRA_DEPTH, frozenset())
+            )
         return json.dumps(payload, ensure_ascii=False, default=json_default)
 
 
