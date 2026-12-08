@@ -151,6 +151,17 @@ def ci_coverage_single_artifact(workflow: Workflow, job: Job) -> Iterator[Findin
             f"{workflow.path}:{artifacts[0].line}: the coverage report artifact upload must run on "
             "!cancelled(), not always()",
         )
+    upload = artifacts[0]
+    name = str(upload.with_.get("name", ""))
+    if name != "coverage-report" or not str(upload.with_.get("path", "")).startswith("coverage_reports/"):
+        yield Finding(
+            RuleId.CI_COVERAGE_SINGLE_ARTIFACT.value,
+            workflow.stem,
+            job.key,
+            upload.line,
+            f"{workflow.path}:{upload.line}: the coverage report artifact must be named "
+            "coverage-report and upload coverage_reports/",
+        )
 
 
 def _argv(run: str) -> list[str]:
@@ -178,12 +189,17 @@ _OPERATOR_PREFIXES = ("|", "&", ";")
 def _keeps_exit_code(tail: list[str]) -> bool:
     """The door's exit code survives unless a help flag or shell operator follows it.
 
-    Prefix matching catches glued operators (`|cat`, `&true`); `&&` stays accepted
-    because `door && next` preserves the exit code -- that is the heuristic's limit.
+    `&&` is accepted (it preserves the code), a leading `!` is refused in _door_sites,
+    and anything before the door (a `set +e` continuation) is still missed.
     """
     if "--help" in tail:
         return False
     return not any(token != "&&" and token.startswith(_OPERATOR_PREFIXES) for token in tail)
+
+
+def _is_negated(argv: list[str], index: int) -> bool:
+    """True when a shell `!` before the interpreter inverts the door's exit code."""
+    return "!" in argv[:index]
 
 
 def _gate_modules(argv: list[str]) -> set[str]:
@@ -238,7 +254,7 @@ def _door_sites(workflow: Workflow, job: Job, argvs: list[list[str]], door: str)
         (step_index, index)
         for step_index, argv in enumerate(argvs)
         for index in _module_sites(argv, door)
-        if _keeps_exit_code(argv[index + 2 :])
+        if _keeps_exit_code(argv[index + 2 :]) and not _is_negated(argv, index)
     ]
     if not sites:
         yield _finding(workflow, job, job.line, f"coverage job does not enforce {door}")

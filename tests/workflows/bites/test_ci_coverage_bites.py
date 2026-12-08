@@ -121,6 +121,14 @@ _COVERAGE_FLOOR_BITES = (
     ),
     (
         ci_coverage_floors_enforced,
+        _replace_run(
+            "scripts.coverage_gate",
+            "! .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate",
+        ),
+        "does not enforce scripts.coverage_gate",
+    ),
+    (
+        ci_coverage_floors_enforced,
         _append_to_run("scripts.coverage_gate", " || true"),
         "does not enforce",
     ),
