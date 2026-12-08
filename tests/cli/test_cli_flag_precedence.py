@@ -16,7 +16,9 @@ from crawlutron_cli.__main__ import (
     EXIT_SUCCESS,
     run_crawl,
 )
+from crawlutron_cli.body import ServiceBody
 from crawlutron_cli.client import CrawlClient
+from tests.cli._contract_fixture import CONTRACT
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -34,14 +36,14 @@ class _RecordingCrawlClient:
         self.api_key = api_key
         type(self).instances.append(self)
 
-    def crawl(self, payload: dict[str, object]) -> httpx.Response:
-        return httpx.Response(200, content=b"{}")
+    def crawl(self, payload: dict[str, object]) -> ServiceBody:
+        return ServiceBody(status_code=200, body=b"{}")
 
-    def result(self, request_id: str) -> httpx.Response:
-        return httpx.Response(404, content=b"")
+    def result(self, request_id: str) -> ServiceBody:
+        return ServiceBody(status_code=404, body=b"")
 
-    def trace(self, request_id: str) -> httpx.Response:
-        return httpx.Response(404, content=b"")
+    def trace(self, request_id: str) -> ServiceBody:
+        return ServiceBody(status_code=404, body=b"")
 
     def close(self) -> None:
         pass
@@ -66,7 +68,9 @@ def test_webhook_only_submission_handles_the_202_as_async(capsys) -> None:
         return httpx.Response(202, json=envelope, headers={"content-type": "application/json"})
 
     http_client = httpx.Client(transport=httpx.MockTransport(accepted))
-    with CrawlClient(base_url=SERVICE_BASE, api_key=None, timeout=300.0, client=http_client) as client:
+    with CrawlClient(
+        base_url=SERVICE_BASE, api_key=None, timeout=300.0, client=http_client, contract=CONTRACT
+    ) as client:
         code = run_crawl([DEFAULT_URL, "--webhook", "https://hook.example"], client=client)
     assert code == EXIT_SUCCESS
     assert capture[0].url == f"{SERVICE_BASE}/v1/crawl"

@@ -13,7 +13,15 @@ import pathlib
 
 import pytest
 
-from crawlutron.console import CLIENT_FLAGS, Flag, console_parser, resolve_api_key, resolve_base_url
+from crawlutron.console import (
+    CLIENT_FLAGS,
+    Flag,
+    console_parser,
+    masked_text,
+    resolve_api_key,
+    resolve_base_url,
+    without_userinfo,
+)
 from crawlutron.deployment import DEFAULT_BASE_URL
 from tests._walk_primitives import discovered_files, workspace_package_dirs, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
@@ -219,3 +227,40 @@ def test_the_console_script_gate_names_an_import_failure_differently() -> None:
     assert _entry_point_offenders({"attr": "crawlutron.console:nope"}) == [
         "attr -> crawlutron.console:nope: 'nope' is not a callable attribute"
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("http://user:secret@host:bad", "http://host:bad"),
+        ("//user:secret@host:abc", "//host:abc"),
+        ("user:secret@host:abc", "host:abc"),
+        ("http://host:abc#frag@user:secret", "http://host:abc#frag@user:secret"),
+        ("//host:abc#frag@user:secret", "//host:abc#frag@user:secret"),
+        ("http://host:8765", "http://host:8765"),
+    ],
+)
+def test_without_userinfo_strips_only_the_authority(text, expected):
+    """The authority ends at /?#: a credential-looking fragment is not userinfo."""
+    assert without_userinfo(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("user:secret @host", "[REDACTED]@host"),
+        ("user:sec ret @host", "[REDACTED]@host"),
+        ("user:secret  @host", "[REDACTED]@host"),
+        ("user:secret: @host.com", "[REDACTED]@host.com"),
+        ("user:secret:\t@host", "[REDACTED]@host"),
+        ("user:secret:\u00a0@host", "[REDACTED]@host"),
+        ("@evil.com", "[REDACTED]@evil.com"),
+        ("@user", "@user"),
+        ("note: @user", "note: @user"),
+        ("note: user@example.com", "[REDACTED]@example.com"),
+        ("http://host/@user", "http://host/@user"),
+    ],
+)
+def test_masked_text_masks_the_whole_authority_and_leaves_prose(text, expected):
+    """The span, not the word, is the unit: a split credential masks fully, prose stays."""
+    assert masked_text(text) == expected

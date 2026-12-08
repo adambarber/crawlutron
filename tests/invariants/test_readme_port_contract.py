@@ -89,3 +89,12 @@ def test_port_gate_bites_stale_prose() -> None:
     assert _port_offenders(documents) == [
         f"fake/README.md:1: states port 8000; SERVICE_PORT is {SERVICE_PORT}"
     ]
+
+
+def test_the_sidecar_ingress_ports_are_the_service_port() -> None:
+    """The sidecar's ingress bind and upstream ports are the service's one port."""
+    from crawlutron.config.sidecar import SidecarConfig
+
+    ingress = SidecarConfig.for_ingress({})
+    assert ingress.bind_port == SERVICE_PORT
+    assert ingress.upstream_port == SERVICE_PORT

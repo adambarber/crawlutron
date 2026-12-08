@@ -8,16 +8,23 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from crawlutron.discovery.links import WELL_KNOWN_LINK
 from crawlutron_cli.__main__ import EXIT_SUCCESS, run_crawl
 from crawlutron_cli.client import CrawlClient, TransportError
 from crawlutron_sdk import wire
 from crawlutron_sdk.errors import CrawlutronTransportError
+from tests.cli._contract_fixture import CAPABILITIES, CAPABILITIES_PATH, WELL_KNOWN
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
 
 
 def _capture_response(request: httpx.Request, capture: list[httpx.Request]) -> httpx.Response:
+    """Record the crawl request; answer the discovery doors first so none lands in capture."""
+    if request.url.path == WELL_KNOWN_LINK:
+        return httpx.Response(200, json=WELL_KNOWN)
+    if request.url.path == CAPABILITIES_PATH:
+        return httpx.Response(200, json=CAPABILITIES)
     capture.append(request)
     return httpx.Response(200, content=b"{}", headers={"content-type": "application/json"})
 

@@ -13,12 +13,15 @@ import time
 
 import httpx
 
-from crawlutron.console import resolve_api_key, resolve_base_url
+from crawlutron.console import SafeArgumentParser, masked_text, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
 
+from .body import ServiceBody
 from .client import CrawlClient, CrawlClientError
+from .contract import ContractMismatch
+from .dispatch import crawl_url, looks_like_url, usage_error
 from .output import _BufferlessSinkError, write_bytes
 
 __all__ = ["main"]
@@ -39,10 +42,6 @@ _EXIT_NO_BYTE_SINK = 5
 #: the SERVICE reported partial results.
 _EXIT_INTERNAL = 70
 
-#: Cap on a single service body the CLI buffers into RAM. Service envelopes are
-#: small JSON; this is a backstop against a hostile payload (no safety imports here).
-_CLIENT_BODY_CAP = 16 * 1024 * 1024
-
 _OUTPUT_FORMATS = ("json", "jsonl", "ndjson", "markdown", "csv")
 _DEEP_CRAWL_MODES = ("none", "bfs")
 _EXIT_ON_MODES = ("none", "partial", "any")
@@ -51,8 +50,11 @@ _EXTRACTION_METHODS = tuple(member.value for member in CrawlExtractionMethod)
 
 _HELP = (
     "usage: crawlutron <url> [options]\n"
-    "       crawlutron up --image IMAGE --tag TAG\n"
+    "       crawlutron crawl <url> [options]\n"
+    "       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
     "       crawlutron service up --image IMAGE --tag TAG\n"
+    "A bare first token that parses as a URL (scheme or host.tld shape) crawls;\n"
+    "anything else is a usage error.\n"
     "exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
     "       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
     "       5 stdout cannot\n"
@@ -73,9 +75,17 @@ def _print_help() -> None:
     _report(_HELP.encode("utf-8"))
 
 
+def _crawl_url_argument(token: str) -> str:
+    """The crawl positional: one shape rule shared with top-level dispatch."""
+    try:
+        return crawl_url(token)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def _crawl_args() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="crawlutron")
-    parser.add_argument("url", help="URL to crawl.")
+    parser = SafeArgumentParser(prog="crawlutron")
+    parser.add_argument("url", type=_crawl_url_argument, help="URL to crawl (http(s)://host or host.tld).")
     _add_output_and_recursion_args(parser)
     _add_limit_args(parser)
     _add_strategy_extraction_args(parser)
@@ -232,39 +242,30 @@ def _build_payload(args: argparse.Namespace) -> dict[str, object]:
     return payload
 
 
-def _read_body(response: httpx.Response, cap: int = _CLIENT_BODY_CAP) -> bytes:
-    """Read one service body, capped, streaming through ``iter_bytes``.
-
-    httpx ``.read()`` pulls the whole body into RAM unbounded; this streams and
-    raises at the cap, so the CLI never buffers a hostile body whole.
-    """
-    raw = bytearray()
-    for chunk in response.iter_bytes():
-        raw.extend(chunk)
-        if len(raw) > cap:
-            raise CrawlClientError(f"service body exceeds {cap}-byte cap")
-    return bytes(raw)
-
-
-def _handle_status(code: int, response: httpx.Response) -> int:
+def _handle_status(code: int, response: ServiceBody) -> int:
     """Convert a non-200 service response to an exit code, echoing its envelope.
 
     Verbatim per #1947, except a URL span, whose credential never reaches the terminal."""
     # surrogateescape round-trips invalid UTF-8; escaping off keeps every control byte.
-    echoed = _read_body(response).decode("utf-8", errors="surrogateescape")
-    _report(mask_urls_for_display(echoed).encode("utf-8", errors="surrogateescape"))
+    echoed = response.body.decode("utf-8", errors="surrogateescape")
+    _report(mask_urls_for_display(masked_text(echoed)).encode("utf-8", errors="surrogateescape"))
     if 400 <= code < 500:
         return EXIT_USAGE
     return EXIT_SERVER_OR_TRANSPORT
 
 
+def _redacted_text(message: str) -> str:
+    """One line's text with URL spans and authority userinfo masked."""
+    return redact_urls_in_text(masked_text(message))
+
+
 def _error_message(message: str) -> bytes:
-    """One stderr line's bytes for a client error, its URLs redacted.
+    """One stderr line's bytes for a client error, its URLs and userinfo redacted.
 
     The message can name the service URL, which is operator input, so a
     credential there must never reach the terminal.
     """
-    return redact_urls_in_text(message).encode("utf-8", errors="backslashreplace")
+    return _redacted_text(message).encode("utf-8", errors="backslashreplace")
 
 
 def _internal_error(exc: Exception) -> bytes:
@@ -273,7 +274,7 @@ def _internal_error(exc: Exception) -> bytes:
     The smuggling door flattens newlines and masks credentials, so a payload or
     doorway echo in the text cannot forge a second line.
     """
-    detail = redact_urls_in_text(f"{type(exc).__name__}: {exc}")
+    detail = _redacted_text(f"{type(exc).__name__}: {exc}")
     return f"crawlutron: internal error: {detail}".encode("utf-8", errors="backslashreplace")
 
 
@@ -319,17 +320,17 @@ def _accepted_request_id(body: bytes) -> str | None:
     return str(request_id) or None
 
 
-def _render_200(response: httpx.Response, args: argparse.Namespace) -> tuple[int, bytes] | None:
+def _render_200(response: ServiceBody, args: argparse.Namespace) -> tuple[int, bytes] | None:
     """Render a 200 service body (write it, compute its exit code) or None."""
     if response.status_code != 200:
         return None
-    body = _read_body(response)
+    body = response.body
     write_bytes(sys.stdout, body, output=args.output, pretty=args.pretty)
     return _exit_code_from_body(body, args.exit_on), body
 
 
 def _wait_and_print(client: CrawlClient, request_id: str, args: argparse.Namespace) -> int:
-    """Poll GET /v1/crawl/{request_id} until terminal, then render and exit."""
+    """Poll the advertised retrieval door until terminal, then render and exit."""
     while True:
         response = client.result(request_id)
         rendered = _render_200(response, args)
@@ -341,7 +342,7 @@ def _wait_and_print(client: CrawlClient, request_id: str, args: argparse.Namespa
         return _handle_status(response.status_code, response)
 
 
-def _handle_sync(client: CrawlClient, response: httpx.Response, args: argparse.Namespace) -> int:
+def _handle_sync(client: CrawlClient, response: ServiceBody, args: argparse.Namespace) -> int:
     rendered = _render_200(response, args)
     if rendered is None:
         return _handle_status(response.status_code, response)
@@ -356,7 +357,7 @@ def _handle_sync(client: CrawlClient, response: httpx.Response, args: argparse.N
             trace_response = client.trace(request_id)
             if trace_response.status_code == 200:
                 write_bytes(sys.stdout, b"\n")
-                write_bytes(sys.stdout, _read_body(trace_response))
+                write_bytes(sys.stdout, trace_response.body)
             else:
                 return _handle_status(trace_response.status_code, trace_response)
     return exit_code
@@ -375,20 +376,25 @@ def run_crawl(
 
     api_key = resolve_api_key(args.key)
     base_url = resolve_base_url(DEFAULT_BASE_URL, args.base_url)
+    try:
+        httpx.URL(base_url)
+    except httpx.InvalidURL as exc:
+        _report(_error_message(f"invalid base URL {base_url!r}: {exc}"))
+        return EXIT_USAGE
     payload = _build_payload(args)
 
-    own_client = False
-    if client is None:
-        client = CrawlClient(base_url=base_url, api_key=api_key, timeout=_DEFAULT_HTTP_TIMEOUT)
-        own_client = True
+    owned: CrawlClient | None = None
     try:
+        if client is None:
+            owned = CrawlClient(base_url=base_url, api_key=api_key, timeout=_DEFAULT_HTTP_TIMEOUT)
+            client = owned
         async_door = args.wait or args.async_mode or bool(args.webhook)
         if async_door:
             payload = dict(payload)
             payload["async_mode"] = True
         response = client.crawl(payload)
         if async_door and response.status_code == 202:
-            body = _read_body(response)
+            body = response.body
             write_bytes(sys.stdout, body)
             if not args.wait:
                 return EXIT_SUCCESS
@@ -400,6 +406,9 @@ def run_crawl(
         return _handle_sync(client, response, args)
     except _BufferlessSinkError:
         return _report_bufferless_sink()
+    except ContractMismatch as exc:
+        _report(_error_message(f"service contract mismatch: {exc}"))
+        return EXIT_PROTOCOL
     except CrawlClientError as exc:
         _report(_error_message(str(exc)))
         return EXIT_SERVER_OR_TRANSPORT
@@ -411,12 +420,24 @@ def run_crawl(
         _report(_internal_error(exc))
         return _EXIT_INTERNAL
     finally:
-        if own_client:
-            client.close()
+        if owned is not None:
+            owned.close()
+
+
+def _up(argv: list[str]) -> int:
+    """The up door: an interrupt is the documented 130, never a traceback."""
+    try:
+        return run_up(argv)
+    except KeyboardInterrupt:
+        return EXIT_SIGINT
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entry point: parse argv, dispatch to crawl or docker lifecycle."""
+    """Entry point: parse argv and dispatch to a subcommand or the crawl door.
+
+    Dispatch rule (apps/cli dispatch.py): known subcommands win; a bare token is
+    a crawl URL only when it parses as one; anything else is a usage error.
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
         _print_help()
@@ -426,10 +447,17 @@ def main(argv: list[str] | None = None) -> int:
         if not rest or rest[0] != "up":
             _print_help()
             return EXIT_USAGE
-        return run_up(rest[1:])
+        return _up(rest[1:])
     if head == "up":
-        return run_up(rest)
-    return run_crawl(argv)
+        return _up(rest)
+    if head == "crawl":
+        return run_crawl(rest)
+    if head.startswith("-") or looks_like_url(head):
+        # Flags belong to the crawl parser (--help, --exit-on, ...); a bare
+        # token that parses as a URL is the documented convenience form.
+        return run_crawl(argv)
+    _report(usage_error(head).encode("utf-8"))
+    return EXIT_USAGE
 
 
 if __name__ == "__main__":

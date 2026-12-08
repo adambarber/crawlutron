@@ -35,9 +35,11 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # Delta crawl classification (#714); RAISED to (14, 7) for BaselineEntry and
     # extract_baseline_entries/removed_entry_keys, the per-entry removal substrate.
     "packages/core/src/crawlutron/delta.py": (14, 7),
-    # #1542 layer correction: the Docker lifecycle helper is owned by core so
-    # the CLI never depends on the MCP package; run_up is its entry point.
-    "packages/core/src/crawlutron/deployment.py": (10, 1),
+    # #1542: core owns the Docker lifecycle helper so the CLI never depends on the
+    # MCP package; #2080 splits it: errors, docker half and the up door are three modules.
+    "packages/core/src/crawlutron/deployment.py": (8, 1),
+    "packages/core/src/crawlutron/deployment_errors.py": (9, 0),
+    "packages/core/src/crawlutron/deployment_docker.py": (1, 1),
     # RAISED to (10, 8) by #314/F2: connection_data_version is the one PRAGMA read
     # chokepoint outside configure_store_connection, backing the table-trust digest.
     "packages/core/src/crawlutron/storage/sqlite_store.py": (11, 9),
@@ -358,7 +360,14 @@ DECLARED_SURFACE_RATCHET = {
     # Issue #710: crawl CLI facade. Counts derived by running the gate, not
     # predicted. #1947 keeps the sink code and error class private: 10/2 unchanged.
     "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
+    # The dispatch rule: the subcommand table and the URL/usage deciders; the
+    # host.tld shape check stays private. #2080 adds crawl_url.
+    "apps/cli/src/crawlutron_cli/dispatch.py": (5, 4),
+    # #2080: the discovery contract -- the bootstrap path, the typed refusal, the
+    # derived route value, the documented fallback, and prove_contract, its one door.
+    "apps/cli/src/crawlutron_cli/contract.py": (6, 1),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
+    "apps/cli/src/crawlutron_cli/body.py": (5, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),
     # #1543 Wave 2: the service runtime contract and console script; #1925 RAISED to
     # (8, 3): resolve_workers is the one fleet-size rule the entry point publishes.
@@ -371,6 +380,6 @@ DECLARED_SURFACE_RATCHET = {
     "apps/mcp/src/crawlutron_mcp_app/http_transport.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/server.py": (2, 2),
     # #1003: the one console door -- the parser builder, the flag dataclass, and the
-    # caller-side endpoint/key ladder every app resolves through (service_url.py deleted).
-    "packages/core/src/crawlutron/console.py": (5, 4),
+    # caller-side ladder; #2079/#2080 add the safe parser, the mask and the strip.
+    "packages/core/src/crawlutron/console.py": (8, 7),
 }

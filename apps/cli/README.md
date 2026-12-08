@@ -5,9 +5,9 @@ It is not a crawler: it never fetches a page, validates a target, or reads robot
 
 ```sh
 # A service must already be listening; `crawlutron up` below starts the container.
-crawlutron <url>                      # one page, JSON to stdout
-crawlutron <url> --deep-crawl bfs     # recursive crawl, depth 2 unless --max-depth is given
-crawlutron up --image IMAGE --tag TAG # start the service container, then crawl
+crawlutron https://example.com                    # one page, JSON to stdout
+crawlutron https://example.com --deep-crawl bfs   # recursive crawl, depth 2 unless --max-depth is given
+crawlutron up --image IMAGE --tag TAG             # start the service container, then crawl
 ```
 
 ## Install
@@ -20,13 +20,16 @@ rather than as a separate install, so it always matches the service in the same 
 ## Start a service to crawl
 
 `crawlutron up --tag 0.6.0` starts a published image, publishes it on the default base URL,
-and waits for `/health`. `--tag` is required and `latest` is refused, so a deployment
-cannot silently roll forward. Passing `latest` prints one stderr line,
+and waits for `/health`. `--tag` is required in docker mode and `latest` is refused, so a
+deployment cannot silently roll forward. Passing `latest` prints one stderr line,
 `refusing to auto-deploy 'latest'; pass an explicit --tag`, and exits `2`.
 `crawlutron service up ...` reaches the same code path.
 
-Docker must be on `PATH`. `--pull` pulls a missing image without asking,
-`--no-wait-for-health` returns as soon as the container is started, and
+Docker must be on `PATH` for docker mode. Without Docker, `crawlutron up` starts the
+service natively from the `crawlutron-service` entrypoint instead; `--no-docker` asks
+for that door explicitly, and `--build`/`--pull` are docker operations that refuse
+rather than being silently dropped. `--pull` pulls a missing image without asking,
+`--no-wait-for-health` returns as soon as the service is started, and
 `--health-timeout` bounds the wait (30 seconds by default).
 
 ## The service decides everything
@@ -92,8 +95,9 @@ results, so a script can tell the two apart.
   refused instead of held in memory.
 - The report echo redacts URL spans, so a credential embedded in a URL never reaches the
   terminal.
-- `crawlutron up` needs an explicit `--tag` and a docker binary on `PATH`. It never defaults
-  an image version and never deploys `latest`.
+- `crawlutron up` needs an explicit `--tag` and a docker binary on `PATH` in docker mode; without
+  Docker it starts the service natively, or `--no-docker` asks for that door. It never
+  defaults an image version and never deploys `latest`.
 
 ## Where to read next
 

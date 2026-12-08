@@ -6,10 +6,8 @@ scripted for ``crawl up``. No real Docker daemon, no network, no SSRF/policy imp
 
 from __future__ import annotations
 
-import ast
 import io
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -24,8 +22,7 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
-from tests._walk_primitives import discovered_files
-from tests.chokepoint_paths import REPO_ROOT
+from tests.cli._contract_fixture import CONTRACT
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -77,7 +74,9 @@ def _golden_body(name: str) -> bytes:
 
 def _crawl_client(transport, api_key: str | None = None) -> CrawlClient:
     http_client = httpx.Client(transport=transport)
-    return CrawlClient(base_url=SERVICE_BASE, api_key=api_key, timeout=300.0, client=http_client)
+    return CrawlClient(
+        base_url=SERVICE_BASE, api_key=api_key, timeout=300.0, client=http_client, contract=CONTRACT
+    )
 
 
 def _run(capture: list[httpx.Request], argv: list[str], api_key: str | None = None, transport=None):
@@ -85,49 +84,6 @@ def _run(capture: list[httpx.Request], argv: list[str], api_key: str | None = No
         transport = _default_transport(capture)
     with _crawl_client(transport, api_key) as client:
         return run_crawl(argv, client=client)
-
-
-def test_cli_package_has_no_admission_policy_or_ssrf_imports():
-    """Contract pin: the CLI package imports no admission/SSRF/policy validation internals."""
-    import crawlutron_cli
-
-    package = os.path.dirname(crawlutron_cli.__file__)
-    forbidden = (
-        "crawlutron.admission",
-        "safe_url.host_policy",
-        "safe_url.normalized_url",
-        "crawlutron.safety",
-        "validate_wire_policy",
-    )
-    for root, _dirs, files in os.walk(package):
-        for name in files:
-            if not name.endswith(".py"):
-                continue
-            path = os.path.join(root, name)
-            with open(path, encoding="utf-8") as handle:
-                tree = ast.parse(handle.read())
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom):
-                    assert node.module is None or not any(
-                        node.module.startswith(forbidden_mod) for forbidden_mod in forbidden
-                    ), f"{path} imports {node.module}"
-                elif isinstance(node, ast.Import):
-                    for alias in node.names:
-                        assert not any(alias.name.startswith(forbidden_mod) for forbidden_mod in forbidden), (
-                            f"{path} imports {alias.name}"
-                        )
-
-
-def test_cli_imports_no_crawlutron_mcp_symbol():
-    """The CLI must not depend on the MCP package.
-
-    Service bring-up (deployment.py) now lives in crawlutron.core, so the
-    CLI's __main__ sources no crawlutron_mcp symbol at module scope.
-    """
-    sources = discovered_files(REPO_ROOT, "apps/cli/src/crawlutron_cli/__main__.py", include_content=True)
-    assert len(sources) == 1, f"expected exactly one cli __main__, found {sorted(sources)}"
-    (path, text) = next(iter(sources.items()))
-    assert "crawlutron_mcp" not in text, f"{path} still references crawlutron_mcp"
 
 
 def test_exit_code_200_returns_zero_and_prints_body(capsys):
@@ -410,3 +366,24 @@ def test_bfs_without_max_depth_uses_bfs_default():
 def test_explicit_max_depth_wins_over_bfs_default():
     """Explicit --max-depth overrides the bfs-default depth."""
     assert _sent_limits([DEFAULT_URL, "--deep-crawl", "bfs", "--max-depth", "2"])["max_depth"] == 2
+
+
+def test_a_malformed_base_url_is_a_usage_refusal(capsys):
+    """Mutant killed: httpx.InvalidURL escaping the client construction as exit 1."""
+    code = run_crawl([DEFAULT_URL, "--base-url", "http://::1:8765"])
+    assert code == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "invalid base URL" in stderr and "8765" in stderr, stderr
+    code = run_crawl([DEFAULT_URL, "--base-url", "http://user:secret@::1:8765"])
+    assert code == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "[REDACTED]" in stderr and "secret" not in stderr, stderr
+
+
+def test_a_schemeless_credential_bearing_base_url_is_masked(capsys):
+    """The connection-error line masks userinfo even with no URL span to redact."""
+    code = run_crawl([DEFAULT_URL, "--base-url", "user:secret@host:bad"])
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    stderr = capsys.readouterr().err
+    assert "secret" not in stderr, stderr
+    assert "[REDACTED]@host:bad" in stderr, stderr

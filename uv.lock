@@ -749,6 +749,7 @@ version = "0.3.0"
 source = { editable = "apps/cli" }
 dependencies = [
     { name = "crawlutron-core" },
+    { name = "crawlutron-safe-url" },
     { name = "crawlutron-sdk" },
     { name = "httpx" },
 ]
@@ -756,6 +757,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "crawlutron-core", editable = "packages/core" },
+    { name = "crawlutron-safe-url", editable = "packages/safe-url" },
     { name = "crawlutron-sdk", editable = "packages/sdk" },
     { name = "httpx", specifier = "==0.29.0" },
 ]

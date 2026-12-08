@@ -21,6 +21,7 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient, CrawlClientError
+from tests.cli._contract_fixture import CONTRACT
 
 DEFAULT_URL = "http://127.0.0.1/page"
 
@@ -74,7 +75,7 @@ def _run_transport(
 ) -> int:
     """Run the crawl command against a transport double (a mock, or one that raises)."""
     http_client = httpx.Client(transport=transport)
-    client = CrawlClient(base_url=base_url, api_key=None, timeout=5.0, client=http_client)
+    client = CrawlClient(base_url=base_url, api_key=None, timeout=5.0, client=http_client, contract=CONTRACT)
     try:
         return run_crawl(list(argv or (DEFAULT_URL,)), client=client)
     finally:
@@ -121,6 +122,14 @@ def test_a_service_error_body_naming_a_credential_url_is_redacted(monkeypatch):
     assert b"hunter2" not in written
     assert b"s3cret" not in written
     assert b"[REDACTED]@127.0.0.1:9" in written
+
+
+def test_a_service_error_body_naming_schemeless_userinfo_is_masked(monkeypatch):
+    """A body quoting a bare authority (no scheme, no URL span) must mask it too."""
+    body = b'{"error":"cannot reach user:hunter2@host:9"}'
+    _, written = _error_exit_bytes(monkeypatch, 400, body)
+    assert b"hunter2" not in written
+    assert b"[REDACTED]@host:9" in written
 
 
 def test_a_service_error_body_keeps_every_non_url_byte(monkeypatch):
@@ -275,8 +284,11 @@ def test_the_help_text_is_pinned_word_for_word_on_the_error_stream(monkeypatch):
     sys.stderr.flush()
     assert raw.getvalue() == (
         b"usage: crawlutron <url> [options]\n"
-        b"       crawlutron up --image IMAGE --tag TAG\n"
+        b"       crawlutron crawl <url> [options]\n"
+        b"       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
         b"       crawlutron service up --image IMAGE --tag TAG\n"
+        b"A bare first token that parses as a URL (scheme or host.tld shape) crawls;\n"
+        b"anything else is a usage error.\n"
         b"exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
         b"       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
         b"       5 stdout cannot\n"

@@ -8,6 +8,12 @@ from crawlutron.runtime.cap_inventory_model import SAFETY, CapRow
 
 SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
     CapRow(
+        "apps/cli/src/crawlutron_cli/body.py",
+        "DISCOVERY_MAX_DEPTH",
+        SAFETY,
+        "discovery JSON nesting cap against parse bombs; the real documents are shallow",
+    ),
+    CapRow(
         "apps/cli/src/crawlutron_cli/__main__.py",
         "DEFAULT_DEEP_CRAWL_BFS_DEPTH",
         SAFETY,

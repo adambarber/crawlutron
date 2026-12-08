@@ -20,6 +20,8 @@ dependencies = [
     # The one wire-construction door: base-URL normalisation, the auth header and
     # the httpx clients live in `crawlutron_sdk.wire`, not in a second copy.
     "crawlutron-sdk>=0.6.1",
+    # The one URL-redaction door: a refusal never echoes authority userinfo.
+    "crawlutron-safe-url>=0.6.1",
 ]
 
 [project.scripts]
@@ -29,6 +31,7 @@ crawlutron = "crawlutron_cli.__main__:main"
 [tool.uv.sources]
 crawlutron-core = { workspace = true }
 crawlutron-sdk = { workspace = true }
+crawlutron-safe-url = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/crawlutron_cli"]

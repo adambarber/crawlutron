@@ -60,10 +60,15 @@ graph LR
     config_settings_retention --> config_settings_shapes
     config_settings_retention --> vocabulary_limits
     config_sidecar --> safety_safe_regex
+    console --> url_redaction
     delta --> _time
     delta --> models_crawl_result
     delta --> models_unified_crawl_result
     deployment --> console
+    deployment --> deployment_docker
+    deployment --> deployment_errors
+    deployment --> address_class
+    deployment_docker --> deployment_errors
     extraction_classify --> models_classification_evidence
     extraction_classify --> models_taxonomy
     extraction_classify --> safety_bounded_io
@@ -1333,9 +1338,18 @@ graph LR
     crawlutron_cli___main__ --> models_crawl_extraction_method
     crawlutron_cli___main__ --> service_error_rendering
     crawlutron_cli___main__ --> httpx
+    body --> httpx
+    crawlutron_cli_client --> body
+    crawlutron_cli_client --> contract
     crawlutron_cli_client --> crawlutron_sdk_errors
     crawlutron_cli_client --> wire
     crawlutron_cli_client --> httpx
+    contract --> discovery_links
+    contract --> models_crawl_extraction_method
+    contract --> models_json_value
+    contract --> safety_json_safe
+    contract --> httpx
+    dispatch --> console
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
     crawlutron_extract --> html_diagnostics
