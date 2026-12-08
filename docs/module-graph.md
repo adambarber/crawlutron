@@ -82,6 +82,8 @@ graph LR
     extraction_trees --> normalized_url
     extraction_trees --> secret_name_opinion
     extraction_trees --> url_redaction
+    focus --> safety_safe_regex
+    focus --> normalized_url
     health_readiness --> runtime_readiness_state
     models_admit_request --> pydantic
     models_admit_response --> pydantic
@@ -346,6 +348,7 @@ graph LR
     orchestration_engine --> normalized_url
     orchestration_recursive --> admission_admission_links
     orchestration_recursive --> admission_admission_scope
+    orchestration_recursive --> focus
     orchestration_recursive --> models_crawl_result
     orchestration_recursive --> models_crawl_task
     orchestration_recursive --> orchestration_admission_stall
@@ -494,6 +497,7 @@ graph LR
     service_async_crawl_runner --> runtime_resource_budget
     service_async_crawl_runner --> service_crawl_executor
     service_async_crawl_runner --> service_effects
+    service_async_crawl_runner --> service_job_frontier
     service_async_crawl_runner --> service_job_lifecycle
     service_async_crawl_runner --> service_job_runner
     service_async_crawl_runner --> service_main_helpers
@@ -574,6 +578,12 @@ graph LR
     service_job_cores --> transport_request_profile
     service_job_cores --> vocabulary_limits
     service_job_cores --> host_policy
+    service_job_frontier --> admission_admission
+    service_job_frontier --> admission_admission_links
+    service_job_frontier --> admission_policy
+    service_job_frontier --> focus
+    service_job_frontier --> models_crawl_request
+    service_job_frontier --> storage_job_store
     service_job_lifecycle --> runtime_process_state
     service_job_lifecycle --> service_webhooks
     service_job_liveness --> service_job_lifecycle
@@ -585,8 +595,6 @@ graph LR
     service_job_recovery --> storage_job_store
     service_job_recovery --> storage_safe_db
     service_job_runner --> admission_admission
-    service_job_runner --> admission_admission_links
-    service_job_runner --> admission_policy
     service_job_runner --> config_settings
     service_job_runner --> models_crawl_request
     service_job_runner --> models_crawl_result
@@ -595,6 +603,7 @@ graph LR
     service_job_runner --> service_crawl_executor
     service_job_runner --> service_effects
     service_job_runner --> service_job_batch
+    service_job_runner --> service_job_frontier
     service_job_runner --> service_job_lifecycle
     service_job_runner --> service_job_liveness
     service_job_runner --> service_job_recovery

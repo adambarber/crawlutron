@@ -16,6 +16,7 @@ from crawlutron.admission.admission_links import (
     remaining_page_capacity,
 )
 from crawlutron.admission.admission_scope import gather_robots_decisions
+from crawlutron.focus import select_priority_batch
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.orchestration.admission_stall import (
@@ -107,19 +108,26 @@ def _take_and_bucket(
     frontier: deque[tuple[int, CrawlTask]],
     scheduler: _PinProvider,
     limit: int,
+    *,
+    priority: Callable[[_Admitted], float] | None = None,
 ) -> tuple[list[_Admitted], list[_Admitted]]:
     """Pop up to ``limit`` tasks, bucketing by tier in one pass.
     Returns ``(http_items, browser_items)``; the caller slices and returns excess.
+    With a ``priority`` the best-ranked tasks are taken and the rest keep their order.
     """
+    if priority is None:
+        taken: list[_Admitted] = []
+        for _ in range(min(limit, len(frontier))):
+            taken.append(frontier.popleft())
+    else:
+        taken, remaining = select_priority_batch(list(frontier), limit, priority=priority)
+        frontier.clear()
+        frontier.extend(remaining)
     http_items: list[_Admitted] = []
     browser_items: list[_Admitted] = []
-    for _ in range(limit):
-        if not frontier:
-            break
-        item = frontier.popleft()
-        (browser_items if _pinned_strategy(scheduler, item[1]) in BROWSER_STRATEGIES else http_items).append(
-            item
-        )
+    for item in taken:
+        bucket = browser_items if _pinned_strategy(scheduler, item[1]) in BROWSER_STRATEGIES else http_items
+        bucket.append(item)
     return http_items, browser_items
 
 
@@ -191,7 +199,7 @@ async def _resource_admitted_batch(
         take = min(len(state.frontier), MAX_FRONTIER_ENTRIES)
     else:
         take = min(len(state.frontier), remaining)
-    http_items, browser_items = _take_and_bucket(state.frontier, run.scheduler, take)
+    http_items, browser_items = _take_and_bucket(state.frontier, run.scheduler, take, priority=state.priority)
     want = Want.of(general=Count(len(http_items)), heavy=Count(len(browser_items)))
     stack = AsyncExitStack()
     try:
@@ -256,6 +264,8 @@ class CrawlState:
     page_count: int = 0
     transient_requeues: dict[NormalizedUrl, int] = field(default_factory=dict)
     cap_truncated: bool = False
+    #: Relevance ranking while focus is active; None keeps strict frontier order.
+    priority: Callable[[_Admitted], float] | None = None
 
     def make_admitted_task(self, link: AdmittedLink) -> tuple[int, CrawlTask]:
         task = CrawlTask(

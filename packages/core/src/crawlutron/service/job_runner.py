@@ -14,11 +14,7 @@ from crawlutron.admission.admission import (
     admit_job_links,
     admitted_page_identities,
     fetch_job_sitemap_candidates,
-    record_cap_overcommitted,
-    record_cap_truncated,
 )
-from crawlutron.admission.admission_links import remaining_page_capacity
-from crawlutron.admission.policy import read_policy
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.crawl_result import EngineCrawlResult
@@ -27,6 +23,12 @@ from crawlutron.runtime import process_state
 from crawlutron.service.crawl_executor import execute_crawl as _real_execute_crawl
 from crawlutron.service.effects import EffectContainer, EffectOutcome, run_crawl_with_claim
 from crawlutron.service.job_batch import absorb_batch
+from crawlutron.service.job_frontier import (
+    BATCH_SIZE,
+    job_batch_timeout_seconds,
+    job_engine_payload,
+    pop_frontier,
+)
 from crawlutron.service.job_lifecycle import (
     cancel_all_tasks,
     cancel_job_task,
@@ -60,8 +62,6 @@ from crawlutron.storage.job_store import (
     FrontierEntry,
     JobStatus,
     JobStore,
-    job_max_pages,
-    normalize_job_state,
 )
 from crawlutron.storage.safe_db import StorageError
 from crawlutron.transport.robots import FetchAndDecode
@@ -69,8 +69,6 @@ from safe_url.normalized_url import NormalizedUrl, admit_or_none
 from safe_url.url_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
-
-BATCH_SIZE = 8
 
 _STORAGE_RETRY_ATTEMPTS: Final[int] = 3  # then PAUSED for recovery, never terminal FAILED
 _STORAGE_RETRY_BACKOFF_SECONDS: Final[float] = 0.01
@@ -119,49 +117,6 @@ def _has() -> bool:
 
 
 process_state.register(__name__, reset_execute_crawl, _has)
-
-
-def pop_frontier(job: CrawlJobState) -> list[FrontierEntry]:
-    normalize_job_state(job)
-    max_pages = job_max_pages(job.policy, job.tier)
-    if job.in_flight:
-        if max_pages > 0:
-            fixed_count = len(job.visited) + sum(1 for entry in job.in_flight if entry.url not in job.visited)
-            if fixed_count > max_pages:
-                record_cap_overcommitted(job)
-        return list(job.in_flight[:BATCH_SIZE])
-    capacity = remaining_page_capacity(len(job.visited), max_pages)
-    if capacity is not None and capacity <= 0:
-        if job.frontier:
-            record_cap_truncated(job)
-        job.frontier_removed.extend(entry.url for entry in job.frontier)
-        del job.frontier[:]
-        return []
-    count = min(BATCH_SIZE, len(job.frontier))
-    if capacity is not None:
-        count = min(count, capacity)
-    if capacity is not None and count == capacity and count < len(job.frontier):
-        record_cap_truncated(job)
-        job.frontier_removed.extend(entry.url for entry in job.frontier[count:])
-        del job.frontier[count:]
-    batch = list(job.frontier[:count])
-    job.frontier_removed.extend(entry.url for entry in batch)
-    job.frontier_mark = max(0, job.frontier_mark - count)
-    del job.frontier[:count]
-    return batch
-
-
-def job_engine_payload(job: CrawlJobState, batch: Sequence[FrontierEntry]) -> CrawlRequest:
-    urls = [entry.url.raw for entry in batch]
-    policy = read_policy(job.policy, job.tier)
-    policy = policy.model_copy(update={"limits": policy.limits.model_copy(update={"max_depth": 0})})
-    return CrawlRequest(urls=urls, policy=policy)
-
-
-def job_batch_timeout_seconds(payload: CrawlRequest) -> float:
-    """Per-URL policy budget across the batch's URLs."""
-    url_count = len(payload.urls) if payload.urls is not None else 1
-    return payload.policy.limits.total_url_budget_seconds * url_count
 
 
 async def _seed_job_sitemaps(

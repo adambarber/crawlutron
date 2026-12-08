@@ -26,6 +26,7 @@ class CrawlTask:
     index: int
     original_url: str
     normalized_url: NormalizedUrl
+    score: float = 0.0
 
     @property
     def domain(self) -> str:
