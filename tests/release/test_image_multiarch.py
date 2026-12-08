@@ -163,7 +163,8 @@ def test_a_published_index_listing_exactly_both_platforms_publishes(
 def test_each_index_assembles_sources_from_its_own_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     """Two registries: every index lists source images from its own registry only.
 
-    Every assembled source is pushed, so a skipped push cannot hide behind a correct create.
+    Every assembled source is pushed, and tagged from its own platform's local image,
+    so a skipped push or a swapped pairing cannot hide behind a correct create.
     """
     image = load_script("image")
     docker = _Docker()
@@ -185,6 +186,12 @@ def test_each_index_assembles_sources_from_its_own_registry(monkeypatch: pytest.
     pushed = [command[-1] for command in docker.matching("docker", "push") if command[1] == "push"]
     assert sorted(pushed) == sorted(
         source for target in targets for source in manifest._manifest_sources(target, PLATFORMS)
+    )
+    tagged = sorted(tuple(command[2:4]) for command in docker.commands if command[1] == "tag")
+    assert tagged == sorted(
+        (local[platform], manifest._arch_reference(target, platform))
+        for target in targets
+        for platform in PLATFORMS
     )
 
 
