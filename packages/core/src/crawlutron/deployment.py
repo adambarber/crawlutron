@@ -114,13 +114,16 @@ def _spawn_or_fail(
 
 def _without_userinfo(base_url: str) -> str:
     """The URL with any userinfo removed, so a refusal never echoes a credential."""
-    scheme, separator, rest = base_url.partition("://")
-    if not separator:
-        return base_url
+    if "://" in base_url:
+        scheme, _, rest = base_url.partition("://")
+        head = f"{scheme}://"
+    else:
+        head = "//" if base_url.startswith("//") else ""
+        rest = base_url.removeprefix("//")
     authority, slash, tail = rest.partition("/")
     if "@" in authority:
         authority = authority.rsplit("@", 1)[1]
-    return f"{scheme}://{authority}{slash}{tail}"
+    return f"{head}{authority}{slash}{tail}"
 
 
 def _host_port(base_url: str) -> int:

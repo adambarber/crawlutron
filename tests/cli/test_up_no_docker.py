@@ -176,6 +176,17 @@ def test_malformed_base_url_is_a_usage_refusal_naming_a_usable_url(monkeypatch, 
     assert "secret" not in stderr, "the refusal must never echo a credential"
 
 
+def test_a_scheme_less_base_url_never_echoes_userinfo(monkeypatch, capsys):
+    """A leading '//' authority is stripped too, not only a scheme-bearing URL."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    argv = ["--no-docker", "--base-url", "//user:secret@host:abc"]
+    code = run_up(argv, run=ScriptedRun(), spawn=ScriptedSpawn())
+    assert code == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "secret" not in stderr, stderr
+    assert "//host:abc" in stderr, stderr
+
+
 def test_a_missing_curl_binary_is_a_typed_transport_refusal(monkeypatch, capsys):
     """Mutant killed: an uncaught FileNotFoundError when curl is absent."""
     monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")

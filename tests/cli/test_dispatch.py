@@ -259,6 +259,7 @@ def test_the_argparse_refusal_line_never_carries_a_credential(capsys, token):
     """The crawl positional's stderr line is the same door, so it masks too."""
     assert main(["crawl", token]) == EXIT_USAGE
     stderr = capsys.readouterr().err
+    assert "[REDACTED]" in stderr, stderr
     assert "secret" not in stderr, stderr
 
 
@@ -290,6 +291,10 @@ def test_a_refusal_quotes_the_token_faithfully_except_its_credential():
         "http://host\nuser:secret@evil.com",
         "http://host\u00a0user:secret@evil.com",
         "user secret@host",
+        "user:secret @host",
+        "user:secret\t@host",
+        "user:secret\n@host",
+        "user:secret\u00a0@host",
     ],
 )
 def test_the_usage_error_line_never_carries_a_credential(capsys, token):
@@ -324,6 +329,7 @@ def test_the_up_parser_refusal_masks_operator_values(capsys):
     [
         (["http://example.com", "user:secret@host"], "unrecognized arguments"),
         (["http://example.com", "--max-pages", "user:secret@host.com"], "invalid int value"),
+        (["http://example.com", "--max-pages", "user:secret @host"], "invalid int value"),
         (["http://example.com", "--output", "user:secret@host"], "invalid choice"),
     ],
 )

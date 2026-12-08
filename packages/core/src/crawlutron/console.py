@@ -63,8 +63,12 @@ class SafeArgumentParser(argparse.ArgumentParser):
 
 def masked_text(text: str) -> str:
     """Mask authority userinfo in every word; whitespace runs and punctuation stay."""
-    runs = ("".join(group) for _key, group in groupby(text, key=str.isspace))
-    return "".join(run if run[:1].isspace() else _masked_word(run) for run in runs)
+    runs = ["".join(group) for _key, group in groupby(text, key=str.isspace)]
+    masked = [run if run[:1].isspace() else _masked_word(run) for run in runs]
+    for index, run in enumerate(runs):
+        if run.startswith("@") and index >= 2 and ":" in runs[index - 2]:
+            masked[index - 2] = redacted_marker()
+    return "".join(masked)
 
 
 def _masked_word(word: str) -> str:

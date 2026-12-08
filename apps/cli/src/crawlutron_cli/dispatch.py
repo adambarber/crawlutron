@@ -34,7 +34,7 @@ def crawl_url(token: str) -> str:
     if explicit and parsed.scheme.lower() not in _URL_SCHEMES:
         raise _refusal(token, "pass http(s)://host")
     host = _checked_hostname(parsed, token)
-    _refuse_userinfo(parsed)
+    _refuse_userinfo(parsed, token)
     _checked_port(parsed, token)
     if not explicit and not _has_host_tld_shape(host):
         raise _refusal(token, "pass http(s)://host or a bare host.tld")
@@ -69,10 +69,10 @@ def _checked_hostname(parsed: ParseResult, token: str) -> str:
     return host
 
 
-def _refuse_userinfo(parsed: ParseResult) -> None:
+def _refuse_userinfo(parsed: ParseResult, token: str) -> None:
     """Refuse authority userinfo only: a path or query may carry an '@' freely."""
     if parsed.username is not None:
-        raise ValueError("URLs carrying userinfo are refused; pass credentials with --key")
+        raise _refusal(token, "URLs carrying userinfo are refused; pass credentials with --key")
 
 
 def _checked_port(parsed: ParseResult, token: str) -> int | None:
