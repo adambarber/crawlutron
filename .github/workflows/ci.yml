@@ -605,6 +605,7 @@ jobs:
       - pin-verify
       - pin-freshness
       - dependency-review
+      - packaging
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -647,6 +648,7 @@ jobs:
           gate_check pin-verify "${{ needs.pin-verify.result }}"
           gate_check pin-freshness "${{ needs.pin-freshness.result }}"
           gate_check dependency-review "${{ needs.dependency-review.result }}"
+          gate_check packaging "${{ needs.packaging.result }}"
           # Filtered surfaces are no-op steps inside jobs that still report
           # success; a skipped job would fail this aggregate by design.
 
@@ -728,11 +730,11 @@ jobs:
           # explicitly so the capability cannot silently regress.
           attestations: true
 
-  # Packaging is downstream of every gate on every path (PR, main, tag), and
-  # publishes nothing. Calling it from here means the release workflows get
-  # it too, without re-declaring the ordering.
+  # Packaging is a gate like any other: the ruleset requires its checks
+  # directly, so it runs BESIDE the gates and the aggregate waits for it,
+  # instead of the whole build queueing behind the battery. It publishes
+  # nothing. Calling it from here means the release workflows get it too.
   packaging:
-    needs: [required]
     uses: $/.github/workflows/packaging.yml
     permissions:
       contents: read
