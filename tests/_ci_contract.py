@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Collection
 from pathlib import Path
 
 import yaml
@@ -22,6 +23,9 @@ CONFIG_PATH = SERVICE_ROOT / ".pre-commit-config.yaml"
 MAKEFILE_PATH = SERVICE_ROOT / "Makefile"
 
 WORKFLOW_PATH = SERVICE_ROOT / ".github" / "workflows" / "ci.yml"
+
+#: The two doors that own coverage policy: the global floor and the per-package floors.
+COVERAGE_FLOOR_DOORS = ("scripts.coverage_gate", "scripts.coverage_floor_gate")
 
 
 def workflow_files(root: Path) -> tuple[Path, ...]:
@@ -54,8 +58,13 @@ def hook_run(hook_id: str) -> str:
     return f"{HOOK_RUN_PREFIX} {hook_id} --all-files"
 
 
+def runs_at_stage(stages: Collection[object] | None, stage: str) -> bool:
+    """Whether declared stages cover a stage; absent or empty means every stage."""
+    return not stages or stage in stages
+
+
 def precommit_hook_ids(config: str) -> tuple[str, ...]:
-    """Hook ids that run at the pre-commit stage (no ``stages`` means pre-commit).
+    """Hook ids that run at the pre-commit stage (no ``stages`` means every stage).
 
     Derived from the config's own statement, not a list kept in step by hand.
     """
@@ -71,7 +80,7 @@ def precommit_hook_ids(config: str) -> tuple[str, ...]:
             if not isinstance(hook, dict) or "id" not in hook:
                 continue
             stages = hook.get("stages")
-            if stages is None or "pre-commit" in stages:
+            if runs_at_stage(stages, "pre-commit"):
                 ids.append(str(hook["id"]))
     assert ids, "the pre-commit config declares no pre-commit-stage hooks"
     return tuple(ids)

@@ -6,6 +6,7 @@ import shlex
 from collections.abc import Iterator
 
 from scripts.jscpd_gate import configured_floor
+from tests._ci_contract import COVERAGE_FLOOR_DOORS
 from tests.config._bundle import STRICT_STAGES, Bundle, _finding
 from tests.config._policy import Finding, RuleId
 
@@ -32,7 +33,7 @@ def precommit_hook_surface(bundle: Bundle) -> Iterator[Finding]:
             f"ci runs hook {hook_id!r} that the config does not declare",
         )
     for hook in bundle.precommit.hooks:
-        if not set(hook.stages) <= STRICT_STAGES:
+        if hook.stages is not None and not set(hook.stages) <= STRICT_STAGES:
             yield _finding(
                 RuleId.PRECOMMIT_HOOK_SURFACE,
                 bundle.precommit.path.name,
@@ -82,35 +83,20 @@ def jscpd_single_gate(bundle: Bundle) -> Iterator[Finding]:
         )
 
 
-def coverage_at_prepush(bundle: Bundle) -> Iterator[Finding]:
-    """The push floor reads the battery's measurement through a read-only door (#1358, #1641)."""
-    coverage = [hook for hook in bundle.precommit.hooks if hook.id == "coverage"]
-    if len(coverage) != 1:
-        yield _finding(
-            RuleId.COVERAGE_AT_PREPUSH, bundle.precommit.path.name, 1, "exactly one coverage hook required"
-        )
-        return
-    if coverage[0].stages != ("pre-push",):
-        yield _finding(
-            RuleId.COVERAGE_AT_PREPUSH,
-            bundle.precommit.path.name,
-            coverage[0].line,
-            f"coverage stages {list(coverage[0].stages)} must be ['pre-push']",
-        )
-    if "scripts.coverage_gate" not in coverage[0].entry:
-        yield _finding(
-            RuleId.COVERAGE_AT_PREPUSH,
-            bundle.precommit.path.name,
-            coverage[0].line,
-            "the pre-push coverage hook lost the coverage_gate door",
-        )
-    if "-m pytest" in coverage[0].entry:
-        yield _finding(
-            RuleId.COVERAGE_AT_PREPUSH,
-            bundle.precommit.path.name,
-            coverage[0].line,
-            "the pre-push coverage hook re-runs the suite the commit battery already measured",
-        )
+def coverage_ci_only(bundle: Bundle) -> Iterator[Finding]:
+    """No push hook enforces coverage; the CI coverage job owns both floors."""
+    for hook in bundle.precommit.hooks:
+        if not hook.runs_at("pre-push"):
+            continue
+        tokens = set(shlex.split(hook.entry, comments=True))
+        for door in COVERAGE_FLOOR_DOORS:
+            if door in tokens:
+                yield _finding(
+                    RuleId.COVERAGE_CI_ONLY,
+                    bundle.precommit.path.name,
+                    hook.line,
+                    f"hook {hook.id!r} runs {door} at pre-push; the CI coverage job owns it",
+                )
 
 
 def prepare_action_env(bundle: Bundle) -> Iterator[Finding]:

@@ -23,19 +23,8 @@ def _duplicate_jscpd(bundle: Bundle) -> Bundle:
     return bundle.model_copy(update={"precommit": bundle.precommit.model_copy(update={"hooks": hooks})})
 
 
-def _set_stages(bundle: Bundle, hook_id: str, stages: tuple[str, ...]) -> Bundle:
-    hooks = tuple(
-        hook.model_copy(update={"stages": stages}) if hook.id == hook_id else hook
-        for hook in bundle.precommit.hooks
-    )
-    return bundle.model_copy(update={"precommit": bundle.precommit.model_copy(update={"hooks": hooks})})
-
-
-def _set_entry(bundle: Bundle, hook_id: str, entry: str) -> Bundle:
-    hooks = tuple(
-        hook.model_copy(update={"entry": entry}) if hook.id == hook_id else hook
-        for hook in bundle.precommit.hooks
-    )
+def _with_hook(bundle: Bundle, hook: Hook) -> Bundle:
+    hooks = (*bundle.precommit.hooks, hook)
     return bundle.model_copy(update={"precommit": bundle.precommit.model_copy(update={"hooks": hooks})})
 
 
@@ -217,16 +206,57 @@ MUTATIONS = (
     (RuleId.RUFF_KNOWN_FIRST_PARTY, lambda b: _with_ruff(b, ignored=frozenset({"D209"})), "D209"),
     (RuleId.PRECOMMIT_HOOK_SURFACE, lambda b: _without_hook(b, "ruff"), "ruff"),
     (RuleId.JSCPD_SINGLE_GATE, _duplicate_jscpd, "jscpd-tests"),
-    (RuleId.COVERAGE_AT_PREPUSH, lambda b: _set_stages(b, "coverage", ("pre-commit",)), "pre-push"),
     (
-        RuleId.COVERAGE_AT_PREPUSH,
-        lambda b: _set_entry(b, "coverage", ".venv/bin/python -m scripts.coverage_floor_gate"),
-        "coverage_gate door",
+        RuleId.COVERAGE_CI_ONLY,
+        lambda b: _with_hook(
+            b,
+            Hook(
+                id="coverage",
+                stages=("pre-push",),
+                entry=".venv/bin/python -m scripts.coverage_gate",
+                line=1,
+            ),
+        ),
+        "scripts.coverage_gate",
     ),
     (
-        RuleId.COVERAGE_AT_PREPUSH,
-        lambda b: _set_entry(b, "coverage", ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report="),
-        "re-runs the suite",
+        RuleId.COVERAGE_CI_ONLY,
+        lambda b: _with_hook(
+            b,
+            Hook(
+                id="coverage-floor",
+                stages=("pre-push",),
+                entry=".venv/bin/python -m scripts.coverage_floor_gate",
+                line=1,
+            ),
+        ),
+        "scripts.coverage_floor_gate",
+    ),
+    (
+        RuleId.COVERAGE_CI_ONLY,
+        lambda b: _with_hook(
+            b,
+            Hook(
+                id="coverage-stage-less",
+                stages=None,
+                entry=".venv/bin/python -m scripts.coverage_floor_gate",
+                line=1,
+            ),
+        ),
+        "pre-push",
+    ),
+    (
+        RuleId.COVERAGE_CI_ONLY,
+        lambda b: _with_hook(
+            b,
+            Hook(
+                id="coverage-empty-stages",
+                stages=(),
+                entry=".venv/bin/python -m scripts.coverage_gate",
+                line=1,
+            ),
+        ),
+        "pre-push",
     ),
     (RuleId.PREPARE_ACTION_ENV, _downgrade_python, "3.10"),
     (

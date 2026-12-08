@@ -35,7 +35,7 @@ def test_parse_makefile_reads_the_live_makefile_once() -> None:
     makefile = parse_makefile(MAKEFILE_PATH)
     assert makefile.path == MAKEFILE_PATH
     names = {target.name for target in makefile.targets}
-    assert {"lint", "typecheck", "coverage"} <= names
+    assert {"lint", "typecheck", "coverage-report"} <= names
 
 
 def test_every_delegated_target_runs_a_hook_by_id() -> None:

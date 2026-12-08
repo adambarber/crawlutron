@@ -28,6 +28,7 @@ from tests._ci_contract import (
 )
 from tests._release_git import git_env
 from tests._walk_primitives import package_roots, read_file_text
+from tests.config._ci_model import PRECOMMIT
 
 # pre-commit exports GIT_* env vars to hook processes; a git subprocess that
 # inherits them ignores -C and answers for THIS repo.
@@ -52,7 +53,9 @@ def test_all_hooks_share_one_trigger() -> None:
     spelled out, so a divergent value cannot silently skip a gate (#557).
     """
     hooks = _hook_blocks(CONFIG_PATH.read_text(encoding="utf-8"))
-    message_stage = {hook_id for hook_id, block in hooks if "commit-msg" in str(_field(block, "stages"))}
+    message_stage = {
+        hook.id for hook in PRECOMMIT.hooks if hook.runs_at("commit-msg") and not hook.runs_at("pre-commit")
+    }
     file_hooks = {hook_id for hook_id, _ in hooks} - message_stage
     triggers = {_field(block, "files") for hook_id, block in hooks if hook_id in file_hooks}
     assert triggers == {ENFORCEMENT_TRIGGER_PATTERN}, (
@@ -65,11 +68,6 @@ def test_all_hooks_share_one_trigger() -> None:
             f"commit-msg hook {hook_id} must carry NO files trigger: it judges the "
             f"message, not filenames -- a files key only suppressed it (#588)"
         )
-    coverage = [(hook_id, block) for hook_id, block in hooks if hook_id == "coverage"]
-    assert coverage, "the coverage surface must exist as its own hook"
-    assert _field(coverage[0][1], "files") == ENFORCEMENT_TRIGGER_PATTERN, (
-        "coverage must share the derived trigger, not a hard-coded path literal"
-    )
 
 
 def test_a_hook_with_a_divergent_trigger_is_caught() -> None:
@@ -93,11 +91,7 @@ def test_every_gate_fires_on_every_enforcement_input() -> None:
     """
     hooks = _hook_blocks(CONFIG_PATH.read_text(encoding="utf-8"))
     assert hooks
-    # #557: coverage is a measurement surface, not an enforcement gate. It is
-    # exempt here alone; the one-surface law still holds it elsewhere.
     for hook_id, block in hooks:
-        if hook_id == "coverage":
-            continue
         if "files" not in block:
             # A commit-msg hook has no files trigger by law (#588): it judges
             # the message, so the enforcement-input check does not apply.

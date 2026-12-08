@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests.workflows._cache_keys import CACHE_ENDPOINTS, find_unrendered_cache_keys
-from tests.workflows._model import Job, parent_workflow, workflow
+from tests.workflows._model import Job, workflow
 from tests.workflows._rules import (
     ci_actionlint_hook,
     ci_browser_fpgen_model,
@@ -26,6 +26,7 @@ from tests.workflows._rules import (
     ci_release_gated_on_ci,
     ci_secret_scan_fetch_depth,
 )
+from tests.workflows.bites._assertions import assert_rule_names_the_injected_violation
 
 
 def _job_from(stem: str, key: str) -> Job:
@@ -271,6 +272,19 @@ def _ci_coverage() -> Job:
             ),
         ),
         (
+            ci_coverage_single_artifact,
+            _ci_coverage().model_copy(
+                update={
+                    "steps": tuple(
+                        step.model_copy(update={"if_": "${{ always() }}"})
+                        if step.uses and "upload-artifact" in step.uses
+                        else step
+                        for step in _ci_coverage().steps
+                    )
+                }
+            ),
+        ),
+        (
             ci_gate_jobs_start_from_prepare,
             _job_from("ci", "ruff").model_copy(
                 update={
@@ -285,13 +299,7 @@ def _ci_coverage() -> Job:
     ],
 )
 def test_ci_rule_names_the_injected_violation(rule, broken) -> None:
-    parent = parent_workflow(broken)
-    findings = list(rule(parent, broken))
-    assert findings
-    assert findings[0].workflow == broken.workflow
-    assert findings[0].job == broken.key
-    assert findings[0].rule == rule.__name__.replace("_", "-")
-    assert parent.path.name in findings[0].message
+    assert_rule_names_the_injected_violation(rule, broken)
 
 
 def test_release_gating_names_a_publish_job_detached_from_ci() -> None:

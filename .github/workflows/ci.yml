@@ -231,10 +231,8 @@ jobs:
           path: junit-*.xml
           if-no-files-found: error
 
-  # Report-only coverage job: consumes artifacts from battery, real-pbkdf2, and
-  # test-browser; never re-runs tests. Combines coverage data, invokes the
-  # frozen scripts/coverage_reports.py CLI, emits one artifact, and does
-  # per-surface Codecov uploads with informational status.
+  # Coverage job: consumes artifacts from battery, real-pbkdf2 and test-browser
+  # (never re-runs tests), enforces both floors, then reports and uploads.
   coverage:
     name: Coverage
     runs-on: ubuntu-24.04
@@ -293,7 +291,10 @@ jobs:
         run: .venv/bin/python -m scripts.split_junit junit/battery junit/split
       - name: Combine coverage data
         run: .venv/bin/python -m coverage combine
+      - name: Enforce coverage floors (global and per-package)
+        run: .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate
       - name: Generate coverage reports
+        if: ${{ !cancelled() }}
         run: .venv/bin/python -m scripts.coverage_reports
       - name: Upload coverage XML to Codecov
         if: ${{ !cancelled() }}
@@ -305,7 +306,7 @@ jobs:
           fail_ci_if_error: false
       - name: Upload combined coverage report artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() }}
+        if: ${{ !cancelled() }}
         with:
           name: coverage-report
           path: coverage_reports/

@@ -43,7 +43,7 @@ wall (`GATE_FANOUT_WALL_SECONDS`, 420 s by default, read per call). A local run
 fans out to every gate; a CI job (`GITHUB_ACTIONS` set) spawns only the hook it
 asked for, because it runs one hook in a fresh status dir. The declared hooks
 (hooks: `ruff`, `ruff-format`, `basedpyright`, `jscpd`, `mypy`, `vulture`,
-`commit-citation`, `coverage`, `battery`):
+`commit-citation`, `battery`):
 
 - `ruff check crawlutron tests scripts` — whole-tree style/safety lint; inline `noqa` is banned by project rule (hook: `ruff`).
 - `ruff format --check crawlutron tests scripts` — formatter as a gate; `check` reports drift instead of rewriting (hook: `ruff-format`).
@@ -52,18 +52,18 @@ asked for, because it runs one hook in a fresh status dir. The declared hooks
 - `mypy` — `mypy.ini`'s `files` is the scope (hook: `mypy`).
 - `vulture` dead code, min-confidence 90, zero tolerance, no ignore-names/excludes/whitelist (hook: `vulture`).
 - `commit-citation` (commit-msg) — every commit message cites an issue (hook: `commit-citation`).
-- `coverage` (pre-push) — enforces the 90% overall floor from `coverage-floors.json` (`overall_floor`) plus per-package floors from the same artifact; it reads the measurement the commit `battery` already took and never re-runs the suite; the codecov badge is informational (hook: `coverage`).
-- `battery` — the full randomized test suite as commit admission control; exactly ONE pytest child runs at pre-commit and it covers the whole collected suite, writing the coverage data the push floors read (hook: `battery`).
+- `battery` — the full randomized test suite as commit admission control; exactly ONE pytest child runs at pre-commit and it covers the whole collected suite (hook: `battery`).
 
-## Coverage: enforced at pre-push
+## Coverage: enforced in CI
 
-The codecov badge is informational. The pre-commit `battery` measures the whole
-suite once and writes the coverage data; the pre-push `coverage` and
-`coverage-floor` hooks then enforce a 90% overall floor and per-package floors
-seeded from `coverage-floors.json`, which ratchet up only — without running
-pytest a second time. Coverage is a
-gate, not the safety boundary; the boundary stays the invariant suite and
-the fail-closed SSRF/auth guards.
+The codecov badge is informational. The CI `coverage` job consumes the data the
+battery, real-pbkdf2 and test-browser jobs upload, combines it, and runs both
+`scripts.coverage_gate` (90% overall floor) and `scripts.coverage_floor_gate`
+(per-package floors) from `coverage-floors.json`, which ratchet up only. A breach
+fails the job and therefore the Required quality gate. The pre-push stage checks
+no coverage, so a rebase invalidates no clearance. Coverage is a gate, not the
+safety boundary; the boundary stays the invariant suite and the fail-closed
+SSRF/auth guards.
 
 ## Migration coverage is measured (#1785)
 

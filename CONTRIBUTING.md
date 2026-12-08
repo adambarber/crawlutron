@@ -38,11 +38,12 @@ required.
 
 ### Coverage floor
 
-The pre-push coverage hook enforces a 90% overall floor and the coverage-floor
-hook enforces per-package floors. Both floor values come from the single measured
-artifact `coverage-floors.json`; package roots are derived from the uv workspace
-members. Floors ratchet UP only — a raise belongs in the same commit as the
-coverage improvement that earns it. Codecov statuses are informational.
+The CI coverage job enforces a 90% overall floor and the per-package floors;
+a breach fails the Required quality gate. Both floor values come from the single
+measured artifact `coverage-floors.json`; package roots are derived from the uv
+workspace members. Floors ratchet UP only — a raise belongs in the same commit as
+the coverage improvement that earns it. Codecov statuses are informational, and
+the pre-push stage checks no coverage.
 
 ## Live End-to-End Verification
 

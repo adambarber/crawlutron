@@ -119,6 +119,7 @@ class RuleId(StrEnum):
     CI_RELEASE_GATED_ON_CI = "ci-release-gated-on-ci"
     CI_COVERAGE_UPLOADS_COVERAGE_XML = "ci-coverage-uploads-coverage-xml"
     CI_COVERAGE_SINGLE_ARTIFACT = "ci-coverage-single-artifact"
+    CI_COVERAGE_FLOORS_ENFORCED = "ci-coverage-floors-enforced"
     PUBLISH_NO_CACHE_RESTORE = "publish-no-cache-restore"
     PUBLISH_TRUSTED_ONLY = "publish-trusted-only"
 
@@ -206,6 +207,7 @@ CEILINGS: Mapping[RuleId, int] = MappingProxyType(
         RuleId.CI_RELEASE_GATED_ON_CI: 0,
         RuleId.CI_COVERAGE_UPLOADS_COVERAGE_XML: 0,
         RuleId.CI_COVERAGE_SINGLE_ARTIFACT: 0,
+        RuleId.CI_COVERAGE_FLOORS_ENFORCED: 0,
         RuleId.PUBLISH_NO_CACHE_RESTORE: 0,
         RuleId.PUBLISH_TRUSTED_ONLY: 0,
     }

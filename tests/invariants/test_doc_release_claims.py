@@ -17,7 +17,7 @@ _BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
 
 
 def _enforced_overall_floor() -> int:
-    """The one declared overall floor: the JSON artifact the push door reads."""
+    """The one declared overall floor: the JSON artifact the CI coverage job reads."""
     floors = json.loads(read_doc("coverage-floors.json"))
     return int(floors["overall_floor"])
 

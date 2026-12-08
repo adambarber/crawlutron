@@ -15,7 +15,7 @@ class RuleId(StrEnum):
     RUFF_KNOWN_FIRST_PARTY = "ruff-known-first-party"
     PRECOMMIT_HOOK_SURFACE = "precommit-hook-surface"
     JSCPD_SINGLE_GATE = "jscpd-single-gate"
-    COVERAGE_AT_PREPUSH = "coverage-at-prepush"
+    COVERAGE_CI_ONLY = "coverage-ci-only"
     PREPARE_ACTION_ENV = "prepare-action-env"
     CONFTEST_BYTECODE_ENABLED = "conftest-bytecode-enabled"
     IMAGE_RELEASE_SCRIPT = "image-release-script"

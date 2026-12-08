@@ -4,19 +4,22 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from tests.workflows._ci_rules import (
-    ci_actionlint_hook,
-    ci_browser_fpgen_model,
-    ci_browser_marker_selection,
-    ci_bytecode_compileall,
+from tests.workflows._ci_coverage_rules import (
     ci_coverage_distinct_junit_paths,
     ci_coverage_download_artifacts,
+    ci_coverage_floors_enforced,
     ci_coverage_if_always,
     ci_coverage_junit_upload,
     ci_coverage_needs,
     ci_coverage_single_artifact,
     ci_coverage_upload_hidden,
     ci_coverage_uploads_coverage_xml,
+)
+from tests.workflows._ci_rules import (
+    ci_actionlint_hook,
+    ci_browser_fpgen_model,
+    ci_browser_marker_selection,
+    ci_bytecode_compileall,
     ci_dependency_review_checkout,
     ci_dependency_review_refs,
     ci_gate_jobs_start_from_prepare,
@@ -405,6 +408,12 @@ JOB_RULES = (
         Scope.WITH_STEPS,
         "ci coverage job emits exactly one artifact",
         ci_coverage_single_artifact,
+    ),
+    Rule(
+        RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
+        Scope.WITH_STEPS,
+        "ci coverage job enforces the global and per-package floors",
+        ci_coverage_floors_enforced,
     ),
     Rule(
         RuleId.CI_GATE_JOBS_START_FROM_PREPARE.value,

@@ -17,11 +17,13 @@ from scripts import gate_fanout
 from scripts.gate_fanout import ENGINE_MODULE, _gate_argv
 from tests._ci_contract import (
     CONFIG_PATH,
+    COVERAGE_FLOOR_DOORS,
     ENFORCEMENT_TRIGGER_PATTERN,
     _entry,
     _field,
     _hook_blocks,
 )
+from tests.config._ci_model import PRECOMMIT
 
 BATTERY_HOOK_ID = "battery"
 
@@ -49,14 +51,11 @@ def test_one_pytest_child_runs_at_pre_commit_and_it_is_the_battery() -> None:
     """Kills the resurrect-a-subset-pytest-hook mutant: any second pre-commit
     pytest child (the retired invariants-subset shape) reds the census, as does
     a battery missing from the whole-chain pytest surface."""
-    hooks = _hook_blocks(_config())
     at_commit = [
-        hook_id
-        for hook_id, block in hooks
-        if "pre-commit" in str(_field(block, "stages")) and "-m pytest" in _entry(block)
+        hook.id for hook in PRECOMMIT.hooks if hook.runs_at("pre-commit") and "-m pytest" in hook.entry
     ]
     assert at_commit == [BATTERY_HOOK_ID], f"pre-commit pytest children: {at_commit}"
-    everywhere = {hook_id for hook_id, block in hooks if "-m pytest" in _entry(block)}
+    everywhere = {hook.id for hook in PRECOMMIT.hooks if "-m pytest" in hook.entry}
     assert everywhere == {BATTERY_HOOK_ID}, (
         f"unexpected pytest surfaces in the hook chain: {sorted(everywhere)}"
     )
@@ -65,14 +64,12 @@ def test_one_pytest_child_runs_at_pre_commit_and_it_is_the_battery() -> None:
 def test_the_battery_child_runs_the_whole_suite_with_default_addopts() -> None:
     """Kills the narrowed-battery mutants: an `-o addopts=` override, an
     ignore/deselect/-k/-m filter, a path argument or a `-p` switch each red.
-    The child is the default whole suite plus the switches the floors read."""
+    The child is the default whole suite, with no coverage switches of its own."""
     battery = _battery(_hook_blocks(_config()))
     argv = shlex.split(_entry(battery).split(" -- ", 1)[1])
     assert argv[:3] == [".venv/bin/python", "-m", "pytest"]
     rest = argv[3:]
-    assert rest == ["-q", "--cov=crawlutron", "--cov-report="], (
-        f"battery child carries unexpected switches: {rest}"
-    )
+    assert rest == ["-q"], f"battery child carries unexpected switches: {rest}"
     for token in rest:
         assert not re.match(r"^(tests|crawlutron|scripts)(/|$)", token), (
             f"path argument {token!r} narrows the battery"
@@ -80,31 +77,16 @@ def test_the_battery_child_runs_the_whole_suite_with_default_addopts() -> None:
         assert not token.endswith(".py"), f"file argument {token!r} narrows the battery"
 
 
-def test_the_pre_push_floors_re_run_no_suite() -> None:
-    """Kills the second-measurement mutant: the push stage used to re-run the
-    whole suite for a coverage number the commit gate had already produced.
-    Both pre-push floor hooks must be read-only doors."""
+def test_the_push_stage_checks_no_coverage() -> None:
+    """Kills the resurrect-a-push-floor mutant: coverage is enforced by the CI
+    coverage job only (owner ruling 2026-12-07), never by a pre-push hook."""
     hooks = _hook_blocks(_config())
-    for hook_id, door in (
-        ("coverage", "scripts.coverage_gate"),
-        ("coverage-floor", "scripts.coverage_floor_gate"),
-    ):
-        blocks = [block for name, block in hooks if name == hook_id]
-        assert len(blocks) == 1, f"exactly one {hook_id} hook required"
-        assert blocks[0]["stages"] == ["pre-push"]
-        entry = _entry(blocks[0])
-        assert door in entry, f"{hook_id} must run {door}"
-        assert "-m pytest" not in entry, f"{hook_id} re-runs the suite ({entry})"
-
-
-def test_the_per_package_floor_hook_is_declared_at_pre_push() -> None:
-    """Kills the delete-the-floor-hook mutant: without it the per-package
-    floors are prose only, so a package can regress unnoticed (#1358)."""
-    hooks = _hook_blocks(_config())
-    floor = [block for hook_id, block in hooks if hook_id == "coverage-floor"]
-    assert len(floor) == 1, "exactly one per-package coverage-floor hook required"
-    assert floor[0]["stages"] == ["pre-push"]
-    assert "scripts.coverage_floor_gate" in _entry(floor[0])
+    assert hooks
+    for hook in PRECOMMIT.hooks:
+        if not hook.runs_at("pre-push"):
+            continue
+        for door in COVERAGE_FLOOR_DOORS:
+            assert door not in hook.entry, f"{hook.id} restores the push coverage gate ({door})"
 
 
 def test_the_fanout_discovers_every_precommit_pytest_child() -> None:
@@ -113,11 +95,10 @@ def test_the_fanout_discovers_every_precommit_pytest_child() -> None:
     be a _gate_argv() key carrying its own declared argv."""
     gates = _gate_argv()
     assert BATTERY_HOOK_ID in gates, f"fanout misses the battery child: {sorted(gates)}"
-    assert gates[BATTERY_HOOK_ID][-2:] == ["--cov=crawlutron", "--cov-report="]
-    for hook_id, block in _hook_blocks(_config()):
-        if "pre-commit" in str(_field(block, "stages")) and "-m pytest" in _entry(block):
-            declared = shlex.split(_entry(block).split(" -- ", 1)[1])
-            assert gates.get(hook_id) == declared, f"un-wired pytest child: {hook_id}"
+    for hook in PRECOMMIT.hooks:
+        if hook.runs_at("pre-commit") and "-m pytest" in hook.entry:
+            declared = shlex.split(hook.entry.split(" -- ", 1)[1])
+            assert gates.get(hook.id) == declared, f"un-wired pytest child: {hook.id}"
 
 
 def test_the_fanout_refuses_a_config_with_zero_gates(monkeypatch, tmp_path) -> None:

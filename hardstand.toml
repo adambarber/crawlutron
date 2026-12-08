@@ -64,8 +64,7 @@ run = ".venv/bin/pre-commit install --hook-type commit-msg --hook-type pre-commi
 # Every timeout below is MEASURED on the reference machine, then given headroom
 # for a loaded host (three lanes on 14 cores has pushed the battery past 60s).
 # A declared-action budget is not a test timeout: it bounds the tool run, never
-# relaxes an assertion. Measured: battery+coverage 45-53s, static hooks 40-44s,
-# coverage gates 1.4s, pre-push stage 1.6s.
+# relaxes an assertion.
 
 [[actions]]
 name = "status"
@@ -98,41 +97,24 @@ timeout = "480s"
 run = ".venv/bin/pre-commit run --all-files"
 
 [[actions]]
-name = "verify"
-kind = "exec"
-env = ["PATH", "PYTHONPATH"]
-timeout = "240s"
-# The pre-push truth, in one command: measure coverage with the battery, then
-# hold it to the global floor and the per-package floors. Refreshing the
-# measurement is not optional -- the pre-push hook REFUSES a `.coverage` older
-# than the newest tracked file, which is exactly the deadlock a separate
-# measure-then-push sequence walks into after every commit.
-run = ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report= && .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate"
-
-[[actions]]
 name = "push"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
 timeout = "300s"
-# Deliver: refresh the measurement, hold both floors, then publish the branch.
-# verify runs INSIDE push because a commit invalidates `.coverage`; pushing
-# after a stale measurement is the single most common blocked-lane failure.
-# `--force-with-lease` is safe (it refuses if the remote moved under us) and is
-# required after the sanctioned rebase.
-run = ".venv/bin/python -m pytest -q --cov=crawlutron --cov-report= && .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate && git push --force-with-lease origin HEAD"
+# Deliver the branch. Coverage is enforced by the CI coverage job, never here
+# (owner ruling 2026-12-07). `--force-with-lease` is safe (it refuses if the
+# remote moved under us) and is required after the sanctioned rebase.
+run = "git push --force-with-lease origin HEAD"
 
 [[actions]]
 name = "refresh"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
 timeout = "600s"
-# THE delivery lane's whole stop-point in one action: absorb main, regenerate
-# the two generated documents, commit them, then re-measure coverage and hold
-# both floors. A rebase rewrites mtimes and voids any clearance, so doing the
-# rebase and the measurement in ONE step is what binds the clearance to the
-# head that actually gets pushed. Exits 2 when a conflict needs a writer, 3
-# when the regenerated documents need one -- a lane can tell those apart from
-# a measurement failure without reading the log.
+# THE delivery lane's whole stop-point in one action: absorb main and
+# regenerate the two generated documents, then commit them. Exits 2 when a
+# conflict needs a writer, 3 when the regenerated documents need one -- a lane
+# can tell those apart from a failure without reading the log.
 run = "bash scripts/refresh_branch.sh"
 
 [[actions]]

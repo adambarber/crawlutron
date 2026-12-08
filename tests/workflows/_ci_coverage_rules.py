@@ -1,0 +1,280 @@
+"""Coverage-job rules: the CI coverage job reports and enforces both floors."""
+
+from __future__ import annotations
+
+import shlex
+from collections.abc import Iterator
+from pathlib import Path
+
+from tests._ci_contract import COVERAGE_FLOOR_DOORS
+from tests.workflows._model import Job, Workflow
+from tests.workflows._policy import Finding, RuleId
+
+
+def ci_coverage_needs(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    if workflow.stem != "ci" or job.key != "coverage":
+        return
+    needs = job.needs
+    if set(needs) != {"changes", "battery", "real-pbkdf2", "test-browser"}:
+        yield Finding(
+            RuleId.CI_COVERAGE_NEEDS.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: coverage needs must be changes, battery, real-pbkdf2, test-browser",
+        )
+
+
+def ci_coverage_if_always(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    if workflow.stem != "ci" or job.key != "coverage":
+        return
+    if str(job.if_ or "") != "${{ always() }}":
+        yield Finding(
+            RuleId.CI_COVERAGE_IF_ALWAYS.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: coverage job must run if: always()",
+        )
+
+
+def ci_coverage_download_artifacts(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    if workflow.stem != "ci" or job.key != "coverage":
+        return
+    names = [
+        str(step.with_.get("name", ""))
+        for step in job.steps
+        if step.uses and "download-artifact" in step.uses
+    ]
+    for required in (
+        "coverage-data",
+        "junit-results",
+        "coverage-data-real-pbkdf2",
+        "coverage-data-test-browser",
+    ):
+        if required not in names:
+            yield Finding(
+                RuleId.CI_COVERAGE_DOWNLOAD_ARTIFACTS.value,
+                workflow.stem,
+                job.key,
+                job.line,
+                f"{workflow.path}:{job.line}: coverage must download {required} artifact",
+            )
+
+
+def ci_coverage_upload_hidden(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    if workflow.stem != "ci" or job.key not in {"battery", "real-pbkdf2", "test-browser"}:
+        return
+    uploads = [step for step in job.steps if step.uses and "upload-artifact" in step.uses]
+    hidden = [s for s in uploads if str(s.with_.get("path", "")) == ".coverage*"]
+    if not any(str(s.with_.get("include-hidden-files")) in ("True", "true") for s in hidden):
+        yield Finding(
+            RuleId.CI_COVERAGE_UPLOAD_HIDDEN.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: {job.key} must upload .coverage* with include-hidden-files",
+        )
+
+
+def ci_coverage_junit_upload(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    if workflow.stem != "ci" or job.key not in {"battery", "real-pbkdf2", "test-browser"}:
+        return
+    junit = [
+        step
+        for step in job.steps
+        if step.uses and "upload-artifact" in step.uses and "junit" in str(step.with_.get("name", "")).lower()
+    ]
+    if not junit:
+        yield Finding(
+            RuleId.CI_COVERAGE_JUNIT_UPLOAD.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: {job.key} must upload a junit artifact",
+        )
+
+
+def ci_coverage_distinct_junit_paths(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    if workflow.stem != "ci" or job.key != "coverage":
+        return
+    downloads = [step for step in job.steps if step.uses and "download-artifact" in step.uses]
+    junit_downloads = [s for s in downloads if "junit" in str(s.with_.get("name", "")).lower()]
+    paths = {str(s.with_.get("path", ".")) for s in junit_downloads}
+    if len(paths) != len(junit_downloads):
+        yield Finding(
+            RuleId.CI_COVERAGE_DISTINCT_JUNIT_PATHS.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: coverage junit downloads must use distinct paths",
+        )
+
+
+def ci_coverage_uploads_coverage_xml(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    if workflow.stem != "ci" or job.key != "coverage":
+        return
+    uploads = [
+        step
+        for step in job.steps
+        if step.uses and "codecov" in str(step.uses) and "coverage.xml" in str(step.with_.get("files", ""))
+    ]
+    if not uploads:
+        yield Finding(
+            RuleId.CI_COVERAGE_UPLOADS_COVERAGE_XML.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: coverage job must upload coverage_reports/coverage.xml to Codecov",
+        )
+
+
+def ci_coverage_single_artifact(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    if workflow.stem != "ci" or job.key != "coverage":
+        return
+    artifacts = [step for step in job.steps if step.uses and "upload-artifact" in step.uses]
+    if len(artifacts) != 1:
+        yield Finding(
+            RuleId.CI_COVERAGE_SINGLE_ARTIFACT.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: coverage job must emit exactly one artifact",
+        )
+        return
+    if str(artifacts[0].if_ or "") != "${{ !cancelled() }}":
+        yield Finding(
+            RuleId.CI_COVERAGE_SINGLE_ARTIFACT.value,
+            workflow.stem,
+            job.key,
+            artifacts[0].line,
+            f"{workflow.path}:{artifacts[0].line}: the coverage report artifact upload must run on "
+            "!cancelled(), not always()",
+        )
+
+
+def _argv(run: str) -> list[str]:
+    """One run script as argv tokens, with shell comments dropped."""
+    return shlex.split(run, comments=True)
+
+
+def _is_python(token: str) -> bool:
+    """A python interpreter token, however the workflow spells its path."""
+    return Path(token).name.startswith("python")
+
+
+def _module_sites(argv: list[str], module: str) -> list[int]:
+    """Token indices of real `python -m <module>` invocations in one argv."""
+    return [
+        index
+        for index in range(1, len(argv) - 1)
+        if argv[index] == "-m" and argv[index + 1] == module and _is_python(argv[index - 1])
+    ]
+
+
+_OPERATOR_PREFIXES = ("|", "&", ";")
+
+
+def _keeps_exit_code(tail: list[str]) -> bool:
+    """The door's exit code survives unless a help flag or shell operator follows it.
+
+    Prefix matching catches glued operators (`|cat`, `&true`); `&&` stays accepted
+    because `door && next` preserves the exit code -- that is the heuristic's limit.
+    """
+    if "--help" in tail:
+        return False
+    return not any(token != "&&" and token.startswith(_OPERATOR_PREFIXES) for token in tail)
+
+
+def _gate_modules(argv: list[str]) -> set[str]:
+    """Every `python -m scripts.coverage_*_gate` named in one argv.
+
+    The `_gate` suffix is the family marker: a coverage report is not a door.
+    """
+    return {
+        argv[index + 1]
+        for index in range(1, len(argv) - 1)
+        if argv[index] == "-m"
+        and argv[index + 1].startswith("scripts.coverage_")
+        and argv[index + 1].endswith("_gate")
+        and _is_python(argv[index - 1])
+    }
+
+
+def _positions(argvs: list[list[str]], module: str, *, word: str | None = None) -> list[tuple[int, int]]:
+    """(step, token) for every module site, optionally requiring a word after it."""
+    found = []
+    for step_index, argv in enumerate(argvs):
+        for index in _module_sites(argv, module):
+            if word is None or word in argv[index:]:
+                found.append((step_index, index))
+    return found
+
+
+def _finding(workflow: Workflow, job: Job, line: int, message: str) -> Finding:
+    return Finding(
+        RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
+        workflow.stem,
+        job.key,
+        line,
+        f"{workflow.path}:{line}: {message}",
+    )
+
+
+def _undeclared_doors(workflow: Workflow, job: Job, argvs: list[list[str]]) -> Iterator[Finding]:
+    named = {module for argv in argvs for module in _gate_modules(argv)}
+    for extra in sorted(named - set(COVERAGE_FLOOR_DOORS)):
+        yield _finding(workflow, job, job.line, f"coverage job runs undeclared door {extra}")
+
+
+_ENFORCING_IFS = ("", "${{ always() }}", "${{ !cancelled() }}", "${{ success() }}")
+
+
+def _door_sites(workflow: Workflow, job: Job, argvs: list[list[str]], door: str) -> Iterator[Finding]:
+    """One door's enforcing sites: a runnable step after the last combine, before the reports."""
+    combine = max(_positions(argvs, "coverage", word="combine"), default=None)
+    report = min(_positions(argvs, "scripts.coverage_reports"), default=None)
+    sites = [
+        (step_index, index)
+        for step_index, argv in enumerate(argvs)
+        for index in _module_sites(argv, door)
+        if _keeps_exit_code(argv[index + 2 :])
+    ]
+    if not sites:
+        yield _finding(workflow, job, job.line, f"coverage job does not enforce {door}")
+        return
+    for site in sites:
+        step = job.steps[site[0]]
+        if str(step.if_ or "") not in _ENFORCING_IFS:
+            yield _finding(
+                workflow, job, step.line, f"{door} runs in a step that may be skipped (if: {step.if_})"
+            )
+        if combine is None or site < combine:
+            yield _finding(workflow, job, job.line, f"{door} does not run after `coverage combine`")
+        if report is None or site > report:
+            yield _finding(workflow, job, job.line, f"{door} does not run before the coverage reports")
+
+
+def _report_keeps_running(workflow: Workflow, job: Job, argvs: list[list[str]]) -> Iterator[Finding]:
+    report = min(_positions(argvs, "scripts.coverage_reports"), default=None)
+    if report is None:
+        return
+    step = job.steps[report[0]]
+    if str(step.if_ or "") not in {"${{ !cancelled() }}", "${{ always() }}"}:
+        yield _finding(
+            workflow,
+            job,
+            step.line,
+            "a floor breach skips the coverage reports; give the report step !cancelled()",
+        )
+
+
+def ci_coverage_floors_enforced(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """The coverage job runs both doors after combining and before reporting."""
+    if workflow.stem != "ci" or job.key != "coverage":
+        return
+    argvs = [_argv(str(step.run or "")) for step in job.steps]
+    yield from _undeclared_doors(workflow, job, argvs)
+    for door in COVERAGE_FLOOR_DOORS:
+        yield from _door_sites(workflow, job, argvs, door)
+    yield from _report_keeps_running(workflow, job, argvs)

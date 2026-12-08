@@ -72,10 +72,4 @@ if [ -n "$(git status --porcelain)" ]; then
     echo "refresh: committed the regenerated documents as ($ticket)"
 fi
 
-# A rebase rewrites mtimes and voids any clearance, so the re-measure runs here
-# or the clearance it produces belongs to a head main has already left behind.
-.venv/bin/python -m pytest -q --cov=crawlutron --cov-report=
-.venv/bin/python -m scripts.coverage_gate
-.venv/bin/python -m scripts.coverage_floor_gate
-
-echo "refresh: rebased, documents current, coverage measured and cleared"
+echo "refresh: rebased and documents current"
