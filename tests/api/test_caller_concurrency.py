@@ -134,3 +134,63 @@ class TestCallerConcurrencyTrackerStrand:
         await tracker.reserve("key-a", max_concurrency=4)
         await tracker.release("key-a")
         assert not tracker.has_state()
+
+
+class TestCallerConcurrencyTrackerSharedEntry:
+    """One held-slot list is shared by every concurrent release of a caller, so a
+    release may only delete the entry it emptied -- by identity, never by key (#2115).
+    """
+
+    async def test_concurrent_releases_of_one_caller_never_double_delete(self, tmp_path):
+        """Kills the unconditional ``del``: the second resumer deletes a gone entry."""
+        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+        await tracker.reserve("", max_concurrency=10)
+        await tracker.reserve("", max_concurrency=10)
+        outcomes = await asyncio.gather(tracker.release(""), tracker.release(""), return_exceptions=True)
+        assert all(outcome is None for outcome in outcomes), outcomes
+        assert await tracker.sync_in_flight("") == 0
+
+    async def test_a_release_never_deletes_an_entry_a_new_admit_recreated(self, tmp_path, monkeypatch):
+        """Kills deleting by key: the release's list is no longer the caller entry."""
+        from crawlutron.service.caller_concurrency import CoordinationHandle
+
+        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+        await tracker.reserve("key-a", max_concurrency=10)
+        real = CoordinationHandle.arelease
+
+        async def reset_then_admit(self, caller_id, slot_id):
+            tracker.reset()
+            await tracker.reserve("key-a", max_concurrency=10)
+            await real(self, caller_id, slot_id)
+
+        monkeypatch.setattr(CoordinationHandle, "arelease", reset_then_admit)
+        await tracker.release("key-a")
+        assert tracker.has_state(), "the release deleted an entry a new admit owns"
+        assert await tracker.sync_in_flight("key-a") == 1
+
+    async def test_a_release_resuming_after_reset_is_a_named_no_op(self, tmp_path, monkeypatch):
+        """Kills the cross-reset crash: reset owns the entry, release owns its slot."""
+        from crawlutron.service.caller_concurrency import CoordinationHandle
+
+        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+        await tracker.reserve("key-a", max_concurrency=10)
+        real = CoordinationHandle.arelease
+
+        async def resetting(self, caller_id, slot_id):
+            tracker.reset()
+            await real(self, caller_id, slot_id)
+
+        monkeypatch.setattr(CoordinationHandle, "arelease", resetting)
+        await tracker.release("key-a")
+        assert not tracker.has_state()
+
+    async def test_a_second_release_still_releases_the_remaining_slot(self, tmp_path):
+        """Kills deleting a non-empty entry: the remaining slot id must survive one release."""
+        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+        await tracker.reserve("key-a", max_concurrency=4)
+        await tracker.reserve("key-a", max_concurrency=4)
+        await tracker.release("key-a")
+        assert await tracker.sync_in_flight("key-a") == 1
+        await tracker.release("key-a")
+        assert await tracker.sync_in_flight("key-a") == 0
+        assert not tracker.has_state()

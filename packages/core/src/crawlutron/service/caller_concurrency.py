@@ -67,7 +67,9 @@ class CallerConcurrencyTracker:
                 # release retried must not strand the reservation (#1964).
                 held.append(slot_id)
                 raise
-            if not held:
+            # Delete only the entry this release emptied: a sibling release or a
+            # reset may have removed it, and a new reservation may own it now (#2115).
+            if not held and self._held.get(caller_id) is held:
                 del self._held[caller_id]
             return
         count = self._in_flight.get(caller_id, 0) - 1
