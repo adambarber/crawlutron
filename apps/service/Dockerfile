@@ -44,7 +44,7 @@ COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY packages/ ./packages/
 COPY apps/ ./apps/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-editable --python /usr/local/bin/python
+    uv sync --locked --no-editable --no-dev --python /usr/local/bin/python
 
 # ==========================================
 # 2b. Isolated Camoufox browser-binary stage

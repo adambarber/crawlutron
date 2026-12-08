@@ -69,7 +69,9 @@ The file only estimates how long a test takes; shard balance degrades when it
 is stale and nothing else does (a test with no entry runs at the average
 duration, never skipped). Refresh at the branch tip, from the battery's own
 marker selection (the default addopts), whenever tests are added or removed or
-the shard walls drift apart:
+the shard walls drift apart - and after every REBASE: node IDs move when a
+landed branch renames or deletes test modules, so a rebase is itself a refresh
+trigger:
 
 ```bash
 .venv/bin/python -m pytest --store-durations --clean-durations
@@ -79,8 +81,9 @@ the shard walls drift apart:
 browser/slow/real-pbkdf2 tests: the selection excludes them, so their entries
 would be dead weight. The gate (`tests/workflows/test_battery_shards.py`) pins
 that the file parses and is non-empty, that no entry names a deleted test file,
-that at most three test files are unmeasured (marker-deselected or helper
-modules), and a down-only floor on the entry count.
+that every unmeasured test file is classified (module-marked, fully
+deselected, or fixture-only) within a down-only count, and a down-only floor
+on the entry count.
 
 ## After (PR #2124's own run 47982381264, head 24e03d13)
 

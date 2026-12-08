@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import configparser
 import json
 from pathlib import Path
+from typing import TypeGuard
 
 import pytest
 
@@ -22,7 +24,10 @@ PYTEST_INI = REPO_ROOT / "pytest.ini"
 # Down-only pin. To move it: refresh with --clean-durations and lower it in the same commit.
 DURATIONS_FLOOR = 10960
 
-# Files the marker selection never collects (browser/slow/helper modules). Down-only.
+#: Markers the battery's default selection deselects.
+_DESELECTED = frozenset({"browser", "slow", "real_pbkdf2"})
+
+#: Down-only. Files with no entry that the classification below explains.
 UNMEASURED_FILE_BUDGET = 3
 
 
@@ -105,8 +110,41 @@ def _testpaths() -> list[Path]:
     return [REPO_ROOT / entry for entry in parser["pytest"]["testpaths"].split()]
 
 
-def test_every_test_file_has_a_duration_entry() -> None:
-    """A new file with no entry runs at the average duration, silently unbalancing shards."""
+def _marker_names(text: str) -> set[str]:
+    """Deselected markers one expression or decorator text names."""
+    return {marker for marker in _DESELECTED if f"mark.{marker}" in text}
+
+
+def _is_test_function(node: ast.AST) -> TypeGuard[ast.FunctionDef | ast.AsyncFunctionDef]:
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test_"):
+        return False
+    return not any("fixture" in ast.unparse(decorator) for decorator in node.decorator_list)
+
+
+def _unmeasured_cause(name: str, text: str) -> str | None:
+    """The reason a test file has no durations entry, or None when it is a real gap."""
+    tree = ast.parse(text)
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        if any(getattr(target, "id", "") == "pytestmark" for target in targets) and node.value is not None:
+            marked = _marker_names(ast.unparse(node.value))
+            if marked:
+                return f"{name}: module marked {sorted(marked)}"
+    tests = [node for node in ast.walk(tree) if _is_test_function(node)]
+    if not tests:
+        return f"{name}: collects no tests (fixtures only)"
+    if all(_marker_names(" ".join(ast.unparse(item) for item in node.decorator_list)) for node in tests):
+        return f"{name}: every test is marker-deselected"
+    return None
+
+
+def test_every_selected_test_file_has_a_duration_entry() -> None:
+    """A file with no entry runs at the average duration, silently unbalancing shards."""
     measured = {nodeid.split("::", 1)[0] for nodeid in _durations()}
     test_files = {
         path.relative_to(REPO_ROOT).as_posix()
@@ -114,10 +152,25 @@ def test_every_test_file_has_a_duration_entry() -> None:
         for path in discovered_files(root, "test_*.py")
     }
     unmeasured = sorted(test_files - measured)
-    assert len(unmeasured) <= UNMEASURED_FILE_BUDGET, (
+    causes = {name: _unmeasured_cause(name, read_file_text(REPO_ROOT / name)) for name in unmeasured}
+    unexplained = sorted(name for name, cause in causes.items() if cause is None)
+    assert not unexplained, (
         "refresh at the branch tip with "
-        f"`.venv/bin/python -m pytest --store-durations --clean-durations`: {unmeasured}"
+        f"`.venv/bin/python -m pytest --store-durations --clean-durations`: {unexplained}"
     )
+    assert len(unmeasured) <= UNMEASURED_FILE_BUDGET, f"unmeasured files: {causes}"
+
+
+def test_the_unmeasured_classifier_names_each_cause() -> None:
+    """A classifier that cannot tell the causes apart would excuse a real gap."""
+    marked = "import pytest\npytestmark = pytest.mark.browser\n\ndef test_a():\n    assert True\n"
+    assert "module marked" in (_unmeasured_cause("probe", marked) or "")
+    plain = "def test_a():\n    assert True\n"
+    assert _unmeasured_cause("probe", plain) is None
+    partial = "import pytest\n@pytest.mark.slow\ndef test_a():\n    assert True\n"
+    assert "every test" in (_unmeasured_cause("probe", partial) or "")
+    fixture = "import pytest\n@pytest.fixture\ndef test_server():\n    yield 1\n"
+    assert "collects no tests" in (_unmeasured_cause("probe", fixture) or "")
 
 
 def test_no_duration_entry_names_a_deleted_test_file() -> None:

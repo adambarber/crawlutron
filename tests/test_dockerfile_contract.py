@@ -242,9 +242,28 @@ def test_builder_installs_root_so_the_image_reports_the_release_version() -> Non
     """Without the root dist, crawlutron.__version__ reads the core member's version."""
     text = read_tracked(DOCKERFILE_PATH)
     assert "COPY pyproject.toml uv.lock README.md LICENSE ./" in text
-    assert "uv sync --locked --no-editable --python /usr/local/bin/python" in text
+    assert "uv sync --locked --no-editable --no-dev --python /usr/local/bin/python" in text
     ignore = _dockerignore()
     assert "!README.md" in ignore and "!LICENSE" in ignore
+
+
+def test_the_builder_sync_installs_no_dev_group_or_extra() -> None:
+    """The runtime venv is copied wholesale, so anything dev-only in it ships."""
+    syncs = [line for line in _stage("builder").splitlines() if "uv sync" in line]
+    assert syncs, "the builder runs no uv sync; the gate would pass vacuously"
+    for line in syncs:
+        assert "--no-dev" in line, f"the builder sync would install the dev group: {line}"
+        assert "--extra dev" not in line, f"the builder sync would install the dev extra: {line}"
+
+
+def test_dev_tools_are_an_extra_never_a_default_group() -> None:
+    """uv sync installs [dependency-groups] by default, so a dev group reaches the image."""
+    manifest = tomllib.loads(read_tracked(SERVICE_ROOT / "pyproject.toml"))
+    assert "dependency-groups" not in manifest, "a dependency group is installed by a plain uv sync"
+    dev = manifest["project"]["optional-dependencies"]["dev"]
+    assert any(str(entry).startswith("pytest-split") for entry in dev), (
+        "pytest-split belongs in the dev extra"
+    )
 
 
 def _cmd_of(stage: str) -> str:

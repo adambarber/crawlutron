@@ -669,6 +669,7 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "pytest-randomly" },
+    { name = "pytest-split" },
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
     { name = "pyyaml" },
@@ -679,11 +680,6 @@ dev = [
     { name = "types-pyyaml" },
     { name = "types-regex" },
     { name = "vulture" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest-split" },
 ]
 
 [package.metadata]
@@ -711,6 +707,7 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = "==1.5.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },
     { name = "pytest-randomly", marker = "extra == 'dev'", specifier = "==5.1.0" },
+    { name = "pytest-split", marker = "extra == 'dev'", specifier = "==0.11.0" },
     { name = "pytest-timeout", marker = "extra == 'dev'", specifier = "==2.4.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = "==3.8.0" },
     { name = "pyyaml", marker = "extra == 'dev'", specifier = "==6.0.4" },
@@ -723,9 +720,6 @@ requires-dist = [
     { name = "vulture", marker = "extra == 'dev'", specifier = "==2.16" },
 ]
 provides-extras = ["dev"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest-split", specifier = ">=0.11.0" }]
 
 [[package]]
 name = "crawlutron-admit"

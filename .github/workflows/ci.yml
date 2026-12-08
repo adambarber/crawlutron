@@ -83,6 +83,9 @@ jobs:
               - 'scripts/egress_proxy_sidecar.py'
               - 'scripts/api_ingress_sidecar.py'
               - '.dockerignore'
+              # The image's own build recipe: a broken change to it must be
+              # exercised here, not first on main.
+              - '.github/workflows/packaging.yml'
       - name: Decide whether the container build can be skipped
         id: image
         # Only a pull request diff describes what the image will see: a
