@@ -77,7 +77,9 @@ trigger:
 .venv/bin/python -m pytest --store-durations --clean-durations
 ```
 
-`--clean-durations` drops entries for tests that no longer exist. Do not add
+`--clean-durations` drops entries for tests that no longer exist. The durations
+gate skips during the refresh by design: a `--store-durations` session rewrites
+the file from its workers mid-run, so a reading would race the writer. Do not add
 browser/slow/real-pbkdf2 tests: the selection excludes them, so their entries
 would be dead weight. The gate (`tests/workflows/test_battery_shards.py`) pins
 that the file parses and is non-empty, that no entry names a deleted test file,
