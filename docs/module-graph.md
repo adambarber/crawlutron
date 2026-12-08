@@ -415,7 +415,8 @@ graph LR
     orchestration_strategy_chain --> transport_strategy_request
     orchestration_strategy_chain --> vocabulary_strategies
     orchestration_strategy_chain --> vocabulary_taxonomy
-
+    runtime_cap_inventory --> runtime_cap_inventory_class_rows
+    runtime_cap_inventory --> runtime_cap_inventory_member_safety_rows
     runtime_cap_inventory --> runtime_cap_inventory_model
     runtime_cap_inventory --> runtime_cap_inventory_resource_rows
     runtime_cap_inventory --> runtime_cap_inventory_safety_rows
@@ -1337,6 +1338,9 @@ graph LR
     crawlutron_cli___main__ --> models_crawl_extraction_method
     crawlutron_cli___main__ --> service_error_rendering
     crawlutron_cli___main__ --> httpx
+    body --> httpx
+    crawlutron_cli_client --> body
+    crawlutron_cli_client --> contract
     crawlutron_cli_client --> crawlutron_sdk_errors
     crawlutron_cli_client --> wire
     crawlutron_cli_client --> httpx

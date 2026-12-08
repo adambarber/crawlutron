@@ -13,7 +13,6 @@ from pathlib import Path
 
 import httpx
 
-from crawlutron.discovery.links import WELL_KNOWN_LINK
 from crawlutron_cli.__main__ import (
     DEFAULT_DEEP_CRAWL_BFS_DEPTH,
     EXIT_SERVER_OR_TRANSPORT,
@@ -23,7 +22,7 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
-from tests.cli._contract_fixture import CAPABILITIES, CAPABILITIES_PATH, CONTRACT, WELL_KNOWN
+from tests.cli._contract_fixture import CONTRACT
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
