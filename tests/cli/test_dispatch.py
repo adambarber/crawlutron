@@ -184,6 +184,8 @@ def test_tokens_that_must_refuse_never_dial(monkeypatch, capsys, token):
         ("https://mastodon.social/@user", "https://mastodon.social/@user"),
         ("https://example.com/?email=user@example.com", "https://example.com/?email=user@example.com"),
         ("example.com/path@2x", "https://example.com/path@2x"),
+        ("http://example.com.", "http://example.com."),
+        ("example.com.", "https://example.com."),
     ],
 )
 def test_admitted_tokens_normalize_to_a_dialable_url(token, expected):
@@ -204,8 +206,7 @@ def test_admitted_tokens_normalize_to_a_dialable_url(token, expected):
         "http://",
         "http://example.com:bad",
         "http://host..com",
-        "user@host.com",
-        "@evil.com",
+        "http://host..com.",
         "https://user:pass@host",
         "ftp://example.com",
         "https:",
@@ -227,6 +228,45 @@ def test_a_userinfo_refusal_never_echoes_the_credential():
     with pytest.raises(ValueError) as caught:
         crawl_url("http://user:secret@example.com")
     assert "secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "ftp://user:secret@example.com",
+        "http://user:secret@host..com",
+        "http://user:secret@",
+        "user:secret@host..com",
+    ],
+)
+def test_every_shape_refusal_masks_authority_userinfo(token):
+    """No-echo is the door's property: it cannot depend on which check fires first."""
+    with pytest.raises(ValueError) as caught:
+        crawl_url(token)
+    assert "secret" not in str(caught.value), str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "ftp://user:secret@example.com",
+        "http://user:secret@host..com",
+        "http://user:secret@",
+        "http://user:secret@example.com",
+    ],
+)
+def test_the_argparse_refusal_line_never_carries_a_credential(capsys, token):
+    """The crawl positional's stderr line is the same door, so it masks too."""
+    assert main(["crawl", token]) == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "secret" not in stderr, stderr
+
+
+def test_the_whitespace_refusal_is_fixed_text():
+    """Pinned: the whitespace message names no token, so it can never echo one."""
+    with pytest.raises(ValueError) as caught:
+        crawl_url("exa mple.com")
+    assert str(caught.value) == "not a crawl URL: it contains whitespace"
 
 
 def test_authority_userinfo_refuses_while_a_path_at_is_admitted():

@@ -8,6 +8,8 @@ from __future__ import annotations
 from difflib import get_close_matches
 from urllib.parse import ParseResult, urlparse
 
+from safe_url.url_redaction import redact_urls_in_text
+
 __all__ = ["SUBCOMMANDS", "closest_command", "crawl_url", "looks_like_url", "usage_error"]
 
 #: The top-level subcommands `crawlutron` answers to; ``crawl`` is the explicit
@@ -30,12 +32,12 @@ def crawl_url(token: str) -> str:
     explicit = "://" in token
     parsed = urlparse(token if explicit else f"https://{token}")
     if explicit and parsed.scheme.lower() not in _URL_SCHEMES:
-        raise ValueError(f"not a crawl URL: {token!r}; pass http(s)://host")
+        raise _refusal(token, "pass http(s)://host")
     host = _checked_hostname(parsed, token)
     _refuse_userinfo(parsed)
     _checked_port(parsed, token)
     if not explicit and not _has_host_tld_shape(host):
-        raise ValueError(f"not a crawl URL: {token!r}; pass http(s)://host or a bare host.tld")
+        raise _refusal(token, "pass http(s)://host or a bare host.tld")
     return token if explicit else f"https://{token}"
 
 
@@ -48,11 +50,26 @@ def looks_like_url(token: str) -> bool:
     return True
 
 
+def _refusal(token: str, reason: str) -> ValueError:
+    """One refusal line carrying the reason and a credential-free token."""
+    return ValueError(f"not a crawl URL: {_safe_for_echo(token)!r}; {reason}")
+
+
+def _safe_for_echo(token: str) -> str:
+    """The token with any authority userinfo masked by the one redaction door."""
+    if "://" in token:
+        return redact_urls_in_text(token)
+    return redact_urls_in_text(f"https://{token}").removeprefix("https://")
+
+
 def _checked_hostname(parsed: ParseResult, token: str) -> str:
-    """The token's host, refusing an absent host or an empty label."""
-    host = parsed.hostname or ""
+    """The token's host, refusing an absent host or an empty label.
+
+    One trailing root dot is the FQDN spelling and is dropped before the check.
+    """
+    host = (parsed.hostname or "").removesuffix(".")
     if not host or any(not label for label in host.split(".")):
-        raise ValueError(f"not a crawl URL: {token!r}; its host is not a name")
+        raise _refusal(token, "its host is not a name")
     return host
 
 
@@ -67,9 +84,9 @@ def _checked_port(parsed: ParseResult, token: str) -> int | None:
     try:
         port = parsed.port
     except ValueError:
-        raise ValueError(f"not a crawl URL: {token!r}; its port is not a number") from None
+        raise _refusal(token, "its port is not a number") from None
     if port is not None and port < 1:
-        raise ValueError(f"not a crawl URL: {token!r}; its port is not positive")
+        raise _refusal(token, "its port is not positive")
     return port
 
 

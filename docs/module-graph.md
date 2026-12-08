@@ -1348,6 +1348,7 @@ graph LR
     contract --> models_json_value
     contract --> safety_json_safe
     contract --> httpx
+    dispatch --> url_redaction
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
     crawlutron_extract --> html_diagnostics
