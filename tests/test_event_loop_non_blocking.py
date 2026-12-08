@@ -228,7 +228,14 @@ class TestJobRunnerSavesOffTheEventLoop:
 
         monkeypatch.setattr(store, "save", slow_save)
         shutdown = asyncio.Event()
-        shutdown.set()  # exit at the first batch boundary, before any crawl
+        real_renew = store.arenew_job_claim
+
+        async def renew_then_shutdown(*args, **kwargs):
+            renewed = await real_renew(*args, **kwargs)
+            shutdown.set()  # shutdown arrives after the claim, at the first loop boundary
+            return renewed
+
+        monkeypatch.setattr(store, "arenew_job_claim", renew_then_shutdown)
 
         async def scenario() -> int:
             runner = asyncio.ensure_future(

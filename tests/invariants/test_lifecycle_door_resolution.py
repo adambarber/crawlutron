@@ -146,19 +146,34 @@ def test_retire_rows_append_door_rows_after_the_base_rows() -> None:
     ]
 
 
-# The three real consumers a job_runner wrapper, a test shutdown and the door's own reset reach;
-# lowering this list is a re-seed reviewed as a detector change, exactly like a ratchet move.
+# The three real consumers: a delete core, the runner's own reset and cancel. Anchoring on
+# the enclosing function keeps the pin stable when lines move inside it.
 _DOOR_CONSUMERS = (
-    "packages/core/src/crawlutron/service/job_cores.py:180 " + DOOR_CALL_MESSAGE,
-    "packages/core/src/crawlutron/service/job_runner.py:365 " + DOOR_CALL_MESSAGE,
-    "packages/core/src/crawlutron/service/job_runner.py:469 " + DOOR_CALL_MESSAGE,
+    ("packages/core/src/crawlutron/service/job_cores.py", "delete_job_core"),
+    ("packages/core/src/crawlutron/service/job_runner.py", "reset_job_runner"),
+    ("packages/core/src/crawlutron/service/job_runner.py", "cancel_job"),
 )
 
 
-def test_the_load_bearing_tree_pins_three_door_consumers_by_file_and_line() -> None:
-    """Three real call sites consume the door; each census row names its file and line."""
+def _enclosing_function(path: pathlib.Path, line: int) -> str:
+    """The innermost function around ``line``: a stable anchor for a door call site."""
+    hits = [
+        (node.lineno, node.name)
+        for node in ast.walk(canonical_tree(path))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.lineno <= line <= (node.end_lineno or node.lineno)
+    ]
+    return max(hits)[1] if hits else ""
+
+
+def test_the_load_bearing_tree_pins_three_door_consumers_by_file_and_function() -> None:
+    """Three real call sites consume the door; each census row anchors to its function."""
     rows = [row for row in _row_offenders("retire.load_bearing") if DOOR_CALL_MESSAGE in row]
-    assert rows == list(_DOOR_CONSUMERS)
+    anchored = []
+    for row in rows:
+        path_text, _, rest = row.partition(":")
+        anchored.append((path_text, _enclosing_function(REPO_ROOT / path_text, int(rest.split(" ", 1)[0]))))
+    assert anchored == list(_DOOR_CONSUMERS)
 
 
 def test_the_door_itself_and_an_admitted_probe_report_no_door_rows() -> None:

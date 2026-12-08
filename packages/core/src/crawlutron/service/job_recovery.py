@@ -80,6 +80,8 @@ async def _drain_backlog(
 ) -> None:
     """Start queued backlog rows as recovery slots free, never above ``limit``."""
     for job_id in backlog:
+        if shutdown_event.is_set():
+            return
         if len(live) >= limit:
             done, live = await asyncio.wait(live, return_when=asyncio.FIRST_COMPLETED)
             live -= done
@@ -104,6 +106,7 @@ class _PendingPass(NamedTuple):
     live: set[asyncio.Task]
     scanned: int
     skipped: int
+    stopped: bool
 
 
 async def _start_pending(
@@ -122,6 +125,10 @@ async def _start_pending(
     backlog: list[str] = []
     pending = await job_store.alist_jobs(statuses=(JobStatus.PENDING.value,), limit=limit)
     _warn_if_saturated("pending", len(pending), limit)
+    if shutdown_event.is_set():
+        # A runner started after shutdown pauses itself into PAUSED with no claim,
+        # a state boot recovery never scans: leave the rows PENDING for next boot.
+        return _PendingPass(started=0, backlog=[], live=set(), scanned=len(pending), skipped=0, stopped=True)
     for summary in pending:
         if not _is_resumable_kind(summary["kind"]):
             if retire_unresumable:
@@ -134,7 +141,9 @@ async def _start_pending(
             continue
         live.add(start_runner(summary["job_id"], job_store, settings, shutdown_event))
         started += 1
-    return _PendingPass(started=started, backlog=backlog, live=live, scanned=len(pending), skipped=skipped)
+    return _PendingPass(
+        started=started, backlog=backlog, live=live, scanned=len(pending), skipped=skipped, stopped=False
+    )
 
 
 async def recover_and_start_pending_jobs(
@@ -180,9 +189,10 @@ async def recover_and_start_pending_jobs(
         extra={
             "rewound": rewound,
             "started": pending.started,
-            "queued": len(pending.backlog),
-            "unresumable_left": pending.skipped,
+            "queued": None if pending.stopped else len(pending.backlog),
+            "unresumable_left": None if pending.stopped else pending.skipped,
             "scanned": pending.scanned,
+            "stopped": pending.stopped,
         },
     )
     return pending.started

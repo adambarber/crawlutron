@@ -7,6 +7,8 @@ terminal write raised re-raised out of ``resume_job`` behind a dead claim.
 from __future__ import annotations
 
 import asyncio
+import threading
+from contextlib import contextmanager
 
 import pytest
 
@@ -14,9 +16,10 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.service import job_lifecycle, job_runner
 from crawlutron.service.job_liveness import predecessor_still_running
+from crawlutron.storage import job_store_lease
 from crawlutron.storage.job_store import JobStatus
-from crawlutron.storage.safe_db import StorageError
-from tests._clocks import HANG_GUARD_SECONDS, await_signalled
+from crawlutron.storage.safe_db import StorageError, allow_on_loop
+from tests._clocks import HANG_GUARD_SECONDS, await_signalled, await_until
 from tests._job_harnesses import ScriptedExecute
 from tests._result_builders import GRAPH_ROOT, engine_result
 
@@ -197,3 +200,270 @@ async def test_the_prober_cancelled_itself_still_propagates_cancelled_error():
     finally:
         old.cancel()
         await asyncio.wait({old}, timeout=5.0)
+
+
+async def test_a_cancelled_runner_still_hands_its_claim_back(job_store, monkeypatch):
+    """A runner cancelled at the hand-back CAS still returns its claim."""
+    job = job_store.create(GRAPH_ROOT, CrawlPolicy())
+    shutdown = asyncio.Event()
+    hand_back_started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    real_status = job_store.aset_status
+
+    async def _blocking_status(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            claimed = await real_status(*args, **kwargs)
+            shutdown.set()
+            return claimed
+        hand_back_started.set()
+        await release.wait()
+        return await real_status(*args, **kwargs)
+
+    monkeypatch.setattr(job_store, "aset_status", _blocking_status)
+    task = job_runner.start_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), shutdown)
+    await await_signalled(hand_back_started, "the hand-back CAS to start")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + HANG_GUARD_SECONDS
+    while True:
+        claim = await job_store.arunning_claim(job.job_id)
+        if claim is not None and claim[0] is None and claim[2] == JobStatus.PENDING.value:
+            break
+        assert loop.time() < deadline, f"the hand-back never landed after cancellation: {claim}"
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize(
+    ("preclaimed", "restore"),
+    [(False, JobStatus.PENDING), (True, JobStatus.PAUSED)],
+)
+async def test_a_runner_cancelled_during_its_claim_write_returns_the_row(
+    job_store, monkeypatch, preclaimed, restore
+):
+    """A cancellation while the claim write runs still returns the row."""
+    token = "resume-owner"
+    job = _seed_claim_door(job_store, "renew" if preclaimed else "claim", token)
+    held = _HeldWrite(job_store_lease.txn_write)
+    monkeypatch.setattr(job_store_lease, "txn_write", held)
+    task = asyncio.create_task(
+        job_runner.run_job(
+            job.job_id,
+            job_store,
+            CrawlerSettings.from_mapping({}),
+            asyncio.Event(),
+            preclaimed=preclaimed,
+            claim_token=token if preclaimed else None,
+        )
+    )
+    await await_until(held.mid.is_set, "the claim write to reach its commit")
+    task.cancel()
+    held.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await await_until(held.exited.is_set, "the claim write thread to exit")
+    await _await_claim_restored(job_store, job.job_id, restore)
+
+
+async def test_a_resume_cancelled_during_its_claim_write_returns_the_row(job_store, monkeypatch):
+    """A cancellation while resume's claim CAS runs still returns the row."""
+    job = _paused_row(job_store)
+    held = _HeldWrite(job_store_lease.txn_write)
+    monkeypatch.setattr(job_store_lease, "txn_write", held)
+    resume = asyncio.create_task(
+        job_runner.resume_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event())
+    )
+    await await_until(held.mid.is_set, "resume's claim write to reach its commit")
+    resume.cancel()
+    held.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await resume
+    await await_until(held.exited.is_set, "resume's claim write thread to exit")
+    await _await_claim_restored(job_store, job.job_id, JobStatus.PAUSED)
+
+
+async def test_a_cancel_before_the_claim_write_takes_the_lock_still_returns_the_row(job_store, monkeypatch):
+    """The hand-back waits for a queued claim write instead of overtaking it."""
+    job = job_store.create(GRAPH_ROOT, CrawlPolicy())
+    write_entered = threading.Event()
+    write_release = threading.Event()
+    write_exited = threading.Event()
+    real_sync = job_store.set_status
+    first = True
+
+    def _gated(*args, **kwargs):
+        nonlocal first
+        if first:
+            first = False
+            write_entered.set()
+            write_release.wait()
+        try:
+            return real_sync(*args, **kwargs)
+        finally:
+            write_exited.set()
+
+    monkeypatch.setattr(job_store, "set_status", _gated)
+    task = asyncio.create_task(
+        job_runner.run_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event())
+    )
+    await await_until(write_entered.is_set, "the claim write to queue")
+    task.cancel()
+    # The settled hand-back keeps waiting on the queued write; the overtaking mutant dies here.
+    await asyncio.wait({task}, timeout=HANG_GUARD_SECONDS)
+    write_release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await await_until(write_exited.is_set, "the claim write thread to exit")
+    await _await_claim_restored(job_store, job.job_id, JobStatus.PENDING)
+
+
+def _seed_claim_door(job_store, door: str, token: str):
+    """The row each door starts from: unclaimed, renewed or paused."""
+    if door == "renew":
+        job = _paused_row(job_store)
+        with allow_on_loop():
+            assert job_store.set_status(
+                job.job_id,
+                JobStatus.RUNNING,
+                expected=JobStatus.PAUSED,
+                claimed_by=token,
+                claim_now=1000.0,
+            )
+        return job
+    if door == "resume":
+        return _paused_row(job_store)
+    return job_store.create(GRAPH_ROOT, CrawlPolicy())
+
+
+class _HeldWrite:
+    """Hold the first store write inside its transaction until released."""
+
+    def __init__(self, real_txn):
+        self._real = real_txn
+        self.mid = threading.Event()
+        self.release = threading.Event()
+        self.exited = threading.Event()
+        self._first = True
+
+    @contextmanager
+    def __call__(self, conn, owner="job_store_lease"):
+        with self._real(conn, owner=owner):
+            yield
+            if self._first:
+                self._first = False
+                self.mid.set()
+                self.release.wait()
+        self.exited.set()
+
+
+async def _await_claim_restored(job_store, job_id: str, restore: JobStatus) -> None:
+    """Poll, bounded, until the claim is gone: the poll orders the verdict."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + HANG_GUARD_SECONDS
+    while True:
+        claim = await job_store.arunning_claim(job_id)
+        if claim is not None and claim[0] is None and claim[2] == restore.value:
+            return
+        assert loop.time() < deadline, f"the double-cancelled claim was not returned: {claim}"
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize(
+    ("door", "restore"),
+    [("claim", JobStatus.PENDING), ("renew", JobStatus.PAUSED), ("resume", JobStatus.PAUSED)],
+)
+async def test_a_double_cancel_mid_claim_write_still_returns_the_row(
+    job_store, monkeypatch, caplog, door, restore
+):
+    """The handler survives a second cancel: the shielded CAS restores the row.
+
+    The write thread is held inside its transaction across both cancels; the verdict
+    is read only after that thread exits.
+    """
+    token = "resume-owner"
+    job = _seed_claim_door(job_store, door, token)
+    held = _HeldWrite(job_store_lease.txn_write)
+    monkeypatch.setattr(job_store_lease, "txn_write", held)
+    settings = CrawlerSettings.from_mapping({})
+    task: asyncio.Task[object]
+    if door == "resume":
+        task = asyncio.create_task(job_runner.resume_job(job.job_id, job_store, settings, asyncio.Event()))
+    else:
+        task = asyncio.create_task(
+            job_runner.run_job(
+                job.job_id,
+                job_store,
+                settings,
+                asyncio.Event(),
+                preclaimed=door == "renew",
+                claim_token=token if door == "renew" else None,
+            )
+        )
+    await await_until(held.mid.is_set, "the claim write to reach its commit")
+    try:
+        with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
+            task.cancel()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    finally:
+        held.release.set()
+    assert any("claim_hand_back_await_cancelled" in r.message for r in caplog.records), (
+        "the second cancel must be absorbed and named, not replace the original"
+    )
+    await await_until(held.exited.is_set, "the claim write thread to exit")
+    await _await_claim_restored(job_store, job.job_id, restore)
+
+
+async def test_a_second_cancel_does_not_replace_resumes_original_error(job_store, monkeypatch, caplog):
+    """A cancel during the hand-back keeps the error that started it."""
+    job = _paused_row(job_store)
+    predecessor = job_lifecycle.start_tracked_task(job.job_id, asyncio.Event().wait)
+    hand_back_started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    real_status = job_store.aset_status
+
+    async def _hand_back_blocks(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return await real_status(*args, **kwargs)
+        hand_back_started.set()
+        await release.wait()
+        return await real_status(*args, **kwargs)
+
+    async def _retire_fails(old, grace_seconds):
+        raise StorageError("predecessor retire failed")
+
+    monkeypatch.setattr(job_runner, "retire_predecessor", _retire_fails)
+    monkeypatch.setattr(job_store, "aset_status", _hand_back_blocks)
+    resume = asyncio.create_task(
+        job_runner.resume_job(
+            job.job_id,
+            job_store,
+            CrawlerSettings.from_mapping({}),
+            asyncio.Event(),
+            wedge_grace_seconds=0.01,
+        )
+    )
+    try:
+        await await_signalled(hand_back_started, "the hand-back CAS to start")
+        resume.cancel()
+        with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
+            with pytest.raises(StorageError):
+                await resume
+        assert any("claim_hand_back_await_cancelled" in r.message for r in caplog.records), (
+            "the second cancel must be named while the original error survives"
+        )
+    finally:
+        release.set()
+        predecessor.cancel()
+        await asyncio.wait({predecessor}, timeout=HANG_GUARD_SECONDS)
