@@ -93,7 +93,7 @@ Env contract:
 - `TAG`: the package tag (`<name>-v<version>`).
 - `GH_TOKEN`: GitHub token for `gh release upload`.
 - Permissions required: `contents: write`.
-- Downloads the verified `dist-${selector}` artifact, then inside it: `shopt -s nullglob`, `files=(*.whl *.tar.gz)`, `sha256sum -- "${files[@]}" > SHA256SUMS`.
+- Downloads the verified `dist-${selector}` artifact, then hashes every `*.whl` and `*.tar.gz` in the artifact directory with SHA-256 (Python `hashlib`, no shell) and writes the lines sorted by file name to `SHA256SUMS`; an empty directory writes an empty `SHA256SUMS` (a tightening over the old shell, which hashed stdin).
 - Uploads the distributions plus `SHA256SUMS` to `$TAG` with `--clobber`.
 Exit codes: 0 success; 2 env error; 3 checksum failure; 4 upload failure.
 Semantic validation: when no wheel/tar.gz exists, the upload step fails (no silent empty release).

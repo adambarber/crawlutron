@@ -376,6 +376,18 @@ def json_files_under(root: pathlib.Path) -> tuple[pathlib.Path, ...]:
     return tuple(sorted(path for path in root.rglob("*.json") if "__pycache__" not in path.parts))
 
 
+def files_matching(root: pathlib.Path, *patterns: str) -> tuple[pathlib.Path, ...]:
+    """Every path under ``root`` matching one of ``patterns``, sorted by name."""
+    return tuple(
+        sorted((path for pattern in patterns for path in root.glob(pattern)), key=lambda path: path.name)
+    )
+
+
+def file_bytes(path: pathlib.Path) -> bytes:
+    """The raw bytes of one file: the byte-read door shared by scripts."""
+    return path.read_bytes()
+
+
 def relative_posix(path: pathlib.Path) -> str:
     """The repo-relative path label a detector names a finding by."""
     return path.relative_to(REPO_ROOT).as_posix()
