@@ -92,13 +92,11 @@ class FakeBrowserPool(BrowserPool):
 
     def __init__(self) -> None:
         super().__init__(pool_size=1)
-        self.closed = False
 
     async def acquire(self, timeout: float | None = BROWSER_POOL_ACQUIRE_TIMEOUT_SECONDS) -> BrowserRenderer:
         raise AssertionError("a test that installs a fake pool must never acquire a renderer")
 
     async def close(self) -> None:
-        self.closed = True
         await super().close()
 
 
