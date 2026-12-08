@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.responses import Response
 from starlette.types import Message, Receive
 
 from crawlutron_mcp.constants import INVALID_REQUEST
@@ -32,6 +33,27 @@ _BUFFER_WINDOW = 8192
 
 class _BodyFramingError(Exception):
     """A declared body ended early or stalled; the 413 path owns the refusal."""
+
+
+def _is_framing_error(error: BaseException) -> bool:
+    """True for the framing error itself, or the anyio task group wrapping it.
+
+    Starlette's BaseHTTPMiddleware reads the inner app's receive inside a task
+    group, so a receive failure reaches the body middleware as an ExceptionGroup.
+    """
+    if isinstance(error, _BodyFramingError):
+        return True
+    return isinstance(error, BaseExceptionGroup) and error.subgroup(_BodyFramingError) is not None
+
+
+async def _own_framing_refusal(call_next, request, max_bytes: int) -> Response:
+    """Run the app, answering 413 for a framing failure instead of leaking it."""
+    try:
+        return await call_next(request)
+    except Exception as error:
+        if not _is_framing_error(error):
+            raise
+        return _error_413(max_bytes)
 
 
 def _make_deadline_receive(original_receive: Receive, deadline: float) -> Receive:
@@ -235,11 +257,13 @@ def _declared_stream_receive(
 
     async def receive() -> Message:
         nonlocal delivered, capped
+        if capped is not None:
+            # Post-declaration flow-through: never read a message here, or the
+            # client's terminating empty chunk is swallowed and the next read stalls.
+            return await capped()
         message = await deadline_receive()
         if message.get("type") != "http.request":
             raise _BodyFramingError
-        if capped is not None:
-            return await capped()
         body = message.get("body", b"") or b""
         room = declared - delivered
         if len(body) > room:
@@ -298,11 +322,7 @@ async def _serve_declared_body(request, call_next, original_receive, *, declared
             overflow=overflow,
             truncating=truncating,
         )
-        try:
-            response = await call_next(request)
-        except _BodyFramingError:
-            # The declaration ended: the close verdict aborts any remainder.
-            return _error_413(max_bytes)
+        response = await _own_framing_refusal(call_next, request, max_bytes)
         if overflow[0] or truncating[0]:
             if overflow[1]:
                 await _drain_declared_body(original_receive, max_bytes=max_bytes)
@@ -312,7 +332,7 @@ async def _serve_declared_body(request, call_next, original_receive, *, declared
     if buffered is None:
         return _error_413(max_bytes)
     request._receive = _replaying_receive(buffered, original_receive, max_bytes=max_bytes, overflow=overflow)
-    response = await call_next(request)
+    response = await _own_framing_refusal(call_next, request, max_bytes)
     if overflow[0]:
         # Drain the split's remaining stream so keep-alive cannot reuse it (#921).
         if overflow[1]:
@@ -334,10 +354,7 @@ async def limit_request_body(request: Request, call_next, *, max_bytes: int = MA
         )
     truncating: list[bool] = [False]
     request._receive = _capped_receive_for(original_receive, max_bytes=max_bytes, truncated=truncating)
-    try:
-        response = await call_next(request)
-    except _BodyFramingError:
-        return _error_413(max_bytes)
+    response = await _own_framing_refusal(call_next, request, max_bytes)
     if truncating[0]:
         response.headers["Connection"] = "close"
     return response
