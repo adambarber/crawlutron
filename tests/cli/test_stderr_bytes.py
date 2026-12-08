@@ -124,6 +124,14 @@ def test_a_service_error_body_naming_a_credential_url_is_redacted(monkeypatch):
     assert b"[REDACTED]@127.0.0.1:9" in written
 
 
+def test_a_service_error_body_naming_schemeless_userinfo_is_masked(monkeypatch):
+    """A body quoting a bare authority (no scheme, no URL span) must mask it too."""
+    body = b'{"error":"cannot reach user:hunter2@host:9"}'
+    _, written = _error_exit_bytes(monkeypatch, 400, body)
+    assert b"hunter2" not in written
+    assert b"[REDACTED]@host:9" in written
+
+
 def test_a_service_error_body_keeps_every_non_url_byte(monkeypatch):
     """Redacting a URL span leaves a non-ASCII and an invalid byte untouched."""
     body = b'{"error":"caf\xc3\xa9 \xff http://alice:hunter2@h/?q=1"}'

@@ -269,11 +269,11 @@ def test_the_whitespace_refusal_is_fixed_text():
     assert str(caught.value) == "not a crawl URL: it contains whitespace"
 
 
-def test_a_refusal_quotes_the_redaction_doors_safe_form():
-    """The quote is the safe form, not a faithful copy: the fragment is dropped."""
+def test_a_refusal_quotes_the_token_faithfully_except_its_credential():
+    """Only userinfo is masked: a fragment or query is quoted as written."""
     with pytest.raises(ValueError) as caught:
         crawl_url("http://host..com/x?y=1#frag")
-    assert str(caught.value) == "not a crawl URL: 'http://host..com/x?y=1'; its host is not a name"
+    assert str(caught.value) == "not a crawl URL: 'http://host..com/x?y=1#frag'; its host is not a name"
 
 
 @pytest.mark.parametrize(
@@ -285,12 +285,18 @@ def test_a_refusal_quotes_the_redaction_doors_safe_form():
         "user:secret@host..com",
         "user:secret@ftp://example.com",
         "user:secret@http://example.com",
+        "http://host user:secret@evil.com",
+        "http://host\tuser:secret@evil.com",
+        "http://host\nuser:secret@evil.com",
+        "http://host\u00a0user:secret@evil.com",
+        "user secret@host",
     ],
 )
 def test_the_usage_error_line_never_carries_a_credential(capsys, token):
     """The top-level convenience refusal is the same no-echo door as the crawl one."""
     assert main([token]) == EXIT_USAGE
     stderr = capsys.readouterr().err
+    assert "[REDACTED]" in stderr, stderr
     assert "secret" not in stderr, stderr
 
 
@@ -302,6 +308,32 @@ def test_authority_userinfo_refuses_while_a_path_at_is_admitted():
     assert crawl_url("https://host.example/?email=user@example.com") == (
         "https://host.example/?email=user@example.com"
     )
+
+
+def test_the_up_parser_refusal_masks_operator_values(capsys):
+    """`up` builds its parser in core; it is the same safe door."""
+    with pytest.raises(SystemExit):
+        main(["up", "user:secret@host"])
+    stderr = capsys.readouterr().err
+    assert "[REDACTED]" in stderr, stderr
+    assert "secret" not in stderr, stderr
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["http://example.com", "user:secret@host"], "unrecognized arguments"),
+        (["http://example.com", "--max-pages", "user:secret@host.com"], "invalid int value"),
+        (["http://example.com", "--output", "user:secret@host"], "invalid choice"),
+    ],
+)
+def test_argparse_refusals_mask_operator_values(capsys, argv, expected):
+    """One safe parser covers every argparse refusal shape, not only the token door."""
+    assert main(argv) == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert expected in stderr, stderr
+    assert "[REDACTED]" in stderr, stderr
+    assert "secret" not in stderr, stderr
 
 
 def test_help_still_prints_and_exits_successfully(capsys):

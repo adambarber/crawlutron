@@ -60,6 +60,7 @@ graph LR
     config_settings_retention --> config_settings_shapes
     config_settings_retention --> vocabulary_limits
     config_sidecar --> safety_safe_regex
+    console --> url_redaction
     delta --> _time
     delta --> models_crawl_result
     delta --> models_unified_crawl_result
@@ -1348,7 +1349,7 @@ graph LR
     contract --> models_json_value
     contract --> safety_json_safe
     contract --> httpx
-    dispatch --> url_redaction
+    dispatch --> console
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
     crawlutron_extract --> html_diagnostics

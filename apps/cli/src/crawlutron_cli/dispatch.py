@@ -8,9 +8,9 @@ from __future__ import annotations
 from difflib import get_close_matches
 from urllib.parse import ParseResult, urlparse
 
-from safe_url.url_redaction import redact_urls_in_text
+from crawlutron.console import masked_text
 
-__all__ = ["SUBCOMMANDS", "closest_command", "crawl_url", "looks_like_url", "safe_for_echo", "usage_error"]
+__all__ = ["SUBCOMMANDS", "closest_command", "crawl_url", "looks_like_url", "usage_error"]
 
 #: The top-level subcommands `crawlutron` answers to; ``crawl`` is the explicit
 #: spelling of the bare-URL convenience.
@@ -51,17 +51,11 @@ def looks_like_url(token: str) -> bool:
 
 
 def _refusal(token: str, reason: str) -> ValueError:
-    """One refusal line carrying the reason and the safe form of the token.
+    """One refusal line carrying the reason and the token with its credential masked.
 
-    The quote is the redaction door's output, not a faithful copy: a URL span is
-    normalized and its credential masked.
+    The quote is faithful except for authority userinfo: a query or fragment stays.
     """
-    return ValueError(f"not a crawl URL: {safe_for_echo(token)!r}; {reason}")
-
-
-def safe_for_echo(token: str) -> str:
-    """The token with any authority userinfo masked by the one redaction door."""
-    return redact_urls_in_text(f"https://{token}").removeprefix("https://")
+    return ValueError(f"not a crawl URL: {masked_text(token)!r}; {reason}")
 
 
 def _checked_hostname(parsed: ParseResult, token: str) -> str:
@@ -112,7 +106,7 @@ def usage_error(token: str) -> str:
     """One stderr line: the refusal, the closest command or the valid list."""
     neighbor = closest_command(token)
     valid = ", ".join(SUBCOMMANDS)
-    shown = safe_for_echo(token)
+    shown = masked_text(token)
     if neighbor is not None:
         return f"crawlutron: unknown command {shown!r}; did you mean '{neighbor}'? valid commands: {valid}"
     return f"crawlutron: unknown command {shown!r}; valid commands: {valid}"

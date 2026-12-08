@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import string
 import sys
 import time
 
 import httpx
 
-from crawlutron.console import resolve_api_key, resolve_base_url
+from crawlutron.console import SafeArgumentParser, masked_text, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
@@ -22,7 +21,7 @@ from crawlutron.service.error_rendering import mask_urls_for_display, redact_url
 from .body import ServiceBody
 from .client import CrawlClient, CrawlClientError
 from .contract import ContractMismatch
-from .dispatch import crawl_url, looks_like_url, safe_for_echo, usage_error
+from .dispatch import crawl_url, looks_like_url, usage_error
 from .output import _BufferlessSinkError, write_bytes
 
 __all__ = ["main"]
@@ -85,7 +84,7 @@ def _crawl_url_argument(token: str) -> str:
 
 
 def _crawl_args() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="crawlutron")
+    parser = SafeArgumentParser(prog="crawlutron")
     parser.add_argument("url", type=_crawl_url_argument, help="URL to crawl (http(s)://host or host.tld).")
     _add_output_and_recursion_args(parser)
     _add_limit_args(parser)
@@ -249,28 +248,15 @@ def _handle_status(code: int, response: ServiceBody) -> int:
     Verbatim per #1947, except a URL span, whose credential never reaches the terminal."""
     # surrogateescape round-trips invalid UTF-8; escaping off keeps every control byte.
     echoed = response.body.decode("utf-8", errors="surrogateescape")
-    _report(mask_urls_for_display(echoed).encode("utf-8", errors="surrogateescape"))
+    _report(mask_urls_for_display(masked_text(echoed)).encode("utf-8", errors="surrogateescape"))
     if 400 <= code < 500:
         return EXIT_USAGE
     return EXIT_SERVER_OR_TRANSPORT
 
 
-def _mask_userinfo_words(text: str) -> str:
-    """Mask authority userinfo in every '@'-bearing word, keeping punctuation."""
-    masked: list[str] = []
-    for word in text.split(" "):
-        core = word.strip(string.punctuation)
-        if "@" not in core:
-            masked.append(word)
-            continue
-        start = word.index(core)
-        masked.append(f"{word[:start]}{safe_for_echo(core)}{word[start + len(core) :]}")
-    return " ".join(masked)
-
-
 def _redacted_text(message: str) -> str:
     """One line's text with URL spans and authority userinfo masked."""
-    return redact_urls_in_text(_mask_userinfo_words(message))
+    return redact_urls_in_text(masked_text(message))
 
 
 def _error_message(message: str) -> bytes:

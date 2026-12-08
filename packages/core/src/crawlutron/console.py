@@ -9,8 +9,20 @@ import argparse
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import groupby
+from typing import NoReturn
 
-__all__ = ["CLIENT_FLAGS", "Flag", "console_parser", "resolve_api_key", "resolve_base_url"]
+from safe_url.url_redaction import redacted_marker
+
+__all__ = [
+    "CLIENT_FLAGS",
+    "Flag",
+    "SafeArgumentParser",
+    "console_parser",
+    "masked_text",
+    "resolve_api_key",
+    "resolve_base_url",
+]
 
 
 @dataclass(frozen=True)
@@ -41,9 +53,38 @@ class Flag:
         )
 
 
+class SafeArgumentParser(argparse.ArgumentParser):
+    """An argument parser whose refusals never echo an operator value unmasked."""
+
+    def error(self, message: str) -> NoReturn:
+        """Mask the message, then delegate to argparse's own refusal."""
+        super().error(masked_text(message))
+
+
+def masked_text(text: str) -> str:
+    """Mask authority userinfo in every word; whitespace runs and punctuation stay."""
+    runs = ("".join(group) for _key, group in groupby(text, key=str.isspace))
+    return "".join(run if run[:1].isspace() else _masked_word(run) for run in runs)
+
+
+def _masked_word(word: str) -> str:
+    """One word with authority userinfo replaced wherever an authority carries one."""
+    head, separator, tail = word.partition("://")
+    if separator and "@" in head:
+        _prefix, _, host = head.rpartition("@")
+        word = f"{redacted_marker()}@{host}{separator}{tail}"
+    start = word.find("://") + 3 if "://" in word else (2 if word.startswith("//") else 0)
+    slash = word.find("/", start)
+    authority_end = len(word) if slash < 0 else slash
+    at = word.rfind("@", start, authority_end)
+    if at < 0:
+        return word
+    return f"{word[:start]}{redacted_marker()}@{word[at + 1 :]}"
+
+
 def console_parser(prog: str, flags: Sequence[Flag]) -> argparse.ArgumentParser:
     """The console entry point's parser: a program name plus its declared flags."""
-    parser = argparse.ArgumentParser(prog=prog)
+    parser = SafeArgumentParser(prog=prog)
     for flag in flags:
         flag.install(parser)
     return parser
