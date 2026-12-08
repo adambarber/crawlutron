@@ -269,6 +269,31 @@ def test_the_whitespace_refusal_is_fixed_text():
     assert str(caught.value) == "not a crawl URL: it contains whitespace"
 
 
+def test_a_refusal_quotes_the_redaction_doors_safe_form():
+    """The quote is the safe form, not a faithful copy: the fragment is dropped."""
+    with pytest.raises(ValueError) as caught:
+        crawl_url("http://host..com/x?y=1#frag")
+    assert str(caught.value) == "not a crawl URL: 'http://host..com/x?y=1'; its host is not a name"
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "ftp://user:secret@example.com",
+        "user:secret@host.com",
+        "http://user:secret@host..com",
+        "user:secret@host..com",
+        "user:secret@ftp://example.com",
+        "user:secret@http://example.com",
+    ],
+)
+def test_the_usage_error_line_never_carries_a_credential(capsys, token):
+    """The top-level convenience refusal is the same no-echo door as the crawl one."""
+    assert main([token]) == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "secret" not in stderr, stderr
+
+
 def test_authority_userinfo_refuses_while_a_path_at_is_admitted():
     """The discriminator: '@' in the authority is userinfo; '@' in a path is not."""
     with pytest.raises(ValueError, match="userinfo"):

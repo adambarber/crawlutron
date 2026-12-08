@@ -361,8 +361,8 @@ DECLARED_SURFACE_RATCHET = {
     # predicted. #1947 keeps the sink code and error class private: 10/2 unchanged.
     "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
     # The dispatch rule: the subcommand table and the URL/usage deciders; the
-    # host.tld shape check stays private beneath looks_like_url. #2080 adds crawl_url.
-    "apps/cli/src/crawlutron_cli/dispatch.py": (5, 4),
+    # host.tld shape check stays private. #2080 adds crawl_url and safe_for_echo.
+    "apps/cli/src/crawlutron_cli/dispatch.py": (6, 5),
     # #2080: the discovery contract -- the bootstrap path, the typed refusal, the
     # derived route value, the documented fallback, and prove_contract, its one door.
     "apps/cli/src/crawlutron_cli/contract.py": (6, 1),

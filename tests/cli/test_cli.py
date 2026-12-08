@@ -378,3 +378,12 @@ def test_a_malformed_base_url_is_a_usage_refusal(capsys):
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert "[REDACTED]" in stderr and "secret" not in stderr, stderr
+
+
+def test_a_schemeless_credential_bearing_base_url_is_masked(capsys):
+    """The connection-error line masks userinfo even with no URL span to redact."""
+    code = run_crawl([DEFAULT_URL, "--base-url", "user:secret@host:bad"])
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    stderr = capsys.readouterr().err
+    assert "secret" not in stderr, stderr
+    assert "[REDACTED]@host:bad" in stderr, stderr

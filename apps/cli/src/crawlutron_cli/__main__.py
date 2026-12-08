@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import string
 import sys
 import time
 
@@ -21,7 +22,7 @@ from crawlutron.service.error_rendering import mask_urls_for_display, redact_url
 from .body import ServiceBody
 from .client import CrawlClient, CrawlClientError
 from .contract import ContractMismatch
-from .dispatch import crawl_url, looks_like_url, usage_error
+from .dispatch import crawl_url, looks_like_url, safe_for_echo, usage_error
 from .output import _BufferlessSinkError, write_bytes
 
 __all__ = ["main"]
@@ -254,13 +255,31 @@ def _handle_status(code: int, response: ServiceBody) -> int:
     return EXIT_SERVER_OR_TRANSPORT
 
 
+def _mask_userinfo_words(text: str) -> str:
+    """Mask authority userinfo in every '@'-bearing word, keeping punctuation."""
+    masked: list[str] = []
+    for word in text.split(" "):
+        core = word.strip(string.punctuation)
+        if "@" not in core:
+            masked.append(word)
+            continue
+        start = word.index(core)
+        masked.append(f"{word[:start]}{safe_for_echo(core)}{word[start + len(core) :]}")
+    return " ".join(masked)
+
+
+def _redacted_text(message: str) -> str:
+    """One line's text with URL spans and authority userinfo masked."""
+    return redact_urls_in_text(_mask_userinfo_words(message))
+
+
 def _error_message(message: str) -> bytes:
-    """One stderr line's bytes for a client error, its URLs redacted.
+    """One stderr line's bytes for a client error, its URLs and userinfo redacted.
 
     The message can name the service URL, which is operator input, so a
     credential there must never reach the terminal.
     """
-    return redact_urls_in_text(message).encode("utf-8", errors="backslashreplace")
+    return _redacted_text(message).encode("utf-8", errors="backslashreplace")
 
 
 def _internal_error(exc: Exception) -> bytes:
@@ -269,7 +288,7 @@ def _internal_error(exc: Exception) -> bytes:
     The smuggling door flattens newlines and masks credentials, so a payload or
     doorway echo in the text cannot forge a second line.
     """
-    detail = redact_urls_in_text(f"{type(exc).__name__}: {exc}")
+    detail = _redacted_text(f"{type(exc).__name__}: {exc}")
     return f"crawlutron: internal error: {detail}".encode("utf-8", errors="backslashreplace")
 
 

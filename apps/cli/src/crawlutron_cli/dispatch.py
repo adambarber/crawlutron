@@ -10,7 +10,7 @@ from urllib.parse import ParseResult, urlparse
 
 from safe_url.url_redaction import redact_urls_in_text
 
-__all__ = ["SUBCOMMANDS", "closest_command", "crawl_url", "looks_like_url", "usage_error"]
+__all__ = ["SUBCOMMANDS", "closest_command", "crawl_url", "looks_like_url", "safe_for_echo", "usage_error"]
 
 #: The top-level subcommands `crawlutron` answers to; ``crawl`` is the explicit
 #: spelling of the bare-URL convenience.
@@ -51,14 +51,16 @@ def looks_like_url(token: str) -> bool:
 
 
 def _refusal(token: str, reason: str) -> ValueError:
-    """One refusal line carrying the reason and a credential-free token."""
-    return ValueError(f"not a crawl URL: {_safe_for_echo(token)!r}; {reason}")
+    """One refusal line carrying the reason and the safe form of the token.
+
+    The quote is the redaction door's output, not a faithful copy: a URL span is
+    normalized and its credential masked.
+    """
+    return ValueError(f"not a crawl URL: {safe_for_echo(token)!r}; {reason}")
 
 
-def _safe_for_echo(token: str) -> str:
+def safe_for_echo(token: str) -> str:
     """The token with any authority userinfo masked by the one redaction door."""
-    if "://" in token:
-        return redact_urls_in_text(token)
     return redact_urls_in_text(f"https://{token}").removeprefix("https://")
 
 
@@ -110,6 +112,7 @@ def usage_error(token: str) -> str:
     """One stderr line: the refusal, the closest command or the valid list."""
     neighbor = closest_command(token)
     valid = ", ".join(SUBCOMMANDS)
+    shown = safe_for_echo(token)
     if neighbor is not None:
-        return f"crawlutron: unknown command {token!r}; did you mean '{neighbor}'? valid commands: {valid}"
-    return f"crawlutron: unknown command {token!r}; valid commands: {valid}"
+        return f"crawlutron: unknown command {shown!r}; did you mean '{neighbor}'? valid commands: {valid}"
+    return f"crawlutron: unknown command {shown!r}; valid commands: {valid}"
