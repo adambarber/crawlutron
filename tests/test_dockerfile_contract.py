@@ -16,6 +16,7 @@ from tests._image_contract import (
     dockerfile_stages,
     image_build_steps,
     read_tracked,
+    run_workflow_step,
     workflow_document,
 )
 from tests._walk_primitives import workspace_package_dirs
@@ -325,9 +326,29 @@ def test_the_packaging_build_keeps_the_image_in_the_build_cache() -> None:
         assert with_.get("load") is not True, "packaging.yml loads an image nothing consumes"
         assert with_.get("push") is False, "packaging.yml builds only; it must not push"
         assert with_.get("cache-from") == "type=gha", "the build must restore BuildKit layers"
-        assert with_.get("cache-to") == ("${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}"), (
-            "only main pushes may write the shared layer cache; PR entries evict it"
+        assert with_.get("cache-to") == "${{ steps.cache.outputs.to }}", (
+            "the build must write only the cache export the selection step chose"
         )
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "expected"),
+    [
+        ("push", "refs/heads/main", "type=gha,mode=max"),
+        ("push", "refs/tags/v1.0.0", ""),
+        ("pull_request", "refs/pull/7/merge", ""),
+        ("workflow_dispatch", "refs/heads/main", ""),
+    ],
+)
+def test_only_main_pushes_export_the_image_cache(event: str, ref: str, expected: str, tmp_path) -> None:
+    """A tag push reads as `push` too, so the ref must be part of the condition."""
+    outputs = run_workflow_step(
+        "packaging.yml",
+        "Select the cache export",
+        values={"github.event_name": event, "github.ref": ref},
+        cwd=tmp_path,
+    )
+    assert outputs == {"to": expected}
 
 
 def test_the_release_workflow_builds_through_the_script() -> None:

@@ -17,8 +17,11 @@ latency around it (merge step, rebases, waits).
 
 ## Baseline (2026-12-08)
 
-Last 20 merged PRs, open to merge: median **10m30s**, fast tail 7-9 min,
-three outliers over 2h (waiting, not CI).
+Last 20 merged PRs, open to merge: median **12m01s** (snapshot
+2026-12-08T04:36Z), fast tail 7-9 min, several outliers over an hour
+(waiting, not CI). The number moves as PRs land; re-derive it with
+`gh pr list --state merged --limit 20 --search "sort:merged-desc" --json number,createdAt,mergedAt`
+- without the sort, `gh` returns the 20 most recently *created*, not merged.
 
 Per-job breakdown of four representative runs:
 
@@ -60,7 +63,26 @@ merge happens only after an agent notices green.
    matrix size feeds `--splits` through `strategy.job-total`, so the count has
    one home.
 
-## After (PR #2124's own run, head 24e03d13)
+### Keeping `.test_durations` fresh
+
+The file only estimates how long a test takes; shard balance degrades when it
+is stale and nothing else does (a test with no entry runs at the average
+duration, never skipped). Refresh at the branch tip, from the battery's own
+marker selection (the default addopts), whenever tests are added or removed or
+the shard walls drift apart:
+
+```bash
+.venv/bin/python -m pytest --store-durations --clean-durations
+```
+
+`--clean-durations` drops entries for tests that no longer exist. Do not add
+browser/slow/real-pbkdf2 tests: the selection excludes them, so their entries
+would be dead weight. The gate (`tests/workflows/test_battery_shards.py`) pins
+that the file parses and is non-empty, that no entry names a deleted test file,
+that at most three test files are unmeasured (marker-deselected or helper
+modules), and a down-only floor on the entry count.
+
+## After (PR #2124's own run 47982381264, head 24e03d13)
 
 Opened 03:54:00, all required checks green 03:59:04:
 

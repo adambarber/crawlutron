@@ -1,8 +1,8 @@
 name: Packaging
 
-# Reusable only: ci.yml calls this after the required aggregate, so a red
-# commit never reaches it, on any path. It publishes nothing -- no write
-# scope, no upload anywhere. release.yml is the only publishing path.
+# Reusable only, called by ci.yml beside the gates: the required aggregate
+# waits for it, so a red commit still never merges. It publishes nothing --
+# no write scope, no upload anywhere. release.yml is the only publishing path.
 on:
   workflow_call:
     inputs:
@@ -64,6 +64,20 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Select the cache export
+        id: cache
+        # Only main pushes own the shared layer cache: a pull request's entries
+        # are scoped to its merge ref and a tag's ref is never read again, while
+        # every entry evicts main's from the repository's 10 GB quota.
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
+            echo "to=type=gha,mode=max" >> "$GITHUB_OUTPUT"
+          else
+            echo "to=" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build the runtime image
         # The job still runs and reports success when the filter skips the
         # build, so the required check is never a skipped run GitHub has to
@@ -81,7 +95,4 @@ jobs:
           file: apps/service/Dockerfile
           push: false
           cache-from: type=gha
-          # Only main pushes own the shared cache: a pull request's entries are
-          # scoped to its merge ref, unreadable by any other PR, and they evict
-          # main's entries from the repo's 10 GB quota. PRs restore, never write.
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
+          cache-to: ${{ steps.cache.outputs.to }}

@@ -61,29 +61,28 @@ runs:
       env:
         NO_PROXY: 127.0.0.1,localhost
         CRAWLUTRON_HEADLESS: "false"
-        COVERAGE_FILE: .coverage.${{ github.job }}${{ inputs.shard && format('-{0}', inputs.shard) || '' }}
         MARKER: ${{ inputs.marker }}
         BROWSER: ${{ inputs.browser }}
         SHARD: ${{ inputs.shard }}
         SPLITS: ${{ inputs.splits }}
       run: |
         set -euo pipefail
-        shard_args=()
+        set --
         suffix=""
         if [ -n "$SHARD" ]; then
           # least_duration is the only order-independent algorithm: the default
           # chunks the randomized collection order, so shards overlap and miss.
-          shard_args=(--splits "$SPLITS" --group "$SHARD" --splitting-algorithm least_duration)
+          set -- --splits "$SPLITS" --group "$SHARD" --splitting-algorithm least_duration
           suffix="-$SHARD"
         fi
+        export COVERAGE_FILE=".coverage.${{ github.job }}$suffix"
         if [ "$BROWSER" = "true" ]; then
-          exec xvfb-run -a .venv/bin/python -m pytest -m "$MARKER" "${shard_args[@]}" --cov=crawlutron --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
+          exec xvfb-run -a .venv/bin/python -m pytest -m "$MARKER" "$@" --cov=crawlutron --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
         fi
-        exec .venv/bin/python -m pytest -m "$MARKER" "${shard_args[@]}" --cov=crawlutron --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
+        exec .venv/bin/python -m pytest -m "$MARKER" "$@" --cov=crawlutron --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
     - name: Refuse success when the door ran no tests
       shell: bash
       env:
-        COVERAGE_FILE: .coverage.${{ github.job }}${{ inputs.shard && format('-{0}', inputs.shard) || '' }}
         SHARD: ${{ inputs.shard }}
       run: |
         set -euo pipefail
@@ -91,7 +90,7 @@ runs:
         suffix=""
         if [ -n "$SHARD" ]; then suffix="-$SHARD"; fi
         files=(junit-${{ github.job }}$suffix-*.xml)
-        coverage=$COVERAGE_FILE
+        coverage=".coverage.${{ github.job }}$suffix"
         if [ ${#files[@]} -eq 0 ]; then
           echo "door ran no tests: refusing success" >&2
           exit 1
