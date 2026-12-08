@@ -6,7 +6,39 @@ from pydantic import ValidationError
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.models.crawl_strategy import CrawlStrategy
 from crawlutron.vocabulary.limits import MAX_CRAWL_STRATEGIES
-from tests.chokepoint_paths import TRANSPORT_DIR
+
+
+def _action_read_modules() -> set[str]:
+    """Every module that reads an action key: the DSL handlers' homes and the dispatcher.
+
+    Derived from the table the chain dispatches through, so a verb split into a
+    new module joins the surface without an edit here.
+    """
+    from crawlutron.transport import browser_actions, browser_driver
+
+    return {step.handler.__module__ for step in browser_actions.ACTION_STEPS.values()} | {
+        browser_driver.__name__
+    }
+
+
+def _keys_read_by(module_names: set[str]) -> set[str]:
+    """The action keys those modules read via ``action.get``, from their own source."""
+    import ast
+    import importlib
+    import pathlib
+
+    from tests.chokepoint_walks import attribute_calls, string_argument
+
+    read: set[str] = set()
+    for name in sorted(module_names):
+        origin = getattr(importlib.import_module(name), "__file__", None)
+        assert isinstance(origin, str), f"{name} has no source file"
+        for node, func in attribute_calls(ast.parse(pathlib.Path(origin).read_text())):
+            if func.attr == "get" and isinstance(func.value, ast.Name) and func.value.id == "action":
+                key = string_argument(node)
+                if key is not None:
+                    read.add(key)
+    return read
 
 
 class TestBrowserActionKeysAreClosed:
@@ -54,23 +86,52 @@ class TestBrowserActionKeysAreClosed:
         """Drift guard: read off the chain's own ``action.get`` calls, because the
         whole failure is a key the consumer reads and the producer never named.
         """
-        import ast
-
         from crawlutron.vocabulary.browser import BROWSER_ACTION_KEYS
-        from tests.chokepoint_walks import attribute_calls, string_argument
 
-        source = (TRANSPORT_DIR / "browser_driver.py").read_text()
-        read: set[str] = set()
-        for node, func in attribute_calls(ast.parse(source)):
-            if func.attr == "get" and isinstance(func.value, ast.Name) and func.value.id == "action":
-                key = string_argument(node)
-                if key is not None:
-                    read.add(key)
+        read = _keys_read_by(_action_read_modules())
 
         assert read == set(BROWSER_ACTION_KEYS), (
             f"the chain and the table disagree: chain-only={read - set(BROWSER_ACTION_KEYS)}, "
             f"table-only={set(BROWSER_ACTION_KEYS) - read}"
         )
+
+    def test_the_read_surface_follows_the_table_not_a_filename_list(self, monkeypatch):
+        """A verb moved to a new home is scanned automatically; a hand-typed
+        filename pair would keep reading the old module and pass while blind.
+        """
+        from crawlutron.transport import browser_actions
+
+        def relocated(driver, page, action):
+            return None
+
+        relocated.__module__ = "crawlutron.transport.relocated_verb"
+        table = dict(browser_actions.ACTION_STEPS)
+        step_type = type(next(iter(table.values())))
+        table["click"] = step_type(relocated, False)
+        monkeypatch.setattr(browser_actions, "ACTION_STEPS", table)
+
+        assert "crawlutron.transport.relocated_verb" in _action_read_modules()
+
+    def test_the_read_surface_names_the_dispatcher_beside_the_handlers(self):
+        """The chain's dispatch reads keys too (``type``, ``timeout``): a surface
+        built from the handler homes alone drops them and reads as drift.
+        """
+        from crawlutron.transport import browser_driver
+
+        assert browser_driver.__name__ in _action_read_modules()
+
+    def test_every_surface_module_resolves_to_a_real_source_file(self):
+        """A misspelled or stale module name would read nothing, and a surface
+        that reads nothing is not a guard: every name must open.
+        """
+        import importlib
+        import os
+
+        modules = _action_read_modules()
+        assert modules, "the derived action read-surface is empty"
+        for name in modules:
+            origin = getattr(importlib.import_module(name), "__file__", None)
+            assert isinstance(origin, str) and os.path.isfile(origin), f"{name} has no source file"
 
 
 class TestCallerKnobsBehindClosedKeysAreCeilinged:

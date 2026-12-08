@@ -259,7 +259,7 @@ class TestTheRendererAgreesWithTheVocabulary:
     @staticmethod
     def _chain() -> tuple[set[str], set[str]]:
         """The dispatch table's recognised and selector-requiring sets."""
-        from crawlutron.transport.browser_driver import ACTION_STEPS
+        from crawlutron.transport.browser_actions import ACTION_STEPS
 
         recognised = set(ACTION_STEPS)
         requiring = {name for name, step in ACTION_STEPS.items() if step.needs_selector}
@@ -287,7 +287,7 @@ class TestTheRendererAgreesWithTheVocabulary:
         that hands the chain an undeclared action key is a type error."""
         import ast
 
-        tree = ast.parse((APP_ROOT / "transport" / "browser_driver.py").read_text(encoding="utf-8"))
+        tree = ast.parse((APP_ROOT / "transport" / "browser_actions.py").read_text(encoding="utf-8"))
         action_class = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "_ActionStep")
         annotation = next(
             stmt.annotation

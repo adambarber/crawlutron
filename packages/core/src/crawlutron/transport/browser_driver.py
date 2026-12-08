@@ -10,21 +10,26 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, cast
 
 from crawlutron.config.env import get_env_int
 from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
 from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
+from crawlutron.transport.browser_actions import ACTION_STEPS
 from crawlutron.transport.browser_egress import EgressPolicy
+from crawlutron.transport.browser_handles import (
+    BrowserContextManager,
+    BrowserHandle,
+    browser_closed,
+    launch_key,
+)
 from crawlutron.transport.driver_config import (
-    ACTION_WAIT_MS,
     LAZY_SCROLL_DELAY_SECONDS,
     LAZY_SCROLL_STEPS,
-    MAX_ACTION_WAIT_SECONDS,
     PageKwargs,
     async_sleep,
     browser_kwargs,
@@ -44,7 +49,7 @@ from crawlutron.transport.driver_pages import (
 )
 from crawlutron.transport.render_page import RenderPage
 from crawlutron.transport.timeouts import bounded_evaluate
-from crawlutron.vocabulary.browser import ACTIONS_REQUIRING_SELECTOR, BROWSER_ACTION_TYPES, BrowserAction
+from crawlutron.vocabulary.browser import BROWSER_ACTION_TYPES, BrowserAction
 from crawlutron.vocabulary.limits import (
     DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS,
     DEFAULT_MAX_BROWSER_RENDERS,
@@ -56,88 +61,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-
-#: Absent-attribute sentinel: ``None`` is a legal value for a liveness probe.
-_UNKNOWN_LIVENESS = object()
-
-
-class BrowserHandle(Protocol):
-    """What the driver does with a launched browser: open pages, report liveness.
-
-    ``Browser.is_connected`` is the real liveness API; a double must publish it too.
-    """
-
-    async def new_page(self, **kwargs: object) -> RenderPage: ...
-
-    def is_connected(self) -> bool: ...
-
-
-class BrowserContextManager(Protocol):
-    """The ``async with`` wrapper a browser factory hands back. AsyncCamoufox
-    yields ``Browser | BrowserContext``; the driver calls ``new_page`` on it, so
-    the handle is the protocol member, not the class.
-    """
-
-    async def __aenter__(self) -> object: ...
-
-    async def __aexit__(self, *exc: object) -> object: ...
-
-
-async def _click_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.click(str(action.get("selector", "")))
-
-
-async def _fill_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.fill(str(action.get("selector", "")), str(action.get("value", "")))
-
-
-async def _hover_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.hover(str(action.get("selector", "")))
-
-
-async def _scroll_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    element = await page.query_selector(str(action.get("selector", "")))
-    if element is not None:
-        await element.scroll_into_view_if_needed()
-
-
-async def _scroll_bottom_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
-
-
-async def _wait_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await page.wait_for_selector(str(action.get("selector", "")), timeout=ACTION_WAIT_MS(action))
-
-
-async def _wait_seconds_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await driver._async_sleep(min(float(action.get("seconds", 1)), MAX_ACTION_WAIT_SECONDS))
-
-
-async def _refuse_execute_js(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    """Refuse arbitrary JS execution (RCE-class risk)."""
-    return None
-
-
-class _ActionStep(NamedTuple):
-    handler: Callable[[BrowserDriver, RenderPage, BrowserAction], Awaitable[None]]
-    needs_selector: bool
-
-
-#: The bounded vocabulary the chain executes. ``needs_selector`` derives from
-#: the shared vocabulary so the table and the model refusal cannot drift.
-ACTION_STEPS: dict[str, _ActionStep] = {
-    name: _ActionStep(handler, name in ACTIONS_REQUIRING_SELECTOR)
-    for name, handler in (
-        ("click", _click_verb),
-        ("fill", _fill_verb),
-        ("hover", _hover_verb),
-        ("scroll", _scroll_verb),
-        ("scroll_bottom", _scroll_bottom_verb),
-        ("wait", _wait_verb),
-        ("wait_seconds", _wait_seconds_verb),
-        ("execute_js", _refuse_execute_js),
-    )
-}
 
 
 class BrowserDriver:
@@ -268,13 +191,13 @@ class BrowserDriver:
         The check-launch-assign critical section is owned by ``self._browser_lock``.
         """
         launch_kwargs = self.browser_kwargs(browser_profile)
-        launch_key = _launch_key(launch_kwargs)
+        key = launch_key(launch_kwargs)
         async with self._browser_lock:
             if (
                 self._browser is None
-                or _browser_closed(self._browser)
+                or browser_closed(self._browser)
                 or self._render_count >= self._max_browser_renders
-                or launch_key != self._launch_key
+                or key != self._launch_key
             ):
                 if self._browser is not None:
                     await self._release_browser()
@@ -296,7 +219,7 @@ class BrowserDriver:
                 self._browser_cm = cm
                 self._browser_reused = False
                 self._render_count = 0
-                self._launch_key = launch_key
+                self._launch_key = key
             else:
                 self._browser_reused = True
             browser = self._browser
@@ -334,7 +257,7 @@ class BrowserDriver:
             state = await bounded_evaluate(page, "() => document.readyState")
             if state in {"interactive", "complete"}:
                 return
-            await self._async_sleep(0.1)
+            await self.sleep_between_steps(0.1)
 
     async def flatten_shadow_dom(self, page: RenderPage) -> None:
         await flatten_shadow_dom(page)
@@ -404,7 +327,7 @@ class BrowserDriver:
                 )
 
     async def _dispatch_action(self, page: RenderPage, action: BrowserAction, action_type: str) -> None:
-        """Perform ONE recognised action via :data:`_ACTION_STEPS`.
+        """Perform ONE recognised action via :data:`crawlutron.transport.browser_actions.ACTION_STEPS`.
         ``execute_js`` is recognised and refused here as at the model, because this
         is the chokepoint a policy arriving by any route cannot run script through.
         """
@@ -452,7 +375,7 @@ class BrowserDriver:
                 previous_height = height
                 if stable_polls >= 2:
                     return
-            await self._async_sleep(delay)
+            await self.sleep_between_steps(delay)
 
     def harvest_timeout_for(self, browser_profile: Mapping[str, object] | None) -> float:
         """Cookie-harvest wait bound: policy profile beats settings."""
@@ -462,32 +385,6 @@ class BrowserDriver:
         """Lazy-scroll steps/delay: policy profile beats settings."""
         return scroll_config_for(browser_profile, self._lazy_scroll_steps, self._lazy_scroll_delay_seconds)
 
-    async def _async_sleep(self, seconds: float) -> None:
+    async def sleep_between_steps(self, seconds: float) -> None:
         """Wait between page steps, off the event loop. See :func:`async_sleep`."""
         await async_sleep(self._sleep, seconds)
-
-
-def _launch_key(kwargs: dict[str, object]) -> tuple:
-    """Hashable key of launch kwargs so reuse detects a profile mismatch.
-
-    Keys are sorted for order-independent equality; list values (``args`` from
-    ``resource_mode``) become tuples and keep their order, which is semantic.
-    """
-    frozen: list[tuple[str, object]] = []
-    for key in sorted(kwargs):
-        value = kwargs[key]
-        if isinstance(value, list):
-            value = tuple(value)
-        frozen.append((key, value))
-    return tuple(frozen)
-
-
-def _browser_closed(browser: BrowserHandle) -> bool:
-    """Whether ``browser`` can no longer serve pages.
-
-    Probes Playwright's real ``Browser.is_connected``; an unknown shape stays unusable, not healthy.
-    """
-    probe = getattr(browser, "is_connected", _UNKNOWN_LIVENESS)
-    if probe is _UNKNOWN_LIVENESS:
-        return True
-    return not bool(probe() if callable(probe) else probe)
