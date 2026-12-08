@@ -82,7 +82,7 @@ class RecordingSlot:
         self.parked = asyncio.Event()
         self._first = True
 
-    async def __aenter__(self) -> RecordingSlot:
+    async def acquire(self) -> bool:
         self.log.append("attempt")
         await self._inner.acquire()
         self.log.append("acquired")
@@ -90,9 +90,9 @@ class RecordingSlot:
             self._first = False
             self.parked.set()
             await self.hold.wait()
-        return self
+        return True
 
-    async def __aexit__(self, *_exc: object) -> None:
+    def release(self) -> None:
         self._inner.release()
         self.log.append("released")
 
