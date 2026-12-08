@@ -589,6 +589,7 @@ graph LR
     service_job_liveness --> service_job_lifecycle
     service_job_liveness --> storage_job_store
     service_job_liveness --> task_scope
+    service_job_liveness --> url_redaction
     service_job_recovery --> config_settings
     service_job_recovery --> runtime_logging_config
     service_job_recovery --> service_job_lifecycle

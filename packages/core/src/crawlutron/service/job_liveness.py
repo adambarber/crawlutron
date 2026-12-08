@@ -15,6 +15,7 @@ from crawlutron.service.job_lifecycle import shielded_with_naming
 from crawlutron.storage.job_store import JobStatus, JobStore
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
+from safe_url.url_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,10 @@ async def _hand_back_write(
 def _log_hand_back(job_id: str, restore: JobStatus, future: asyncio.Future) -> None:
     """Name a hand-back that lost its claim or failed after the caller was cancelled."""
     if not (not future.cancelled() and future.exception() is None and future.result()):
-        logger.warning("claim_hand_back_incomplete", extra={"job_id": job_id, "restore": restore.value})
+        logger.warning(
+            "claim_hand_back_incomplete",
+            extra={"job_id": redact_urls_in_text(job_id), "restore": restore.value},
+        )
 
 
 async def hand_back_claim(
@@ -106,11 +110,11 @@ async def return_claim(hand_back: Callable[[], Awaitable[bool]], job_id: str) ->
     try:
         await hand_back()
     except asyncio.CancelledError:
-        logger.warning("claim_hand_back_await_cancelled", extra={"job_id": job_id})
+        logger.warning("claim_hand_back_await_cancelled", extra={"job_id": redact_urls_in_text(job_id)})
     except Exception as error:
         logger.warning(
             "claim_hand_back_failed",
-            extra={"job_id": job_id, "error": type(error).__name__},
+            extra={"job_id": redact_urls_in_text(job_id), "error": type(error).__name__},
         )
 
 
