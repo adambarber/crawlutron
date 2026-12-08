@@ -444,6 +444,34 @@ async def test_a_backlog_drainer_stops_when_shutdown_lands_during_its_wait(tmp_p
         store.close()
 
 
+async def test_a_rewind_still_runs_when_shutdown_is_set(tmp_path):
+    """The guard sits AFTER the rewind: an expired orphan is reclaimed, nothing started.
+
+    Mutation: move the guard before the rewind -> the row stays RUNNING and this reds.
+    """
+    from crawlutron.storage.safe_db import allow_on_loop
+
+    store = make_job_store(tmp_path)
+    job = _seed_job(store, ROOT, POLICY, frontier=[ROOT], running=True)
+    with allow_on_loop():
+        assert store.claim_running(job.job_id, "dead-worker", now=100.0, claim_seconds=300.0)
+    shutdown = asyncio.Event()
+    shutdown.set()
+    started: list[str] = []
+
+    def _start(job_id, *args, **kwargs):
+        started.append(job_id)
+        return asyncio.create_task(asyncio.sleep(0))
+
+    try:
+        count = await job_recovery.recover_and_start_pending_jobs(store, SETTINGS, shutdown, _start)
+        row = await store.aload(job.job_id)
+        assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
+        assert count == 0 and started == []
+    finally:
+        store.close()
+
+
 def _duration_seconds(spec: str) -> float:
     """Docker's single-unit duration spelling (``90s``, ``2m``) as seconds."""
     return float(spec[:-1]) * {"s": 1.0, "m": 60.0, "h": 3600.0}[spec[-1]]

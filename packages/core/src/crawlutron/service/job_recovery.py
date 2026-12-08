@@ -161,7 +161,7 @@ async def recover_and_start_pending_jobs(
     claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
     retire_unresumable_pending: bool = True,
 ) -> int:
-    """Retire crash orphans, then start resumable PENDING rows.
+    """Retire crash orphans, then start resumable PENDING rows unless shutting down.
 
     ``start_runner`` is injected so recovery never imports the runner; the scan bound
     is the runner cap, and the return value counts runners spawned, not rows queued.
