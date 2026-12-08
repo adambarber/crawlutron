@@ -67,13 +67,13 @@ def packaging_verify_steps(bundle: Bundle) -> Iterator[Finding]:
 
 
 JUNIT_SHAPE = {
-    "battery": ("junit-results", "junit-*.xml"),
+    "battery": ("junit-results-${{ matrix.shard }}", "junit-*.xml"),
     "real-pbkdf2": ("junit-real-pbkdf2", "junit-real-pbkdf2-*.xml"),
     "test-browser": ("junit-test-browser", "junit-test-browser-*.xml"),
 }
 DOWNLOAD_GUARDS = {
-    "coverage-data": "${{ always() }}",
-    "junit-results": "${{ always() }}",
+    "coverage-data-battery-*": "${{ always() }}",
+    "junit-results-*": "${{ always() }}",
     "coverage-data-real-pbkdf2": "${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}",
     "junit-real-pbkdf2": "${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}",
     "coverage-data-test-browser": "${{ always() && needs.test-browser.result != 'skipped' }}",
@@ -197,7 +197,9 @@ def ci_coverage_download_guards(bundle: Bundle) -> Iterator[Finding]:
         steps = [
             step
             for step in job.steps
-            if step.uses and "download-artifact" in step.uses and step.with_.get("name") == name
+            if step.uses
+            and "download-artifact" in step.uses
+            and (step.with_.get("name") or step.with_.get("pattern")) == name
         ]
         if len(steps) != 1 or str(steps[0].if_ or "") != guard:
             line = steps[0].line if steps else job.line

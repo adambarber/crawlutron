@@ -37,11 +37,14 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
 # as wheels and the root dist with the release version the smoke test asserts.
 # Members are copied before the sync because [tool.uv.sources] resolves them
 # from packages/ and apps/; a lockfile-only stage dies on a missing member source.
+# (Splitting the sync was measured: a bind mount of the member trees still
+# invalidates the layer cache when their content changes, so there is no
+# deps-only layer to reuse without per-manifest mounts.)
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY packages/ ./packages/
 COPY apps/ ./apps/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-editable --python /usr/local/bin/python
+    uv sync --locked --no-editable --no-dev --python /usr/local/bin/python
 
 # ==========================================
 # 2b. Isolated Camoufox browser-binary stage

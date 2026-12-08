@@ -82,6 +82,9 @@ dev = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "pytest-xdist==3.8.0",
+    # Shards the battery by measured duration. It belongs in this EXTRA, never a
+    # [dependency-groups] entry: uv sync installs groups by default and the image would ship them.
+    "pytest-split==0.11.0",
     "pytest-randomly==5.1.0",
     # The hook-chain timeout: the safety-invariants gate runs pytest with
     # --timeout=30 (9x the slowest measured legit invariant), so a hang fails

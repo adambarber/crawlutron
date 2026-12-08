@@ -11,6 +11,14 @@ inputs:
     description: "run under xvfb with browser env"
     required: false
     default: "false"
+  shard:
+    description: "battery shard number (1-based); empty runs the whole selection"
+    required: false
+    default: ""
+  splits:
+    description: "total battery shards, supplied by the matrix size"
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -53,22 +61,36 @@ runs:
       env:
         NO_PROXY: 127.0.0.1,localhost
         CRAWLUTRON_HEADLESS: "false"
-        COVERAGE_FILE: .coverage.${{ github.job }}
         MARKER: ${{ inputs.marker }}
         BROWSER: ${{ inputs.browser }}
+        SHARD: ${{ inputs.shard }}
+        SPLITS: ${{ inputs.splits }}
       run: |
         set -euo pipefail
-        if [ "$BROWSER" = "true" ]; then
-          exec xvfb-run -a .venv/bin/python -m pytest -m "$MARKER" --cov=crawlutron --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}-%p.xml"
+        set --
+        suffix=""
+        if [ -n "$SHARD" ]; then
+          # least_duration is the only order-independent algorithm: the default
+          # chunks the randomized collection order, so shards overlap and miss.
+          set -- --splits "$SPLITS" --group "$SHARD" --splitting-algorithm least_duration
+          suffix="-$SHARD"
         fi
-        exec .venv/bin/python -m pytest -m "$MARKER" --cov=crawlutron --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}-%p.xml"
+        export COVERAGE_FILE=".coverage.${{ github.job }}$suffix"
+        if [ "$BROWSER" = "true" ]; then
+          exec xvfb-run -a .venv/bin/python -m pytest -m "$MARKER" "$@" --cov=crawlutron --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
+        fi
+        exec .venv/bin/python -m pytest -m "$MARKER" "$@" --cov=crawlutron --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
     - name: Refuse success when the door ran no tests
       shell: bash
+      env:
+        SHARD: ${{ inputs.shard }}
       run: |
         set -euo pipefail
         shopt -s nullglob
-        files=(junit-${{ github.job }}-*.xml)
-        coverage=.coverage.${{ github.job }}
+        suffix=""
+        if [ -n "$SHARD" ]; then suffix="-$SHARD"; fi
+        files=(junit-${{ github.job }}$suffix-*.xml)
+        coverage=".coverage.${{ github.job }}$suffix"
         if [ ${#files[@]} -eq 0 ]; then
           echo "door ran no tests: refusing success" >&2
           exit 1

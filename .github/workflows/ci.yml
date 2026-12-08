@@ -45,7 +45,7 @@ jobs:
       tests: ${{ steps.filter.outputs.tests }}
       lockfile: ${{ steps.filter.outputs.lockfile }}
       browser: ${{ steps.filter.outputs.browser }}
-      packaging: ${{ steps.filter.outputs.packaging }}
+      image: ${{ steps.image.outputs.build }}
       real-pbkdf2: ${{ github.event_name != 'pull_request' || steps.filter.outputs.core-storage == 'true' || steps.filter.outputs.tests == 'true' || steps.filter.outputs.lockfile == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,12 +68,38 @@ jobs:
               - 'packages/core/src/crawlutron/transport/browser_*.py'
               - 'tests/transport/test_browser*.py'
               - 'tests/transport/test_browser_*.py'
-            packaging:
+            # Every path the service image's build context can see, derived from
+            # the Dockerfile COPY sources plus .dockerignore. A test pins this
+            # list to the Dockerfile, so a new COPY source cannot go stale here.
+            image:
+              - 'packages/**'
+              - 'apps/**'
               - 'pyproject.toml'
-              - 'packages/**/pyproject.toml'
-              - 'apps/**/pyproject.toml'
-              - 'apps/**/Dockerfile'
+              - 'uv.lock'
+              - 'README.md'
+              - 'LICENSE'
+              - 'uvicorn-log-config.json'
+              - 'scripts/camoufox_offline_fetch.py'
+              - 'scripts/egress_proxy_sidecar.py'
+              - 'scripts/api_ingress_sidecar.py'
               - '.dockerignore'
+              # The image's own build recipe: a broken change to it must be
+              # exercised here, not first on main.
+              - '.github/workflows/packaging.yml'
+      - name: Decide whether the container build can be skipped
+        id: image
+        # Only a pull request diff describes what the image will see: a
+        # dispatch, tag or main push has no meaningful base, and a merge can
+        # combine two clean PRs into a broken image.
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGED: ${{ steps.filter.outputs.image }}
+        run: |
+          if [ "$EVENT" = "pull_request" ] && [ "$CHANGED" = "false" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
 
   actionlint:
     name: actionlint
@@ -195,6 +221,13 @@ jobs:
     name: Test suite (battery)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Four duration-balanced shards cut the suite's wall time; the aggregate
+    # needs the job name, so every shard must pass. fail-fast is off so one
+    # red shard cannot cancel the coverage data of the others.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # The battery is the ONLY fast-suite execution. It runs with coverage
     # via PYTEST_ADDOPTS and uploads .coverage* + junit artifacts for the
     # report-only coverage job to consume.
@@ -215,11 +248,14 @@ jobs:
       - name: Pre-warm bytecode for the battery
         run: .venv/bin/python -m compileall -q packages/*/src tests scripts
       - uses: $/.github/actions/run-tests
+        with:
+          shard: ${{ matrix.shard }}
+          splits: ${{ strategy.job-total }}
       - name: Upload coverage data artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: coverage-data
+          name: coverage-data-battery-${{ matrix.shard }}
           path: .coverage*
           if-no-files-found: error
           include-hidden-files: true
@@ -227,7 +263,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: junit-results
+          name: junit-results-${{ matrix.shard }}
           path: junit-*.xml
           if-no-files-found: error
 
@@ -255,14 +291,16 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() }}
         with:
-          name: coverage-data
+          pattern: coverage-data-battery-*
           path: .
+          merge-multiple: true
       - name: Download battery junit results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() }}
         with:
-          name: junit-results
+          pattern: junit-results-*
           path: junit/battery
+          merge-multiple: true
       - name: Download real-pbkdf2 coverage data
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}
@@ -605,6 +643,7 @@ jobs:
       - pin-verify
       - pin-freshness
       - dependency-review
+      - packaging
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -647,6 +686,7 @@ jobs:
           gate_check pin-verify "${{ needs.pin-verify.result }}"
           gate_check pin-freshness "${{ needs.pin-freshness.result }}"
           gate_check dependency-review "${{ needs.dependency-review.result }}"
+          gate_check packaging "${{ needs.packaging.result }}"
           # Filtered surfaces are no-op steps inside jobs that still report
           # success; a skipped job would fail this aggregate by design.
 
@@ -728,11 +768,14 @@ jobs:
           # explicitly so the capability cannot silently regress.
           attestations: true
 
-  # Packaging is downstream of every gate on every path (PR, main, tag), and
-  # publishes nothing. Calling it from here means the release workflows get
-  # it too, without re-declaring the ordering.
+  # Packaging is a gate like any other: the ruleset requires its checks
+  # directly, so it runs BESIDE the gates and the aggregate waits for it,
+  # instead of the whole build queueing behind the battery. It publishes
+  # nothing. Calling it from here means the release workflows get it too.
   packaging:
-    needs: [required]
+    needs: [changes]
     uses: $/.github/workflows/packaging.yml
+    with:
+      image: ${{ needs.changes.outputs.image }}
     permissions:
       contents: read

@@ -41,18 +41,18 @@ def ci_coverage_if_always(workflow: Workflow, job: Job) -> Iterator[Finding]:
 def ci_coverage_download_artifacts(workflow: Workflow, job: Job) -> Iterator[Finding]:
     if workflow.stem != "ci" or job.key != "coverage":
         return
-    names = [
-        str(step.with_.get("name", ""))
+    declared = [
+        str(step.with_.get("name") or step.with_.get("pattern") or "")
         for step in job.steps
         if step.uses and "download-artifact" in step.uses
     ]
     for required in (
-        "coverage-data",
-        "junit-results",
+        "coverage-data-battery-*",
+        "junit-results-*",
         "coverage-data-real-pbkdf2",
         "coverage-data-test-browser",
     ):
-        if required not in names:
+        if required not in declared:
             yield Finding(
                 RuleId.CI_COVERAGE_DOWNLOAD_ARTIFACTS.value,
                 workflow.stem,

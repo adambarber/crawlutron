@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 
 from tests.chokepoint_paths import REPO_ROOT
@@ -30,11 +31,19 @@ def _door_step() -> Step:
     raise AssertionError(f"{_DOOR.name} has no pytest door step")
 
 
+_COVERAGE_FILE = re.compile(r"""COVERAGE_FILE=["']?([^"'\n]+)""")
+
+
 def _door_fragment() -> str:
-    for key, value in _door_step().env.items():
+    """The coverage fragment the door writes, from its env or its exported shell variable."""
+    step = _door_step()
+    for key, value in step.env.items():
         if str(key) == "COVERAGE_FILE":
             return str(value)
-    raise AssertionError(f"{_DOOR.name} has no COVERAGE_FILE")
+    match = _COVERAGE_FILE.search(step.run or "")
+    if match is None:
+        raise AssertionError(f"{_DOOR.name} has no COVERAGE_FILE")
+    return match.group(1)
 
 
 def test_door_emits_a_hidden_coverage_fragment() -> None:
@@ -42,7 +51,9 @@ def test_door_emits_a_hidden_coverage_fragment() -> None:
     run = _door_step().run or ""
     assert "--cov=crawlutron" in run and "--cov-report=" in run
     assert "-o addopts=" not in run
-    assert _door_fragment().startswith(".coverage.")
+    fragment = _door_fragment()
+    assert fragment.startswith(".coverage."), fragment
+    assert "github.job" in fragment, f"the fragment must stay per job, got {fragment!r}"
 
 
 def test_producer_uploads_the_door_fragment() -> None:
