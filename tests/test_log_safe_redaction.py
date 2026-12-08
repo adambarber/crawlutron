@@ -57,6 +57,23 @@ def test_redaction_chokepoint_escapes_every_control_character():
     assert "g" in safe
 
 
+def test_redaction_chokepoint_escapes_every_line_boundary():
+    """C1 controls and U+2028/U+2029 split lines too, so none may survive raw."""
+    hostile = "a\x85b\u2028c\u2029d\x80e\x9ff"
+    safe = redact_urls_in_text(hostile)
+    assert len(safe.splitlines()) == 1
+    assert not any(0x80 <= ord(ch) <= 0x9F or ord(ch) in (0x2028, 0x2029) for ch in safe)
+    assert "\\x85" in safe and "\\u2028" in safe and "\\u2029" in safe
+    assert "\\x80" in safe and "\\x9f" in safe
+
+
+def test_a_non_url_identifier_is_masked_never_round_tripped():
+    """The log door masks: a caller can hide a URL secret inside an id, so it is not escape-only."""
+    assert redact_urls_in_text("job?token=abc123") == "job?token=[REDACTED]"
+    assert redact_urls_in_text("job//user:pass@host/x") == "job//[REDACTED]@host/x"
+    assert redact_urls_in_text("0123456789abcdef0123456789abcdef") == "0123456789abcdef0123456789abcdef"
+
+
 def test_secret_param_scan_leaves_a_marker_run_untouched():
     """A run of marker characters has no '=' terminator: the hostile shape is
     passed through verbatim, never masked and never truncated."""

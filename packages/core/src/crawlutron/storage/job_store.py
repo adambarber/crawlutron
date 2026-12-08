@@ -28,6 +28,7 @@ from crawlutron.storage.sqlite_store import (
 )
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
+from safe_url.url_redaction import redact_urls_in_text
 
 from . import job_store_lease as _lease
 from .job_store_accumulators import JobAccumulators
@@ -103,7 +104,10 @@ def _read_job_row(
                     state = factory(row, store._row_to_job, with_accumulators=with_accumulators)
             return state
     except (json.JSONDecodeError, ValueError, TypeError) as exc:
-        logger.warning("job_store_load_corrupt", extra={"job_id": job_id, "error": str(exc)})
+        logger.warning(
+            "job_store_load_corrupt",
+            extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
+        )
         return None
 
 

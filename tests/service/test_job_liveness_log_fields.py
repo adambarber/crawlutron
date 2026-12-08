@@ -8,11 +8,12 @@ from crawlutron.service.job_liveness import return_claim, revert_to_paused
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import allow_on_loop
 from tests._job_harnesses import make_job_store
+from tests._log_sink import ESCAPED_FIELD, HOSTILE_FIELD
 
 ROOT = "http://example.test/root"
 _LIVENESS_LOGGER = "crawlutron.service.job_liveness"
-HOSTILE_JOB_ID = "job\r\nINJECTED ERROR\x1b[31m\x00tail"
-ESCAPED_JOB_ID = "job\\r\\nINJECTED ERROR\\x1b[31m\\x00tail"
+HOSTILE_JOB_ID = HOSTILE_FIELD
+ESCAPED_JOB_ID = ESCAPED_FIELD
 LEGITIMATE_JOB_ID = "0123456789abcdef0123456789abcdef"
 
 

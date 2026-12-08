@@ -21,6 +21,7 @@ from tests._app_factory import wired_app
 from tests._clocks import HANG_GUARD_SECONDS, await_until
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import _execution_payload, _wait_status, _wait_until, make_job_store
+from tests._log_sink import ESCAPED_FIELD, HOSTILE_FIELD
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -135,10 +136,11 @@ async def test_a_failing_runner_is_named_and_does_not_block_the_drain(caplog):
     async def _boom() -> None:
         raise RuntimeError("boom")
 
-    task = job_lifecycle.start_tracked_task("failing-runner", _boom)
+    task = job_lifecycle.start_tracked_task(HOSTILE_FIELD, _boom)
     with caplog.at_level(logging.WARNING):
         await job_runner.shutdown_job_runner()
-    assert "job_runner_shutdown_task_error" in caplog.text
+    record = next(r for r in caplog.records if r.getMessage() == "job_runner_shutdown_task_error")
+    assert record.__dict__["job_id"] == ESCAPED_FIELD
     assert task.done()
 
 
@@ -227,7 +229,7 @@ async def test_a_runner_that_suppresses_cancellation_is_named_and_abandoned(capl
         except asyncio.CancelledError:
             await release.wait()
 
-    task = job_lifecycle.start_tracked_task("stubborn-runner", _stubborn)
+    task = job_lifecycle.start_tracked_task(HOSTILE_FIELD, _stubborn)
     await started.wait()
     try:
         with caplog.at_level(logging.WARNING):
@@ -235,7 +237,8 @@ async def test_a_runner_that_suppresses_cancellation_is_named_and_abandoned(capl
                 job_runner.shutdown_job_runner(grace_seconds=0, settle_seconds=0),
                 timeout=HANG_GUARD_SECONDS,
             )
-        assert "job_runner_shutdown_task_abandoned" in caplog.text
+        record = next(r for r in caplog.records if r.getMessage() == "job_runner_shutdown_task_abandoned")
+        assert record.__dict__["job_id"] == ESCAPED_FIELD
     finally:
         release.set()
         task.cancel()

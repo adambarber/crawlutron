@@ -17,6 +17,7 @@ from crawlutron.service import async_crawl_runner, job_runner
 from crawlutron.service.policy_suggestions import policy_suggestions
 from crawlutron.storage.result_store import CrawlResultStore
 from tests._job_drivers import _seed_job
+from tests._log_sink import ESCAPED_FIELD, HOSTILE_FIELD
 from tests._result_store_fixture import loop_permitted_store
 
 result_store = loop_permitted_store(lambda path: CrawlResultStore(path / "results.db"))
@@ -101,6 +102,28 @@ async def test_job_runner_failed_log_never_emits_a_credentialed_url(job_store, c
     assert records
     assert all(r.exc_info is None for r in records)
     assert not any(_leaked(r) for r in records)
+
+
+HOSTILE_JOB_ID = HOSTILE_FIELD
+ESCAPED_JOB_ID = ESCAPED_FIELD
+
+
+async def test_job_runner_failed_escapes_a_forged_job_id(job_store, caplog, monkeypatch):
+    """Kills the mutant that logs job_id raw beside the door-redacted error."""
+    from crawlutron.admission.admission import JobAdmissionContext
+    from crawlutron.storage.safe_db import allow_on_loop
+
+    with allow_on_loop():
+        job = job_store.create(ROOT, POLICY, job_id=HOSTILE_JOB_ID)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(JobAdmissionContext, "create", boom)
+    with caplog.at_level(logging.ERROR, logger="crawlutron.service.job_runner"):
+        await job_runner.run_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event())
+    record = next(r for r in caplog.records if r.getMessage() == "job_runner_failed")
+    assert record.__dict__["job_id"] == ESCAPED_JOB_ID
 
 
 async def test_policy_suggestions_skip_log_never_emits_a_credentialed_url(result_store, caplog):

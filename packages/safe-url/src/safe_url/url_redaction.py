@@ -101,7 +101,17 @@ def redact_url(
 def _log_safe(text: str) -> str:
     """Escape controls so a redacted value can never forge a log line (#1414)."""
     flat = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
-    return "".join(f"\\x{ord(ch):02x}" if ord(ch) < 32 or ord(ch) == 127 else ch for ch in flat)
+    return "".join(_escaped(ch) for ch in flat)
+
+
+def _escaped(ch: str) -> str:
+    """One character: C0, DEL, C1 and U+2028/U+2029 become visible escapes."""
+    code = ord(ch)
+    if code < 32 or code == 127 or 0x80 <= code <= 0x9F:
+        return f"\\x{code:02x}"
+    if code in (0x2028, 0x2029):
+        return f"\\u{code:04x}"
+    return ch
 
 
 _PAIR_MARKERS = frozenset("?&#")  # a fragment's pairs are pairs too (`#token=x`)

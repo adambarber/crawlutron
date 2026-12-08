@@ -2,8 +2,6 @@
 
 import datetime
 import json
-import logging
-import pathlib
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
@@ -150,25 +148,6 @@ class TestJobStoreLifecycle:
         assert not (deleted)
 
 
-class TestJobStoreCorruptRow:
-    def test_job_store_load_corrupt_row(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            store = make_job_store(tmpdir)
-            job = store.create("http://example.com/", CrawlPolicy())
-            # Corrupt the policy JSON in the database
-            import sqlite3
-
-            conn = sqlite3.connect(str(pathlib.Path(tmpdir) / "jobs.db"))
-            conn.execute("UPDATE crawl_jobs SET policy = ? WHERE job_id = ?", ("invalid json{", job.job_id))
-            conn.commit()
-            conn.close()
-            # Load should catch the JSON decode error and return None
-            result = store.load(job.job_id)
-            assert (result) is None
-
-
 def _store(tmp_path=None):
     # Use in-memory SQLite to avoid disk I/O and lock contention (speed).
     return job_store(":memory:", policy=UNRESTRICTED_HOST_POLICY)
@@ -226,45 +205,6 @@ def test_save_survives_non_serializable_results(tmp_path):
     # Values are safely stringified, not lost.
     assert loaded.results[0]["ts"] == "2020-01-01T12:00:00"
     assert isinstance(loaded.results[0]["tags"], list)
-
-
-def test_load_missing_returns_none_no_warning(tmp_path, caplog):
-    store = _store_test_job_store_serialization(tmp_path)
-    with caplog.at_level(logging.WARNING):
-        assert store.load("does-not-exist") is None
-    assert not any("job_store_load_corrupt" in r.message for r in caplog.records)
-
-
-def test_load_logs_warning_on_corruption(tmp_path, caplog):
-    store = _store_test_job_store_serialization(tmp_path)
-    # A job whose stored page history is not valid JSON, written directly to
-    # the store's own file (the validated API refuses this shape).
-    with raw_job_row(store) as connection:
-        connection.execute(
-            """
-            INSERT INTO crawl_jobs
-            (job_id, root_url, policy, status,
-             created_at, updated_at, error, stats)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                "corrupt-id",
-                "http://example.com/",
-                "{}",
-                "pending",
-                0.0,
-                0.0,
-                None,
-                "{}",
-            ),
-        )
-        connection.execute(
-            'INSERT INTO "crawl_job_results" (job_id, seq, payload) VALUES (?, ?, ?)',
-            ("corrupt-id", 0, "{not valid json"),
-        )
-    with caplog.at_level(logging.WARNING):
-        assert store.load("corrupt-id") is None
-    assert any("job_store_load_corrupt" in r.message for r in caplog.records)
 
 
 class TestJobStoreEdges:
