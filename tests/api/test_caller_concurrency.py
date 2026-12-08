@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 
 
@@ -79,3 +81,56 @@ class TestCallerConcurrencyTrackerOffLoop:
         assert await tracker.sync_in_flight("key-b") == 0
         await tracker.release("key-a")
         assert await tracker.sync_in_flight("key-a") == 1
+
+
+class TestCallerConcurrencyTrackerStrand:
+    """A durable reservation is never forgotten before its row is released (#1964)."""
+
+    async def test_a_failed_durable_release_keeps_the_slot_for_a_retry(self, tmp_path, monkeypatch):
+        """A store failure must not lose the slot id: the retry releases the row."""
+        from crawlutron.service.caller_concurrency import CoordinationHandle
+
+        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+        await tracker.reserve("key-a", max_concurrency=10)
+        real = CoordinationHandle.arelease
+        attempts = {"count": 0}
+
+        async def flaky(self, caller_id, slot_id):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("store hiccup")
+            await real(self, caller_id, slot_id)
+
+        monkeypatch.setattr(CoordinationHandle, "arelease", flaky)
+        with pytest.raises(RuntimeError):
+            await tracker.release("key-a")
+        await tracker.release("key-a")
+        assert await tracker.sync_in_flight("key-a") == 0
+
+    async def test_a_cancelled_durable_release_keeps_the_slot_for_a_retry(self, tmp_path, monkeypatch):
+        """Cancellation mid-release must not strand the durable row."""
+        from crawlutron.service.caller_concurrency import CoordinationHandle
+
+        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+        await tracker.reserve("key-a", max_concurrency=10)
+        real = CoordinationHandle.arelease
+        gate = asyncio.Event()
+
+        async def blocked(self, caller_id, slot_id):
+            await gate.wait()
+            await real(self, caller_id, slot_id)
+
+        monkeypatch.setattr(CoordinationHandle, "arelease", blocked)
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0):
+                await tracker.release("key-a")
+        gate.set()
+        await tracker.release("key-a")
+        assert await tracker.sync_in_flight("key-a") == 0
+
+    async def test_releasing_the_last_durable_slot_leaves_no_empty_caller_entry(self, tmp_path):
+        """An empty caller list is not held state; reset must stop believing it is."""
+        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+        await tracker.reserve("key-a", max_concurrency=4)
+        await tracker.release("key-a")
+        assert not tracker.has_state()

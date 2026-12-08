@@ -368,16 +368,13 @@ async def _recover_jobs_and_start_sweep(
 
     shutdown_event = asyncio.Event()
     _app.state.shutdown_event = shutdown_event
-
-    async def _set_shutdown_event() -> None:
-        shutdown_event.set()
-
-    startup_steps.append(("shutdown_event", _set_shutdown_event))
-    await recover_at_startup(_app.state.job_store, settings, shutdown_event, start_job)
-    await start_sweeps(_app, settings, shutdown_event)
     from crawlutron.service.job_runner import shutdown_job_runner
 
+    # Registered before recovery so any path that spawned runners unwinds them;
+    # sweeps are appended later and still stop first in reverse order.
     startup_steps.append(("job_runner", shutdown_job_runner))
+    await recover_at_startup(_app.state.job_store, settings, shutdown_event, start_job)
+    await start_sweeps(_app, settings, shutdown_event)
     from crawlutron_rest.sweep_lifecycle import stop_sweeps
 
     sweep_scope = getattr(_app.state, "sweep_scope", None)
@@ -439,6 +436,12 @@ async def _shutdown_services(
     """Stop the world FIRST: teardown runs in reverse of startup.
     Tolerates partially-initialized state (missing shutdown_event, etc.).
     """
+    # Signal before any step, not as one: a startup failure can leave an event
+    # step unappended, and a runner unwound without it strands its row.
+    event = getattr(_app.state, "shutdown_event", None)
+    if event is not None:
+        event.set()
+
     # First, run the tracked startup steps in reverse (symmetric unwinding)
     for name, step in reversed(startup_steps):
         try:

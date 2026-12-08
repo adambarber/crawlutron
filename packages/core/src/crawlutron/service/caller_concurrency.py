@@ -57,8 +57,18 @@ class CallerConcurrencyTracker:
         """Release one sync slot for ``caller_id``."""
         if self._coord is not None:
             held = self._held.get(caller_id)
-            if held:
-                await self._coord.arelease(caller_id, held.pop())
+            if not held:
+                return
+            slot_id = held.pop()
+            try:
+                await self._coord.arelease(caller_id, slot_id)
+            except BaseException:
+                # Keep the id until the durable row is gone: a failed or cancelled
+                # release retried must not strand the reservation (#1964).
+                held.append(slot_id)
+                raise
+            if not held:
+                del self._held[caller_id]
             return
         count = self._in_flight.get(caller_id, 0) - 1
         if count <= 0:

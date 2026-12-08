@@ -17,7 +17,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_SWEEP_GRACE_SECONDS = 5.0
+SWEEP_STOP_GRACE_SECONDS = 5.0
+
+
+def shutdown_budget_seconds() -> float:
+    """Worst-case teardown the container stop grace must cover.
+
+    Sweeps stop, then the runner drain, then one webhook drain; compose's
+    stop_grace_period is pinned against this by the suite.
+    """
+    from crawlutron.service.job_lifecycle import SHUTDOWN_DRAIN_BUDGET_SECONDS
+    from crawlutron.service.webhooks import webhook_drain_deadline_seconds
+
+    return SWEEP_STOP_GRACE_SECONDS + SHUTDOWN_DRAIN_BUDGET_SECONDS + webhook_drain_deadline_seconds()
 
 
 async def start_sweeps(app: FastAPI, settings: CrawlerSettings, shutdown_event: asyncio.Event) -> TaskScope:
@@ -32,7 +44,7 @@ async def start_sweeps(app: FastAPI, settings: CrawlerSettings, shutdown_event: 
 
     scope = TaskScope.process(
         registry=NamedRegistry("process:sweeps", Count(4), Duration(0.25)),
-        grace=Grace(_SWEEP_GRACE_SECONDS),
+        grace=Grace(SWEEP_STOP_GRACE_SECONDS),
     )
     app.state.sweep_scope = scope
     app.state.cache_maintenance_task = (await scope.spawn(lambda: sweep_cache_forever(shutdown_event))).task
