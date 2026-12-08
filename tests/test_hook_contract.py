@@ -27,7 +27,7 @@ from tests._ci_contract import (
     _jobs,
 )
 from tests._release_git import git_env
-from tests._walk_primitives import package_roots
+from tests._walk_primitives import package_roots, read_file_text
 
 # pre-commit exports GIT_* env vars to hook processes; a git subprocess that
 # inherits them ignores -C and answers for THIS repo.
@@ -79,10 +79,10 @@ def test_a_hook_with_a_divergent_trigger_is_caught() -> None:
     per-file pattern -- silently reintroduces the drift.
     """
     config = CONFIG_PATH.read_text(encoding="utf-8")
-    reverted = config.replace("*service_trigger", r"^(docker/browser-crawler/)?.*\.py$")
+    reverted = config.replace("*service_trigger", r"^(docker/crawlutron/)?.*\.py$")
     reverted_hooks = _hook_blocks(reverted)
     assert _field(reverted_hooks[0][1], "files") == ENFORCEMENT_TRIGGER_PATTERN
-    assert _field(reverted_hooks[-1][1], "files") == r"^(docker/browser-crawler/)?.*\.py$"
+    assert _field(reverted_hooks[-1][1], "files") == r"^(docker/crawlutron/)?.*\.py$"
 
 
 def test_every_gate_fires_on_every_enforcement_input() -> None:
@@ -130,7 +130,7 @@ def test_the_canonical_docker_image_is_always_enumerated() -> None:
     """The both-layout hooks and tests need the canonical image even when no
     live docker/ tree exists, so it must survive an empty glob.
     """
-    assert "docker/browser-crawler" in DOCKER_IMAGES
+    assert "docker/crawlutron" in DOCKER_IMAGES
 
 
 def test_a_non_image_docker_path_is_not_enforced() -> None:
@@ -169,10 +169,10 @@ def test_the_workflow_is_written_for_the_repository_root_it_will_run_from() -> N
     """GitHub only loads workflows from a repository root.
 
     Nested today, it has never run; it is written for the root layout it is
-    going to, where a ``docker/browser-crawler/`` prefix cannot survive the copy.
+    going to, where a ``docker/crawlutron/`` prefix cannot survive the copy.
     """
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-    assert "docker/browser-crawler" not in workflow, (
+    assert "docker/crawlutron" not in workflow, (
         "the workflow names a path that will not exist once the service is its own repository"
     )
     # Jobs run `pre-commit run <id> --all-files`, the developer's own command, so
@@ -204,7 +204,7 @@ def test_every_hook_resolves_the_service_root_in_both_layouts(tmp_path_factory) 
         assert GATE_HELPER_PATH in entry, f"hook {hook_id} does not invoke the committed gate helper"
         prologue, command = _split_gate_entry(entry)
         assert command, f"hook {hook_id} resolves the gate helper but names no command to run"
-        assert "docker/browser-crawler" in prologue, (
+        assert "docker/crawlutron" in prologue, (
             f"hook {hook_id} does not try the nested service path, so it cannot run "
             "at the repository root of the extracted service"
         )
@@ -279,10 +279,10 @@ def test_the_gate_venv_guard_names_the_dev_extra(tmp_path_factory) -> None:
 def _gate_repo(repo: Path, *, layout: str, venv: bool) -> Path:
     """A synthetic git repo holding scripts/gate; returns the service root.
 
-    ``nested`` builds ``<repo>/docker/browser-crawler``; ``root`` builds the service
+    ``nested`` builds ``<repo>/docker/crawlutron``; ``root`` builds the service
     at the repo root; ``venv`` plants a stub interpreter for the helper to exec.
     """
-    service_root = repo / "docker" / "browser-crawler" if layout == "nested" else repo
+    service_root = repo / "docker" / "crawlutron" if layout == "nested" else repo
     _git("init", "-q", str(repo), cwd=repo)
     scripts = service_root / "scripts"
     scripts.mkdir(parents=True)
@@ -310,6 +310,19 @@ def _run_gate(gate_path: Path, args: list[str], cwd: Path) -> subprocess.Complet
     )
 
 
+def test_the_config_names_no_obsolete_project_name() -> None:
+    """The live config carries no reference to the pre-rename project name.
+
+    The nested-layout branch is legacy support, but it names that layout by its
+    current directory: a historical name here reads as current structure.
+    """
+    obsolete = re.compile(r"browser[-_ /]crawler", re.IGNORECASE)
+    config = read_file_text(CONFIG_PATH)
+    assert not (found := obsolete.findall(config)), (
+        f".pre-commit-config.yaml still names the obsolete project name: {found}"
+    )
+
+
 def _split_gate_entry(entry: str) -> tuple[str, str]:
     """The entry as ``(bash -c prologue, command)``.
 
@@ -324,11 +337,11 @@ def _split_gate_entry(entry: str) -> tuple[str, str]:
 def _run_gate_entry_in_layout(repo: Path, layout: str) -> tuple[Path, subprocess.CompletedProcess[str]]:
     """Run a real hook entry against a synthetic repo laid out the named way.
 
-    ``nested`` builds ``<repo>/docker/browser-crawler``; ``root`` builds the
+    ``nested`` builds ``<repo>/docker/crawlutron``; ``root`` builds the
     service at the repo root. Real files, not re-typed stand-ins.
     """
-    # `browser-crawler` here is the pre-extraction layout the hook's prologue still probes for, not this
-    # project's name; the nested branch exists to prove the helper resolves there too.
+    # The nested marker is the LEGACY monorepo layout the prologue still probes
+    # for; the branch exists to prove the helper resolves there too.
     service_root = _gate_repo(repo, layout=layout, venv=True)
     _git("-C", str(repo), "add", "-A", cwd=repo)
 

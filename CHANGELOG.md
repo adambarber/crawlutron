@@ -430,4 +430,4 @@ The released entries above are produced by
 Commits when the owner dispatches `.github/workflows/release-please.yml`. That
 workflow is dispatch-only, so between releases this file is the committed record
 of what shipped, not a continuously regenerated artifact. History from before
-release tooling landed is preserved in `CHANGELOG-legacy.md`.
+release tooling landed is preserved in git history.

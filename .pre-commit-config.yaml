@@ -11,13 +11,15 @@
 #
 # Entries still resolve the service root themselves and still name TWO candidate
 # paths, so this tree also works when it is vendored into a monorepo under
-# `docker/browser-crawler/`. That dual-layout support is kept deliberately rather
-# than deleted after the extraction: it costs one `for` loop over two candidate
-# directories, it is asserted by execution in both layouts, and it is what lets
-# the tree be vendored back without a second edit. In a repository that is only
-# ever one layout it would be dead weight, which is why this paragraph is here.
-# `files:` matches both shapes for the same reason — a hook must not fire on a
-# parent repo's OTHER docker services (e.g. `docker/llm/`).
+# `docker/crawlutron/`. That nested branch is LEGACY support, kept deliberately
+# rather than deleted after the extraction: it costs one `for` loop over two
+# candidate directories, it is asserted by execution in both layouts, and it is
+# what lets the tree be vendored back without a second edit. No live tool creates
+# that nesting today (hardstand worktrees nest under ~/.local/share/opencode/
+# worktree), so nothing here should read as the current structure. In a
+# repository that is only ever one layout it would be dead weight, which is why
+# this paragraph is here. `files:` matches both shapes for the same reason - a
+# hook must not fire on a parent repo's OTHER docker services (e.g. `docker/llm/`).
 #
 # `files:` is a TRIGGER, not a list of inputs. Every hook is whole-tree
 # with `pass_filenames: false`, so the trigger decides "should this scan run"
@@ -25,7 +27,7 @@
 # listed .py and the gate configs but not `.gitignore`, so the commit that
 # edited `.gitignore` ran zero hooks (commit 6373dce). This trigger matches any
 # file that belongs to this service in either layout — at the repository root,
-# or nested under a parent repo as `docker/browser-crawler/*` — and excludes a
+# or nested under a parent repo as `docker/crawlutron/*` — and excludes a
 # parent repo's OTHER docker services.
 #
 # All hook entries share one YAML anchor (`*service_trigger`) so the trigger
@@ -36,7 +38,7 @@
 # hook has to extend the preamble with its own command, so an anchored prefix is
 # not expressible in YAML; a file is. `scripts/gate` owns the two things the
 # preamble decided: which root is the service (nested under dev-stack as
-# `docker/browser-crawler/`, or the repository root after the extraction is a
+# `docker/crawlutron/`, or the repository root after the extraction is a
 # file copy) and which interpreter runs the gate (the service's own pinned
 # `.venv`, never whatever `python3` happens to be on the machine). The entry
 # keeps only the part that cannot move: a file that lives at two different
@@ -92,10 +94,10 @@ repos:
       - id: index
         name: git index is populated
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.index_gate
         language: system
-        files: &service_trigger ^(docker/browser-crawler/|(?!docker/))
+        files: &service_trigger ^(docker/crawlutron/|(?!docker/))
         pass_filenames: false
         always_run: true
         stages: [pre-commit]
@@ -106,7 +108,7 @@ repos:
       - id: generated-docs
         name: generated documents match the tree
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.fix_generated_docs_hook
         language: system
         files: *service_trigger
@@ -119,7 +121,7 @@ repos:
       - id: ruff
         name: ruff check
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout ruff -- .venv/bin/python -m ruff check {{SCAN_ROOTS}}
         language: system
         files: *service_trigger
@@ -134,7 +136,7 @@ repos:
       - id: ruff-format
         name: ruff format
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout ruff-format -- .venv/bin/python -m ruff format --check {{SCAN_ROOTS}}
         language: system
         files: *service_trigger
@@ -162,7 +164,7 @@ repos:
       - id: basedpyright
         name: basedpyright whole tree (zero annotation lies)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout basedpyright -- .venv/bin/basedpyright --pythonpath .venv/bin/python
         language: system
         files: *service_trigger
@@ -184,7 +186,7 @@ repos:
       - id: jscpd
         name: jscpd single whole-repo invocation (2 lines / 30 tokens, zero tolerance)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout jscpd -- .venv/bin/python -m scripts.jscpd_gate all
           --min-lines 2
           --min-tokens 30
@@ -201,7 +203,7 @@ repos:
       - id: mypy
         name: mypy
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout mypy -- .venv/bin/python -m mypy
         language: system
         files: *service_trigger
@@ -223,7 +225,7 @@ repos:
       - id: vulture
         name: vulture dead code (min-confidence 90, zero tolerance)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout vulture -- .venv/bin/python -m vulture {{SCAN_ROOTS}} --min-confidence 90
         language: system
         files: *service_trigger
@@ -236,7 +238,7 @@ repos:
       - id: actionlint
         name: actionlint whole-workflow lint (zero tolerance)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout actionlint -- .venv/bin/actionlint -shellcheck .venv/bin/shellcheck -ignore '\$/\.github'
         language: system
         files: *service_trigger
@@ -248,7 +250,7 @@ repos:
       - id: lock
         name: uv lock freshness (the manifest and the lock agree)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout lock -- uv lock --check
         language: system
         files: *service_trigger
@@ -262,7 +264,7 @@ repos:
       - id: zizmor
         name: zizmor whole-tree workflow audit (zero tolerance)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout zizmor -- uvx "zizmor@1.32.0" . --collect all
         language: system
         files: *service_trigger
@@ -274,7 +276,7 @@ repos:
       - id: pin-verify
         name: pin-verify registry check (offline)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.pin_verify check
         language: system
         files: *service_trigger
@@ -284,7 +286,7 @@ repos:
       - id: workflow-input
         name: workflow input drift
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout workflow-input -- .venv/bin/python -m scripts.workflow_input_gate
         language: system
         files: *service_trigger
@@ -295,7 +297,7 @@ repos:
       - id: commit-citation
         name: commit message cites an issue
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.commit_citation_gate
         language: system
         # No `files:` trigger: a commit-msg hook receives the MESSAGE FILE, not
@@ -327,7 +329,7 @@ repos:
       - id: coverage
         name: coverage floor from the battery measurement (pre-push)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.coverage_gate
         language: system
         files: *service_trigger
@@ -341,7 +343,7 @@ repos:
       - id: coverage-floor
         name: per-package coverage floors (pre-push)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.coverage_floor_gate
         language: system
         files: *service_trigger
@@ -356,7 +358,7 @@ repos:
       - id: battery
         name: full randomized battery (commit admission control)
         entry: >-
-          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/browser-crawler" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
+          bash -c 'for d in "$(git rev-parse --show-toplevel)/docker/crawlutron" "$(git rev-parse --show-toplevel)"; do [ -x "$d/scripts/gate" ] && exec bash "$d/scripts/gate" "$@"; done; echo "scripts/gate not found in either layout" >&2; exit 1' gate
           .venv/bin/python -m scripts.gate_fanout battery -- .venv/bin/python -m pytest -q --cov=crawlutron --cov-report=
         language: system
         files: *service_trigger
