@@ -10,15 +10,16 @@ import pytest
 import yaml
 
 from tests._ci_contract import service_dockerfile
-from tests._walk_primitives import discovered_files, workspace_package_dirs
-from tests.chokepoint_paths import REPO_ROOT
+from tests._image_contract import (
+    DOCKERFILE_PATH,
+    SERVICE_ROOT,
+    dockerfile_stages,
+    image_build_steps,
+    read_tracked,
+    workflow_document,
+)
+from tests._walk_primitives import workspace_package_dirs
 from tests.release._script_loader import load_script
-
-SERVICE_ROOT = REPO_ROOT
-
-# The image definition, selected by the criterion the release build uses: the member declaring the
-# service console script. A second app gaining a Dockerfile is not this app's concern.
-DOCKERFILE_PATH = REPO_ROOT / service_dockerfile()
 
 
 def _write_workspace_root(base: pathlib.Path) -> None:
@@ -73,20 +74,9 @@ def test_the_release_builder_and_the_suite_select_the_same_image() -> None:
     assert image._dockerfile_path() == service_dockerfile().as_posix()
 
 
-def _read(path: pathlib.Path) -> str:
-    """One tracked file's text, through the suite's file door."""
-    texts = discovered_files(path.parent, path.name, include_content=True)
-    assert path in texts, f"{path} is not a tracked file"
-    return texts[path]
-
-
-def _stages() -> list[str]:
-    return _read(DOCKERFILE_PATH).split("\nFROM ")
-
-
 def _stage(alias: str) -> str:
     """One stage's text, found by the alias it declares."""
-    for stage in _stages():
+    for stage in dockerfile_stages():
         if stage.splitlines() and stage.splitlines()[0].rstrip().endswith(f"AS {alias}"):
             return stage
     raise AssertionError(f"the Dockerfile declares no {alias} stage")
@@ -146,7 +136,7 @@ def _alias_of(stage: str) -> str | None:
 
 def _default_stage() -> str:
     """The last stage, which the bare build produces when no --target is given."""
-    return _stages()[-1]
+    return dockerfile_stages()[-1]
 
 
 def _effective_text(alias: str, stages: dict[str, str]) -> str:
@@ -171,7 +161,7 @@ def test_base_image_is_digest_pinned_3_12() -> None:
     """The 3.12 base must be pinned by tag AND digest, so a rebuild is
     byte-for-byte reproducible and the major version is explicit (#625).
     """
-    text = _read(DOCKERFILE_PATH)
+    text = read_tracked(DOCKERFILE_PATH)
     arg = [line for line in text.splitlines() if line.startswith("ARG CRAWLUTRON_BASE_IMAGE=")]
     assert len(arg) == 1, "exactly one CRAWLUTRON_BASE_IMAGE ARG must pin the base"
     value = arg[0].split("=", 1)[1]
@@ -196,12 +186,12 @@ def test_the_runtime_stage_takes_its_source_from_the_venv() -> None:
 
 def _dockerignore() -> str:
     """The build context's allowlist, which lives at the context root."""
-    return _read(SERVICE_ROOT / ".dockerignore")
+    return read_tracked(SERVICE_ROOT / ".dockerignore")
 
 
 def test_dockerfile_fetches_the_browser_without_a_seed_mount() -> None:
     """A bare checkout builds: the pinned installer ships in the context, no seed mount."""
-    text = _read(DOCKERFILE_PATH)
+    text = read_tracked(DOCKERFILE_PATH)
     assert "python -m camoufox_offline_fetch" in text, "the pinned installer must run at build time"
     assert "COPY scripts/camoufox_offline_fetch.py" in text
     assert "from=seed" not in text, "no seed bind mount: the image must build from a bare checkout"
@@ -226,7 +216,7 @@ def test_the_browser_stage_depends_only_on_the_camoufox_pin() -> None:
 
 def test_every_stage_that_syncs_the_workspace_first_copies_the_members() -> None:
     """`uv sync --locked` resolves every declared member, so each must reach each stage."""
-    text = _read(DOCKERFILE_PATH)
+    text = read_tracked(DOCKERFILE_PATH)
     missing = _uncopied_members(text)
     assert not missing, f"a stage runs `uv sync --locked` and copies no path for these members: {missing}"
     ignore = _dockerignore()
@@ -238,7 +228,7 @@ def test_every_stage_that_syncs_the_workspace_first_copies_the_members() -> None
 
 def test_a_syncing_stage_that_leaves_a_member_uncopied_is_named() -> None:
     """Kills the partial-COPY mutant: the uncopied member is named, not the tree."""
-    text = _read(DOCKERFILE_PATH)
+    text = read_tracked(DOCKERFILE_PATH)
     members = [member for member in sorted(workspace_package_dirs()) if member.startswith("packages/")]
     assert members, "the workspace declares no member under packages/ to leave out"
     dropped = members[0]
@@ -249,7 +239,7 @@ def test_a_syncing_stage_that_leaves_a_member_uncopied_is_named() -> None:
 
 def test_builder_installs_root_so_the_image_reports_the_release_version() -> None:
     """Without the root dist, crawlutron.__version__ reads the core member's version."""
-    text = _read(DOCKERFILE_PATH)
+    text = read_tracked(DOCKERFILE_PATH)
     assert "COPY pyproject.toml uv.lock README.md LICENSE ./" in text
     assert "uv sync --locked --no-editable --python /usr/local/bin/python" in text
     ignore = _dockerignore()
@@ -265,7 +255,7 @@ def _cmd_of(stage: str) -> str:
 
 def _service_manifest() -> dict[str, object]:
     """The service app's manifest, read beside the Dockerfile it owns."""
-    text = _read(DOCKERFILE_PATH.parent / "pyproject.toml")
+    text = read_tracked(DOCKERFILE_PATH.parent / "pyproject.toml")
     return tomllib.loads(text)
 
 
@@ -296,7 +286,7 @@ def test_the_container_runs_the_service_apps_entrypoint() -> None:
 
 def test_no_image_build_receives_a_credential() -> None:
     """Neither camoufox nor fpgen needs a token; unreadable mounts broke builds."""
-    text = _read(DOCKERFILE_PATH)
+    text = read_tracked(DOCKERFILE_PATH)
     assert "--mount=type=secret" not in text
     assert "GITHUB_TOKEN" not in text
     assert "python -m fpgen fetch" not in text
@@ -306,35 +296,14 @@ def test_no_image_build_receives_a_credential() -> None:
     assert "!scripts/camoufox_offline_fetch.py" in _dockerignore()
 
 
-def _workflow(name: str) -> dict[str, object]:
-    """One workflow document, read through the suite's file door."""
-    path = SERVICE_ROOT / ".github/workflows" / name
-    document = yaml.safe_load(_read(path))
-    assert isinstance(document, dict), f"{name} is not a workflow document"
-    return document
-
-
 def _relative_dockerfile() -> str:
     """The Dockerfile path as a build caller names it: repository-root relative."""
     return DOCKERFILE_PATH.relative_to(SERVICE_ROOT).as_posix()
 
 
-def _build_steps(name: str) -> list[dict[str, object]]:
-    """Every image-build step of one workflow."""
-    jobs = _workflow(name).get("jobs")
-    assert isinstance(jobs, dict)
-    return [
-        step
-        for job in jobs.values()
-        if isinstance(job, dict) and isinstance(job.get("steps"), list)
-        for step in job["steps"]
-        if isinstance(step, dict) and "docker/build-push-action" in str(step.get("uses", ""))
-    ]
-
-
 def test_image_builds_supply_no_secret() -> None:
     """A build-time token is unreadable under BuildKit and unnecessary here."""
-    builds = _build_steps("packaging.yml")
+    builds = image_build_steps("packaging.yml")
     assert builds, "packaging.yml has no image build step"
     for step in builds:
         with_ = step.get("with")
@@ -348,7 +317,7 @@ def test_image_builds_supply_no_secret() -> None:
 
 def test_the_packaging_build_keeps_the_image_in_the_build_cache() -> None:
     """Kills the load-the-image mutant: nothing reads a local copy of the image."""
-    builds = _build_steps("packaging.yml")
+    builds = image_build_steps("packaging.yml")
     assert builds, "packaging.yml has no image build step"
     for step in builds:
         with_ = step.get("with")
@@ -362,7 +331,7 @@ def test_the_packaging_build_keeps_the_image_in_the_build_cache() -> None:
 def test_the_release_workflow_builds_through_the_script() -> None:
     """The release workflow builds via scripts.release.image, which resolves the
     app-owned Dockerfile itself; a secret passed into the build would break here."""
-    jobs = _workflow("release.yml").get("jobs")
+    jobs = workflow_document("release.yml").get("jobs")
     assert isinstance(jobs, dict)
     image_steps = [
         step
@@ -378,7 +347,7 @@ def test_the_release_workflow_builds_through_the_script() -> None:
 
 def test_the_release_image_step_carries_the_docker_hub_credentials() -> None:
     """Docker Hub login belongs to the release job alone, and never to a pull request."""
-    jobs = _workflow("release.yml").get("jobs")
+    jobs = workflow_document("release.yml").get("jobs")
     assert isinstance(jobs, dict)
     image_steps = [
         step
@@ -398,10 +367,10 @@ def test_the_release_image_step_carries_the_docker_hub_credentials() -> None:
 
 def test_no_ci_path_outside_the_release_job_can_push_an_image() -> None:
     """packaging.yml builds only: no registry login step and no Docker Hub secrets."""
-    text = _read(SERVICE_ROOT / ".github/workflows/packaging.yml")
+    text = read_tracked(SERVICE_ROOT / ".github/workflows/packaging.yml")
     assert "docker/login-action" not in text, "packaging.yml must not log in to a registry"
     assert "DOCKERHUB_" not in text, "packaging.yml must not hold registry credentials"
-    for step in _build_steps("packaging.yml"):
+    for step in image_build_steps("packaging.yml"):
         with_ = step.get("with")
         assert isinstance(with_, dict)
         assert with_.get("push") is False, "packaging.yml must never push"
@@ -409,7 +378,7 @@ def test_no_ci_path_outside_the_release_job_can_push_an_image() -> None:
 
 def test_default_build_target_is_the_reload_free_runtime() -> None:
     """The bare build must ship the production image, not hot-reload dev."""
-    stages = {alias: stage for stage in _stages() if (alias := _alias_of(stage))}
+    stages = {alias: stage for stage in dockerfile_stages() if (alias := _alias_of(stage))}
     default = _alias_of(_default_stage())
     assert default is not None
     effective = _effective_text(default, stages)
@@ -431,6 +400,6 @@ def test_development_stage_keeps_hot_reload_as_an_opt_in() -> None:
 
 def test_compose_builds_the_development_target() -> None:
     """Local development compose opts into the hot-reload target explicitly."""
-    document = yaml.safe_load(_read(SERVICE_ROOT / "docker-compose.dev.yml"))
+    document = yaml.safe_load(read_tracked(SERVICE_ROOT / "docker-compose.dev.yml"))
     assert isinstance(document, dict)
     assert document["services"]["crawlutron"]["build"]["target"] == "development"

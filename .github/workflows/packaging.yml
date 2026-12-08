@@ -5,6 +5,12 @@ name: Packaging
 # scope, no upload anywhere. release.yml is the only publishing path.
 on:
   workflow_call:
+    inputs:
+      image:
+        description: "Whether a changed path reaches the container image's build context"
+        required: false
+        default: "true"
+        type: string
 
 permissions:
   contents: read
@@ -59,6 +65,10 @@ jobs:
           cache-dependency-glob: uv.lock
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the runtime image
+        # The job still runs and reports success when the filter skips the
+        # build, so the required check is never a skipped run GitHub has to
+        # interpret; the filter only chooses whether the build executes.
+        if: ${{ inputs.image == 'true' }}
         # Neither pushed nor loaded: this asserts the image still builds after a
         # packaging change, nothing more. Exporting the finished image into the
         # local daemon costs an 80-325s save/load round trip that nothing reads,

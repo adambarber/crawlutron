@@ -45,7 +45,7 @@ jobs:
       tests: ${{ steps.filter.outputs.tests }}
       lockfile: ${{ steps.filter.outputs.lockfile }}
       browser: ${{ steps.filter.outputs.browser }}
-      packaging: ${{ steps.filter.outputs.packaging }}
+      image: ${{ steps.filter.outputs.image }}
       real-pbkdf2: ${{ github.event_name != 'pull_request' || steps.filter.outputs.core-storage == 'true' || steps.filter.outputs.tests == 'true' || steps.filter.outputs.lockfile == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,11 +68,20 @@ jobs:
               - 'packages/core/src/crawlutron/transport/browser_*.py'
               - 'tests/transport/test_browser*.py'
               - 'tests/transport/test_browser_*.py'
-            packaging:
+            # Every path the service image's build context can see, derived from
+            # the Dockerfile COPY sources plus .dockerignore. A test pins this
+            # list to the Dockerfile, so a new COPY source cannot go stale here.
+            image:
+              - 'packages/**'
+              - 'apps/**'
               - 'pyproject.toml'
-              - 'packages/**/pyproject.toml'
-              - 'apps/**/pyproject.toml'
-              - 'apps/**/Dockerfile'
+              - 'uv.lock'
+              - 'README.md'
+              - 'LICENSE'
+              - 'uvicorn-log-config.json'
+              - 'scripts/camoufox_offline_fetch.py'
+              - 'scripts/egress_proxy_sidecar.py'
+              - 'scripts/api_ingress_sidecar.py'
               - '.dockerignore'
 
   actionlint:
@@ -735,6 +744,10 @@ jobs:
   # instead of the whole build queueing behind the battery. It publishes
   # nothing. Calling it from here means the release workflows get it too.
   packaging:
+    needs: [changes]
     uses: $/.github/workflows/packaging.yml
+    with:
+      # An empty filter output (an event with no diff base) builds, never skips.
+      image: ${{ needs.changes.outputs.image || 'true' }}
     permissions:
       contents: read
