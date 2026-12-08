@@ -466,6 +466,26 @@ async def test_valid_caller_key_flood_never_arms_the_admin_bucket(tmp_path):
     )
 
 
+async def test_the_sixth_wrong_operator_guess_is_cooldown_refused_at_this_door(tmp_path):
+    """#755: the suggestions door paces guesses exactly like the admin door.
+
+    Five wrong tokens record on the presented-key and remote-IP ladders; the sixth
+    is refused by the cooldown before any compare, never answered as a fresh 401.
+    """
+    from crawlutron.runtime import process_state
+    from crawlutron_rest.api.throttle import Throttle
+
+    process_state.reset_all_process_state()
+    async with _real_door_client(tmp_path) as (client, _keys, _results):
+        for i in range(Throttle.MAX_FAILURES):
+            guessed = await client.get("/v1/policy-suggestions", headers={"X-API-Key": f"op-guess-{i}"})
+            assert guessed.status_code == 401, guessed.text
+        refused = await client.get("/v1/policy-suggestions", headers={"X-API-Key": "op-guess-final"})
+
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["code"] == "key_verify_throttled"
+
+
 def _assert_401_envelope(response) -> None:
     """The 401 refusal shape every unauthenticated caller reads."""
     assert response.status_code == 401, response.text
