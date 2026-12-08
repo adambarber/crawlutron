@@ -24,6 +24,7 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient, CrawlClientError, TransportError
+from crawlutron_cli.contract import DEFAULT_CONTRACT, MIN_SUPPORTED_SERVICE_VERSION
 from tests._walk_primitives import discovered_files
 from tests.cli._contract_fixture import (
     CAPABILITIES,
@@ -149,9 +150,34 @@ def test_a_well_known_without_a_required_link_refuses_by_name(capsys):
     assert "'trace' link" in capsys.readouterr().err
 
 
-def test_an_old_service_without_the_well_known_door_refuses_with_the_status(capsys):
-    """Mutant killed: treating a 404 discovery answer as a usable contract."""
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, status=404)))
+def test_an_old_service_without_the_well_known_door_falls_back_loudly(capsys):
+    """Owner decision: a 404 discovery answer uses the documented default routes, loudly."""
+    record: list[httpx.Request] = []
+    code = run_crawl([URL], client=_client(discovery(_recording(record), status=404)))
+    assert code == EXIT_SUCCESS
+    stderr = capsys.readouterr().err
+    assert "warning" in stderr and WELL_KNOWN_LINK in stderr and "default routes" in stderr, stderr
+    assert [(request.method, request.url.path) for request in record] == [("POST", "/v1/crawl")]
+
+
+def test_a_broken_discovery_door_refuses_naming_the_minimum_version(capsys):
+    """A non-404 discovery failure is not an old service: refuse with the version floor."""
+    code = run_crawl([URL], client=_client(discovery(_crawl_answer, status=500)))
+    assert code == EXIT_PROTOCOL
+    stderr = capsys.readouterr().err
+    assert "answered 500" in stderr, stderr
+    assert MIN_SUPPORTED_SERVICE_VERSION in stderr, stderr
+
+
+def test_a_capabilities_404_does_not_fall_back(capsys):
+    """Only the well-known 404 means an old service; a missing caps door is a broken contract."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == WELL_KNOWN_LINK:
+            return httpx.Response(200, json=WELL_KNOWN)
+        return httpx.Response(404, json={})
+
+    code = run_crawl([URL], client=_client(handler))
     assert code == EXIT_PROTOCOL
     assert "answered 404" in capsys.readouterr().err
 
@@ -268,11 +294,27 @@ def test_a_retrieval_get_that_cannot_connect_is_a_transport_error():
             client.result("r1")
 
 
-def test_the_cli_sources_no_endpoint_table_of_its_own():
-    """Mutant killed: any literal route, not only a /vN/ or /.well-known/ one.
+#: The one admitted endpoint table: the documented defaults for a pre-discovery service.
+_FALLBACK_ROUTES = frozenset(
+    {"/v1/crawl", "/v1/crawl/{request_id}", "/v1/crawl/{request_id}/trace", "/health"}
+)
 
-    An assembled route (``"/" + "health"``) escapes this walk by construction:
-    it sees ``ast.Constant`` string literals only, never a concatenation's result.
+
+def test_the_fallback_contract_is_the_one_admitted_table():
+    """The admitted literals are the fallback contract's, not a second hand-kept table."""
+    assert {
+        DEFAULT_CONTRACT.crawl_path,
+        DEFAULT_CONTRACT.result_template,
+        DEFAULT_CONTRACT.trace_template,
+        DEFAULT_CONTRACT.health_path,
+    } == _FALLBACK_ROUTES
+
+
+def test_the_cli_sources_no_endpoint_table_of_its_own():
+    """Mutant killed: any NEW literal route beyond the documented fallback table.
+
+    The fallback table is the owner-recorded P2.6 decision (an old service keeps
+    working, loudly); an assembled route escapes this walk by construction.
     """
     package = Path(crawlutron_cli.__file__).parent
     sources = discovered_files(package, "*.py", include_content=True)
@@ -283,7 +325,9 @@ def test_the_cli_sources_no_endpoint_table_of_its_own():
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if node.value.startswith("/") and len(node.value) > 1:
                     literals.add(node.value)
-    assert literals == set(), f"CLI dials a hand-rolled route literal: {sorted(literals)}"
+    assert literals == _FALLBACK_ROUTES, (
+        f"route literals drifted: {sorted(literals)} != {sorted(_FALLBACK_ROUTES)}"
+    )
 
 
 def test_a_crawl_endpoint_that_is_not_rooted_refuses(capsys):

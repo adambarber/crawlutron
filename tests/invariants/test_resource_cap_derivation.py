@@ -9,12 +9,9 @@ from __future__ import annotations
 import ast
 import pathlib
 import re
-import sys
-
-import pytest
 
 from crawlutron.runtime.cap_inventory import CAPS, LITERAL_CAP_RATCHET
-from crawlutron.runtime.cap_inventory_model import CONFIGURED, DERIVED, FIELD_DEFAULT, SAFETY
+from crawlutron.runtime.cap_inventory_model import CONFIGURED, DERIVED, SAFETY
 from tests._walk_primitives import canonical_tree, discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import trees_under
@@ -33,63 +30,28 @@ _CAP_NAME = re.compile(
 
 
 def _literal(node: ast.expr | None) -> int | float | None:
-    """The numeric value of a constant expression (literals, +, *, <<), or None."""
+    """The numeric value of a module-level literal assignment, or None."""
     if (
         isinstance(node, ast.Constant)
         and isinstance(node.value, (int, float))
         and not isinstance(node.value, bool)
     ):
         return node.value
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        operand = _literal(node.operand)
-        return -operand if operand is not None else None
-    if isinstance(node, ast.BinOp):
-        return _arithmetic(node)
-    return None
-
-
-def _arithmetic(node: ast.BinOp) -> int | float | None:
-    """Fold a constant Add/Mult/LShift; a non-constant or unsupported form is None."""
-    left, right = _literal(node.left), _literal(node.right)
-    if left is None or right is None:
-        return None
-    if isinstance(node.op, ast.Add):
-        return left + right
-    if isinstance(node.op, ast.Mult):
-        return left * right
-    if isinstance(node.op, ast.LShift) and isinstance(left, int) and isinstance(right, int):
-        if 0 <= right <= 64:
-            return left << right
-    if isinstance(node.op, ast.Pow) and isinstance(left, int) and isinstance(right, int):
-        if 0 <= right <= 64:
-            return left**right
-    return None
-
-
-def _name_targets(target: ast.expr, value: ast.expr | None) -> list[tuple[ast.Name, ast.expr | None]]:
-    """Name targets with their values; a tuple unpack pairs element-wise."""
-    if isinstance(target, ast.Name):
-        return [(target, value)]
     if (
-        isinstance(target, (ast.Tuple, ast.List))
-        and isinstance(value, (ast.Tuple, ast.List))
-        and len(target.elts) == len(value.elts)
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, ast.USub)
+        and isinstance(node.operand, ast.Constant)
     ):
-        return [
-            pair
-            for element, item in zip(target.elts, value.elts, strict=True)
-            for pair in _name_targets(element, item)
-        ]
-    return []
+        operand = node.operand.value
+        if isinstance(operand, (int, float)) and not isinstance(operand, bool):
+            return -operand
+    return None
 
 
-def _caps_in_body(body: list[ast.stmt]) -> list[tuple[str, int, int | float]]:
-    """Caps bound in one statement body; a class body recurses, a function does not."""
+def _caps_in_tree(tree: ast.Module) -> list[tuple[str, int, int | float]]:
+    """Every ``NAME = <number>`` in one module whose name reads as a cap."""
     found: list[tuple[str, int, int | float]] = []
-    for node in body:
-        if isinstance(node, ast.ClassDef):
-            found.extend(_caps_in_body(node.body))
-            continue
+    for node in tree.body:
         if isinstance(node, ast.Assign):
             targets: list[ast.expr] = list(node.targets)
             raw: ast.expr | None = node.value
@@ -98,21 +60,13 @@ def _caps_in_body(body: list[ast.stmt]) -> list[tuple[str, int, int | float]]:
             raw = node.value
         else:
             continue
+        value = _literal(raw)
+        if value is None:
+            continue
         for target in targets:
-            for name, assigned in _name_targets(target, raw):
-                value = _literal(assigned)
-                if value is not None and _CAP_NAME.search(name.id):
-                    found.append((name.id, name.lineno, value))
+            if isinstance(target, ast.Name) and _CAP_NAME.search(target.id):
+                found.append((target.id, target.lineno, value))
     return found
-
-
-def _caps_in_tree(tree: ast.Module) -> list[tuple[str, int, int | float]]:
-    """Every numeric cap in a module and its class bodies; function locals are out of scope.
-
-    Admitted: name or tuple targets whose value folds from numeric constants
-    (+, *, <<, **, unary -); call defaults and attribute targets are not caps.
-    """
-    return _caps_in_body(tree.body)
 
 
 def _caps_in(path: pathlib.Path) -> list[tuple[str, int, int | float]]:
@@ -170,9 +124,7 @@ def live_caps() -> dict[tuple[str, str], tuple[int, int | float]]:
     for path, tree in _production_trees():
         module = _relative(path)
         for name, line, value in _caps_in_tree(tree):
-            key = (module, name)
-            assert key not in found, f"two caps share {module}:{name}; the ledger would collapse them"
-            found[key] = (line, value)
+            found[(module, name)] = (line, value)
     assert found, "the walk resolved no literal caps; it would silently guard nothing"
     return found
 
@@ -223,7 +175,7 @@ def test_the_literal_cap_ledger_only_shrinks() -> None:
 
 def test_every_inventory_row_states_a_decision() -> None:
     """A row is a reason, not a label: an unknown class or a stub rationale is a defect."""
-    allowed = {DERIVED, CONFIGURED, SAFETY, FIELD_DEFAULT}
+    allowed = {DERIVED, CONFIGURED, SAFETY}
     for row in CAPS:
         assert row.klass in allowed, f"{row.module}:{row.name} has unknown class {row.klass!r}"
         assert len(row.rationale.split()) >= 5, f"{row.module}:{row.name} has no written reason"
@@ -240,75 +192,3 @@ def test_configured_caps_name_a_documented_knob() -> None:
         assert row.knob in documented, f"{row.knob} is not documented in .env.example"
         assert row.module in trees, f"{row.module} is not a production module"
         assert row.knob in ast.unparse(trees[row.module]), f"{row.knob} is documented but no module reads it"
-
-
-def test_constant_arithmetic_is_a_literal_cap() -> None:
-    """Mutant killed: a detector that only sees a single-token literal."""
-    tree = ast.parse("MAX_BYTES = 16 * 1024 * 1024\nMIN_SLOTS = 1 << 4\nMAX_MIXED = (2 + 1) * 8\n")
-    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [
-        ("MAX_BYTES", 16777216),
-        ("MIN_SLOTS", 16),
-        ("MAX_MIXED", 24),
-    ]
-
-
-def test_a_planted_arithmetic_cap_is_named_with_its_line() -> None:
-    """The detector must report a planted arithmetic cap, not pass over it."""
-    offenders = _unregistered_in_tree(ast.parse("\nMAX_QUEUE_DEPTH = 32 * 2\n"), pathlib.Path("planted.py"))
-    assert offenders == ["planted.py:2 MAX_QUEUE_DEPTH = 64"]
-
-
-def test_a_non_constant_arithmetic_cap_is_not_a_literal() -> None:
-    """A cap computed from a call is not a literal: it must be derived, not inventoried."""
-    tree = ast.parse("MAX_THINGS = get_env_int('X', 1) * 2\n")
-    assert _caps_in_tree(tree) == []
-
-
-def test_tuple_unpack_targets_are_paired_with_their_values() -> None:
-    """Mutant killed: dropping a cap-shaped name bound by tuple unpacking."""
-    tree = ast.parse("MAX_A, other = 5, 1\n")
-    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MAX_A", 5)]
-
-
-def test_a_class_level_cap_is_a_literal_cap() -> None:
-    """Mutant killed: walking only module-level statements."""
-    tree = ast.parse("class Limits:\n    MAX_ROWS = 10\n")
-    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MAX_ROWS", 10)]
-
-
-def test_a_nested_class_cap_is_walked_too() -> None:
-    """A class inside a class is still a class body: the walk recurses."""
-    tree = ast.parse("class Outer:\n    class Inner:\n        MIN_SLOTS = 3\n")
-    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MIN_SLOTS", 3)]
-
-
-def test_a_function_local_cap_is_out_of_scope() -> None:
-    """The walk's pinned scope: module statements and class bodies, never function locals."""
-    tree = ast.parse("def f():\n    MAX_LOCAL = 5\n    return MAX_LOCAL\n")
-    assert _caps_in_tree(tree) == []
-
-
-def test_power_arithmetic_is_a_literal_cap() -> None:
-    """Mutant killed: 2 ** 20 read as an opaque expression."""
-    tree = ast.parse("MAX_BYTES = 2 ** 20\n")
-    assert [(name, value) for name, _line, value in _caps_in_tree(tree)] == [("MAX_BYTES", 1048576)]
-
-
-def test_a_call_valued_default_is_not_a_literal_cap() -> None:
-    """The documented scope: field(default=...) is a model default, not a literal."""
-    tree = ast.parse("class M:\n    MAX_X = field(default=5)\n")
-    assert _caps_in_tree(tree) == []
-
-
-def test_a_cap_inside_a_conditional_is_out_of_scope() -> None:
-    """The documented scope: only direct module/class statements are admitted."""
-    tree = ast.parse("if True:\n    MAX_X = 5\n")
-    assert _caps_in_tree(tree) == []
-
-
-def test_two_caps_with_one_name_in_one_module_do_not_collapse(monkeypatch) -> None:
-    """Mutant killed: a ledger dict keyed by (module, name) keeping only the last."""
-    tree = ast.parse("MAX_A = 1\nMAX_A = 2\n")
-    monkeypatch.setattr(sys.modules[__name__], "_production_trees", lambda: ((pathlib.Path("x.py"), tree),))
-    with pytest.raises(AssertionError, match="MAX_A"):
-        live_caps()

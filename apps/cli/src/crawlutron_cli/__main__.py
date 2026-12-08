@@ -21,7 +21,7 @@ from crawlutron.service.error_rendering import mask_urls_for_display, redact_url
 from .body import ServiceBody
 from .client import CrawlClient, CrawlClientError
 from .contract import ContractMismatch
-from .dispatch import looks_like_url, usage_error
+from .dispatch import crawl_url, looks_like_url, usage_error
 from .output import _BufferlessSinkError, write_bytes
 
 __all__ = ["main"]
@@ -75,9 +75,17 @@ def _print_help() -> None:
     _report(_HELP.encode("utf-8"))
 
 
+def _crawl_url_argument(token: str) -> str:
+    """The crawl positional: one shape rule shared with top-level dispatch."""
+    try:
+        return crawl_url(token)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def _crawl_args() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="crawlutron")
-    parser.add_argument("url", help="URL to crawl.")
+    parser.add_argument("url", type=_crawl_url_argument, help="URL to crawl (http(s)://host or host.tld).")
     _add_output_and_recursion_args(parser)
     _add_limit_args(parser)
     _add_strategy_extraction_args(parser)

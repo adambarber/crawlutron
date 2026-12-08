@@ -91,7 +91,7 @@ def test_port_gate_bites_stale_prose() -> None:
     ]
 
 
-def test_every_production_declaration_of_the_service_port_agrees() -> None:
+def test_the_sidecar_ingress_ports_are_the_service_port() -> None:
     """The sidecar's ingress bind and upstream ports are the service's one port."""
     from crawlutron.config.sidecar import SidecarConfig
 

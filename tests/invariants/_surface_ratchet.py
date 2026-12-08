@@ -36,8 +36,10 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # extract_baseline_entries/removed_entry_keys, the per-entry removal substrate.
     "packages/core/src/crawlutron/delta.py": (14, 7),
     # #1542: core owns the Docker lifecycle helper so the CLI never depends on the
-    # MCP package; #2080 RAISED this row to (16, 1) for the typed start refusals.
-    "packages/core/src/crawlutron/deployment.py": (16, 1),
+    # MCP package; #2080 splits it: errors, docker half and the up door are three modules.
+    "packages/core/src/crawlutron/deployment.py": (8, 1),
+    "packages/core/src/crawlutron/deployment_errors.py": (9, 0),
+    "packages/core/src/crawlutron/deployment_docker.py": (1, 1),
     # RAISED to (10, 8) by #314/F2: connection_data_version is the one PRAGMA read
     # chokepoint outside configure_store_connection, backing the table-trust digest.
     "packages/core/src/crawlutron/storage/sqlite_store.py": (11, 9),
@@ -185,8 +187,8 @@ DECLARED_SURFACE_RATCHET = {
     # #1649: the cap ledger and its row model are the two declared homes of the
     # derivation gate; surface is data (rows) plus the frozen literal ratchet.
     "packages/core/src/crawlutron/runtime/cap_inventory.py": (2, 0),
-    # #1649: the row type and the four decisions a cap can carry.
-    "packages/core/src/crawlutron/runtime/cap_inventory_model.py": (5, 0),
+    # #1649: the row type and the three decisions a cap can carry.
+    "packages/core/src/crawlutron/runtime/cap_inventory_model.py": (4, 0),
     # #664 raised 18,15 -> 19,16 (verify_admin_secret); #822 raised 21,18 -> 22,19
     # (operator_caller: the shared operator identity the keys door and resolver read).
     "packages/core/src/crawlutron/service/cache_sweep.py": (3, 2),
@@ -359,11 +361,11 @@ DECLARED_SURFACE_RATCHET = {
     # predicted. #1947 keeps the sink code and error class private: 10/2 unchanged.
     "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
     # The dispatch rule: the subcommand table and the URL/usage deciders; the
-    # host.tld shape check stays private beneath looks_like_url.
-    "apps/cli/src/crawlutron_cli/dispatch.py": (4, 3),
+    # host.tld shape check stays private beneath looks_like_url. #2080 adds crawl_url.
+    "apps/cli/src/crawlutron_cli/dispatch.py": (5, 4),
     # #2080: the discovery contract -- the bootstrap path, the typed refusal, the
-    # derived route value, and prove_contract, the one door that validates it.
-    "apps/cli/src/crawlutron_cli/contract.py": (3, 1),
+    # derived route value, the documented fallback, and prove_contract, its one door.
+    "apps/cli/src/crawlutron_cli/contract.py": (6, 1),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/body.py": (5, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),

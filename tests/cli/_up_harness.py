@@ -12,11 +12,15 @@ class FakeProc:
     def __init__(self, poll: int | None = None, polls: tuple[int | None, ...] | None = None) -> None:
         self._polls = list(polls) if polls is not None else None
         self._poll = poll
+        self.terminated = 0
 
     def poll(self) -> int | None:
         if self._polls:
             return self._polls.pop(0)
         return self._poll
+
+    def terminate(self) -> None:
+        self.terminated += 1
 
 
 class ScriptedSpawn:
@@ -24,12 +28,15 @@ class ScriptedSpawn:
 
     def __init__(self, poll: int | None = None, polls: tuple[int | None, ...] | None = None) -> None:
         self.argvs: list[list[str]] = []
+        self.procs: list[FakeProc] = []
         self._poll = poll
         self._polls = polls
 
     def __call__(self, argv: list[str]) -> FakeProc:
         self.argvs.append(list(argv))
-        return FakeProc(self._poll, self._polls)
+        proc = FakeProc(self._poll, self._polls)
+        self.procs.append(proc)
+        return proc
 
 
 class ScriptedRun:

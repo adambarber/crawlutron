@@ -27,6 +27,20 @@ def test_daemon_unreachable_error_is_distinct_from_image_absent():
     assert not issubclass(DockerBinaryMissing, ImageMissing)
 
 
+def test_a_hung_docker_subprocess_is_a_named_timeout(monkeypatch, capsys):
+    """A docker call that never returns is a typed refusal naming command and budget."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+
+    def hung(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(argv, float(str(kwargs["timeout"])))
+
+    monkeypatch.setattr("crawlutron.deployment.subprocess.run", hung)
+    code = run_up(["--tag", "1.2.3", "--yes"])
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    stderr = capsys.readouterr().err
+    assert "docker info timed out after 600s" in stderr, stderr
+
+
 def test_daemon_unreachable_never_pulls(capsys):
     """Mutant killed: treating any docker failure as image absence and pulling."""
     run = ScriptedRun({("docker", "info"): 1, ("docker", "image"): 1, ("docker", "pull"): 1})

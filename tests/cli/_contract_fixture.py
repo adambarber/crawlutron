@@ -1,7 +1,7 @@
 """The discovery documents a healthy service serves, plus a transport wrapper.
 
-Tests that are not about discovery inject ``CONTRACT`` so the CrawlClient never
-pays for a round trip; tests that exercise discovery itself serve the payloads.
+Both payloads come from the service's own builders, so the fixture cannot drift.
+Tests not about discovery inject ``CONTRACT`` and never pay for a round trip.
 """
 
 from __future__ import annotations
@@ -10,45 +10,36 @@ from collections.abc import Callable
 
 import httpx
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.discovery.links import WELL_KNOWN_LINK
-from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron_cli.contract import ServiceContract
+from crawlutron_rest.discovery.capabilities import capabilities_payload
+from crawlutron_rest.discovery.well_known import discovery_payload
 
-SERVICE = "crawlutron"
-VERSION = "0.6.0"
-SCHEMA_VERSION = "1"
-CAPABILITIES_PATH = "/v1/capabilities"
-CRAWL_PATH = "/v1/crawl"
-RESULT_TEMPLATE = "/v1/crawl/{request_id}"
-TRACE_TEMPLATE = "/v1/crawl/{request_id}/trace"
-HEALTH_PATH = "/health"
+_SETTINGS = CrawlerSettings()
 
-LINKS: dict[str, str] = {
-    "openapi": "/openapi.json",
-    "liveness": HEALTH_PATH,
-    "readiness": "/ready",
-    "capabilities": CAPABILITIES_PATH,
-    "result_retrieval": RESULT_TEMPLATE,
-    "trace": TRACE_TEMPLATE,
-}
+WELL_KNOWN = discovery_payload(_SETTINGS)
+CAPABILITIES = capabilities_payload(_SETTINGS)
+LINKS = WELL_KNOWN["links"]
+SERVICE = WELL_KNOWN["service"]
+VERSION = WELL_KNOWN["version"]
+SCHEMA_VERSION = WELL_KNOWN["policy_schema_version"]
+CAPABILITIES_PATH = LINKS["capabilities"]
+RESULT_TEMPLATE = LINKS["result_retrieval"]
+TRACE_TEMPLATE = LINKS["trace"]
+HEALTH_PATH = LINKS["liveness"]
 
-WELL_KNOWN: dict[str, object] = {
-    "service": SERVICE,
-    "version": VERSION,
-    "policy_schema_version": SCHEMA_VERSION,
-    "links": dict(LINKS),
-    "recommended_endpoints": ["GET /health", "POST /v1/crawl", "GET /v1/crawl/{request_id}"],
-    "description": "Policy-driven universal crawler execution service.",
-    "auth": {},
-    "is_operator_sealed": True,
-}
 
-CAPABILITIES: dict[str, object] = {
-    "service": SERVICE,
-    "version": VERSION,
-    "policy_schema_version": SCHEMA_VERSION,
-    "supported_extractions": [member.value for member in CrawlExtractionMethod],
-}
+def _advertised_crawl_path() -> str:
+    """The POST door whose terminal segment names the crawl operation."""
+    for endpoint in WELL_KNOWN["recommended_endpoints"]:
+        method, _, path = endpoint.partition(" ")
+        if method == "POST" and path.rstrip("/").endswith("/crawl"):
+            return path
+    raise AssertionError("the discovery payload advertises no POST crawl door")
+
+
+CRAWL_PATH = _advertised_crawl_path()
 
 CONTRACT = ServiceContract(
     crawl_path=CRAWL_PATH,

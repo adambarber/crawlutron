@@ -6,6 +6,7 @@ by name when the service does not offer what the CLI must dial.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from string import Formatter
 from urllib.parse import urlparse
@@ -19,7 +20,17 @@ from crawlutron.safety.json_safe import ParseRefused, parse_json
 
 from .body import DISCOVERY_MAX_DEPTH, BodyTooLarge, read_body
 
-__all__ = ["ContractMismatch", "ServiceContract", "prove_contract"]
+__all__ = [
+    "DEFAULT_CONTRACT",
+    "MIN_SUPPORTED_SERVICE_VERSION",
+    "ContractMismatch",
+    "DiscoveryMissing",
+    "ServiceContract",
+    "prove_contract",
+]
+
+#: The oldest service build the CLI's discovery contract was written against.
+MIN_SUPPORTED_SERVICE_VERSION = "0.6.0"
 
 #: Links the CLI dials (liveness, result retrieval, trace) plus the caps door.
 _REQUIRED_LINKS = ("liveness", "capabilities", "result_retrieval", "trace")
@@ -33,6 +44,10 @@ class ContractMismatch(Exception):
     """The service does not advertise a contract this CLI can dial."""
 
 
+class DiscoveryMissing(ContractMismatch):
+    """The service predates the discovery door (a 404): fall back loudly."""
+
+
 @dataclass(frozen=True)
 class ServiceContract:
     """Every route the CLI dials, as the service advertised them."""
@@ -43,11 +58,24 @@ class ServiceContract:
     health_path: str
 
 
+#: The documented routes an older service serves without a discovery record.
+DEFAULT_CONTRACT = ServiceContract(
+    crawl_path="/v1/crawl",
+    result_template="/v1/crawl/{request_id}",
+    trace_template="/v1/crawl/{request_id}/trace",
+    health_path="/health",
+)
+
+
 def _fetch(client: httpx.Client, base_url: str, path: str, label: str) -> dict[str, JsonValue]:
     """GET one discovery document, refusing a non-200 or a non-object body by name."""
     with client.stream("GET", f"{base_url}{path}") as response:
+        if response.status_code == 404:
+            raise DiscoveryMissing(f"GET {label} answered 404, not 200")
         if response.status_code != 200:
-            raise ContractMismatch(f"GET {label} answered {response.status_code}, not 200")
+            raise ContractMismatch(
+                f"GET {label} answered {response.status_code}, not 200; {_needs_service()}"
+            )
         try:
             body = read_body(response, label=f"GET {label}")
         except BodyTooLarge as exc:
@@ -65,7 +93,7 @@ def _links(well_known: dict[str, JsonValue]) -> dict[str, str]:
     """The advertised links, each required key pinned to a dialable rooted path."""
     links = well_known.get("links")
     if not isinstance(links, dict):
-        raise ContractMismatch(f"{WELL_KNOWN_LINK} does not advertise a links map")
+        raise ContractMismatch(f"{WELL_KNOWN_LINK} does not advertise a links map; {_needs_service()}")
     derived: dict[str, str] = {}
     for key in _REQUIRED_LINKS:
         value = links.get(key)
@@ -158,9 +186,28 @@ def _template(links: dict[str, str], key: str) -> str:
     return template
 
 
+def _needs_service() -> str:
+    """One line naming the contract this CLI reads and the oldest build that has it."""
+    return (
+        "this CLI needs a service advertising the crawler-service discovery contract "
+        f"(crawlutron >= {MIN_SUPPORTED_SERVICE_VERSION})"
+    )
+
+
 def prove_contract(client: httpx.Client, base_url: str) -> ServiceContract:
-    """Fetch and validate both discovery documents, deriving every dialed route."""
-    well_known = _fetch(client, base_url, WELL_KNOWN_LINK, WELL_KNOWN_LINK)
+    """Fetch and validate both discovery documents, deriving every dialed route.
+
+    A 404 for the well-known door means the service predates the contract: the
+    documented default routes are used, with a loud warning on stderr.
+    """
+    try:
+        well_known = _fetch(client, base_url, WELL_KNOWN_LINK, WELL_KNOWN_LINK)
+    except DiscoveryMissing:
+        sys.stderr.write(
+            f"warning: {WELL_KNOWN_LINK} is absent (service older than "
+            f"{MIN_SUPPORTED_SERVICE_VERSION}); using the documented default routes\n"
+        )
+        return DEFAULT_CONTRACT
     links = _links(well_known)
     caps_path = links["capabilities"]
     capabilities = _fetch(client, base_url, caps_path, caps_path)

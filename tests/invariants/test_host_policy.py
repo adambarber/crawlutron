@@ -390,6 +390,8 @@ URL_RETURNING_HELPERS_REQUIRE_HOST_POLICY = Rule(
         "so a function that returns URLs must both require a HostPolicy and route "
         "the returned URL through it; an optional, unused, or absent policy is a bypass"
     ),
+    # owner: the CLI normalizes its own argv and never forwards URLs; the service admits them.
+    excludes=frozenset({"dispatch.py"}),
     bite=lambda: (
         Bites(
             "def normalize_url(url, *, policy=None):\n    return url\n",

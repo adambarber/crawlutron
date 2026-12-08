@@ -6,37 +6,73 @@ A bare token crawls only when it parses as one; ambiguity is refused, never gues
 from __future__ import annotations
 
 from difflib import get_close_matches
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
-__all__ = ["SUBCOMMANDS", "closest_command", "looks_like_url", "usage_error"]
+__all__ = ["SUBCOMMANDS", "closest_command", "crawl_url", "looks_like_url", "usage_error"]
 
 #: The top-level subcommands `crawlutron` answers to; ``crawl`` is the explicit
 #: spelling of the bare-URL convenience.
 SUBCOMMANDS = ("crawl", "up", "service")
 
-#: Schemes a bare token may carry and still count as a crawl URL. Other schemes
-#: (ftp:, file:, javascript:) name other programs, so they refuse.
+#: Schemes a crawl URL may carry. Other schemes (ftp:, file:, javascript:) name
+#: other programs, so they refuse.
 _URL_SCHEMES = ("http", "https")
 
 
+def crawl_url(token: str) -> str:
+    """The URL the crawl door dials for ``token``, refusing anything else.
+
+    An explicit ``http(s)://host`` wins; a bare ``host.tld`` gets ``https://``.
+    Userinfo, whitespace, empty labels and non-http schemes refuse CLI-side.
+    """
+    if "@" in token:
+        raise ValueError("URLs carrying userinfo are refused; pass credentials with --key")
+    if any(char.isspace() for char in token):
+        raise ValueError(f"not a crawl URL: {token!r} contains whitespace")
+    if "://" in token:
+        parsed = urlparse(token)
+        if parsed.scheme.lower() not in _URL_SCHEMES or not parsed.hostname:
+            raise ValueError(f"not a crawl URL: {token!r}; pass http(s)://host")
+        _checked_port(parsed, token)
+        return token
+    if not _has_host_tld_shape(token):
+        raise ValueError(f"not a crawl URL: {token!r}; pass http(s)://host or a bare host.tld")
+    return f"https://{token}"
+
+
 def looks_like_url(token: str) -> bool:
-    """True when a bare token parses as a URL the crawl door accepts."""
-    parsed = urlparse(token)
-    if parsed.scheme.lower() in _URL_SCHEMES and parsed.netloc:
-        return True
-    if parsed.scheme:
+    """True when ``crawl_url`` would admit the token."""
+    try:
+        crawl_url(token)
+    except ValueError:
         return False
-    return _has_host_tld_shape(token)
+    return True
+
+
+def _checked_port(parsed: ParseResult, token: str) -> int | None:
+    """The token's port, refusing a non-numeric or non-positive one by name."""
+    try:
+        port = parsed.port
+    except ValueError:
+        raise ValueError(f"not a crawl URL: {token!r}; its port is not a number") from None
+    if port is not None and port < 1:
+        raise ValueError(f"not a crawl URL: {token!r}; its port is not positive")
+    return port
 
 
 def _has_host_tld_shape(token: str) -> bool:
-    """``host.tld`` shape, checked without the regex engine: at least two labels
-    separated by dots, the last alphabetic and two-plus characters, so an IPv4
-    literal or a version number never reads as a URL. Shape, not DNS, is checked.
+    """``host.tld[:port]`` shape: two-plus non-empty labels, an alphabetic TLD.
+
+    Shape, not DNS, is checked; an IPv4 literal or a version number never reads
+    as a URL because its last label is numeric or one character.
     """
-    body = token.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].lower()
-    labels = body.split(".")
-    if len(labels) < 2:
+    parsed = urlparse(f"https://{token}")
+    try:
+        _checked_port(parsed, token)
+    except ValueError:
+        return False
+    labels = (parsed.hostname or "").split(".")
+    if len(labels) < 2 or any(not label for label in labels):
         return False
     tld = labels[-1]
     return len(tld) >= 2 and tld.isalpha()

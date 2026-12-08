@@ -17,6 +17,18 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from crawlutron.console import Flag, console_parser
+from crawlutron.deployment_docker import run_docker
+from crawlutron.deployment_errors import (
+    DockerBinaryMissing,
+    DockerBuildContextMissing,
+    DockerCommandTimeout,
+    DockerDaemonUnreachable,
+    DockerStartError,
+    ImageMissing,
+    MalformedBaseUrl,
+    NativePortBusy,
+    ServiceEntrypointMissing,
+)
 from safe_url.address_class import is_loopback_bind
 
 __all__ = [
@@ -27,14 +39,6 @@ __all__ = [
     "EXIT_SUCCESS",
     "EXIT_USAGE",
     "EXIT_SERVER_OR_TRANSPORT",
-    "ImageMissing",
-    "DockerStartError",
-    "DockerBinaryMissing",
-    "DockerDaemonUnreachable",
-    "NativePortBusy",
-    "ServiceEntrypointMissing",
-    "DockerBuildContextMissing",
-    "MalformedBaseUrl",
     "run_up",
 ]
 
@@ -52,8 +56,8 @@ EXIT_SERVER_OR_TRANSPORT = 3
 #: Max seconds one curl /health attempt may spend; bounded by remaining time.
 _CURL_MAX_TIME = 2.0
 
-#: The docker inspect message that alone means "image absent, pull it".
-_NO_SUCH_IMAGE = "no such image"
+#: Wall budget for one docker command; a hang is a defect, never a wait.
+_RUN_TIMEOUT_SECONDS = 600.0
 
 #: ``crawlutron up``'s flags: the one console door, so this is data, not a second builder.
 _UP_FLAGS: tuple[Flag, ...] = (
@@ -74,46 +78,20 @@ _UP_FLAGS: tuple[Flag, ...] = (
 )
 
 
-class ImageMissing(Exception):
-    """The requested image:tag is not present locally."""
-
-
-class DockerStartError(Exception):
-    """``docker run`` failed."""
-
-
-class MalformedBaseUrl(Exception):
-    """``--base-url`` is not a URL the CLI can publish a port from."""
-
-
-class DockerBinaryMissing(Exception):
-    """The docker CLI is not on PATH, with docker intent (--build) declared."""
-
-
-class DockerDaemonUnreachable(Exception):
-    """docker is present but the daemon does not answer (dead socket, no VM)."""
-
-
-class NativePortBusy(Exception):
-    """Native start refused: something already answers the target /health."""
-
-
-class ServiceEntrypointMissing(Exception):
-    """Native start impossible: ``crawlutron-service`` is not on PATH."""
-
-
-class DockerBuildContextMissing(Exception):
-    """``--build`` cannot find apps/service/Dockerfile above the working directory."""
-
-
 class _StartedProc(Protocol):
     """The one liveness door run_up reads off a spawned service process."""
 
     def poll(self) -> int | None: ...
 
+    def terminate(self) -> None: ...
+
 
 def _default_run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, check=False)
+    """Run one docker/curl command under an explicit budget, naming a timeout."""
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=_RUN_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise DockerCommandTimeout(f"{' '.join(argv)} timed out after {_RUN_TIMEOUT_SECONDS:g}s") from error
 
 
 def _default_spawn(argv: list[str]) -> _StartedProc:
@@ -134,6 +112,17 @@ def _spawn_or_fail(
         raise DockerStartError(f"cannot start {argv[0]}: {error}") from error
 
 
+def _without_userinfo(base_url: str) -> str:
+    """The URL with any userinfo removed, so a refusal never echoes a credential."""
+    scheme, separator, rest = base_url.partition("://")
+    if not separator:
+        return base_url
+    authority, slash, tail = rest.partition("/")
+    if "@" in authority:
+        authority = authority.rsplit("@", 1)[1]
+    return f"{scheme}://{authority}{slash}{tail}"
+
+
 def _host_port(base_url: str) -> int:
     """Extract the host port from a base URL like ``http://127.0.0.1:8765``.
 
@@ -143,7 +132,7 @@ def _host_port(base_url: str) -> int:
     try:
         port = urlparse(base_url).port
     except ValueError as exc:
-        raise MalformedBaseUrl(f"malformed base URL {base_url!r}: {exc}") from exc
+        raise MalformedBaseUrl(f"malformed base URL {_without_userinfo(base_url)!r}: {exc}") from exc
     return port if port is not None else _SERVICE_PORT
 
 
@@ -155,65 +144,6 @@ def _base_origin(base_url: str, host_port: int) -> str:
         host = f"[{host}]"
     port = parsed.port if parsed.port is not None else host_port
     return f"{parsed.scheme or 'http'}://{host}:{port}"
-
-
-def _image_present(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> bool:
-    """True when the image is local; only a 'no such image' failure means absent."""
-    result = run(["docker", "image", "inspect", image_ref])
-    if result.returncode == 0:
-        return True
-    detail = (result.stderr or result.stdout or "").strip()
-    if _NO_SUCH_IMAGE in detail.lower():
-        return False
-    raise DockerDaemonUnreachable(f"docker image inspect failed for {image_ref}: {detail}")
-
-
-def _run_or_fail(
-    argv: list[str],
-    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
-    exc_cls: type[Exception],
-    message: str,
-) -> subprocess.CompletedProcess[str]:
-    """Run one docker command and raise the given exception on failure."""
-    result = run(argv)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        raise exc_cls(f"{message}: {detail}")
-    return result
-
-
-def _pull(image_ref: str, run: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> None:
-    _run_or_fail(
-        ["docker", "pull", image_ref],
-        run,
-        ImageMissing,
-        f"pull failed for {image_ref}",
-    )
-
-
-def _start_container(
-    image_ref: str,
-    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
-    host_port: int = _SERVICE_PORT,
-) -> str:
-    return (
-        _run_or_fail(
-            [
-                "docker",
-                "run",
-                "-d",
-                "-p",
-                f"127.0.0.1:{host_port}:{_SERVICE_PORT}",
-                # The image binds loopback by default; a published port needs 0.0.0.0 inside.
-                "-e",
-                "CRAWLUTRON_HOST=0.0.0.0",
-                image_ref,
-            ],
-            run,
-            DockerStartError,
-            f"docker run failed for {image_ref}",
-        )
-    ).stdout.strip()
 
 
 def _probe_health(
@@ -254,38 +184,6 @@ def _wait_for_health(
     return False
 
 
-def _confirm_pull(image_ref: str) -> bool:
-    """Ask once on stdin; return True only for an explicit ``y``."""
-    sys.stderr.write(f"image {image_ref} is not present locally; pull it now? [y/N] ")
-    sys.stderr.flush()
-    try:
-        line = sys.stdin.readline()
-    except (OSError, ValueError):
-        return False
-    return line.strip().lower() == "y"
-
-
-def _daemon_reachable(run: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> None:
-    """Raise DockerDaemonUnreachable when the daemon does not answer ``docker info``.
-
-    The probe is the discriminator: a dead daemon makes every docker command
-    fail identically, and only image absence may trigger a pull.
-    """
-    result = run(["docker", "info"])
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        raise DockerDaemonUnreachable(f"docker daemon unreachable: {detail}")
-
-
-def _find_build_context(start: Path | None) -> Path | None:
-    """The nearest ancestor holding apps/service/Dockerfile (the build context)."""
-    current = (start or Path.cwd()).resolve()
-    for candidate in (current, *current.parents):
-        if (candidate / "apps" / "service" / "Dockerfile").is_file():
-            return candidate
-    return None
-
-
 def _run_native(
     args: argparse.Namespace,
     host_port: int,
@@ -308,15 +206,22 @@ def _run_native(
     native_argv = [entrypoint, "--host", host, "--port", str(host_port)]
     sys.stdout.write(f"starting service natively: {' '.join(native_argv)}\n")
     proc = _spawn_or_fail(native_argv, spawn)
-    if args.no_wait_for_health:
+    started = False
+    try:
+        if args.no_wait_for_health:
+            started = True
+            return EXIT_SUCCESS
+        if not _wait_for_health(args.base_url, args.health_timeout, run, proc.poll):
+            raise DockerStartError(f"service at {args.base_url} did not become healthy")
+        exit_code = proc.poll()
+        if exit_code is not None:
+            raise DockerStartError(f"native service exited after answering /health (exit {exit_code})")
+        started = True
+        sys.stdout.write("service up and healthy\n")
         return EXIT_SUCCESS
-    if not _wait_for_health(args.base_url, args.health_timeout, run, proc.poll):
-        raise DockerStartError(f"service at {args.base_url} did not become healthy")
-    exit_code = proc.poll()
-    if exit_code is not None:
-        raise DockerStartError(f"native service exited after answering /health (exit {exit_code})")
-    sys.stdout.write("service up and healthy\n")
-    return EXIT_SUCCESS
+    finally:
+        if not started:
+            proc.terminate()
 
 
 def _invalid_up_argv(args: argparse.Namespace, docker_bin: str | None) -> int | None:
@@ -347,69 +252,6 @@ def _invalid_up_argv(args: argparse.Namespace, docker_bin: str | None) -> int | 
 def _docker_mode(args: argparse.Namespace, docker_bin: str | None) -> bool:
     """Docker is the door unless --no-docker, or no binary and no docker intent."""
     return not args.no_docker and (docker_bin is not None or args.build or args.pull)
-
-
-def _ensure_image(
-    image_ref: str,
-    args: argparse.Namespace,
-    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
-) -> bool:
-    """Pull only on absence; returns False when the operator declines the pull."""
-    if _image_present(image_ref, run):
-        return True
-    if not (args.yes or args.pull) and not _confirm_pull(image_ref):
-        return False
-    _pull(image_ref, run)
-    return True
-
-
-def _build_image(
-    image_ref: str,
-    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
-    cwd: Path | None,
-) -> None:
-    """Build the local image from the repository checkout, refusing outside one."""
-    context = _find_build_context(cwd)
-    if context is None:
-        raise DockerBuildContextMissing(
-            "cannot find apps/service/Dockerfile above the working directory; run from a repository checkout"
-        )
-    _run_or_fail(
-        [
-            "docker",
-            "build",
-            "-f",
-            str(context / "apps" / "service" / "Dockerfile"),
-            "-t",
-            image_ref,
-            str(context),
-        ],
-        run,
-        DockerStartError,
-        f"docker build failed for {image_ref}",
-    )
-
-
-def _run_docker(
-    args: argparse.Namespace,
-    docker_bin: str | None,
-    host_port: int,
-    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
-    cwd: Path | None,
-) -> str | None:
-    """Daemon, then image (pull/build), then start; returns the ref, None if declined."""
-    if docker_bin is None:
-        raise DockerBinaryMissing(
-            "docker is not on PATH (--build/--pull need it); install Docker or drop --build/--pull"
-        )
-    _daemon_reachable(run)
-    image_ref = f"{args.image}:{args.tag}"
-    if args.build:
-        _build_image(image_ref, run, cwd)
-    elif not _ensure_image(image_ref, args, run):
-        return None
-    _start_container(image_ref, run, host_port)
-    return image_ref
 
 
 def _report_started(
@@ -457,7 +299,7 @@ def run_up(
             if not args.no_docker and args.tag is not None:
                 sys.stderr.write("docker not found; starting natively (--image/--tag ignored)\n")
             return _run_native(args, host_port, run, spawn)
-        image_ref = _run_docker(args, docker_bin, host_port, run, cwd)
+        image_ref = run_docker(args, docker_bin, host_port, run, cwd, _SERVICE_PORT)
         if image_ref is None:
             return EXIT_USAGE
         return _report_started(args, run, image_ref)
@@ -466,6 +308,7 @@ def run_up(
         return EXIT_USAGE
     except (
         DockerDaemonUnreachable,
+        DockerCommandTimeout,
         NativePortBusy,
         ServiceEntrypointMissing,
         ImageMissing,

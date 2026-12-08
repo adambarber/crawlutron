@@ -21,7 +21,7 @@ class ParseRefused(Exception):
 
 #: One JSON byte cap, mirroring bounded_io's single-cap-per-input discipline: a
 #: hostile body is refused before it is parsed, never buffered in full.
-MAX_JSON_INPUT_BYTES = 4_194_304
+MAX_JSON_INPUT_BYTES = 4 * 1024 * 1024
 
 
 def _expected_name(expected: type | tuple[type, ...]) -> str:

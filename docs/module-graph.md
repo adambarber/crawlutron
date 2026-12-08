@@ -64,7 +64,10 @@ graph LR
     delta --> models_crawl_result
     delta --> models_unified_crawl_result
     deployment --> console
+    deployment --> deployment_docker
+    deployment --> deployment_errors
     deployment --> address_class
+    deployment_docker --> deployment_errors
     extraction_classify --> models_classification_evidence
     extraction_classify --> models_taxonomy
     extraction_classify --> safety_bounded_io
@@ -415,13 +418,9 @@ graph LR
     orchestration_strategy_chain --> transport_strategy_request
     orchestration_strategy_chain --> vocabulary_strategies
     orchestration_strategy_chain --> vocabulary_taxonomy
-    runtime_cap_inventory --> runtime_cap_inventory_class_rows
-    runtime_cap_inventory --> runtime_cap_inventory_member_safety_rows
     runtime_cap_inventory --> runtime_cap_inventory_model
     runtime_cap_inventory --> runtime_cap_inventory_resource_rows
     runtime_cap_inventory --> runtime_cap_inventory_safety_rows
-    runtime_cap_inventory_class_rows --> runtime_cap_inventory_model
-    runtime_cap_inventory_member_safety_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_resource_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
     runtime_capacity_sensing --> runtime_process_state

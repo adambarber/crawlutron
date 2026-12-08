@@ -165,14 +165,15 @@ def test_a_native_child_that_dies_after_answering_health_fails_the_start(monkeyp
     assert "exited after answering /health" in stderr, stderr
 
 
-def test_malformed_base_url_is_a_usage_refusal_naming_a_usable_url(monkeypatch, capsys):
+@pytest.mark.parametrize("base_url", ["http://::1:8765", "http://user:secret@127.0.0.1:bad"])
+def test_malformed_base_url_is_a_usage_refusal_naming_a_usable_url(monkeypatch, capsys, base_url):
     """Mutant killed: letting a ValueError/typed start error escape as a crash or code 3."""
     monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    argv = ["--no-docker", "--base-url", "http://::1:8765"]
-    code = run_up(argv, run=ScriptedRun(), spawn=ScriptedSpawn())
+    code = run_up(["--no-docker", "--base-url", base_url], run=ScriptedRun(), spawn=ScriptedSpawn())
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert "malformed base URL" in stderr and "http://127.0.0.1:8765" in stderr, stderr
+    assert "secret" not in stderr, "the refusal must never echo a credential"
 
 
 def test_a_missing_curl_binary_is_a_typed_transport_refusal(monkeypatch, capsys):
@@ -276,3 +277,38 @@ def test_a_non_loopback_native_bind_warns(monkeypatch, capsys, base_url, host, w
         assert "non-loopback" in stderr and host in stderr, stderr
     else:
         assert stderr == "", f"127.0.0.0/8 is loopback: {stderr}"
+
+
+def test_a_failed_health_wait_terminates_the_native_child(monkeypatch, capsys):
+    """An unconfirmed start must not leave the detached child holding the port."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
+    spawn = ScriptedSpawn()
+    code = run_up(
+        ["--no-docker", "--health-timeout", "0.01"], run=ScriptedRun(curl_codes=(1, 1)), spawn=spawn
+    )
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert spawn.procs[0].terminated == 1, "a child that never answered /health must be terminated"
+    assert "did not become healthy" in capsys.readouterr().err
+
+
+def test_a_confirmed_start_leaves_the_native_child_running(monkeypatch, capsys):
+    """Control: the healthy detached service is the product, so it is never terminated."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
+    spawn = ScriptedSpawn()
+    code = run_up(["--no-docker"], run=ScriptedRun(curl_codes=(1, 0)), spawn=spawn)
+    assert code == EXIT_SUCCESS
+    assert spawn.procs[0].terminated == 0
+    assert "service up and healthy" in capsys.readouterr().out
+
+
+def test_a_native_child_that_exits_before_health_confirm_is_terminated(monkeypatch, capsys):
+    """The exited child is still cleaned up, and its exit code is reported."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *a, **k: None)
+    spawn = ScriptedSpawn(polls=(None, 7))
+    run = ScriptedRun(curl_codes=(1, 1))
+    code = run_up(["--no-docker", "--health-timeout", "0.01"], run=run, spawn=spawn)
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert spawn.procs[0].terminated == 1

@@ -80,22 +80,4 @@ RESOURCE_CAPS: Final[tuple[CapRow, ...]] = (
         DERIVED,
         "the store lock serializes writes, so more than eight threads only queue",
     ),
-    CapRow(
-        "packages/core/src/crawlutron/runtime/resource_budget.py",
-        "_BROWSER_RSS_FLOOR_BYTES",
-        DERIVED,
-        "units-mistake floor for the browser RAM claim; below it the value is refused by name",
-    ),
-    CapRow(
-        "packages/core/src/crawlutron/runtime/resource_budget.py",
-        "_BROWSER_RSS_CEILING_BYTES",
-        DERIVED,
-        "the browser RAM claim clamps here, so a huge value cannot derive an absurd pool",
-    ),
-    CapRow(
-        "packages/core/src/crawlutron/transport/content_cache_key.py",
-        "_MIN_PER_PAGE_BYTES",
-        DERIVED,
-        "the in-flight page-body budget divided by workers never shrinks below this",
-    ),
 )

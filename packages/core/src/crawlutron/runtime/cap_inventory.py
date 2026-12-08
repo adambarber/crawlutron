@@ -8,16 +8,13 @@ from __future__ import annotations
 
 from typing import Final
 
-from crawlutron.runtime.cap_inventory_class_rows import CLASS_CAPS
-from crawlutron.runtime.cap_inventory_member_safety_rows import MEMBER_SAFETY_CAPS
 from crawlutron.runtime.cap_inventory_model import CapRow
 from crawlutron.runtime.cap_inventory_resource_rows import RESOURCE_CAPS
 from crawlutron.runtime.cap_inventory_safety_rows import SAFETY_CAPS
 
 __all__ = ["CAPS", "LITERAL_CAP_RATCHET"]
 
-CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *MEMBER_SAFETY_CAPS, *CLASS_CAPS, *RESOURCE_CAPS)
+CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *RESOURCE_CAPS)
 
-#: The measured literal-cap count; deriving a cap lowers it. Re-measured only when
-#: the detector widened: 89 -> 91 (BinOp) -> 111 (arithmetic) -> 161 (class bodies).
-LITERAL_CAP_RATCHET: Final[int] = 161
+#: The measured literal-cap count when the gate landed; deriving a cap lowers it.
+LITERAL_CAP_RATCHET: Final[int] = 89

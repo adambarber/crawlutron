@@ -13,6 +13,7 @@ import pytest
 
 from crawlutron_cli.__main__ import EXIT_SUCCESS, EXIT_USAGE, main
 from crawlutron_cli.client import CrawlClient
+from crawlutron_cli.dispatch import crawl_url
 
 URL = "https://example.com/page"
 
@@ -149,13 +150,74 @@ def test_scheme_without_host_is_not_a_url(monkeypatch, capsys):
 
 @pytest.mark.parametrize(
     "token",
-    ["10.0.0.1", "1.2", "version", "-x", "UP", "ftp://example.com/file", "https:", "keys"],
+    [
+        "10.0.0.1",
+        "1.2",
+        "version",
+        "-x",
+        "UP",
+        "ftp://example.com/file",
+        "https:",
+        "keys",
+        "@evil.com",
+        "exa mple.com",
+        "user@host.com",
+        "host..com",
+        "example.com:bad",
+    ],
 )
 def test_tokens_that_must_refuse_never_dial(monkeypatch, capsys, token):
     """Every refusal-bound token shape leaves the network untouched."""
     code, _stderr, requests = _refused([token], monkeypatch, capsys)
     assert code == EXIT_USAGE
     assert requests == []
+
+
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [
+        ("example.com", "https://example.com"),
+        ("example.com:8080", "https://example.com:8080"),
+        ("sub.example.co.uk:443/path?q=1", "https://sub.example.co.uk:443/path?q=1"),
+        ("http://example.com", "http://example.com"),
+        ("https://example.com:8080/x", "https://example.com:8080/x"),
+    ],
+)
+def test_admitted_tokens_normalize_to_a_dialable_url(token, expected):
+    """The one shape rule: scheme-bearing http(s) is kept, a bare host.tld gets https."""
+    assert crawl_url(token) == expected
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "@evil.com",
+        "exa mple.com",
+        "user@host.com",
+        "host..com",
+        "example.com:bad",
+        "example.com:99999",
+        "http://example.com:bad",
+        "ftp://example.com",
+        "https:",
+        "10.0.0.1",
+        "1.2",
+        "keys",
+        "example",
+        "mailto:x",
+    ],
+)
+def test_refused_tokens_raise_a_shape_error(token):
+    """Refusal is the shape rule's, not a downstream service 422."""
+    with pytest.raises(ValueError):
+        crawl_url(token)
+
+
+def test_a_userinfo_refusal_never_echoes_the_credential():
+    """The refusal names the rule, not the secret it was handed."""
+    with pytest.raises(ValueError) as caught:
+        crawl_url("http://user:secret@example.com")
+    assert "secret" not in str(caught.value)
 
 
 def test_help_still_prints_and_exits_successfully(capsys):

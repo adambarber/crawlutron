@@ -51,6 +51,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `decompress-bypass` | `pdf_pass.py` | excludes (basename-keyed) | reason at call site |
 | `fetch-fakes-come-from-the-sanctioned-builder` | `_fetch_doubles.py` | excludes (basename-keyed) | reason at call site |
 | `js-endpoints-filter-is-not-reinlined` | `validation.py` | excludes (basename-keyed) | reason at call site |
+| `url-returning-helpers-require-host-policy` | `dispatch.py` | excludes (basename-keyed) | reason at call site |
 | `no-hand-rolled-error-envelopes` | `error_rendering.py` | excludes (basename-keyed) | reason at call site |
 | `no-hand-rolled-error-envelopes` | `exceptions.py` | excludes (basename-keyed) | reason at call site |
 | `cache-envelope-is-built-by-one-owner` | `content_cache.py` | excludes (basename-keyed) | reason at call site |
