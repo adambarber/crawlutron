@@ -181,6 +181,9 @@ def test_tokens_that_must_refuse_never_dial(monkeypatch, capsys, token):
         ("sub.example.co.uk:443/path?q=1", "https://sub.example.co.uk:443/path?q=1"),
         ("http://example.com", "http://example.com"),
         ("https://example.com:8080/x", "https://example.com:8080/x"),
+        ("https://mastodon.social/@user", "https://mastodon.social/@user"),
+        ("https://example.com/?email=user@example.com", "https://example.com/?email=user@example.com"),
+        ("example.com/path@2x", "https://example.com/path@2x"),
     ],
 )
 def test_admitted_tokens_normalize_to_a_dialable_url(token, expected):
@@ -197,7 +200,13 @@ def test_admitted_tokens_normalize_to_a_dialable_url(token, expected):
         "host..com",
         "example.com:bad",
         "example.com:99999",
+        "example.com:0",
+        "http://",
         "http://example.com:bad",
+        "http://host..com",
+        "user@host.com",
+        "@evil.com",
+        "https://user:pass@host",
         "ftp://example.com",
         "https:",
         "10.0.0.1",
@@ -218,6 +227,16 @@ def test_a_userinfo_refusal_never_echoes_the_credential():
     with pytest.raises(ValueError) as caught:
         crawl_url("http://user:secret@example.com")
     assert "secret" not in str(caught.value)
+
+
+def test_authority_userinfo_refuses_while_a_path_at_is_admitted():
+    """The discriminator: '@' in the authority is userinfo; '@' in a path is not."""
+    with pytest.raises(ValueError, match="userinfo"):
+        crawl_url("https://user:pass@host.example")
+    assert crawl_url("https://host.example/@user") == "https://host.example/@user"
+    assert crawl_url("https://host.example/?email=user@example.com") == (
+        "https://host.example/?email=user@example.com"
+    )
 
 
 def test_help_still_prints_and_exits_successfully(capsys):

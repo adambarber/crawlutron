@@ -23,21 +23,20 @@ def crawl_url(token: str) -> str:
     """The URL the crawl door dials for ``token``, refusing anything else.
 
     An explicit ``http(s)://host`` wins; a bare ``host.tld`` gets ``https://``.
-    Userinfo, whitespace, empty labels and non-http schemes refuse CLI-side.
+    Authority userinfo, whitespace, empty labels and non-http schemes refuse.
     """
-    if "@" in token:
-        raise ValueError("URLs carrying userinfo are refused; pass credentials with --key")
     if any(char.isspace() for char in token):
-        raise ValueError(f"not a crawl URL: {token!r} contains whitespace")
-    if "://" in token:
-        parsed = urlparse(token)
-        if parsed.scheme.lower() not in _URL_SCHEMES or not parsed.hostname:
-            raise ValueError(f"not a crawl URL: {token!r}; pass http(s)://host")
-        _checked_port(parsed, token)
-        return token
-    if not _has_host_tld_shape(token):
+        raise ValueError("not a crawl URL: it contains whitespace")
+    explicit = "://" in token
+    parsed = urlparse(token if explicit else f"https://{token}")
+    if explicit and parsed.scheme.lower() not in _URL_SCHEMES:
+        raise ValueError(f"not a crawl URL: {token!r}; pass http(s)://host")
+    host = _checked_hostname(parsed, token)
+    _refuse_userinfo(parsed)
+    _checked_port(parsed, token)
+    if not explicit and not _has_host_tld_shape(host):
         raise ValueError(f"not a crawl URL: {token!r}; pass http(s)://host or a bare host.tld")
-    return f"https://{token}"
+    return token if explicit else f"https://{token}"
 
 
 def looks_like_url(token: str) -> bool:
@@ -47,6 +46,20 @@ def looks_like_url(token: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _checked_hostname(parsed: ParseResult, token: str) -> str:
+    """The token's host, refusing an absent host or an empty label."""
+    host = parsed.hostname or ""
+    if not host or any(not label for label in host.split(".")):
+        raise ValueError(f"not a crawl URL: {token!r}; its host is not a name")
+    return host
+
+
+def _refuse_userinfo(parsed: ParseResult) -> None:
+    """Refuse authority userinfo only: a path or query may carry an '@' freely."""
+    if parsed.username is not None:
+        raise ValueError("URLs carrying userinfo are refused; pass credentials with --key")
 
 
 def _checked_port(parsed: ParseResult, token: str) -> int | None:
@@ -60,22 +73,14 @@ def _checked_port(parsed: ParseResult, token: str) -> int | None:
     return port
 
 
-def _has_host_tld_shape(token: str) -> bool:
-    """``host.tld[:port]`` shape: two-plus non-empty labels, an alphabetic TLD.
+def _has_host_tld_shape(host: str) -> bool:
+    """``host.tld`` shape: two-plus labels, the last alphabetic and two-plus chars.
 
     Shape, not DNS, is checked; an IPv4 literal or a version number never reads
     as a URL because its last label is numeric or one character.
     """
-    parsed = urlparse(f"https://{token}")
-    try:
-        _checked_port(parsed, token)
-    except ValueError:
-        return False
-    labels = (parsed.hostname or "").split(".")
-    if len(labels) < 2 or any(not label for label in labels):
-        return False
-    tld = labels[-1]
-    return len(tld) >= 2 and tld.isalpha()
+    labels = host.split(".")
+    return len(labels) >= 2 and len(labels[-1]) >= 2 and labels[-1].isalpha()
 
 
 def closest_command(token: str) -> str | None:
