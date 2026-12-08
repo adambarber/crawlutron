@@ -37,6 +37,7 @@ SECRET_NAME_ROSTER = frozenset(
         "auth",
         "authorization",
         "session",
+        "cookie",
         "username",
         "key",
         "apikey",

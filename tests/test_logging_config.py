@@ -9,6 +9,7 @@ import datetime
 import json
 import logging
 import sys
+from dataclasses import fields
 
 import pytest
 
@@ -295,6 +296,88 @@ def test_plain_record_is_unchanged(service_sink):
         "error_detail": "bad",
         "service": "crawlutron",
     }
+
+
+# --- credential-named extras (#747): the shared opinion covers the declarations ---
+
+#: Every settings field declared secret (``repr=False`` is the declaration).
+_DECLARED_SECRET_FIELDS = [spec.name for spec in fields(CrawlerSettings) if not spec.repr]
+
+
+def test_the_settings_declare_credentials_for_the_coverage_pin():
+    """Guard the parametrization: an empty declaration list would collect zero tests."""
+    assert _DECLARED_SECRET_FIELDS, "no settings field is declared secret: the coverage pin is vacuous"
+
+
+@pytest.mark.parametrize("declared", _DECLARED_SECRET_FIELDS)
+def test_every_declared_credential_setting_is_masked_in_an_extra(service_sink, declared):
+    """The formatter's opinion covers every credential the settings declare.
+
+    The input roster is the settings declaration, the verdict the formatter's.
+    """
+    secret = f"sekret-{declared}"
+    logging.getLogger(_SINK_LOGGER).warning("declared", extra={declared: secret})
+
+    record = last_record(service_sink)
+    assert record[declared] == "[REDACTED]"
+    assert secret not in sink_text(service_sink)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["Authorization", "x-api-key", "X-Api-Key", "proxy-authorization", "set-cookie", "apiKey"],
+)
+def test_a_credential_header_spelling_is_masked_whatever_its_case_or_separator(service_sink, header):
+    """Case, hyphen, underscore, camel hump and prefix spellings all reach the one opinion."""
+    logging.getLogger(_SINK_LOGGER).warning("header", extra={header: "Bearer sekret-value"})
+
+    assert "sekret-value" not in sink_text(service_sink)
+
+
+def test_a_nested_credential_key_is_masked_at_every_depth(service_sink):
+    """A credential key inside dict-in-list-in-dict is masked, not only the top level."""
+    logging.getLogger(_SINK_LOGGER).warning(
+        "nested", extra={"request": {"headers": [{"authorization": "Bearer sekret-value"}]}}
+    )
+
+    assert "sekret-value" not in json.dumps(last_record(service_sink))
+
+
+def test_a_homoglyph_credential_key_is_masked(service_sink):
+    """A non-ASCII lookalike of a credential name masks too: fail-closed, never a slip."""
+    logging.getLogger(_SINK_LOGGER).warning("confusable", extra={"\u0430uthorization": "Bearer sekret-value"})
+
+    assert "sekret-value" not in sink_text(service_sink)
+
+
+def test_an_env_spelling_of_a_declared_credential_is_masked(service_sink):
+    """The operator's environment spelling of a declared credential masks as well."""
+    logging.getLogger(_SINK_LOGGER).warning("env", extra={"CRAWLUTRON_WEBHOOK_SECRET": "sekret-value"})
+
+    assert "sekret-value" not in sink_text(service_sink)
+
+
+def test_a_non_secret_name_containing_a_credential_word_keeps_its_value(service_sink):
+    """Matching is segment-exact, never a substring: tokenizer/monkey/keynote are data."""
+    logging.getLogger(_SINK_LOGGER).warning(
+        "benign", extra={"tokenizer": "bert-base", "monkey": "business", "keynote": "opening"}
+    )
+
+    record = last_record(service_sink)
+    assert record["tokenizer"] == "bert-base"
+    assert record["monkey"] == "business"
+    assert record["keynote"] == "opening"
+
+
+def test_a_non_secret_value_naming_a_credential_word_is_kept(service_sink):
+    """Redaction keys on the NAME, never the value: a credential word in data is data."""
+    logging.getLogger(_SINK_LOGGER).warning(
+        "benign", extra={"component": "tokenizer", "note": "the password was rotated"}
+    )
+
+    record = last_record(service_sink)
+    assert record["component"] == "tokenizer"
+    assert record["note"] == "the password was rotated"
 
 
 def test_logging_the_settings_object_never_renders_a_secret(service_sink):
