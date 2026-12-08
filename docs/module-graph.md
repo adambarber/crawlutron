@@ -586,14 +586,17 @@ graph LR
     service_job_frontier --> storage_job_store
     service_job_lifecycle --> runtime_process_state
     service_job_lifecycle --> service_webhooks
+    service_job_lifecycle --> url_redaction
     service_job_liveness --> service_job_lifecycle
     service_job_liveness --> storage_job_store
     service_job_liveness --> task_scope
+    service_job_liveness --> url_redaction
     service_job_recovery --> config_settings
     service_job_recovery --> runtime_logging_config
     service_job_recovery --> service_job_lifecycle
     service_job_recovery --> storage_job_store
     service_job_recovery --> storage_safe_db
+    service_job_recovery --> url_redaction
     service_job_runner --> admission_admission
     service_job_runner --> config_settings
     service_job_runner --> models_crawl_request
@@ -829,6 +832,7 @@ graph LR
     storage_job_store --> storage_sqlite_store
     storage_job_store --> host_policy
     storage_job_store --> normalized_url
+    storage_job_store --> url_redaction
     storage_job_store_accumulators --> models_json_value
     storage_job_store_accumulators --> safety_json_safe
     storage_job_store_accumulators --> storage_safe_db

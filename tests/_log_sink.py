@@ -49,3 +49,8 @@ def last_record(log_file: Path) -> dict[str, object]:
     parsed = records(log_file)
     assert parsed, "no record reached the JSONL sink"
     return parsed[-1]
+
+
+#: A hostile log-field value and its door-escaped form: CR/LF, ANSI, NUL.
+HOSTILE_FIELD = "job\r\nINJECTED ERROR\x1b[31m\x00tail"
+ESCAPED_FIELD = "job\\r\\nINJECTED ERROR\\x1b[31m\\x00tail"

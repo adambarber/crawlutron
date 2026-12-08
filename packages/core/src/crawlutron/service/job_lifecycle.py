@@ -7,6 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from crawlutron.runtime import process_state
+from safe_url.url_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -71,13 +72,13 @@ def _name_task_failures(tracked: list[tuple[str, asyncio.Task]]) -> None:
     """Retrieve and name every tracked task that ended with an exception."""
     for job_id, task in tracked:
         if task.done() and not task.cancelled() and task.exception() is not None:
-            logger.warning("job_runner_shutdown_task_error", extra={"job_id": job_id})
+            logger.warning("job_runner_shutdown_task_error", extra={"job_id": redact_urls_in_text(job_id)})
 
 
 def _name_abandoned(unsettled: list[tuple[str, asyncio.Task]]) -> None:
     """Name every task the settle bound gave up on; its row claim stays with it."""
     for job_id, _task in unsettled:
-        logger.warning("job_runner_shutdown_task_abandoned", extra={"job_id": job_id})
+        logger.warning("job_runner_shutdown_task_abandoned", extra={"job_id": redact_urls_in_text(job_id)})
 
 
 async def shutdown_job_runner(

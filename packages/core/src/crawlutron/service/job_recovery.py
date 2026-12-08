@@ -13,6 +13,7 @@ from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.service.job_lifecycle import start_tracked_task
 from crawlutron.storage.job_store import DEFAULT_JOB_CLAIM_SECONDS, JobKind, JobStatus, JobStore
 from crawlutron.storage.safe_db import StorageError
+from safe_url.url_redaction import redact_urls_in_text
 
 # The spawn seam is injected so this module never imports the runner; it
 # spawns a job the way ``crawlutron.service.job_runner.start_job`` does.
@@ -241,7 +242,7 @@ async def pause_for_recovery(job_store: JobStore, job_id: str, token: str, error
     except StorageError as exc:
         _logger.error(
             "job_runner_pause_failed job_id=%s error=%r",
-            job_id,
+            redact_urls_in_text(job_id),
             exc,
             extra={TRACEBACK: redact_traceback(exc)},
         )
@@ -250,6 +251,6 @@ async def pause_for_recovery(job_store: JobStore, job_id: str, token: str, error
     except StorageError as exc:
         _logger.error(
             "job_runner_claim_clear_failed job_id=%s",
-            job_id,
+            redact_urls_in_text(job_id),
             extra={TRACEBACK: redact_traceback(exc)},
         )
