@@ -353,10 +353,10 @@ async def test_a_runner_registered_in_the_grace_is_cancelled_when_no_budget_rema
 
 
 async def test_a_shutdown_recovery_pass_starts_no_runners(tmp_path, monkeypatch):
-    """A shutdown recovery pass starts nothing: the guard is module-wide.
+    """A shutdown recovery pass starts nothing and leaves the rows PENDING.
 
-    Mutation: drop the caller's guard -> _start_pending starts one runner and
-    this reds.
+    Mutation: drop _start_pending's shutdown refusal -> it starts one runner and
+    this reds (main's pass-record test reds on the stopped marker instead).
     """
     store = make_job_store(tmp_path)
     shutdown = asyncio.Event()
