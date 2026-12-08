@@ -403,9 +403,10 @@ def _hook(hook_id: str, stages: str | None = None, entry: str = _ENGINE_ENTRY) -
     return block + (f"        stages: {stages}\n" if stages is not None else "")
 
 
-def _config(tmp_path: Path, *hooks: str) -> Path:
+def _config(tmp_path: Path, *hooks: str, default_stages: str | None = None) -> Path:
     path = tmp_path / ".pre-commit-config.yaml"
-    path.write_text("repos:\n  - repo: local\n    hooks:\n" + "".join(hooks), encoding="utf-8")
+    head = f"default_stages: {default_stages}\n" if default_stages is not None else ""
+    path.write_text(head + "repos:\n  - repo: local\n    hooks:\n" + "".join(hooks), encoding="utf-8")
     return path
 
 
@@ -456,3 +457,32 @@ def test_the_live_commit_msg_gate_stays_out_of_the_fanout(
     config = _config(tmp_path, _hook("keep", "[pre-commit]"), _hook("citation", "[commit-msg]"))
     monkeypatch.setattr(gate_fanout, "CONFIG_PATH", config)
     assert "citation" not in gate_fanout._gate_argv()
+
+
+@pytest.mark.parametrize(
+    ("default_stages", "hook_stages", "runs"),
+    [
+        ("[pre-push]", None, False),
+        ("[pre-commit, pre-push]", None, True),
+        ("[pre-commit]", None, True),
+        ("[pre-push]", "[pre-commit]", True),
+        ("[pre-commit]", "[pre-push]", False),
+        ("[]", None, False),
+    ],
+)
+def test_the_top_level_default_stages_decide_a_stageless_hook(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    default_stages: str,
+    hook_stages: str | None,
+    runs: bool,
+) -> None:
+    """Kills the ignore-default_stages mutant: a stageless hook inherits the top-level stages."""
+    config = _config(
+        tmp_path,
+        _hook("keep", "[pre-commit]"),
+        _hook("probe", hook_stages),
+        default_stages=default_stages,
+    )
+    monkeypatch.setattr(gate_fanout, "CONFIG_PATH", config)
+    assert ("probe" in gate_fanout._gate_argv()) is runs
