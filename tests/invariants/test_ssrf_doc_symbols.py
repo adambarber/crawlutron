@@ -6,6 +6,7 @@ long after they were deleted, and cited live symbols at dead line numbers.
 
 from __future__ import annotations
 
+import inspect
 import io
 import pathlib
 import sys
@@ -76,15 +77,27 @@ def test_a_missing_file_citation_is_a_defect() -> None:
     assert any("no_such_module.py" in offender for offender in offenders), offenders
 
 
+def _middleware_span(symbol: str) -> tuple[int, int]:
+    """The live def span of one middleware symbol, so no citation literal goes stale."""
+    from crawlutron_rest.api import middleware
+
+    lines, start = inspect.getsourcelines(getattr(middleware, symbol))
+    return start, start + len(lines) - 1
+
+
 def test_a_dead_line_number_is_a_defect() -> None:
-    """The reviewer's evidence: middleware.py cites :22-41 while the def is at :71."""
-    offenders = defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:22-41`)\n")
-    assert any("reject_hostile_origin" in offender and "71" in offender for offender in offenders), offenders
+    """A span that misses the live def fires, naming the symbol and its true line."""
+    start, _end = _middleware_span("reject_hostile_origin")
+    offenders = defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:{start + 1000}-{start + 1010}`)\n")
+    assert any("reject_hostile_origin" in offender and str(start) in offender for offender in offenders), (
+        offenders
+    )
 
 
 def test_a_correct_line_number_is_spared() -> None:
-    """The clean half: a symbol cited at its def line must not fire."""
-    assert defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:71-90`)\n") == []
+    """The clean half: a symbol cited at its live def span must not fire."""
+    start, end = _middleware_span("reject_hostile_origin")
+    assert defects(f"`reject_hostile_origin` (`{_MIDDLEWARE}:{start}-{end}`)\n") == []
 
 
 def test_a_prose_span_past_the_file_end_is_a_defect() -> None:
