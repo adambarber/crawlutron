@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import configparser
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import TypeGuard
 
@@ -143,8 +144,15 @@ def _unmeasured_cause(name: str, text: str) -> str | None:
     return None
 
 
-def test_every_selected_test_file_has_a_duration_entry() -> None:
+def _skip_during_durations_refresh(request: pytest.FixtureRequest) -> None:
+    """A --store-durations session rewrites the file mid-run; a reading would race it."""
+    if request.config.getoption("store_durations", default=False):
+        pytest.skip("durations are being regenerated in this session")
+
+
+def test_every_selected_test_file_has_a_duration_entry(request: pytest.FixtureRequest) -> None:
     """A file with no entry runs at the average duration, silently unbalancing shards."""
+    _skip_during_durations_refresh(request)
     measured = {nodeid.split("::", 1)[0] for nodeid in _durations()}
     test_files = {
         path.relative_to(REPO_ROOT).as_posix()
@@ -173,13 +181,99 @@ def test_the_unmeasured_classifier_names_each_cause() -> None:
     assert "collects no tests" in (_unmeasured_cause("probe", fixture) or "")
 
 
-def test_no_duration_entry_names_a_deleted_test_file() -> None:
+def test_no_duration_entry_names_a_deleted_test_file(request: pytest.FixtureRequest) -> None:
     """Dead entries can only come from tests that no longer exist."""
+    _skip_during_durations_refresh(request)
     files = {nodeid.split("::", 1)[0] for nodeid in _durations()}
     dead = sorted(name for name in files if not (REPO_ROOT / name).is_file())
     assert not dead, f"prune with --clean-durations: {dead}"
 
 
-def test_the_durations_file_never_shrinks_below_its_pin() -> None:
+def test_the_durations_file_never_shrinks_below_its_pin(request: pytest.FixtureRequest) -> None:
     """The pin is lowered deliberately when a refresh legitimately drops entries."""
+    _skip_during_durations_refresh(request)
     assert len(_durations()) >= DURATIONS_FLOOR
+
+
+def _assert_gate_fails(
+    gate: Callable[[pytest.FixtureRequest], None],
+    request: pytest.FixtureRequest,
+    match: str,
+) -> str:
+    """The gate's failure text; a skip here is a failed pin, not a skipped one."""
+    try:
+        with pytest.raises(AssertionError, match=match) as caught:
+            gate(request)
+    except pytest.skip.Exception as skipped:
+        pytest.fail(f"the gate skipped outside a refresh: {skipped}")
+    return str(caught.value)
+
+
+def test_a_skipping_gate_is_a_failed_pin_not_a_skipped_one(request: pytest.FixtureRequest) -> None:
+    """An over-broad skip must red an ordinary pin, never quietly skip it."""
+
+    def gate(_request: pytest.FixtureRequest) -> None:
+        pytest.skip("an over-broad skip")
+
+    with pytest.raises(pytest.fail.Exception, match="skipped outside a refresh"):
+        _assert_gate_fails(gate, request, "never")
+
+
+def test_the_gate_still_fails_for_a_missing_entry_in_an_ordinary_run(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refresh skip must not turn a real gap green."""
+    monkeypatch.setattr(request.config.option, "store_durations", False)
+    victim = "tests/workflows/test_battery_shards.py"
+    entries = {nodeid: value for nodeid, value in _durations().items() if nodeid.split("::", 1)[0] != victim}
+    module = request.module
+    assert module is not None
+    monkeypatch.setattr(module, "_durations", lambda: entries)
+    assert victim in _assert_gate_fails(
+        test_every_selected_test_file_has_a_duration_entry, request, "--store-durations"
+    )
+
+
+def test_the_dead_entry_gate_still_fails_in_an_ordinary_run(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dead entry is still named outside a refresh."""
+    monkeypatch.setattr(request.config.option, "store_durations", False)
+    entries = _durations() | {"tests/__deleted_probe__.py::test_gone": 1.0}
+    module = request.module
+    assert module is not None
+    monkeypatch.setattr(module, "_durations", lambda: entries)
+    assert "tests/__deleted_probe__.py" in _assert_gate_fails(
+        test_no_duration_entry_names_a_deleted_test_file, request, "prune with --clean-durations"
+    )
+
+
+def test_the_floor_pin_still_fails_in_an_ordinary_run(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shrunk file is still refused outside a refresh."""
+    monkeypatch.setattr(request.config.option, "store_durations", False)
+    entries = dict(list(_durations().items())[:1])
+    module = request.module
+    assert module is not None
+    monkeypatch.setattr(module, "_durations", lambda: entries)
+    _assert_gate_fails(test_the_durations_file_never_shrinks_below_its_pin, request, str(DURATIONS_FLOOR))
+
+
+_DURATIONS_READERS = (
+    test_every_selected_test_file_has_a_duration_entry,
+    test_no_duration_entry_names_a_deleted_test_file,
+    test_the_durations_file_never_shrinks_below_its_pin,
+)
+
+
+@pytest.mark.parametrize("gate", _DURATIONS_READERS, ids=lambda gate: gate.__name__)
+def test_each_durations_reader_skips_while_the_refresh_rewrites_the_file(
+    gate: Callable[[pytest.FixtureRequest], None],
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A named skip, not a pass: a plain green cannot satisfy this."""
+    monkeypatch.setattr(request.config.option, "store_durations", True)
+    with pytest.raises(pytest.skip.Exception, match="durations are being regenerated in this session"):
+        gate(request)
