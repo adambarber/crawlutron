@@ -596,6 +596,7 @@ graph LR
     service_job_recovery --> service_job_lifecycle
     service_job_recovery --> storage_job_store
     service_job_recovery --> storage_safe_db
+    service_job_recovery --> url_redaction
     service_job_runner --> admission_admission
     service_job_runner --> config_settings
     service_job_runner --> models_crawl_request

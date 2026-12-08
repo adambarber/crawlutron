@@ -1,7 +1,7 @@
 """Bare names in logging extras reach the record raw: require the log door (#2126).
 
-The equality roster below fails on a new raw site and on a stale row; attribute and
-call values are out of scope because this rule cannot know their type.
+The roster equality fails on a new raw site and on a stale row; a 1-for-1 swap of
+two rows in one module nets zero (known limit). Attribute and call values are out of scope.
 """
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ import pathlib
 from collections import Counter
 
 from tests._walk_primitives import canonical_tree, scanned_files
-from tests.chokepoint_paths import REPO_ROOT, TESTS_DIR
+from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import get_test_roots
 
 #: The one log-text door: escapes every line boundary and masks URL secrets.
 DOOR = "redact_urls_in_text"
@@ -126,6 +127,15 @@ EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
 
 Offender = tuple[str, str, str]
 
+#: Every declared test home (flat ``tests`` plus each member's ``tests``), resolved.
+_TEST_HOMES = tuple((REPO_ROOT / root).resolve() for root in get_test_roots())
+
+
+def _in_a_test_home(path: pathlib.Path) -> bool:
+    """True for any declared test home, not only the flat ``tests/`` tree."""
+    resolved = path.resolve()
+    return any(home == resolved or home in resolved.parents for home in _TEST_HOMES)
+
 
 def _key_text(key: ast.AST | None) -> str:
     """One extra key as text: a string literal's value, else its source form."""
@@ -150,8 +160,8 @@ def _bare_names(value: ast.AST) -> list[tuple[str, str]]:
 
 
 def _module_offenders(path: pathlib.Path, base: pathlib.Path = REPO_ROOT) -> list[Offender]:
-    """Bare names in every ``extra=`` literal of one module, excluding the flat test tree."""
-    if TESTS_DIR.resolve() in path.resolve().parents:
+    """Bare names in every ``extra=`` literal of one module, test homes excluded."""
+    if _in_a_test_home(path):
         return []
     module = path.resolve().relative_to(base.resolve()).as_posix()
     found: list[Offender] = []
@@ -191,6 +201,11 @@ def test_every_bare_name_extra_goes_through_the_log_door() -> None:
     """The roster is exact in both directions: a new raw site reds, a stale row reds."""
     drift = _roster_drift(_offenders(), _rostered())
     assert drift is None, f"wrap the value in {DOOR} or fix the table: {drift}"
+
+
+def test_every_roster_row_carries_a_reason() -> None:
+    """An exemption without a reason is an unread decision, not a named surface."""
+    assert all(reason.strip() for _module, _key, _name, reason in EXEMPTIONS)
 
 
 def test_the_detector_bites_on_a_raw_name_and_quiets_on_the_door(tmp_path: pathlib.Path) -> None:
