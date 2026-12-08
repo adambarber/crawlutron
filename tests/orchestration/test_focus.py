@@ -98,15 +98,25 @@ def test_from_description_casefolds_dedupes_and_keeps_first_seen_order() -> None
     assert FocusQuery.from_description("Beta alpha BETA Alpha gamma").terms == ("beta", "alpha", "gamma")
 
 
-@pytest.mark.parametrize("description", ["", "   ", "\t\n"])
+@pytest.mark.parametrize("description", ["", "   ", "\t\n", "!!!", " -- "])
 def test_an_empty_description_is_refused_not_read_as_absent_focus(description: str) -> None:
     """No focus is a legitimate state; an explicitly empty description is a caller bug."""
     with pytest.raises(ValueError, match="focus description is empty"):
         FocusQuery.from_description(description)
 
 
-def test_min_score_defaults_to_no_cutoff() -> None:
-    assert FocusQuery.from_description("python").min_score == 0.0
+def test_a_punctuated_term_matches_like_its_token() -> None:
+    """The query and the fields share ONE tokenizer, so 'python!' is not a dead term."""
+    candidate = _candidate("http://a/", anchor="python")
+    plain = _SCORER.score(FocusQuery.from_description("python"), candidate)
+    assert FocusQuery.from_description("Python, python!").terms == ("python",)
+    assert _SCORER.score(FocusQuery.from_description("python!"), candidate) == plain
+
+
+def test_the_focus_models_declare_only_consumed_fields() -> None:
+    """A declared field no slice reads is a silent no-op; re-add each with its reader."""
+    assert not hasattr(FocusQuery.from_description("python"), "min_score")
+    assert not hasattr(FocusCandidate(url=canonical("http://a/"), depth=0), "parent_score")
 
 
 def test_a_later_inserted_higher_relevance_candidate_is_selected_first() -> None:

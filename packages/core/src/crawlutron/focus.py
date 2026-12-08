@@ -34,7 +34,6 @@ class FocusCandidate:
     url: NormalizedUrl
     depth: int
     anchor_text: str = ""
-    parent_score: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,15 +41,14 @@ class FocusQuery:
     """Caller focus terms, normalised once at the model edge."""
 
     terms: tuple[str, ...]
-    min_score: float = 0.0
 
     @classmethod
     def from_description(cls, description: str) -> FocusQuery:
-        """Casefold, split, dedupe in first-seen order; an empty description is refused."""
+        """Tokenize like the fields, dedupe in first-seen order; an empty description is refused."""
         terms: list[str] = []
         seen: set[str] = set()
-        for part in description.casefold().split():
-            if part and part not in seen:
+        for part in _tokens(description):
+            if part not in seen:
                 seen.add(part)
                 terms.append(part)
         if not terms:
