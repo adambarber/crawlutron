@@ -154,9 +154,61 @@ def test_a_published_index_listing_exactly_both_platforms_publishes(
     creates = docker.matching("manifest", "create")
     assert len(creates) == len(image._image_tags(_VERSION, "owner"))
     assert version_ref in creates[0]
+    manifest = load_script("image_manifest")
     for platform in image.PLATFORMS:
-        assert image._arch_reference(version_ref, platform) in creates[0]
+        assert manifest._arch_reference(version_ref, platform) in creates[0]
     assert recorded == [f"sha256:{'a' * 64} {image._sbom_path('linux/amd64').name}"]
+
+
+def test_each_index_assembles_sources_from_its_own_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two registries: every index lists source images from its own registry only.
+
+    Every assembled source is pushed, and tagged from its own platform's local image,
+    so a skipped push or a swapped pairing cannot hide behind a correct create.
+    """
+    image = load_script("image")
+    docker = _Docker()
+    monkeypatch.setattr(image, "_run", docker)
+    targets = (
+        "ghcr.io/owner/crawlutron:0.5.2",
+        "docker.io/hub-user/crawlutron:0.5.2",
+    )
+    local = {platform: image._local_image(_VERSION, platform) for platform in PLATFORMS}
+
+    image._publish(targets, local)
+
+    creates = docker.matching("manifest", "create")
+    assert len(creates) == len(targets)
+    manifest = load_script("image_manifest")
+    for command, target in zip(creates, targets, strict=True):
+        sources = command[command.index("--amend") + 2 :]
+        assert sources == [manifest._arch_reference(target, platform) for platform in PLATFORMS]
+    pushed = [command[-1] for command in docker.matching("docker", "push") if command[1] == "push"]
+    assert sorted(pushed) == sorted(
+        source for target in targets for source in manifest._manifest_sources(target, PLATFORMS)
+    )
+    tagged = sorted(tuple(command[2:4]) for command in docker.commands if command[1] == "tag")
+    assert tagged == sorted(
+        (local[platform], manifest._arch_reference(target, platform))
+        for target in targets
+        for platform in PLATFORMS
+    )
+
+
+def test_two_tags_of_one_registry_do_not_share_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The :latest index names its own staging refs, never the version tag's."""
+    image = load_script("image")
+    docker = _Docker()
+    monkeypatch.setattr(image, "_run", docker)
+    targets = ("ghcr.io/owner/crawlutron:0.5.2", "ghcr.io/owner/crawlutron:latest")
+    local = {platform: image._local_image(_VERSION, platform) for platform in PLATFORMS}
+
+    image._publish(targets, local)
+
+    creates = docker.matching("manifest", "create")
+    version_sources = creates[0][creates[0].index("--amend") + 2 :]
+    latest_sources = creates[1][creates[1].index("--amend") + 2 :]
+    assert set(version_sources).isdisjoint(latest_sources)
 
 
 def test_every_registry_push_precedes_the_first_manifest_and_smoke(
@@ -223,6 +275,22 @@ def test_a_sbom_is_generated_for_every_platform(monkeypatch: pytest.MonkeyPatch,
     assert {Path(path).name for _, path in sbommed} == {
         f"crawlutron-sbom-{platform.split('/')[1]}.cdx.json" for platform in image.PLATFORMS
     }
+
+
+class TestManifestSources:
+    """_manifest_sources: an index sources its platforms from its own registry."""
+
+    def test_every_source_shares_the_targets_registry(self) -> None:
+        manifest = load_script("image_manifest")
+        for target in ("ghcr.io/owner/crawlutron:0.5.2", "docker.io/hub-user/crawlutron:latest"):
+            sources = manifest._manifest_sources(target, PLATFORMS)
+            assert {source.split("/")[0] for source in sources} == {target.split("/")[0]}
+
+    def test_two_targets_produce_two_disjoint_source_sets(self) -> None:
+        manifest = load_script("image_manifest")
+        ghcr = manifest._manifest_sources("ghcr.io/owner/crawlutron:0.5.2", PLATFORMS)
+        hub = manifest._manifest_sources("docker.io/hub-user/crawlutron:0.5.2", PLATFORMS)
+        assert set(ghcr).isdisjoint(hub)
 
 
 class TestManifestPlatforms:
