@@ -251,7 +251,13 @@ def test_without_userinfo_strips_only_the_authority(text, expected):
         ("user:secret @host", "[REDACTED]@host"),
         ("user:sec ret @host", "[REDACTED]@host"),
         ("user:secret  @host", "[REDACTED]@host"),
+        ("user:secret: @host.com", "[REDACTED]@host.com"),
+        ("user:secret:\t@host", "[REDACTED]@host"),
+        ("user:secret:\u00a0@host", "[REDACTED]@host"),
+        ("@evil.com", "[REDACTED]@evil.com"),
+        ("@user", "@user"),
         ("note: @user", "note: @user"),
+        ("note: user@example.com", "[REDACTED]@example.com"),
         ("http://host/@user", "http://host/@user"),
     ],
 )

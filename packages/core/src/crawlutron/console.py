@@ -66,7 +66,10 @@ class SafeArgumentParser(argparse.ArgumentParser):
 
 
 def masked_text(text: str) -> str:
-    """Mask authority userinfo in every span; whitespace runs and punctuation stay."""
+    """Mask authority userinfo in every span; whitespace runs and punctuation stay.
+
+    Over-masking a diagnostic is accepted: a credential must never survive.
+    """
     masked = text
     shift = 0
     for at in [index for index, character in enumerate(text) if character == "@"]:
@@ -103,9 +106,9 @@ def _authority_span(text: str) -> tuple[int, int]:
 def _mask_start(text: str, at: int) -> int | None:
     """Where masking begins for the '@' at ``at``, or None when it is not userinfo."""
     span = _span_start(text, at)
-    colon = text.rfind(":", span, at)
-    if colon >= 0 and text[colon + 1 : at].strip():
-        return max(_word_start(text, colon), span)
+    for colon in range(at - 1, span - 1, -1):
+        if text[colon] == ":" and text[colon + 1 : at].strip():
+            return max(_word_start(text, colon), span)
     word = max(_word_start(text, at), span)
     if word < at:
         return word
