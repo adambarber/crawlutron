@@ -141,6 +141,16 @@ def ci_coverage_single_artifact(workflow: Workflow, job: Job) -> Iterator[Findin
             job.line,
             f"{workflow.path}:{job.line}: coverage job must emit exactly one artifact",
         )
+        return
+    if str(artifacts[0].if_ or "") != "${{ !cancelled() }}":
+        yield Finding(
+            RuleId.CI_COVERAGE_SINGLE_ARTIFACT.value,
+            workflow.stem,
+            job.key,
+            artifacts[0].line,
+            f"{workflow.path}:{artifacts[0].line}: the coverage report artifact upload must run on "
+            "!cancelled(), not always()",
+        )
 
 
 def _argv(run: str) -> list[str]:
@@ -162,12 +172,18 @@ def _module_sites(argv: list[str], module: str) -> list[int]:
     ]
 
 
-_SWALLOWING = ("||", ";", "|", "&")
+_OPERATOR_PREFIXES = ("|", "&", ";")
 
 
 def _keeps_exit_code(tail: list[str]) -> bool:
-    """The door's exit code survives unless a help flag or shell operator follows it."""
-    return "--help" not in tail and not set(_SWALLOWING) & set(tail)
+    """The door's exit code survives unless a help flag or shell operator follows it.
+
+    Prefix matching catches glued operators (`|cat`, `&true`); `&&` stays accepted
+    because `door && next` preserves the exit code -- that is the heuristic's limit.
+    """
+    if "--help" in tail:
+        return False
+    return not any(token != "&&" and token.startswith(_OPERATOR_PREFIXES) for token in tail)
 
 
 def _gate_modules(argv: list[str]) -> set[str]:

@@ -272,6 +272,19 @@ def _ci_coverage() -> Job:
             ),
         ),
         (
+            ci_coverage_single_artifact,
+            _ci_coverage().model_copy(
+                update={
+                    "steps": tuple(
+                        step.model_copy(update={"if_": "${{ always() }}"})
+                        if step.uses and "upload-artifact" in step.uses
+                        else step
+                        for step in _ci_coverage().steps
+                    )
+                }
+            ),
+        ),
+        (
             ci_gate_jobs_start_from_prepare,
             _job_from("ci", "ruff").model_copy(
                 update={

@@ -183,3 +183,23 @@ _COVERAGE_FLOOR_BITES = (
 @pytest.mark.parametrize(("rule", "broken", "hint"), _COVERAGE_FLOOR_BITES)
 def test_the_coverage_floor_rule_names_each_breach(rule, broken: Job, hint: str) -> None:
     assert_rule_names_the_injected_violation(rule, broken, hint)
+
+
+_REFUSED_OPERATORS = (
+    " | tee /dev/null",
+    " &",
+    " || true",
+    "; true",
+    " ||true",
+    " |cat",
+    " &true",
+)
+
+
+@pytest.mark.parametrize("operator", _REFUSED_OPERATORS)
+def test_a_door_that_can_swallow_its_failure_is_refused(operator: str) -> None:
+    """Every operator that can hide a floor breach reds, spaced or glued."""
+    broken = _append_to_run("scripts.coverage_gate", operator)
+    findings = list(ci_coverage_floors_enforced(workflow("ci"), broken))
+    assert findings
+    assert "does not enforce" in findings[0].message
