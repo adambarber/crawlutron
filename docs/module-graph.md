@@ -605,6 +605,7 @@ graph LR
     service_job_runner --> normalized_url
     service_job_runner --> url_redaction
     service_job_runner_lease --> storage_ids
+    service_job_runner_state --> service_job_lifecycle
     service_job_runner_state --> service_job_liveness
     service_job_runner_state --> storage_job_store
     service_main_helpers --> delta

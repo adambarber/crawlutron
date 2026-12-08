@@ -37,8 +37,10 @@ from crawlutron.service.job_lifecycle import (
 )
 from crawlutron.service.job_liveness import (
     claim_for_resume,
+    hand_back_claim,
     predecessor_still_running,
     retire_predecessor,
+    return_claim,
     revert_to_paused,
 )
 from crawlutron.service.job_recovery import (
@@ -431,16 +433,7 @@ async def resume_job(
         except BaseException:
             # A caller cancelled mid-retire gets its claim back as PAUSED rather
             # than leaving a RUNNING row whose runner never started.
-            try:
-                await revert_to_paused(job_store, job_id, token)
-            except Exception as revert_failure:
-                logger.warning(
-                    "resume_paused_revert_failed",
-                    extra={
-                        "job_id": job_id.replace("\n", "?").replace("\r", "?"),
-                        "error": redact_urls_in_text(str(revert_failure)),
-                    },
-                )
+            await return_claim(lambda: hand_back_claim(job_store, job_id, token, JobStatus.PAUSED), job_id)
             raise
     start_job(
         job_id,
