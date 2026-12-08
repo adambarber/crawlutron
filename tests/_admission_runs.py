@@ -145,6 +145,7 @@ def _minimum_admission_state(frontier, *, batch_pages: int):
             "visited": set(),
             "ramp": 4.0,
             "page_count": 0,
+            "priority": None,
         },
     )()
 

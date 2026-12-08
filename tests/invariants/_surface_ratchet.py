@@ -225,7 +225,8 @@ DECLARED_SURFACE_RATCHET = {
     "packages/rest/src/crawlutron_rest/discovery/health.py": (1, 1),
     "packages/rest/src/crawlutron_rest/api/router_identity.py": (1, 1),
     "packages/rest/src/crawlutron_rest/api/identity_router.py": (5, 3),
-    "packages/core/src/crawlutron/service/job_runner.py": (15, 12),
+    # #552 slice 0: the frontier-to-batch stack moved to job_frontier.py at the file ceiling.
+    "packages/core/src/crawlutron/service/job_runner.py": (11, 9),
     # #1224 extraction: absorb_batch is the one public symbol + entry point.
     "packages/core/src/crawlutron/service/job_batch.py": (1, 1),
     "packages/rest/src/crawlutron_rest/api/jobs_router.py": (6, 5),
@@ -304,6 +305,12 @@ DECLARED_SURFACE_RATCHET = {
     # shared by the recursive frontier and the sync batch so neither invents a verdict.
     "packages/core/src/crawlutron/orchestration/admission_stall.py": (7, 5),
     "packages/core/src/crawlutron/orchestration/recursive.py": (9, 6),
+    # #552 slice 0: the focus model and its selector; entry points are
+    # FocusQuery.from_description, LexicalPriority.score and select_priority_batch.
+    "packages/core/src/crawlutron/focus.py": (4, 3),
+    # #552 slice 0: the frontier-to-engine-batch seam split off job_runner at the file
+    # ceiling; every exported name is an entry point except the batch-size constant.
+    "packages/core/src/crawlutron/service/job_frontier.py": (4, 3),
     "packages/core/src/crawlutron/orchestration/request_pipeline.py": (5, 3),
     # #1023: the one injected admission governor; a future coordinator swaps in here.
     "packages/core/src/crawlutron/orchestration/resource_governor.py": (4, 4),

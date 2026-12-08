@@ -123,7 +123,7 @@ unit 8's kernel/seam conflation: it is the **seam's** crawl-side stall detector
 that consumes `(CrawlState).page_count`; the kernel keeps no caller-output
 visibility (see 4.4), and the crawl-stall detector seam is not 9.6's
 decision-identity seam-parity. R8-B3 states the batch-synchronous property
-(the sole page-count increment (recursive.py:320) runs to completion
+(the sole page-count increment (recursive.py:330) runs to completion
 inside `commit_batch` before the same-pass stall check) and that `page_count`
 counts committed results including spilled permanent failures, not only
 caller-returned pages. Historical changelog entries stay verbatim.
@@ -136,7 +136,7 @@ explicitness corrections. R9-M1: a cold no-admission pass parks inside the admit
 (RETRY_PRESSURE/cold) is bounded by `stale_bound`→STALE, not the 60s stop
 (which fires only when the loop reaches a zero-admission pass);
 post-migration that branch is fillable only by NON-admission empties (e.g. the
-robots filter in `admit_recursive_batch` (`recursive.py:166`), never by the
+robots filter in `admit_recursive_batch` (`recursive.py:174`), never by the
 admission gate returning 0. R9-M3: the batch-synchronous property lives once,
 in 4.2, with the `BatchStages` (`admission_stall.py:140`) anchor; migration unit 8 now
 cross-references 4.2 instead of restating it. Historical changelog entries
@@ -518,7 +518,7 @@ granted work. **Ultimate bound (R10-B1, scoped R11-B1):** each granted job on
    so a zero-output loop that keeps being granted work has **no
    admission-machinery wall-clock bound**. The admission machinery (kernel
    StallGuard and the delegated seam stop) cannot and does not bound it. **Batch-synchronous (R8-B3):** the crawl-side record is
-batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:320) runs to completion) precedes the same-pass record check in `crawl_batches` (`admission_stall.py:148`), so the record cannot lag
+batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:330) runs to completion) precedes the same-pass record check in `crawl_batches` (`admission_stall.py:148`), so the record cannot lag
 the work and a saturated-but-producing box never false-stalls. Note
 `page_count` counts committed results including spilled permanent failures,
 not only pages returned to the caller. **(Single home: this is the one
@@ -803,7 +803,7 @@ absorbed: the floor is internalized (the `(0,0)`-yield at
 `crawl_batches` (`admission_stall.py:148`) — `if not allowed_jobs` gate,
 `stalled()` — is fillable post-migration only by **NON-admission empties**: a
 pass that *granted* work but produced none of it back, e.g. the robots filter
-in `admit_recursive_batch` (`recursive.py:166`) rejecting every granted item.
+in `admit_recursive_batch` (`recursive.py:174`) rejecting every granted item.
 The gate itself never fills that branch by returning zero; a reader must not
 assume the admission-0 path reaches the 60s stop.
 

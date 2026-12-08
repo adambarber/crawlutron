@@ -23,8 +23,9 @@ from crawlutron.runtime import process_state
 from crawlutron.runtime.resource_budget import MAX_OPERATOR_CONCURRENCY, derived_webhook_concurrency
 from crawlutron.service.crawl_executor import execute_crawl
 from crawlutron.service.effects import EffectBounds, EffectContainer
+from crawlutron.service.job_frontier import job_batch_timeout_seconds
 from crawlutron.service.job_lifecycle import shielded_with_naming
-from crawlutron.service.job_runner import arecord_terminal_failure, job_batch_timeout_seconds
+from crawlutron.service.job_runner import arecord_terminal_failure
 from crawlutron.service.main_helpers import record_crawl_completion
 from crawlutron.service.response_shaping import (
     EnvelopeOptions,

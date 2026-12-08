@@ -86,7 +86,7 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "nested JSON from a search provider is refused past this depth",
     ),
     CapRow(
-        "packages/core/src/crawlutron/service/job_runner.py",
+        "packages/core/src/crawlutron/service/job_frontier.py",
         "BATCH_SIZE",
         SAFETY,
         "one job tick holds a small page batch so pause and cancel stay responsive",
