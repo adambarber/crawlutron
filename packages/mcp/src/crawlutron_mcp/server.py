@@ -39,22 +39,30 @@ from crawlutron_mcp.protocol import (
 logger = logging.getLogger(__name__)
 
 
+def _tool_roster() -> str:
+    """Every served tool by name, derived from the registry so the text cannot go stale."""
+    from crawlutron_mcp.registry import TOOL_SPECS
+
+    return ", ".join(spec.name for spec in TOOL_SPECS)
+
+
 def discover_result() -> dict[str, JsonValue]:
     return {
         "resultType": "complete",
         "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
         "capabilities": {"tools": {}},
         "instructions": (
-            "Policy-driven web crawler. Tools: search (discover public URLs from a query; results "
-            "are not crawled), crawl (fetch one or more URLs per the /v1/crawl policy), map (URL "
-            "frontier for a root), render (browser render), read_crawl_result / read_crawl_trace "
-            "(read a stored crawl response / its trace; poll read_crawl_result while a crawl runs), "
-            "and the job tools create_job / list_jobs / get_job / control_job / delete_job (whole-site "
-            "crawl jobs over /v1/jobs), and the watch tools register_watch / list_watches / get_watch / "
-            "delete_watch (poll-only URL revalidation watches over /v1/watches). "
-            "Search result titles and snippets are "
-            "provider-supplied and unverified until crawled. The service classifies blocked/challenge "
-            "outcomes but does not bypass CAPTCHAs, WAFs, login, or paywalls."
+            f"Policy-driven web crawler. Tools: {_tool_roster()}. search discovers public URLs "
+            "from a query (results are not crawled); crawl fetches one or more URLs per the "
+            "/v1/crawl policy; map walks a root's URL frontier; render drives the browser; "
+            "read_crawl_result / read_crawl_trace read a stored crawl response or its trace "
+            "(poll read_crawl_result while a crawl runs); admit checks one URL pre-flight; "
+            "crawl_and_extract returns extracted content; policy_suggestions proposes host "
+            "policy rules from recorded evidence; the job tools manage whole-site crawl jobs "
+            "over /v1/jobs; the watch tools are poll-only URL revalidation watches over "
+            "/v1/watches. Search result titles and snippets are provider-supplied and "
+            "unverified until crawled. The service classifies blocked/challenge outcomes but "
+            "does not bypass CAPTCHAs, WAFs, login, or paywalls."
         ),
         "ttlMs": DISCOVER_TTL_MS,
         "cacheScope": CACHE_SCOPE,
@@ -111,6 +119,15 @@ def _protocol_error(
     return ProtocolValidationError(400, error_response(request_id, code, message, data=data))
 
 
+#: An echoed header is never longer than the longest version the server speaks.
+_MAX_ECHO_CHARS = max(len(version) for version in SUPPORTED_PROTOCOL_VERSIONS)
+
+
+def _bounded_echo(value: str) -> str:
+    """A caller-supplied header echoed back: URL-redacted, then bounded."""
+    return redact_urls_in_text(value)[:_MAX_ECHO_CHARS]
+
+
 def _validate_protocol_version(request_id: int | str, header: str | None) -> None:
     """The header must exist and name a supported protocol version."""
     if header is None:
@@ -122,7 +139,7 @@ def _validate_protocol_version(request_id: int | str, header: str | None) -> Non
             "Unsupported protocol version",
             data={
                 "supported": list(SUPPORTED_PROTOCOL_VERSIONS),
-                "requested": redact_urls_in_text(header),
+                "requested": _bounded_echo(header),
             },
         )
 
