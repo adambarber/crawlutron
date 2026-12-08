@@ -40,7 +40,7 @@ async def _wait_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAct
 
 
 async def _wait_seconds_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await driver._async_sleep(min(float(action.get("seconds", 1)), MAX_ACTION_WAIT_SECONDS))
+    await driver.sleep_between_steps(min(float(action.get("seconds", 1)), MAX_ACTION_WAIT_SECONDS))
 
 
 async def _refuse_execute_js(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:

@@ -81,3 +81,35 @@ async def test_a_scroll_at_an_absent_element_is_a_quiet_no_op(caplog):
         await browser_driver.BrowserDriver().run_action_chain(page, [{"type": "scroll", "selector": "#gone"}])
     failures = [record.getMessage() for record in caplog.records if getattr(record, "action", "") == "scroll"]
     assert not failures, f"an absent element failed the scroll action: {failures}"
+
+
+def _private_argument_reaches(source: str) -> list[str]:
+    """Every ``<param>._private`` reach in the source, keyed by the enclosing function."""
+    offenders: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params = {arg.arg for arg in node.args.args}
+        for inner in ast.walk(node):
+            if (
+                isinstance(inner, ast.Attribute)
+                and inner.attr.startswith("_")
+                and not inner.attr.startswith("__")
+                and isinstance(inner.value, ast.Name)
+                and inner.value.id in params
+            ):
+                offenders.append(f"{node.name}: {inner.value.id}.{inner.attr}")
+    return offenders
+
+
+def test_the_verbs_reach_their_arguments_only_through_public_names():
+    """A private reach across the module boundary is a seam no rename notices it broke."""
+    offenders = _private_argument_reaches(_source(browser_actions))
+    assert not offenders, (
+        f"the DSL reaches private members of its arguments: {offenders}; promote the door "
+        "(a method does not move the surface ratchet) or pass the capability in"
+    )
+    planted = "async def verb(driver, page, action):\n    await driver._async_sleep(1)\n"
+    assert _private_argument_reaches(planted) == ["verb: driver._async_sleep"], (
+        "the detector no longer bites on the reach it exists to refuse"
+    )

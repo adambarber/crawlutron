@@ -257,7 +257,7 @@ class BrowserDriver:
             state = await bounded_evaluate(page, "() => document.readyState")
             if state in {"interactive", "complete"}:
                 return
-            await self._async_sleep(0.1)
+            await self.sleep_between_steps(0.1)
 
     async def flatten_shadow_dom(self, page: RenderPage) -> None:
         await flatten_shadow_dom(page)
@@ -375,7 +375,7 @@ class BrowserDriver:
                 previous_height = height
                 if stable_polls >= 2:
                     return
-            await self._async_sleep(delay)
+            await self.sleep_between_steps(delay)
 
     def harvest_timeout_for(self, browser_profile: Mapping[str, object] | None) -> float:
         """Cookie-harvest wait bound: policy profile beats settings."""
@@ -385,6 +385,6 @@ class BrowserDriver:
         """Lazy-scroll steps/delay: policy profile beats settings."""
         return scroll_config_for(browser_profile, self._lazy_scroll_steps, self._lazy_scroll_delay_seconds)
 
-    async def _async_sleep(self, seconds: float) -> None:
+    async def sleep_between_steps(self, seconds: float) -> None:
         """Wait between page steps, off the event loop. See :func:`async_sleep`."""
         await async_sleep(self._sleep, seconds)
