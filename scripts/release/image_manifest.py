@@ -48,7 +48,10 @@ def _platform_gap(served: frozenset[str], expected: Sequence[str]) -> str:
 
 
 def _arch_reference(reference: str, platform: str) -> str:
-    """The per-platform staging reference inside the tag's own repository."""
+    """The per-platform staging reference inside the tag's own repository.
+
+    Requires a tagged reference: an untagged one splits at its port and renames the repository.
+    """
     repository, separator, tag = reference.rpartition(":")
     arch = platform.rsplit(_SEPARATOR, 1)[-1]
     return f"{repository}{separator}{tag}-{arch}"
