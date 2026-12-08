@@ -292,6 +292,8 @@ def test_a_refusal_quotes_the_token_faithfully_except_its_credential():
         "http://host\u00a0user:secret@evil.com",
         "user secret@host",
         "user:secret @host",
+        "user:secret  @host",
+        "user: sec ret @host",
         "user:secret\t@host",
         "user:secret\n@host",
         "user:secret\u00a0@host",

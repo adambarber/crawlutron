@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlparse
 
-from crawlutron.console import Flag, console_parser
+from crawlutron.console import Flag, console_parser, without_userinfo
 from crawlutron.deployment_docker import run_docker
 from crawlutron.deployment_errors import (
     DockerBinaryMissing,
@@ -112,20 +112,6 @@ def _spawn_or_fail(
         raise DockerStartError(f"cannot start {argv[0]}: {error}") from error
 
 
-def _without_userinfo(base_url: str) -> str:
-    """The URL with any userinfo removed, so a refusal never echoes a credential."""
-    if "://" in base_url:
-        scheme, _, rest = base_url.partition("://")
-        head = f"{scheme}://"
-    else:
-        head = "//" if base_url.startswith("//") else ""
-        rest = base_url.removeprefix("//")
-    authority, slash, tail = rest.partition("/")
-    if "@" in authority:
-        authority = authority.rsplit("@", 1)[1]
-    return f"{head}{authority}{slash}{tail}"
-
-
 def _host_port(base_url: str) -> int:
     """Extract the host port from a base URL like ``http://127.0.0.1:8765``.
 
@@ -135,7 +121,7 @@ def _host_port(base_url: str) -> int:
     try:
         port = urlparse(base_url).port
     except ValueError as exc:
-        raise MalformedBaseUrl(f"malformed base URL {_without_userinfo(base_url)!r}: {exc}") from exc
+        raise MalformedBaseUrl(f"malformed base URL {without_userinfo(base_url)!r}: {exc}") from exc
     return port if port is not None else _SERVICE_PORT
 
 
