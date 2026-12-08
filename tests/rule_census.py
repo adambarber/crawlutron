@@ -80,6 +80,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_packaged_members_declare_only_existing_paths.py",
         "tests/invariants/test_parity_gate_reach.py",
         "tests/invariants/test_path_chokepoint.py",
+        "tests/invariants/test_path_open_chokepoint.py",
         "tests/invariants/test_pin_registry_single_source.py",
         "tests/invariants/test_public_surface.py",
         "tests/invariants/test_readme_command_contract.py",
@@ -119,8 +120,8 @@ PLAIN_ASSERTION_SET = frozenset(
 )
 
 #: Class-B census at #1474: down only, except a new module's named row (#1263, #741,
-#: #1672, #1890, #1944, #1974, #1995, #2013, #2014, #2061, #2063 -- 98 today).
-PLAIN_ASSERTION_CEILING = 98
+#: #1672, #1890, #1944, #1974, #1995, #2013, #2014, #2061, #2063, #2006 -- 99 today).
+PLAIN_ASSERTION_CEILING = 99
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

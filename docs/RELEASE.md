@@ -30,8 +30,10 @@ that dispatched by commit SHA is gone: the dispatch API accepts a ref name,
 never a SHA. Provision the App id/key as a one-time owner step before using the
 dispatch.
 
-The release PR carries a refreshed `uv.lock`: a version bump makes the lock
-stale, and the lock gate runs on every commit after the PR lands.
+The release PR re-renders SECURITY.md supported-versions pins and internal
+version pins with `python3 -m scripts.render_release_pins`, then refreshes
+`uv.lock`: a version bump makes the lock stale, and the lock gate runs on every
+commit after the PR lands.
 
 ## What CI does with coverage and dev builds
 

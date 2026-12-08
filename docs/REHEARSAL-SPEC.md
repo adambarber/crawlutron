@@ -1,10 +1,10 @@
 # REHEARSAL-SPEC — interface appendix (#1202)
 
-Frozen contract for `scripts/release/*` entrypoints (to be created by B1) and scripts/coverage_reports.py. Downstream tasks code against these interfaces, never internals. Items marked "[to be created]" do not exist in the tree yet; this spec is their interface, not verified behavior.
+Interface appendix for `scripts/release/*` entrypoints and scripts/coverage_reports.py. Downstream tasks code against these interfaces, never internals. `scripts/release/` is the live release-job layout; shared helpers are delegated via `scripts/release/_common.py`.
 
 ## Workspace surface (derived, not hand-listed)
 
-- Root project: `crawlutron` (static `version = "0.5.2"` at `pyproject.toml:20`; no wheel — workspace container only).
+- Root project: `crawlutron` (a static version in its `pyproject.toml`, owned by release-please; no wheel — workspace container only).
 - Members from `[tool.uv.workspace].members = ["packages/*", "apps/*"]`: core, extract, mcp-sdk, rest, safe-url, sdk, crawlutron-admit (seven library wheels) plus the app members api, cli and mcp (the cli app ships `crawlutron_cli` and the `crawlutron` console script; the service app ships `crawlutron_service`, the `crawlutron-service` console script and the image's Dockerfile; the mcp app ships `crawlutron_mcp_app` and the `crawlutron-mcp` console script).
 - Per-package include patterns for coverage are derived from these members (`<member>/src` for each member), never hand-typed.
 
@@ -19,13 +19,13 @@ Exit codes: 0 success; non-zero on git or roster failure.
 `--released`: only entries whose `<name>-v<version>` tag is released (at HEAD, or at `RELEASE_TAG` when set).
 `--selected`: prints the name of the single component this event selects for side effects, or empty when the tag resolves to zero or more than one released entry (fail closed).
 
-## scripts/release/* entrypoints [to be created by B1]
+## scripts/release/* entrypoints
 
-Each entrypoint below is frozen by interface only; implementation is B1's.
+Each entrypoint below is pinned by its interface; the implementation lives in `scripts/release/`.
 
 ### Release roster emit (replaces the inline python in release.yml's `released` job)
 
-Name: scripts/release/emit_roster.py [to be created]
+Name: scripts/release/emit_roster.py
 argv: python3 scripts/release/emit_roster.py (no positional args)
 Env contract:
 - `RELEASE_TAG`: empty on tag push ⇒ emit entries tagged at HEAD; non-empty ⇒ entries for that tag.
@@ -42,7 +42,7 @@ Coherence: `emit_roster.py` serializes the entries compactly into `GITHUB_OUTPUT
 
 ### Distribution build + version assert (release.yml:101-163, `publish-build`)
 
-Name: scripts/release/build_assert.py [to be created]
+Name: scripts/release/build_assert.py
 argv: python3 scripts/release/build_assert.py (no positional args)
 Env contract:
 - `SELECTOR`: package selector (`name` field) from the released entry, e.g. `crawlutron-core`.
@@ -57,7 +57,7 @@ RELEASE_TAG rule: `SELECTOR`/`VERSION` come from the released entry resolved at 
 
 ### Container image build, smoke, push, attest (release.yml:233-316)
 
-Name: scripts/release/image.py [to be created]
+Name: scripts/release/image.py
 argv: python3 scripts/release/image.py (no positional args)
 Env contract:
 - `NATIVE_VERSION`: root package version (release root_version); drives the image tag (lowercased, `+` → `-`).
@@ -73,7 +73,7 @@ RELEASE_TAG rule: empty on tag push ⇒ tag images at HEAD's root version; non-e
 
 ### Dependency SBOM attach (release.yml:318-349)
 
-Name: scripts/release/sbom.py [to be created]
+Name: scripts/release/sbom.py
 argv: python3 scripts/release/sbom.py (no positional args)
 Env contract:
 - `TAG`: the package tag (`<name>-v<version>`).
@@ -87,7 +87,7 @@ RELEASE_TAG rule: `TAG` is derived from the released entry's tag; empty is not v
 
 ### Distribution artifacts + checksums attach (release.yml:351-384)
 
-Name: scripts/release/release_artifacts.py [to be created]
+Name: scripts/release/release_artifacts.py
 argv: python3 scripts/release/release_artifacts.py (no positional args)
 Env contract:
 - `TAG`: the package tag (`<name>-v<version>`).
@@ -101,7 +101,7 @@ RELEASE_TAG rule: `TAG` is derived from the released entry's tag; empty is not v
 
 ### Install-graph probe + retry (release.yml:194-231)
 
-Name: scripts.release.install_graph [to be created]
+Name: scripts.release.install_graph
 argv: python3 -m scripts.release.install_graph (no positional args)
 Env contract:
 - `NAME`: package name from the released entry.
@@ -112,7 +112,7 @@ Exit codes: 0 success (installs, pip check passes, optional import probe passes)
 Semantic validation: 30 attempts × 10s bounds the wait; never hangs indefinitely waiting for index propagation.
 RELEASE_TAG rule: `NAME`/`VERSION` come from the released entry; empty tag is not valid here (the probe targets a concrete published version).
 
-## scripts/coverage_reports.py [to be created by B1]
+## scripts/coverage_reports.py
 
 Name: scripts/coverage_reports.py
 argv: python3 scripts/coverage_reports.py (no positional args; all input via files/env)
