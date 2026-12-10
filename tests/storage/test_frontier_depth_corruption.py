@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import pathlib
+import sqlite3
 
 import pytest
 
@@ -126,6 +127,47 @@ def test_every_other_depth_keeps_its_existing_path(tmp_path, caplog, depth_json,
 
     assert _depths(loaded.in_flight)[canonical(_CHILD)] == expected
     assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("route", ["table", "in-flight"], ids=["table", "in-flight"])
+def test_a_negative_zero_depth_is_kept_at_zero_on_both_routes(tmp_path, caplog, route):
+    """-0.0 is falsy but finite: it stays an entry at depth 0, never the fallback."""
+    store, job = _store_and_job(tmp_path)
+    with caplog.at_level(logging.WARNING):
+        if route == "table":
+            # INTEGER affinity stores -0.0 as integer 0; only in-flight carries the true float.
+            _write_table_depth(store, job.job_id, -0.0)
+            loaded = store.load(job.job_id)
+            assert loaded is not None
+            depths = _depths(loaded.frontier)
+        else:
+            _write_in_flight_depth(store, job.job_id, "-0.0")
+            depths = _depths(loaded_job(store, job.job_id).in_flight)
+
+    assert depths[canonical(_CHILD)] == 0
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("depth", [float("nan"), None], ids=["nan", "null"])
+def test_a_null_table_depth_is_refused_by_the_not_null_column(tmp_path, depth):
+    """SQLite stores NaN as NULL and the depth column refuses NULL, so the type
+    guard is reached only by a JSON null (the [null] row above), never a table."""
+    store, job = _store_and_job(tmp_path)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        _write_table_depth(store, job.job_id, depth)
+
+
+def test_an_overflowing_in_flight_depth_is_dropped_and_logged(tmp_path, caplog):
+    """1e400 parses to inf: the OverflowError refusal drops it by name."""
+    store, job = _store_and_job(tmp_path)
+    _write_in_flight_depth(store, job.job_id, "1e400")
+
+    with caplog.at_level(logging.WARNING):
+        loaded = loaded_job(store, job.job_id)
+
+    assert loaded.in_flight == []
+    assert _warnings(caplog) == ["frontier_entry_corrupt"]
 
 
 def test_a_normalize_call_refuses_infinity_by_name_and_still_keeps_the_siblings():
