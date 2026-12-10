@@ -13,7 +13,7 @@ from typing import TypedDict
 
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import NonFiniteJSONRefused, refuse_non_finite
+from crawlutron.safety.json_safe import ParseRefused, parse_stored_json
 from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 
@@ -21,22 +21,35 @@ from .job_store_collections import (
     FrontierEntry,
     FrontierEntryDict,
     OrderedUrlSet,
+)
+from .job_store_state import (
+    CrawlJobRow,
+    CrawlJobState,
     _finite_int,
+    _normalized_stats,
     _PersistedNumericRefused,
 )
-from .job_store_state import CrawlJobRow, CrawlJobState, _normalized_stats
 
 _logger = logging.getLogger(__name__)
 
 
+def _refusal_reason(error: ParseRefused | ValueError) -> str:
+    """Why a stored document was refused, named for the log's ``reason`` field."""
+    if isinstance(error, ParseRefused):
+        return "non-finite number"
+    if isinstance(error, json.JSONDecodeError):
+        return "invalid JSON"
+    return "unrepresentable number"
+
+
 def _stored_json[Stored](text: str, *, column: str, default: Stored) -> Stored:
-    """A stored JSON column: a non-finite document reads as ``default`` and is logged."""
+    """A stored JSON column: an unreadable document reads as ``default`` and is logged."""
     try:
-        payload = json.loads(text, parse_constant=refuse_non_finite)
-    except NonFiniteJSONRefused:
+        payload = parse_stored_json(text)
+    except (ParseRefused, ValueError) as error:
         _logger.warning(
             "job_store_column_corrupt",
-            extra={"column": column, "reason": "non-finite number"},
+            extra={"column": column, "reason": _refusal_reason(error)},
         )
         return default
     if isinstance(payload, type(default)):

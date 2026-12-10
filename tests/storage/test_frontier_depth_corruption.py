@@ -1,7 +1,7 @@
 """A persisted frontier depth that cannot be coerced drops one entry, never the read.
 
-Priority refuses the whole row; depth is entry-local, so it logs and drops the row.
-NaN, text and finite depths keep the fallback path, and a huge int is not infinity.
+Depth is entry-local for finite shapes; the stored parse refuses a non-finite
+number before any field sees it, and a huge int is not infinity.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def test_a_non_finite_table_depth_is_dropped_not_raised(tmp_path, caplog, depth)
     assert _warnings(caplog) == ["frontier_entry_corrupt"]
 
 
-def test_a_non_finite_in_flight_depth_is_dropped_and_logged(tmp_path, caplog):
+def test_a_non_finite_in_flight_depth_is_refused_at_the_parse(tmp_path, caplog):
     store, job = _store_and_job(tmp_path)
     _write_in_flight_depth(store, job.job_id, "Infinity")
 
@@ -82,7 +82,7 @@ def test_a_non_finite_in_flight_depth_is_dropped_and_logged(tmp_path, caplog):
         loaded = loaded_job(store, job.job_id)
 
     assert loaded.in_flight == []
-    assert _warnings(caplog) == ["frontier_entry_corrupt"]
+    assert _warnings(caplog) == ["job_store_column_corrupt"]
 
 
 def test_the_dropped_entry_is_deleted_from_the_table_on_the_next_save(tmp_path, caplog):
@@ -106,7 +106,6 @@ def test_the_dropped_entry_is_deleted_from_the_table_on_the_next_save(tmp_path, 
 @pytest.mark.parametrize(
     ("depth_json", "expected"),
     [
-        ("NaN", _DEPTH),
         ('"deep"', _DEPTH),
         ("true", _DEPTH),
         ("null", _DEPTH),
@@ -115,7 +114,7 @@ def test_the_dropped_entry_is_deleted_from_the_table_on_the_next_save(tmp_path, 
         ("-3", 0),
         (str(_HUGE), _HUGE),
     ],
-    ids=["nan", "text", "bool", "null", "int", "truncated-float", "negative", "huge-int"],
+    ids=["text", "bool", "null", "int", "truncated-float", "negative", "huge-int"],
 )
 def test_every_other_depth_keeps_its_existing_path(tmp_path, caplog, depth_json, expected):
     """The quiet matrix: only infinity is refused; a huge int is a valid depth."""
@@ -158,8 +157,8 @@ def test_a_null_table_depth_is_refused_by_the_not_null_column(tmp_path, depth):
         _write_table_depth(store, job.job_id, depth)
 
 
-def test_an_overflowing_in_flight_depth_is_dropped_and_logged(tmp_path, caplog):
-    """1e400 parses to inf: the OverflowError refusal drops it by name."""
+def test_an_overflowing_in_flight_depth_is_refused_at_the_parse(tmp_path, caplog):
+    """1e400 is a non-finite literal: the shared hook refuses the document by name."""
     store, job = _store_and_job(tmp_path)
     _write_in_flight_depth(store, job.job_id, "1e400")
 
@@ -167,7 +166,7 @@ def test_an_overflowing_in_flight_depth_is_dropped_and_logged(tmp_path, caplog):
         loaded = loaded_job(store, job.job_id)
 
     assert loaded.in_flight == []
-    assert _warnings(caplog) == ["frontier_entry_corrupt"]
+    assert _warnings(caplog) == ["job_store_column_corrupt"]
 
 
 def test_a_normalize_call_refuses_infinity_by_name_and_still_keeps_the_siblings():

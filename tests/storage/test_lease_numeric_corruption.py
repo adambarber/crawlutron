@@ -11,6 +11,7 @@ import logging
 import pytest
 
 from crawlutron.models.crawl_policy import CrawlPolicy
+from crawlutron.service.job_recovery import recover_orphaned_running_jobs
 from crawlutron.storage.job_store import JobStatus
 from tests.storage._numeric_corruption import (
     _ROOT,
@@ -65,3 +66,76 @@ class TestNonFiniteClaim:
         assert loaded is not None
         assert getattr(loaded, column) == 0.0
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == column
+
+
+class TestUndatableClaimIsStale:
+    """An undatable stamp is stale everywhere the lease decides: the wedge is the bug.
+
+    ``running_claim`` refuses it in Python; every SQL predicate compares the raw
+    column, so the same stamp must read as unset there too -- one stamp, one verdict.
+    """
+
+    def _claimed(self, job_store, raw):
+        job = job_store.create(_ROOT, CrawlPolicy())
+        assert job_store.set_status(
+            job.job_id,
+            JobStatus.RUNNING,
+            expected=JobStatus.PENDING,
+            claimed_by="token-1",
+            claim_now=1000.0,
+        )
+        _update_row(job_store, job.job_id, "claimed_at", raw)
+        return job
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (float("inf"), (False, True, True)),
+            (float("-inf"), (False, True, True)),
+            (float("nan"), (False, True, True)),
+            (1e400, (False, True, True)),
+            ("not-a-time", (False, True, True)),
+            (-0.0, (False, True, True)),
+            (1e308, (True, False, False)),
+        ],
+        ids=["inf", "-inf", "nan", "overflow", "text", "negative-zero", "huge-finite"],
+    )
+    def test_every_lease_predicate_reads_one_stamp_the_same_way(self, job_store, caplog, raw, expected):
+        fresh, claimable, retirable = expected
+        first = self._claimed(job_store, raw)
+        second = self._claimed(job_store, raw)
+
+        with caplog.at_level(logging.WARNING):
+            assert job_store.is_job_claim_fresh(first.job_id, now=2000.0, claim_seconds=10.0) is fresh
+            assert (
+                job_store.claim_running(first.job_id, "token-2", now=2000.0, claim_seconds=10.0) is claimable
+            )
+            assert (
+                job_store.retire_orphan_running(
+                    second.job_id, JobStatus.PENDING, now=2000.0, claim_seconds=10.0
+                )
+                is retirable
+            )
+
+    async def test_boot_recovery_retires_an_undatable_claim(self, job_store):
+        job = self._claimed(job_store, float("inf"))
+
+        recovered = await recover_orphaned_running_jobs(job_store, now=2000.0, claim_seconds=10.0)
+
+        assert recovered == 1
+        row = await job_store.aload(job.job_id)
+        assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
+
+    def test_a_running_takeover_reads_an_undatable_stamp_as_unset(self, job_store):
+        job = self._claimed(job_store, float("inf"))
+
+        assert (
+            job_store.set_status(
+                job.job_id,
+                JobStatus.RUNNING,
+                expected=JobStatus.RUNNING,
+                claimed_by="token-2",
+                claim_now=2000.0,
+            )
+            is True
+        )

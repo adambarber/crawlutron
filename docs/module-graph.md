@@ -859,6 +859,7 @@ graph LR
     storage_job_store_list --> storage_safe_db
     storage_job_store_read --> admission_policy
     storage_job_store_read --> models_json_value
+    storage_job_store_read --> safety_json_safe
     storage_job_store_read --> normalized_url
     storage_job_store_state --> admission_policy
     storage_job_store_state --> models_crawl_policy

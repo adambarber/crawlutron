@@ -40,7 +40,7 @@ from .job_store_collections import (
     OrderedUrlSet,
     job_max_pages,
 )
-from .job_store_lease import DEFAULT_JOB_CLAIM_SECONDS, JobLease
+from .job_store_lease import DEFAULT_JOB_CLAIM_SECONDS, JobLease, _claim_stamp
 from .job_store_list import read_job_list
 from .job_store_read import (
     JOB_STATUS_PROJECTION,
@@ -142,6 +142,9 @@ class JobStore(JobLease):
         self.tier = tier
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn, memory_name = connect_store(self.db_path, schema=StoreSchema.CRAWL_JOBS)
+        # The lease predicates read a stamp through one SQL function, whose truth
+        # the reader shares: an undatable stamp is infinitely old, never fresh.
+        self._conn.create_function("claim_stamp", 1, _claim_stamp, deterministic=True)
         self.lock_key = store_lock_key(self.db_path, memory_name)
         self._lock = process_lock(self.lock_key)
         self._conn.row_factory = sqlite3.Row

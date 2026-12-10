@@ -29,8 +29,6 @@ from .job_store_collections import (
     JobStatus,
     OrderedUrlSet,
     _entry_payload,
-    _finite_int,
-    _PersistedNumericRefused,
     normalize_frontier,
     normalize_visited,
     read_transient_retries,
@@ -50,6 +48,27 @@ def _default_stats() -> dict[str, int]:
     return {key: 0 for key in _STATS_KEYS}
 
 
+class _PersistedNumericRefused(ValueError):
+    """A persisted number no int represents: infinity or NaN, not a bad spelling."""
+
+
+def _is_finite_number(value: float | str) -> bool:
+    """Whether ``value``'s numeric reading is finite; a non-number spelling is int()'s to report."""
+    try:
+        return math.isfinite(float(value))
+    except ValueError:
+        return True
+
+
+def _finite_int(value: object) -> int:
+    """A persisted number as a non-negative int; a non-finite one is a named refusal."""
+    if not isinstance(value, int | float | str):
+        raise TypeError(f"not a persisted number: {type(value).__name__}")
+    if isinstance(value, float | str) and not _is_finite_number(value):
+        raise _PersistedNumericRefused(f"persisted number must be finite, got {value!r}")
+    return max(0, int(value))
+
+
 def _finite_float(value: object, *, field_name: str, default: float) -> float:
     """A persisted timestamp: a non-finite or uncoercible one reads as ``default``, logged."""
     try:
@@ -63,8 +82,10 @@ def _finite_float(value: object, *, field_name: str, default: float) -> float:
 
 
 def _guarded_int(value: object, *, field_name: str, default: int) -> int:
-    """A persisted integer: a non-finite or uncoercible one reads as ``default``, logged."""
+    """A persisted integer: a bool, non-finite or uncoercible one reads as ``default``, logged."""
     try:
+        if isinstance(value, bool):
+            raise TypeError(f"a bool is not a persisted integer: {value!r}")
         return _finite_int(value)
     except (TypeError, ValueError):
         _logger.warning("persisted_numeric_corrupt", extra={"field": field_name})
@@ -127,6 +148,9 @@ def _read_claim_fields(data: CrawlJobRow) -> tuple[str | None, float | None]:
         if isinstance(claimed_at, (int, float)) and not isinstance(claimed_at, bool)
         else None
     )
+    if at is not None and not math.isfinite(at):
+        _logger.warning("persisted_numeric_corrupt", extra={"field": "claimed_at"})
+        at = None
     return owner, at
 
 
@@ -209,7 +233,7 @@ class CrawlJobState:
         frontier, deduped = normalize_frontier(
             data.get("frontier", []), root_url=root_url, policy=policy, host_policy=host_policy
         )
-        in_flight, in_flight_dropped = normalize_frontier(
+        in_flight, _in_flight_dropped = normalize_frontier(
             data.get("in_flight", []), root_url=root_url, policy=policy, host_policy=host_policy
         )
         claimed_by, claimed_at = _read_claim_fields(data)
@@ -240,11 +264,6 @@ class CrawlJobState:
         job.visited_mark = len(job.visited)
         job.frontier_mark = len(job.frontier)
         job.frontier_removed.extend(NormalizedUrl(raw, policy=host_policy) for raw in deduped)
-        # The in-flight column is rewritten on the next persist from the live list, and
-        # its dropped rows are named here so a read-only load still records the repair.
-        job.frontier_removed.extend(
-            NormalizedUrl(raw, policy=host_policy) for raw in dict.fromkeys(in_flight_dropped)
-        )
         return job
 
 

@@ -92,6 +92,15 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
     return payload
 
 
+def parse_stored_json(text: str) -> JsonValue:
+    """A stored JSON column: the shared numeric hook, without the wire caps.
+
+    Stored documents were bounded at write, so the byte and depth caps that
+    govern hostile input do not apply; the numeric hook still does.
+    """
+    return json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
+
+
 def _qualified_type_name(obj: object) -> str:
     """The dotted type name a log reader can grep for."""
     obj_type = type(obj)
