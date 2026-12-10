@@ -151,8 +151,12 @@ class TestNonFiniteRetries:
 
     @pytest.mark.parametrize(
         ("corrupt", "expected_warnings"),
-        [(float("inf"), ["persisted_numeric_corrupt"]), ({"deep": 1}, [])],
-        ids=["non-finite", "not-a-number"],
+        [
+            (float("inf"), ["persisted_numeric_corrupt"]),
+            ({"deep": 1}, []),
+            (True, ["persisted_numeric_corrupt"]),
+        ],
+        ids=["non-finite", "not-a-number", "bool"],
     )
     def test_the_second_normalizing_layer_refuses_a_corrupt_retry(
         self, caplog, monkeypatch, corrupt, expected_warnings
@@ -170,6 +174,30 @@ class TestNonFiniteRetries:
 
         assert normalized.transient_retries == {}
         assert _warnings(caplog) == expected_warnings
+
+
+class TestBoolRetries:
+    @pytest.mark.parametrize("raw", ["true", "false"], ids=["true", "false"])
+    def test_a_bool_retry_count_is_corrupt_not_a_count(self, tmp_path, caplog, raw):
+        store, job = _store_and_job(tmp_path)
+        _write_retries(store, job.job_id, '{"' + _CHILD + '": ' + raw + "}")
+
+        with caplog.at_level(logging.WARNING):
+            loaded = loaded_job(store, job.job_id)
+
+        assert loaded.transient_retries == {}
+        assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "transient_retries"
+
+    @pytest.mark.parametrize("count", [0, 1, 7])
+    def test_a_real_retry_count_loads_unchanged(self, tmp_path, caplog, count):
+        store, job = _store_and_job(tmp_path)
+        _write_retries(store, job.job_id, '{"' + _CHILD + '": ' + str(count) + "}")
+
+        with caplog.at_level(logging.WARNING):
+            loaded = loaded_job(store, job.job_id)
+
+        assert {url.raw: attempts for url, attempts in loaded.transient_retries.items()} == {_CHILD: count}
+        assert _warnings(caplog) == []
 
 
 # --------------------------------------------------------------------------- generation

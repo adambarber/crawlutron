@@ -11,6 +11,7 @@ import logging
 import pytest
 
 from crawlutron.storage.job_store import CrawlJobState, JobKind, JobStatus
+from crawlutron.storage.job_store_read import normalize_job_state
 from crawlutron.storage.job_store_state import CrawlJobRow
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, deployment_tier
 from tests.storage._numeric_corruption import (
@@ -73,6 +74,16 @@ class TestCorruptInFlight:
 
 
 class TestStoredJsonDoor:
+    def test_a_document_nested_past_the_parser_stack_reads_as_corruption(self, store_and_job, caplog):
+        store, job = store_and_job
+        _write_stats(store, job.job_id, "[" * 100_000 + "]" * 100_000)
+
+        with caplog.at_level(logging.WARNING):
+            loaded = store.load(job.job_id)
+
+        assert loaded is not None and loaded.stats == _DEFAULT_STATS
+        assert _record(caplog, "job_store_column_corrupt").__dict__["reason"] == "excessive depth"
+
     def test_an_oversized_int_literal_loads_the_row_with_its_status(self, store_and_job, caplog):
         """A 4301-digit int is a parse ValueError, not row corruption: the row survives."""
         store, job = store_and_job
@@ -119,3 +130,16 @@ class TestGenerationType:
         state = CrawlJobState.from_json(row, host_policy=UNRESTRICTED_HOST_POLICY, tier=deployment_tier())
 
         assert state.generation == 7
+
+
+class TestNonFiniteStatsValue:
+    def test_a_non_finite_stat_built_past_the_store_logs_and_reads_default(self, caplog, monkeypatch):
+        """The stats map is normalized at its second layer too, not only at the parse."""
+        job = CrawlJobState(job_id="stats-layer", root_url=_ROOT, host_policy=UNRESTRICTED_HOST_POLICY)
+        monkeypatch.setattr(job, "stats", {"total_crawled": float("inf")})
+
+        with caplog.at_level(logging.WARNING):
+            normalized = normalize_job_state(job)
+
+        assert normalized.stats == _DEFAULT_STATS
+        assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "stats.total_crawled"

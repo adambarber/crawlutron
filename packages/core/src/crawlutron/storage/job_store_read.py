@@ -13,7 +13,7 @@ from typing import TypedDict
 
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import ParseRefused, parse_stored_json
+from crawlutron.safety.json_safe import DepthRefused, ParseRefused, parse_stored_json
 from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 
@@ -21,13 +21,13 @@ from .job_store_collections import (
     FrontierEntry,
     FrontierEntryDict,
     OrderedUrlSet,
+    _finite_int,
+    _PersistedNumericRefused,
 )
 from .job_store_state import (
     CrawlJobRow,
     CrawlJobState,
-    _finite_int,
     _normalized_stats,
-    _PersistedNumericRefused,
 )
 
 _logger = logging.getLogger(__name__)
@@ -35,6 +35,8 @@ _logger = logging.getLogger(__name__)
 
 def _refusal_reason(error: ParseRefused | ValueError) -> str:
     """Why a stored document was refused, named for the log's ``reason`` field."""
+    if isinstance(error, DepthRefused):
+        return "excessive depth"
     if isinstance(error, ParseRefused):
         return "non-finite number"
     if isinstance(error, json.JSONDecodeError):

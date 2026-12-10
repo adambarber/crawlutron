@@ -29,10 +29,13 @@ from .job_store_collections import (
     JobStatus,
     OrderedUrlSet,
     _entry_payload,
+    _finite_int,
+    _PersistedNumericRefused,
     normalize_frontier,
     normalize_visited,
     read_transient_retries,
 )
+from .job_store_lease import _stamp
 
 if TYPE_CHECKING:
     from crawlutron.models.json_value import JsonValue
@@ -46,27 +49,6 @@ _STATS_KEYS = ("total_crawled", "total_failed", "cap_truncated", "cap_frontier",
 
 def _default_stats() -> dict[str, int]:
     return {key: 0 for key in _STATS_KEYS}
-
-
-class _PersistedNumericRefused(ValueError):
-    """A persisted number no int represents: infinity or NaN, not a bad spelling."""
-
-
-def _is_finite_number(value: float | str) -> bool:
-    """Whether ``value``'s numeric reading is finite; a non-number spelling is int()'s to report."""
-    try:
-        return math.isfinite(float(value))
-    except ValueError:
-        return True
-
-
-def _finite_int(value: object) -> int:
-    """A persisted number as a non-negative int; a non-finite one is a named refusal."""
-    if not isinstance(value, int | float | str):
-        raise TypeError(f"not a persisted number: {type(value).__name__}")
-    if isinstance(value, float | str) and not _is_finite_number(value):
-        raise _PersistedNumericRefused(f"persisted number must be finite, got {value!r}")
-    return max(0, int(value))
 
 
 def _finite_float(value: object, *, field_name: str, default: float) -> float:
@@ -84,8 +66,6 @@ def _finite_float(value: object, *, field_name: str, default: float) -> float:
 def _guarded_int(value: object, *, field_name: str, default: int) -> int:
     """A persisted integer: a bool, non-finite or uncoercible one reads as ``default``, logged."""
     try:
-        if isinstance(value, bool):
-            raise TypeError(f"a bool is not a persisted integer: {value!r}")
         return _finite_int(value)
     except (TypeError, ValueError):
         _logger.warning("persisted_numeric_corrupt", extra={"field": field_name})
@@ -141,16 +121,11 @@ class CrawlJobRow(TypedDict):
 
 def _read_claim_fields(data: CrawlJobRow) -> tuple[str | None, float | None]:
     claimed_by = data.get("claimed_by")
-    claimed_at = data.get("claimed_at")
+    raw_at = data.get("claimed_at")
     owner = str(claimed_by) if isinstance(claimed_by, str) and claimed_by else None
-    at = (
-        float(claimed_at)
-        if isinstance(claimed_at, (int, float)) and not isinstance(claimed_at, bool)
-        else None
-    )
-    if at is not None and not math.isfinite(at):
+    at = _stamp(raw_at)
+    if at is None and isinstance(raw_at, int | float) and not isinstance(raw_at, bool):
         _logger.warning("persisted_numeric_corrupt", extra={"field": "claimed_at"})
-        at = None
     return owner, at
 
 

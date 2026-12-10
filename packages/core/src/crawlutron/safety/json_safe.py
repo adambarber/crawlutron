@@ -21,6 +21,10 @@ class ParseRefused(Exception):
     """
 
 
+class DepthRefused(ParseRefused):
+    """A refused JSON parse: the document nests deeper than the door admits."""
+
+
 #: One JSON byte cap, mirroring bounded_io's single-cap-per-input discipline: a
 #: hostile body is refused before it is parsed, never buffered in full.
 MAX_JSON_INPUT_BYTES = 4 * 1024 * 1024
@@ -77,7 +81,7 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
     if len(encoded) > MAX_JSON_INPUT_BYTES:
         raise ParseRefused("JSON payload exceeds byte cap")
     if _json_depth(text) > max_depth:
-        raise ParseRefused("JSON depth exceeds max_depth")
+        raise DepthRefused("JSON depth exceeds max_depth")
     try:
         decoder = json.JSONDecoder(parse_constant=_finite_number, parse_float=_finite_number)
         payload: JsonValue = decoder.decode(text)
@@ -93,12 +97,15 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
 
 
 def parse_stored_json(text: str) -> JsonValue:
-    """A stored JSON column: the shared numeric hook, without the wire caps.
+    """A stored JSON column: the shared numeric hook, and depth as a refusal.
 
-    Stored documents were bounded at write, so the byte and depth caps that
-    govern hostile input do not apply; the numeric hook still does.
+    Nothing at the write edge enforces the stored shape, so a document nested
+    past the parser's stack reads as corruption instead of escaping as a crash.
     """
-    return json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
+    try:
+        return json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
+    except RecursionError as error:
+        raise DepthRefused("JSON depth exceeds the parser's stack") from error
 
 
 def _qualified_type_name(obj: object) -> str:

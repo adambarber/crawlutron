@@ -40,6 +40,17 @@ class TestNonFiniteClaim:
         assert (claimed_by, claimed_at, status) == ("token-1", None, JobStatus.RUNNING.value)
         assert _warnings(caplog) == ["persisted_numeric_corrupt"]
 
+    def test_an_undatable_stamp_on_the_load_path_reads_as_undated(self, job_store, caplog):
+        """The row read shares the lease's stamp door: a load is its other entry point."""
+        job = self._claimed_job(job_store)
+
+        with caplog.at_level(logging.WARNING):
+            loaded = job_store.load(job.job_id)
+
+        assert loaded is not None
+        assert loaded.claimed_at is None
+        assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "claimed_at"
+
     def test_a_missing_row_has_no_fresh_claim(self, job_store):
         assert job_store.is_job_claim_fresh("no-such-job", now=2000.0) is False
 

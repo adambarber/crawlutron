@@ -18,11 +18,13 @@ from crawlutron.models.credential import Credential
 from crawlutron.safety.json_safe import (
     MAX_JSON_INPUT_BYTES,
     EmissionRefused,
+    DepthRefused,
     ParseRefused,
     dump_json,
     encode_json_bounded,
     json_default,
     parse_json,
+    parse_stored_json,
 )
 
 
@@ -427,3 +429,25 @@ class TestEncodeJsonBounded:
         else:
             assert encoded is None
             assert written > cap
+
+
+class TestStoredJsonDoor:
+    """A stored column is TEXT nothing bounded at write, so depth is a read refusal."""
+
+    def test_a_document_the_parser_cannot_decode_is_refused_not_raised(self):
+        """Measured: json.loads raises RecursionError on 100000 nested arrays."""
+        with pytest.raises(DepthRefused):
+            parse_stored_json("[" * 100_000 + "]" * 100_000)
+
+    def test_the_depth_refusal_is_a_parse_refusal(self):
+        """The storage door catches ParseRefused: a sibling class would escape."""
+        with pytest.raises(ParseRefused):
+            parse_stored_json("[" * 100_000 + "]" * 100_000)
+
+    def test_the_numeric_hook_survives_the_depth_bound(self):
+        with pytest.raises(ParseRefused):
+            parse_stored_json('{"n": Infinity}')
+
+    def test_an_ordinary_document_round_trips(self):
+        assert parse_stored_json('{"a": [1, {"b": null}]}') == {"a": [1, {"b": None}]}
+>>>>>>> 37438fecc (fix(storage): totalize stored depth and bool retries (#2136))

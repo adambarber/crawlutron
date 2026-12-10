@@ -300,6 +300,29 @@ def _has() -> bool:
 process_state.register(__name__, _reset, _has)
 
 
+class _PersistedNumericRefused(ValueError):
+    """A persisted value that is not a count: a bool, infinity or NaN -- not a bad spelling."""
+
+
+def _is_finite_number(value: float | str) -> bool:
+    """Whether ``value``'s numeric reading is finite; a non-number spelling is int()'s to report."""
+    try:
+        return math.isfinite(float(value))
+    except ValueError:
+        return True
+
+
+def _finite_int(value: object) -> int:
+    """A persisted number as a non-negative int; a bool or non-finite one is a named refusal."""
+    if isinstance(value, bool):
+        raise _PersistedNumericRefused(f"a bool is not a persisted number: {value!r}")
+    if not isinstance(value, int | float | str):
+        raise TypeError(f"not a persisted number: {type(value).__name__}")
+    if isinstance(value, float | str) and not _is_finite_number(value):
+        raise _PersistedNumericRefused(f"persisted number must be finite, got {value!r}")
+    return max(0, int(value))
+
+
 def read_transient_retries(retries: dict[str, int], *, host_policy: HostPolicy) -> dict[NormalizedUrl, int]:
     """The retry column's text keys re-admitted against the live policy."""
     admitted_retries: dict[NormalizedUrl, int] = {}
@@ -307,7 +330,12 @@ def read_transient_retries(retries: dict[str, int], *, host_policy: HostPolicy) 
         try:
             key = _admit_cached(url, host_policy)
             if key is not None:
-                admitted_retries[key] = max(0, int(attempts))
+                admitted_retries[key] = _finite_int(attempts)
+        except _PersistedNumericRefused:
+            _logger.warning(
+                "persisted_numeric_corrupt",
+                extra={"field": "transient_retries", "url": redact_urls_in_text(url)},
+            )
         except (TypeError, ValueError):
             continue
     return admitted_retries
