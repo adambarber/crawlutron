@@ -82,6 +82,10 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
         payload: JsonValue = decoder.decode(text)
     except json.JSONDecodeError as error:
         raise ParseRefused("JSON payload is not valid JSON") from error
+    except ValueError as error:
+        # CPython's int/str digit cap raises plain ValueError, not JSONDecodeError.
+        # ParseRefused is not a ValueError, so a legitimate refusal never lands here.
+        raise ParseRefused("JSON payload is not valid JSON") from error
     if not isinstance(payload, expected):
         raise ParseRefused(f"JSON payload is not a {_expected_name(expected)}")
     return payload
