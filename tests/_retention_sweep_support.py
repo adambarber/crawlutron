@@ -37,12 +37,18 @@ def tombstone_job(job_store, job_id, deleted_at=NOW):
         conn.commit()
 
 
-def root_job(job_store):
-    """Create a job with a visited URL and a result, then tombstone it."""
+def live_job(job_store):
+    """Create a job holding one visited URL and one result, then save it."""
     job = job_store.create("http://example.com/", {"strategies": ["HTTP_DECLARED_CRAWLER"]})
     job.visited = OrderedUrlSet([canonical("http://example.com/a")])
     job.results = [{"url": "http://example.com/a", "status": "success"}]
     job_store.save(job)
+    return job
+
+
+def root_job(job_store):
+    """Create a live job, then tombstone it."""
+    job = live_job(job_store)
     tombstone_job(job_store, job.job_id)
     return job
 

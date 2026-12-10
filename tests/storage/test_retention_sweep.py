@@ -14,6 +14,7 @@ from tests._retention_sweep_support import (
     GRACE,
     NOW,
     TTL,
+    live_job,
     root_job,
     stores,
     sweep_reclaims_tombstone_and_expired_result,
@@ -100,6 +101,7 @@ class TestRetentionSweepTick:
     def test_orphan_accumulator_rows_are_reclaimed(self, tmp_path):
         job_store, _ = stores(tmp_path)
         try:
+            live = live_job(job_store)
             orphan_job_id = "orphan-job-that-never-existed"
             with closing(sqlite3.connect(job_store.db_path)) as conn:
                 conn.execute(
@@ -111,6 +113,16 @@ class TestRetentionSweepTick:
             reclaimed = job_store.reap_orphan_accumulators()
 
             assert reclaimed >= 1, "orphan accumulator rows must be reclaimed"
+            with closing(sqlite3.connect(job_store.db_path)) as conn:
+                assert not _row_exists(conn, "crawl_job_results", orphan_job_id), (
+                    "the orphan's rows survived the sweep"
+                )
+                assert _row_exists(conn, "crawl_job_results", live.job_id), (
+                    "a live job's results were reclaimed with the orphan"
+                )
+                assert _row_exists(conn, "crawl_job_visited", live.job_id), (
+                    "a live job's visited set was reclaimed with the orphan"
+                )
         finally:
             job_store.close()
 

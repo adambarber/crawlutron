@@ -39,6 +39,7 @@ def test_noop_save_cost_does_not_grow_with_history(tmp_path):
     large = _noop_cost(large_store, _job_with(large_store, 1000))
 
     # Constant work, not O(history): the two costs differ by at most one page.
+    assert small > 0, "the digest counter reported no work: a bound of zero is not a measurement"
     assert large <= small + 2000, (
         f"no-op save cost grew with history: {small} bytes at 100 pages, {large} bytes at 1000 pages"
     )
@@ -52,6 +53,7 @@ def test_noop_save_cost_is_far_below_a_full_digest(tmp_path):
     try:
         cost = _noop_cost(store, _job_with(store, 500))
         # One page is ~520 bytes serialized; a full-history digest is ~260 KiB.
+        assert cost > 0, "the digest counter reported no work: silence is not a pass"
         assert cost < 5000, f"no-op save digested the whole history ({cost} bytes)"
     finally:
         store._conn.close()
@@ -63,6 +65,7 @@ def test_three_consecutive_noops_stay_constant(tmp_path):
     try:
         job = _job_with(store, 500)
         costs = [_noop_cost(store, job) for _ in range(3)]
+        assert min(costs) > 0, f"the digest counter reported no work: {costs}"
         assert max(costs) < 5000, f"no-op saves grew: {costs}"
     finally:
         store._conn.close()
