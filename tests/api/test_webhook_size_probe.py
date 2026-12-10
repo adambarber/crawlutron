@@ -111,3 +111,19 @@ def test_an_oversized_payload_stops_within_one_chunk_of_the_cap(monkeypatch):
     assert _deliver(payload) is None, "an oversized payload must be refused"
     assert sum(sizes) > cap, "the serialiser never reached the cap"
     assert sum(sizes) <= cap + max(sizes), f"wrote {sum(sizes)} past a {cap} cap"
+
+
+def test_the_payload_is_rendered_exactly_once(monkeypatch):
+    """Kills the historical 3x mutant: one rendering of the caller's own object."""
+    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "10485760")
+    payload = _payload(6000)
+    rendered: list[object] = []
+    real = webhooks.encode_json_bounded
+
+    def counting(value: object, *, max_bytes: int) -> bytes | None:
+        rendered.append(value)
+        return real(value, max_bytes=max_bytes)
+
+    monkeypatch.setattr(webhooks, "encode_json_bounded", counting)
+    assert _deliver(payload) is not None
+    assert len(rendered) == 1 and rendered[0] is payload, "the payload was copied or rendered again"

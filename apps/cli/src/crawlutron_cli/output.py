@@ -6,6 +6,8 @@ import json
 import os
 from typing import IO, Protocol
 
+from crawlutron.safety.json_safe import dump_json
+
 __all__ = ["write_bytes"]
 
 
@@ -39,7 +41,7 @@ def _as_output(body: bytes, output: str, pretty: bool) -> bytes:
     if output != "json" or not pretty:
         return body
     try:
-        return json.dumps(json.loads(body.decode("utf-8")), ensure_ascii=False, indent=2).encode("utf-8")
+        return dump_json(json.loads(body.decode("utf-8")), ensure_ascii=False, indent=2).encode("utf-8")
     except (UnicodeDecodeError, ValueError):
         return body
 

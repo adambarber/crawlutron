@@ -12,6 +12,7 @@ from pathlib import Path
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.serialization import from_wire, to_dict
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.migrations import StoreSchema
 from crawlutron.storage.safe_db import StorageError, txn_read, txn_write
@@ -83,9 +84,9 @@ class CrawlResultStore(_PayloadStoreGuardrails):
 
     def put(self, request_id: str, payload: JsonValue, *, owner: str = "") -> None:
         """Store a completed response; ``owner=""`` is the shared anonymous bucket."""
-        # json.dumps defaults to ensure_ascii, so the dump is pure ASCII and its
+        # dump_json keeps ensure_ascii on, so the dump is pure ASCII and its
         # length in characters IS its length in bytes: no second copy to measure.
-        blob = json.dumps(payload)
+        blob = dump_json(payload)
         if len(blob) > self._max_payload_bytes:
             raise PayloadTooLargeError(
                 f"serialized payload is {len(blob)} bytes; the cap is {self._max_payload_bytes}"
@@ -281,7 +282,7 @@ class CrawlSpillStore(_PayloadStoreGuardrails):
         """Store one page result at its submission index; the encode-and-dump is
         this method's whole body, so the atwin runs the multi-MB walk off the loop.
         """
-        blob = json.dumps({"i": sequence, "r": to_dict(result)})
+        blob = dump_json({"i": sequence, "r": to_dict(result)})
         if len(blob) > self._max_payload_bytes:
             raise PayloadTooLargeError(
                 f"serialized payload is {len(blob)} bytes; the cap is {self._max_payload_bytes}"

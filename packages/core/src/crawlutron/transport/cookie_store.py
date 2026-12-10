@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import Protocol, runtime_checkable
+
+from crawlutron.safety.json_safe import dump_json
 
 # One slot's encoded payload budget: a hostile ``Set-Cookie`` stream cannot grow
 # a single (namespace, host) slot past this, however many cookies it feeds.
@@ -16,14 +17,14 @@ DEFAULT_MAX_SLOT_BYTES = 64 * 1024
 def bound_slot(cookies: Mapping[str, str], max_bytes: int) -> dict[str, str]:
     """The newest entries whose encoded JSON fits ``max_bytes``.
 
-    Sum of each entry's json.dumps({k: v}) equals the true serialized size;
-    json.dumps already includes braces and separators.
+    Sum of each entry's dump_json({k: v}) equals the true serialized size;
+    the rendering already includes braces and separators.
     """
     budget = max(2, int(max_bytes))
     kept: list[tuple[str, str]] = []
     used = 0
     for key, value in reversed(list(cookies.items())):
-        cost = len(json.dumps({key: value}).encode("utf-8"))
+        cost = len(dump_json({key: value}).encode("utf-8"))
         if used + cost > budget:
             continue
         kept.append((key, value))

@@ -19,6 +19,7 @@ from http.cookiejar import CookieJar as StdCookieJar
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from crawlutron.runtime import process_state
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.coordination_cookies import DEFAULT_MAX_HOSTS_PER_NAMESPACE
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.safe_db import read_closed_as
@@ -144,7 +145,7 @@ class CookieJar:
         if parsed is None:
             return
         name, record = parsed
-        payload = {name: json.dumps(record)}
+        payload = {name: dump_json(record)}
         key = (namespace or "", record["domain"])
         with self._deleted_lock:
             if record["value"] == "":
@@ -221,7 +222,7 @@ class CookieJar:
         export format. A missing or corrupt file is a no-op.
         """
         for host, cookies in self._read_legacy_file(path).items():
-            records = {name: json.dumps(_host_cookie(host, value)) for name, value in cookies.items()}
+            records = {name: dump_json(_host_cookie(host, value)) for name, value in cookies.items()}
             self._medium.merge("", host, records)
 
     @classmethod

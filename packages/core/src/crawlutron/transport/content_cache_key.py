@@ -6,12 +6,12 @@ It must not fetch, decode, extract, or construct crawl results.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 
 from crawlutron.config.env import get_env_int
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.runtime.resource_budget import worker_count
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.transport.content_cache import ContentCache
 from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES
 from safe_url.normalized_url import NormalizedUrl
@@ -37,7 +37,7 @@ def build_content_cache_key(
         normalized_url.raw,
         strategy,
         cookie_namespace,
-        json.dumps(sorted(base_headers.items()), separators=(",", ":")),
+        dump_json(sorted(base_headers.items()), separators=(",", ":")),
         extraction,
         css_selector,
         xpath,

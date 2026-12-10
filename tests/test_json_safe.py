@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import datetime
 import json
+import tracemalloc
 import types
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import cast
 
 import pytest
 
@@ -14,7 +17,10 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.credential import Credential
 from crawlutron.safety.json_safe import (
     MAX_JSON_INPUT_BYTES,
+    EmissionRefused,
     ParseRefused,
+    dump_json,
+    encode_json_bounded,
     json_default,
     parse_json,
 )
@@ -168,6 +174,91 @@ class TestJsonDefault:
         assert "REDACTED" in credential["token"]
 
 
+class TestDumpJson:
+    """dump_json is the one outbound rendering: allow_nan is never a caller
+    choice, so a non-finite float is a refusal, never the ``Infinity``/``NaN``
+    tokens that strict JSON consumers reject.
+    """
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            {"q": float("inf")},
+            {"q": float("-inf")},
+            {"q": float("nan")},
+            {"q": 1e999},
+            {"nested": [{"deep": float("nan")}]},
+        ],
+    )
+    def test_non_finite_is_refused_by_name(self, value):
+        raw = json.dumps(value)  # the stdlib default really emits the invalid tokens
+        assert "Infinity" in raw or "NaN" in raw
+        with pytest.raises(EmissionRefused):
+            dump_json(value)
+
+    def test_the_refusal_is_a_value_error_for_existing_callers(self):
+        assert issubclass(EmissionRefused, ValueError)
+
+    def test_the_refusal_message_never_echoes_the_payload(self):
+        payload = {"token": "supersecret123", "q": float("nan")}
+        with pytest.raises(EmissionRefused) as raised:
+            dump_json(payload)
+        assert "supersecret123" not in str(raised.value)
+
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            ({}, "{}"),
+            ([], "[]"),
+            (None, "null"),
+            ({"q": 0.5}, '{"q": 0.5}'),
+            ({"q": -0.0}, '{"q": -0.0}'),
+            ({"q": 1e308}, '{"q": 1e+308}'),
+            ({"q": 10**400}, json.dumps({"q": 10**400})),
+        ],
+    )
+    def test_finite_values_render_exactly_as_stdlib(self, value, expected):
+        rendered = dump_json(value)
+        assert rendered == expected
+        assert rendered == json.dumps(value)
+
+    def test_allow_nan_is_not_a_caller_option(self):
+        # The cast is the point: the signature must refuse the knob at CALL time too.
+        unchecked = cast("Callable[..., str]", dump_json)
+        for escape in (True, False):
+            with pytest.raises(TypeError):
+                unchecked({}, allow_nan=escape)
+
+    def test_default_is_not_a_caller_option(self):
+        unchecked = cast("Callable[..., str]", dump_json)
+        with pytest.raises(TypeError):
+            unchecked({}, default=str)
+
+    def test_a_cycle_is_refused_by_name(self):
+        loop: list[object] = []
+        loop.append(loop)
+        with pytest.raises(EmissionRefused):
+            dump_json(loop)
+
+    def test_rendering_options_pass_through(self):
+        assert dump_json({"b": 1, "a": 2}, sort_keys=True, separators=(",", ":")) == '{"a":2,"b":1}'
+        assert dump_json([1, 2], indent=2) == "[\n  1,\n  2\n]"
+
+    def test_the_redaction_fallback_is_installed(self):
+        assert dump_json({"t": b"ab"}) == '{"t": "ab"}'
+
+    def test_a_non_finite_hidden_in_a_fallback_rendered_object_is_refused(self):
+        """The refusal is the encoder's, so it covers values the fallback
+        produces too -- not only what the caller passed natively."""
+
+        @dataclass
+        class Reading:
+            value: float
+
+        with pytest.raises(EmissionRefused):
+            dump_json({"reading": Reading(value=float("nan"))})
+
+
 class TestParseJson:
     """parse_json is the admit-or-refuse door that json_default's serializer
     never had: cap bytes, bound depth, enforce the admitted shape, and refuse
@@ -255,3 +346,50 @@ class TestParseJson:
         assert parse_json('{"a": 1}', expected=(dict, list), max_depth=5) == {"a": 1}
         with pytest.raises(ParseRefused, match="dict or list"):
             parse_json('"x"', expected=(dict, list), max_depth=5)
+
+
+class TestEncodeJsonBounded:
+    """The bounded sibling: chunks encode as they are produced, so an oversized
+    payload never materialises past the cap and a refusal is never a truncation.
+    """
+
+    def test_a_payload_under_the_cap_encodes_exactly_as_the_door_renders(self):
+        value = {"b": 1, "a": [1, 2], "c": "x"}
+        assert encode_json_bounded(value, max_bytes=len(dump_json(value))) == dump_json(value).encode()
+
+    def test_the_cap_is_inclusive_on_bytes(self):
+        value = {"a": 1}
+        size = len(dump_json(value))
+        assert encode_json_bounded(value, max_bytes=size) is not None
+        assert encode_json_bounded(value, max_bytes=size - 1) is None
+
+    def test_the_cap_counts_utf8_bytes_not_characters(self):
+        value = {"k": "é" * 10}
+        rendered = dump_json(value, ensure_ascii=False).encode("utf-8")
+        assert len(rendered) > len(dump_json(value, ensure_ascii=False))
+        assert encode_json_bounded(value, max_bytes=len(rendered), ensure_ascii=False) == rendered
+        assert encode_json_bounded(value, max_bytes=len(rendered) - 1, ensure_ascii=False) is None
+
+    @pytest.mark.parametrize("value", [{"q": float("nan")}, {"q": float("inf")}], ids=["nan", "inf"])
+    def test_a_non_finite_value_is_refused_not_truncated(self, value):
+        with pytest.raises(EmissionRefused):
+            encode_json_bounded(value, max_bytes=1024)
+
+    def test_a_cycle_is_refused_not_truncated(self):
+        loop: list[object] = []
+        loop.append(loop)
+        with pytest.raises(EmissionRefused):
+            encode_json_bounded(loop, max_bytes=1024)
+
+    def test_an_oversized_payload_stops_at_the_cap(self):
+        value = {"results": ["x" * 200] * 5000}
+        cap = 10_000
+        rendered = len(dump_json(value))
+        assert rendered > 4 * cap
+        tracemalloc.start()
+        try:
+            assert encode_json_bounded(value, max_bytes=cap) is None
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < 2 * cap, f"peak {peak} for a {rendered}-byte payload under a {cap} cap"

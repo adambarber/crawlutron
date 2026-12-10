@@ -5,11 +5,11 @@ Extracted from ``JobStore`` to keep the store class and file within budgets.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import threading
 import time
 
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.job_store_collections import TERMINAL_STATUSES, JobStatus
 from crawlutron.storage.safe_db import txn_read, txn_write
 
@@ -193,7 +193,7 @@ def set_status(
         raise ValueError("set_status: claimed_by requires claim_now or require_owner=True")
     wanted = {expected} if isinstance(expected, JobStatus) else set(expected)
     now = claim_now if claim_now is not None else time.time()
-    wanted_json = json.dumps(sorted(s.value for s in wanted))
+    wanted_json = dump_json(sorted(s.value for s in wanted))
     bump = 1 if (new in TERMINAL_STATUSES or error is not None) else 0
     if claimed_by is not None and claim_now is not None:
         stmt, params = _status_with_claim(

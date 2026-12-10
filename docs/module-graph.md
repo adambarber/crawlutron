@@ -791,6 +791,7 @@ graph LR
     service_webhooks --> models_webhook_target
     service_webhooks --> runtime_process_state
     service_webhooks --> safety_bounded_io
+    service_webhooks --> safety_json_safe
     service_webhooks --> storage_ids
     service_webhooks --> transport_http_client_pool
     service_webhooks --> transport_timeouts
@@ -811,6 +812,7 @@ graph LR
     storage_caller_key_store --> storage_migrations_manifest
     storage_caller_key_store --> storage_safe_db
     storage_caller_key_store --> pydantic
+    storage_coordination_cookies --> safety_json_safe
     storage_coordination_cookies --> storage_coordination_store
     storage_coordination_cookies --> storage_migrations_manifest
     storage_coordination_cookies --> storage_safe_db
@@ -851,6 +853,7 @@ graph LR
     storage_job_store_collections --> host_policy
     storage_job_store_collections --> normalized_url
     storage_job_store_collections --> url_redaction
+    storage_job_store_lease --> safety_json_safe
     storage_job_store_lease --> storage_job_store_collections
     storage_job_store_lease --> storage_safe_db
     storage_job_store_list --> storage_safe_db
@@ -921,6 +924,7 @@ graph LR
     storage_result_store --> models_crawl_result
     storage_result_store --> models_json_value
     storage_result_store --> models_serialization
+    storage_result_store --> safety_json_safe
     storage_result_store --> storage_coordination_store
     storage_result_store --> storage_safe_db
     storage_result_store --> transport_freshness
@@ -967,6 +971,7 @@ graph LR
     transport_browser_actions --> vocabulary_browser
     transport_browser_cookies --> runtime_process_state
     transport_browser_cookies --> runtime_resource_lifecycle
+    transport_browser_cookies --> safety_json_safe
     transport_browser_cookies --> transport_cookie_jar
     transport_browser_cookies --> transport_cookie_store
     transport_browser_cookies --> transport_render_page
@@ -1062,6 +1067,7 @@ graph LR
     transport_content_cache --> models_cache_envelope
     transport_content_cache --> models_json_value
     transport_content_cache --> runtime_process_state
+    transport_content_cache --> safety_json_safe
     transport_content_cache --> transport_content_cache_internals
     transport_content_cache --> transport_freshness
     transport_content_cache --> vocabulary_limits
@@ -1073,6 +1079,7 @@ graph LR
     transport_content_cache_key --> config_settings_cache
     transport_content_cache_key --> models_crawl_policy_limits
     transport_content_cache_key --> runtime_resource_budget
+    transport_content_cache_key --> safety_json_safe
     transport_content_cache_key --> transport_content_cache
     transport_content_cache_key --> vocabulary_limits
     transport_content_cache_key --> normalized_url
@@ -1086,6 +1093,7 @@ graph LR
     transport_content_pipeline --> transport_extraction_offload
     transport_content_pipeline --> limits
     transport_cookie_jar --> runtime_process_state
+    transport_cookie_jar --> safety_json_safe
     transport_cookie_jar --> storage_coordination_cookies
     transport_cookie_jar --> storage_coordination_store
     transport_cookie_jar --> storage_safe_db
@@ -1093,6 +1101,7 @@ graph LR
     transport_cookie_jar --> transport_header_carrier
     transport_cookie_jar --> normalized_url
     transport_cookie_jar --> registrable_domain
+    transport_cookie_store --> safety_json_safe
     transport_decompression --> brotli
     transport_document --> transport_extraction_offload
     transport_document --> transport_httpx_transport
@@ -1356,6 +1365,7 @@ graph LR
     contract --> safety_json_safe
     contract --> httpx
     dispatch --> console
+    output --> safety_json_safe
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
     crawlutron_extract --> html_diagnostics

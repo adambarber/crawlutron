@@ -6,6 +6,7 @@ Serialisation had a door; parsing did not -- ``parse_json`` closes the funnel.
 from __future__ import annotations
 
 import datetime
+import io
 import json
 import math
 
@@ -151,3 +152,53 @@ def json_default(obj: object) -> object:
     if hasattr(type(obj), "__slots__") and not _has_declared_str(obj):
         return {"unserialized_object": _qualified_type_name(obj)}
     return str(obj)
+
+
+class EmissionRefused(ValueError):
+    """A refused JSON emission: a non-finite float or a cycle. A ``ValueError``
+    so every caller already treating a failed dump as one keeps working; the
+    message names the refusal class only, never the payload.
+    """
+
+
+def dump_json(
+    value: object,
+    *,
+    ensure_ascii: bool = True,
+    indent: int | str | None = None,
+    separators: tuple[str, str] | None = None,
+    sort_keys: bool = False,
+) -> str:
+    """The one outbound rendering: ``json.dumps`` with non-finite floats refused,
+    the redaction fallback installed, and only the options declared here -- a
+    per-site ``allow_nan``/``default`` knob is how the next site drifts.
+    """
+    try:
+        return json.dumps(
+            value,
+            allow_nan=False,
+            default=json_default,
+            ensure_ascii=ensure_ascii,
+            indent=indent,
+            separators=separators,
+            sort_keys=sort_keys,
+        )
+    except ValueError as error:
+        raise EmissionRefused(f"JSON emission refused: {error}") from error
+
+
+def encode_json_bounded(value: object, *, max_bytes: int, ensure_ascii: bool = True) -> bytes | None:
+    """Bounded UTF-8 rendering: the running buffer is the only whole-payload copy,
+    so ``None`` is returned the moment it passes ``max_bytes``. The encoder is this
+    door's, never a caller's, so the refusals are ``dump_json``'s.
+    """
+    buffer = io.BytesIO()
+    encoder = json.JSONEncoder(allow_nan=False, default=json_default, ensure_ascii=ensure_ascii)
+    try:
+        for chunk in encoder.iterencode(value):
+            buffer.write(chunk.encode("utf-8"))
+            if buffer.tell() > max_bytes:
+                return None
+    except ValueError as error:
+        raise EmissionRefused(f"JSON emission refused: {error}") from error
+    return buffer.getvalue()

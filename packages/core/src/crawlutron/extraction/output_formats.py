@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 from collections.abc import Mapping
 from typing import Literal, get_args
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import json_default
+from crawlutron.safety.json_safe import dump_json
 
 #: The formats a caller may name. ``Literal`` needs literal members, and this
 #: module dispatches on them; everything else derives from this set.
@@ -26,9 +25,9 @@ SUPPORTED_OUTPUT_FORMATS: tuple[str, ...] = get_args(OutputFormat)
 
 def safe_value(val: object) -> str:
     if isinstance(val, Mapping):
-        return json.dumps(val, ensure_ascii=False, default=json_default)
+        return dump_json(val, ensure_ascii=False)
     if isinstance(val, list):
-        return json.dumps(val, ensure_ascii=False, default=json_default)
+        return dump_json(val, ensure_ascii=False)
     return "" if val is None else str(val)
 
 
@@ -40,11 +39,11 @@ def serialize_results(results: list[dict[str, JsonValue]], fmt: str | None) -> t
     fmt = (fmt or "json").lower()
     if fmt == "json":
         return (
-            json.dumps(results, ensure_ascii=False, indent=2, default=json_default),
+            dump_json(results, ensure_ascii=False, indent=2),
             "application/json",
         )
     if fmt in ("jsonl", "ndjson"):
-        lines = [json.dumps(r, ensure_ascii=False, default=json_default) for r in results]
+        lines = [dump_json(r, ensure_ascii=False) for r in results]
         return "\n".join(lines), "application/x-ndjson"
     if fmt == "markdown":
         return _to_markdown(results), "text/markdown; charset=utf-8"
@@ -72,7 +71,7 @@ def _to_markdown(results: list[dict[str, JsonValue]]) -> str:
             lines.append(safe_value(md))
         lines.append("")
         lines.append("```json")
-        lines.append(json.dumps(r, ensure_ascii=False, indent=2, default=json_default))
+        lines.append(dump_json(r, ensure_ascii=False, indent=2))
         lines.append("```")
         lines.append("")
         sections.append("\n".join(lines))

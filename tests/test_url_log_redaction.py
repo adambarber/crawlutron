@@ -311,8 +311,8 @@ async def test_webhook_log_paths_never_emit_a_secret(caplog, monkeypatch):
             _secret_target("http://example.com/hook?key=secret"),
             {},
         )
-        # Serialization-failure path.
-        await webhooks.post_webhook(target, {"data": {object()}})
+        # Serialization-failure path (the strict door refuses non-finite).
+        await webhooks.post_webhook(target, {"data": float("nan")})
         # Oversized-payload path: a tiny cap forces the too-large log line.
         monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "1")
         from crawlutron.config.settings_cache import reset_cached_settings
