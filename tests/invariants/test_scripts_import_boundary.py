@@ -7,9 +7,11 @@ remaining ``tests.*`` import here is a named, down-only exception.
 from __future__ import annotations
 
 import ast
+import pathlib
 
 from tests._walk_primitives import canonical_tree, declared_root_files, parsed_source
 from tests.chokepoint_paths import REPO_ROOT
+from tests.rules import Registry, Rule
 
 _SCRIPTS = REPO_ROOT / "scripts"
 
@@ -75,18 +77,39 @@ def _live_imports() -> dict[str, frozenset[str]]:
     return live
 
 
+def _scripts_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
+    """Every scripts module with its canonical tree; no owner file is exempt."""
+    del exclude
+    return tuple((path, canonical_tree(path)) for path in declared_root_files("scripts"))
+
+
+def _unledgered_imports(tree: ast.Module, path: pathlib.Path) -> list[str]:
+    """Test-tree imports in one scripts module that the named ledger does not excuse."""
+    relative = path.relative_to(_SCRIPTS).as_posix()
+    extra = sorted(_test_tree_imports(tree) - ALLOWED.get(relative, frozenset()))
+    return [f"scripts/{relative} imports {extra}"] if extra else []
+
+
+SCRIPTS_IMPORT_BOUNDARY = Rule(
+    name="scripts-do-not-import-the-test-tree",
+    find=_unledgered_imports,
+    summary=(
+        "a scripts/ module imports the test tree; host the helper in scripts/ or utils/ "
+        "and keep any ledger row down only"
+    ),
+    scope=_scripts_trees,
+    surface=declared_root_files("scripts"),
+    proof_path=_SCRIPTS / "_synthetic.py",
+    bite=lambda: ("from tests._walk_primitives import discovered_files\n",),
+    clean=lambda: ("import ast\n\nfrom utils.paths import REPO_ROOT\nroot = REPO_ROOT\n",),
+)
+
+SCRIPTS_RULES = Registry((SCRIPTS_IMPORT_BOUNDARY,))
+
+
 def test_no_scripts_module_adds_a_test_tree_import() -> None:
     """RED on a new ``tests.*`` import in any scripts module outside the named ledger."""
-    live = _live_imports()
-    offenders = sorted(
-        f"scripts/{relative} imports {sorted(modules - ALLOWED.get(relative, frozenset()))}"
-        for relative, modules in live.items()
-        if modules - ALLOWED.get(relative, frozenset())
-    )
-    assert not offenders, (
-        "scripts must not import the test tree; use utils.paths or scripts/walk_primitives: "
-        + "; ".join(offenders)
-    )
+    SCRIPTS_RULES.check_all_clean()
 
 
 def test_the_ledger_names_only_live_imports() -> None:
@@ -125,3 +148,39 @@ def test_a_local_relative_import_is_not_a_test_tree_import() -> None:
     """QUIET: ``from . import x`` carries no module name, and a sibling is not ``tests``."""
     relative = parsed_source("from . import helpers\nfrom tests_helpers import gate\n")
     assert not _test_tree_imports(relative)
+
+
+def test_a_builtin_dunder_import_is_detected() -> None:
+    """BYPASS: the ``__import__`` name form is a dynamic import too, not only the module one."""
+    source = parsed_source("mod = __import__('tests._support._review_contract')\n")
+    assert _test_tree_imports(source) == {"tests._support._review_contract"}
+
+
+def test_a_literal_import_call_through_another_helper_is_quiet() -> None:
+    """BOUNDARY: a tests-shaped literal handed to a non-import helper is not an import."""
+    source = parsed_source("from somewhere import loader\nmod = loader('tests._support._review_contract')\n")
+    assert not _test_tree_imports(source)
+
+
+def test_the_ledger_row_is_path_exact_not_name_wide() -> None:
+    """BYPASS: an allowed import stays an offender in a module the ledger never names."""
+    source = parsed_source("from tests._support._review_contract import RECORD\n")
+    assert _unledgered_imports(source, _SCRIPTS / "agent_review.py") == []
+    assert _unledgered_imports(source, _SCRIPTS / "other_tool.py")
+
+
+def test_a_nested_ledger_row_matches_only_its_own_path() -> None:
+    """BOUNDARY: release/image.py's row must not admit a top-level image.py."""
+    source = parsed_source("from tests._support._image_types import ImageRef\n")
+    assert _unledgered_imports(source, _SCRIPTS / "release" / "image.py") == []
+    assert _unledgered_imports(source, _SCRIPTS / "image.py")
+
+
+def test_a_ledgered_module_still_reports_an_unlisted_import() -> None:
+    """MUTANT: the ledger subtracts per module, never as a union of every row."""
+    source = parsed_source(
+        "from tests._support._review_contract import A\nfrom tests._walk_primitives import B\n"
+    )
+    offenders = _unledgered_imports(source, _SCRIPTS / "agent_review.py")
+    assert len(offenders) == 1
+    assert "tests._walk_primitives" in offenders[0]

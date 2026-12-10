@@ -13,16 +13,13 @@ import weakref
 from collections.abc import Callable, Sequence
 from functools import cache
 
-from scripts.walk_primitives import (
-    _PARSE_CACHE,
-    _parsed_copy,
-    canonical_tree,
-    clear_discovery_cache,
-    discovered_files,
-    parsed_source,
-    read_file_text,
-    trees_under,
-)
+# Redundant aliases are explicit re-exports: the suite imports these names from here.
+from scripts.walk_primitives import _PARSE_CACHE as _PARSE_CACHE
+from scripts.walk_primitives import _parsed_copy as _parsed_copy
+from scripts.walk_primitives import canonical_tree, discovered_files, read_file_text
+from scripts.walk_primitives import clear_discovery_cache as clear_discovery_cache
+from scripts.walk_primitives import parsed_source as parsed_source
+from scripts.walk_primitives import trees_under as trees_under
 from utils.paths import (
     ADMISSION_ROOT,
     APP_ROOT,
@@ -50,10 +47,6 @@ from utils.paths import (
     workspace_package_dirs,
     workspace_project,
 )
-
-# Re-exported beside the verbatim __all__: the cache doors and the moved helpers the
-# suite imports by name, named here so the shim states its extra surface.
-_PASSTHROUGH = (_PARSE_CACHE, _parsed_copy, clear_discovery_cache, parsed_source, trees_under)
 
 __all__ = [
     "ADMISSION_ROOT",

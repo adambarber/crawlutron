@@ -1059,7 +1059,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
      core under `packages/crawlutron-admit/src/crawlutron_admit/`** with descriptor
      **`scope = lambda *, exclude: trees_under(ADMISSION_ROOT)`** and a named
      `skip` of the four `sensing/**` host adapters (§8)
-     the `trees_under` helper function at `scripts/walk_primitives.py:138` plus the `REPO_ROOT` chokepoint constant). The default `Rule` scope is `app_trees`
+     the `trees_under` helper function (in `scripts/walk_primitives.py`, beside the repo-root chokepoint constant). The default `Rule` scope is `app_trees`
      (crawlutron-only — `tests/rules.py:131`, `tests/_walk_trees.py:69-80`)
      and is **NOT** the right scope: an implementation that omits the explicit
      descriptor would sweep `packages/core/src/crawlutron/admission/` instead, the exact

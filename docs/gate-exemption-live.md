@@ -100,6 +100,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `no-unbound-io-wait-loop` | scope=declares surface | scope declaration | — |
 | `no-raw-exception-text-in-result-error-field` | scope=declares surface | scope declaration | — |
 | `no-raw-exception-text-in-tool-result` | scope=declares surface | scope declaration | — |
+| `scripts-do-not-import-the-test-tree` | scope=declares surface | scope declaration | — |
 | `orchestration-leaves-admission-decisions-to-the-kernel` | scope=declares surface | scope declaration | — |
 | `store-doubles-import-only-through-the-door` | scope=declares surface | scope declaration | — |
 | `suite-waits-are-bounded` | scope=declares surface | scope declaration | — |
