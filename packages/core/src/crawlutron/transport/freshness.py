@@ -7,6 +7,7 @@ wall-consumer: reads time.time() for TTL expiry
 
 from __future__ import annotations
 
+import math
 import time
 
 
@@ -17,15 +18,20 @@ def expiry_for(now: float, ttl: float) -> float | None:
 
 
 def stores_for_ttl(ttl: float) -> bool:
-    """Whether a TTL admits the entry at all under the OFF convention."""
-    return ttl > 0
+    """Whether a TTL admits the entry at all under the OFF convention.
+
+    A non-finite TTL is refused like a non-positive one: ``inf`` persists an
+    expiry no read can expire and ``nan`` compares false against everything."""
+    return math.isfinite(ttl) and ttl > 0
 
 
 def is_expired(now: float, expires: float | None) -> bool:
     """Whether an entry expiring at ``expires`` is stale at ``now``.
 
-    ``None`` (never expires) is never stale; the boundary is ``expires <= now``."""
-    return expires is not None and expires <= now
+    ``None`` never expires and the boundary is inclusive; ``not (expires > now)``
+    reads an unordered NaN as stale instead of immortal.
+    """
+    return expires is not None and not (expires > now)
 
 
 def default_clock() -> float:

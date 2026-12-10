@@ -287,7 +287,7 @@ class ContentCache:
         envelope = self._read_envelope(key)
         return envelope.get("cached_at") if envelope is not None else None
 
-    def _entry_to_store(self, value: JsonValue, ttl: int | None) -> tuple[CacheEnvelope, float | None]:
+    def _entry_to_store(self, value: JsonValue, ttl: float | None) -> tuple[CacheEnvelope, float | None]:
         """The on-disk envelope for one write, and its expiry.
         One owner keeps the stored contract undivided across sync/async, and
         one clock read keeps ``cached_at`` aligned with ``expires``."""
@@ -298,7 +298,7 @@ class ContentCache:
         expires = expiry_for(now, float(effective_ttl))
         return {"expires": expires, "value": value, "cached_at": now}, expires
 
-    def set(self, key: str, value: JsonValue, ttl: int | None = None) -> None:
+    def set(self, key: str, value: JsonValue, ttl: float | None = None) -> None:
         """Store ``value`` (JSON-serializable) with a TTL in seconds; ``ttl <= 0`` stores nothing."""
         if not stores_for_ttl(self.default_ttl if ttl is None else ttl):
             return  # OFF convention: a non-positive TTL refuses the store.
@@ -329,7 +329,7 @@ class ContentCache:
         envelope = await asyncio.to_thread(self._read_envelope, key)
         return None if envelope is None else envelope.get("value")
 
-    async def aset(self, key: str, value: JsonValue, ttl: int | None = None) -> None:
+    async def aset(self, key: str, value: JsonValue, ttl: float | None = None) -> None:
         """Async ``set`` with the same byte-budget and OFF-convention contract."""
         if not stores_for_ttl(self.default_ttl if ttl is None else ttl):
             return  # ttl <= 0 stores nothing, like the sync path.
