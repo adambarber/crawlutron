@@ -153,6 +153,11 @@ class TestOutputFormatSafeCoercion:
         result = safe_value(val)
         assert isinstance(result, str)
 
+    def test_output_formats_safe_list(self):
+        from crawlutron.extraction.output_formats import safe_value
+
+        assert safe_value([1, "two"]) == '[1, "two"]'
+
     def test_output_formats_safe_none(self):
         from crawlutron.extraction.output_formats import safe_value
 

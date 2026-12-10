@@ -6,7 +6,6 @@ spelling; the read side (``job_store_read``) consumes that declared shape.
 
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypedDict
@@ -14,7 +13,7 @@ from typing import TYPE_CHECKING, TypedDict
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.admission.policy import stored_policy as _stored_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.safety.json_safe import json_default
+from crawlutron.safety.json_safe import dump_json
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 
@@ -220,7 +219,7 @@ WHERE deleted_at IS NULL AND crawl_jobs.generation + 1 = excluded.generation
 
 
 def _json(value) -> str:
-    return json.dumps(value, separators=(",", ":"), default=json_default)
+    return dump_json(value, separators=(",", ":"))
 
 
 def _retries_payload(retries: dict[NormalizedUrl, int]) -> dict[str, int]:

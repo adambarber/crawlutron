@@ -5,15 +5,15 @@ deployments can swap for a richer implementation in their own integration.
 
 from __future__ import annotations
 
-import json
 import logging
 import logging.handlers
+import math
 import os
 import sys
 import traceback
 from datetime import UTC, datetime
 
-from crawlutron.safety.json_safe import json_default
+from crawlutron.safety.json_safe import dump_json, json_default
 from safe_url.secret_name_opinion import NameSink, is_secret_name
 from safe_url.url_redaction import redact_urls_in_text, redacted_marker
 
@@ -47,6 +47,7 @@ _RESERVED_LOGRECORD_ATTRS = {
 _MAX_EXTRA_DEPTH = max(4, sys.getrecursionlimit() // 16)
 _JSON_PRIMITIVES = (bool, float, int, type(None))
 _CYCLE_MARKER = "<cycle>"
+_NONFINITE_MARKER = "<non-finite>"
 _DEPTH_MARKER = "<depth-limit>"
 _UNRENDERABLE = "<unrenderable>"
 
@@ -80,6 +81,8 @@ def _redact_extra(value: object, depth: int, seen: frozenset[int]) -> object:
     """
     if isinstance(value, str):
         return redact_urls_in_text(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return _NONFINITE_MARKER
     if isinstance(value, _JSON_PRIMITIVES):
         return value
     if depth <= 0:
@@ -131,7 +134,7 @@ class _JsonFormatter(logging.Formatter):
                 if _credential_named(key)
                 else _redact_extra(value, _MAX_EXTRA_DEPTH, frozenset())
             )
-        return json.dumps(payload, ensure_ascii=False, default=json_default)
+        return dump_json(payload, ensure_ascii=False)
 
 
 class _ServiceFieldFilter(logging.Filter):

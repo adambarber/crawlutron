@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import os
 import threading
 from collections import OrderedDict
@@ -18,6 +17,7 @@ from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.cache_envelope import CacheEnvelope
 from crawlutron.models.json_value import JsonValue
 from crawlutron.runtime import process_state
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.transport.content_cache_internals import (
     TMP_ORPHAN_MAX_AGE_SECONDS,
     atomic_write,
@@ -122,7 +122,7 @@ class ContentCache:
     @staticmethod
     def make_key(*parts: JsonValue) -> str:
         """Build a stable cache key from arbitrary parts."""
-        return "|".join(json.dumps(p, sort_keys=True, separators=(",", ":")) for p in parts)
+        return "|".join(dump_json(p, sort_keys=True, separators=(",", ":")) for p in parts)
 
     def _path_for(self, key: str) -> Path:
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
@@ -304,7 +304,7 @@ class ContentCache:
             return  # OFF convention: a non-positive TTL refuses the store.
         envelope, expires = self._entry_to_store(value, ttl)
         # Serialize first: the size feeds the per-entry cap and byte accounting.
-        data = json.dumps(envelope)
+        data = dump_json(envelope)
         size = len(data)
         path = self._path_for(key)
         with self._lock:
@@ -337,7 +337,7 @@ class ContentCache:
         envelope, expires = await asyncio.to_thread(self._entry_to_store, value, ttl)
         path = self._path_for(key)
         # Serialize FIRST: the refuse/keep decision is made from the exact bytes.
-        data = await asyncio.to_thread(json.dumps, envelope)
+        data = await asyncio.to_thread(dump_json, envelope)
         size = len(data)
         with self._lock:
             if self.max_entry_bytes is not None and size > self.max_entry_bytes:

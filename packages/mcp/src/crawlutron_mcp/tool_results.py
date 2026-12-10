@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass
 from typing import cast
@@ -10,7 +9,7 @@ from typing import cast
 from pydantic import BaseModel, ValidationError
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import json_default
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.service.error_rendering import ErrorDoor, redact_urls_in_text, render_error
 from crawlutron.service.errors import DomainError, ValidationRefusal
 
@@ -54,7 +53,7 @@ def tool_success_result(value: BaseModel | Mapping[str, object]) -> ToolResult:
     # Validated boundary: a model dump is JSON by construction; a caller's mapping
     # crossing the wire is the JSON values it carries.
     dump = value.model_dump() if isinstance(value, BaseModel) else cast("JsonValue", dict(value))
-    return ToolResult(text=json.dumps(dump, default=json_default), structured=dump)
+    return ToolResult(text=dump_json(dump), structured=dump)
 
 
 async def tool_result(coro: Awaitable[BaseModel | Mapping[str, object]]) -> ToolResult:

@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Protocol, cast
 
 from crawlutron.models.intercepted_xhr_record import InterceptedXhrRecord
-from crawlutron.safety.json_safe import json_default
+from crawlutron.safety.json_safe import dump_json
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
 
@@ -150,7 +149,7 @@ def make_response_handler(
             payload = await response.json()
         except Exception:  # payload capture is best-effort
             payload = None
-        if payload is not None and len(json.dumps(payload, default=json_default)) > max_payload_chars:
+        if payload is not None and len(dump_json(payload)) > max_payload_chars:
             entry["payload_truncated"] = True
         else:
             # Parsed JSON is a JsonValue by construction; the record says so.

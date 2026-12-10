@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.coordination_store import CoordinationStore
 from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
@@ -149,7 +150,7 @@ class SharedCookieStore(CoordinationStore):
         the first refusal warns, every refusal increments ``refused_writes``.
         """
         try:
-            return self._encrypt(json.dumps(bound_slot(dict(slot), self._max_slot_bytes)))
+            return self._encrypt(dump_json(bound_slot(dict(slot), self._max_slot_bytes)))
         except CookiePersistenceRefused as refusal:
             self.refused_writes += 1
             self.last_refusal = refusal

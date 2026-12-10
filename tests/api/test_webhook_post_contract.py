@@ -1,9 +1,11 @@
 """post_webhook is the delivery chokepoint: it owns the scheme law itself (#S2)
 and swallows serialization failures per its best-effort contract (#S3)."""
 
+import json
 import logging
 
 import httpx
+import pytest
 
 from safe_url.host_policy import HostPolicy
 from tests._host_assert import host_of
@@ -11,6 +13,12 @@ from tests._webhook_doubles import record_webhook_delivery
 
 _HTTPS = "https://webhook.example.com/cb"
 _OK: dict[str, list[object]] = {"results": []}
+
+
+def _cyclic() -> dict[str, object]:
+    loop: dict[str, object] = {}
+    loop["self"] = loop
+    return loop
 
 
 async def _post_through_chokepoint(monkeypatch, *, url: str, payload) -> list[httpx.Request]:
@@ -58,11 +66,25 @@ class TestPostWebhookSchemeLaw:
 
 
 class TestPostWebhookPayloadSerialization:
-    async def test_unserializable_payload_is_logged_not_raised(self, monkeypatch, caplog):
+    @pytest.mark.parametrize(
+        "payload",
+        [{"data": float("nan")}, {"data": _cyclic()}],
+        ids=["non-finite", "cyclic"],
+    )
+    async def test_unserializable_payload_is_logged_not_raised(self, monkeypatch, caplog, payload):
         with caplog.at_level(logging.WARNING, logger="crawlutron.service.webhooks"):
-            delivered = await _post_through_chokepoint(monkeypatch, url=_HTTPS, payload={"data": {object()}})
+            delivered = await _post_through_chokepoint(monkeypatch, url=_HTTPS, payload=payload)
         assert delivered == [], "post_webhook delivered a payload that failed to serialize"
         assert "webhook_payload_serialization_failed" in caplog.text
 
     async def test_valid_payload_still_delivers(self, monkeypatch):
         await _assert_https_delivers_once(monkeypatch)
+
+    async def test_an_ordinary_object_renders_through_the_fallback_and_delivers(self, monkeypatch):
+        """The door contract, stated: a plain object is not a serialization failure.
+        ``json_default`` falls back to its string form, so the delivery happens
+        instead of being dropped -- the pin this replaced asserted the opposite."""
+        delivered = await _post_through_chokepoint(monkeypatch, url=_HTTPS, payload={"data": object()})
+        assert len(delivered) == 1, "the fallback should have rendered the object"
+        body = json.loads(delivered[0].content)
+        assert body["data"].startswith("<object object at "), body["data"]

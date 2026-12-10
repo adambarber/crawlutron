@@ -98,6 +98,11 @@ def _premises() -> dict[str, Callable[[], None]]:
 
         assert (REPO_ROOT / "packages/core/src/crawlutron/safety/json_safe.py").is_file()
 
+    def json_emission_tree() -> None:
+        from tests.chokepoint_walks import app_trees
+
+        assert any(str(path).endswith("safety/json_safe.py") for path, _ in app_trees(exclude=frozenset()))
+
     return {
         "undecodable-encoding": encoding,
         "resolved-env-reader": knob,
@@ -105,6 +110,7 @@ def _premises() -> dict[str, Callable[[], None]]:
         "lifecycle-tree": lifecycle_tree,
         "json-fallback": json_fallback_tree,
         "json-loads": json_loads_premise,
+        "json-emission": json_emission_tree,
         "bool-env": _observed("bool-env"),
         "robots-policy": _observed("robots-policy"),
         "public-target": _observed("public-target"),
@@ -186,59 +192,45 @@ def _subject_detectors() -> tuple[ArmedHandRolled, ...]:
     )
 
 
+def _declared_rows() -> tuple[tuple[str, str, str, str], ...]:
+    """``(name, module, function, premise key)`` for each hand-rolled detector."""
+    return (
+        (
+            "canonical-read-only",
+            "test_canonical_tree_read_only.py",
+            "_canonical_mutation_offenders",
+            "canonical-read-only",
+        ),
+        (
+            "undecodable-encoding",
+            "test_encoding_bounds.py",
+            "_undecodable_encoding_offenders",
+            "undecodable-encoding",
+        ),
+        (
+            "resolved-env-reader",
+            "test_knob_contracts.py",
+            "_resolved_env_reader_offenders",
+            "resolved-env-reader",
+        ),
+        ("public-surface", "test_public_surface.py", "_public_surface_offenders", "public-surface"),
+        ("bool-env", "test_registry_bool_env.py", "bool_env_offenders", "bool-env"),
+        ("robots-policy", "test_registry_robots.py", "robots_policy_offenders", "robots-policy"),
+        ("public-target", "test_registry_targets.py", "public_target_offenders", "public-target"),
+        ("lifecycle-spawn", "_lifecycle_census.py", "_spawn_offenders", "lifecycle-tree"),
+        ("lifecycle-retire", "_lifecycle_census.py", "_retire_offenders", "lifecycle-tree"),
+        ("lifecycle-substitution", "_lifecycle_census.py", "_substitution_offenders", "lifecycle-tree"),
+        ("json-fallback", "test_json_fallback_chokepoint.py", "_fallback_offenders", "json-fallback"),
+        ("json-loads", "test_json_loads_chokepoint.py", "_json_loads_offenders", "json-loads"),
+        ("json-emission-live", "test_json_emission_chokepoint.py", "_unexempted_offenders", "json-emission"),
+    )
+
+
 def hand_rolled_detectors() -> tuple[ArmedHandRolled, ...]:
     """Every detector in the suite that no ``Rule`` declares."""
     premises = _premises()
     base = [
         ArmedHandRolled(name=n, module=_INVARIANTS / m, function=f, premise=premises[p])
-        for n, m, f, p in (
-            (
-                "canonical-read-only",
-                "test_canonical_tree_read_only.py",
-                "_canonical_mutation_offenders",
-                "canonical-read-only",
-            ),
-            (
-                "undecodable-encoding",
-                "test_encoding_bounds.py",
-                "_undecodable_encoding_offenders",
-                "undecodable-encoding",
-            ),
-            (
-                "resolved-env-reader",
-                "test_knob_contracts.py",
-                "_resolved_env_reader_offenders",
-                "resolved-env-reader",
-            ),
-            ("public-surface", "test_public_surface.py", "_public_surface_offenders", "public-surface"),
-            ("bool-env", "test_registry_bool_env.py", "bool_env_offenders", "bool-env"),
-            ("robots-policy", "test_registry_robots.py", "robots_policy_offenders", "robots-policy"),
-            ("public-target", "test_registry_targets.py", "public_target_offenders", "public-target"),
-            (
-                "lifecycle-spawn",
-                "_lifecycle_census.py",
-                "_spawn_offenders",
-                "lifecycle-tree",
-            ),
-            (
-                "lifecycle-retire",
-                "_lifecycle_census.py",
-                "_retire_offenders",
-                "lifecycle-tree",
-            ),
-            (
-                "lifecycle-substitution",
-                "_lifecycle_census.py",
-                "_substitution_offenders",
-                "lifecycle-tree",
-            ),
-            (
-                "json-fallback",
-                "test_json_fallback_chokepoint.py",
-                "_fallback_offenders",
-                "json-fallback",
-            ),
-            ("json-loads", "test_json_loads_chokepoint.py", "_json_loads_offenders", "json-loads"),
-        )
+        for n, m, f, p in _declared_rows()
     ]
     return (*base, *_subject_detectors())

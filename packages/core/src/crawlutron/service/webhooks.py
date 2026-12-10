@@ -9,8 +9,6 @@ import asyncio
 import functools
 import hashlib
 import hmac
-import io
-import json
 import logging
 import time
 from collections.abc import Mapping
@@ -23,6 +21,7 @@ from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.runtime import process_state
 from crawlutron.safety.bounded_io import BodyTooLarge, read_capped_async
+from crawlutron.safety.json_safe import encode_json_bounded
 from crawlutron.storage.ids import new_handle_hex
 from crawlutron.transport.http_client_pool import get_async_http_client
 from crawlutron.transport.timeouts import Timeouts
@@ -251,15 +250,12 @@ def max_webhook_size() -> int:
 
 
 def _serialize_webhook_payload(payload: Mapping[str, object], cap: int) -> bytes | None:
-    """The webhook body as bytes, or ``None`` once it passes ``cap`` -- the
-    running buffer is the only whole-payload copy, so a capped payload never
-    holds the full str and the full bytes at once."""
-    buffer = io.BytesIO()
-    for chunk in json.JSONEncoder().iterencode(payload):
-        buffer.write(chunk.encode("utf-8"))
-        if buffer.tell() > cap:
-            return None
-    return buffer.getvalue()
+    """The webhook body as bytes, or ``None`` once it passes ``cap``.
+
+    The bounded rendering is the emission door's: it encodes one chunk at a time
+    and bails at the cap, so an oversized payload never materialises past it.
+    """
+    return encode_json_bounded(payload, max_bytes=cap)
 
 
 async def post_webhook(

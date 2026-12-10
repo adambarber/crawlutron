@@ -6,12 +6,11 @@ is the service's own result object, relayed untouched.
 
 from __future__ import annotations
 
-import json
 import sys
 from collections.abc import Callable
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import ParseRefused, parse_json
+from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_json
 from crawlutron_mcp.constants import INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND
 from crawlutron_mcp.protocol import error_response, result_response
 from crawlutron_mcp.registry import TOOLS_BY_NAME
@@ -88,6 +87,6 @@ async def serve(transport: ServiceTransport) -> int:
             response = await dispatch(body, transport)
         if response is None:
             continue
-        sys.stdout.write(json.dumps(response) + "\n")
+        sys.stdout.write(dump_json(response) + "\n")
         sys.stdout.flush()
     return 0

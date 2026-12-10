@@ -8,6 +8,7 @@ from typing import cast
 
 from crawlutron.runtime import process_state
 from crawlutron.runtime.resource_lifecycle import record_declined_close
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.transport.cookie_jar import COOKIE_NAMESPACE, CookieRecord, sendable_cookie_header
 from crawlutron.transport.cookie_store import InMemoryCookieStore
 from crawlutron.transport.render_page import RenderPage
@@ -82,8 +83,7 @@ class _LockedDomainCookieStore:
     def store(self, host: str, records: dict[str, CookieRecord], namespace: str = "") -> None:
         """Pin each record to the exact harvest host as host-only, then store."""
         payloads = {
-            name: json.dumps({**record, "domain": host, "host_only": True})
-            for name, record in records.items()
+            name: dump_json({**record, "domain": host, "host_only": True}) for name, record in records.items()
         }
         self._store.put(namespace, host, payloads)
 

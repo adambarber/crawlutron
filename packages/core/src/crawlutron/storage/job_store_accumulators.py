@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sqlite3
 from itertools import islice
 from typing import TYPE_CHECKING
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import json_default
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.safe_db import in_txn, txn_read
 from crawlutron.storage.sqlite_store import connection_data_version
 from safe_url.host_policy import HostPolicy
@@ -55,6 +56,19 @@ def _table_row_items(
     if collection == "visited":
         return row["url"]
     return _stored_frontier_item(row, host_policy)
+
+
+def _digest_total(value: object) -> object:
+    """The digest's input projection: persisted bytes may be corrupt, so a stored
+    non-finite float is tagged instead of refused. The digest is taken before
+    corruption is dropped entry by entry, so refusing here would lose the job."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"<non-finite: {value!r}>"
+    if isinstance(value, dict):
+        return {_digest_total(key): _digest_total(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_digest_total(item) for item in value]
+    return value
 
 
 def _stored_frontier_item(row: sqlite3.Row, host_policy: HostPolicy) -> FrontierEntryDict:
@@ -145,7 +159,7 @@ class JobAccumulators:
 
     def _digest(self, payload) -> str:
         """A stable content identity for one persisted batch."""
-        encoded = json.dumps(payload, sort_keys=True, default=json_default).encode()
+        encoded = dump_json(_digest_total(payload), sort_keys=True).encode()
         self._digest_work_bytes += len(encoded)
         return hashlib.sha256(encoded).hexdigest()
 
@@ -434,4 +448,4 @@ class JobAccumulators:
 
 
 def _json(value) -> str:
-    return json.dumps(value, separators=(",", ":"), default=json_default)
+    return dump_json(value, separators=(",", ":"))

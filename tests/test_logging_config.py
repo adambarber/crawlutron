@@ -270,6 +270,20 @@ def test_hostile_str_extra_falls_back(service_sink):
     assert last_record(service_sink)["hostile"] == "<unrenderable>"
 
 
+def test_a_non_finite_extra_is_marked_and_its_record_still_lands(service_sink):
+    """The sink contract: a float the strict door refuses (NaN, Infinity) is marked
+    in place, at any depth, so the record and its sibling fields still land."""
+    logging.getLogger(_SINK_LOGGER).warning(
+        "nonfinite",
+        extra={"q": float("nan"), "nested": {"r": [float("inf")]}, "kept": "yes"},
+    )
+
+    record = last_record(service_sink)
+    assert record["q"] == "<non-finite>"
+    assert record["nested"] == {"r": ["<non-finite>"]}
+    assert record["kept"] == "yes"
+
+
 def test_plain_record_is_unchanged(service_sink):
     """A record with no URL keeps today's exact fields, values and order."""
     logging.getLogger("crawlutron.transport.http").warning(
