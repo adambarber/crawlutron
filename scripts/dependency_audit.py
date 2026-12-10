@@ -183,7 +183,9 @@ def audited_vulnerabilities(report_text: str) -> dict[str, list[dict[str, object
         vulns = dependency.get("vulns")
         if not isinstance(name, str) or not name or not isinstance(vulns, list):
             return None
-        audited[name.lower()] = [record for record in vulns if isinstance(record, dict)]
+        if not all(isinstance(record, dict) for record in vulns):
+            return None
+        audited[name.lower()] = vulns
     return audited
 
 

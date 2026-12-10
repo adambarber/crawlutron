@@ -281,6 +281,20 @@ def test_an_unadmitted_advisory_reports_beside_admitted_ones() -> None:
     assert lines[2].startswith("1 admitted advisories until")
 
 
+def test_a_non_dict_vuln_record_is_malformed_not_dropped() -> None:
+    """A record pip-audit emitted but nobody can read must fail loud, never vanish.
+
+    RED input: ``vulns`` carries a bare string beside clean dicts. Mutant: filtering
+    non-dicts out of the list reads the closure CLEAN while an advisory went unseen.
+    """
+    report = json.dumps(
+        {"dependencies": [{"name": "orjson", "version": "3.13.0", "vulns": ["PYSEC-2026-4403"]}]}
+    )
+    marker, lines = verdict({"orjson": "3.13.0"}, [("orjson", "3.13.0", "")], report)
+    assert marker == FEED_UNAVAILABLE
+    assert "missing or malformed" in lines[0]
+
+
 def _write_export(path: pathlib.Path, *lines: str) -> pathlib.Path:
     """A frozen export is hashed; the hash is what separates it from a hand-written list."""
     path.write_text("\n".join(f"{line} --hash=sha256:0" for line in lines) + "\n", encoding="utf-8")
