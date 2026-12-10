@@ -11,6 +11,7 @@ import json
 import re
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import date
 from pathlib import Path
 
 CLEAN = "dependency-audit: clean"
@@ -21,6 +22,18 @@ CLOSURE_TRUNCATED = "dependency-audit: closure-truncated"
 CLOSURE_DRIFT = "dependency-audit: closure-drift"
 CLOSURE_EMPTY = "dependency-audit: closure-empty"
 INPUT_REFUSED = "dependency-audit: input-refused"
+
+#: orjson 3.13.0 is the newest release and already carries these, with no fix published.
+ADMIT_EXPIRY = date(2027, 1, 31)
+#: (name, version, advisory id) admitted until ADMIT_EXPIRY; any other tuple reports.
+ADMITTED_ADVISORIES = frozenset(
+    {
+        ("orjson", "3.13.0", "PYSEC-2026-4403"),
+        ("orjson", "3.13.0", "PYSEC-2026-4404"),
+        ("orjson", "3.13.0", "PYSEC-2026-4405"),
+        ("orjson", "3.13.0", "PYSEC-2026-4406"),
+    }
+)
 
 #: Sources marking a lock entry as one of this workspace's own projects, not a dependency.
 WORKSPACE_SOURCES = frozenset({"editable", "virtual"})
@@ -181,20 +194,41 @@ def _strings(value: object) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
-def advisory_lines(audited: dict[str, list[dict[str, object]]], versions: dict[str, str]) -> list[str]:
-    """One line per advisory naming the package, its version, the id and the published fix."""
-    lines: list[str] = []
+type _Audited = dict[str, list[dict[str, object]]]
+
+
+def _advisory_rows(audited: _Audited, versions: dict[str, str]) -> list[tuple[str, str, str, str]]:
+    """(name, version, id, fix text) per advisory, in advisory_lines' order."""
+    rows: list[tuple[str, str, str, str]] = []
     for name in sorted(versions):
         for record in audited.get(name, []):
             fixes = ", ".join(_strings(record.get("fix_versions"))) or "no published fix"
-            lines.append(f"{name}=={versions[name]}: {record.get('id')} (fixed in {fixes})")
-    return lines
+            rows.append((name, versions[name], str(record.get("id")), fixes))
+    return rows
+
+
+def advisory_lines(audited: _Audited, versions: dict[str, str]) -> list[str]:
+    """One line per advisory naming the package, its version, the id and the published fix."""
+    return [
+        f"{name}=={version}: {advisory_id} (fixed in {fixes})"
+        for name, version, advisory_id, fixes in _advisory_rows(audited, versions)
+    ]
+
+
+def _admitted(row: tuple[str, str, str, str], today: date) -> bool:
+    """An admit covers exactly its (name, version, id) tuple, and only until its expiry."""
+    return row[:3] in ADMITTED_ADVISORIES and today <= ADMIT_EXPIRY
 
 
 def verdict(
-    locked: Mapping[str, str], found: list[Requirement], report_text: str | None
+    locked: Mapping[str, str],
+    found: list[Requirement],
+    report_text: str | None,
+    today: date | None = None,
 ) -> tuple[str, list[str]]:
     """The content marker plus its evidence, judged in the order a bad closure would hide."""
+    if today is None:
+        today = date.today()
     if not locked:
         return CLOSURE_EMPTY, ["uv.lock declares no dependencies, so no audit covers anything"]
     missing = truncation(locked, found)
@@ -223,10 +257,20 @@ def verdict(
             f"packages; missing without a platform marker: {', '.join(unaccounted)}",
         ]
     versions = {name: version for name, version, _marker in found}
-    lines = advisory_lines(audited, versions)
-    if lines:
-        return ADVISORIES, [f"{len(lines)} advisories inside the audited closure", *lines]
-    return CLEAN, [f"0 advisories across {len(versions)} exported packages"]
+    rows = _advisory_rows(audited, versions)
+    admitted = [row for row in rows if _admitted(row, today)]
+    reported = [row for row in rows if not _admitted(row, today)]
+    notes: list[str] = []
+    if admitted:
+        ids = ", ".join(row[2] for row in admitted)
+        notes.append(f"{len(admitted)} admitted advisories until {ADMIT_EXPIRY.isoformat()}: {ids}")
+    expired = [row for row in reported if row[:3] in ADMITTED_ADVISORIES]
+    if expired:
+        notes.append(f"admit expired {ADMIT_EXPIRY.isoformat()}: revisit orjson")
+    if reported:
+        lines = [f"{row[0]}=={row[1]}: {row[2]} (fixed in {row[3]})" for row in reported]
+        return ADVISORIES, [f"{len(lines)} advisories inside the audited closure", *lines, *notes]
+    return CLEAN, [f"0 advisories across {len(versions)} exported packages", *notes]
 
 
 def _report_text(path: Path | None) -> str | None:
