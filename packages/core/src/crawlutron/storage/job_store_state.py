@@ -21,6 +21,7 @@ from safe_url.normalized_url import NormalizedUrl, admit_or_none
 from .job_store_collections import (
     FrontierEntry,
     FrontierEntryDict,
+    FrontierQueue,
     JobKind,
     JobStatus,
     OrderedUrlSet,
@@ -116,7 +117,7 @@ class CrawlJobState:
     claimed_at: float | None = None
     generation: int = 0
     # Whole-site fields (used when kind == WHOLE_SITE)
-    frontier: list[FrontierEntry] = field(default_factory=list)
+    frontier: list[FrontierEntry] = field(default_factory=FrontierQueue)
     # The live-only frontier sync: ``frontier_mark`` is the persisted prefix and
     # ``frontier_removed`` names the rows the next persist deletes (loads re-derive both).
     frontier_mark: int = 0
@@ -140,6 +141,16 @@ class CrawlJobState:
     # Deployment tier held on the row: a job outlives its request, and a stored
     # policy that omitted a limit must resolve as the operator's, not the default.
     tier: PolicyTier = field(default_factory=PolicyTier.model_defaults, repr=False, compare=False)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """The one frontier door: a rebind is a content mutation, never a version reset."""
+        if name == "frontier" and isinstance(value, list):
+            current = self.__dict__.get("frontier")
+            if isinstance(current, FrontierQueue):
+                current.assign(value)
+                return
+            value = FrontierQueue(value)
+        super().__setattr__(name, value)
 
     @classmethod
     def from_json(cls, data: CrawlJobRow, *, host_policy: HostPolicy, tier: PolicyTier) -> CrawlJobState:

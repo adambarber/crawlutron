@@ -20,6 +20,7 @@ from safe_url.host_policy import HostPolicy
 
 from .job_store_collections import (
     FrontierEntryDict,
+    FrontierQueue,
     _admit_cached,
     _entry_priority,
     _finite_priority,
@@ -73,6 +74,13 @@ def _last_item_digest(accumulators: JobAccumulators, items: list) -> str:
     return accumulators._digest(items[-1]) if items else ""
 
 
+def _frontier_version(job: CrawlJobState) -> int | None:
+    """The queue's content version; None when an untracked list was assigned."""
+    if not isinstance(job.frontier, FrontierQueue):
+        return None
+    return job.frontier.version
+
+
 def _unchanged_since_save(accumulators: JobAccumulators, job_id: str, collection: str, items: list) -> bool:
     """True when our own last save is still the table's truth and nothing grew."""
     if accumulators._own_version.get(job_id) != accumulators._data_version():
@@ -103,9 +111,11 @@ class JobAccumulators:
         self._table_rows: dict[str, list] = {}
         self._table_rows_job: str | None = None
         self._digest_work_bytes: int = 0
-        # No-op proof: our post-commit data_version, plus the saved (len, tail) shape.
+        # No-op proof: our post-commit data_version, plus the saved (len, tail) shape
+        # for the append-only collections and the queue's (len, version) identity.
         self._own_version: dict[str, int] = {}
         self._saved_shape: dict[tuple[str, str], tuple[int, str]] = {}
+        self._saved_frontier: dict[str, tuple[int, int | None]] = {}
 
     def _data_version(self) -> int:
         return connection_data_version(self._conn)
@@ -223,6 +233,7 @@ class JobAccumulators:
             self._conn.execute('DELETE FROM "crawl_job_frontier" WHERE job_id = ?', (job_id,))
         self._content_digest.pop(job_id, None)
         self._seeded_version.pop(job_id, None)
+        self._saved_frontier.pop(job_id, None)
 
     def counts_for(self, job_id: str) -> tuple[int, int]:
         """``(visited, results)`` for one job without reading either list."""
@@ -272,7 +283,14 @@ class JobAccumulators:
     def _reconcile_frontier(self, job: CrawlJobState) -> None:
         """Reconcile the live queue against its table rows."""
         job_id = job.job_id
-        if not job.frontier_removed and _unchanged_since_save(self, job_id, "frontier", list(job.frontier)):
+        version = _frontier_version(job)
+        saved = self._saved_frontier.get(job_id)
+        if (
+            not job.frontier_removed
+            and self._own_version.get(job_id) == self._data_version()
+            and saved is not None
+            and saved == (len(job.frontier), version)
+        ):
             return
         with in_txn(self._conn):
             for url in job.frontier_removed:
@@ -281,6 +299,11 @@ class JobAccumulators:
                 )
         job.frontier_removed.clear()
         mark = job.frontier_mark
+        if mark < len(job.frontier) and (saved is None or saved[1] != version):
+            # A length-preserving mutation landed since our last save: the table's
+            # prefix is no longer this queue's prefix, so the tail delta cannot stand.
+            self._frontier_resync(job_id)
+            mark = 0
 
         skip_write = False
         if mark > len(job.frontier):
@@ -295,7 +318,7 @@ class JobAccumulators:
                 # Content identical to the persisted table: nothing to write.
                 job.frontier_mark = len(job.frontier)
                 self._record_content(job_id, "frontier", len(job.frontier), self._digest([]), full_digest)
-                _remember_shape(self, job_id, "frontier", list(job.frontier))
+                self._saved_frontier[job_id] = (len(job.frontier), _frontier_version(job))
                 return
             # Same-length replacement: resync the whole queue, byte-identical.
             self._frontier_resync(job_id)
@@ -308,7 +331,7 @@ class JobAccumulators:
             self._frontier_write_tail(job_id, mark, self._frontier_tail(job, mark))
         job.frontier_mark = len(job.frontier)
         self._record_content(job_id, "frontier", len(job.frontier), self._digest([]), None)
-        _remember_shape(self, job_id, "frontier", list(job.frontier))
+        self._saved_frontier[job_id] = (len(job.frontier), _frontier_version(job))
 
     def _append_results(self, job: CrawlJobState) -> None:
         """Insert only pages this batch added, keyed off the table's high-water mark."""

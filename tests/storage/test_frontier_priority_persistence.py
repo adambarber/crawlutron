@@ -7,6 +7,7 @@ column; a zero priority is omitted so no-focus jobs keep their historical bytes.
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 
@@ -69,6 +70,55 @@ def test_a_shallower_duplicate_keeps_the_replacing_priority():
     assert dropped == [url]
 
 
+def test_a_mid_queue_priority_change_survives_the_reload(store):
+    """The changed entry is not the last one: a suffix digest cannot see it."""
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    reloaded.frontier[0] = _entry(first, priority=0.9)
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+
+
+def test_a_mid_queue_priority_change_survives_a_growing_queue(store):
+    """A changed prefix entry plus an appended tail: the tail delta must not hide it."""
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    reloaded.frontier[0] = _entry(first, priority=0.9)
+    reloaded.frontier.append(_entry("https://example.test/third"))
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0, 0.0]
+
+
+def test_a_frontier_rebind_is_a_mutation(store):
+    """A wholesale rebind of the queue cannot look unchanged from a suffix."""
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    reloaded.frontier = [_entry(first, priority=0.9), _entry(second)]
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+
+
+def test_an_untracked_frontier_list_never_skips_its_save(store):
+    """object.__setattr__ bypasses the queue door; the persist must not trust it."""
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    object.__setattr__(reloaded, "frontier", [_entry(first, priority=0.9), _entry(second)])
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+
+
 def test_a_changed_priority_survives_the_reload(store):
     """The digest bite: the queue item's identity includes its priority.
 
@@ -113,14 +163,32 @@ def test_a_non_finite_priority_is_refused_by_name(bad):
         FrontierEntry(canonical("https://example.test/page"), 0, bad)
 
 
-@pytest.mark.parametrize("bad", ['"high"', "null", "true", "NaN", "Infinity", "[0.5]"])
-def test_a_malformed_persisted_priority_is_refused_not_coerced(store, bad):
+def test_an_unrepresentable_int_priority_is_refused_by_name():
+    """10**400 is an int, but not a float: the refusal is named, never OverflowError."""
+    with pytest.raises(ValueError, match="priority"):
+        FrontierEntry(canonical("https://example.test/page"), 0, 10**400)
+
+
+def test_a_constructor_priority_is_the_float_the_column_stores():
+    """An int priority would digest as ``1`` while the REAL column reads ``1.0``."""
+    url = canonical("https://example.test/page")
+
+    entry = FrontierEntry(url, 0, 1)
+
+    assert isinstance(entry.priority, float)
+    assert entry.to_dict() == {"url": url.raw, "depth": 0, "priority": 1.0}
+
+
+@pytest.mark.parametrize("bad", ['"high"', "null", "true", "NaN", "Infinity", "[0.5]", str(10**400)])
+def test_a_malformed_persisted_priority_is_refused_not_coerced(store, bad, caplog):
     job = store.create(_ROOT, CrawlPolicy())
     payload = f'[{{"url": "https://example.test/child", "depth": 1, "priority": {bad}}}]'
     with raw_job_row(store) as connection:
         connection.execute("UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?", (payload, job.job_id))
 
-    assert store.load(job.job_id) is None
+    with caplog.at_level(logging.WARNING):
+        assert store.load(job.job_id) is None
+    assert any(record.getMessage() == "job_store_load_corrupt" for record in caplog.records)
 
 
 def test_a_malformed_table_priority_is_refused_not_coerced(store):

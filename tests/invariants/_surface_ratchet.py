@@ -342,7 +342,9 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/safe_db.py": (17, 11),  # #1043 + read_txn_depth
     "packages/core/src/crawlutron/storage/coordination_throttle_store.py": (1, 1),
     "packages/core/src/crawlutron/storage/job_store.py": (2, 1),
-    "packages/core/src/crawlutron/storage/job_store_collections.py": (11, 6),
+    # #552: FrontierQueue is the live queue with an explicit content version, so
+    # the persist compares a mutation identity instead of a suffix digest.
+    "packages/core/src/crawlutron/storage/job_store_collections.py": (12, 7),
     "packages/core/src/crawlutron/storage/job_store_read.py": (7, 4),
     "packages/core/src/crawlutron/storage/job_store_state.py": (2, 1),
     "packages/core/src/crawlutron/runtime/resource_lifecycle.py": (5, 5),

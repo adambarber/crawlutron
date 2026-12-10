@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
-from typing import NotRequired, TypedDict
+from itertools import count
+from typing import Any, NotRequired, SupportsIndex, TypedDict, overload
 
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
@@ -88,7 +89,7 @@ class FrontierEntry:
     priority: float = 0.0
 
     def __post_init__(self) -> None:
-        _finite_priority(self.priority)
+        object.__setattr__(self, "priority", _finite_priority(self.priority))
 
     def to_dict(self) -> FrontierEntryDict:
         return _frontier_item(self.url, self.depth, self.priority)
@@ -102,15 +103,82 @@ class FrontierEntryDict(TypedDict):
     priority: NotRequired[float]
 
 
+# One process-wide counter: a version names one queue lineage, never a count two
+# fresh queues could share.
+_versions = count(1)
+
+
+class FrontierQueue(list[FrontierEntry]):
+    """The live frontier list, carrying an explicit content version.
+
+    ``version`` is globally unique and counts the length-preserving mutations
+    (replacement, sort, reverse); every other mutation changes ``len``.
+    """
+
+    version: int
+
+    def __init__(self, entries: Iterable[FrontierEntry] = ()) -> None:
+        super().__init__(entries)
+        self.version = next(_versions)
+
+    def assign(self, entries: Iterable[FrontierEntry]) -> None:
+        """Replace the whole content; assigning an equal list is not a change."""
+        replacement = list(entries)
+        if replacement != self:
+            self[:] = replacement
+
+    def _bump(self) -> None:
+        self.version = next(_versions)
+
+    @overload
+    def __setitem__(self, index: SupportsIndex, value: FrontierEntry, /) -> None: ...
+
+    @overload
+    def __setitem__(self, index: slice, value: Iterable[FrontierEntry], /) -> None: ...
+
+    def __setitem__(
+        self, index: SupportsIndex | slice, value: FrontierEntry | Iterable[FrontierEntry], /
+    ) -> None:
+        if isinstance(index, slice):
+            if not isinstance(value, Iterable):
+                raise TypeError("a slice takes an iterable of frontier entries")
+            super().__setitem__(index, value)
+        elif isinstance(value, Iterable):
+            raise TypeError("an index takes one frontier entry")
+        else:
+            super().__setitem__(index, value)
+        self._bump()
+
+    def sort(self, *, key: Callable[[FrontierEntry], Any] | None = None, reverse: bool = False) -> None:
+        if key is None:
+            raise TypeError("a frontier queue has no natural order; pass a key")
+        super().sort(key=key, reverse=reverse)
+        self._bump()
+
+    def reverse(self) -> None:
+        super().reverse()
+        self._bump()
+
+
 class _FrontierPriorityRefused(ValueError):
     """A frontier priority that is not a finite number: nan sorts nowhere."""
 
 
+def _priority_refused(value: object) -> _FrontierPriorityRefused:
+    return _FrontierPriorityRefused(f"frontier priority must be a finite number, got {value!r}")
+
+
 def _finite_priority(value: object) -> float:
     """``value`` as a finite float, or a named refusal (a bool is not a score)."""
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
-        raise _FrontierPriorityRefused(f"frontier priority must be a finite number, got {value!r}")
-    return float(value)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise _priority_refused(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        raise _priority_refused(value) from None
+    if not math.isfinite(number):
+        raise _priority_refused(value)
+    return number
 
 
 def _frontier_item(url: NormalizedUrl, depth: int, priority: float) -> FrontierEntryDict:
@@ -274,6 +342,7 @@ def normalize_visited(visited: list[str], *, host_policy: HostPolicy) -> Ordered
 __all__ = [
     "TERMINAL_STATUSES",
     "FrontierEntry",
+    "FrontierQueue",
     "JobKind",
     "JobStatus",
     "OrderedUrlSet",
