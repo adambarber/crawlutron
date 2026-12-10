@@ -212,6 +212,7 @@ async def _run_claimed_loop(
     context,
     token: str,
     container: EffectContainer,
+    priority: Callable[[FrontierEntry], float] | None = None,
 ) -> None:
     known = admitted_page_identities(job, host_policy=context.host_policy)
     while True:
@@ -223,7 +224,8 @@ async def _run_claimed_loop(
         job = replace(state, results=job.results, visited=job.visited, visited_mark=job.visited_mark)
         if await should_stop(job, job_id, job_store, shutdown_event, claim_token=token):
             return
-        batch = pop_frontier(job)
+        # A caller-supplied ranker reorders the pop; None drains FIFO unchanged.
+        batch = pop_frontier(job, priority=priority)
         if await mark_complete_if_empty(job, job_id, job_store, batch, claim_token=token):
             return
         if not job.in_flight:
@@ -255,6 +257,7 @@ async def _run_job_body(
     shutdown_event: asyncio.Event,
     fetch_and_decode: FetchAndDecode | None,
     token: str,
+    priority: Callable[[FrontierEntry], float] | None = None,
 ) -> None:
     """One job attempt: context, optional sitemap seed, claim loop.
     Retried on StorageError, resuming each pass from the persisted row."""
@@ -263,7 +266,9 @@ async def _run_job_body(
     if context.max_depth > 0 and context.seed_sitemaps:
         await _seed_job_sitemaps(job, context, container)
         await job_store.asave(job)
-    await _run_claimed_loop(job, job_id, job_store, settings, shutdown_event, context, token, container)
+    await _run_claimed_loop(
+        job, job_id, job_store, settings, shutdown_event, context, token, container, priority=priority
+    )
 
 
 async def run_job(
@@ -276,6 +281,7 @@ async def run_job(
     preclaimed: bool = False,
     claim_token: str | None = None,
     claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
+    priority: Callable[[FrontierEntry], float] | None = None,
 ) -> None:
     token = claim_token or new_claim_token(job_id)
     job = await load_and_claim(
@@ -292,7 +298,16 @@ async def run_job(
         last_error: StorageError | TimeoutError | None = None
         for _attempt in range(_STORAGE_RETRY_ATTEMPTS):
             try:
-                await _run_job_body(job, job_id, job_store, settings, shutdown_event, fetch_and_decode, token)
+                await _run_job_body(
+                    job,
+                    job_id,
+                    job_store,
+                    settings,
+                    shutdown_event,
+                    fetch_and_decode,
+                    token,
+                    priority=priority,
+                )
                 return
             except (StorageError, TimeoutError) as exc:
                 last_error = exc

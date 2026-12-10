@@ -94,7 +94,14 @@ async def run_scripted_api_job(
     return await run_api_job(client, job_store, root_url, ScriptedExecute(results=results), policy)
 
 
-def drive_job(job_id: str, job_store: JobStore, settings=None, shutdown_event=None) -> asyncio.Task[None]:
+def drive_job(
+    job_id: str,
+    job_store: JobStore,
+    settings=None,
+    shutdown_event=None,
+    *,
+    priority: Callable[[FrontierEntry], float] | None = None,
+) -> asyncio.Task[None]:
     """Run ``run_job`` for one already-persisted job; return the task.
 
     ``run_job``'s call shape is every runner-lifecycle test's ending, so it is
@@ -108,6 +115,7 @@ def drive_job(job_id: str, job_store: JobStore, settings=None, shutdown_event=No
             job_store,
             CrawlerSettings.from_mapping({}) if settings is None else settings,
             asyncio.Event() if shutdown_event is None else shutdown_event,
+            priority=priority,
         )
     )
 
