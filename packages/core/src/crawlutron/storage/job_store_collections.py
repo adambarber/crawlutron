@@ -5,6 +5,7 @@ drops what does not survive; identity is derived on read, never from a stored fl
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -17,6 +18,7 @@ from crawlutron.models.json_value import JsonValue as JsonValue
 from crawlutron.runtime import process_state
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.url_redaction import redact_urls_in_text
 
 
 class OrderedUrlSet(dict[NormalizedUrl, None]):
@@ -98,6 +100,12 @@ class FrontierEntryDict(TypedDict):
 #: longer forgives it (the write side cannot emit it); it names what was lost.
 type _PersistedJSON = object
 
+_logger = logging.getLogger(__name__)
+
+
+class _FrontierDepthRefused(ValueError):
+    """A persisted frontier depth no int represents: infinity, not a bad spelling."""
+
 
 def job_max_pages(policy: CrawlPolicy | dict[str, JsonValue] | None, tier: PolicyTier | None = None) -> int:
     return read_policy(policy, tier).limits.max_pages
@@ -140,12 +148,15 @@ def read_transient_retries(retries: dict[str, int], *, host_policy: HostPolicy) 
 
 
 def _entry_depth(value: object, fallback: int) -> int:
+    """``value`` as a non-negative int; an infinite one is a named refusal."""
     if isinstance(value, bool):
         return fallback
     if not isinstance(value, int | float | str):
         return fallback
     try:
         return max(0, int(value))
+    except OverflowError:
+        raise _FrontierDepthRefused(f"frontier depth must be finite, got {value!r}") from None
     except (TypeError, ValueError):
         return fallback
 
@@ -197,7 +208,15 @@ def normalize_frontier(
         url = _admit_cached(raw_url, host_policy)
         if url is None:
             continue
-        entry_depth = 0 if url == canonical_root else _entry_depth(depth, legacy_depth)
+        try:
+            entry_depth = 0 if url == canonical_root else _entry_depth(depth, legacy_depth)
+        except _FrontierDepthRefused:
+            _logger.warning(
+                "frontier_entry_corrupt",
+                extra={"url": redact_urls_in_text(raw_url), "depth": repr(depth)},
+            )
+            dropped.append(raw_url)
+            continue
         _keep_shallowest(url, entry_depth, raw_url)
     return [entries[url] for url in order], dropped
 
