@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import tracemalloc
 import unittest.mock as mock
 from collections.abc import Iterator
 
@@ -45,48 +44,39 @@ def _record_chunks(monkeypatch: pytest.MonkeyPatch, payload: dict[str, object]) 
     return sizes
 
 
-def _post_webhook(payload: dict[str, object], *, trace: bool) -> tuple[int | None, int | None]:
-    """One ``post_webhook`` with the transport mocked; ``(peak bytes, delivered bytes)``."""
+def _post_webhook(payload: dict[str, object]) -> int | None:
+    """One ``post_webhook`` with the transport mocked; the byte length delivered, or None."""
     target = WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted())
     with mock.patch.object(webhooks, "deliver_pinned_webhook", mock.AsyncMock()) as deliver:
-        if trace:
-            tracemalloc.start()
         asyncio.run(webhooks.post_webhook(target, payload))
-        peak: int | None = None
-        if trace:
-            _cur, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
     args = deliver.await_args.args if deliver.await_args is not None else ()
-    return peak, (len(args[1]) if deliver.await_count else None)
+    return len(args[1]) if deliver.await_count else None
 
 
 def _deliver(payload: dict[str, object]) -> int | None:
     """The byte length handed to the delivery door, or ``None`` when nothing was sent."""
-    return _post_webhook(payload, trace=False)[1]
-
-
-def _probe_peak(payload: dict[str, object]) -> tuple[int, int | None]:
-    """Peak traced bytes over one ``post_webhook`` call, plus the delivered size."""
-    peak, delivered = _post_webhook(payload, trace=True)
-    assert peak is not None
-    return peak, delivered
+    return _post_webhook(payload)
 
 
 @pytest.mark.parametrize(
-    ("n_results", "cap", "ratio"),
-    [(6000, 10_485_760, 2.0), (200_000, 10_485_760, 2.0)],
+    ("n_results", "cap"),
+    [(6000, 10_485_760), (200_000, 10_485_760)],
     ids=["near-cap", "oversized"],
 )
-def test_payload_peak_stays_bounded(monkeypatch, n_results, cap, ratio):
-    """Coarse guard (~1.03x measured); the chunk census below is the mechanism pin."""
+def test_payload_peak_stays_bounded(monkeypatch, n_results, cap):
+    """The payload is written in bounded chunks: no single write carries it whole."""
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", str(cap))
     payload = _payload(n_results)
-    peak, delivered = _probe_peak(payload)
+    rendered = len(json.dumps(payload))
+    sizes = _record_chunks(monkeypatch, payload)
+    delivered = _deliver(payload)
     if delivered is not None:
-        assert delivered == len(json.dumps(payload))
+        assert delivered == rendered
     else:
         assert n_results != 6000, "the near-cap payload must still be delivered"
-    assert peak < ratio * (delivered or cap), f"peak {peak} vs bound {ratio * (delivered or cap)}"
+    bound = delivered or cap
+    assert sum(sizes) > 0, "the serialiser wrote nothing: the cap was never approached"
+    assert max(sizes) < bound, f"one chunk of {max(sizes)} carried the {bound}-byte whole"
 
 
 def test_a_near_cap_payload_is_serialized_one_chunk_at_a_time(monkeypatch):

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import tracemalloc
-
 import pytest
 from starlette.responses import Response
 
@@ -49,25 +47,34 @@ def _counting_app(seen: list[int]):
 
 
 async def test_large_declared_body_is_not_buffered() -> None:
-    """Kills mutant: _collect_declared_body retaining the whole declared body."""
+    """Kills mutant: _collect_declared_body retaining the whole declared body.
+
+    The witness is eagerness: the app snapshots how many bytes the source had
+    yielded at its FIRST receive, so a buffering path shows the whole body.
+    """
     remaining = BIG
+    yielded = 0
 
     async def receive():
-        nonlocal remaining
+        nonlocal remaining, yielded
         size = min(CHUNK, remaining)
         remaining -= size
+        yielded += size
         return {"type": "http.request", "body": b"x" * size, "more_body": remaining > 0}
 
     request = make_request([], headers=[(b"content-length", str(BIG).encode())], receive=receive)
-    seen: list[int] = []
-    tracemalloc.start()
-    try:
-        response = await limit_request_body(request, _counting_app(seen), max_bytes=16 * 1024 * 1024)
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    first_seen: list[int] = []
+
+    async def call_next(request):
+        first = await request.receive()
+        first_seen.append(yielded)
+        while first.get("more_body", False):
+            first = await request.receive()
+        return Response("")
+
+    response = await limit_request_body(request, call_next, max_bytes=16 * 1024 * 1024)
     assert response.status_code == 200
-    assert peak < 1024 * 1024, f"buffered {peak} bytes for a {BIG}-byte body"
+    assert first_seen == [CHUNK], f"{first_seen[0]} bytes were read before the app saw any: buffered"
 
 
 @pytest.mark.parametrize("declared", [WINDOW - 1, WINDOW, WINDOW + 1])

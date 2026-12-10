@@ -3,6 +3,7 @@
 import gzip
 import zlib
 from collections.abc import Callable
+from typing import Protocol, cast
 
 import brotli
 import pytest
@@ -413,28 +414,47 @@ def test_the_bounded_decoder_is_told_the_cap(monkeypatch):
     assert limits == [cap + 1], f"decoder bounds {limits}"
 
 
-def test_the_brotli_cap_bounds_allocation_not_just_the_result():
-    # Coarse regression guard: the bounded decode measures ~2.03x cap; any expansion-following path peaks
-    # near the 8MB expansion instead. test_brotli_slice_budget.py pins the slice mechanism.
-    import tracemalloc
+def test_the_brotli_cap_bounds_each_process_call(monkeypatch):
+    """Kills the mutant that lets one process() expand the whole bomb before checking it.
 
-    # On-wire body far under the 16KB step so one process() call sees the entire expansion.
+    The decoder is asked for at most cap + 1 bytes per slice and each answer is
+    overshoot-bounded; a greedy process() returns the 8MB expansion and reds it.
+    """
+    real = brotli.Decompressor
+    asked: list[int] = []
+    returned: list[int] = []
+
+    class SizedProcess(Protocol):
+        """The C API's real shape: the stub file omits the size argument."""
+
+        def process(self, data: bytes, size: int, /) -> bytes: ...
+
+        def is_finished(self) -> bool: ...
+
+    class SizeWitness:
+        def __init__(self) -> None:
+            self._inner = cast(SizedProcess, real())
+
+        def process(self, data: bytes, size: int, /) -> bytes:
+            asked.append(size)
+            out = self._inner.process(data, size)
+            returned.append(len(out))
+            return out
+
+        def is_finished(self) -> bool:
+            return self._inner.is_finished()
+
+    monkeypatch.setattr(brotli, "Decompressor", SizeWitness)
+    # On-wire body far under the 16KB step so one process() call sees the expansion.
     bomb = brotli.compress(b"Z" * 8_000_000)
     assert len(bomb) < 16_384
     cap = 1_000_000
-    tracemalloc.start()
-    tracemalloc.reset_peak()
-    try:
+    with pytest.raises(DecompressionTooLargeError):
         decompress_body(bomb, "br", max_output_bytes=cap)
-    except DecompressionTooLargeError:
-        pass
-    else:
-        raise AssertionError("bomb did not trip the cap")
-    _, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    # process() sizes its internal buffer up to ~cap and extends into the accumulating
-    # bytearray, so ~2x cap is reached; any expansion-following path peaks far higher.
-    assert peak <= cap * 3, f"peak {peak} exceeds 3x cap"
+    assert asked and max(asked) <= cap + 1, f"decoder asked for {asked} against a {cap} cap"
+    assert sum(returned) > cap, f"{sum(returned)} bytes never crossed the {cap} cap: no refusal was earned"
+    # One process() may overshoot its size hint by the brotli window; the expansion is 8MB.
+    assert max(returned) < 2 * cap, f"one process() returned {max(returned)} for a {cap} cap"
 
 
 def test_brotli_refuses_uncapped_fallback(monkeypatch):
