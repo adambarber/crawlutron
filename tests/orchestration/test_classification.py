@@ -202,6 +202,13 @@ class TestStructuralMarkerEvidence:
         assert classification == "captcha_detected"
         assert "hcaptcha" in evidence[0]["context"]
 
+    def test_a_marker_in_both_haystacks_is_reported_from_the_visible_text(self):
+        html = "<html><body><p>g-recaptcha</p></body></html>"
+        classification, evidence = classify_page_with_evidence(html, "please complete g-recaptcha")
+        assert classification == "captcha_detected"
+        assert evidence[0]["source"] == "visible_text"
+        assert "<p>" not in evidence[0]["context"]
+
 
 class TestHtmlProseHaystack:
     """The html-without-script-style source reads the HTML a reader actually sees."""
@@ -253,3 +260,33 @@ class TestHtmlProseHaystack:
         )
         assert classification == "access_denied"
         assert evidence[0]["source"] == "visible_text"
+
+    def test_a_comment_between_fragments_cannot_manufacture_a_signature(self):
+        # "acc" + "ess denied" is two innocent fragments, not prose: a dropped
+        # comment is a token boundary, so the lone 403 stays a single signal.
+        html = "<html><body>acc<!--x-->ess denied</body></html>"
+        classification, evidence = classify_page_with_evidence(html, "403 forbidden")
+        assert classification == "rendered"
+        assert evidence and evidence[0]["source"] == "uncorroborated_prose"
+        assert evidence[0]["signature"] == "403 forbidden"
+
+    def test_a_script_body_between_fragments_cannot_manufacture_a_signature(self):
+        html = "<html><body>acc<script>var x = 1</script>ess denied</body></html>"
+        classification, evidence = classify_page_with_evidence(html, "403 forbidden")
+        assert classification == "rendered"
+        assert evidence and evidence[0]["signature"] == "403 forbidden"
+
+    def test_prose_on_both_sides_of_a_script_element_is_joined(self):
+        # A script element is a boundary, not a word break: once its closing '>'
+        # is consumed, the text around it reads as contiguous prose.
+        html = "<html><body>access<script>var x = 1</script> denied</body></html>"
+        classification, _evidence = classify_page_with_evidence(html, "403 forbidden")
+        assert classification == "access_denied"
+
+    def test_an_unclosed_opener_inside_a_quoted_attribute_is_a_known_blind_spot(self):
+        # The scanner is text-based: an opener inside an attribute value hides
+        # the rest of the document. Pinned limitation, not a fix.
+        html = '<div title="<!--">access denied 403 forbidden</div>'
+        classification, evidence = classify_page_with_evidence(html, "")
+        assert classification == "rendered"
+        assert all(row["source"] != "html_without_script_style" for row in evidence)

@@ -174,9 +174,10 @@ def _structural_marker_match(
     """
     for classification, markers in STRONG_CLASSIFICATION_MARKERS:
         for marker in markers:
+            # Visible text first: a marker in both is prose the reader saw, not markup.
             for source, haystack in (
-                ("structural_marker", raw_haystack),
                 ("visible_text", visible_haystack),
+                ("structural_marker", raw_haystack),
             ):
                 index = haystack.find(marker)
                 if index >= 0:
@@ -278,8 +279,8 @@ _NON_PROSE_SPANS: tuple[tuple[str, str], ...] = (
 def _html_prose_haystack(html: str | None) -> str:
     """The HTML a reader sees, lowercased and whitespace-normalized.
 
-    Comments and script/style bodies are dropped, so markup prose cannot
-    classify a page on its own hidden text.
+    Comments and script/style bodies are dropped. Known limitation: an opener inside
+    a quoted attribute is read as markup and swallows the prose that follows it.
     """
     lowered = (html or "").lower()
     kept: list[str] = []
@@ -292,7 +293,14 @@ def _html_prose_haystack(html: str | None) -> str:
         start, terminator = opener
         kept.append(lowered[cursor:start])
         end = lowered.find(terminator, start + 1)
-        cursor = len(lowered) if end < 0 else end + len(terminator)
+        if end < 0:
+            cursor = len(lowered)
+        else:
+            cursor = end + len(terminator)
+            if lowered[cursor : cursor + 1] == ">":
+                cursor += 1
+        # A removed span is a token boundary, never glue: 'acc' + 'ess' is not 'access'.
+        kept.append(" ")
     return " ".join("".join(kept).split())
 
 
