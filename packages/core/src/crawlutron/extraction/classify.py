@@ -143,8 +143,8 @@ def classify_page_with_evidence(
 ) -> tuple[Classification, list[ClassificationEvidenceRecord]]:
     html = truncate_html_input(html)
     visible_haystack = f"{title or ''}\n{text or ''}".lower()
-    html_haystack = (text or "").lower()
-    if not (text or "").strip() and not (title or "").strip() and _html_has_no_user_visible_content(html):
+    text_haystack = (text or "").lower()
+    if not text_haystack.strip() and not (title or "").strip() and _html_has_no_user_visible_content(html):
         return _BINARY_NO_TEXT, [
             ClassificationEvidenceRecord(
                 classification=_BINARY_NO_TEXT,
@@ -157,27 +157,30 @@ def classify_page_with_evidence(
     # Pass 0: structural markers win immediately (one hit suffices). Scan the RAW
     # html too -- challenge plumbing (_cf_chl_opt) lives inside stripped <script>s.
     raw_haystack = (html or "").lower()
-    structural = _structural_marker_match(raw_haystack, html_haystack)
+    structural = _structural_marker_match(raw_haystack, visible_haystack)
     if structural is not None:
         return structural
 
-    matches = _prose_signature_matches(visible_haystack, html_haystack)
+    matches = _prose_signature_matches(visible_haystack, _html_prose_haystack(html))
     return _verdict_from_matches(matches)
 
 
 def _structural_marker_match(
-    raw_haystack: str, html_haystack: str
+    raw_haystack: str, visible_haystack: str
 ) -> tuple[Classification, list[ClassificationEvidenceRecord]] | None:
-    """Pass 0: the first structural marker hit wins, with its one evidence row."""
+    """Pass 0: the first structural marker hit wins, with its one evidence row.
+
+    The row names the haystack it matched and slices context from it.
+    """
     for classification, markers in STRONG_CLASSIFICATION_MARKERS:
         for marker in markers:
-            index = raw_haystack.find(marker)
-            if index < 0:
-                index = html_haystack.find(marker)
-            if index >= 0:
-                return classification, [
-                    _evidence(classification, marker, "structural_marker", raw_haystack, index)
-                ]
+            for source, haystack in (
+                ("structural_marker", raw_haystack),
+                ("visible_text", visible_haystack),
+            ):
+                index = haystack.find(marker)
+                if index >= 0:
+                    return classification, [_evidence(classification, marker, source, haystack, index)]
     return None
 
 
@@ -261,6 +264,46 @@ def _verdict_from_matches(
             chosen.offset,
         )
     ]
+
+
+# Comments and script/style bodies are not prose: a signature there is markup.
+# Openers are matched in document order, so the first construct owns its span.
+_NON_PROSE_SPANS: tuple[tuple[str, str], ...] = (
+    ("<!--", "-->"),
+    ("<script", "</script"),
+    ("<style", "</style"),
+)
+
+
+def _html_prose_haystack(html: str | None) -> str:
+    """The HTML a reader sees, lowercased and whitespace-normalized.
+
+    Comments and script/style bodies are dropped, so markup prose cannot
+    classify a page on its own hidden text.
+    """
+    lowered = (html or "").lower()
+    kept: list[str] = []
+    cursor = 0
+    while cursor < len(lowered):
+        opener = _earliest_opener(lowered, cursor)
+        if opener is None:
+            kept.append(lowered[cursor:])
+            break
+        start, terminator = opener
+        kept.append(lowered[cursor:start])
+        end = lowered.find(terminator, start + 1)
+        cursor = len(lowered) if end < 0 else end + len(terminator)
+    return " ".join("".join(kept).split())
+
+
+def _earliest_opener(haystack: str, cursor: int) -> tuple[int, str] | None:
+    """The first non-prose opener at or after ``cursor``, with its terminator."""
+    found = [
+        (start, terminator)
+        for opener, terminator in _NON_PROSE_SPANS
+        if (start := haystack.find(opener, cursor)) >= 0
+    ]
+    return min(found) if found else None
 
 
 def _evidence(

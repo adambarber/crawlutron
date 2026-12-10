@@ -239,7 +239,15 @@ def _accepted_then_polled(raw_body: bytes):
     return _transport(handle)
 
 
-UNUSABLE_ACCEPTED_BODIES = (b"not json", b"[]", b"null", b'{"status": "accepted"}')
+UNUSABLE_ACCEPTED_BODIES = (
+    b"not json",
+    b"[]",
+    b"null",
+    b'{"status": "accepted"}',
+    b'{"request_id": null, "status": "accepted"}',
+    b'{"request_id": true}',
+    b'{"request_id": []}',
+)
 
 
 @pytest.mark.parametrize("raw_body", UNUSABLE_ACCEPTED_BODIES)

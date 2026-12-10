@@ -157,3 +157,18 @@ def test_a_descriptor_only_sink_keeps_a_diagnostic_as_bytes():
     finally:
         os.close(read_fd)
         os.close(sink.fileno())
+
+
+def test_a_crlf_body_round_trips_byte_exact(monkeypatch):
+    """A body ending in ``\\r\\n`` already ends in a newline: ``_framed`` adds none."""
+    body = b'{"a":1}\r\n'
+    assert _written(monkeypatch, body) == body
+
+
+def test_a_bare_cr_payload_gains_a_newline(monkeypatch):
+    """``_framed`` tests only for ``\\n``, so a bare ``\\r`` tail becomes ``\\r\\n``.
+
+    This pins today's behavior (a lone carriage return is not a line ending to
+    ``_framed``); a change to treat ``\\r`` as one must red here on purpose.
+    """
+    assert _written(monkeypatch, b"line\r") == b"line\r\n"
