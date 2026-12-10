@@ -32,6 +32,76 @@ def test_a_clean_lifecycle_raises_no_violation():
     assert result.violations == (), result.violations
 
 
+def test_no_seed_reports_a_task_the_drain_stopped():
+    found = [
+        violation
+        for seed in range(12)
+        for violation in drive(seed, steps=18).violations
+        if violation.channel == "pending_task"
+    ]
+    assert found == [], found
+
+
+def test_the_driver_reports_a_task_its_drain_left_running(monkeypatch):
+    """A long-lived task a drain abandons is a pending_task, seed by seed (#1810)."""
+    import tests._support._interleaving as harness
+
+    started = 0
+
+    def leaks(loop, scope, handles, guard):
+        nonlocal started
+        started += 1
+
+        async def start() -> None:
+            handles.append(scope.spawn_now(lambda: asyncio.Event().wait()))
+
+        loop.run_until_complete(start())
+
+    def abandoned(loop, scope, handles, guard):
+        stopping = tuple(handles)
+        handles.clear()
+        return stopping
+
+    monkeypatch.setattr(harness, "_start_step", leaks)
+    monkeypatch.setattr(harness, "_drain_step", abandoned)
+    found = [
+        violation
+        for seed in range(6)
+        for violation in drive(seed, steps=18).violations
+        if violation.channel == "pending_task"
+    ]
+    assert started, "no seed reached the start action; the planted leak never ran"
+    assert found, "a task the drain abandoned must be reported as pending"
+
+
+def test_the_driver_reports_a_task_its_drain_created_and_never_handed_back(monkeypatch):
+    """A task the drain spawns but does not report is still a pending_task (#1810)."""
+    import tests._support._interleaving as harness
+
+    drained = 0
+
+    def hides(loop, scope, handles, guard):
+        nonlocal drained
+        drained += 1
+
+        async def drain() -> None:
+            scope.spawn_now(lambda: asyncio.Event().wait())
+
+        loop.run_until_complete(drain())
+        handles.clear()
+        return ()
+
+    monkeypatch.setattr(harness, "_drain_step", hides)
+    found = [
+        violation
+        for seed in range(6)
+        for violation in drive(seed, steps=18).violations
+        if violation.channel == "pending_task"
+    ]
+    assert drained, "no seed reached a drain; the planted leak never ran"
+    assert found, "a task the drain created and hid must be reported as pending"
+
+
 def test_a_skipped_release_leaves_a_live_socket_the_oracle_names():
     results = [drive(seed, steps=18, reset=lambda: None) for seed in range(6)]
     assert any(any(v.channel == "live_socket" for v in result.violations) for result in results), (
