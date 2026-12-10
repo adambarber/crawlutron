@@ -199,13 +199,18 @@ def _strings(value: object) -> list[str]:
 type _Audited = dict[str, list[dict[str, object]]]
 
 
-def _advisory_rows(audited: _Audited, versions: dict[str, str]) -> list[tuple[str, str, str, str]]:
-    """(name, version, id, fix text) per advisory, in advisory_lines' order."""
-    rows: list[tuple[str, str, str, str]] = []
+type _Row = tuple[str, str, str, str, frozenset[str]]
+
+
+def _advisory_rows(audited: _Audited, versions: dict[str, str]) -> list[_Row]:
+    """(name, version, id, fix text, id ∪ aliases) per advisory, in advisory_lines' order."""
+    rows: list[_Row] = []
     for name in sorted(versions):
         for record in audited.get(name, []):
             fixes = ", ".join(_strings(record.get("fix_versions"))) or "no published fix"
-            rows.append((name, versions[name], str(record.get("id")), fixes))
+            advisory_id = str(record.get("id"))
+            ids = frozenset({advisory_id, *_strings(record.get("aliases"))})
+            rows.append((name, versions[name], advisory_id, fixes, ids))
     return rows
 
 
@@ -213,13 +218,18 @@ def advisory_lines(audited: _Audited, versions: dict[str, str]) -> list[str]:
     """One line per advisory naming the package, its version, the id and the published fix."""
     return [
         f"{name}=={version}: {advisory_id} (fixed in {fixes})"
-        for name, version, advisory_id, fixes in _advisory_rows(audited, versions)
+        for name, version, advisory_id, fixes, _ids in _advisory_rows(audited, versions)
     ]
 
 
-def _admitted(row: tuple[str, str, str, str], today: date) -> bool:
-    """An admit covers exactly its (name, version, id) tuple, and only until its expiry."""
-    return row[:3] in ADMITTED_ADVISORIES and today <= ADMIT_EXPIRY
+def _admitted(row: _Row, today: date) -> bool:
+    """An admit covers its (name, version, id) tuple — primary id or any alias — until expiry."""
+    return _admit_matches(row) and today <= ADMIT_EXPIRY
+
+
+def _admit_matches(row: _Row) -> bool:
+    """True when any id the record carries (primary or alias) is an admitted tuple."""
+    return any((row[0], row[1], advisory_id) in ADMITTED_ADVISORIES for advisory_id in row[4])
 
 
 def verdict(
@@ -266,7 +276,7 @@ def verdict(
     if admitted:
         ids = ", ".join(row[2] for row in admitted)
         notes.append(f"{len(admitted)} admitted advisories until {ADMIT_EXPIRY.isoformat()}: {ids}")
-    expired = [row for row in reported if row[:3] in ADMITTED_ADVISORIES]
+    expired = [row for row in reported if _admit_matches(row)]
     if expired:
         notes.append(f"admit expired {ADMIT_EXPIRY.isoformat()}: revisit orjson")
     if reported:

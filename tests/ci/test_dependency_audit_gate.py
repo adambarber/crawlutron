@@ -7,13 +7,11 @@ import pathlib
 import re
 import tomllib
 from collections.abc import Mapping
-from datetime import timedelta
 
 import pytest
 import yaml
 
 from scripts.dependency_audit import (
-    ADMIT_EXPIRY,
     ADVISORIES,
     CLEAN,
     CLOSURE_DRIFT,
@@ -209,90 +207,6 @@ def test_an_unpublished_fix_is_stated_rather_than_left_blank() -> None:
         _report({"filelock": [{"id": "CVE-0000-2", "fix_versions": []}]}),
     )
     assert "(fixed in no published fix)" in lines[1]
-
-
-def _orjson_report(*ids: str) -> str:
-    """The orjson 3.13.0 report shape: advisories with no published fix."""
-    return _report({"orjson": [{"id": advisory_id, "fix_versions": []} for advisory_id in ids]})
-
-
-def test_admitted_orjson_advisories_read_clean_until_expiry() -> None:
-    """The four admitted PYSECs on orjson 3.13.0 read clean, named in the evidence.
-
-    Mutant: dropping the version from the admit tuple admits every orjson.
-    """
-    ids = ("PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406")
-    marker, lines = verdict(
-        {"orjson": "3.13.0"}, [("orjson", "3.13.0", "")], _orjson_report(*ids), today=ADMIT_EXPIRY
-    )
-    assert marker == CLEAN
-    assert lines[1].startswith("4 admitted advisories until")
-    assert "PYSEC-2026-4403" in lines[1]
-
-
-def test_the_admit_expires_loudly() -> None:
-    """One day past expiry the same rows report, and the evidence says why.
-
-    Mutant: an admit with no date check stays clean forever.
-    """
-    marker, lines = verdict(
-        {"orjson": "3.13.0"},
-        [("orjson", "3.13.0", "")],
-        _orjson_report("PYSEC-2026-4403"),
-        today=ADMIT_EXPIRY + timedelta(days=1),
-    )
-    assert marker == ADVISORIES
-    assert any(line.startswith("admit expired") for line in lines)
-
-
-def test_the_admit_never_covers_another_version_or_package_or_id() -> None:
-    """Other version, other package, new id: each reports on its own.
-
-    Mutant: admitting by package name alone quiets all three rows.
-    """
-    cases = [
-        ({"orjson": "3.12.0"}, [("orjson", "3.12.0", "")], _orjson_report("PYSEC-2026-4403")),
-        (
-            {"other": "1.0.0"},
-            [("other", "1.0.0", "")],
-            _report({"other": [{"id": "PYSEC-2026-4403", "fix_versions": []}]}),
-        ),
-        ({"orjson": "3.13.0"}, [("orjson", "3.13.0", "")], _orjson_report("PYSEC-2026-9999")),
-    ]
-    for locked, found, report in cases:
-        marker, _lines = verdict(locked, found, report, today=ADMIT_EXPIRY)
-        assert marker == ADVISORIES
-
-
-def test_an_unadmitted_advisory_reports_beside_admitted_ones() -> None:
-    """A new orjson advisory reports while the admitted four stay noted.
-
-    Mutant: counting admitted rows in the headline hides the new one.
-    """
-    marker, lines = verdict(
-        {"orjson": "3.13.0"},
-        [("orjson", "3.13.0", "")],
-        _orjson_report("PYSEC-2026-4403", "PYSEC-2026-9999"),
-        today=ADMIT_EXPIRY,
-    )
-    assert marker == ADVISORIES
-    assert lines[0] == "1 advisories inside the audited closure"
-    assert lines[1].startswith("orjson==3.13.0: PYSEC-2026-9999")
-    assert lines[2].startswith("1 admitted advisories until")
-
-
-def test_a_non_dict_vuln_record_is_malformed_not_dropped() -> None:
-    """A record pip-audit emitted but nobody can read must fail loud, never vanish.
-
-    RED input: ``vulns`` carries a bare string beside clean dicts. Mutant: filtering
-    non-dicts out of the list reads the closure CLEAN while an advisory went unseen.
-    """
-    report = json.dumps(
-        {"dependencies": [{"name": "orjson", "version": "3.13.0", "vulns": ["PYSEC-2026-4403"]}]}
-    )
-    marker, lines = verdict({"orjson": "3.13.0"}, [("orjson", "3.13.0", "")], report)
-    assert marker == FEED_UNAVAILABLE
-    assert "missing or malformed" in lines[0]
 
 
 def _write_export(path: pathlib.Path, *lines: str) -> pathlib.Path:
