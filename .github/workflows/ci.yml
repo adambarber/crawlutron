@@ -436,11 +436,11 @@ jobs:
     name: Test suite (browser)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    # Required. 8 passed against a known-good commit, and all 8 fail when
-    # BrowserRenderer.render is short-circuited, so the green reflects a real
-    # browser rather than a double. It selects ONLY the `browser` marker on
-    # every trigger: a wider filter re-runs the whole fast suite (~8,500
-    # tests), which is the expensive shape `ci-browser-marker-selection` refuses.
+    # Required. The job goes red when BrowserRenderer.render is short-circuited,
+    # so the green reflects a real browser rather than a double. It selects ONLY
+    # the `browser` marker on every trigger: a wider filter re-runs the whole
+    # fast suite, which is the expensive shape `ci-browser-marker-selection`
+    # refuses.
     # Gated on PRs via changes job (browser paths); UNCONDITIONAL on main push and release calls.
     needs: [changes]
     permissions:
