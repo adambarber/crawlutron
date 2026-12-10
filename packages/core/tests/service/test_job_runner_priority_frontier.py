@@ -84,6 +84,19 @@ def test_a_full_page_budget_drains_the_frontier() -> None:
     assert sorted(url.raw for url in job.frontier_removed) == sorted(canonical(url).raw for url in urls)
 
 
+def test_a_partial_page_budget_without_focus_drops_the_overflow() -> None:
+    """The FIFO path truncates too: the batch is the prefix and the rest is logged."""
+    urls = tuple(f"http://a/p{i}" for i in range(4))
+    job = _job(urls, max_pages=2)
+
+    batch = pop_frontier(job)
+
+    assert _raw(batch) == [canonical(url).raw for url in urls[:2]]
+    assert job.frontier == []
+    assert job.stats["cap_truncated"] == 1
+    assert sorted(url.raw for url in job.frontier_removed) == sorted(canonical(url).raw for url in urls)
+
+
 def test_a_prioritized_pop_leaves_the_mark_on_the_persisted_prefix() -> None:
     """Non-prefix removals shrink the persisted prefix to exactly what remains."""
     urls = tuple(f"http://a/p{i}" for i in range(BATCH_SIZE + 1))

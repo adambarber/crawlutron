@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import logging
 import math
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
 from itertools import count
-from typing import Any, NotRequired, SupportsIndex, TypedDict, overload
+from typing import Any, NotRequired, Self, SupportsIndex, TypedDict, overload
 
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
@@ -109,17 +110,19 @@ _versions = count(1)
 
 
 class FrontierQueue(list[FrontierEntry]):
-    """The live frontier list, carrying an explicit content version.
+    """The live frontier list, carrying an explicit content identity.
 
-    ``version`` is globally unique and counts the length-preserving mutations
-    (replacement, sort, reverse); every other mutation changes ``len``.
+    ``version`` moves on every mutation but ``+=``, which only grows; ``order``
+    moves on every deletion or reorder, except through ``discard_logged``.
     """
 
     version: int
+    order: int
 
     def __init__(self, entries: Iterable[FrontierEntry] = ()) -> None:
         super().__init__(entries)
         self.version = next(_versions)
+        self.order = self.version
 
     def assign(self, entries: Iterable[FrontierEntry]) -> None:
         """Replace the whole content; assigning an equal list is not a change."""
@@ -127,8 +130,60 @@ class FrontierQueue(list[FrontierEntry]):
         if replacement != self:
             self[:] = replacement
 
-    def _bump(self) -> None:
+    def _bump(self, *, order: bool = False) -> None:
         self.version = next(_versions)
+        if order:
+            self.order = self.version
+
+    def append(self, entry: FrontierEntry, /) -> None:
+        super().append(entry)
+        self._bump()
+
+    def extend(self, entries: Iterable[FrontierEntry], /) -> None:
+        super().extend(entries)
+        self._bump()
+
+    def insert(self, index: SupportsIndex, entry: FrontierEntry, /) -> None:
+        super().insert(index, entry)
+        self._bump(order=True)
+
+    def pop(self, index: SupportsIndex = -1, /) -> FrontierEntry:
+        entry = super().pop(index)
+        self._bump(order=True)
+        return entry
+
+    def remove(self, entry: FrontierEntry, /) -> None:
+        super().remove(entry)
+        self._bump(order=True)
+
+    def clear(self) -> None:
+        super().clear()
+        self._bump(order=True)
+
+    def __delitem__(self, index: SupportsIndex | slice, /) -> None:
+        super().__delitem__(index)
+        self._bump(order=True)
+
+    def discard_logged(self, entries: Iterable[FrontierEntry], /) -> None:
+        """Remove entries the persist deletes anyway: the one order-free deletion.
+
+        Only a caller that logged every removal and re-covered ``frontier_mark``
+        may use it; any other deletion moves ``order`` through ``__delitem__``.
+        """
+        doomed = Counter(entries)
+        kept: list[FrontierEntry] = []
+        for entry in self:
+            if doomed[entry]:
+                doomed[entry] -= 1
+            else:
+                kept.append(entry)
+        list.__setitem__(self, slice(None), kept)
+        self._bump()
+
+    def __imul__(self, count: SupportsIndex, /) -> Self:
+        super().__imul__(count)
+        self._bump(order=True)
+        return self
 
     @overload
     def __setitem__(self, index: SupportsIndex, value: FrontierEntry, /) -> None: ...
@@ -147,17 +202,17 @@ class FrontierQueue(list[FrontierEntry]):
             raise TypeError("an index takes one frontier entry")
         else:
             super().__setitem__(index, value)
-        self._bump()
+        self._bump(order=True)
 
     def sort(self, *, key: Callable[[FrontierEntry], Any] | None = None, reverse: bool = False) -> None:
         if key is None:
             raise TypeError("a frontier queue has no natural order; pass a key")
         super().sort(key=key, reverse=reverse)
-        self._bump()
+        self._bump(order=True)
 
     def reverse(self) -> None:
         super().reverse()
-        self._bump()
+        self._bump(order=True)
 
 
 class _FrontierPriorityRefused(ValueError):
