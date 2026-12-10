@@ -848,6 +848,7 @@ graph LR
     storage_job_store_collections --> runtime_process_state
     storage_job_store_collections --> host_policy
     storage_job_store_collections --> normalized_url
+    storage_job_store_collections --> url_redaction
     storage_job_store_lease --> storage_job_store_collections
     storage_job_store_lease --> storage_safe_db
     storage_job_store_list --> storage_safe_db
