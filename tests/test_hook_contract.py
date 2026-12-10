@@ -9,6 +9,7 @@ from pathlib import Path
 
 from scripts.executables import GIT, require_executable
 from tests._ci_contract import (
+    _ENFORCEMENT_BASE_INPUTS,
     APP_DOCKERFILES,
     CONFIG_PATH,
     DOCKER_IMAGES,
@@ -157,6 +158,18 @@ def test_every_image_dockerfile_is_an_enforcement_input() -> None:
     assert APP_DOCKERFILES, "no app-owned Dockerfile was derived: the image definition escaped enforcement"
     for path in APP_DOCKERFILES:
         assert path in ENFORCEMENT_INPUTS, f"{path} is not an enforcement input"
+
+
+def test_every_static_enforcement_input_exists() -> None:
+    """A hand-typed base row must name a live file.
+
+    The derived rows are candidate layouts and may be absent; the static ones are not.
+    """
+    missing = [name for name in _ENFORCEMENT_BASE_INPUTS if not (SERVICE_ROOT / name).is_file()]
+    assert not missing, (
+        f"enforcement inputs name files this tree does not have: {missing}; "
+        "a deleted gate implementation must leave the row with it"
+    )
 
 
 def test_the_workflow_is_written_for_the_repository_root_it_will_run_from() -> None:
