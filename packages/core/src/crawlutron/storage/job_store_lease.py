@@ -5,6 +5,9 @@ Extracted from ``JobStore`` to keep the store class and file within budgets.
 
 from __future__ import annotations
 
+import json
+import logging
+import math
 import sqlite3
 import threading
 import time
@@ -12,6 +15,8 @@ import time
 from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.job_store_collections import TERMINAL_STATUSES, JobStatus
 from crawlutron.storage.safe_db import txn_read, txn_write
+
+_logger = logging.getLogger(__name__)
 
 DEFAULT_JOB_CLAIM_SECONDS = 300.0
 
@@ -91,6 +96,9 @@ class JobLease:
         claimed_at = (
             float(row[1]) if isinstance(row[1], (int, float)) and not isinstance(row[1], bool) else None
         )
+        if claimed_at is not None and not math.isfinite(claimed_at):
+            _logger.warning("persisted_numeric_corrupt", extra={"field": "claimed_at"})
+            claimed_at = None
         status = row[2] if isinstance(row[2], str) else None
         return claimed_by, claimed_at, status
 

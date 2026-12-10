@@ -6,6 +6,9 @@ spelling; the read side (``job_store_read``) consumes that declared shape.
 
 from __future__ import annotations
 
+import json
+import logging
+import math
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -26,6 +29,8 @@ from .job_store_collections import (
     JobStatus,
     OrderedUrlSet,
     _entry_payload,
+    _finite_int,
+    _PersistedNumericRefused,
     normalize_frontier,
     normalize_visited,
     read_transient_retries,
@@ -36,11 +41,34 @@ if TYPE_CHECKING:
 
     from .job_store import JobStore
 
+_logger = logging.getLogger(__name__)
+
 _STATS_KEYS = ("total_crawled", "total_failed", "cap_truncated", "cap_frontier", "cap_overcommitted")
 
 
 def _default_stats() -> dict[str, int]:
     return {key: 0 for key in _STATS_KEYS}
+
+
+def _finite_float(value: object, *, field_name: str, default: float) -> float:
+    """A persisted timestamp: a non-finite or uncoercible one reads as ``default``, logged."""
+    try:
+        number = float(value) if isinstance(value, int | float | str) else math.nan
+    except (ValueError, OverflowError):
+        number = math.nan
+    if not math.isfinite(number):
+        _logger.warning("persisted_numeric_corrupt", extra={"field": field_name})
+        return default
+    return number
+
+
+def _guarded_int(value: object, *, field_name: str, default: int) -> int:
+    """A persisted integer: a non-finite or uncoercible one reads as ``default``, logged."""
+    try:
+        return _finite_int(value)
+    except (TypeError, ValueError):
+        _logger.warning("persisted_numeric_corrupt", extra={"field": field_name})
+        return default
 
 
 def _normalized_stats(value: object) -> dict[str, int]:
@@ -55,7 +83,9 @@ def _normalized_stats(value: object) -> dict[str, int]:
             if isinstance(raw, bool):
                 continue
             try:
-                stats[key] = int(raw)
+                stats[key] = _finite_int(raw)
+            except _PersistedNumericRefused:
+                _logger.warning("persisted_numeric_corrupt", extra={"field": f"stats.{key}"})
             except (TypeError, ValueError):
                 continue
     return stats
@@ -179,6 +209,9 @@ class CrawlJobState:
         frontier, deduped = normalize_frontier(
             data.get("frontier", []), root_url=root_url, policy=policy, host_policy=host_policy
         )
+        in_flight, in_flight_dropped = normalize_frontier(
+            data.get("in_flight", []), root_url=root_url, policy=policy, host_policy=host_policy
+        )
         claimed_by, claimed_at = _read_claim_fields(data)
         job = cls(
             job_id=str(data.get("job_id") or ""),
@@ -189,18 +222,16 @@ class CrawlJobState:
             status=JobStatus(status),
             claimed_by=claimed_by,
             claimed_at=claimed_at,
-            generation=int(data.get("generation", 0)),
+            generation=_guarded_int(data.get("generation", 0), field_name="generation", default=0),
             frontier=frontier,
             visited=normalize_visited(list(data.get("visited", [])), host_policy=host_policy),
-            in_flight=normalize_frontier(
-                data.get("in_flight", []), root_url=root_url, policy=policy, host_policy=host_policy
-            )[0],
+            in_flight=in_flight,
             transient_retries=read_transient_retries(
                 dict(data.get("transient_retries", {})), host_policy=host_policy
             ),
             results=list(data.get("results", [])),
-            created_at=float(data.get("created_at", 0.0)),
-            updated_at=float(data.get("updated_at", 0.0)),
+            created_at=_finite_float(data.get("created_at", 0.0), field_name="created_at", default=0.0),
+            updated_at=_finite_float(data.get("updated_at", 0.0), field_name="updated_at", default=0.0),
             error=data.get("error") if isinstance(data.get("error"), str) else None,
             stats=_normalized_stats(data.get("stats", {})),
             host_policy=host_policy,
@@ -209,6 +240,11 @@ class CrawlJobState:
         job.visited_mark = len(job.visited)
         job.frontier_mark = len(job.frontier)
         job.frontier_removed.extend(NormalizedUrl(raw, policy=host_policy) for raw in deduped)
+        # The in-flight column is rewritten on the next persist from the live list, and
+        # its dropped rows are named here so a read-only load still records the repair.
+        job.frontier_removed.extend(
+            NormalizedUrl(raw, policy=host_policy) for raw in dict.fromkeys(in_flight_dropped)
+        )
         return job
 
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import time
@@ -103,7 +102,8 @@ def _read_job_row(
                 else:
                     state = factory(row, store._row_to_job, with_accumulators=with_accumulators)
             return state
-    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+    # A TypeError is a read-path bug, not row corruption: it propagates.
+    except ValueError as exc:
         logger.warning(
             "job_store_load_corrupt",
             extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
