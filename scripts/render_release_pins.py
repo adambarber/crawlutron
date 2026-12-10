@@ -10,9 +10,8 @@ import sys
 import tomllib
 from pathlib import Path
 
-from tests._walk_primitives import read_file_text
-from tests.chokepoint_paths import REPO_ROOT
-from utils.paths import workspace_package_dirs
+from scripts.walk_primitives import read_file_text
+from utils.paths import REPO_ROOT, workspace_package_dirs
 
 _REPO_ROOT = REPO_ROOT
 _MANIFEST = ".release-please-manifest.json"
