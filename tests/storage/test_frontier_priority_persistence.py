@@ -1,0 +1,323 @@
+"""Frontier focus priority persists: queue round trip, the digest bite, refusals.
+
+The persisted item is shared by the frontier table and the ``in_flight`` JSON
+column; a zero priority is omitted so no-focus jobs keep their historical bytes.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import pytest
+
+from crawlutron.admission.admission import JobAdmissionContext, requeue_admitted_pages
+from crawlutron.models.crawl_policy import CrawlPolicy
+from crawlutron.service.job_batch import absorb_batch
+from crawlutron.service.job_frontier import pop_frontier
+from crawlutron.storage.job_store import CrawlJobState, FrontierEntry
+from crawlutron.storage.job_store_collections import normalize_frontier
+from tests._job_drivers import raw_job_row
+from tests._job_harnesses import loaded_job, seed_frontier
+from tests._policy_factories import (
+    UNRESTRICTED_HOST_POLICY,
+    admit,
+    canonical,
+    deployment_tier,
+)
+from tests._policy_factories import job_store as store_on
+
+_ROOT = "https://example.test/root"
+
+
+@pytest.fixture
+def store(tmp_path):
+    """One real JobStore on its own database, closed on exit."""
+    live = store_on(tmp_path / "jobs.db")
+    yield live
+    live.close()
+
+
+def _entry(url: str, *, depth: int = 1, priority: float = 0.0) -> FrontierEntry:
+    return FrontierEntry(url=canonical(url), depth=depth, priority=priority)
+
+
+def _job_with_queue(store, urls: list[str], priorities: list[float]):
+    job = store.create(_ROOT, CrawlPolicy())
+    seed_frontier(
+        job,
+        [FrontierEntry(canonical(url), 1, priority) for url, priority in zip(urls, priorities, strict=True)],
+    )
+    store.save(job)
+    return job
+
+
+def test_a_shallower_duplicate_keeps_the_replacing_priority():
+    """The record that wins the slot supplies its own priority; a deeper repeat drops."""
+    url = "https://example.test/page"
+    entries, dropped = normalize_frontier(
+        [
+            {"url": url, "depth": 3, "priority": 0.2},
+            {"url": url, "depth": 1, "priority": 0.9},
+            {"url": url, "depth": 4, "priority": 0.5},
+        ],
+        root_url=None,
+        policy=CrawlPolicy(),
+        host_policy=UNRESTRICTED_HOST_POLICY,
+    )
+
+    assert [(entry.depth, entry.priority) for entry in entries] == [(1, 0.9)]
+    assert dropped == [url]
+
+
+def test_a_mid_queue_priority_change_survives_the_reload(store):
+    """The changed entry is not the last one: a suffix digest cannot see it."""
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    reloaded.frontier[0] = _entry(first, priority=0.9)
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+
+
+def test_a_mid_queue_priority_change_survives_a_growing_queue(store):
+    """A changed prefix entry plus an appended tail: the tail delta must not hide it."""
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    reloaded.frontier[0] = _entry(first, priority=0.9)
+    reloaded.frontier.append(_entry("https://example.test/third"))
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0, 0.0]
+
+
+def test_a_frontier_rebind_is_a_mutation(store):
+    """A wholesale rebind of the queue cannot look unchanged from a suffix."""
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    reloaded.frontier = [_entry(first, priority=0.9), _entry(second)]
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+
+
+def test_an_untracked_frontier_list_never_skips_its_save(store):
+    """object.__setattr__ bypasses the queue door; the persist must not trust it."""
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    object.__setattr__(reloaded, "frontier", [_entry(first, priority=0.9), _entry(second)])
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+
+
+def test_a_changed_priority_survives_the_reload(store):
+    """The digest bite: the queue item's identity includes its priority.
+
+    A same-length in-place priority change used to hit the full-digest no-op
+    branch, so the table kept 0.0 and the reload returned it.
+    """
+    job = _job_with_queue(store, ["https://example.test/child"], [0.0])
+
+    reloaded = loaded_job(store, job.job_id)
+    reloaded.frontier[0] = _entry("https://example.test/child", priority=0.9)
+    store.save(reloaded)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9]
+
+
+def test_an_in_flight_priority_survives_the_reload(store):
+    job = store.create(_ROOT, CrawlPolicy())
+    job.in_flight = [_entry("https://example.test/child", priority=0.9)]
+    store.save(job)
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).in_flight] == [0.9]
+
+
+def test_a_reloaded_queue_pops_by_priority_and_keeps_the_remaining_order(store, monkeypatch):
+    """A dropped priority field reads every entry as a tie, so the pop is FIFO."""
+    from crawlutron.service import job_frontier
+
+    monkeypatch.setattr(job_frontier, "BATCH_SIZE", 1)
+    urls = [f"https://example.test/p{i}" for i in range(4)]
+    job = _job_with_queue(store, urls, [0.0, 0.9, 0.1, 0.5])
+
+    loaded = loaded_job(store, job.job_id)
+    batch = pop_frontier(loaded, priority=lambda entry: entry.priority)
+
+    assert [entry.priority for entry in batch] == [0.9]
+    assert [entry.priority for entry in loaded.frontier] == [0.0, 0.1, 0.5]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_priority_is_refused_by_name(bad):
+    with pytest.raises(ValueError, match="priority"):
+        FrontierEntry(canonical("https://example.test/page"), 0, bad)
+
+
+def test_an_unrepresentable_int_priority_is_refused_by_name():
+    """10**400 is an int, but not a float: the refusal is named, never OverflowError."""
+    with pytest.raises(ValueError, match="priority"):
+        FrontierEntry(canonical("https://example.test/page"), 0, 10**400)
+
+
+def test_a_constructor_priority_is_the_float_the_column_stores():
+    """An int priority would digest as ``1`` while the REAL column reads ``1.0``."""
+    url = canonical("https://example.test/page")
+
+    entry = FrontierEntry(url, 0, 1)
+
+    assert isinstance(entry.priority, float)
+    assert entry.to_dict() == {"url": url.raw, "depth": 0, "priority": 1.0}
+
+
+@pytest.mark.parametrize("bad", ['"high"', "null", "true", "NaN", "Infinity", "[0.5]", str(10**400)])
+def test_a_malformed_persisted_priority_is_refused_not_coerced(store, bad, caplog):
+    job = store.create(_ROOT, CrawlPolicy())
+    payload = f'[{{"url": "https://example.test/child", "depth": 1, "priority": {bad}}}]'
+    with raw_job_row(store) as connection:
+        connection.execute("UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?", (payload, job.job_id))
+
+    with caplog.at_level(logging.WARNING):
+        assert store.load(job.job_id) is None
+    assert any(record.getMessage() == "job_store_load_corrupt" for record in caplog.records)
+
+
+def test_a_malformed_table_priority_is_refused_not_coerced(store):
+    job = store.create(_ROOT, CrawlPolicy())
+    with raw_job_row(store) as connection:
+        connection.execute(
+            'UPDATE "crawl_job_frontier" SET priority = ? WHERE job_id = ?', ("high", job.job_id)
+        )
+
+    assert store.load(job.job_id) is None
+
+
+def test_an_absent_persisted_priority_reads_as_zero(store):
+    job = store.create(_ROOT, CrawlPolicy())
+    with raw_job_row(store) as connection:
+        connection.execute(
+            "UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?",
+            ('[{"url": "https://example.test/child", "depth": 1}]', job.job_id),
+        )
+
+    assert [entry.priority for entry in loaded_job(store, job.job_id).in_flight] == [0.0]
+
+
+def test_a_zero_priority_is_omitted_from_the_in_flight_json(store):
+    """The no-focus bytes are the historical ones: a new key would rewrite every row."""
+    job = store.create(_ROOT, CrawlPolicy())
+    job.in_flight = [
+        _entry("https://example.test/cold", priority=0.0),
+        _entry("https://example.test/hot", priority=0.9),
+    ]
+    store.save(job)
+
+    with raw_job_row(store) as connection:
+        raw = connection.execute(
+            "SELECT in_flight FROM crawl_jobs WHERE job_id = ?", (job.job_id,)
+        ).fetchone()[0]
+    expected = [
+        {"url": canonical("https://example.test/cold").raw, "depth": 1},
+        {"url": canonical("https://example.test/hot").raw, "depth": 1, "priority": 0.9},
+    ]
+    assert json.loads(raw) == expected
+    assert raw == json.dumps(expected, separators=(",", ":"))
+
+
+def test_a_noop_frontier_save_does_not_resync(store, monkeypatch):
+    job = _job_with_queue(store, [f"https://example.test/p{i}" for i in range(3)], [0.0, 0.1, 0.2])
+    resyncs: list[str] = []
+    monkeypatch.setattr(store._accumulators, "_frontier_resync", resyncs.append)
+
+    store.save(job)
+
+    assert resyncs == []
+
+
+def _noop_digest_cost(store, job) -> int:
+    accumulator = store._accumulators
+    before = accumulator.digest_work_bytes()
+    store.save(job)
+    return accumulator.digest_work_bytes() - before
+
+
+def test_a_noop_frontier_save_digests_one_entry_not_the_queue(tmp_path):
+    """Digest work per no-op save is one item, not O(queue): the tail digest is the pin."""
+    small_store = store_on(tmp_path / "small.db")
+    large_store = store_on(tmp_path / "large.db")
+    try:
+        small = _job_with_queue(small_store, [f"https://example.test/s{i}" for i in range(50)], [0.5] * 50)
+        large = _job_with_queue(large_store, [f"https://example.test/l{i}" for i in range(500)], [0.5] * 500)
+        small_cost = _noop_digest_cost(small_store, small)
+        large_cost = _noop_digest_cost(large_store, large)
+    finally:
+        small_store._conn.close()
+        large_store._conn.close()
+
+    assert large_cost <= small_cost + 200, (
+        f"no-op frontier digest grew with the queue: {small_cost} bytes at 50 entries, {large_cost} at 500"
+    )
+
+
+def test_the_root_fold_keeps_the_entry_priority(store):
+    """The load re-derives the root at depth 0; the priority rides along."""
+    job = store.create(_ROOT, CrawlPolicy())
+    seed_frontier(job, [_entry(_ROOT, depth=3, priority=0.7)])
+    store.save(job)
+
+    assert [(entry.depth, entry.priority) for entry in loaded_job(store, job.job_id).frontier] == [(0, 0.7)]
+
+
+def test_the_in_flight_fold_keeps_the_entry_priority(store):
+    """The kept record is the in_flight one, so its priority is the one kept."""
+    job = store.create(_ROOT, CrawlPolicy())
+    seed_frontier(job, [_entry("https://example.test/child", depth=1, priority=0.3)])
+    job.in_flight = [_entry("https://example.test/child", depth=3, priority=0.8)]
+    store.save(job)
+
+    loaded = loaded_job(store, job.job_id)
+
+    assert [(entry.depth, entry.priority) for entry in loaded.in_flight] == [(1, 0.8)]
+    assert loaded.frontier == []
+
+
+def test_a_requeued_entry_keeps_its_priority():
+    entry = _entry("https://example.test/page", depth=2, priority=0.9)
+    live = CrawlJobState(job_id="requeue", policy=CrawlPolicy())
+    context = JobAdmissionContext.create(live.policy, deployment_tier(), None)
+
+    requeue_admitted_pages(live, [entry], context)
+
+    assert [(item.depth, item.priority) for item in live.frontier] == [(2, 0.9)]
+
+
+async def test_a_transient_retry_requeues_with_its_priority():
+    entry = _entry("https://example.test/page", depth=2, priority=0.9)
+    live = CrawlJobState(job_id="transient", policy=CrawlPolicy())
+    context = JobAdmissionContext.create(live.policy, deployment_tier(), None)
+
+    await absorb_batch(live, [entry], {}, context, {entry.url})
+
+    assert [(item.depth, item.priority) for item in live.frontier] == [(2, 0.9)]
+
+
+async def test_a_newly_admitted_link_gets_no_priority():
+    """No focus policy exists yet, so discovery is the deliberate zero."""
+    frontier: list[FrontierEntry] = []
+
+    await admit(
+        ["https://example.test/page"],
+        frontier=frontier,
+        make_entry=lambda link: FrontierEntry(link.normalized_url, link.depth),
+    )
+
+    assert [(entry.depth, entry.priority) for entry in frontier] == [(1, 0.0)]

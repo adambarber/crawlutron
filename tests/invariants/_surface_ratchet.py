@@ -342,11 +342,16 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/safe_db.py": (17, 11),  # #1043 + read_txn_depth
     "packages/core/src/crawlutron/storage/coordination_throttle_store.py": (1, 1),
     "packages/core/src/crawlutron/storage/job_store.py": (2, 1),
-    "packages/core/src/crawlutron/storage/job_store_collections.py": (11, 6),
+    # #552: FrontierQueue is the live queue with an explicit content version, so
+    # the persist compares a mutation identity instead of a suffix digest.
+    "packages/core/src/crawlutron/storage/job_store_collections.py": (12, 7),
     "packages/core/src/crawlutron/storage/job_store_read.py": (7, 4),
     "packages/core/src/crawlutron/storage/job_store_state.py": (2, 1),
     "packages/core/src/crawlutron/runtime/resource_lifecycle.py": (5, 5),
     "packages/core/src/crawlutron/storage/migrations/runner.py": (5, 4),
+    # The live-schema drift half split off manifest at the file ceiling; both
+    # functions are runner entry points re-exported by the package door.
+    "packages/core/src/crawlutron/storage/migrations/drift.py": (2, 2),
     "packages/core/src/crawlutron/storage/migrations/ddl.py": (2, 2),
     "packages/core/src/crawlutron/storage/watch_store.py": (1, 1),
     "packages/core/src/crawlutron/transport/browser.py": (3, 2),

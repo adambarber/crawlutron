@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import logging
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 from crawlutron.safety.safe_regex import compile_bounded
 from safe_url.normalized_url import NormalizedUrl
+from safe_url.url_redaction import redact_urls_in_text
 
 __all__ = ["FocusCandidate", "FocusQuery", "LexicalPriority", "select_priority_batch"]
 
 #: Word runs only: a term matches a whole token, never a fragment of one.
 _WORD = compile_bounded(r"[^\W_]+")
+
+_logger = logging.getLogger(__name__)
 
 #: BM25's term-frequency damping; length normalisation needs a corpus, not this slice.
 _BM25_K1: Final[float] = 1.2
@@ -86,6 +91,20 @@ def _tokens(text: str) -> list[str]:
     return _WORD.findall(text.casefold())
 
 
+def _admitted_score(value: object) -> float | None:
+    """``value`` as a finite float, or None when it is not a usable score.
+
+    A bool is not a score, and an int beyond float's range is refused, not crashed.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def select_priority_batch[T](
     entries: Sequence[T],
     limit: int,
@@ -94,12 +113,25 @@ def select_priority_batch[T](
 ) -> tuple[list[T], list[T]]:
     """Take the ``limit`` highest-priority entries, ties in sequence order.
 
-    Returns ``(selected, remaining)``; remaining keeps its input order, so a
-    selection never reorders the queue it was taken from.
+    Returns ``(selected, remaining)``, remaining in input order. A raising ranker
+    propagates; a non-finite score refuses the batch to FIFO with one event.
     """
-    order = sorted(range(len(entries)), key=lambda index: (-priority(entries[index]), index))
-    taken = order[: max(0, limit)]
+    ordered = list(entries)
+    floor = max(0, limit)
+    scores: list[float] = []
+    for index, entry in enumerate(ordered):
+        value = priority(entry)
+        score = _admitted_score(value)
+        if score is None:
+            _logger.warning(
+                "ranker_refused",
+                extra={"index": index, "score": redact_urls_in_text(repr(value))[:200]},
+            )
+            return ordered[:floor], ordered[floor:]
+        scores.append(score)
+    order = sorted(range(len(ordered)), key=lambda index: (-scores[index], index))
+    taken = order[:floor]
     chosen = set(taken)
-    return [entries[index] for index in taken], [
-        entry for index, entry in enumerate(entries) if index not in chosen
+    return [ordered[index] for index in taken], [
+        entry for index, entry in enumerate(ordered) if index not in chosen
     ]

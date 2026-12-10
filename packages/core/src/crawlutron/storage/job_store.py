@@ -148,7 +148,7 @@ class JobStore(JobLease):
         bind_conn_lifecycle(self)
         self._row_to_job_factory: Callable[..., CrawlJobState] | None = row_to_job
         self._container = container or _DEFAULT_CONTAINER
-        self._accumulators = JobAccumulators(self._conn)
+        self._accumulators = JobAccumulators(self._conn, host_policy=self._host_policy)
 
     def _read_collections(self, row: sqlite3.Row, *, with_accumulators: bool) -> CrawlJobState:
         """Collections read under the lock; both loaders share this atomic hold."""

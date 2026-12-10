@@ -106,7 +106,7 @@ async def absorb_batch(
             job.transient_retries[identity] = job.transient_retries.get(identity, 0) + 1
             requeue_admitted_pages(
                 job,
-                (FrontierEntry(url=identity, depth=entry.depth),),
+                (FrontierEntry(url=identity, depth=entry.depth, priority=entry.priority),),
                 context,
                 known=known,
             )

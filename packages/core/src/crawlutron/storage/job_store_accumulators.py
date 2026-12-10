@@ -16,8 +16,16 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import json_default
 from crawlutron.storage.safe_db import in_txn, txn_read
 from crawlutron.storage.sqlite_store import connection_data_version
+from safe_url.host_policy import HostPolicy
 
-from .job_store_collections import FrontierEntryDict
+from .job_store_collections import (
+    FrontierEntryDict,
+    FrontierQueue,
+    _admit_cached,
+    _entry_priority,
+    _finite_priority,
+    _frontier_item,
+)
 
 if TYPE_CHECKING:
     from .job_store_state import CrawlJobState
@@ -26,26 +34,51 @@ __all__ = ["JobAccumulators"]
 
 # Full-table read SQL per collection for the post-growth no-op tie-break
 # when stored full_digest is None (no prior load). Same item shape as live.
+_FRONTIER_SELECT = 'SELECT url, depth, priority FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos'
+_FRONTIER_INSERT = (
+    'INSERT OR REPLACE INTO "crawl_job_frontier" (job_id, pos, url, depth, priority) VALUES (?, ?, ?, ?, ?)'
+)
 _FULL_TABLE_SQL = {
     "results": 'SELECT payload FROM "crawl_job_results" WHERE job_id = ? ORDER BY seq',
     "visited": 'SELECT url FROM "crawl_job_visited" WHERE job_id = ?',
-    "frontier": 'SELECT url, depth FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos',
+    "frontier": _FRONTIER_SELECT,
 }
 
 
-def _table_row_items(collection: str, row: sqlite3.Row) -> dict | str:
+def _table_row_items(
+    collection: str, row: sqlite3.Row, host_policy: HostPolicy
+) -> FrontierEntryDict | dict[str, JsonValue] | str:
     """One DB row as the same item shape the live collection holds, so
     digest comparison across the table boundary is exact."""
     if collection == "results":
         return json.loads(row["payload"])
     if collection == "visited":
         return row["url"]
-    return {"url": row["url"], "depth": row["depth"]}
+    return _stored_frontier_item(row, host_policy)
+
+
+def _stored_frontier_item(row: sqlite3.Row, host_policy: HostPolicy) -> FrontierEntryDict:
+    """One stored row as the shared item shape.
+
+    The URL is re-admitted through the same memoized door the load uses; a
+    refusal keeps the raw text so the load still drops and logs it.
+    """
+    url = _admit_cached(row["url"], host_policy)
+    if url is None:
+        return {"url": row["url"], "depth": row["depth"]}
+    return _frontier_item(url, row["depth"], _finite_priority(row["priority"]))
 
 
 def _last_item_digest(accumulators: JobAccumulators, items: list) -> str:
     """Content identity of the final row: a whole-list replacement is seen."""
     return accumulators._digest(items[-1]) if items else ""
+
+
+def _frontier_version(job: CrawlJobState) -> int | None:
+    """The queue's content version; None when an untracked list was assigned."""
+    if not isinstance(job.frontier, FrontierQueue):
+        return None
+    return job.frontier.version
 
 
 def _unchanged_since_save(accumulators: JobAccumulators, job_id: str, collection: str, items: list) -> bool:
@@ -68,8 +101,9 @@ def _remember_shape(accumulators: JobAccumulators, job_id: str, collection: str,
 class JobAccumulators:
     """The growing part of a job: page history, visited set and frontier queue."""
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, *, host_policy: HostPolicy) -> None:
         self._conn = conn
+        self._host_policy = host_policy
         # Table-trust digests: (mark, tail_digest, full_digest); re-seeded on
         # data_version change so skips never ride stale memory.
         self._content_digest: dict[str, dict[str, tuple[int, str, str | None]]] = {}
@@ -77,9 +111,11 @@ class JobAccumulators:
         self._table_rows: dict[str, list] = {}
         self._table_rows_job: str | None = None
         self._digest_work_bytes: int = 0
-        # No-op proof: our post-commit data_version, plus the saved (len, tail) shape.
+        # No-op proof: our post-commit data_version, plus the saved (len, tail) shape
+        # for the append-only collections and the queue's (len, version) identity.
         self._own_version: dict[str, int] = {}
         self._saved_shape: dict[tuple[str, str], tuple[int, str]] = {}
+        self._saved_frontier: dict[str, tuple[int, int | None]] = {}
 
     def _data_version(self) -> int:
         return connection_data_version(self._conn)
@@ -99,7 +135,8 @@ class JobAccumulators:
         with in_txn(self._conn):
             self._table_rows = {
                 collection: [
-                    _table_row_items(collection, row) for row in self._conn.execute(sql, (job_id,)).fetchall()
+                    _table_row_items(collection, row, self._host_policy)
+                    for row in self._conn.execute(sql, (job_id,)).fetchall()
                 ]
                 for collection, sql in _FULL_TABLE_SQL.items()
             }
@@ -137,7 +174,8 @@ class JobAccumulators:
             return stored[2] == full_digest
         with in_txn(self._conn):
             rows = self._conn.execute(_FULL_TABLE_SQL[collection], (job_id,)).fetchall()
-        return self._digest([_table_row_items(collection, row) for row in rows]) == full_digest
+        table_items = [_table_row_items(collection, row, self._host_policy) for row in rows]
+        return self._digest(table_items) == full_digest
 
     def _record_content(
         self,
@@ -175,10 +213,8 @@ class JobAccumulators:
     def read_frontier(self, job_id: str) -> list[FrontierEntryDict]:
         """The outstanding queue, in queue order."""
         with txn_read(self._conn, owner="job_store_accumulators.read_frontier"):
-            rows = self._conn.execute(
-                'SELECT url, depth FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos', (job_id,)
-            ).fetchall()
-        frontier: list[FrontierEntryDict] = [{"url": row["url"], "depth": row["depth"]} for row in rows]
+            rows = self._conn.execute(_FRONTIER_SELECT, (job_id,)).fetchall()
+        frontier: list[FrontierEntryDict] = [_stored_frontier_item(row, self._host_policy) for row in rows]
         # The loaded queue is already persisted: remember its identity so a fresh
         # process's first save is a no-op instead of a resync.
         self._record_content(job_id, "frontier", len(frontier), self._digest([]), self._digest(frontier))
@@ -197,6 +233,7 @@ class JobAccumulators:
             self._conn.execute('DELETE FROM "crawl_job_frontier" WHERE job_id = ?', (job_id,))
         self._content_digest.pop(job_id, None)
         self._seeded_version.pop(job_id, None)
+        self._saved_frontier.pop(job_id, None)
 
     def counts_for(self, job_id: str) -> tuple[int, int]:
         """``(visited, results)`` for one job without reading either list."""
@@ -216,16 +253,16 @@ class JobAccumulators:
             ).fetchone()
         return 0 if row["max(seq)"] is None else row["max(seq)"] + 1
 
-    def _frontier_tail(self, job: CrawlJobState, mark: int) -> list[dict[str, object]]:
-        """The queue tail beyond the persisted mark, as dicts for digesting."""
-        return [{"url": entry.url.raw, "depth": entry.depth} for entry in islice(job.frontier, mark, None)]
+    def _frontier_tail(self, job: CrawlJobState, mark: int) -> list[FrontierEntryDict]:
+        """The queue tail beyond the persisted mark, as items for digesting."""
+        return [entry.to_dict() for entry in islice(job.frontier, mark, None)]
 
     def _frontier_resync(self, job_id: str) -> None:
         """Drop the whole frontier; caller re-inserts from mark 0."""
         with in_txn(self._conn):
             self._conn.execute('DELETE FROM "crawl_job_frontier" WHERE job_id = ?', (job_id,))
 
-    def _frontier_write_tail(self, job_id: str, mark: int, tail: list[dict[str, object]]) -> None:
+    def _frontier_write_tail(self, job_id: str, mark: int, tail: list[FrontierEntryDict]) -> None:
         """Append the frontier tail after the table's current high-water pos."""
         with in_txn(self._conn):
             row = self._conn.execute(
@@ -235,15 +272,25 @@ class JobAccumulators:
             start = 0 if high is None else high + 1
             self._conn.executemany(
                 # OR REPLACE, not OR IGNORE: a re-inserted identity carries its new
-                # depth and position -- the write edge's decision, not the table's.
-                'INSERT OR REPLACE INTO "crawl_job_frontier" (job_id, url, pos, depth) VALUES (?, ?, ?, ?)',
-                ((job_id, entry["url"], pos, entry["depth"]) for pos, entry in enumerate(tail, start=start)),
+                # priority and position -- the write edge's decision, not the table's.
+                _FRONTIER_INSERT,
+                (
+                    (job_id, pos, entry["url"], entry["depth"], _entry_priority(entry))
+                    for pos, entry in enumerate(tail, start=start)
+                ),
             )
 
     def _reconcile_frontier(self, job: CrawlJobState) -> None:
         """Reconcile the live queue against its table rows."""
         job_id = job.job_id
-        if not job.frontier_removed and _unchanged_since_save(self, job_id, "frontier", list(job.frontier)):
+        version = _frontier_version(job)
+        saved = self._saved_frontier.get(job_id)
+        if (
+            not job.frontier_removed
+            and self._own_version.get(job_id) == self._data_version()
+            and saved is not None
+            and saved == (len(job.frontier), version)
+        ):
             return
         with in_txn(self._conn):
             for url in job.frontier_removed:
@@ -252,6 +299,11 @@ class JobAccumulators:
                 )
         job.frontier_removed.clear()
         mark = job.frontier_mark
+        if mark < len(job.frontier) and (saved is None or saved[1] != version):
+            # A length-preserving mutation landed since our last save: the table's
+            # prefix is no longer this queue's prefix, so the tail delta cannot stand.
+            self._frontier_resync(job_id)
+            mark = 0
 
         skip_write = False
         if mark > len(job.frontier):
@@ -261,14 +313,12 @@ class JobAccumulators:
             mark = 0
         elif mark == len(job.frontier):
             # Tail empty: no-op and same-length replacement share mark + tail.
-            full_digest = self._digest(
-                [{"url": entry.url.raw, "depth": entry.depth} for entry in job.frontier]
-            )
+            full_digest = self._digest([entry.to_dict() for entry in job.frontier])
             if self._content_full_matches(job_id, "frontier", full_digest):
                 # Content identical to the persisted table: nothing to write.
                 job.frontier_mark = len(job.frontier)
                 self._record_content(job_id, "frontier", len(job.frontier), self._digest([]), full_digest)
-                _remember_shape(self, job_id, "frontier", list(job.frontier))
+                self._saved_frontier[job_id] = (len(job.frontier), _frontier_version(job))
                 return
             # Same-length replacement: resync the whole queue, byte-identical.
             self._frontier_resync(job_id)
@@ -281,7 +331,7 @@ class JobAccumulators:
             self._frontier_write_tail(job_id, mark, self._frontier_tail(job, mark))
         job.frontier_mark = len(job.frontier)
         self._record_content(job_id, "frontier", len(job.frontier), self._digest([]), None)
-        _remember_shape(self, job_id, "frontier", list(job.frontier))
+        self._saved_frontier[job_id] = (len(job.frontier), _frontier_version(job))
 
     def _append_results(self, job: CrawlJobState) -> None:
         """Insert only pages this batch added, keyed off the table's high-water mark."""

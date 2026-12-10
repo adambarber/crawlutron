@@ -89,6 +89,7 @@ graph LR
     extraction_trees --> url_redaction
     focus --> safety_safe_regex
     focus --> normalized_url
+    focus --> url_redaction
     health_readiness --> runtime_readiness_state
     models_admit_request --> pydantic
     models_admit_response --> pydantic
@@ -842,6 +843,7 @@ graph LR
     storage_job_store_accumulators --> safety_json_safe
     storage_job_store_accumulators --> storage_safe_db
     storage_job_store_accumulators --> storage_sqlite_store
+    storage_job_store_accumulators --> host_policy
     storage_job_store_collections --> admission_policy
     storage_job_store_collections --> models_crawl_policy
     storage_job_store_collections --> models_json_value
@@ -860,6 +862,7 @@ graph LR
     storage_job_store_state --> safety_json_safe
     storage_job_store_state --> host_policy
     storage_job_store_state --> normalized_url
+    storage_migrations --> storage_migrations_drift
     storage_migrations --> storage_migrations_manifest
     storage_migrations --> storage_migrations_runner
     storage_migrations_0001_caller_keys_initial --> storage_migrations_ddl
@@ -905,11 +908,13 @@ graph LR
     storage_migrations_0008_crawl_jobs_add_generation --> storage_migrations_ddl
     storage_migrations_0009_crawl_jobs_add_indexes --> storage_migrations_manifest
     storage_migrations_0009_crawl_jobs_add_indexes --> yoyo
+    storage_migrations_0010_crawl_jobs_add_frontier_priority --> storage_migrations_ddl
     storage_migrations___main__ --> storage_migrations_runner
     storage_migrations_ddl --> storage_migrations_manifest
     storage_migrations_ddl --> storage_migrations_runner
     storage_migrations_ddl --> storage_sqlite_store
-    storage_migrations_manifest --> storage_sqlite_store
+    storage_migrations_drift --> storage_sqlite_store
+    storage_migrations_runner --> storage_migrations_drift
     storage_migrations_runner --> storage_migrations_manifest
     storage_migrations_runner --> storage_sqlite_store
     storage_migrations_runner --> yoyo
