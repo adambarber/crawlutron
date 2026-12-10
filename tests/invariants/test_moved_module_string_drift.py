@@ -50,11 +50,6 @@ EXEMPTIONS: tuple[tuple[str, str, str], ...] = (
         "cycle-probe subjects; caller_auth stays api until its split",
     ),
     (
-        "tests/_walk_primitives.py",
-        "packages/core/crawlutron/service/webhooks.py",
-        "docstring example only; the sweep's own docstring may name a moved path",
-    ),
-    (
         "tests/test_error_envelope.py",
         "crawlutron.api.exceptions",
         "exceptions stays api (HTTP-ONLY envelope mapping)",

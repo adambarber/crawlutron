@@ -24,7 +24,7 @@ if not _root_on_path:
 
 def production_import_names() -> frozenset[str]:
     """Top-level import names of the production packages, derived from uv members."""
-    from tests._walk_primitives import import_roots
+    from utils.paths import import_roots
 
     return frozenset(root.rsplit("/", 1)[-1] for root in import_roots())
 
@@ -98,9 +98,9 @@ def collect_once() -> list[dict]:
 
 def collect_tests() -> list[dict]:
     """Every test function: module-level and inside Test* classes."""
-    from tests._walk_primitives import get_test_roots as test_roots
-    from tests._walk_primitives import trees_under
+    from scripts.walk_primitives import trees_under
     from tests.chokepoint_walks import class_defs, functions
+    from utils.paths import get_test_roots as test_roots
 
     tests: list[dict] = []
     for root in test_roots():

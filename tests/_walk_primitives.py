@@ -1,21 +1,25 @@
-"""Walk primitives: scopes, parents, line numbers and offenders."""
+"""The test tree's one door onto the walk primitives, whose bodies live in ``scripts``.
+
+Every name below still resolves through this module, so the suite's importers keep
+their single door while ``scripts/`` no longer imports the test tree (#2010).
+"""
 
 import ast
-import copy
-import fnmatch
-import hashlib
 import io
-import os
 import pathlib
 import re
 import tokenize
 import weakref
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from functools import cache
-from typing import Literal, overload
 
-from scripts.git_files import run_git
+# Redundant aliases are explicit re-exports: the suite imports these names from here.
+from scripts.walk_primitives import _PARSE_CACHE as _PARSE_CACHE
+from scripts.walk_primitives import _parsed_copy as _parsed_copy
+from scripts.walk_primitives import canonical_tree, discovered_files, read_file_text
+from scripts.walk_primitives import clear_discovery_cache as clear_discovery_cache
+from scripts.walk_primitives import parsed_source as parsed_source
+from scripts.walk_primitives import trees_under as trees_under
 from utils.paths import (
     ADMISSION_ROOT,
     APP_ROOT,
@@ -80,99 +84,6 @@ __all__ = [
 ]
 
 
-# Directories never descended into during file discovery.
-_SKIP_DIRECTORIES = frozenset(
-    {".git", ".venv", "work", ".hardstand", "node_modules", ".pytest_cache", "__pycache__"}
-)
-
-
-@overload
-def discovered_files(
-    root: pathlib.Path, pattern: str, *, include_content: Literal[False] = False
-) -> tuple[pathlib.Path, ...]: ...
-
-
-@overload
-def discovered_files(
-    root: pathlib.Path, pattern: str, *, include_content: Literal[True]
-) -> dict[pathlib.Path, str]: ...
-
-
-def discovered_files(
-    root: pathlib.Path, pattern: str, *, include_content: bool = False
-) -> tuple[pathlib.Path, ...] | dict[pathlib.Path, str]:
-    """Git-tracked files under ``root`` matching ``pattern``; skip dirs pruned.
-
-    ``include_content=True`` returns ``{path: text}``; cached per ``(root, pattern,
-    include_content)``. ``run_git`` keeps ambient ``GIT_*`` state out of the answer.
-    """
-    return _discovered_files(root, pattern, include_content=include_content)
-
-
-def clear_discovery_cache() -> None:
-    """Drop every memoized entry, so a row can poison ambient git state safely."""
-    _discovered_files.cache_clear()
-
-
-def _pattern_matches(relative: str, pattern: str) -> bool:
-    """Whether one tracked path matches ``pattern``: a bare name at any depth, ``**`` crossing
-    directories, and a single ``*`` staying inside one segment."""
-    if "/" not in pattern:
-        return pathlib.PurePosixPath(relative).match(pattern)
-    segments, wanted = relative.split("/"), pattern.split("/")
-
-    def match(index: int, position: int) -> bool:
-        if position == len(wanted):
-            return index == len(segments)
-        if wanted[position] == "**":
-            return match(index, position + 1) or (index < len(segments) and match(index + 1, position))
-        return (
-            index < len(segments)
-            and fnmatch.fnmatchcase(segments[index], wanted[position])
-            and match(index + 1, position + 1)
-        )
-
-    return match(0, 0)
-
-
-def _index_is_empty(root: pathlib.Path) -> bool:
-    """True only when git lists no path at all: a pathspec miss is not an empty index."""
-    listed = run_git("ls-files", "-z", root=root)
-    return listed is not None and not [name for name in listed.split(b"\0") if name]
-
-
-@cache
-def _discovered_files(
-    root: pathlib.Path, pattern: str, *, include_content: bool = False
-) -> tuple[pathlib.Path, ...] | dict[pathlib.Path, str]:
-    """Cached body behind the overloads; only ``clear_discovery_cache`` reaches it."""
-    keep: list[pathlib.Path] = []
-    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
-        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRECTORIES]
-        for name in filenames:
-            path = pathlib.Path(dirpath) / name
-            if _pattern_matches(path.relative_to(root).as_posix(), pattern):
-                keep.append(path)
-    if not (root / ".git").exists():
-        selected = tuple(sorted(keep))
-    else:
-        listed = run_git("ls-files", pattern, root=root)
-        if listed is None:
-            selected = tuple(sorted(keep))
-        else:
-            tracked = set(listed.decode().splitlines())
-            if keep and not tracked and _index_is_empty(root):
-                raise RuntimeError(
-                    f"git index enumerates nothing under {root}: {len(keep)} matching file(s) are on "
-                    "disk but git tracks no path at all, so every derived scan would judge an empty "
-                    "set and report success (#1876)"
-                )
-            selected = tuple(sorted(p for p in keep if p.relative_to(root).as_posix() in tracked))
-    if include_content:
-        return {path: path.read_text(encoding="utf-8") for path in selected}
-    return selected
-
-
 COMMAND_TOKENS = re.compile(r"[^\s\"';|&()<>]+")
 
 
@@ -194,23 +105,6 @@ def reachable_command_texts(run: str, root: pathlib.Path) -> list[str]:
                     texts.append(read_file_text(script, errors="replace"))
         index += 1
     return texts
-
-
-def read_file_text(path: pathlib.Path, *, errors: str = "strict") -> str:
-    """Read a file's text through the sanctioned door (tests._walk_primitives).
-
-    A sweep that must survive one undecodable byte passes ``errors="replace"``
-    and says so at the call site; the default stays loud.
-    """
-    return path.read_text(encoding="utf-8", errors=errors)
-
-
-@dataclass(frozen=True)
-class CacheMetadata:
-    """The cache key's ingredients: which bytes, under which AST schema."""
-
-    source_sha256: str
-    ast_schema_version: str
 
 
 def string_constants(tree: ast.AST) -> list[tuple[int, str]]:
@@ -243,56 +137,6 @@ _NODES_BY_ROOT: weakref.WeakKeyDictionary[ast.AST, tuple[ast.AST, ...]] = weakre
 _NODES_BY_KIND: weakref.WeakKeyDictionary[ast.AST, dict[str, tuple[ast.AST, ...]]] = (
     weakref.WeakKeyDictionary()
 )
-
-
-# One canonical AST per (path, source digest); keyed on content, never (mtime, size).
-# Rewrite preserving size/mtime re-parses from fresh bytes.
-_PARSE_CACHE: dict[tuple[str, str], tuple[ast.Module, CacheMetadata]] = {}
-
-# AST schema version - increment when AST structure expectations change
-_AST_SCHEMA_VERSION = "3.12"
-
-
-def parsed_source(source: str, filename: str = "<module>") -> ast.Module:
-    """The single parse entry for source strings, including synthetic gate probes."""
-    return ast.parse(source, filename=filename)
-
-
-def _canonical_pair(path: pathlib.Path) -> tuple[ast.Module, CacheMetadata]:
-    """Parse once per (path, digest); metadata lives on the canonical tree."""
-    if not path.is_file():
-        raise FileNotFoundError(f"ast requested for a nonexistent source file: {path}")
-    source = path.read_text(encoding="utf-8")
-    source_sha256 = hashlib.sha256(source.encode()).hexdigest()
-    key = (str(path), source_sha256)
-    cached = _PARSE_CACHE.get(key)
-    if cached is None:
-        tree = parsed_source(source, str(path))
-        metadata = CacheMetadata(
-            source_sha256=source_sha256,
-            ast_schema_version=_AST_SCHEMA_VERSION,
-        )
-        object.__setattr__(
-            tree,
-            "_cache_metadata",
-            {
-                "source_sha256": metadata.source_sha256,
-                "ast_schema_version": metadata.ast_schema_version,
-            },
-        )
-        _PARSE_CACHE[key] = (tree, metadata)
-        cached = _PARSE_CACHE[key]
-    return cached
-
-
-def canonical_tree(path: pathlib.Path) -> ast.Module:
-    """The one shared read-only AST for `path`; callers must not mutate it."""
-    return _canonical_pair(path)[0]
-
-
-def _parsed_copy(path: pathlib.Path) -> ast.Module:
-    """Private copy door for mutation-boundary tests; readers use canonical_tree."""
-    return copy.deepcopy(canonical_tree(path))
 
 
 def nodes_of(root: ast.AST) -> tuple[ast.AST, ...]:
@@ -364,14 +208,6 @@ def _narrow(root: ast.AST, kind: str, *types: type[ast.AST]) -> tuple[ast.AST, .
     return found
 
 
-def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """``(path, tree)`` for every module under ``directory``, walked once.
-
-    The same ownership as ``app_trees``: a tree re-read per detector is a
-    tree each of them observed separately."""
-    return _trees_under(directory)
-
-
 def _walk_root_files(base: pathlib.Path, root: str) -> tuple[pathlib.Path, ...]:
     """Every .py under ``base / root`` (no ``__pycache__``), raising loud on a missing dir.
 
@@ -420,11 +256,6 @@ def empty_scan_roots(roots: tuple[str, ...], base: pathlib.Path = REPO_ROOT) -> 
         if not _walk_root_files(base, root):
             empty.append(root)
     return tuple(empty)
-
-
-@cache
-def _trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    return tuple((path, canonical_tree(path)) for path in sorted(directory.rglob("*.py")))
 
 
 def file_tree(relative: str) -> tuple[pathlib.Path, ast.Module]:

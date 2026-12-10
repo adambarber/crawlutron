@@ -16,7 +16,7 @@ def test_ast_cache_returns_isolated_copies_with_metadata():
     carrying metadata, and mutating one must not affect the other.
     """
     # Pick a stable test file
-    test_file = REPO_ROOT / "tests" / "_walk_primitives.py"
+    test_file = REPO_ROOT / "scripts" / "walk_primitives.py"
 
     # Parse twice - should get two independent copies
     tree1 = _parsed_copy(test_file)
@@ -50,7 +50,7 @@ def test_ast_cache_returns_isolated_copies_with_metadata():
 
 def test_ast_cache_mutation_isolation():
     """Mutating one caller's tree must not affect another caller's tree."""
-    test_file = REPO_ROOT / "tests" / "_walk_primitives.py"
+    test_file = REPO_ROOT / "scripts" / "walk_primitives.py"
 
     tree1 = _parsed_copy(test_file)
     tree2 = _parsed_copy(test_file)

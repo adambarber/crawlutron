@@ -15,8 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from tests._walk_primitives import SCAN_ROOTS
-from utils.paths import REPO_ROOT
+from utils.paths import REPO_ROOT, SCAN_ROOTS
 
 SERVICE_ROOT = REPO_ROOT
 CONFIG_PATH = SERVICE_ROOT / ".pre-commit-config.yaml"

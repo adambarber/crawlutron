@@ -10,9 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts import git_files, index_gate
+from scripts import git_files, index_gate, walk_primitives
 from scripts.executables import GIT, require_executable
-from tests import _walk_primitives
 from tests._ci_contract import CONFIG_PATH, ENFORCEMENT_TRIGGER_PATTERN, _entry, _field, _hook_blocks
 from tests._release_git import git_env
 from tests._subprocess_helpers import run_cmd
@@ -85,7 +84,7 @@ def test_discovered_files_falls_back_to_the_walk_when_git_cannot_answer(
 ) -> None:
     """The no-git fallback is unchanged: an unanswerable git still walks the tree."""
     repo = _repository(tmp_path, {"alpha.py": ""})
-    monkeypatch.setattr(_walk_primitives, "run_git", lambda *args, **kwargs: None)
+    monkeypatch.setattr(walk_primitives, "run_git", lambda *args, **kwargs: None)
     assert discovered_files(repo, "*.py") == (repo / "alpha.py",)
 
 

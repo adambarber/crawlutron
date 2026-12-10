@@ -9,8 +9,8 @@ from __future__ import annotations
 import pathlib
 import sys
 
-from tests._walk_primitives import read_file_text
-from tests.chokepoint_paths import REPO_ROOT
+from scripts.walk_primitives import read_file_text
+from utils.paths import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT))
 from tests.invariants.test_rule_meta_gate import ADMITTED_NARROWING, _all_rules, _rule_named

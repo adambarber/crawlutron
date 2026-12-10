@@ -10,8 +10,8 @@ from collections.abc import Mapping
 
 import coverage
 
-from tests._walk_primitives import package_roots
 from tests.invariants._coverage_floors import PACKAGE_FLOORS
+from utils.paths import package_roots
 
 
 def measure_packages(cov: coverage.Coverage) -> dict[str, float]:

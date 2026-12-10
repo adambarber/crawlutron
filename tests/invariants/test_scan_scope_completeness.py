@@ -97,10 +97,6 @@ def test_the_audit_population_is_the_declared_test_surface() -> None:
     assert _SCOPE_LAW_PIN not in population, "the scope law's own equality pin must stay out of the audit"
 
 
-#: The one sanctioned home of an app-root path literal: the APP_ROOT derivation.
-_APP_ROOT_OWNER = "tests/_walk_primitives.py"
-
-
 def _app_root_literal_hits(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """Every ``REPO_ROOT / "crawlutron"...`` expression: a walk fed by a hand-listed
     app path that a layout move would silently vacate (the scanner greens on nothing)."""
@@ -126,8 +122,6 @@ def test_no_app_root_path_literal_survives_the_derived_door() -> None:
     derived APP_ROOT door, so a layout move under Wave A cannot silently empty a scan."""
     offenders: list[str] = []
     for path in declared_root_files("tests"):
-        if path.relative_to(REPO_ROOT).as_posix() == _APP_ROOT_OWNER:
-            continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for lineno in _app_root_literal_hits(tree, path):
             offenders.append(f"{path.relative_to(REPO_ROOT)}:{lineno}")
@@ -137,7 +131,7 @@ def test_no_app_root_path_literal_survives_the_derived_door() -> None:
 
 
 def test_the_root_literal_audit_detects_a_planted_literal() -> None:
-    """The detector fires on any app-root path literal, including the sanctioned owner's."""
+    """The detector fires on any app-root path literal, both the derived and the walk shape."""
 
     violation = ast.parse("x = REPO_ROOT / 'crawlutron' / 'crawl'\n")
     assert _app_root_literal_hits(violation, pathlib.Path("x.py")) == ["1"]

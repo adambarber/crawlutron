@@ -17,6 +17,7 @@ _COPY_BOUNDARIES = frozenset(
         "tests/test_ast_parse_cache.py",
         "tests/invariants/test_ast_cache_isolation.py",
         "tests/_walk_primitives.py",
+        "scripts/walk_primitives.py",
         "tests/invariants/test_canonical_tree_read_only.py",
     }
 )
