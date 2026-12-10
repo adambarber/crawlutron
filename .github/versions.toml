@@ -18,9 +18,9 @@
 "docker/setup-buildx-action" = { version = "4.4.1", sha = "f87e5991a6d7451dcb8d9637bfbc97413f497069" }
 "docker/setup-qemu-action" = { version = "4.4.0", sha = "99012661954931238ded8c8b007157a8430204e1" }
 "dorny/paths-filter" = { version = "4.0.3", sha = "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d" }
-"github/codeql-action" = { version = "4.39.5", sha = "915412ff23e8b7659517e607487dbeae018f2934" }
+"github/codeql-action" = { version = "4.39.6", sha = "819595899d1cfe1cc8699600736abce75d59edb3" }
 "gitleaks/gitleaks-action" = { version = "3.0.0", sha = "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e" }
-"googleapis/release-please-action" = { version = "5.0.0", sha = "45996ed1f6d02564a971a2fa1b5860e934307cf7" }
+"googleapis/release-please-action" = { version = "5.0.2", sha = "668c1de704f17c706ec89857d41bc761a4835d9a" }
 "ossf/scorecard-action" = { version = "2.6.0", sha = "23f22cd43608bae7a1f1fa2603d7314dee9538a5" }
 "pypa/gh-action-pypi-publish" = { version = "1.14.3", sha = "7245906fb61fa33a13554f9d5fb856fe61758086" }
 
