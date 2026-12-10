@@ -7,6 +7,7 @@ Refusals raise JsonRefused; the message never echoes the payload.
 from __future__ import annotations
 
 import json
+import math
 
 #: Cap on admitted JSON input bytes; crawled content is bounded before it ever
 #: reaches ``json.loads``.
@@ -27,6 +28,14 @@ class JsonRefused(ValueError):
     def __init__(self, message: str, *, reason: str = "refused") -> None:
         super().__init__(message)
         self.reason = reason
+
+
+def _finite_number(token: str) -> object:
+    """parse hook: Infinity/NaN and overflowing literals (1e999) are not numbers."""
+    value = float(token)
+    if not math.isfinite(value):
+        raise JsonRefused("json carries a non-finite number")
+    return value
 
 
 def json_depth(obj: object) -> int:
@@ -59,10 +68,13 @@ def parse_json(
     if len(text.encode("utf-8")) > max_bytes:
         raise JsonRefused("json input exceeds byte cap")
     try:
-        data = json.loads(text)
+        data = json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
     except RecursionError as error:
         # Too deep for the parser itself: the depth bound is what refused it.
         raise JsonRefused(f"json depth exceeds max_depth={max_depth}", reason=DEPTH_REFUSED) from error
+    except JsonRefused:
+        # A non-finite constant refusal is already named; never re-wrap it as malformed.
+        raise
     except (json.JSONDecodeError, ValueError) as error:
         raise JsonRefused("malformed json") from error
     if expected is not None and not isinstance(data, expected):
