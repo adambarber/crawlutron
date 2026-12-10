@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 
 from crawlutron.models.json_value import JsonValue
 from safe_url.url_redaction import is_secret_name, redacted_marker
@@ -29,6 +30,14 @@ def _expected_name(expected: type | tuple[type, ...]) -> str:
     if isinstance(expected, tuple):
         return " or ".join(getattr(item, "__name__", str(item)) for item in expected)
     return getattr(expected, "__name__", str(expected))
+
+
+def _finite_number(token: str) -> JsonValue:
+    """parse hook: Infinity/NaN and overflowing literals (1e999) are not numbers."""
+    value = float(token)
+    if not math.isfinite(value):
+        raise ParseRefused("JSON payload carries a non-finite number")
+    return value
 
 
 def _json_depth(text: str) -> int:
@@ -69,8 +78,13 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
     if _json_depth(text) > max_depth:
         raise ParseRefused("JSON depth exceeds max_depth")
     try:
-        payload: JsonValue = json.JSONDecoder().decode(text)
+        decoder = json.JSONDecoder(parse_constant=_finite_number, parse_float=_finite_number)
+        payload: JsonValue = decoder.decode(text)
     except json.JSONDecodeError as error:
+        raise ParseRefused("JSON payload is not valid JSON") from error
+    except ValueError as error:
+        # CPython's int/str digit cap raises plain ValueError, not JSONDecodeError.
+        # ParseRefused is not a ValueError, so a legitimate refusal never lands here.
         raise ParseRefused("JSON payload is not valid JSON") from error
     if not isinstance(payload, expected):
         raise ParseRefused(f"JSON payload is not a {_expected_name(expected)}")
