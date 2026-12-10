@@ -224,9 +224,14 @@ def pytest_sessionfinish(session, exitstatus):  # args unused; hook signature
         sys.stderr.flush()
     except (ValueError, OSError):
         logging.getLogger(__name__).debug("final flush unavailable")
-    close_module_app_stores()
-    from tests.conftest import assert_no_live_session_connections
 
+
+@pytest.fixture(scope="session", autouse=True)
+def _per_worker_leak_sweep():
+    """Each worker verifies its own ledger (#1110): the session-finish hook runs
+    only on the xdist master, whose ledger is empty, so the gate passed vacuously."""
+    yield
+    close_module_app_stores()
     assert_no_live_session_connections()
 
 
@@ -442,13 +447,20 @@ def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
         _LEDGER.clear()
 
 
+#: The module app is built lazily by ``service_app()``; a second-door connection its
+#: build leaves open after store teardown is closed by this recorded owner identity.
+_MODULE_APP_OWNER = "tests._app_factory:service_app"
+
+
 def close_module_app_stores() -> None:
-    """Close the long-lived app-owned connections before a leak sweep (#838)."""
+    """Close the long-lived app-owned connections before a leak sweep (#838), then
+    whatever the module app's build left open, matched by recorded owner identity."""
     import asyncio
 
     from crawlutron.service.store_shutdown import close_app_stores
     from tests._app_factory import service_app
     from tests._lifespan_doubles import take_booted_apps
+    from tests.invariants.test_no_leaked_store_connections import close_owner_connections
 
     apps = take_booted_apps()
     try:
@@ -462,6 +474,7 @@ def close_module_app_stores() -> None:
                 await close_app_stores(app)
 
     asyncio.run(_close_all())
+    close_owner_connections(_MODULE_APP_OWNER)
 
 
 def assert_no_live_session_connections() -> None:

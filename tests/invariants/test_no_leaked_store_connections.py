@@ -7,40 +7,76 @@ from __future__ import annotations
 
 import gc
 import sqlite3
+import sys
 import threading
-import traceback
+from dataclasses import dataclass
+from types import FrameType
 
 import pytest
+
+
+@dataclass(frozen=True, slots=True)
+class OpenSite:
+    """Who opened a tracked connection, recorded at the connect door.
+    Identity is module:function -- a moved line is the same owner."""
+
+    connector: str
+    caller: str
+    test: str
+
+    def describe(self) -> str:
+        return f"{self.connector} <- {self.caller} [{self.test}]"
+
 
 _LEDGER_LOCK = threading.Lock()
 _LEDGER: dict[int, sqlite3.Connection] = {}  # per-test: strong refs, anti-finalize
 _SESSION_LEDGER: dict[int, sqlite3.Connection] = {}  # whole session: the sweep's input
-_SITES: dict[int, str] = {}  # connection id -> open site (attribution)
+_SITES: dict[int, OpenSite] = {}  # connection id -> recorded owner identity
 _CURRENT_TEST: str = "?"  # the running test's nodeid, set by the conftest fixture
 _REAL_CONNECT = sqlite3.connect
 
 
-def _open_site() -> str:
-    stack = traceback.extract_stack()[:-1]
-    prod = [
-        f"{f.filename.split('/crawlutron/')[-1]}:{f.lineno}"
-        for f in reversed(stack)
-        if "/crawlutron/" in f.filename and "test_no_leaked_store_connections" not in f.filename
-    ]
-    caller = next(
-        (
-            f"{f.filename.split('/tests/')[-1]}:{f.lineno} {f.name}"
-            for f in reversed(stack)
-            if "/tests/" in f.filename and "test_no_leaked_store_connections" not in f.filename
-        ),
-        "?",
-    )
-    return f"{prod[0] if prod else '?'} <- {caller} [{_CURRENT_TEST}]"
+def _identity(frame: FrameType) -> str:
+    return f"{frame.f_globals.get('__name__', '?')}:{frame.f_code.co_name}"
+
+
+def _open_site(start: FrameType) -> OpenSite:
+    connector = caller = "?"
+    frame: FrameType | None = start
+    while frame is not None:
+        module = frame.f_globals.get("__name__", "")
+        is_test = "/tests/" in frame.f_code.co_filename
+        if is_test and caller == "?":
+            caller = _identity(frame)
+        if not is_test and connector == "?" and not module.startswith(("_pytest", "pluggy")):
+            connector = _identity(frame)
+        frame = frame.f_back
+    return OpenSite(connector=connector, caller=caller, test=_CURRENT_TEST)
+
+
+def close_owner_connections(owner: str) -> int:
+    """Close and forget every tracked connection whose recorded caller IS ``owner``."""
+    closed = 0
+    with _LEDGER_LOCK:
+        for cid, conn in list(_SESSION_LEDGER.items()):
+            site = _SITES.get(cid)
+            if site is None or site.caller != owner:
+                continue
+            try:
+                conn.execute("SELECT 1")
+            except sqlite3.ProgrammingError:
+                pass
+            else:
+                conn.close()
+                closed += 1
+            _SESSION_LEDGER.pop(cid, None)
+            _SITES.pop(cid, None)
+    return closed
 
 
 def _tracking_connect(*args, **kwargs):
     conn = _REAL_CONNECT(*args, **kwargs)
-    site = _open_site()
+    site = _open_site(sys._getframe(1))
     with _LEDGER_LOCK:
         _LEDGER[id(conn)] = conn
         _SESSION_LEDGER[id(conn)] = conn
@@ -64,7 +100,8 @@ def live_ledgered_sites() -> list[str]:
                 obj.execute("SELECT 1")
             except sqlite3.ProgrammingError:
                 continue
-            alive.append(_SITES.get(id(obj), "?"))
+            site = _SITES.get(id(obj))
+            alive.append(site.describe() if site is not None else "?")
     return alive
 
 
@@ -84,13 +121,10 @@ def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
 
 
 def test_the_ledger_catches_a_leaked_connection(tmp_path):
-    """A connection opened and never closed is named by the session sweep."""
-    conn = _REAL_CONNECT(tmp_path / "leak.db")
+    """A connection opened through the real door and never closed is named by the sweep."""
+    conn = sqlite3.connect(tmp_path / "leak.db")
     try:
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER[id(conn)] = conn
-            _SITES[id(conn)] = "the_leak_test"
-        with pytest.raises(AssertionError, match="the_leak_test"):
+        with pytest.raises(AssertionError, match="test_the_ledger_catches_a_leaked_connection"):
             from tests.conftest import assert_no_live_session_connections
 
             assert_no_live_session_connections()
@@ -101,10 +135,53 @@ def test_the_ledger_catches_a_leaked_connection(tmp_path):
             _SITES.pop(id(conn), None)
 
 
-def _open_sites_for(nodeid: str) -> set[int]:
-    """Connection ids whose _SITES attribution contains ``nodeid``."""
+def test_a_tracked_connection_records_its_owner_identity(request, tmp_path):
+    """The connect door records module:function identities, never line numbers."""
+    conn = sqlite3.connect(tmp_path / "owned.db")
+    try:
+        with _LEDGER_LOCK:
+            site = _SITES[id(conn)]
+        assert site.caller == f"{__name__}:{request.function.__name__}"
+        assert site.test == request.node.nodeid
+    finally:
+        conn.close()
+
+
+def test_the_owner_close_sweeps_by_recorded_identity(tmp_path):
+    """Exact owner identity closes exactly its connection; a sibling survives."""
+    mine = sqlite3.connect(tmp_path / "mine.db")
+    already_closed = sqlite3.connect(tmp_path / "closed.db")
+    already_closed.close()
+    other = _REAL_CONNECT(tmp_path / "other.db")
     with _LEDGER_LOCK:
-        return {cid for cid, site in _SITES.items() if f" [{nodeid}]" in site}
+        _SESSION_LEDGER[id(other)] = other
+        _SITES[id(other)] = OpenSite(connector="?", caller="tests.someone_else:helper", test="planted")
+    try:
+        with _LEDGER_LOCK:
+            owner = _SITES[id(mine)].caller
+        assert _describe({id(other)}) == ["? <- tests.someone_else:helper [planted]"]
+        assert _sites_still_alive({id(mine)}) == {id(mine)}
+        assert close_owner_connections(owner) == 1
+        with _LEDGER_LOCK:
+            assert id(already_closed) not in _SESSION_LEDGER
+        with pytest.raises(sqlite3.ProgrammingError):
+            mine.execute("SELECT 1")
+        assert close_owner_connections(owner) == 0
+        assert close_owner_connections("tests.someone") == 0
+        assert close_owner_connections("tests.someone_else:helper") == 1
+        with pytest.raises(sqlite3.ProgrammingError):
+            other.execute("SELECT 1")
+    finally:
+        with _LEDGER_LOCK:
+            for cid in (id(mine), id(already_closed), id(other)):
+                _SESSION_LEDGER.pop(cid, None)
+                _SITES.pop(cid, None)
+
+
+def _describe(cids: set[int]) -> list[str]:
+    """Recorded attribution for ``cids``, for failure messages."""
+    with _LEDGER_LOCK:
+        return [site.describe() if (site := _SITES.get(cid)) else "?" for cid in sorted(cids)]
 
 
 def _sites_still_alive(cids: set[int]) -> set[int]:
@@ -141,7 +218,7 @@ async def test_service_app_teardown_closes_every_connection():
     assert mine, "fresh_app opened no connections to measure"
     await close_app_stores(app)
     assert not _sites_still_alive(mine), (
-        f"teardown left the app's connections open: {[_SITES.get(c, '?') for c in _sites_still_alive(mine)]}"
+        f"teardown left the app's connections open: {_describe(_sites_still_alive(mine))}"
     )
 
 
@@ -164,9 +241,7 @@ def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
         mine = set(_LEDGER) - before
     assert mine, "fresh_app opened no connections to measure"
     asyncio.run(close_app_stores(app))
-    assert not _sites_still_alive(mine), (
-        f"leaked after close: {[_SITES.get(c, '?') for c in _sites_still_alive(mine)]}"
-    )
+    assert not _sites_still_alive(mine), f"leaked after close: {_describe(_sites_still_alive(mine))}"
 
 
-__all__ = ["live_ledgered_sites", "test_the_ledger_catches_a_leaked_connection"]
+__all__ = ["close_owner_connections", "live_ledgered_sites", "test_the_ledger_catches_a_leaked_connection"]
