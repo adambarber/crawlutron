@@ -145,4 +145,28 @@ async def test_service_app_teardown_closes_every_connection():
     )
 
 
+def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
+    """#1698 refuted: with the double installed, close_app_stores leaves zero live
+    connections."""
+    import asyncio
+
+    from crawlutron.service.store_shutdown import close_app_stores
+    from tests._app_factory import fresh_app
+    from tests._lifespan_doubles import stub_heavy_teardown, track_booted_app
+
+    stub_heavy_teardown(monkeypatch)
+    with _LEDGER_LOCK:
+        before = set(_LEDGER)
+    app = fresh_app()
+    assert app is not None
+    track_booted_app(app)
+    with _LEDGER_LOCK:
+        mine = set(_LEDGER) - before
+    assert mine, "fresh_app opened no connections to measure"
+    asyncio.run(close_app_stores(app))
+    assert not _sites_still_alive(mine), (
+        f"leaked after close: {[_SITES.get(c, '?') for c in _sites_still_alive(mine)]}"
+    )
+
+
 __all__ = ["live_ledgered_sites", "test_the_ledger_catches_a_leaked_connection"]
