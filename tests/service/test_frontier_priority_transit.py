@@ -142,15 +142,39 @@ def _raise_on_rank(_entry: FrontierEntry) -> float:
     raise RuntimeError("ranker exploded")
 
 
-def test_negative_zero_ranks_equal_to_zero_and_keeps_sequence_order():
+def test_negative_zero_ranks_equal_to_zero_and_keeps_sequence_order(caplog):
     job = CrawlJobState(job_id="negative-zero", policy=CrawlPolicy())
     first = _scored("https://example.test/first", 0.0)
     second = _scored("https://example.test/second", 0.0)
     job.frontier = [first, second]
 
-    popped = pop_frontier(job, priority=lambda entry: 0.0 if entry.url == first.url else -0.0)
+    with caplog.at_level(logging.WARNING, logger="crawlutron.focus"):
+        popped = pop_frontier(job, priority=lambda entry: 0.0 if entry.url == first.url else -0.0)
 
     assert [entry.url for entry in popped] == [first.url, second.url]
+    assert _refusals(caplog) == []
+
+
+def test_a_refused_ranker_score_is_redacted_in_the_event(caplog):
+    """The refused value reaches the event masked: a credential never survives."""
+
+    class HostileScore(float):
+        """A float whose repr carries a credential, refused as non-finite."""
+
+        def __repr__(self) -> str:
+            return "https://alice:s3cret@example.test/path"
+
+    job = CrawlJobState(job_id="redacted", policy=CrawlPolicy())
+    job.frontier = [_scored("https://example.test/a", 0.1)]
+
+    with caplog.at_level(logging.WARNING, logger="crawlutron.focus"):
+        pop_frontier(job, priority=lambda _entry: HostileScore("nan"))
+
+    refusals = _refusals(caplog)
+    assert len(refusals) == 1
+    rendered = vars(refusals[0])["score"]
+    assert "s3cret" not in rendered
+    assert "[REDACTED]" in rendered
 
 
 def test_extreme_finite_scores_are_ordered_not_refused(caplog):
