@@ -89,6 +89,7 @@ graph LR
     extraction_trees --> url_redaction
     focus --> safety_safe_regex
     focus --> normalized_url
+    focus --> url_redaction
     health_readiness --> runtime_readiness_state
     models_admit_request --> pydantic
     models_admit_response --> pydantic

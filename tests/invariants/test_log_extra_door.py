@@ -90,6 +90,7 @@ EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("packages/core/src/crawlutron/service/webhooks.py", "cap", "DELIVERIES_CAP", "int cap"),
     ("packages/core/src/crawlutron/service/webhooks.py", "cap", "DELIVERIES_CAP", "int cap"),
     ("packages/core/src/crawlutron/service/webhooks.py", "size", "cap", "int cap"),
+    ("packages/core/src/crawlutron/focus.py", "index", "index", "int index"),
     ("packages/core/src/crawlutron/storage/caller_key_store.py", "action", "action", "fixed admin verb"),
     ("packages/core/src/crawlutron/storage/caller_key_store.py", "key_id", "key_id", "minted handle"),
     ("packages/core/src/crawlutron/transport/browser_driver.py", "action", "action_type", "enum name"),
