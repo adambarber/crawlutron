@@ -150,6 +150,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: [test, coverage]
+    # failure() does not fire on cancellation: a cancelled run stays silent by
+    # design. The concurrency policy keeps scheduled runs un-cancellable.
     if: ${{ failure() }}
     permissions:
       contents: read

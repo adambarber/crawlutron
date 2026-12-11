@@ -231,6 +231,16 @@ def test_the_door_forwards_a_dist_mode(tmp_path: Path) -> None:
     assert all("--dist" not in call for call in door_calls(tmp_path))
 
 
+def test_the_door_keeps_the_dist_mode_when_a_shard_is_also_requested(tmp_path: Path) -> None:
+    """The shard block appends to the caller's argv: it must never wipe a forwarded --dist."""
+    run = door_calls(tmp_path, shard="2", splits="4", dist="loadgroup")[-1]
+    assert "--dist" in run, f"the shard block wiped the forwarded --dist: {run}"
+    assert run[run.index("--dist") + 1] == "loadgroup"
+    assert run[run.index("--splits") + 1] == "4"
+    assert run[run.index("--group") + 1] == "2"
+    assert "--store-durations" in run
+
+
 def test_the_door_passes_the_shard_it_was_given(tmp_path: Path) -> None:
     """Shard 3 is the decoy: a hardcoded --group 1 survives the shard-1 row above."""
     run = door_calls(tmp_path, shard="3", splits="4", collect_out="collected-ids.txt")[-1]

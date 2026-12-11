@@ -93,8 +93,8 @@ runs:
         suffix=""
         if [ -n "$SHARD" ]; then
           # least_duration is the only order-independent algorithm (the default
-          # chunks randomized order); the store is measured here, cached by CI.
-          set -- --splits "$SPLITS" --group "$SHARD" --splitting-algorithm least_duration
+          # chunks randomized order); "$@" keeps --dist; the store is cached by CI.
+          set -- "$@" --splits "$SPLITS" --group "$SHARD" --splitting-algorithm least_duration
           set -- "$@" --store-durations
           suffix="-$SHARD"
         fi
