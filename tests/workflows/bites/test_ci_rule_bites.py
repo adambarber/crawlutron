@@ -116,6 +116,25 @@ def _ci_coverage() -> Job:
             ),
         ),
         (
+            ci_real_pbkdf2_door,
+            _ci_real_pbkdf2().model_copy(update={"if_": "${{ github.event_name == 'push' }}"}),
+        ),
+        (
+            ci_real_pbkdf2_door,
+            _ci_coverage().model_copy(
+                update={
+                    "steps": tuple(
+                        step.model_copy(
+                            update={"if_": "${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}"}
+                        )
+                        if step.name and str(step.name).startswith("Download real-pbkdf2")
+                        else step
+                        for step in _ci_coverage().steps
+                    )
+                }
+            ),
+        ),
+        (
             ci_actionlint_hook,
             _ci_actionlint().model_copy(
                 update={

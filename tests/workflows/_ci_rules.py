@@ -12,6 +12,17 @@ from tests.workflows._policy import Finding, RuleId
 _DOOR_PREFIX = "$/"
 _FPGEN_INSTALL = "ensure_fpgen_model()"
 
+# The real-pbkdf2 producer runs on every event, so its consumers are unconditional.
+_CONSUMER_GUARDS = {
+    "Download real-pbkdf2": "${{ always() && needs.real-pbkdf2.result != 'skipped' }}",
+    "Upload real-pbkdf2": "${{ !cancelled() && needs.real-pbkdf2.result != 'skipped' }}",
+}
+
+
+def _consumer_guard(step_name: str) -> str | None:
+    """The exact guard a real-pbkdf2 consumer step carries, by step-name prefix."""
+    return next((guard for prefix, guard in _CONSUMER_GUARDS.items() if step_name.startswith(prefix)), None)
+
 
 def _door_action_path(uses: str) -> Path | None:
     """The composite action file a `$/.github/...` door step names, else None."""
@@ -109,58 +120,66 @@ def ci_dependency_review_refs(workflow: Workflow, job: Job) -> Iterator[Finding]
     )
 
 
+def _pbkdf2_finding(workflow: Workflow, job: Job, line: int, message: str) -> Finding:
+    """One finding under the real-pbkdf2 rule, prefixed with file:line."""
+    return Finding(
+        RuleId.CI_REAL_PBKDF2_DOOR.value,
+        workflow.stem,
+        job.key,
+        line,
+        f"{workflow.path}:{line}: {message}",
+    )
+
+
+def _real_pbkdf2_producer(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """The producer runs on every event and reaches pytest through the door once."""
+    if job.if_ is not None:
+        yield _pbkdf2_finding(workflow, job, job.line, "real-pbkdf2 job must not carry a job-level if")
+    door_steps = [step for step in job.steps if step.uses and "run-tests" in step.uses]
+    if len(door_steps) != 1:
+        yield _pbkdf2_finding(
+            workflow, job, job.line, "real-pbkdf2 job must call the run-tests door exactly once"
+        )
+        return
+    door = door_steps[0]
+    if door.if_ is not None:
+        yield _pbkdf2_finding(
+            workflow, job, door.line, "real-pbkdf2 door step must not carry a step-level if"
+        )
+    if str(door.with_.get("marker", "")) != "real_pbkdf2":
+        yield _pbkdf2_finding(workflow, job, door.line, "real-pbkdf2 door must pass marker real_pbkdf2")
+
+
+def _coverage_data_consumers(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """Every coverage consumer reads the data its producer measured, never a changes filter."""
+    for step in job.steps:
+        guard = str(step.if_ or "")
+        if "needs.changes.outputs." in guard:
+            yield _pbkdf2_finding(
+                workflow,
+                job,
+                step.line,
+                f"coverage step {step.name!r} gates measured data on a changes filter; "
+                "every producing job runs on every event",
+            )
+        expected = _consumer_guard(str(step.name or ""))
+        if expected is not None and guard != expected:
+            yield _pbkdf2_finding(
+                workflow,
+                job,
+                step.line,
+                f"coverage step {step.name!r} must carry exactly if: {expected!r} "
+                "so the measured data is never dropped",
+            )
+
+
 def ci_real_pbkdf2_door(workflow: Workflow, job: Job) -> Iterator[Finding]:
     if workflow.stem != "ci":
         return
     if job.key == "real-pbkdf2":
-        if job.if_ is not None:
-            yield Finding(
-                RuleId.CI_REAL_PBKDF2_DOOR.value,
-                workflow.stem,
-                job.key,
-                job.line,
-                f"{workflow.path}:{job.line}: real-pbkdf2 job must not carry a job-level if",
-            )
-        door_steps = [step for step in job.steps if step.uses and "run-tests" in step.uses]
-        if len(door_steps) != 1:
-            yield Finding(
-                RuleId.CI_REAL_PBKDF2_DOOR.value,
-                workflow.stem,
-                job.key,
-                job.line,
-                f"{workflow.path}:{job.line}: real-pbkdf2 job must call the run-tests door exactly once",
-            )
-            return
-        door = door_steps[0]
-        if door.if_ is not None:
-            yield Finding(
-                RuleId.CI_REAL_PBKDF2_DOOR.value,
-                workflow.stem,
-                job.key,
-                door.line,
-                f"{workflow.path}:{door.line}: real-pbkdf2 door step must not carry a step-level if",
-            )
-        if str(door.with_.get("marker", "")) != "real_pbkdf2":
-            yield Finding(
-                RuleId.CI_REAL_PBKDF2_DOOR.value,
-                workflow.stem,
-                job.key,
-                door.line,
-                f"{workflow.path}:{door.line}: real-pbkdf2 door must pass marker real_pbkdf2",
-            )
+        yield from _real_pbkdf2_producer(workflow, job)
     if job.key == "coverage":
-        for step in job.steps:
-            name = str(step.name or "")
-            if name.startswith("Download real-pbkdf2") or name.startswith("Upload real-pbkdf2"):
-                guard = str(step.if_ or "")
-                if "needs.changes.outputs.real-pbkdf2 == 'true'" not in guard:
-                    yield Finding(
-                        RuleId.CI_REAL_PBKDF2_DOOR.value,
-                        workflow.stem,
-                        job.key,
-                        step.line,
-                        f"{workflow.path}:{step.line}: coverage step {name!r} lost the real-pbkdf2 guard",
-                    )
+        yield from _coverage_data_consumers(workflow, job)
 
 
 def ci_actionlint_hook(workflow: Workflow, job: Job) -> Iterator[Finding]:

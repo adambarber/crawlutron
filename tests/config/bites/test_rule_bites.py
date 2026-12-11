@@ -322,6 +322,17 @@ MUTATIONS = (
         lambda b: _mutate_job_step(b, "ci", "coverage", "Download test-browser junit", if_="${{ always() }}"),
         "result != 'skipped'",
     ),
+    (
+        RuleId.CI_COVERAGE_DOWNLOAD_GUARDS,
+        lambda b: _mutate_job_step(
+            b,
+            "ci",
+            "coverage",
+            "Download real-pbkdf2 coverage data",
+            if_="${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}",
+        ),
+        "coverage-data-real-pbkdf2",
+    ),
     (RuleId.CI_NO_DIRECT_CODECOV, _add_direct_codecov, "directly to Codecov"),
     (RuleId.RELEASE_TRIGGERS, lambda b: _add_trigger(b, "release", "workflow_run"), "push and dispatch"),
     (RuleId.RELEASE_NO_FAIL_FAST_MATRIX, _set_fail_fast, "fail-fast"),
