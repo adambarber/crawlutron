@@ -140,3 +140,75 @@ async def test_a_failed_displaced_flush_propagates_and_keeps_the_batch(tmp_path)
         displaced.armed = False
         displaced.close()
         replacement.close()
+
+
+class _ParkedFailure(CoordinationCounters):
+    """Parks the next flush, then raises once released: the restore's race window."""
+
+    def __init__(self, path: str | Path) -> None:
+        super().__init__(path)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.armed = True
+
+    def flush(self) -> None:
+        self.entered.set()
+        assert self.release.wait(timeout=5), "the parked flush was never released"
+        if not self.armed:
+            super().flush()
+            return
+        self.armed = False
+        raise sqlite3.OperationalError("database is locked")
+
+
+async def test_a_failed_rebind_flush_restores_the_previous_binding(tmp_path):
+    """A raise between publish and flush hands the binding back: the displaced store
+    keeps the batch and stays bound so a later flush can retry it."""
+    displaced = _RaisingFlush(tmp_path / "displaced.db")
+    displaced.add_pending("requests_total", 3.0)
+    store = MetricsStore(counters=displaced)
+    replacement = CoordinationCounters(tmp_path / "replacement.db")
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            await store.bind_counters(replacement)
+
+        assert store.counters is displaced
+        displaced.armed = False
+        await displaced.aflush()
+        assert await displaced.aget("requests_total") == 3.0
+    finally:
+        displaced.armed = False
+        displaced.close()
+        replacement.close()
+
+
+async def test_a_failed_flush_does_not_clobber_a_concurrent_rebind(tmp_path):
+    """The restore is identity-guarded (kills the unguarded-restore mutant): a second
+    caller rebinding during the first flush keeps its binding when the first fails."""
+    first = _ParkedFailure(tmp_path / "first.db")
+    second = CoordinationCounters(tmp_path / "second.db")
+    third = CoordinationCounters(tmp_path / "third.db")
+    store = MetricsStore(counters=first)
+    errors: list[BaseException] = []
+
+    def rebind() -> None:
+        try:
+            asyncio.run(store.bind_counters(second))
+        except Exception as exc:  # the failure IS the result
+            errors.append(exc)
+
+    thread = threading.Thread(target=rebind)
+    try:
+        thread.start()
+        await await_until(first.entered.is_set, "the displaced flush never parked")
+        await store.bind_counters(third)
+        first.release.set()
+        thread.join(timeout=30)
+
+        assert not thread.is_alive()
+        assert len(errors) == 1 and isinstance(errors[0], sqlite3.OperationalError), errors
+        assert store.counters is third
+    finally:
+        first.release.set()
+        first.close()
+        third.close()

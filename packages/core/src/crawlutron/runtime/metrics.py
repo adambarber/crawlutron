@@ -249,7 +249,13 @@ class MetricsStore:
             self._counters = counters
             self._known_series.clear()
         if previous is not None:
-            await previous.aflush()
+            try:
+                await previous.aflush()
+            except BaseException:
+                with self._write_lock:
+                    if self._counters is counters:
+                        self._counters = previous
+                raise
             if self._counters is not previous:
                 previous.close()
         elif carried:
