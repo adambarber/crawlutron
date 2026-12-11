@@ -208,6 +208,76 @@ async def test_a_pending_read_that_outlives_the_total_is_the_aggregate_refusal(m
     assert envelope["code"] == "request_body_deadline", envelope
 
 
+async def _captured_refusal(request, *, clock, reads: int = 1) -> Exception:
+    """Run one body arm and return the error a real read raised, before the ladder maps it."""
+    captured: list[Exception] = []
+
+    async def call_next(req):
+        for _ in range(reads):
+            try:
+                await req.receive()
+            except Exception as error:
+                captured.append(error)
+                break
+        return Response("")
+
+    await limit_request_body(request, call_next, max_bytes=MAX_BYTES, clock=clock)
+    assert captured, f"no read raised within {reads}"
+    return captured[0]
+
+
+async def _the_three_refusals(monkeypatch) -> list[Exception]:
+    """One real exception per refusal kind, in ladder order: stall, budget, framing."""
+    stalled = asyncio.Event()
+
+    async def stalling():
+        await stalled.wait()
+        return {"type": "http.request", "body": b"x", "more_body": True}
+
+    monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 10_000.0)
+    stall = await _captured_refusal(_stream_request(stalling), clock=Timeline())
+
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+
+    async def dribbling():
+        timeline.advance(300.0)
+        return {"type": "http.request", "body": b"x", "more_body": True}
+
+    budget = await _captured_refusal(_stream_request(dribbling), clock=timeline, reads=2)
+
+    async def disconnecting():
+        return {"type": "http.disconnect"}
+
+    framing = await _captured_refusal(_stream_request(disconnecting), clock=Timeline())
+    return [stall, budget, framing]
+
+
+@pytest.mark.parametrize(
+    ("members", "status", "code"),
+    [((0, 1, 2), 408, "request_timeout"), ((1, 2), 413, "request_body_deadline")],
+    ids=["stall-budget-framing", "budget-framing"],
+)
+async def test_the_refusal_ladder_orders_a_mixed_group(monkeypatch, members, status, code):
+    """A mixed group answers the first rung: stall, then budget, then framing.
+
+    Kills mutant: reorder the ladder -- each group then answers a later rung's
+    named refusal instead of the pinned one.
+    """
+    errors = await _the_three_refusals(monkeypatch)
+    group = ExceptionGroup("mixed", [errors[index] for index in members])
+
+    async def call_next(request):
+        raise group
+
+    response = await limit_request_body(make_request([]), call_next, max_bytes=MAX_BYTES, clock=Timeline())
+
+    assert response.status_code == status, response.status_code
+    envelope = json.loads(bytes(response.body))
+    assert envelope["code"] == code, envelope
+
+
 async def test_a_slow_app_inside_the_total_is_admitted(monkeypatch):
     """The total bounds the body, not the app's own work inside its budget."""
     monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
