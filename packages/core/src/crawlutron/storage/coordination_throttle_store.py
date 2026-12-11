@@ -11,6 +11,7 @@ from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.safe_db import (
     in_txn,
     read_data_version,
+    stored_number,
     txn_read,
     txn_write,
 )
@@ -69,10 +70,10 @@ class CoordinationThrottleStore(CoordinationStore):
             ).fetchone()
         if row is None:
             return now, 0, True
-        window_started = float(row[0])
+        window_started = stored_number(row[0], "window_started", float)
         if now - window_started > window_seconds:
             return now, 0, True
-        return window_started, int(row[1]), False
+        return window_started, stored_number(row[1], "count", int), False
 
     def _apply_anon_reservation(
         self,
