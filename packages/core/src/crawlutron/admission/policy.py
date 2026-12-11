@@ -236,9 +236,9 @@ def _refuse_redacted_credentials(raw: dict[str, JsonValue]) -> None:
 
 
 def read_policy(raw: PolicyLike | None, tier: PolicyTier | None = None) -> CrawlPolicy:
-    """Total read edge: any input resolves to a policy, repairing what failed.
-    Repair is field-scoped (whole-default discards what the caller got right; the read edge never raises).
-    Drop the rejected locations and re-validate, ending at full defaults only when nothing remains.
+    """Read edge: every input resolves to a policy, repairing what failed, except
+    a redacted credential marker -- that raises, because a marker is not a live
+    secret. Repair is field-scoped; rejected locations drop and re-validate.
     """
     resolved = _policy_input(raw)
     if isinstance(resolved, dict):

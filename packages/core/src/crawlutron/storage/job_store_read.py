@@ -76,7 +76,7 @@ def row_to_state(
         stored_policy = parse_stored_json(row["policy"])
     except ParseRefused as error:
         # Identity column CHOICE: a refused policy is no job, not a crash -- distinct
-        # from admission.read_policy, the total edge that repairs a policy to a value.
+        # from admission.read_policy, which repairs a policy to a value (a marker raises).
         raise ValueError(f"stored policy refused: {error}") from error
     policy: dict[str, JsonValue] = stored_policy if isinstance(stored_policy, dict) else {}
     stats: dict[str, int] = _stored_json(row["stats"], column="stats", default={}) if row["stats"] else {}
