@@ -1,15 +1,13 @@
 """The pre-commit chain admits a commit only through the full randomized battery.
 
-The old chain ran tree-shape gates plus a pytest subset, so a behavioral
-regression could land hooks-green. Each test names the mutant it kills.
+The old chain ran tree-shape gates plus a pytest subset, so a behavioral regression
+could land hooks-green. Runtime wait/kill/publish tests: test_gate_fanout_runtime.py.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import shlex
-import time
 
 import pytest
 
@@ -39,8 +37,7 @@ def _battery(hooks: list[tuple[str, dict[str, object]]]) -> dict[str, object]:
 
 
 def test_the_battery_hook_is_declared_at_pre_commit() -> None:
-    """Kills the delete-the-battery-hook mutant: remove the hook and the chain
-    is tree-shape-only again, so a behavioral regression lands hooks-green."""
+    """Kills the delete-the-battery-hook mutant: without it the chain is tree-shape-only."""
     battery = _battery(_hook_blocks(_config()))
     assert battery["stages"] == ["pre-commit"]
     assert _field(battery, "files") == ENFORCEMENT_TRIGGER_PATTERN
@@ -48,17 +45,14 @@ def test_the_battery_hook_is_declared_at_pre_commit() -> None:
 
 
 def test_one_pytest_child_runs_at_pre_commit_and_it_is_the_battery() -> None:
-    """Kills the resurrect-a-subset-pytest-hook mutant: any second pre-commit
-    pytest child (the retired invariants-subset shape) reds the census, as does
-    a battery missing from the whole-chain pytest surface."""
+    """Kills the resurrect-a-subset-pytest-hook mutant: a second pre-commit pytest child
+    (the retired invariants-subset shape) reds the census, so does a battery the chain misses."""
     at_commit = [
         hook.id for hook in PRECOMMIT.hooks if hook.runs_at("pre-commit") and "-m pytest" in hook.entry
     ]
     assert at_commit == [BATTERY_HOOK_ID], f"pre-commit pytest children: {at_commit}"
     everywhere = {hook.id for hook in PRECOMMIT.hooks if "-m pytest" in hook.entry}
-    assert everywhere == {BATTERY_HOOK_ID}, (
-        f"unexpected pytest surfaces in the hook chain: {sorted(everywhere)}"
-    )
+    assert everywhere == {BATTERY_HOOK_ID}, f"unexpected pytest surfaces: {sorted(everywhere)}"
 
 
 def test_the_battery_child_runs_the_whole_suite_with_default_addopts() -> None:
@@ -142,204 +136,3 @@ def test_fanout_report_shows_sibling_gate_states(tmp_path, monkeypatch) -> None:
     text = gate_fanout._diagnose("battery", status, gate_fanout.FAIL_WALL, "111", 61.3)
     assert "mypy=running" in text
     assert "ruff=verdict:0" in text
-
-
-def test_fanout_distinguishes_child_death_from_wall(tmp_path, monkeypatch, capsys) -> None:
-    """The two failure modes must emit different reason tokens."""
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    (status / "battery.pid").write_text("4242")
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: False)
-    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "0.01")
-    code = gate_fanout._wait_own("battery", status)
-    assert code == 1
-    assert gate_fanout.FAIL_DIED in capsys.readouterr().err
-
-
-def test_fanout_wall_kill_reports_wall_reason(tmp_path, monkeypatch, capsys) -> None:
-    """A wall kill of a live child must say so, not 'died or hit the wall'."""
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    (status / "battery.pid").write_text("4242")
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: True)
-    monkeypatch.setattr(gate_fanout.os, "killpg", lambda pid, sig: None)
-    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "0.01")
-    code = gate_fanout._wait_own("battery", status)
-    assert code == 1
-    assert gate_fanout.FAIL_WALL in capsys.readouterr().err
-
-
-def test_a_stale_pidfile_from_another_runner_is_not_a_hung_child(tmp_path, monkeypatch) -> None:
-    """The red: a pidfile whose group is gone used to kill the whole gate.
-
-    Every gate job shares one CI cache key, so a pidfile from another runner reads as
-    "a hung child from an earlier run": `killpg` on a missing group raised and died.
-    """
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    pidfile = status / "mypy.pid"
-    pidfile.write_text(str(2**31 - 1), encoding="utf-8")  # no such process
-    stale = time.time() - gate_fanout._wall_seconds() - 1
-    os.utime(pidfile, (stale, stale))
-
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: True)  # stale but "live"
-
-    assert gate_fanout._child_is_running(pidfile) is False
-
-
-def test_a_foreign_pid_group_is_never_signalled(tmp_path, monkeypatch) -> None:
-    """The hazard behind the crash: a reused pid names someone else's group.
-
-    A stale pid can be alive as an unrelated process on the same host, so the kill
-    must be refused, not delivered -- otherwise CI takes out a process it never owned.
-    """
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    pidfile = status / "mypy.pid"
-    pidfile.write_text("4242", encoding="utf-8")
-    stale = time.time() - gate_fanout._wall_seconds() - 1
-    os.utime(pidfile, (stale, stale))
-
-    signalled: list[int] = []
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: True)
-
-    def refuse(pid: int, sig: int) -> None:
-        signalled.append(pid)
-        del sig  # sig is the signal number; refuse is a killpg stand-in that never inspects it
-        raise PermissionError
-
-    monkeypatch.setattr(gate_fanout.os, "killpg", refuse)
-
-    assert gate_fanout._child_is_running(pidfile) is False
-    assert signalled == [4242], "the kill was attempted, so the refusal path is what was exercised"
-
-
-def test_a_fresh_live_child_is_left_alone(tmp_path, monkeypatch) -> None:
-    """The other direction: a live child inside the wall keeps running."""
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    pidfile = status / "mypy.pid"
-    pidfile.write_text("4242", encoding="utf-8")
-
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: True)
-    monkeypatch.setattr(
-        gate_fanout.os, "killpg", lambda pid, sig: pytest.fail(f"killed a live child (sig={sig})")
-    )
-
-    assert gate_fanout._child_is_running(pidfile) is True
-
-
-def test_partial_run_status_dir_is_cleaned_in_finally(tmp_path, monkeypatch) -> None:
-    """A killed partial run must not leave status residue behind."""
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    (status / "ruff.rc").write_text("0", encoding="utf-8")
-    (status / "mypy.pid").write_text("999999", encoding="utf-8")
-    (status / "mypy.log").write_text("partial", encoding="utf-8")
-
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: False)
-
-    gate_fanout._cleanup(status)
-
-    assert not any(status.iterdir())
-
-
-def test_a_passing_verdict_written_as_the_child_exits_outranks_the_death_inference(
-    tmp_path, monkeypatch, capsys
-) -> None:
-    """The child can record rc=0 and exit between the verdict probe and the death probe."""
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    (status / "battery.pid").write_text("4242", encoding="utf-8")
-    rc = status / "battery.rc"
-
-    def record_and_die(pid: int) -> bool:
-        del pid
-        rc.write_text("0", encoding="utf-8")
-        return False
-
-    monkeypatch.setattr(gate_fanout, "_alive", record_and_die)
-
-    assert gate_fanout._wait_own("battery", status) == 0
-    assert gate_fanout.FAIL_DIED not in capsys.readouterr().err
-
-
-def test_a_failing_verdict_written_as_the_child_exits_is_not_a_death(tmp_path, monkeypatch, capsys) -> None:
-    """An rc=1 that lands in the same window is a verdict, so no death diagnosis."""
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    (status / "battery.pid").write_text("4242", encoding="utf-8")
-    rc = status / "battery.rc"
-
-    def record_and_die(pid: int) -> bool:
-        del pid
-        rc.write_text("1", encoding="utf-8")
-        return False
-
-    monkeypatch.setattr(gate_fanout, "_alive", record_and_die)
-
-    assert gate_fanout._wait_own("battery", status) == 1
-    assert gate_fanout.FAIL_DIED not in capsys.readouterr().err
-
-
-def test_an_empty_verdict_after_a_death_is_not_a_verdict(tmp_path, monkeypatch, capsys) -> None:
-    """An empty rc is residue from an interrupted run, not a verdict: the death stands."""
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    (status / "battery.pid").write_text("4242", encoding="utf-8")
-    (status / "battery.rc").write_text("", encoding="utf-8")
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: False)
-
-    assert gate_fanout._wait_own("battery", status) == 1
-    assert gate_fanout.FAIL_DIED in capsys.readouterr().err
-
-
-def test_a_kill_uses_the_fresh_pidfile_read_not_the_loop_s_stale_copy(tmp_path, monkeypatch) -> None:
-    """A respawned sibling rewrites the pidfile mid-wait; its group is not ours.
-
-    The loop saw 1111; by kill time the file names 2222. Killing 1111 would signal
-    a group we never owned.
-    """
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    pidfile = status / "battery.pid"
-    pidfile.write_text("1111", encoding="utf-8")
-    reads = iter(["1111", "2222"])
-    monkeypatch.setattr(gate_fanout, "_recorded_pid", lambda _path: int(next(reads, "2222")))
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: pid == 2222)
-    killed: list[tuple[int, int]] = []
-    monkeypatch.setattr(gate_fanout.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
-    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "0.01")
-
-    assert gate_fanout._wait_own("battery", status) == 1
-    assert killed == [(2222, 9)]
-
-
-@pytest.mark.parametrize(
-    "text, expected",
-    [("4242", 4242), ("", None), ("not-a-pid", None), ("0", None), ("12345678901", None)],
-)
-def test_the_pid_door_admits_only_a_positive_decimal(tmp_path, text, expected) -> None:
-    """Every reader shares one contract: junk is 'no child', never a live group."""
-    path = tmp_path / "battery.pid"
-    path.write_text(text, encoding="utf-8")
-    assert gate_fanout._recorded_pid(path) == expected
-
-
-def test_the_pid_door_reads_a_missing_file_as_no_child(tmp_path) -> None:
-    """An absent pidfile is no child of ours, not a crash for the reader."""
-    assert gate_fanout._recorded_pid(tmp_path / "absent.pid") is None
-
-
-def test_a_verdict_already_filed_returns_without_a_kill(tmp_path, monkeypatch) -> None:
-    """A filed verdict is taken at the first probe: no wall wait, no kill."""
-    status = tmp_path / ".gate_fanout"
-    status.mkdir()
-    (status / "battery.pid").write_text("4242", encoding="utf-8")
-    (status / "battery.rc").write_text("0", encoding="utf-8")
-    monkeypatch.setattr(gate_fanout, "_alive", lambda pid: True)
-    monkeypatch.setattr(
-        gate_fanout.os, "killpg", lambda pid, sig: pytest.fail(f"killed after a verdict (sig={sig})")
-    )
-
-    assert gate_fanout._wait_own("battery", status) == 0
