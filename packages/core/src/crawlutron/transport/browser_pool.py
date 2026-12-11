@@ -99,6 +99,15 @@ class BrowserPool:
         async with self._lock:
             if self._initialized:
                 return
+            # A reopen starts a fresh generation: an entry close() did not hand
+            # out -- a racing requeue of a swept renderer -- has no owner here (#2096).
+            kept: list[BrowserRenderer] = []
+            while not self._available.empty():
+                queued = self._available.get_nowait()
+                if queued in self._renderers:
+                    kept.append(queued)
+            for queued in kept:
+                self._available.put_nowait(queued)
             for i in range(self._pool_size):
                 # warmup_urls is the one renderer knob the pool forwards; declared
                 # as its own typed parameter rather than an opaque kwargs bag.
@@ -146,9 +155,10 @@ class BrowserPool:
                     )
                 self._checked_out.add(renderer)
         except BaseException:
-            # Popped by _wait_available but never checked out: return it so a
-            # cancelled acquire (or a closing-pool refusal) cannot shrink the pool.
-            self._available.put_nowait(renderer)
+            # Popped by _wait_available but never checked out: a cancelled
+            # acquire returns it; a swept or closed one is not requeued (#2096).
+            if renderer in self._renderers and not self._closed:
+                self._available.put_nowait(renderer)
             raise
         logger.debug("browser_pool_acquired", extra={"available": self._available.qsize()})
         return renderer
