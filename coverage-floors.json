@@ -1,6 +1,23 @@
 {
   "overall_floor": 96.2,
-  "seeded_from": "re-pinned 2026-12-11 from run 48698764857 (CI, c77f14f1) and local battery 11696 passed / 96.2314% overall (c77f14f1); each pin = floor(min(artifact, local)*10)/10",
+  "seeded_from": {
+    "run": "48698764857 (CI) and local battery 96.2314% overall",
+    "date": "2026-12-11",
+    "head": "c77f14f1",
+    "rule": "each pin = floor(min(artifact, local)*10)/10",
+    "packages": {
+      "apps/cli": "2026-12-01 run (CLI moved into apps/cli)",
+      "apps/mcp": "#1543 Wave 3 run (MCP app became a real wheel)",
+      "apps/service": "2026-12-01 run (service became a real wheel)",
+      "packages/core": "run 48698764857 (CI)",
+      "packages/crawlutron-admit": "run 48698764857 (CI)",
+      "packages/extract": "run 48698764857 (CI)",
+      "packages/mcp": "run 48698764857 (CI)",
+      "packages/rest": "run 48698764857 (CI)",
+      "packages/safe-url": "run 48698764857 (CI)",
+      "packages/sdk": "run 48698764857 (CI)"
+    }
+  },
   "measured": {
     "apps/cli": 98.2964,
     "apps/mcp": 99.435,
