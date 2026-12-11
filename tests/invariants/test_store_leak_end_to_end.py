@@ -12,7 +12,9 @@ from tests._store_leak_session import (
     LEAK_VERDICT,
     planted_app_owned_leftover,
     planted_fixture_leak_module,
+    planted_held_store_module,
     planted_leak_module,
+    planted_sweepless_session,
     run_nested_session,
     write_ini,
 )
@@ -96,3 +98,34 @@ def test_the_sweep_runs_and_recovers_the_app_factorys_leftover(tmp_path):
     code, output = run_nested_session(module, write_ini(tmp_path))
     assert code == 0, output
     assert "LEFTOVER-STILL-TRACKED=False" in output, output
+
+
+def test_a_clean_worker_verdict_keeps_the_master_quiet(tmp_path):
+    """QUIET: every worker reports zero red, so the master's aggregate passes.
+
+    Kills M2 (the workeroutput write deleted): with no record the master reds.
+    """
+    module = tmp_path / "test_clean.py"
+    module.write_text("def test_clean():\n    assert True\n", encoding="utf-8")
+    code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
+    assert code == 0, output
+    assert "WORKER_NO_VERDICT" not in output, output
+
+
+def test_a_held_store_leak_reds_serial_and_parallel_naming_the_owner(tmp_path):
+    """RED: a store held open by a live owner is OWNED_OPEN in serial and under -n 2."""
+    module = planted_held_store_module(tmp_path)
+    for extra in (("-n", "0"), ("-n", "2")):
+        code, output = run_nested_session(module, write_ini(tmp_path), *extra)
+        assert code == 1, (extra, output)
+        assert "OWNED_OPEN" in output, (extra, output)
+
+
+def test_a_worker_that_ran_tests_without_a_sweep_reds_the_master_aggregate(tmp_path):
+    """The master reads records: a worker with tests but no sweep is WORKER_NO_VERDICT."""
+    module = tmp_path / "test_clean.py"
+    module.write_text("def test_clean():\n    assert True\n", encoding="utf-8")
+    planted_sweepless_session(tmp_path)
+    code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
+    assert code == 1, output
+    assert "WORKER_NO_VERDICT" in output, output

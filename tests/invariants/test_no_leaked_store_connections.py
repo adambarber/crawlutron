@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Generator
-from contextlib import contextmanager
 
 import pytest
 
@@ -25,6 +23,7 @@ from tests._store_leak_ledger import (
     live_sites_among,
     still_executing,
 )
+from tests._store_leak_session import _isolated_session_ledger, _seed_ledger
 
 
 @pytest.fixture(autouse=True)
@@ -50,25 +49,22 @@ def _connector_of(site: str) -> str:
 def test_a_production_store_open_is_attributed_to_its_production_opener(tmp_path) -> None:
     """A store opened through the production door names ``storage/sqlite_store.py``.
 
-    The venv lives inside the repo, so ``/crawlutron/`` also matches pytest's own frames;
-    only the ``storage/`` prefix proves the production opener, never ``!= '?'``."""
+    The venv sits in the repo, so ``/crawlutron/`` matches pytest frames too: only the
+    ``storage/`` prefix proves the opener, read in an isolated window.
+    """
     from tests._policy_factories import job_store
 
-    before = dict(_SITES)
-    store = job_store(tmp_path / "jobs.db")
-    try:
-        with _LEDGER_LOCK:
-            new = {cid: site for cid, site in _SITES.items() if cid not in before}
-        connectors = [_connector_of(site) for site in new.values()]
-        assert any(c.startswith("storage/sqlite_store.py:") for c in connectors), (
-            f"a production store open was not attributed to its production opener: {connectors}"
-        )
-    finally:
-        store.close()
-        with _LEDGER_LOCK:
-            for cid in new:
-                _SESSION_LEDGER.pop(cid, None)
-                _SITES.pop(cid, None)
+    with _isolated_session_ledger():
+        store = job_store(tmp_path / "jobs.db")
+        try:
+            with _LEDGER_LOCK:
+                sites = dict(_SITES)
+            connectors = [_connector_of(site) for site in sites.values()]
+            assert any(c.startswith("storage/sqlite_store.py:") for c in connectors), (
+                f"a production store open was not attributed to its production opener: {connectors}"
+            )
+        finally:
+            store.close()
 
 
 def _sites_still_alive(cids: set[int]) -> set[int]:
@@ -116,37 +112,6 @@ def test_the_sweep_matches_the_real_app_factory_opener() -> None:
     from tests._store_leak_ledger import _APP_FACTORY_OWNER, _Owner
 
     assert _APP_FACTORY_OWNER == _Owner(app_factory.__module__, app_factory.__name__)
-
-
-def _seed_ledger(conn: sqlite3.Connection, owner) -> None:
-    """Track ``conn`` for the session with ``owner`` recorded, as a real open would."""
-    from tests._store_leak_ledger import _OWNERS, _SESSION_LEDGER, _SITES
-
-    with _LEDGER_LOCK:
-        _SESSION_LEDGER[id(conn)] = conn
-        _SITES[id(conn)] = "planted leftover"
-        _OWNERS[id(conn)] = owner
-
-
-@contextmanager
-def _isolated_session_ledger() -> Generator[None, None, None]:
-    """Run one sweep against its own ledger window; the session's entries return after."""
-    from tests._store_leak_ledger import _OWNERS, _SESSION_LEDGER, _SITES
-
-    with _LEDGER_LOCK:
-        saved_connections = dict(_SESSION_LEDGER)
-        saved_sites = dict(_SITES)
-        saved_owners = dict(_OWNERS)
-        _SESSION_LEDGER.clear()
-        _SITES.clear()
-        _OWNERS.clear()
-    try:
-        yield
-    finally:
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER.update(saved_connections)
-            _SITES.update(saved_sites)
-            _OWNERS.update(saved_owners)
 
 
 def test_the_sweep_closes_a_connection_its_owner_left_open() -> None:

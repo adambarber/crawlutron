@@ -109,6 +109,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_ssrf_doc_symbols.py",
         "tests/invariants/test_ssrf_index_row_drop.py",
         "tests/invariants/test_store_leak_end_to_end.py",
+        "tests/invariants/test_store_leak_verdicts.py",
         "tests/invariants/test_subprocess_call_site_ratchet.py",
         "tests/invariants/test_suppressions_must_suppress.py",
         "tests/invariants/test_syntax_floor_parse.py",
@@ -122,8 +123,8 @@ PLAIN_ASSERTION_SET = frozenset(
 )
 
 #: Class-B census at #1474: down only, except a new module's named row (#1263, #741,
-#: #1672, #1890, #1944, #1974, #1995, #2013, #2014, #2061, #2063, #2006, #2126, #1110 -- 101 today).
-PLAIN_ASSERTION_CEILING = 101
+#: #1672, #1890, #1944, #1974, #1995, #2013, #2014, #2061, #2063, #2006, #2126, #1110 -- 102 today).
+PLAIN_ASSERTION_CEILING = 102
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

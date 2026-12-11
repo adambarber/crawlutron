@@ -7,6 +7,7 @@ session sweep keeps the app-lifetime and support-machinery connections.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 
 import pytest
 
@@ -16,10 +17,86 @@ from tests._store_leak_ledger import (
     _OWNERS,
     _SESSION_LEDGER,
     _SITES,
+    TeardownVerdict,
     live_sites_among,
 )
 
 _BEFORE = pytest.StashKey[dict[int, sqlite3.Connection]]()
+_TESTS_RUN = pytest.StashKey[int]()
+_SWEEP_VERDICT = pytest.StashKey[TeardownVerdict]()
+_WORKER_RECORDS: dict[str, object] = {}
+LEAK_RECORD_KEY = "leak_sweep"
+
+
+def leak_record(verdict: TeardownVerdict | None, tests_run: int) -> dict[str, object]:
+    """The machine-readable sweep record: one per process, aggregated by the master."""
+    record: dict[str, object] = {
+        "sweep_ran": verdict is not None,
+        "tests_run": tests_run,
+        "red": 0,
+        "owned_open": [],
+        "unclosed_after_finalize": [],
+        "finalized": 0,
+        "closed": 0,
+    }
+    if verdict is not None:
+        record.update(
+            red=len(verdict.red),
+            owned_open=list(verdict.owned_open),
+            unclosed_after_finalize=list(verdict.unclosed_after_finalize),
+            finalized=verdict.finalized,
+            closed=verdict.closed,
+        )
+    return record
+
+
+def aggregate_worker_records(records: Mapping[str, object]) -> str | None:
+    """One verdict per worker: a missing, malformed or red record fails the run."""
+    missing = sorted(name for name, record in records.items() if record is None)
+    malformed = sorted(
+        name for name, record in records.items() if record is not None and not isinstance(record, dict)
+    )
+    red = sorted(name for name, record in records.items() if isinstance(record, dict) and record.get("red"))
+    unswept = sorted(
+        name
+        for name, record in records.items()
+        if isinstance(record, dict) and not record.get("sweep_ran") and record.get("tests_run")
+    )
+    problems: list[str] = []
+    if missing or malformed:
+        problems.append(f"WORKER_NO_VERDICT: no readable leak record from {missing + malformed}")
+    if red:
+        problems.append(f"OWNED_OPEN/UNCLOSED_AFTER_FINALIZE: red leak buckets reported by {red}")
+    if unswept:
+        problems.append(f"WORKER_NO_VERDICT: worker(s) ran tests but the sweep did not: {unswept}")
+    return " | ".join(problems) if problems else None
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """Collect each worker's record as it finishes (the master reads workeroutput)."""
+    workerid = getattr(getattr(node, "gateway", None), "id", None)
+    if workerid is None:
+        return
+    _WORKER_RECORDS[workerid] = getattr(node, "workeroutput", {}).get(LEAK_RECORD_KEY)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    """Publish this process's record, then assert the master's aggregate."""
+    config = session.config
+    record = leak_record(config.stash.get(_SWEEP_VERDICT, None), config.stash.get(_TESTS_RUN, 0))
+    workeroutput = getattr(config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput[LEAK_RECORD_KEY] = record
+    problem = aggregate_worker_records(_WORKER_RECORDS) if _WORKER_RECORDS else None
+    if problem is not None:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        reporter = config.pluginmanager.getplugin("terminalreporter")
+        if reporter is not None:
+            reporter.write_line(f"LEAK GATE FAILED: {problem}")
+        else:
+            print(f"LEAK GATE FAILED: {problem}")
 
 
 def ledger_snapshot() -> dict[int, sqlite3.Connection]:
@@ -51,6 +128,8 @@ def assert_no_live_test_connections(
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_setup(item):
     item.stash[_BEFORE] = ledger_snapshot()
+    config = item.config
+    config.stash[_TESTS_RUN] = config.stash.get(_TESTS_RUN, 0) + 1
     return (yield)
 
 

@@ -150,7 +150,7 @@ class JobStore(JobLease):
         self.lock_key = store_lock_key(self.db_path, memory_name)
         self._lock = process_lock(self.lock_key)
         self._conn.row_factory = sqlite3.Row
-        bind_conn_lifecycle(self)
+        self._lifecycle = bind_conn_lifecycle(self)
         self._row_to_job_factory: Callable[..., CrawlJobState] | None = row_to_job
         self._container = container or _DEFAULT_CONTAINER
         self._accumulators = JobAccumulators(self._conn, host_policy=self._host_policy)
@@ -421,8 +421,14 @@ class JobStore(JobLease):
         return row is not None
 
     def close(self) -> None:
+        """Close the connection, then detach the GC door that still holds it."""
         with self._lock:
-            self._conn.close()
+            try:
+                self._conn.close()
+            finally:
+                lifecycle, self._lifecycle = self._lifecycle, None
+                if lifecycle is not None:
+                    lifecycle.detach()
 
     def checkpoint(self) -> None:
         """Truncate the WAL under the store's own lock and connection."""

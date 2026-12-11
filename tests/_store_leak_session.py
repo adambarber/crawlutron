@@ -7,7 +7,10 @@ gates are shown wired end to end, not only unit-callable.
 from __future__ import annotations
 
 import pathlib
+import sqlite3
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -52,11 +55,64 @@ _LEFTOVER_CONFTEST = (
     "    print(f'LEFTOVER-STILL-TRACKED={tracked}')\n"
 )
 
+_HELD_STORE_LEAK = (
+    "import tempfile\n\n"
+    "from tests._policy_factories import job_store\n\n"
+    "_STORE = None\n\n\n"
+    "def test_holds_the_store_open():\n"
+    "    global _STORE\n"
+    "    _STORE = job_store(tempfile.mkdtemp() + '/held.db')\n"
+    "    assert _STORE is not None\n"
+)
+
+_NO_SWEEP_CONFTEST = (
+    "import pytest\n\n\n"
+    "@pytest.fixture(scope='session', autouse=True)\n"
+    "def _per_worker_leak_sweep():\n"
+    "    yield\n"
+)
+
 
 def write_ini(directory: pathlib.Path) -> pathlib.Path:
     ini = directory / "probe.ini"
     ini.write_text(PROBE_INI, encoding="utf-8")
     return ini
+
+
+def _seed_ledger(conn: sqlite3.Connection, owner, store_ref=None) -> None:
+    """Track ``conn`` for the session with ``owner`` recorded, as a real open would."""
+    from tests._store_leak_ledger import _LEDGER_LOCK, _OWNERS, _SESSION_LEDGER, _SITES, _STORE_REFS
+
+    with _LEDGER_LOCK:
+        _SESSION_LEDGER[id(conn)] = conn
+        _SITES[id(conn)] = "planted leftover"
+        _OWNERS[id(conn)] = owner
+        if store_ref is not None:
+            _STORE_REFS[id(conn)] = store_ref
+
+
+@contextmanager
+def _isolated_session_ledger() -> Generator[None, None, None]:
+    """Run one sweep against its own ledger window; the session's entries return after."""
+    from tests._store_leak_ledger import _LEDGER_LOCK, _OWNERS, _SESSION_LEDGER, _SITES, _STORE_REFS
+
+    with _LEDGER_LOCK:
+        saved_connections = dict(_SESSION_LEDGER)
+        saved_sites = dict(_SITES)
+        saved_owners = dict(_OWNERS)
+        saved_store_refs = dict(_STORE_REFS)
+        _SESSION_LEDGER.clear()
+        _SITES.clear()
+        _OWNERS.clear()
+        _STORE_REFS.clear()
+    try:
+        yield
+    finally:
+        with _LEDGER_LOCK:
+            _SESSION_LEDGER.update(saved_connections)
+            _SITES.update(saved_sites)
+            _OWNERS.update(saved_owners)
+            _STORE_REFS.update(saved_store_refs)
 
 
 def run_nested_session(module: pathlib.Path, ini: pathlib.Path, *extra: str) -> tuple[int, str]:
@@ -123,12 +179,30 @@ def planted_app_owned_leftover(directory: pathlib.Path) -> pathlib.Path:
     return module
 
 
+def planted_held_store_module(directory: pathlib.Path) -> pathlib.Path:
+    """A module holding one real store open for the whole session through a global."""
+    package = directory / "tests"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    module = package / "test_held_store.py"
+    module.write_text(_HELD_STORE_LEAK, encoding="utf-8")
+    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
+    return module
+
+
+def planted_sweepless_session(directory: pathlib.Path) -> None:
+    """A conftest overriding the session sweep: tests run, no verdict is published."""
+    (directory / "conftest.py").write_text(_NO_SWEEP_CONFTEST, encoding="utf-8")
+
+
 __all__ = [
     "LEAK_VERDICT",
     "PER_TEST_VERDICT",
     "planted_app_owned_leftover",
     "planted_fixture_leak_module",
+    "planted_held_store_module",
     "planted_leak_module",
+    "planted_sweepless_session",
     "run_nested_session",
     "write_ini",
 ]

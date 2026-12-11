@@ -10,6 +10,7 @@ import gc
 import sqlite3
 import sys
 import threading
+import weakref
 from types import FrameType
 from typing import NamedTuple
 
@@ -18,6 +19,7 @@ _LEDGER: dict[int, sqlite3.Connection] = {}  # per-test: strong refs, anti-final
 _SESSION_LEDGER: dict[int, sqlite3.Connection] = {}  # whole session: the sweep's input
 _SITES: dict[int, str] = {}  # connection id -> open site (attribution)
 _OWNERS: dict[int, _Owner] = {}  # connection id -> structured owner (identity sweeps)
+_STORE_REFS: dict[int, weakref.ref[object]] = {}  # connection id -> owning store, weakly
 _CURRENT_TEST: str = "?"  # the running test's nodeid, set by the conftest fixture
 _REAL_CONNECT = sqlite3.connect
 
@@ -61,15 +63,39 @@ def _open_owner() -> _Owner:
     return _NO_OWNER
 
 
+def _owning_store() -> weakref.ref[object] | None:
+    """The nearest storage ``self`` above the connect call, held weakly.
+
+    Only storage frames are read: reading f_locals materializes a snapshot on the
+    frame, and doing that to a long-lived caller frame would keep the store alive.
+    """
+    frame: FrameType | None = sys._getframe()
+    while frame is not None:
+        if str(frame.f_globals.get("__name__", "")).startswith("crawlutron.storage"):
+            candidate = frame.f_locals.get("self")
+            if candidate is not None:
+                try:
+                    return weakref.ref(candidate)
+                except TypeError:
+                    return None
+        frame = frame.f_back
+    return None
+
+
 def _tracking_connect(*args, **kwargs):
     conn = _REAL_CONNECT(*args, **kwargs)
     site = _open_site()
     owner = _open_owner()
+    store_ref = _owning_store()
     with _LEDGER_LOCK:
         _LEDGER[id(conn)] = conn
         _SESSION_LEDGER[id(conn)] = conn
         _SITES[id(conn)] = site
         _OWNERS[id(conn)] = owner
+        if store_ref is None:
+            _STORE_REFS.pop(id(conn), None)
+        else:
+            _STORE_REFS[id(conn)] = store_ref
     return conn
 
 
@@ -112,6 +138,66 @@ def live_ledgered_sites() -> list[str]:
     return list(live_sites_among(tracked).values())
 
 
+class TeardownVerdict(NamedTuple):
+    """The session sweep's buckets: what could still close each connection it saw."""
+
+    owned_open: tuple[str, ...]
+    unclosed_after_finalize: tuple[str, ...]
+    finalized: int
+    closed: int
+
+    @property
+    def red(self) -> tuple[str, ...]:
+        """Every connection that stayed open: with an owner, or without a working finalizer."""
+        return self.owned_open + self.unclosed_after_finalize
+
+    def message(self) -> str:
+        """The failure text: one line per red bucket, each naming its mechanism."""
+        details = []
+        if self.owned_open:
+            details.append(f"OWNED_OPEN (owning store alive, connection open): {list(self.owned_open)}")
+        if self.unclosed_after_finalize:
+            details.append(
+                f"UNCLOSED_AFTER_FINALIZE (owner gone, no finalizer closed it): "
+                f"{list(self.unclosed_after_finalize)}"
+            )
+        return (
+            f"{len(self.red)} sqlite3.Connection object(s) opened by this session were never "
+            f"closed at: {'; '.join(details)}"
+        )
+
+
+def open_at_teardown() -> TeardownVerdict:
+    """Bucket every session-tracked connection by who could still close it.
+
+    One collect finalizes cycle-held stores (FINALIZED, quiet); what survives is
+    red: OWNED_OPEN for a live owner, UNCLOSED_AFTER_FINALIZE without one.
+    """
+    with _LEDGER_LOCK:
+        tracked = dict(_SESSION_LEDGER)
+        refs = {cid: _STORE_REFS.get(cid) for cid in tracked}
+        sites = {cid: _SITES.get(cid) or "?" for cid in tracked}
+    open_before = {cid: conn for cid, conn in tracked.items() if still_executing(conn)}
+    closed = len(tracked) - len(open_before)
+    gc.collect()
+    owned_open: list[str] = []
+    unclosed_after_finalize: list[str] = []
+    finalized = 0
+    for cid, conn in open_before.items():
+        if not still_executing(conn):
+            finalized += 1
+            continue
+        ref = refs[cid]
+        owner = ref() if ref is not None else None
+        if owner is not None:
+            owned_open.append(
+                f"{sites[cid]} [owner {type(owner).__module__}.{type(owner).__qualname__} alive]"
+            )
+        else:
+            unclosed_after_finalize.append(f"{sites[cid]} [owner gone, finalizer did not close]")
+    return TeardownVerdict(tuple(owned_open), tuple(unclosed_after_finalize), finalized, closed)
+
+
 def close_app_factory_connections() -> None:
     """Close every open connection the app factory left, forgetting each entry.
 
@@ -127,6 +213,7 @@ def close_app_factory_connections() -> None:
             _SESSION_LEDGER.pop(cid, None)
             _SITES.pop(cid, None)
             _OWNERS.pop(cid, None)
+            _STORE_REFS.pop(cid, None)
 
 
 __all__ = ["close_app_factory_connections", "live_ledgered_sites", "live_sites_among"]
