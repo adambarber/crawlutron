@@ -218,6 +218,21 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _recorded_pid(path: Path) -> int | None:
+    """The pid a child recorded, or None while absent, empty or unusable.
+
+    One contract for every reader: anything that is not a positive decimal is
+    "no child of ours", so a stale or foreign pidfile can never name a live group."""
+    if not path.is_file():
+        return None
+    text = path.read_text().strip()
+    # Length-bounded ASCII digits also keeps int() clear of Python's digit guard.
+    if not (text.isascii() and text.isdigit() and len(text) <= 10):
+        return None
+    pid = int(text)
+    return pid if pid > 0 else None
+
+
 def _purge(status_dir: Path, entry_start: float) -> None:
     ceiling = min(entry_start - 2.0, time.time() - STALE_SECONDS)
     for path in status_dir.iterdir():
@@ -250,11 +265,8 @@ def _child_is_running(pidfile: Path) -> bool:
     Past the wall it is a hung child (killed, then respawned by the caller); a dead or
     foreign group is dropped, never signalled, because a reused pid is someone else's.
     """
-    try:
-        pid = int(pidfile.read_text())
-    except ValueError:
-        return False
-    if not _alive(pid):
+    pid = _recorded_pid(pidfile)
+    if pid is None or not _alive(pid):
         return False
     if time.time() - pidfile.stat().st_mtime <= _wall_seconds():
         return True
@@ -286,8 +298,8 @@ def _sibling_states(status_dir: Path, own: str) -> str:
     for path in sorted(status_dir.glob("*.pid")):
         gate = path.name[:-4]
         if gate != own and gate not in {s.split("=", 1)[0] for s in states}:
-            pid_text = path.read_text().strip()
-            state = "running" if pid_text.isdigit() and _alive(int(pid_text)) else "exited-no-verdict"
+            pid = _recorded_pid(path)
+            state = "running" if pid is not None and _alive(pid) else "exited-no-verdict"
             states.append(f"{gate}={state}")
     return ", ".join(states) or "none"
 
@@ -302,6 +314,17 @@ def _diagnose(hook_id: str, status_dir: Path, reason: str, child_pid: str, elaps
     )
 
 
+def _present_verdict(rc: Path) -> int | None:
+    """The child's recorded verdict, or None while absent or empty.
+
+    A file present but empty is residue from an interrupted run, not a torn read:
+    it is still not a verdict, so callers keep polling until bytes land."""
+    if not rc.is_file():
+        return None
+    text = rc.read_text()
+    return int(text) if text.strip() else None
+
+
 def _wait_own(hook_id: str, status_dir: Path) -> int:
     rc = status_dir / f"{hook_id}.rc"
     pidfile = status_dir / f"{hook_id}.pid"
@@ -310,27 +333,29 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
     died = False
     deadline = time.monotonic() + _wall_seconds()
     while time.monotonic() < deadline:
-        if rc.is_file():
-            # A torn read (child mid-write) surfaces as an empty file; a file
-            # present but empty is not a verdict — keep polling until bytes land.
-            text = rc.read_text()
-            if text.strip():
-                return int(text)
-        if pidfile.is_file():
-            pid_text = pidfile.read_text().strip()
-            if pid_text:
-                child_pid = pid_text
-                if not _alive(int(pid_text)):
-                    died = True
-                    break
+        verdict = _present_verdict(rc)
+        if verdict is not None:
+            return verdict
+        pid = _recorded_pid(pidfile)
+        if pid is not None:
+            child_pid = str(pid)
+            if not _alive(pid):
+                died = True
+                break
         time.sleep(0.05)
-    if pidfile.is_file():
-        pid_text = pidfile.read_text().strip()
-        if pid_text:
-            pid = int(pid_text)
-            child_pid = pid_text
-            if _alive(pid):
-                _kill_group(pid)
+    # A child can file its verdict and exit between the probe above and this
+    # liveness read; a filed verdict outranks a death or wall inference.
+    verdict = _present_verdict(rc)
+    if verdict is not None:
+        return verdict
+    # Re-read the pidfile: a respawned sibling may have rewritten it, and its
+    # group is not ours -- the loop's copy is stale by the time we get here.
+    fresh = _recorded_pid(pidfile)
+    if fresh is not None:
+        child_pid = str(fresh)
+        died = not _alive(fresh)
+        if not died:
+            _kill_group(fresh)
         pidfile.unlink(missing_ok=True)
     reason = FAIL_DIED if died else FAIL_WALL
     elapsed = time.monotonic() - start
