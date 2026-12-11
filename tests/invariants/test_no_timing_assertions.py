@@ -367,3 +367,33 @@ def test_the_surface_reads_committed_blobs_not_half_written_worktree_files(tmp_p
             _timing_surface.test_trees()
     finally:
         _timing_surface.test_trees.cache_clear()
+
+
+def test_the_surface_refuses_an_empty_enumeration_as_vacuous(tmp_path, monkeypatch):
+    """An empty test home enumerates nothing: a vacuous pass is named, never returned."""
+    from tests.invariants import _timing_surface
+    from tests.release._scratch_repo import stand_up
+
+    repo = stand_up(tmp_path / "repo")
+    (repo / "tests").mkdir()
+    monkeypatch.setattr(_timing_surface, "REPO_ROOT", repo)
+    monkeypatch.setattr(_timing_surface, "_test_homes", lambda: (repo / "tests",))
+    _timing_surface.test_trees.cache_clear()
+    try:
+        with pytest.raises(AssertionError, match="vacuous pass"):
+            _timing_surface.test_trees()
+    finally:
+        _timing_surface.test_trees.cache_clear()
+
+
+def test_the_surface_names_a_git_failure_instead_of_reading_it_as_empty(monkeypatch):
+    """git unable to enumerate is a named error, not an empty surface."""
+    from tests.invariants import _timing_surface
+
+    monkeypatch.setattr(_timing_surface, "run_git", lambda *args, **kwargs: None)
+    _timing_surface.test_trees.cache_clear()
+    try:
+        with pytest.raises(AssertionError, match="git could not enumerate"):
+            _timing_surface.test_trees()
+    finally:
+        _timing_surface.test_trees.cache_clear()

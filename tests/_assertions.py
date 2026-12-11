@@ -248,10 +248,10 @@ def browser_integration_test(func):
 
 
 async def poll_webhook_delivery(records, *, timeout: float = 10.0, interval: float = 0.1):
-    """Wait for the one delivered webhook POST and return its body.
+    """Wait for exactly one delivered webhook POST and return its body.
 
-    A recorder carrying a ``delivered`` event is awaited exactly; the list poll
-    stays for recorders without one. ``timeout`` is the wedge guard either way.
+    A ``delivered`` event is awaited when present, else the list poll runs; a
+    second matching POST is refused. ``timeout`` is the wedge guard.
     """
     delivered_event = getattr(records, "delivered", None)
     if delivered_event is None:
@@ -266,6 +266,8 @@ async def poll_webhook_delivery(records, *, timeout: float = 10.0, interval: flo
             await asyncio.wait_for(delivered_event.wait(), timeout)
         except TimeoutError as exc:
             raise AssertionError(f"Webhook not delivered in time: no event in {timeout}s") from exc
+    if len(records) != 1:
+        raise AssertionError(f"expected exactly one delivered webhook POST, saw {len(records)}")
     delivered = records[0]
     if not isinstance(delivered, bytes):
         delivered = delivered.content
