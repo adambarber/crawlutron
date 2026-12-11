@@ -253,6 +253,19 @@ _WORKFLOW_MUTATIONS: dict[str, dict[str, object]] = {
     "has-trigger": {"on_": {}},
     "nightly-name": {"name": "CI"},
     "nightly-concurrency": {"concurrency": None},
+    "nightly-concurrency-shares-a-group": {
+        "concurrency": {
+            "group": "Nightly-${{ github.ref }}",
+            "cancel-in-progress": "${{ github.event_name == 'workflow_dispatch' }}",
+        }
+    },
+    "nightly-concurrency-cancels-the-schedule": {
+        "concurrency": {
+            "group": "${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}",
+            "cancel-in-progress": True,
+        }
+    },
+    "nightly-concurrency-string-group": {"concurrency": "Nightly"},
     "ci-packaging-read-only": {"permissions": {}},
     "ci-security-permissions": {"permissions": {}},
 }
@@ -274,6 +287,27 @@ _WORKFLOW_MUTATIONS: dict[str, dict[str, object]] = {
 def test_a_workflow_rule_names_the_injected_violation(rule, broken: Workflow) -> None:
     findings = list(rule.check(broken))
     assert findings and findings[0].rule == rule.name
+
+
+_NIGHTLY_CONCURRENCY_MUTANTS = {
+    name: mutation
+    for name, mutation in _WORKFLOW_MUTATIONS.items()
+    if name.startswith("nightly-concurrency-")
+}
+
+
+@pytest.mark.parametrize("mutation", list(_NIGHTLY_CONCURRENCY_MUTANTS.values()))
+def test_each_nightly_concurrency_defect_reds_the_rule(mutation: dict[str, object]) -> None:
+    """One shared group cancels the schedule; cancel-in-progress: true always cancels it."""
+    rule = next(rule for rule in WORKFLOW_RULES if rule.name == RuleId.NIGHTLY_CONCURRENCY.value)
+    findings = list(rule.check(workflow("nightly").model_copy(update=mutation)))
+    assert findings
+
+
+def test_the_live_nightly_concurrency_satisfies_its_rule() -> None:
+    """The quiet side: the repository's own nightly.yml yields no concurrency finding."""
+    rule = next(rule for rule in WORKFLOW_RULES if rule.name == RuleId.NIGHTLY_CONCURRENCY.value)
+    assert not list(rule.check(workflow("nightly")))
 
 
 @pytest.mark.parametrize(

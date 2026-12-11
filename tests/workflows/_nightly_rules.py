@@ -57,13 +57,40 @@ def nightly_name(workflow: Workflow) -> Iterator[Finding]:
 def nightly_concurrency(workflow: Workflow) -> Iterator[Finding]:
     if workflow.stem != "nightly":
         return
-    if workflow.concurrency is None:
+    concurrency = workflow.concurrency
+    if concurrency is None:
         yield Finding(
             RuleId.NIGHTLY_CONCURRENCY.value,
             workflow.stem,
             "",
             1,
             f"{workflow.path}: nightly must declare concurrency",
+        )
+        return
+    if not isinstance(concurrency, dict):
+        yield Finding(
+            RuleId.NIGHTLY_CONCURRENCY.value,
+            workflow.stem,
+            "",
+            1,
+            f"{workflow.path}: nightly concurrency must be a mapping",
+        )
+        return
+    if "github.event_name" not in str(concurrency.get("group", "")):
+        yield Finding(
+            RuleId.NIGHTLY_CONCURRENCY.value,
+            workflow.stem,
+            "",
+            1,
+            f"{workflow.path}: nightly concurrency group must separate the triggers by event_name",
+        )
+    if str(concurrency.get("cancel-in-progress", "")) != "${{ github.event_name == 'workflow_dispatch' }}":
+        yield Finding(
+            RuleId.NIGHTLY_CONCURRENCY.value,
+            workflow.stem,
+            "",
+            1,
+            f"{workflow.path}: nightly cancel-in-progress must cancel only a superseded dispatch",
         )
 
 
