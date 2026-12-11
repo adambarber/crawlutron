@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
+from scripts.coverage_census import COVERAGE_ARTIFACT_PREFIX
 from tests._ci_contract import REPORTING_JOBS
 from tests.workflows._model import WORKFLOW_DIR, Job, Step, Workflow, parse_document
 from tests.workflows._policy import Finding, RuleId
@@ -21,6 +22,13 @@ _CONSUMER_GUARDS = {
 
 # Each test producer's job key and the marker its run-tests door must select.
 _PRODUCER_MARKERS = {"real-pbkdf2": "real_pbkdf2", "test-browser": "browser"}
+
+# The census door the coverage job runs, the vocabulary the step's env must read,
+# and the changes-filter prefix no coverage consumer may gate on.
+_CENSUS_COMMAND = ("-m", "scripts.coverage_census")
+_COMBINE_COMMAND = ("coverage", "combine")
+_CENSUS_INPUTS = ("needs.real-pbkdf2.result", "needs.test-browser.result")
+_CHANGES_OUTPUT = "needs.changes.outputs."
 
 
 def _consumer_guard(step_name: str) -> str | None:
@@ -160,6 +168,63 @@ def _test_producer(workflow: Workflow, job: Job) -> Iterator[Finding]:
         yield _pbkdf2_finding(workflow, job, door.line, f"{job.key} door must pass marker {marker}")
 
 
+def _runs(step: Step, command: tuple[str, ...]) -> bool:
+    """Whether one step's shell really runs ``command`` as consecutive tokens."""
+    for segment in step.command_facts.segments:
+        if segment.lstrip().startswith("#"):
+            continue
+        tokens = segment.split()
+        if any(tuple(tokens[start : start + len(command)]) == command for start in range(len(tokens))):
+            return True
+    return False
+
+
+def _coverage_downloads(job: Job) -> list[int]:
+    """Indices of the coverage-data downloads, by the artifact prefix the census reads."""
+    return [
+        index
+        for index, step in enumerate(job.steps)
+        if step.uses
+        and "download-artifact" in step.uses
+        and str(step.with_.get("name") or step.with_.get("pattern") or "").startswith(
+            COVERAGE_ARTIFACT_PREFIX
+        )
+    ]
+
+
+def _coverage_census(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """The census runs once, after every coverage download and before the combine."""
+    steps = job.steps
+    positions = [index for index, step in enumerate(steps) if _runs(step, _CENSUS_COMMAND)]
+    if len(positions) != 1:
+        yield _pbkdf2_finding(
+            workflow,
+            job,
+            job.line,
+            f"coverage job must run scripts.coverage_census exactly once, found {len(positions)}",
+        )
+        return
+    census = positions[0]
+    step = steps[census]
+    if any(index > census for index in _coverage_downloads(job)):
+        yield _pbkdf2_finding(workflow, job, step.line, "the census must run after every coverage download")
+    combines = [index for index, other in enumerate(steps) if _runs(other, _COMBINE_COMMAND)]
+    if not combines or census > min(combines):
+        yield _pbkdf2_finding(workflow, job, step.line, "the census must run before `coverage combine`")
+    values = [str(value) for value in step.env.values()]
+    stale = [value for value in values if _CHANGES_OUTPUT in value]
+    if stale:
+        yield _pbkdf2_finding(
+            workflow,
+            job,
+            step.line,
+            f"the census reads a changes filter {stale[0]!r}: it must read job results",
+        )
+    missing = [reference for reference in _CENSUS_INPUTS if not any(reference in value for value in values)]
+    if missing:
+        yield _pbkdf2_finding(workflow, job, step.line, f"the census env must read {', '.join(missing)}")
+
+
 def _coverage_data_consumers(workflow: Workflow, job: Job) -> Iterator[Finding]:
     """Every coverage consumer reads the data its producer measured, never a changes filter."""
     for step in job.steps:
@@ -181,6 +246,7 @@ def _coverage_data_consumers(workflow: Workflow, job: Job) -> Iterator[Finding]:
                 f"coverage step {step.name!r} must carry exactly if: {expected!r} "
                 "so the measured data is never dropped",
             )
+    yield from _coverage_census(workflow, job)
 
 
 def ci_real_pbkdf2_door(workflow: Workflow, job: Job) -> Iterator[Finding]:
