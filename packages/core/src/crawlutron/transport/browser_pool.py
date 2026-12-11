@@ -156,9 +156,8 @@ class BrowserPool:
                 self._checked_out.add(renderer)
         except BaseException:
             # Popped by _wait_available but never checked out: a cancelled
-            # acquire returns it; a swept or closed one is not requeued (#2096).
-            if renderer in self._renderers and not self._closed:
-                self._available.put_nowait(renderer)
+            # acquire returns it; a swept or closing one is not requeued (#2096).
+            self._requeue_owned(renderer)
             raise
         logger.debug("browser_pool_acquired", extra={"available": self._available.qsize()})
         return renderer
@@ -169,15 +168,13 @@ class BrowserPool:
         If the wait is cancelled after the queue delivers, the renderer is requeued."""
         get_task = asyncio.ensure_future(self._available.get())
         closing_task = asyncio.ensure_future(self._closing.wait())
-        renderer = None
         try:
             await asyncio.wait({get_task, closing_task}, return_when=asyncio.FIRST_COMPLETED)
         except BaseException:
             # Exceptional exit (including cancellation): if get_task completed
             # normally with a renderer, requeue it before propagating.
             if get_task.done() and not get_task.cancelled():
-                renderer = get_task.result()
-                self._available.put_nowait(renderer)
+                self._requeue_owned(get_task.result())
             raise
         finally:
             # Await cancelled helpers to avoid ghost waiters; suppress only
@@ -198,6 +195,13 @@ class BrowserPool:
         if self._closing.is_set() and (not get_task.done() or get_task.cancelled()):
             raise BrowserPoolExhaustedError("The pool is closing; no renderer was handed out.")
         return get_task.result()
+
+    def _requeue_owned(self, renderer: BrowserRenderer) -> None:
+        """The one requeue for a popped, un-handed-out renderer: it returns only
+        while the pool owns and serves it. A closing pool drops it -- close() owns
+        its close, and a post-drain requeue would poison the next generation."""
+        if renderer in self._renderers and not self._closing.is_set():
+            self._available.put_nowait(renderer)
 
     def _log_exhaustion(self, timeout: float | None) -> None:
         available = self._available.qsize()

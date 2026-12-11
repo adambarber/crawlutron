@@ -9,7 +9,7 @@ import pytest
 from crawlutron.models.browser_pool_exhausted import BrowserPoolExhaustedError
 from crawlutron.transport.browser_pool import BrowserPool
 from crawlutron_admit import Count, Duration
-from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
+from crawlutron_admit.task_scope import Grace, Handle, NamedRegistry, TaskScope
 from tests._browser_doubles import SpyRenderer
 
 # A hang guard, not a timing oracle: the red is a failure (refusal), never a spin.
@@ -60,6 +60,90 @@ async def test_a_close_refusal_does_not_requeue_the_renderer_it_swept() -> None:
 
     assert pool._available.qsize() == 0, f"the swept renderer was requeued ({pool._available.qsize()} queued)"
     assert spy.closed == 1, "the sweep did not close it exactly once"
+
+
+async def test_a_closed_pool_refuses_acquire_instead_of_rebuilding() -> None:
+    """The refusal pin: a closed pool must not silently build a second generation."""
+    closed_pool = BrowserPool(pool_size=2)
+    await closed_pool.initialize()
+    await closed_pool.close()
+
+    with pytest.raises(BrowserPoolExhaustedError, match="closed"):
+        await closed_pool.acquire()
+    assert len(closed_pool) == 0, "a refused acquire rebuilt the pool"
+
+
+async def _suspended_waiter(scope: TaskScope) -> tuple[BrowserPool, SpyRenderer, Handle]:
+    """A _wait_available task provably suspended on an EMPTY queue, with the
+    renderer it will be handed. The pool starts empty: for_testing pre-fills it,
+    so a stray queued renderer would be popped before the test plants anything."""
+    spy = SpyRenderer()
+    pool = BrowserPool.for_testing([spy])
+    pool._available.get_nowait()
+    handle = await scope.spawn(lambda: pool._wait_available())
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert not handle.task.done(), "the waiter finished instead of suspending"
+    return pool, spy, handle
+
+
+async def test_a_swept_renderer_popped_in_the_wait_is_never_requeued() -> None:
+    """Mechanism: the _wait_available requeue is ownership-checked too. A renderer
+    popped just as close() sweeps it is dropped, never put back for a reopen."""
+    async with _waiter_scope() as scope:
+        pool, spy, handle = await _suspended_waiter(scope)
+        # Queue the delivery and the cancel without yielding between: FIFO order
+        # runs get_task (the pop) before the waiter resumes with CancelledError.
+        pool._available.put_nowait(spy)
+        pool._closing.set()
+        pool._renderers.clear()  # close()'s sweep, same lock in production
+        await scope.stop(handle, Grace(1.0))
+        assert pool._available.qsize() == 0, "a swept renderer was requeued by the wait"
+
+
+async def test_a_closing_pool_never_requeues_a_renderer_it_still_lists() -> None:
+    """The closing conjunct is live on its own: close() sets the flag before the
+    sweep, and a popped renderer in that window is dropped -- the sweep owns it."""
+    async with _waiter_scope() as scope:
+        pool, spy, handle = await _suspended_waiter(scope)
+        pool._available.put_nowait(spy)
+        pool._closing.set()  # close() in progress, the sweep has not run yet
+        await scope.stop(handle, Grace(1.0))
+        assert spy in pool._renderers, "the arrangement cleared ownership by mistake"
+        assert pool._available.qsize() == 0, "a closing pool took a renderer back"
+
+
+async def test_a_reopened_pool_never_takes_back_the_renderer_a_waiter_held() -> None:
+    """Ownership conjunct alone: a renderer held across close()+initialize() is
+    dropped when the waiter refuses after the reopen, with closing already clear."""
+    async with _waiter_scope() as scope:
+        spy = SpyRenderer()
+        pool = BrowserPool.for_testing([spy])
+        pool._available.get_nowait()
+        handle = await scope.spawn(lambda: pool.acquire(timeout=1.0))
+        for _ in range(3):
+            await asyncio.sleep(0)
+        pool._available.put_nowait(spy)
+        await asyncio.sleep(0)  # the waiter popped it and parks on the closing helper
+        await pool.close()
+        await pool.initialize()
+        with pytest.raises(BrowserPoolExhaustedError):
+            await handle.task
+        assert pool._available.qsize() == pool.pool_size, "the reopened pool took the swept renderer back"
+        for _ in range(2):
+            live = await pool.acquire(timeout=1.0)
+            assert live is not spy, "the reopened pool handed out the renderer close() swept"
+            pool.release(live)
+        await pool.close()
+
+
+async def test_a_closed_pool_lists_no_renderer() -> None:
+    """Why the old `not _closed` conjunct was dead: close() clears _renderers
+    under the lock that sets _closed, so the two states never coexist."""
+    pool = BrowserPool.for_testing([SpyRenderer()])
+    await pool.close()
+    assert pool._closed
+    assert not pool._renderers
 
 
 async def test_initialize_discards_a_swept_renderer_a_racing_requeue_left() -> None:
