@@ -7,12 +7,13 @@ current divergence instead.
 from __future__ import annotations
 
 import logging
+import math
 from typing import cast
 
 import pytest
 
 from crawlutron.storage.job_store import CrawlJobState
-from crawlutron.storage.job_store_lease import stamp_or_warn
+from crawlutron.storage.job_store_lease import claim_stamp, stamp_or_warn
 from crawlutron.storage.job_store_state import CrawlJobRow
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, deployment_tier
 from tests.storage._numeric_corruption import _record, _store_and_job, _update_row, _warnings
@@ -79,6 +80,26 @@ def test_the_count_door_drops_a_bool_with_a_warning(caplog, value):
 
     assert state.generation == 0
     assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "generation"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (True, -math.inf),
+        (False, -math.inf),
+        (1, 1.0),
+        (2.5, 2.5),
+        (float("inf"), -math.inf),
+        ("not-a-time", -math.inf),
+    ],
+    ids=["true", "false", "one", "real", "inf", "text"],
+)
+def test_the_lease_stamp_door_reads_a_bool_as_no_instant(raw, expected):
+    """The SQL form of the stamp door the lease predicates compare through: a bool
+    is infinitely old, never epoch 1s (the ``one``/``real`` rows are the control that
+    this is no constant). SQLite binds a bool as INTEGER first, so only this door sees one.
+    """
+    assert claim_stamp(raw) == expected
 
 
 @pytest.mark.parametrize("raw", ["true", "false"], ids=["true", "false"])

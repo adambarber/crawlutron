@@ -29,7 +29,7 @@ def _stamp(value: object) -> float | None:
     return None
 
 
-def _claim_stamp(value: object) -> float:
+def claim_stamp(value: object) -> float:
     """SQL form of ``_stamp``: an undatable stamp is infinitely old, never fresh."""
     stamp = _stamp(value)
     return -math.inf if stamp is None else stamp
