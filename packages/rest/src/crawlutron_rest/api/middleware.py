@@ -85,10 +85,10 @@ async def _own_framing_refusal(call_next, request, max_bytes: int) -> Response:
 
 
 def _make_deadline_receive(original_receive: Receive, *, clock: Callable[[], float] | None = None) -> Receive:
-    """Create a receive bounded by an idle window per read and one aggregate budget.
+    """One aggregate budget per body arm, then an idle window per read.
 
-    The clock is a value seam for the budget arithmetic; the wait itself is real
-    time, so a pending read expires only once its window has actually elapsed.
+    The aggregate is the request's total budget, app time included: one budget per
+    body, the trickle bound is the idle window, and ``clock`` is a value seam only.
     """
     terminated = False
     read_clock = clock or time.monotonic
@@ -428,7 +428,7 @@ async def limit_request_body(
 ):
     """Cap declared request bodies; overflow is split, never routed (#921). #619
     truncation and #675 malformed length both refuse 413 like an oversize body.
-    ``clock`` is the test seam for the idle window; production passes nothing."""
+    ``clock`` seams both the idle window and the aggregate; production passes nothing."""
     original_receive = request.receive
     declared = await _declared_length(request, max_bytes=max_bytes, clock=clock)
     if declared is None:

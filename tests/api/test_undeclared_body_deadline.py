@@ -147,6 +147,34 @@ async def test_undeclared_read_past_the_total_is_reclassified_from_the_wait(monk
     assert delivered == 0, "the expired budget must refuse before the read"
 
 
+async def test_app_time_counts_toward_the_aggregate_contract(monkeypatch):
+    """The aggregate is the request's total budget: app time between reads counts.
+
+    Kills mutant: re-arm the total on every read -- the app's own time then stops
+    consuming the budget and the continuing body drains to 200.
+    """
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+    delivered = 0
+
+    async def receive():
+        nonlocal delivered
+        delivered += 1
+        return {"type": "http.request", "body": b"x", "more_body": delivered < 3}
+
+    async def slow_app(request):
+        timeline.advance(400.0)  # the app's own work outlives the whole aggregate
+        await _drain_to_end(request)
+        return Response("")
+
+    response = await _run_undeclared(receive, slow_app, clock=timeline)
+
+    assert response.status_code == 413, response.status_code
+    envelope = json.loads(bytes(response.body))
+    assert envelope["code"] == "request_body_deadline", envelope
+    assert delivered == 0, "the aggregate must fire before the continuing body is read"
+
+
 async def test_declared_stalled_receive_is_a_named_refusal(monkeypatch):
     """A stalled receive on the declared path names the stall - baseline."""
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
