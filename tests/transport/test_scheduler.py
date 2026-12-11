@@ -9,6 +9,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.models.taxonomy import Classification
 from crawlutron.transport.scheduler import DomainScheduler, jittered_delay
+from crawlutron.transport.scheduler_delivery import deliver_verdicts
 from tests._host_assert import host_in
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result, make_job
@@ -362,6 +363,27 @@ class TestAnEscapeNeverStarvesASiblingVerdict:
             await scheduler.run(jobs, escaping, on_result=on_result, failed_result=engine_envelope)
 
         assert spilled == [(1, "failed")], f"the sibling's envelope was lost: {spilled}"
+
+    async def test_the_verdict_loop_holds_an_escape_until_the_rest_of_the_batch_delivers(self):
+        """The escape sits between two undelivered verdicts: an immediate
+        re-raise loses index 2, and a reversed walk flips the delivered order."""
+        jobs = [
+            make_job(0, "http://example.com/a"),
+            make_job(1, "http://example.com/b"),
+            make_job(2, "http://example.com/c"),
+        ]
+        outcomes: list[object] = [_LaunchFault("first"), _Interrupt("escape"), _LaunchFault("last")]
+        spilled: list[tuple[int, str]] = []
+        escaped: list[BaseException] = []
+
+        async def deliver(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result.status))
+
+        with pytest.raises(_Interrupt):
+            await deliver_verdicts(jobs, outcomes, deliver, set(), engine_envelope, escaped)
+
+        assert spilled == [(0, "failed"), (2, "failed")], f"the loop stopped at the escape: {spilled}"
+        assert len(escaped) == 1, f"the escape must be held once, not lost or duplicated: {escaped}"
 
     async def test_a_sink_escape_is_reraised_after_the_batch_delivers(self):
         """RED (#2098): the sink's escape is not a verdict to swallow. Every job's
