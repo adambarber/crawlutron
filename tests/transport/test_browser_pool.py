@@ -72,7 +72,7 @@ async def test_close_browser_pool_nulls_global():
     try:
         set_browser_pool(stub)
         await close_browser_pool()
-        assert stub.closed
+        assert stub._closed
         assert get_browser_pool() is None
     finally:
         _clear()

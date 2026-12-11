@@ -11,7 +11,7 @@ import inspect
 import pathlib
 from collections.abc import Iterator
 
-from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, SAFE_URL_ROOT
+from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, SAFE_URL_ROOT, TESTS_DIR
 from tests.chokepoint_walks import trees_under
 
 
@@ -381,3 +381,35 @@ def test_engine_result_carries_the_caller_s_link_records_once_each() -> None:
         f"each link appears exactly once, got {result.discovered_link_count}"
     )
     assert result.status == "success", result.status
+
+
+def test_a_governed_double_invents_no_member_its_real_class_lacks() -> None:
+    """The reverse direction: a double may not publish a member its REAL class
+    lacks. #1778's ``FakeBrowser.is_closed`` was such an invention, read through
+    ``getattr(..., False)`` and silently false forever.
+    """
+    from tests._double_fidelity import fidelity_findings
+
+    findings = fidelity_findings()
+    assert not findings, f"harness doubles drift from their real classes: {findings}"
+
+
+def test_the_invented_member_direction_bites() -> None:
+    """Non-vacuity: a fictional member planted on a governed fake is named with
+    the fake, the member, and the real class -- proved in memory, never on disk.
+    """
+    import pytest
+
+    from tests._double_fidelity import invented_members
+    from tests._walk_primitives import read_file_text
+
+    home = TESTS_DIR / "transport" / "test_browser_features.py"
+    tree = ast.parse(read_file_text(home))
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "FakeBrowser":
+            node.body.insert(0, ast.parse("async def frobnicate(self):\n    return None").body[0])
+            break
+    else:
+        pytest.fail("FakeBrowser not found; re-derive the mutant")
+    invented = invented_members(ast.unparse(tree), "FakeBrowser", "playwright.async_api.Browser")
+    assert "frobnicate" in invented, f"the invented-member mutant was not seen: {invented}"
