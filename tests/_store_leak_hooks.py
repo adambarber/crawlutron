@@ -57,6 +57,13 @@ def aggregate_worker_records(records: Mapping[str, object]) -> str | None:
         name for name, record in records.items() if record is not None and not isinstance(record, dict)
     )
     red = sorted(name for name, record in records.items() if isinstance(record, dict) and record.get("red"))
+    red_sites: list[str] = []
+    for name in red:
+        record = records[name]
+        if isinstance(record, dict):
+            red_sites.extend(
+                str(site) for key in ("owned_open", "unclosed_after_finalize") for site in record.get(key, [])
+            )
     unswept = sorted(
         name
         for name, record in records.items()
@@ -66,7 +73,9 @@ def aggregate_worker_records(records: Mapping[str, object]) -> str | None:
     if missing or malformed:
         problems.append(f"WORKER_NO_VERDICT: no readable leak record from {missing + malformed}")
     if red:
-        problems.append(f"OWNED_OPEN/UNCLOSED_AFTER_FINALIZE: red leak buckets reported by {red}")
+        problems.append(
+            f"OWNED_OPEN/UNCLOSED_AFTER_FINALIZE: red leak buckets reported by {red}: {sorted(red_sites)}"
+        )
     if unswept:
         problems.append(f"WORKER_NO_VERDICT: worker(s) ran tests but the sweep did not: {unswept}")
     return " | ".join(problems) if problems else None
@@ -81,22 +90,38 @@ def pytest_testnodedown(node, error):
     _WORKER_RECORDS[workerid] = getattr(node, "workeroutput", {}).get(LEAK_RECORD_KEY)
 
 
+def _sweep_problem(verdict: TeardownVerdict | None, worker_records: Mapping[str, object]) -> str | None:
+    """The run's leak verdict: this process's sweep joined with every worker's record."""
+    problems: list[str] = []
+    if verdict is not None and verdict.red:
+        problems.append(verdict.message())
+    aggregate = aggregate_worker_records(worker_records) if worker_records else None
+    if aggregate is not None:
+        problems.append(aggregate)
+    return " | ".join(problems) if problems else None
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):
-    """Publish this process's record, then assert the master's aggregate."""
+    """Publish this process's record FIRST, then fail the run on any leak problem.
+
+    A raised verdict would abort the xdist hookwrapper that sends workeroutput.
+    """
     config = session.config
-    record = leak_record(config.stash.get(_SWEEP_VERDICT, None), config.stash.get(_TESTS_RUN, 0))
+    verdict = config.stash.get(_SWEEP_VERDICT, None)
+    record = leak_record(verdict, config.stash.get(_TESTS_RUN, 0))
     workeroutput = getattr(config, "workeroutput", None)
     if workeroutput is not None:
         workeroutput[LEAK_RECORD_KEY] = record
-    problem = aggregate_worker_records(_WORKER_RECORDS) if _WORKER_RECORDS else None
-    if problem is not None:
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
-        reporter = config.pluginmanager.getplugin("terminalreporter")
-        if reporter is not None:
-            reporter.write_line(f"LEAK GATE FAILED: {problem}")
-        else:
-            print(f"LEAK GATE FAILED: {problem}")
+    problem = _sweep_problem(verdict, _WORKER_RECORDS)
+    if problem is None:
+        return
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    reporter = config.pluginmanager.getplugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line(f"LEAK GATE FAILED: {problem}")
+    else:
+        print(f"LEAK GATE FAILED: {problem}")
 
 
 def ledger_snapshot() -> dict[int, sqlite3.Connection]:

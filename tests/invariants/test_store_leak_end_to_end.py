@@ -11,6 +11,8 @@ import re
 from tests._store_leak_session import (
     LEAK_VERDICT,
     planted_app_owned_leftover,
+    planted_dropped_record,
+    planted_early_exit_module,
     planted_fixture_leak_module,
     planted_held_store_module,
     planted_leak_module,
@@ -58,7 +60,7 @@ def test_a_leak_reds_the_per_test_check_naming_its_own_test(tmp_path):
 
 
 def test_a_sibling_workers_leak_is_attributed_to_its_own_nodeid(tmp_path):
-    """Under xdist the clean module stays green; the leak reds on the worker that ran it."""
+    """Under xdist the clean module stays green; the master names the leak's site."""
     (tmp_path / "test_leaky_module.py").write_text(
         "import sqlite3\n\n\ndef test_leaky():\n    conn = sqlite3.connect(':memory:')\n    assert conn\n",
         encoding="utf-8",
@@ -69,10 +71,9 @@ def test_a_sibling_workers_leak_is_attributed_to_its_own_nodeid(tmp_path):
     )
     code, output = run_nested_session(tmp_path, write_ini(tmp_path), "-n", "2")
     assert code == 1, output
-    assert "ERROR at teardown of test_leaky" in output, output
-    assert LEAK_VERDICT in output, output
+    assert "red leak buckets reported by" in output, output
     assert "test_leaky_module.py::test_leaky" in output, output
-    assert output.count("ERROR at teardown") == 1, output
+    assert "ERROR at teardown" not in output, output
 
 
 def test_the_sweep_is_quiet_when_the_planted_connection_is_closed_first(tmp_path):
@@ -126,6 +127,29 @@ def test_a_worker_that_ran_tests_without_a_sweep_reds_the_master_aggregate(tmp_p
     module = tmp_path / "test_clean.py"
     module.write_text("def test_clean():\n    assert True\n", encoding="utf-8")
     planted_sweepless_session(tmp_path)
+    code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
+    assert code == 1, output
+    assert "WORKER_NO_VERDICT" in output, output
+
+
+def test_an_early_exit_still_reports_its_red_verdict(tmp_path):
+    """A session that exits mid-run still publishes its red record.
+
+    Kills the mutant that asserts the sweep verdict in the fixture: its raise
+    aborts the publish hook, so the master reads no verdict where the truth is red.
+    """
+    module = planted_early_exit_module(tmp_path)
+    code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
+    assert code == 1, output
+    assert "WORKER_NO_VERDICT" not in output, output
+    assert "OWNED_OPEN/UNCLOSED_AFTER_FINALIZE" in output, output
+
+
+def test_a_dropped_worker_record_reds_the_master_as_no_verdict(tmp_path):
+    """The missing-record branch is wired end to end, not only unit-callable."""
+    module = tmp_path / "test_clean.py"
+    module.write_text("def test_clean():\n    assert True\n", encoding="utf-8")
+    planted_dropped_record(tmp_path)
     code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
     assert code == 1, output
     assert "WORKER_NO_VERDICT" in output, output

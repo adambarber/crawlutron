@@ -252,3 +252,17 @@ def test_a_closed_connection_probed_from_another_thread_stays_quiet() -> None:
     prober.start()
     prober.join()
     assert verdict == [False]
+
+
+def test_the_sweep_problem_joins_this_process_and_every_worker() -> None:
+    """One verdict: the local sweep and the workers' records never mask each other."""
+    from tests._store_leak_hooks import _sweep_problem
+
+    assert _sweep_problem(None, {}) is None
+    assert _sweep_problem(TeardownVerdict((), (), 1, 2), {}) is None
+    local = _sweep_problem(TeardownVerdict(("site",), (), 0, 0), {})
+    assert local is not None and "site" in local
+    worker = _sweep_problem(None, {"gw0": None})
+    assert worker is not None and "WORKER_NO_VERDICT" in worker
+    both = _sweep_problem(TeardownVerdict(("site",), (), 0, 0), {"gw1": leak_record(None, tests_run=3)})
+    assert both is not None and "site" in both and "gw1" in both

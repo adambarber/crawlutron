@@ -66,10 +66,34 @@ _HELD_STORE_LEAK = (
 )
 
 _NO_SWEEP_CONFTEST = (
-    "import pytest\n\n\n"
-    "@pytest.fixture(scope='session', autouse=True)\n"
-    "def _per_worker_leak_sweep():\n"
+    "import pytest\n\n"
+    "@pytest.hookimpl(hookwrapper=True)\n"
+    "def pytest_sessionfinish(session, exitstatus):\n"
     "    yield\n"
+    "    workeroutput = getattr(session.config, 'workeroutput', None)\n"
+    "    if workeroutput is not None:\n"
+    "        workeroutput['leak_sweep'] = {'sweep_ran': False, 'tests_run': 1, 'red': 0}\n"
+)
+
+_DROP_RECORD_CONFTEST = (
+    "import pytest\n\n"
+    "@pytest.hookimpl(hookwrapper=True)\n"
+    "def pytest_sessionfinish(session, exitstatus):\n"
+    "    yield\n"
+    "    workeroutput = getattr(session.config, 'workeroutput', None)\n"
+    "    if workeroutput is not None:\n"
+    "        workeroutput.pop('leak_sweep', None)\n"
+)
+
+_EXIT_WITH_HELD_STORE = (
+    "import tempfile\n\n"
+    "import pytest\n\n"
+    "from tests._policy_factories import job_store\n\n"
+    "_STORE = None\n\n\n"
+    "def test_holds_then_exits():\n"
+    "    global _STORE\n"
+    "    _STORE = job_store(tempfile.mkdtemp() + '/held.db')\n"
+    "    pytest.exit('planted early exit')\n"
 )
 
 
@@ -210,14 +234,32 @@ def planted_held_store_module(directory: pathlib.Path) -> pathlib.Path:
 
 
 def planted_sweepless_session(directory: pathlib.Path) -> None:
-    """A conftest overriding the session sweep: tests run, no verdict is published."""
+    """A conftest publishing a record that claims tests ran without a sweep."""
     (directory / "conftest.py").write_text(_NO_SWEEP_CONFTEST, encoding="utf-8")
+
+
+def planted_dropped_record(directory: pathlib.Path) -> None:
+    """A conftest dropping the worker's published record before xdist sends it."""
+    (directory / "conftest.py").write_text(_DROP_RECORD_CONFTEST, encoding="utf-8")
+
+
+def planted_early_exit_module(directory: pathlib.Path) -> pathlib.Path:
+    """A module holding a store open, then exiting the session mid-run."""
+    package = directory / "tests"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    module = package / "test_held_then_exit.py"
+    module.write_text(_EXIT_WITH_HELD_STORE, encoding="utf-8")
+    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
+    return module
 
 
 __all__ = [
     "LEAK_VERDICT",
     "PER_TEST_VERDICT",
     "planted_app_owned_leftover",
+    "planted_dropped_record",
+    "planted_early_exit_module",
     "planted_fixture_leak_module",
     "planted_held_store_module",
     "planted_leak_module",

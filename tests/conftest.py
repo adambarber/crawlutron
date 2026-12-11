@@ -238,7 +238,6 @@ def _per_worker_leak_sweep(request):
 
     verdict = open_at_teardown()
     request.config.stash[_SWEEP_VERDICT] = verdict
-    assert not verdict.red, verdict.message()
 
 
 @pytest.fixture(autouse=True)
