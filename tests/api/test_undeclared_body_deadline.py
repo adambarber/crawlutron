@@ -120,6 +120,33 @@ async def test_undeclared_dribbler_meets_the_aggregate_budget(monkeypatch):
     assert delivered == 1, "the aggregate fired before the dribbler completed"
 
 
+async def test_undeclared_read_past_the_total_is_reclassified_from_the_wait(monkeypatch):
+    """A clock jump past the total is the aggregate's, reclassified from the wait.
+
+    Kills mutant: classify every timeout as a stall -- the negative window then
+    answers 408 instead of the aggregate 413.
+    """
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+    delivered = 0
+
+    async def receive():
+        nonlocal delivered
+        delivered += 1
+        return {"type": "http.request", "body": b"x", "more_body": delivered < 3}
+
+    async def call_next(request):
+        timeline.advance(300.0)  # the clock jumps past the total before any read
+        return await _drain_to_end(request)
+
+    response = await _run_undeclared(receive, call_next, clock=timeline)
+
+    assert response.status_code == 413, response.status_code
+    envelope = json.loads(bytes(response.body))
+    assert envelope["code"] == "request_body_deadline", envelope
+    assert delivered == 0, "the expired budget must refuse before the read"
+
+
 async def test_declared_stalled_receive_is_a_named_refusal(monkeypatch):
     """A stalled receive on the declared path names the stall - baseline."""
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)

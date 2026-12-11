@@ -99,8 +99,6 @@ def _make_deadline_receive(original_receive: Receive, *, clock: Callable[[], flo
         if terminated:
             return _disconnect()
         remaining = total - read_clock()
-        if remaining <= 0:
-            raise _BodyBudgetExhausted
         window = min(BODY_DEADLINE_SECONDS, remaining)
         try:
             message = await asyncio.wait_for(original_receive(), window)
