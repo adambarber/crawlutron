@@ -60,7 +60,7 @@ commit is the gate working: fix the finding, never pass `--no-verify`.
 
 ### Coverage floor
 
-The CI coverage job enforces a 90% overall floor and the per-package floors;
+The CI coverage job enforces a 96.2% overall floor and the per-package floors;
 a breach fails the Required quality gate. Both floor values come from the single
 measured artifact `coverage-floors.json`; package roots are derived from the uv
 workspace members. Floors ratchet UP only — a raise belongs in the same commit as

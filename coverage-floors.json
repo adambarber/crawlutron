@@ -1,28 +1,45 @@
 {
-  "overall_floor": 90.0,
-  "seeded_from": "authoritative pre-push coverage run 2026-11-24 (11527 passed, 95% overall); apps/cli seeded from the 2026-12-01 run that moved the CLI into apps/cli (89.12%); apps/service seeded from the 2026-12-01 run that made it a real wheel (100.00%); apps/mcp seeded from the #1543 Wave 3 run that made the MCP app a real wheel (99.30%)",
+  "overall_floor": 96.2,
+  "seeded_from": {
+    "run": "48698764857 (CI) and local battery 96.2314% overall",
+    "date": "2026-12-11",
+    "head": "c77f14f1",
+    "rule": "each pin = floor(min(artifact, local)*10)/10",
+    "packages": {
+      "apps/cli": "2026-12-01 run (CLI moved into apps/cli)",
+      "apps/mcp": "#1543 Wave 3 run (MCP app became a real wheel)",
+      "apps/service": "2026-12-01 run (service became a real wheel)",
+      "packages/core": "run 48698764857 (CI)",
+      "packages/crawlutron-admit": "run 48698764857 (CI)",
+      "packages/extract": "run 48698764857 (CI)",
+      "packages/mcp": "run 48698764857 (CI)",
+      "packages/rest": "run 48698764857 (CI)",
+      "packages/safe-url": "run 48698764857 (CI)",
+      "packages/sdk": "run 48698764857 (CI)"
+    }
+  },
   "measured": {
-    "apps/cli": 89.1228,
-    "apps/mcp": 99.3007,
+    "apps/cli": 98.2964,
+    "apps/mcp": 99.435,
     "apps/service": 100.0,
-    "packages/core": 95.2063,
-    "packages/crawlutron-admit": 95.5727,
-    "packages/extract": 92.5517,
-    "packages/mcp": 96.0894,
-    "packages/rest": 95.8132,
-    "packages/safe-url": 94.7883,
-    "packages/sdk": 92.8082
+    "packages/core": 96.0274,
+    "packages/crawlutron-admit": 95.5302,
+    "packages/extract": 94.653,
+    "packages/mcp": 96.7332,
+    "packages/rest": 98.3021,
+    "packages/safe-url": 98.0952,
+    "packages/sdk": 98.4419
   },
   "package_floors": {
-    "apps/cli": 89.1,
-    "apps/mcp": 99.3,
+    "apps/cli": 98.2,
+    "apps/mcp": 99.4,
     "apps/service": 100.0,
-    "packages/core": 95.2,
+    "packages/core": 96.0,
     "packages/crawlutron-admit": 95.5,
-    "packages/extract": 92.5,
-    "packages/mcp": 96.0,
-    "packages/rest": 95.8,
-    "packages/safe-url": 94.7,
-    "packages/sdk": 92.8
+    "packages/extract": 94.6,
+    "packages/mcp": 96.7,
+    "packages/rest": 98.3,
+    "packages/safe-url": 98.0,
+    "packages/sdk": 98.4
   }
 }

@@ -552,7 +552,7 @@ the fix.
 
 **Coverage is enforced in CI, not through Codecov.** The Codecov badge is
 informational; the battery job measures the suite once, and the CI `coverage` job
-enforces a 90% overall floor plus per-package floors seeded from the measured
+enforces a 96.2% overall floor plus per-package floors seeded from the measured
 run in `coverage-floors.json`, ratcheting up only. A breach fails the Required
 quality gate; the pre-push stage checks no coverage. The safety boundary stays the
 invariant suite and the fail-closed SSRF/auth guards. See

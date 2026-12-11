@@ -10,6 +10,8 @@ import yaml
 
 from tests._walk_primitives import import_roots, member_import_names
 from tests.chokepoint_paths import REPO_ROOT
+from tests.config._model import CODECOV
+from tests.invariants._coverage_floors import OVERALL_FLOOR
 
 CONFIG = REPO_ROOT / "codecov.yml"
 _ALLOWED_CARRYFORWARD = {"flag_management", "flags"}
@@ -92,6 +94,11 @@ def test_flag_management_carries_carryforward() -> None:
 
 def test_nightly_does_not_join_the_primary_report() -> None:
     assert read()["flags"]["nightly"]["joined"] is False
+
+
+def test_patch_target_is_the_enforced_overall_floor() -> None:
+    """Patch target mirrors the floor the CI gate enforces; a stale 90% misstates it."""
+    assert CODECOV.patch.target == f"{OVERALL_FLOOR}%"
 
 
 def test_components_cover_every_derived_member() -> None:
