@@ -73,13 +73,17 @@ def test_blank_label_and_negative_quota_are_refused(tmp_path):
 
 async def test_async_twins_round_trip_off_the_loop(tmp_path):
     store = CallerKeyStore(tmp_path / "keys.db")
+    try:
+        issued = await store.aissue_key("agent-a")
 
-    issued = await store.aissue_key("agent-a")
-
-    assert await store.averify_key(issued.secret) is not None
-    assert [record.key_id for record in await store.alist_keys()] == [issued.key_id]
-    assert await store.arevoke_key(issued.key_id) is True
-    assert await store.averify_key(issued.secret) is None
+        assert await store.averify_key(issued.secret) is not None
+        assert [record.key_id for record in await store.alist_keys()] == [issued.key_id]
+        assert await store.arevoke_key(issued.key_id) is True
+        assert await store.averify_key(issued.secret) is None
+    finally:
+        # The twins run in a thread-pool worker that can outlive the test frame:
+        # an unclosed store then reads as a leak at teardown (intermittent).
+        store.close()
 
 
 def test_two_mints_carry_different_hashes(tmp_path):
