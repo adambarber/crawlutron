@@ -18,6 +18,7 @@ from .job_store_collections import (
     _admit_cached,
     _finite_priority,
     _frontier_item,
+    _FrontierPriorityRefused,
 )
 
 _logger = logging.getLogger(__name__)
@@ -53,7 +54,20 @@ def _table_row_items(
         return _stored_table_item(row["payload"])
     if collection == "visited":
         return row["url"]
-    return _stored_frontier_item(row, host_policy)
+    return _stored_frontier_table_item(row, host_policy)
+
+
+def _stored_frontier_table_item(row: sqlite3.Row, host_policy: HostPolicy) -> FrontierEntryDict | str:
+    """A stored frontier row for table truth; a refused priority keeps its raw text.
+
+    Raw text digests unlike any live entry, so the mismatch resyncs the frontier
+    from the live queue instead of crashing the save (the results branch's shape).
+    """
+    try:
+        return _stored_frontier_item(row, host_policy)
+    except _FrontierPriorityRefused as exc:
+        _logger.warning("job_store_save_corrupt", extra={"error": str(exc)})
+        return f"{row['url']!r} depth={row['depth']!r} priority={row['priority']!r}"
 
 
 def _stored_frontier_item(row: sqlite3.Row, host_policy: HostPolicy) -> FrontierEntryDict:

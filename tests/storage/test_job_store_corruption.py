@@ -107,6 +107,29 @@ def test_a_nonfinite_table_row_does_not_escape_save_and_the_table_resyncs(tmp_pa
     assert any("job_store_save_corrupt" in r.message for r in caplog.records)
 
 
+def test_a_nonfinite_frontier_row_does_not_escape_save_and_the_table_resyncs(tmp_path, caplog):
+    """Kills the mutant that drops the frontier branch of the save-side net.
+
+    The priority refusal escaped ``save()``; netted, the raw text digests unlike
+    any live entry and the mismatch resyncs the frontier from the live queue.
+    """
+    store, job = make_crawled_job_store(tmp_path, 1)
+    try:
+        with raw_job_row(store) as connection:
+            connection.execute(
+                'UPDATE "crawl_job_frontier" SET priority = ? WHERE job_id = ?',
+                ("x", job.job_id),
+            )
+        with caplog.at_level(logging.WARNING):
+            store.save(job)
+        healed = store.load(job.job_id)
+        assert healed is not None and healed.frontier == job.frontier
+    finally:
+        store.close()
+    refusal = next(r for r in caplog.records if r.getMessage() == "job_store_save_corrupt")
+    assert "priority" in refusal.__dict__["error"]
+
+
 def test_a_nonobject_result_payload_loads_none(tmp_path, caplog):
     """Kills the mutant that drops the object guard: a list row would load as history."""
     store = make_job_store(tmp_path)

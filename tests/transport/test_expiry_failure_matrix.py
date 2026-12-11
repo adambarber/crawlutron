@@ -172,40 +172,43 @@ def test_an_infinite_expiry_cookie_soft_fails_to_a_session_cookie_and_is_counted
 
 
 class _InterleavingCounts(dict[str, int]):
-    """The jar's refusal counters, widened so the read-read-write race is forced.
+    """The jar's refusal counters, widened so both first readers meet before writing.
 
-    The first reader yields before returning; under the jar lock the sibling
-    cannot arrive, so the wait times out and the counts still add up.
+    A reader rendezvouses only while the jar lock is free: under the lock the
+    sibling cannot arrive, so waiting there would deadlock the fixed code.
     """
 
-    def __init__(self, counts: dict[str, int]) -> None:
+    def __init__(self, counts: dict[str, int], lock: threading.Lock) -> None:
         super().__init__(counts)
-        self._guard = threading.Lock()
-        self._arrivals = 0
-        self._sibling_read = threading.Event()
+        self._lock = lock
+        self._rendezvous = threading.Barrier(2)
+        self._thread = threading.local()
+        self._armed = True
+
+    def disarm(self) -> None:
+        self._armed = False
 
     def __getitem__(self, key: str) -> int:
         value = dict.__getitem__(self, key)
-        with self._guard:
-            self._arrivals += 1
-            first = self._arrivals == 1
-        if first:
-            self._sibling_read.wait(timeout=0.5)
-        else:
-            self._sibling_read.set()
+        first = not getattr(self._thread, "read", False)
+        self._thread.read = True
+        if first and self._armed and not self._lock.locked():
+            self._rendezvous.wait()
         return value
 
 
 def test_two_threads_counting_one_refusal_lose_nothing(tmp_path) -> None:
     """Kills the mutant that increments the counters outside the jar lock."""
     with _jar_holding(tmp_path, math.inf) as jar:
-        jar.rejected_records = _InterleavingCounts(jar.rejected_records)
+        counts = _InterleavingCounts(jar.rejected_records, jar._deleted_lock)
+        jar.rejected_records = counts
         url = canonical("http://a.example/")
         threads = [threading.Thread(target=jar.cookie_header_for, args=(url,)) for _ in range(2)]
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join()
+        counts.disarm()
         assert jar.rejected_records["expiry"] == 2
 
 
