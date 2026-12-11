@@ -941,6 +941,7 @@ graph LR
     storage_watch_store --> models_webhook_target
     storage_watch_store --> storage_coordination_store
     storage_watch_store --> storage_ids
+    storage_watch_store --> storage_job_store_lease
     storage_watch_store --> storage_safe_db
     storage_watch_store --> vocabulary_taxonomy
     storage_watch_store --> normalized_url

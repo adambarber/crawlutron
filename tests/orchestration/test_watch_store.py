@@ -4,6 +4,9 @@ Every clock in here is injected: the store takes ``now`` on every mutating
 call, so no test (and no production path) depends on wall time.
 """
 
+import logging
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 
 import pytest
@@ -366,6 +369,34 @@ def test_claim_due_caps_at_one_sweep_tick(watch_store):
     # Nothing left to claim.
     third = watch_store.claim_due(due_now, "sweeper-c", claim_seconds=300.0)
     assert third == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "reclaimed", "warned"),
+    [
+        (float("inf"), True, True),
+        (float("-inf"), True, False),
+        (float("nan"), True, False),
+        ("not-a-time", True, False),
+        (NOW + INTERVAL, False, False),
+    ],
+    ids=["inf", "-inf", "nan", "text", "fresh"],
+)
+def test_an_undatable_claim_stamp_never_wedges_the_row(watch_store, caplog, raw, reclaimed, warned):
+    """SQL sorts infinity and text after every date, so the claim door judges the stamp in Python."""
+    state = register(watch_store)
+    assert watch_store.claim_due(NOW + INTERVAL, "sweeper-a", claim_seconds=300.0)
+    with closing(sqlite3.connect(watch_store.db_path)) as connection:
+        connection.execute("UPDATE watches SET claimed_at = ? WHERE watch_id = ?", (raw, state.watch_id))
+        connection.commit()
+
+    with caplog.at_level(logging.WARNING):
+        second = watch_store.claim_due(NOW + INTERVAL + 1, "sweeper-b", claim_seconds=300.0)
+
+    assert [row.watch_id for row in second] == ([state.watch_id] if reclaimed else [])
+    assert [r.getMessage() for r in caplog.records if r.getMessage() == "persisted_numeric_corrupt"] == (
+        ["persisted_numeric_corrupt"] if warned else []
+    )
 
 
 def test_sweep_batch_size_is_independent_of_max_batch_size(watch_store, monkeypatch):
