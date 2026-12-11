@@ -54,6 +54,9 @@ jobs:
           # No marker deselection: nightly is where the rows no other workflow
           # runs (browser, slow, real_pbkdf2) share one suite.
           marker: all
+          # loadgroup, not worksteal: the docker topology rows carry one
+          # xdist_group (one compose stack), which only loadgroup pins to one worker.
+          dist: loadgroup
 
       - name: Upload coverage data artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

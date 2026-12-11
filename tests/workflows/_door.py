@@ -50,6 +50,7 @@ def door_calls(
     shard: str = "",
     splits: str = "",
     collect_out: str = "",
+    dist: str = "",
     browser: bool = False,
 ) -> list[list[str]]:
     """Every pytest invocation the door's Run pytest step makes, from a stub that logs its argv."""
@@ -58,10 +59,11 @@ def door_calls(
     steps = document["runs"]["steps"]
     step = next(step for step in steps if isinstance(step, dict) and step.get("name") == "Run pytest")
     log = tmp_path / "calls.log"
+    log.unlink(missing_ok=True)
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(exist_ok=True)
     python = tmp_path / ".venv" / "bin" / "python"
-    python.parent.mkdir(parents=True)
+    python.parent.mkdir(parents=True, exist_ok=True)
     log_line = f'printf "ARG:%s\\n" "$@" >> "{log}"\nprintf "END\\n" >> "{log}"\n'
     python.write_text(f"#!/bin/sh\n{log_line}", encoding="utf-8")
     python.chmod(0o755)
@@ -78,6 +80,7 @@ def door_calls(
         "SHARD": shard,
         "SPLITS": splits,
         "COLLECT_OUT": collect_out,
+        "DIST": dist,
     }
     script = str(step["run"]).replace("${{ github.job }}", "battery")
     completed = run_cmd([require_executable(BASH), "-e", "-c", script], cwd=tmp_path, env=env)

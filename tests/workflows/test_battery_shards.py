@@ -223,6 +223,14 @@ def test_collect_and_run_carry_the_same_marker_under_all(tmp_path: Path) -> None
     assert {marker_of(call) for call in calls} == {""}
 
 
+def test_the_door_forwards_a_dist_mode(tmp_path: Path) -> None:
+    """Nightly asks for loadgroup so the docker rows with one xdist_group share a worker."""
+    calls = door_calls(tmp_path, dist="loadgroup")
+    assert calls
+    assert all("--dist" in call and call[call.index("--dist") + 1] == "loadgroup" for call in calls)
+    assert all("--dist" not in call for call in door_calls(tmp_path))
+
+
 def test_the_door_passes_the_shard_it_was_given(tmp_path: Path) -> None:
     """Shard 3 is the decoy: a hardcoded --group 1 survives the shard-1 row above."""
     run = door_calls(tmp_path, shard="3", splits="4", collect_out="collected-ids.txt")[-1]

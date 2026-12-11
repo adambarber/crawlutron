@@ -19,6 +19,10 @@ inputs:
     description: "total battery shards, supplied by the matrix size"
     required: false
     default: ""
+  dist:
+    description: "xdist distribution mode override (empty keeps pytest.ini's default)"
+    required: false
+    default: ""
   collect_out:
     description: "write the selected node ids here before running (shard 1 only)"
     required: false
@@ -70,6 +74,7 @@ runs:
         SHARD: ${{ inputs.shard }}
         SPLITS: ${{ inputs.splits }}
         COLLECT_OUT: ${{ inputs.collect_out }}
+        DIST: ${{ inputs.dist }}
       run: |
         set -euo pipefail
         # `all` means no marker selection: -m "" matches every test AND overrides
@@ -82,6 +87,9 @@ runs:
           .venv/bin/python -m pytest -m "$MARKER" --collect-only -q > "$COLLECT_OUT"
         fi
         set --
+        # A caller that needs xdist_group pinning asks for loadgroup; the command
+        # line wins over pytest.ini's --dist in addopts.
+        if [ -n "$DIST" ]; then set -- --dist "$DIST"; fi
         suffix=""
         if [ -n "$SHARD" ]; then
           # least_duration is the only order-independent algorithm (the default

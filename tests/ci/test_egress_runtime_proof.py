@@ -16,6 +16,10 @@ import pytest
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 
+# One compose stack for the whole module: nightly runs --dist loadgroup, which
+# pins this group to a single worker (under worksteal up to seven ran at once).
+_SERIALIZED = pytest.mark.xdist_group(name="egress-topology")
+
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 TEST_COMPOSE_FILE = REPO_ROOT / "docker-compose.test.yml"
 
@@ -352,6 +356,7 @@ def crawled_origin(egress_stack) -> CrawlArtifact:
 
 
 @pytest.mark.slow
+@_SERIALIZED
 def test_direct_app_to_origin_fails(egress_stack) -> None:
     """Direct app→origin must fail (no direct network path)."""
     project_name = egress_stack
@@ -365,6 +370,7 @@ def test_direct_app_to_origin_fails(egress_stack) -> None:
 
 
 @pytest.mark.slow
+@_SERIALIZED
 def test_app_via_proxy_to_origin_succeeds(crawled_origin: CrawlArtifact) -> None:
     """App→proxy→origin succeeds using production proxy configuration via crawl API.
     Asserts: isolated origin content reached through the proxy (success marker present).
@@ -382,6 +388,7 @@ def test_app_via_proxy_to_origin_succeeds(crawled_origin: CrawlArtifact) -> None
 
 
 @pytest.mark.slow
+@_SERIALIZED
 def test_logical_host_header_preserved(crawled_origin: CrawlArtifact) -> None:
     """Logical URL/Host identity preserved through proxy via production crawl API.
     Asserts: the origin-observed Host header matches the logical hostname.
@@ -401,6 +408,7 @@ def test_logical_host_header_preserved(crawled_origin: CrawlArtifact) -> None:
 
 
 @pytest.mark.slow
+@_SERIALIZED
 def test_loopback_only_published_port(egress_stack) -> None:
     """Only the ingress relay publishes a loopback host port; the app publishes none."""
     project_name = egress_stack
@@ -416,6 +424,7 @@ def test_loopback_only_published_port(egress_stack) -> None:
 
 
 @pytest.mark.slow
+@_SERIALIZED
 def test_host_loopback_health_via_ingress(egress_stack) -> None:
     """A real host loopback GET reaches the internal app through the relay."""
     host_port = _host_port_for(egress_stack, "api-ingress")
@@ -427,6 +436,7 @@ def test_host_loopback_health_via_ingress(egress_stack) -> None:
 
 
 @pytest.mark.slow
+@_SERIALIZED
 def test_compose_config_parses(egress_stack) -> None:
     """Contract test: the generated Compose argv parses through `config --quiet`."""
     project_name = egress_stack
@@ -438,6 +448,7 @@ def test_compose_config_parses(egress_stack) -> None:
 
 
 @pytest.mark.slow
+@_SERIALIZED
 def test_network_topology(egress_stack) -> None:
     """Verify network topology: app internal only, proxy dual-homed, origin egress only."""
     project_name = egress_stack
