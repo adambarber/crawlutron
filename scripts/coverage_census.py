@@ -24,7 +24,7 @@ COVERAGE_ARTIFACT_PREFIX = "coverage-data-"
 BATTERY_ARTIFACT = "coverage-data-battery-*"
 #: The download guards ci.yml uses today, matched exactly: a reworded guard is unknown.
 UNCONDITIONAL = "${{ always() }}"
-REAL_PBKDF2_GUARD = "${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}"
+REAL_PBKDF2_GUARD = "${{ always() && needs.real-pbkdf2.result != 'skipped' }}"
 TEST_BROWSER_GUARD = "${{ always() && needs.test-browser.result != 'skipped' }}"
 #: Coverage artifact -> the job name in COVERAGE_FILE, from the run-tests door
 #: (``.coverage.${{ github.job }}$suffix``; the battery suffix is its shard).
@@ -116,7 +116,7 @@ def _admits(guard: str, decisions: Mapping[str, str]) -> bool | None:
     if guard == UNCONDITIONAL:
         return True
     if guard == REAL_PBKDF2_GUARD:
-        return decisions["real-pbkdf2"] == "true"
+        return decisions["real-pbkdf2"] != "skipped"
     if guard == TEST_BROWSER_GUARD:
         return decisions["test-browser"] != "skipped"
     return None
@@ -170,7 +170,7 @@ def present_files(root: Path) -> tuple[str, ...]:
 def main(argv: Sequence[str] | None = None) -> int:
     """Census the downloaded data: exit 1 with every refusal, 0 only on the exact promise."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
-    parser.add_argument("--real-pbkdf2", default="false", help="needs.changes.outputs.real-pbkdf2")
+    parser.add_argument("--real-pbkdf2", default="skipped", help="needs.real-pbkdf2.result")
     parser.add_argument("--test-browser", default="skipped", help="needs.test-browser.result")
     parser.add_argument("--data-dir", type=Path, default=REPO_ROOT, help="where the downloads landed")
     args = parser.parse_args(argv)

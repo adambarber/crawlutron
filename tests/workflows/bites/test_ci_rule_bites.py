@@ -125,7 +125,7 @@ def _ci_coverage() -> Job:
                 update={
                     "steps": tuple(
                         step.model_copy(
-                            update={"if_": "${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}"}
+                            update={"if_": "${{ always() && needs.changes.outputs.image == 'true' }}"}
                         )
                         if step.name and str(step.name).startswith("Download real-pbkdf2")
                         else step

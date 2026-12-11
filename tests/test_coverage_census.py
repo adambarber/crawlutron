@@ -18,10 +18,10 @@ from tests._walk_primitives import read_file_text
 from tests.config._workflow_rules import DOWNLOAD_GUARDS
 
 _ALWAYS = "${{ always() }}"
-_REAL = "${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}"
+_REAL = "${{ always() && needs.real-pbkdf2.result != 'skipped' }}"
 _BROWSER = "${{ always() && needs.test-browser.result != 'skipped' }}"
-_RUNNING = {"real-pbkdf2": "true", "test-browser": "success"}
-_IDLE = {"real-pbkdf2": "false", "test-browser": "skipped"}
+_RUNNING = {"real-pbkdf2": "success", "test-browser": "success"}
+_IDLE = {"real-pbkdf2": "skipped", "test-browser": "skipped"}
 _DOWNLOADS = {
     "coverage-data-battery-*": _ALWAYS,
     "coverage-data-real-pbkdf2": _REAL,
@@ -46,7 +46,7 @@ def _main(
     names: Sequence[str],
     capsys: pytest.CaptureFixture[str],
     *,
-    real_pbkdf2: str = "true",
+    real_pbkdf2: str = "success",
     test_browser: str = "success",
 ) -> tuple[int, str, str]:
     """Run the door over a planted data dir and the live ci.yml; return status and streams."""
@@ -113,13 +113,13 @@ def test_a_count_preserving_swap_still_reds() -> None:
 
 def test_an_unknown_guard_is_refused_by_name() -> None:
     """The ci_floor collision: a reworded guard refuses, naming the string it cannot read."""
-    guard = "${{ always() && needs.real-pbkdf2.result != 'skipped' }}"
-    promised, refusals = _promised({**_DOWNLOADS, "coverage-data-real-pbkdf2": guard})
-    assert promised == (*_BATTERY, ".coverage.test-browser")
+    guard = "${{ always() && needs.test-browser.result == 'success' }}"
+    promised, refusals = _promised({**_DOWNLOADS, "coverage-data-test-browser": guard})
+    assert promised == (*_BATTERY, ".coverage.real-pbkdf2")
     assert len(refusals) == 1
     assert "unknown guard" in refusals[0]
     assert guard in refusals[0]
-    assert "coverage-data-real-pbkdf2" in refusals[0]
+    assert "coverage-data-test-browser" in refusals[0]
 
 
 def test_an_unknown_coverage_artifact_is_refused_by_name() -> None:
@@ -236,7 +236,7 @@ def test_the_vocabulary_decides_every_declared_guard() -> None:
     _promised_names, refusals = coverage_census.promised_files(
         coverage_census.coverage_downloads(coverage_census.read_document()),
         ("1",),
-        {"real-pbkdf2": "true", "test-browser": "success"},
+        {"real-pbkdf2": "success", "test-browser": "success"},
     )
     assert refusals == []
 
@@ -270,7 +270,7 @@ def test_the_module_entry_point_exits_with_the_verdict(
     argv = [
         "coverage_census",
         "--real-pbkdf2",
-        "true",
+        "success",
         "--test-browser",
         "success",
         "--data-dir",
@@ -300,11 +300,11 @@ def test_main_refuses_a_reworded_guard(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A ci.yml reworded under the census refuses by name, not by traceback."""
-    guard = "${{ always() && needs.real-pbkdf2.result != 'skipped' }}"
+    guard = "${{ always() && needs.test-browser.result == 'success' }}"
     source = read_file_text(coverage_census.CI_WORKFLOW)
-    assert _REAL in source
+    assert _BROWSER in source
     reworded = tmp_path / "ci.yml"
-    reworded.write_text(source.replace(_REAL, guard), encoding="utf-8")
+    reworded.write_text(source.replace(_BROWSER, guard), encoding="utf-8")
     monkeypatch.setattr(coverage_census, "CI_WORKFLOW", reworded)
     status, _out, err = _main(tmp_path, _COMPLETE, capsys)
     assert status == 1

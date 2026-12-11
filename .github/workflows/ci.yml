@@ -402,7 +402,7 @@ jobs:
       - name: Census the downloaded coverage data
         if: ${{ !cancelled() }}
         env:
-          REAL_PBKDF2: ${{ needs.changes.outputs.real-pbkdf2 }}
+          REAL_PBKDF2: ${{ needs.real-pbkdf2.result }}
           TEST_BROWSER: ${{ needs.test-browser.result }}
         run: >-
           .venv/bin/python -m scripts.coverage_census
