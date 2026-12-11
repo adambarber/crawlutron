@@ -238,7 +238,10 @@ class MetricsStore:
         return self._counters
 
     async def bind_counters(self, counters: CoordinationCounters) -> None:
-        """Attach shared storage mid-life: carry local counters over, retire the displaced store."""
+        """Attach shared storage mid-life: carry local counters over, flush the displaced store.
+
+        The swap is not a teardown: the displaced store's close belongs to its owner.
+        """
         with self._write_lock:
             previous = self._counters
             if previous is None:
@@ -256,8 +259,6 @@ class MetricsStore:
                     if self._counters is counters:
                         self._counters = previous
                 raise
-            if self._counters is not previous:
-                previous.close()
         elif carried:
             await counters.a_add_many(carried)
 
@@ -310,14 +311,14 @@ def get_metrics() -> MetricsStore:
 
 
 def unbind_metric_counters() -> None:
-    """Close, flushing the batch, then detach even when the flush raises.
+    """Close the bound counters under the write lock, then detach.
 
-    A failed close already released the connection, so a bound store could never
-    commit the retry the binding was kept for.
+    The check, detach and close are one critical section, so a concurrent
+    rebind is serialized behind it; a raise still leaves the binding detached.
     """
-    counters = metrics.counters
-    if counters is not None:
-        try:
-            counters.close()
-        finally:
-            metrics._counters = None
+    with metrics._write_lock:
+        counters = metrics._counters
+        if counters is None:
+            return
+        metrics._counters = None
+        counters.close()

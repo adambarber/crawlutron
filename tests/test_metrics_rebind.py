@@ -1,7 +1,7 @@
-"""Rebinding a MetricsStore retires the displaced counters store (#1939).
+"""Rebinding a MetricsStore flushes the displaced counters store, never closes it (#1939).
 
-The flush runs off the loop before the close, the close stands down when the
-store was reclaimed, and a failed flush hands the binding back.
+The swap is not a teardown: the close belongs to the store's owner, so a reader
+mid-await, a store shared with another metric, and a lost restore race all survive.
 """
 
 from __future__ import annotations
@@ -13,26 +13,22 @@ from pathlib import Path
 
 import pytest
 
+from crawlutron.runtime import metrics as runtime_metrics
 from crawlutron.runtime.metrics import MetricsStore
 from crawlutron.storage.coordination_counters import CoordinationCounters
-from crawlutron.storage.safe_db import StoreClosed
 from tests._clocks import await_until
 
 
 class _FlushOrder(CoordinationCounters):
-    """Records the order and thread of every flush and close."""
+    """Records the thread of every flush, so the off-loop claim is observable."""
 
     def __init__(self, path: str | Path) -> None:
         super().__init__(path)
-        self.events: list[tuple[str, int]] = []
+        self.flush_idents: list[int] = []
 
     def flush(self) -> None:
-        self.events.append(("flush", threading.get_ident()))
+        self.flush_idents.append(threading.get_ident())
         super().flush()
-
-    def close(self) -> None:
-        self.events.append(("close", threading.get_ident()))
-        super().close()
 
 
 class _ParkedFlush(CoordinationCounters):
@@ -62,86 +58,6 @@ class _RaisingFlush(CoordinationCounters):
         super().flush()
 
 
-async def test_a_rebind_flushes_the_displaced_store_off_the_loop_before_closing_it(tmp_path):
-    """The displaced batch commits on the store executor first, then the store closes:
-    closing first would flush it synchronously on the event loop instead."""
-    loop_ident = threading.get_ident()
-    displaced = _FlushOrder(tmp_path / "displaced.db")
-    displaced.add_pending("requests_total", 3.0)
-    store = MetricsStore(counters=displaced)
-    replacement = CoordinationCounters(tmp_path / "replacement.db")
-    try:
-        await store.bind_counters(replacement)
-
-        assert store.counters is replacement
-        assert displaced.events, "the displaced store was neither flushed nor closed"
-        first_event, first_ident = displaced.events[0]
-        assert first_event == "flush", f"the displaced store closed before its flush: {displaced.events}"
-        assert first_ident != loop_ident, "the displaced flush ran on the event loop"
-        assert any(name == "close" for name, _ in displaced.events), displaced.events
-        with pytest.raises(StoreClosed, match="closed database"):
-            await displaced.asnapshot()
-        reopened = CoordinationCounters(tmp_path / "displaced.db")
-        try:
-            assert await reopened.aget("requests_total") == 3.0
-        finally:
-            reopened.close()
-    finally:
-        displaced.close()
-        replacement.close()
-
-
-async def test_a_rebind_back_leaves_the_reclaimed_store_open(tmp_path):
-    """Two callers rebinding one metric: the second reclaims the store the first is
-    still flushing, so the first's close must see it current again and stand down."""
-    first = _ParkedFlush(tmp_path / "first.db")
-    second = CoordinationCounters(tmp_path / "second.db")
-    store = MetricsStore(counters=first)
-    errors: list[BaseException] = []
-
-    def rebind() -> None:
-        try:
-            asyncio.run(store.bind_counters(second))
-        except Exception as exc:  # the failure IS the result
-            errors.append(exc)
-
-    thread = threading.Thread(target=rebind)
-    try:
-        thread.start()
-        await await_until(first.entered.is_set, "the displaced flush never parked")
-        await store.bind_counters(first)  # the second caller reclaims the store being flushed
-        first.release.set()
-        thread.join(timeout=30)
-
-        assert not thread.is_alive()
-        assert not errors, errors
-        assert store.counters is first
-        assert await first.aget("requests_total") == 0.0  # StoreClosed if the first caller closed it
-        with pytest.raises(StoreClosed, match="closed database"):
-            await second.asnapshot()
-    finally:
-        first.release.set()
-        first.close()
-        second.close()
-
-
-async def test_a_failed_displaced_flush_propagates_and_keeps_the_batch(tmp_path):
-    """A commit failure in the displaced flush reaches the caller, and the batch
-    stays pending in the displaced store for the teardown retry instead of vanishing."""
-    displaced = _RaisingFlush(tmp_path / "displaced.db")
-    displaced.add_pending("requests_total", 3.0)
-    store = MetricsStore(counters=displaced)
-    replacement = CoordinationCounters(tmp_path / "replacement.db")
-    try:
-        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
-            await store.bind_counters(replacement)
-        assert displaced.has_pending()
-    finally:
-        displaced.armed = False
-        displaced.close()
-        replacement.close()
-
-
 class _ParkedFailure(CoordinationCounters):
     """Parks the next flush, then raises once released: the restore's race window."""
 
@@ -159,6 +75,168 @@ class _ParkedFailure(CoordinationCounters):
             return
         self.armed = False
         raise sqlite3.OperationalError("database is locked")
+
+
+class _ParkedSnapshot(CoordinationCounters):
+    """Parks the next snapshot until released, exposing the in-flight reader."""
+
+    def __init__(self, path: str | Path) -> None:
+        super().__init__(path)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def snapshot(self) -> dict[str, float]:
+        self.entered.set()
+        assert self.release.wait(timeout=5), "the parked snapshot was never released"
+        return super().snapshot()
+
+
+class _ParkedClose(CoordinationCounters):
+    """Parks the next close until released, exposing the teardown's critical section."""
+
+    def __init__(self, path: str | Path) -> None:
+        super().__init__(path)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.closes = 0
+
+    def close(self) -> None:
+        self.closes += 1
+        self.entered.set()
+        assert self.release.wait(timeout=5), "the parked close was never released"
+        super().close()
+
+
+def _bind_in_thread(
+    store: MetricsStore, counters: CoordinationCounters, errors: list[BaseException]
+) -> threading.Thread:
+    """Bind ``counters`` on its own event loop, recording any failure instead of losing it."""
+
+    def rebind() -> None:
+        try:
+            asyncio.run(store.bind_counters(counters))
+        except Exception as exc:  # the failure IS the result
+            errors.append(exc)
+
+    return threading.Thread(target=rebind)
+
+
+def _join(thread: threading.Thread) -> None:
+    """Join inside a hang guard: a parked event never released fails here by name."""
+    thread.join(timeout=30)
+    assert not thread.is_alive(), "the thread never finished: a parked event was not released"
+
+
+async def test_a_rebind_flushes_the_displaced_store_off_the_loop_without_closing_it(tmp_path):
+    """The displaced batch commits on the store executor and the store stays open:
+    the close is its owner's act, not the swap's (kills the close-on-swap mutant)."""
+    loop_ident = threading.get_ident()
+    displaced = _FlushOrder(tmp_path / "displaced.db")
+    displaced.add_pending("requests_total", 3.0)
+    store = MetricsStore(counters=displaced)
+    replacement = CoordinationCounters(tmp_path / "replacement.db")
+    try:
+        await store.bind_counters(replacement)
+
+        assert store.counters is replacement
+        assert displaced.flush_idents, "the displaced store was never flushed"
+        assert all(ident != loop_ident for ident in displaced.flush_idents), "the flush ran on the event loop"
+        assert await displaced.aget("requests_total") == 3.0, "the swap closed the displaced store"
+    finally:
+        displaced.close()
+        replacement.close()
+
+
+async def test_a_rebind_leaves_an_in_flight_reader_unclosed(tmp_path):
+    """A snapshot awaiting the displaced store completes on it: the swap closes
+    nothing mid-await (kills the close-on-swap mutant)."""
+    displaced = _ParkedSnapshot(tmp_path / "displaced.db")
+    displaced.add_pending("crawl_requests_total", 3.0)
+    store = MetricsStore(counters=displaced)
+    replacement = CoordinationCounters(tmp_path / "replacement.db")
+    results = []
+    errors: list[BaseException] = []
+
+    def read() -> None:
+        try:
+            results.append(asyncio.run(store.snapshot()))
+        except Exception as exc:  # the failure IS the result
+            errors.append(exc)
+
+    thread = threading.Thread(target=read)
+    try:
+        thread.start()
+        await await_until(displaced.entered.is_set, "the reader never parked")
+        await store.bind_counters(replacement)
+        displaced.release.set()
+        _join(thread)
+        assert not errors, errors
+        assert results[0].crawl_requests_total == 3.0
+    finally:
+        displaced.release.set()
+        displaced.close()
+        replacement.close()
+
+
+async def test_a_rebind_never_closes_a_store_shared_with_another_metric(tmp_path):
+    """Two MetricsStores can hold one counters store: rebinding one must not close
+    it for the other (kills the exclusive-ownership assumption)."""
+    shared = CoordinationCounters(tmp_path / "shared.db")
+    peer = MetricsStore(counters=shared)
+    store = MetricsStore(counters=shared)
+    replacement = CoordinationCounters(tmp_path / "replacement.db")
+    try:
+        await store.bind_counters(replacement)
+
+        assert await shared.aget("requests_total") == 0.0
+        assert (await peer.snapshot()).crawl_requests_total == 0.0
+    finally:
+        shared.close()
+        replacement.close()
+
+
+async def test_a_rebind_back_reclaims_the_store_being_flushed(tmp_path):
+    """Two callers rebinding one metric: the second reclaims the store the first is
+    flushing, and neither caller closes it (kills the close-after-check mutant)."""
+    first = _ParkedFlush(tmp_path / "first.db")
+    second = CoordinationCounters(tmp_path / "second.db")
+    store = MetricsStore(counters=first)
+    errors: list[BaseException] = []
+    thread = _bind_in_thread(store, second, errors)
+    try:
+        thread.start()
+        await await_until(first.entered.is_set, "the displaced flush never parked")
+        await store.bind_counters(first)  # the second caller reclaims the store being flushed
+        first.release.set()
+        _join(thread)
+
+        assert not errors, errors
+        assert store.counters is first
+        assert await first.aget("requests_total") == 0.0
+        assert await second.aget("requests_total") == 0.0, "the swap closed the reclaimed-away store"
+    finally:
+        first.release.set()
+        first.close()
+        second.close()
+
+
+async def test_a_failed_displaced_flush_propagates_and_keeps_the_batch(tmp_path):
+    """A commit failure in the displaced flush reaches the caller, restores the
+    binding, and the batch stays pending for the teardown retry instead of vanishing."""
+    displaced = _RaisingFlush(tmp_path / "displaced.db")
+    displaced.add_pending("requests_total", 3.0)
+    store = MetricsStore(counters=displaced)
+    replacement = CoordinationCounters(tmp_path / "replacement.db")
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            await store.bind_counters(replacement)
+
+        assert store.counters is displaced
+        assert displaced.has_pending()
+    finally:
+        displaced.armed = False
+        displaced.close()
+        replacement.close()
 
 
 async def test_a_failed_rebind_flush_restores_the_previous_binding(tmp_path):
@@ -182,33 +260,64 @@ async def test_a_failed_rebind_flush_restores_the_previous_binding(tmp_path):
         replacement.close()
 
 
-async def test_a_failed_flush_does_not_clobber_a_concurrent_rebind(tmp_path):
-    """The restore is identity-guarded (kills the unguarded-restore mutant): a second
-    caller rebinding during the first flush keeps its binding when the first fails."""
+async def test_a_lost_restore_leaves_the_binding_and_the_batch_with_their_owner(tmp_path):
+    """The restore is identity-guarded: a rebind landing during the failed flush keeps
+    its binding, and the displaced batch stays in the open store its owner closes
+    (kills the unguarded-restore and the close-on-failure mutants)."""
     first = _ParkedFailure(tmp_path / "first.db")
+    first.add_pending("requests_total", 3.0)
     second = CoordinationCounters(tmp_path / "second.db")
     third = CoordinationCounters(tmp_path / "third.db")
     store = MetricsStore(counters=first)
     errors: list[BaseException] = []
-
-    def rebind() -> None:
-        try:
-            asyncio.run(store.bind_counters(second))
-        except Exception as exc:  # the failure IS the result
-            errors.append(exc)
-
-    thread = threading.Thread(target=rebind)
+    thread = _bind_in_thread(store, second, errors)
     try:
         thread.start()
         await await_until(first.entered.is_set, "the displaced flush never parked")
         await store.bind_counters(third)
         first.release.set()
-        thread.join(timeout=30)
+        _join(thread)
 
-        assert not thread.is_alive()
         assert len(errors) == 1 and isinstance(errors[0], sqlite3.OperationalError), errors
         assert store.counters is third
+        assert first.has_pending(), "the lost restore dropped the displaced batch"
+        first.close()
+        reopened = CoordinationCounters(tmp_path / "first.db")
+        try:
+            assert await reopened.aget("requests_total") == 3.0
+        finally:
+            reopened.close()
     finally:
         first.release.set()
         first.close()
         third.close()
+
+
+async def test_the_teardown_close_is_one_critical_section(tmp_path):
+    """While the teardown close is parked the write lock is held, and a rebind published
+    inside that window survives: the check, detach and close cannot interleave
+    (kills the unlocked-teardown and detach-after-close mutants)."""
+    singleton = runtime_metrics.get_metrics()
+    previous = singleton.counters
+    parked = _ParkedClose(tmp_path / "parked.db")
+    replacement = CoordinationCounters(tmp_path / "replacement.db")
+    teardown = threading.Thread(target=runtime_metrics.unbind_metric_counters)
+    try:
+        await singleton.bind_counters(parked)
+        teardown.start()
+        await await_until(parked.entered.is_set, "the teardown close never parked")
+        acquired = singleton._write_lock.acquire(blocking=False)
+        if acquired:
+            singleton._write_lock.release()
+        assert not acquired, "the teardown close ran outside the write lock"
+        singleton._counters = replacement  # a rebind's publish landing inside the parked close
+        parked.release.set()
+        _join(teardown)
+
+        assert singleton.counters is replacement, "the teardown detached after its close"
+    finally:
+        parked.release.set()
+        teardown.join(timeout=30)
+        singleton._counters = previous
+        replacement.close()
+        parked.close()
