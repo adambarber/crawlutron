@@ -131,6 +131,19 @@ def test_delivery_gate_does_not_promote_a_dominant_bot_to_owner(tmp_path: Path) 
     assert named == ["49699333+dependabot[bot]@users.noreply.github.com"], completed.stdout
 
 
+@pytest.mark.parametrize("name", ["x[bot]", "X[BOT]", "  x[bot]  "], ids=["lower", "mixed-case", "padded"])
+def test_delivery_gate_excludes_a_bot_named_author(tmp_path: Path, name: str) -> None:
+    """A [bot] NAME alone marks automation, whatever its address says.
+
+    Mutant: delete the name clause of ``is_bot`` and this row adopts the address.
+    """
+    identity = ["-c", f"user.name={name}", "-c", "user.email=support@github.com"]
+    completed = _dominance_census(tmp_path, identity)
+    assert completed.returncode == 0, _HISTORY_MUTANT + f" ({name!r}): {completed.stdout}"
+    assert "0 foreign-authored" in completed.stdout, completed.stdout
+    assert not host_in_text(completed.stdout, "github.com"), completed.stdout
+
+
 def test_delivery_gate_keeps_a_human_named_owner_over_a_bot_local_part(tmp_path: Path) -> None:
     """A human name over a [bot] local part is automation: the owner must stay the human.
 

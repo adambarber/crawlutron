@@ -97,10 +97,10 @@ def _author_email() -> str | None:
 def _probe_domain(email: str) -> str | None:
     """The reserved probe domain ``email`` belongs to, or None for a real address.
 
-    A DNS FQDN may carry a trailing dot (``gate@example.invalid.``); the root label is
-    stripped so the address cannot slip the law by spelling the same domain differently.
+    A DNS FQDN may carry a trailing dot (``gate@example.invalid.``) and the hook env is
+    read verbatim, so surrounding whitespace and the root label are both stripped.
     """
-    domain = email.rsplit("@", 1)[-1].rstrip(".").lower()
+    domain = email.rsplit("@", 1)[-1].strip().rstrip(".").lower()
     return next(
         (probe for probe in _PROBE_DOMAINS if domain == probe or domain.endswith(f".{probe}")),
         None,

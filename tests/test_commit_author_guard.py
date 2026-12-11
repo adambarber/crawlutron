@@ -120,10 +120,45 @@ def test_a_probe_author_is_refused_whatever_the_subject_type(repo: Path, subject
     assert "SCHEMA LAW" not in completed.stderr
 
 
-def test_an_owner_authored_breaking_feat_still_reaches_the_schema_law(repo: Path) -> None:
-    """Ordering the author law first must not disable the schema law for the owner."""
-    completed = _commit(repo, subject="feat(policy)!: drop the wire version")
-    assert completed.returncode == 0, completed.stderr
+@pytest.mark.parametrize(
+    ("body", "expected", "marker"),
+    [
+        ('POLICY_SCHEMA_VERSION = "9"\nother = 2\n', 1, "SCHEMA LAW"),
+        ('POLICY_SCHEMA_VERSION = "10"\nother = 2\n', 0, ""),
+    ],
+    ids=["unbumped-refused", "bumped-admitted"],
+)
+def test_an_owner_authored_breaking_feat_still_reaches_the_schema_law(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    body: str,
+    expected: int,
+    marker: str,
+) -> None:
+    """Ordering the author law first must not disable the schema law for the owner.
+
+    In-process against a scratch repo, so the verdict never needs this checkout's ``.git``.
+    """
+    root = _repository(tmp_path, OWNER_EMAIL)
+    policy = root / gate._POLICY_PATH
+    policy.parent.mkdir(parents=True)
+    policy.write_text('POLICY_SCHEMA_VERSION = "9"\nother = 1\n', encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    policy.write_text(body, encoding="utf-8")
+    _git(root, "add", "-A")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", OWNER_EMAIL)
+    monkeypatch.delenv("GIT_INDEX_FILE", raising=False)
+    monkeypatch.setattr(git_files, "REPO_ROOT", root)
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text("feat(policy)!: drop the wire version\n\nCloses #1898\n", encoding="utf-8")
+    assert gate.main([str(message)]) == expected
+    err = capsys.readouterr().err
+    if marker:
+        assert marker in err
+    else:
+        assert err == ""
 
 
 @pytest.mark.parametrize(
@@ -269,3 +304,26 @@ def test_an_unreadable_identity_is_refused_not_assumed(
     err = capsys.readouterr().err
     assert "cannot be judged" in err
     assert "PROBE-AUTHOR LAW" not in err
+
+
+@pytest.mark.parametrize(
+    "email",
+    ["gate@example.invalid ", "gate@example.invalid\t", " gate@example.invalid\n"],
+    ids=["trailing-space", "trailing-tab", "surrounding"],
+)
+def test_a_whitespace_padded_probe_author_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    email: str,
+) -> None:
+    """GIT_AUTHOR_EMAIL is read verbatim, so padding must not slip the probe law.
+
+    git trims the config identity, but the hook env is inherited as-is; mutant:
+    drop the ``.strip()`` in ``_probe_domain`` and these rows admit the probe.
+    """
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", email)
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text(CITED, encoding="utf-8")
+    assert gate.main([str(message)]) == 1
+    assert "PROBE-AUTHOR LAW" in capsys.readouterr().err
