@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 
 import pytest
 
@@ -65,11 +66,25 @@ class _DeadlineSpy:
         return self._real(delay)
 
 
+class _FrozenClock:
+    """A monotonic-anchored clock that never advances: the budget is exact, not timed.
+
+    Anchored to the real clock so the elapsed-ms arithmetic the shared transport
+    module derives from ``started`` stays a sane non-negative value.
+    """
+
+    def __init__(self) -> None:
+        self._now = time.monotonic()
+
+    def __call__(self) -> float:
+        return self._now
+
+
 @pytest.mark.real_sleeps
 class TestDripFeedEndToEndDeadline:
     """A drip feeder must not hold a hop past the end-to-end deadline."""
 
-    async def _fetch(self, handler) -> FetchResult:
+    async def _fetch(self, handler, *, clock=None) -> FetchResult:
         handler_tasks: list[asyncio.Task] = []
 
         async def tracked(reader, writer):
@@ -93,7 +108,7 @@ class TestDripFeedEndToEndDeadline:
                 url=canonical(f"http://127.0.0.1:{port}/"),
                 timeout_seconds=_END_TO_END_SECONDS,
             )
-            transport = HttpxTransport()
+            transport = HttpxTransport(clock=clock) if clock is not None else HttpxTransport()
 
             async def probe():
                 return await transport.fetch(request, max_bytes=1 << 20)
@@ -109,17 +124,15 @@ class TestDripFeedEndToEndDeadline:
     async def test_drip_feed_fails_within_end_to_end_deadline(self, monkeypatch):
         """Drip stays under the read timeout; the hop still ends at the deadline.
 
-        The transport opens a wrapper carrying the caller's own budget, and the hop
-        raises instead of returning a body; an unwrapped hop records nothing.
+        The hop opens one wrapper carrying the caller's own budget and raises; the
+        frozen clock makes that budget exact, so no host speed enters the verdict.
         """
         spy = _DeadlineSpy()
         monkeypatch.setattr(httpx_transport.asyncio, "timeout", spy.timeout)
         with pytest.raises(TimeoutError):
-            await self._fetch(_drip_handler)
-        assert len(spy.budgets) == 1, f"the hop opened {len(spy.budgets)} deadlines, not one: {spy.budgets}"
-        budget = spy.budgets[0]
-        assert budget is not None and 0.4 < budget <= _END_TO_END_SECONDS, (
-            f"the hop's end-to-end deadline was not the caller's budget: {budget}"
+            await self._fetch(_drip_handler, clock=_FrozenClock())
+        assert spy.budgets == [_END_TO_END_SECONDS], (
+            f"the hop's end-to-end deadline was not exactly the caller's budget: {spy.budgets}"
         )
 
     async def test_fast_response_returns_within_deadline(self):
@@ -157,6 +170,9 @@ class TestDripFeedEndToEndDeadline:
             await await_until(lambda: lifecycle.get("parked", False), "handler parked on release")
             assert not handle.task.done(), "fetch returned while its handler was still active"
             release.set()
+            # The fetch's TimeoutError can surface before the accepted handler sees
+            # the peer close: gate on THAT task landing, never on a sibling's state.
+            await asyncio.wait_for(lifecycle["task"], _WAIT_FOR_BOUND)
             with pytest.raises(TimeoutError):
                 await handle.task
             assert lifecycle["task"].done(), "handler task left running after fetch"

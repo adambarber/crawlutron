@@ -22,6 +22,7 @@ from tests._job_drivers import _seed_job
 from tests._job_harnesses import (
     STORE_HANG_GUARD_SECONDS,
     ScriptedExecute,
+    _next_store_edge,
     _wait_status,
     make_job_store,
 )
@@ -128,8 +129,8 @@ async def _await_runner_parked(
 ) -> None:
     """Wait until the started runner is parked in the engine, then pin its claim.
 
-    A timeout on a PAUSED row with no claim is stranded (claimed then abandoned);
-    any other timeout is a row nothing ever claimed.
+    A timeout on a PAUSED row with no claim is stranded; any other is a row nothing
+    ever claimed. The claim is read from the witnessed store state, never mid-write.
     """
     try:
         await asyncio.wait_for(entered.wait(), guard)
@@ -145,7 +146,19 @@ async def _await_runner_parked(
         raise AssertionError(
             f"job {job_id} is claimed but its runner never parked: {claim} in {status}"
         ) from None
-    claim = await store.arunning_claim(job_id)
+    bus = getattr(store, "status_bus", None)
+    listener = bus.subscribe(job_id) if bus is not None else None
+    try:
+        claim = await store.arunning_claim(job_id)
+        # A claim write still in flight is not a verdict: wait for the next store
+        # edge instead of reading the row between its engine entry and its claim.
+        while claim is not None and claim[0] is None and claim[2] == JobStatus.PENDING.value:
+            assert listener is not None, "this job store has no status bus: build it with make_job_store()"
+            await _next_store_edge(store, job_id, listener)
+            claim = await store.arunning_claim(job_id)
+    finally:
+        if listener is not None:
+            listener.close()
     assert claim is not None, f"job {job_id} reached the engine with no row"
     assert claim[0] not in (None, DEAD), f"job {job_id} carries no live runner claim: {claim}"
     assert claim[1] is not None, f"job {job_id} owns the row without a claim instant: {claim}"

@@ -2,6 +2,7 @@
 
 import asyncio
 import builtins
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -63,32 +64,44 @@ def test_scale_linear_between_target_and_hard():
 
 def test_cgroup_read_cache_memoizes_within_ttl(tmp_path, monkeypatch):
     """Within the TTL the file opens once; past it the next read re-opens (#2017).
-    Mutant: a zero TTL re-opens inside the window; an infinite one never re-reads.
+
+    The cache drops through its public door, never a registry order: a stale entry
+    seeded at a shifted fake time must not survive. Mutant: a zero TTL re-opens.
     """
     p = tmp_path / "val"
     p.write_text("100")
     now = [1000.0]
     monkeypatch.setattr(cgroup_sense, "time", SimpleNamespace(monotonic=lambda: now[0]))
     real_open = builtins.open
-    opens: list[str] = []
+    opens: list[tuple[int, str]] = []
 
     def counting_open(path, *args, **kwargs):
         if str(path) == str(p):
-            opens.append(str(path))
+            opens.append((threading.get_ident(), str(path)))
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", counting_open)
-    process_state.reset_all_process_state()
+    cgroup_sense.reset_cache()
     try:
-        assert read_int(str(p)) == 100
+        # A stale entry from an earlier read, at a shifted fake time still inside
+        # the TTL: only the direct reset can drop it, so registry order is inert.
+        p.write_text("999")
+        assert read_int(str(p)) == 999
+        p.write_text("100")
+        now[0] += 0.05
+        cgroup_sense.reset_cache()
+        assert read_int(str(p)) == 100, "a pre-seeded stale entry survived the public reset door"
         p.write_text("200")
         assert read_int(str(p)) == 100
-        assert len(opens) == 1, f"the cgroup file was re-read inside its TTL: {len(opens)} opens"
+        assert len(opens) == 2, f"the cgroup file was re-read inside its TTL: {len(opens)} opens"
         now[0] += 3600.0
         assert read_int(str(p)) == 200
-        assert len(opens) == 2, "an expired cache entry was not re-read"
+        assert len(opens) == 3, "an expired cache entry was not re-read"
+        assert {thread for thread, _ in opens} == {threading.get_ident()}, (
+            f"the cgroup file was opened off the test thread: {opens}"
+        )
     finally:
-        process_state.reset_all_process_state()
+        cgroup_sense.reset_cache()
 
 
 def test_leading_memory_signal_anticipates_climb(tmp_path, monkeypatch):

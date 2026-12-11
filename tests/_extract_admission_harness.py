@@ -13,6 +13,7 @@ from crawlutron.transport import extraction_offload as offload_mod
 from safe_url.process_state import owner_has_state
 from tests._clocks import HANG_GUARD_SECONDS, await_until
 from tests._fetcher_factories import MockResponse, dispatching_transport_client
+from tests._job_harnesses import STORE_HANG_GUARD_SECONDS
 from tests._policy_factories import canonical
 
 __all__ = [
@@ -99,8 +100,12 @@ def extraction_is_quiescent() -> bool:
 
 
 async def await_extraction_quiescence(what: str) -> None:
-    """Wait for the gate's own quiescence door, not the parse count that drops before a refund."""
-    await await_until(extraction_is_quiescent, what)
+    """Wait for the gate's own quiescence door, not the parse count that drops before a refund.
+
+    The gate's Condition is the event; the bound is a wedge guard for a worker thread
+    that outlives the loop's 5 s hang guard under load, never a verdict.
+    """
+    await await_until(extraction_is_quiescent, what, guard=STORE_HANG_GUARD_SECONDS)
 
 
 async def stubborn_quiescence_wait() -> None:

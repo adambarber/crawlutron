@@ -15,8 +15,9 @@ import pytest
 from crawlutron.runtime import process_state
 from tests._assertions import accepted_crawl, poll_crawl_completion
 from tests._async_harnesses import crawl_api as _crawl_api
-from tests._clocks import await_until
+from tests._clocks import await_signalled
 from tests._fetcher_factories import make_crawl_payload
+from tests._job_harnesses import STORE_HANG_GUARD_SECONDS
 from tests.helpers.server import spawn_threaded_server
 
 # The shared client + origin + webhook-sink fixture; the alias keeps the module's
@@ -38,16 +39,19 @@ class OverlapProbeHandler(BaseHTTPRequestHandler):
 
     lock = threading.Lock()
     release = threading.Event()
+    #: Set once a page fetch is parked at the hold: the server runs in its own
+    #: thread, so this is a thread event bridged by the test, never a poll.
+    parked = threading.Event()
     active = 0
     peak = 0
-    parked = 0
 
     @classmethod
     def reset(cls):
         """Zero the counters and re-arm the hold for the next test."""
         with cls.lock:
-            cls.active = cls.peak = cls.parked = 0
+            cls.active = cls.peak = 0
         cls.release = threading.Event()
+        cls.parked = threading.Event()
 
     def do_GET(self):
         cls = type(self)
@@ -57,7 +61,7 @@ class OverlapProbeHandler(BaseHTTPRequestHandler):
         try:
             if self.path == "/":
                 with cls.lock:
-                    cls.parked += 1
+                    cls.parked.set()
                 cls.release.wait()
             self.send_response(200)
             self.end_headers()
@@ -80,10 +84,14 @@ class RecordingSlot:
         self.log: list[str] = []
         self.hold = asyncio.Event()
         self.parked = asyncio.Event()
+        #: Set exactly at the third attempt: every crawl has reached the door.
+        self.all_attempted = asyncio.Event()
         self._first = True
 
     async def acquire(self) -> bool:
         self.log.append("attempt")
+        if self.log.count("attempt") == 3:
+            self.all_attempted.set()
         await self._inner.acquire()
         self.log.append("acquired")
         if self._first:
@@ -114,9 +122,10 @@ async def test_v1_crawl_async_mode_concurrent_limit(crawl_api, monkeypatch):
     try:
         payload = make_crawl_payload(f"http://127.0.0.1:{server.server_port}/", async_mode=True)
         submitted = await asyncio.gather(*(accepted_crawl(crawl_api.client, payload) for _ in range(3)))
-        await await_until(
-            lambda: slot.parked.is_set() and slot.log.count("attempt") == 3,
-            "the first acquirer parked with all three crawls at the semaphore",
+        await await_signalled(
+            slot.all_attempted,
+            "all three crawls reached the semaphore",
+            guard=STORE_HANG_GUARD_SECONDS,
         )
         # The edge: all three are at the door, so a width-1 slot admits exactly one.
         assert slot.log.count("acquired") == 1, (
@@ -124,6 +133,9 @@ async def test_v1_crawl_async_mode_concurrent_limit(crawl_api, monkeypatch):
         )
         assert slot.log[:2] == ["attempt", "acquired"], f"observed door order {slot.log}"
         slot.hold.set()
+        # Bounded so a wedge cannot strand the worker thread in the default executor.
+        parked = await asyncio.to_thread(OverlapProbeHandler.parked.wait, STORE_HANG_GUARD_SECONDS)
+        assert parked, "the admitted crawl never reached its page fetch"
         OverlapProbeHandler.release.set()
         for body in submitted:
             request_id = str(body["request_id"])

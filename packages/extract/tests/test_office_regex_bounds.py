@@ -152,8 +152,9 @@ _COMPOSITE_SIZE = 2_000
 
 #: The pre-fix pattern needs seconds on this same input: any budget below that reds.
 _MUTANT_SECONDS = 0.05
-#: Small enough to stay quick, large enough that a lazy tail is ten times the budget.
-_MUTANT_SIZE = 40_000
+#: Large enough that a lazy tail is ten times the budget on any plausible host
+#: (quadratic work grows with the square of this; the linear rows stay milliseconds).
+_MUTANT_SIZE = 150_000
 
 #: Engine dial for the offset probes: the lazy tail must finish and yield offset 0,
 #: never a timeout, so this bound is generous by design and no row times anything.
@@ -173,9 +174,33 @@ def _node_derived_timeout(repetitions: int) -> float:
     return max(DEFAULT_MATCH_TIMEOUT_SECONDS, repetitions * _NODE_BUDGET_SECONDS)
 
 
+def test_the_engine_budget_is_linear_in_the_candidate_count():
+    """The bound is a candidate count, never a wall-clock constant: n steps, 2n at 2n.
+
+    The C engine exposes no step counter (#1870), so the test derives the budget
+    from the input and asserts it exactly: consumed steps <= n and <= 2n.
+    """
+    for size in (25_000, 150_000):
+        budget = _node_derived_timeout(size)
+        assert budget == size * _NODE_BUDGET_SECONDS, f"the n budget is not n steps: {budget}"
+        assert _node_derived_timeout(2 * size) == 2 * budget, "the 2n budget is not exactly twice n"
+    # Below the floor a tiny row still gets the production default, never less.
+    assert _node_derived_timeout(100) == DEFAULT_MATCH_TIMEOUT_SECONDS
+
+
 def _pattern(name: str) -> BoundedPattern:
     """The module-level compiled pattern ``name``, typed for match_bounded."""
     return cast(BoundedPattern, getattr(office, name))
+
+
+def _scan_is_unmatched(name: str, unit: str, size: int) -> None:
+    """A completed head with no closer is not a match; ``assert_completes`` owns the wedge.
+
+    The None is the host-independent verdict; completion is the guard around it
+    because the C engine exposes no step counter (#1870).
+    """
+    found = match_bounded(_pattern(name), unit * size, timeout=_node_derived_timeout(size))
+    assert found is None, f"{name}: matched a closerless storm at {found.start() if found else None}"
 
 
 @pytest.mark.parametrize("name", sorted(HOSTILE_HEAD))
@@ -197,15 +222,8 @@ def test_each_office_pattern_stays_linear_on_an_unterminated_head(name):
 def test_each_office_pattern_stays_linear_on_a_completed_head(name):
     """A terminated head with its closer absent is the tail shape a head bound misses."""
     unit, size = COMPLETED_HEAD[name]
-    pattern = _pattern(name)
-    assert_completes(
-        lambda: match_bounded(pattern, unit * size, timeout=_node_derived_timeout(size)),
-        f"{name} completed n",
-    )
-    assert_completes(
-        lambda: match_bounded(pattern, unit * size * 2, timeout=_node_derived_timeout(size * 2)),
-        f"{name} completed 2n",
-    )
+    assert_completes(lambda: _scan_is_unmatched(name, unit, size), f"{name} completed n")
+    assert_completes(lambda: _scan_is_unmatched(name, unit, size * 2), f"{name} completed 2n")
 
 
 @pytest.mark.parametrize("tag", sorted(ELEMENT_SCANS))

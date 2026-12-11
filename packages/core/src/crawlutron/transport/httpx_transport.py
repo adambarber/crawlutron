@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from crawlutron.safety.bounded_io import read_capped_async
@@ -33,8 +34,11 @@ class HttpxTransport:
     transport reads and caps the body, decompresses, and persists cookies.
     """
 
-    def __init__(self, settings: CrawlerSettings | None = None) -> None:
+    def __init__(
+        self, settings: CrawlerSettings | None = None, *, clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self._settings = settings
+        self._clock = clock
 
     async def fetch(self, request: FetchRequest, *, max_bytes: int) -> FetchResult:
         """Send one pinned httpx hop and return its result.
@@ -44,11 +48,11 @@ class HttpxTransport:
         """
         client = http_client_pool.get_async_http_client()
         timeout = Timeouts.for_request(request.timeout_seconds).as_httpx()
-        started = time.monotonic()
+        started = self._clock()
 
         # Hard end-to-end deadline for the whole hop: httpx's timeout is per-read
         # inactivity, so a drip feeder resets it forever without this wrapper.
-        deadline_remaining = request.timeout_seconds - (time.monotonic() - started)
+        deadline_remaining = request.timeout_seconds - (self._clock() - started)
         async with asyncio.timeout(deadline_remaining):
             async with client.stream("GET", request, timeout=timeout, follow_redirects=False) as response:
                 content_length = response.headers.get("content-length")

@@ -12,7 +12,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cache
 
-from tests._walk_primitives import canonical_tree, nodes_of, python_bearing_roots
+from scripts.git_files import run_git
+from tests._walk_primitives import nodes_of, parsed_source, python_bearing_roots
 from tests.chokepoint_paths import REPO_ROOT
 
 #: The suite's harness module: it is the thing that dispatches sleeps, not a test.
@@ -46,13 +47,54 @@ def _test_homes() -> tuple[pathlib.Path, ...]:
 
 @cache
 def test_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """One shared read-only tree per module in every test home, walked once."""
-    return tuple(
-        (path, canonical_tree(path))
-        for home in _test_homes()
-        for path in sorted(home.rglob("*.py"))
-        if "__pycache__" not in path.parts
+    """One shared read-only tree per COMMITTED module in every test home.
+
+    The worktree is shared with sibling xdist workers, so a file caught mid-write
+    would reach the parser half-written; the index is the content the run judges.
+    """
+    homes = tuple(home.relative_to(REPO_ROOT).as_posix() for home in _test_homes())
+    trees = tuple(
+        (path, parsed_source(source, str(path))) for path, source in _index_sources(_index_entries(homes))
     )
+    if not trees:
+        raise AssertionError("the timing surface enumerated no committed test modules: a vacuous pass")
+    return trees
+
+
+def _index_entries(homes: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """``(path, blob)`` for every tracked Python file under a test home."""
+    listing = run_git("ls-files", "-sz", root=REPO_ROOT)
+    if listing is None:
+        raise AssertionError("git could not enumerate the tracked tree")
+    entries: list[tuple[str, str]] = []
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, _, raw_path = record.partition(b"\t")
+        _mode, blob, _stage = meta.split()
+        name = raw_path.decode()
+        if name.endswith(".py") and any(name.startswith(f"{home}/") for home in homes):
+            entries.append((name, blob.decode()))
+    return tuple(entries)
+
+
+def _index_sources(entries: tuple[tuple[str, str], ...]) -> tuple[tuple[pathlib.Path, str], ...]:
+    """Read every entry's committed content in ONE batched git call."""
+    request = "".join(f"{blob}\n" for _, blob in entries).encode()
+    output = run_git("cat-file", "--batch", root=REPO_ROOT, input=request)
+    if output is None:
+        raise AssertionError("git could not read the index contents")
+    sources: list[tuple[pathlib.Path, str]] = []
+    position = 0
+    for name, _blob in entries:
+        newline = output.index(b"\n", position)
+        header = output[position:newline].split()
+        assert len(header) == 3 and header[1] == b"blob", f"unexpected index header for {name}: {header}"
+        size = int(header[2])
+        start = newline + 1
+        sources.append((REPO_ROOT / name, output[start : start + size].decode()))
+        position = start + size + 1
+    return tuple(sources)
 
 
 def scope(*, exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
