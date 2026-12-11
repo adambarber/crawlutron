@@ -6,6 +6,8 @@ process last wrote; an out-of-band table change was never healed.
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 from crawlutron.models.crawl_policy import CrawlPolicy
@@ -131,3 +133,87 @@ def test_load_does_not_mix_row_and_collection_generations(tmp_path, monkeypatch)
     assert loaded is not None
     mixed = loaded.stats.get("total_crawled") == 0 and len(loaded.results) == 2
     assert not mixed, "load mixed a stale row with newer collections"
+
+
+# The save-skip digest is injective: distinct content never shares an identity.
+# A non-finite float is projected (not refused) but TAGGED by type, so no collision.
+
+
+def _digest(store, payload):
+    """One persisted batch's content identity, through the store's own door."""
+    return store._accumulators._digest(payload)
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ([float("nan")], ["<non-finite: nan>"]),
+        ([float("inf")], ["<non-finite: inf>"]),
+        ([1], [True]),
+        ([1], ["1"]),
+        ([True], ["true"]),
+        (None, "null"),
+        (0, False),
+        (1.5, "1.5"),
+        ({"1": "a"}, {1: "a"}),
+    ],
+    ids=[
+        "nan-vs-its-own-text",
+        "inf-vs-its-own-text",
+        "int-vs-bool",
+        "int-vs-str",
+        "bool-vs-str",
+        "none-vs-str",
+        "zero-vs-false",
+        "float-vs-str",
+        "str-key-vs-int-key",
+    ],
+)
+def test_distinct_content_never_shares_a_digest(tmp_path, left, right):
+    store = store_on(tmp_path / "jobs.db")
+    try:
+        assert _digest(store, left) != _digest(store, right)
+    finally:
+        store._conn.close()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [{"url": "https://example.test/", "status": "success", "depth": 2}],
+        {"a": [1, 2.5, None, True], "b": {"c": "d"}},
+        [float("inf"), float("-inf"), -0.0, 1e308],
+    ],
+    ids=["result-row", "nested", "non-finite-floats"],
+)
+def test_equal_structures_share_a_digest(tmp_path, payload):
+    store = store_on(tmp_path / "jobs.db")
+    try:
+        clone = copy.deepcopy(payload)
+        assert _digest(store, payload) == _digest(store, clone)
+    finally:
+        store._conn.close()
+
+
+def test_a_nan_value_digests_the_same_every_time(tmp_path):
+    """nan != nan, so a bare projection would never match itself: the tag must."""
+    store = store_on(tmp_path / "jobs.db")
+    try:
+        assert _digest(store, [float("nan")]) == _digest(store, [float("nan")])
+    finally:
+        store._conn.close()
+
+
+def test_a_job_holding_a_corrupt_result_resaves_instead_of_skipping(tmp_path):
+    """The end-to-end bite: a corrupt payload must not be skipped as unchanged."""
+    store = store_on(tmp_path / "jobs.db")
+    try:
+        job = store.create("https://example.test/", CrawlPolicy())
+        job.results.append({"url": "https://example.test/a", "status": "success"})
+        store.save(job)
+        before = _digest(store, job.results)
+        job.results[0] = {"url": "https://example.test/a", "status": "success", "weight": float("nan")}
+        after = _digest(store, job.results)
+        assert before != after, "a corrupt payload digested as unchanged: the skip keeps it"
+    finally:
+        store._conn.close()
