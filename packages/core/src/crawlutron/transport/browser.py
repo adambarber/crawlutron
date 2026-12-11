@@ -61,7 +61,7 @@ __all__ = [
     "looks_like_pdf",
     "resolve_browser_target",
 ]
-from crawlutron.transport.document import default_document_text_extractor
+from crawlutron.transport.document import extract_document_text
 from crawlutron.vocabulary.browser import BrowserAction
 from crawlutron.vocabulary.limits import DEFAULT_CHALLENGE_WAIT_SECONDS, DEFAULT_MAX_CONCURRENT_PAGES
 from crawlutron.vocabulary.taxonomy import ResultStatus, status_for_classification
@@ -121,7 +121,7 @@ class BrowserRenderer:
         *,
         sleep: Callable[[float], None] = time.sleep,
         challenge_wait_seconds: float | None = None,
-        pdf_text_extractor: Callable[[NormalizedUrl], str] | None = None,
+        pdf_text_extractor: Callable[[NormalizedUrl], Awaitable[str]] | None = None,
         extract: Callable[
             [RenderPage, RenderOptions], Awaitable[tuple[str | None, str | None, Classification, bool]]
         ]
@@ -147,7 +147,7 @@ class BrowserRenderer:
                 lo=_cw_lo,
                 hi=_cw_hi,
             )
-        self._pdf_text_extractor = pdf_text_extractor or default_document_text_extractor
+        self._pdf_text_extractor = pdf_text_extractor or extract_document_text
         # The two renderer-owned predicates a test steers (page yield, PDF);
         # overridable collaborators, so a test substitutes behaviour, not internals.
         self._extract = extract or self.extract_with_challenge_wait
@@ -178,7 +178,7 @@ class BrowserRenderer:
         await async_sleep(self._sleep, seconds)
 
     @property
-    def pdf_text_extractor(self) -> Callable[[NormalizedUrl], str]:
+    def pdf_text_extractor(self) -> Callable[[NormalizedUrl], Awaitable[str]]:
         """The collaborator that turns a PDF URL into text; public as an injection
         point so a test or caller does not read a private attribute to name the
         extractor in play.

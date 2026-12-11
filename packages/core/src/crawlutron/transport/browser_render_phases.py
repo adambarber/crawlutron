@@ -206,7 +206,7 @@ async def extract_with_pdf_fallback(
     classification: Classification,
     options: RenderOptions,
     looks_like: Callable[[str], bool],
-    pdf_extractor: Callable[..., str],
+    pdf_extractor: Callable[..., Awaitable[str]],
     policy: HostPolicy,
 ) -> PdfOutcome:
     """DOM extraction, or PDF text when the page turned out to be a PDF.
@@ -217,11 +217,9 @@ async def extract_with_pdf_fallback(
     method = "dom_text"
     final_url = NormalizedUrl(page.url, policy=policy)
     if looks_like(final_url.raw) and not (text or "").strip():
-        # A lambda because asyncio.to_thread rejects the extra argument under
-        # mypy; the spy records the closure's callee via its code name.
-        pdf_text = await asyncio.to_thread(
-            lambda: pdf_extractor(final_url, render_phase_seconds(options.timeout_seconds))
-        )
+        # The service loop runs the extraction door itself: a private loop here
+        # would rebuild the loop-bound httpx pool and evict the service's client.
+        pdf_text = await pdf_extractor(final_url, render_phase_seconds(options.timeout_seconds))
         html = html if options.include_html else None
         title = await bounded_evaluate(page, "() => document.title")
         classification = await classify_page(html, pdf_text, title=str(title))
@@ -292,7 +290,7 @@ class RenderCollaborators(NamedTuple):
     run_actions: Callable[..., Awaitable[None]]
     extract: Callable[..., Awaitable[tuple[str | None, str | None, Classification, bool]]]
     looks_like: Callable[[str], bool]
-    pdf_extractor: Callable[..., str]
+    pdf_extractor: Callable[..., Awaitable[str]]
     status_for: Callable[[str], ResultStatus]
 
 

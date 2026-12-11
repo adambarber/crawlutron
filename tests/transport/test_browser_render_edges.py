@@ -147,8 +147,8 @@ class TestWorkerExtractorErrorDegrades:
         assert cm.exits == 1, "the close never attempted the teardown"
         assert driver.browser is not None, "a raising teardown forgot the handle it never released"
 
-    def test_browser_renderer_pdf_text_extractor_error(self):
-        text = _bare_renderer().pdf_text_extractor(canonical("http://127.0.0.1:1/nonexistent.pdf"))
+    async def test_browser_renderer_pdf_text_extractor_error(self):
+        text = await _bare_renderer().pdf_text_extractor(canonical("http://127.0.0.1:1/nonexistent.pdf"))
         assert text == ""
 
     async def test_driver_capture_element_screenshots_error(self):

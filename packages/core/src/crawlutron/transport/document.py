@@ -5,10 +5,8 @@ A slot is taken before the fetch and handed to the parse worker, which owns it.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
 
 from crawlutron.transport.extraction_offload import (
     DocumentSlot,
@@ -75,21 +73,6 @@ def _text_or_refusal(result: Extraction) -> str:
     if not text and result.flags:
         _logger.warning("document extraction produced no text: %s", ", ".join(result.flags))
     return text
-
-
-def default_document_text_extractor(url: NormalizedUrl, timeout_seconds: float | None = None) -> str:
-    """Fetch a document URL and extract Markdown via the package.
-
-    Runs off the loop via asyncio.to_thread under a concurrency cap; degrades to
-    empty text on failure. Sync signature for the browser strategy.
-    """
-
-    try:
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="document-extract") as pool:
-            text = pool.submit(asyncio.run, extract_document_text(url, timeout_seconds)).result()
-    except Exception:  # fetch or extract failure yields empty text
-        return ""
-    return text or ""
 
 
 async def extract_document_text(url: NormalizedUrl, timeout_seconds: float | None = None) -> str:

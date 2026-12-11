@@ -34,7 +34,7 @@ async def test_document_extractor_blocks_internal_url(monkeypatch):
     # same outcome as an empty PDF.
     monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
     with pytest.raises(ValueError):
-        doc_mod.default_document_text_extractor(canonical("http://127.0.0.1:9/secret.pdf"))
+        await doc_mod.extract_document_text(canonical("http://127.0.0.1:9/secret.pdf"))
 
 
 async def test_document_extractor_carries_the_logical_url_without_app_dns(monkeypatch):
@@ -58,7 +58,7 @@ async def test_document_extractor_carries_the_logical_url_without_app_dns(monkey
             observed_requests=observed,
         ),
     ):
-        doc_mod.default_document_text_extractor(canonical("http://example.com/x.pdf"))
+        await doc_mod.extract_document_text(canonical("http://example.com/x.pdf"))
     assert [str(request.url) for request in observed] == ["http://example.com/x.pdf"]
 
 

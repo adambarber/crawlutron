@@ -63,7 +63,6 @@ SKIP_SETTINGS = frozenset(
 SKIP_EXECUTOR = frozenset(
     {
         "packages/core/src/crawlutron/storage/coordination_store.py",
-        "packages/core/src/crawlutron/transport/document.py",
         "packages/core/src/crawlutron/transport/pinned_dns.py",
         "packages/rest/src/crawlutron_rest/main.py",
     }

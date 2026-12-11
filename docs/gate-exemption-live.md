@@ -32,7 +32,6 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `settings-only-at-or-above-service-layer` | `packages/core/src/crawlutron/transport/http.py` | skip (path-keyed) | reason at call site |
 | `settings-only-at-or-above-service-layer` | `packages/core/src/crawlutron/transport/http_response.py` | skip (path-keyed) | reason at call site |
 | `thread-pool-executor-only-in-pool` | `packages/core/src/crawlutron/storage/coordination_store.py` | skip (path-keyed) | reason at call site |
-| `thread-pool-executor-only-in-pool` | `packages/core/src/crawlutron/transport/document.py` | skip (path-keyed) | reason at call site |
 | `thread-pool-executor-only-in-pool` | `packages/core/src/crawlutron/transport/pinned_dns.py` | skip (path-keyed) | reason at call site |
 | `thread-pool-executor-only-in-pool` | `packages/rest/src/crawlutron_rest/main.py` | skip (path-keyed) | reason at call site |
 | `module-level-mutable-containers-register-process-state` | `packages/core/src/crawlutron/transport/robots.py` | skip (path-keyed) | reason at call site |
