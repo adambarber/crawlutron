@@ -39,8 +39,7 @@ def pop_frontier(
     if capacity is not None and capacity <= 0:
         if job.frontier:
             record_cap_truncated(job)
-        job.frontier_removed.extend(entry.url for entry in job.frontier)
-        del job.frontier[:]
+        job.discard_logged_frontier(job.frontier[:], mark=0)
         return []
     count = min(BATCH_SIZE, len(job.frontier))
     if capacity is not None:
@@ -50,24 +49,17 @@ def pop_frontier(
         selected, remaining = select_priority_batch(job.frontier, count, priority=priority)
         if truncating:
             record_cap_truncated(job)
-            job.frontier_removed.extend(entry.url for entry in job.frontier)
-            job.frontier_mark = 0
-            del job.frontier[:]
+            job.discard_logged_frontier(job.frontier[:], mark=0)
         else:
-            job.frontier_removed.extend(entry.url for entry in selected)
-            # normalize_job_state re-derived the mark as the whole frontier above.
-            job.frontier_mark = len(remaining)
-            for entry in selected:
-                del job.frontier[job.frontier.index(entry)]
+            # Loads route frontier through assign -> slice __setitem__ -> order bump,
+            # so the mark can never read as a valid saved prefix.
+            job.discard_logged_frontier(selected, mark=len(remaining))
         return selected
     if truncating:
         record_cap_truncated(job)
-        job.frontier_removed.extend(entry.url for entry in job.frontier[count:])
-        del job.frontier[count:]
     batch = list(job.frontier[:count])
-    job.frontier_removed.extend(entry.url for entry in batch)
-    job.frontier_mark = max(0, job.frontier_mark - count)
-    del job.frontier[:count]
+    dropped = job.frontier[count:] if truncating else []
+    job.discard_logged_frontier([*dropped, *batch], mark=max(0, job.frontier_mark - count))
     return batch
 
 

@@ -101,11 +101,11 @@ def _last_item_digest(accumulators: JobAccumulators, items: list) -> str:
     return accumulators._digest(items[-1]) if items else ""
 
 
-def _frontier_version(job: CrawlJobState) -> int | None:
-    """The queue's content version; None when an untracked list was assigned."""
+def _frontier_identity(job: CrawlJobState) -> tuple[int, int | None, int | None]:
+    """The queue's saved identity: length, content version, prefix order."""
     if not isinstance(job.frontier, FrontierQueue):
-        return None
-    return job.frontier.version
+        return len(job.frontier), None, None
+    return len(job.frontier), job.frontier.version, job.frontier.order
 
 
 def _unchanged_since_save(accumulators: JobAccumulators, job_id: str, collection: str, items: list) -> bool:
@@ -125,6 +125,16 @@ def _remember_shape(accumulators: JobAccumulators, job_id: str, collection: str,
     )
 
 
+def _remember_frontier(
+    accumulators: JobAccumulators, job_id: str, identity: tuple[int, int | None, int | None]
+) -> None:
+    """Keep the no-op proof only for a tracked queue; an untracked list never skips."""
+    if identity[1] is None:
+        accumulators._saved_frontier.pop(job_id, None)
+    else:
+        accumulators._saved_frontier[job_id] = identity
+
+
 class JobAccumulators:
     """The growing part of a job: page history, visited set and frontier queue."""
 
@@ -139,10 +149,10 @@ class JobAccumulators:
         self._table_rows_job: str | None = None
         self._digest_work_bytes: int = 0
         # No-op proof: our post-commit data_version, plus the saved (len, tail) shape
-        # for the append-only collections and the queue's (len, version) identity.
+        # for the append-only collections and the queue's (len, version, order) identity.
         self._own_version: dict[str, int] = {}
         self._saved_shape: dict[tuple[str, str], tuple[int, str]] = {}
-        self._saved_frontier: dict[str, tuple[int, int | None]] = {}
+        self._saved_frontier: dict[str, tuple[int, int | None, int | None]] = {}
 
     def _data_version(self) -> int:
         return connection_data_version(self._conn)
@@ -310,13 +320,13 @@ class JobAccumulators:
     def _reconcile_frontier(self, job: CrawlJobState) -> None:
         """Reconcile the live queue against its table rows."""
         job_id = job.job_id
-        version = _frontier_version(job)
+        identity = _frontier_identity(job)
         saved = self._saved_frontier.get(job_id)
         if (
-            not job.frontier_removed
+            identity[1] is not None
+            and not job.frontier_removed
             and self._own_version.get(job_id) == self._data_version()
-            and saved is not None
-            and saved == (len(job.frontier), version)
+            and saved == identity
         ):
             return
         with in_txn(self._conn):
@@ -326,9 +336,9 @@ class JobAccumulators:
                 )
         job.frontier_removed.clear()
         mark = job.frontier_mark
-        if mark < len(job.frontier) and (saved is None or saved[1] != version):
-            # A length-preserving mutation landed since our last save: the table's
-            # prefix is no longer this queue's prefix, so the tail delta cannot stand.
+        if mark < len(job.frontier) and (saved is None or saved[2] != identity[2]):
+            # A mutation since our last save may have disturbed the persisted
+            # prefix: the tail delta cannot stand. Appends and logged pops keep it.
             self._frontier_resync(job_id)
             mark = 0
 
@@ -345,7 +355,7 @@ class JobAccumulators:
                 # Content identical to the persisted table: nothing to write.
                 job.frontier_mark = len(job.frontier)
                 self._record_content(job_id, "frontier", len(job.frontier), self._digest([]), full_digest)
-                self._saved_frontier[job_id] = (len(job.frontier), _frontier_version(job))
+                _remember_frontier(self, job_id, identity)
                 return
             # Same-length replacement: resync the whole queue, byte-identical.
             self._frontier_resync(job_id)
@@ -358,7 +368,14 @@ class JobAccumulators:
             self._frontier_write_tail(job_id, mark, self._frontier_tail(job, mark))
         job.frontier_mark = len(job.frontier)
         self._record_content(job_id, "frontier", len(job.frontier), self._digest([]), None)
-        self._saved_frontier[job_id] = (len(job.frontier), _frontier_version(job))
+        _remember_frontier(self, job_id, identity)
+
+    def remember_loaded_frontier(self, job: CrawlJobState) -> None:
+        """Seed the saved identity from a load: the table already holds this queue."""
+        identity = _frontier_identity(job)
+        _remember_frontier(self, job.job_id, identity)
+        if identity[1] is not None:
+            self._own_version[job.job_id] = self._data_version()
 
     def _append_results(self, job: CrawlJobState) -> None:
         """Insert only pages this batch added, keyed off the table's high-water mark."""

@@ -7,6 +7,7 @@ spelling; the read side (``job_store_read``) consumes that declared shape.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypedDict
 
@@ -150,6 +151,21 @@ class CrawlJobState:
                 return
             value = FrontierQueue(value)
         super().__setattr__(name, value)
+
+    def discard_logged_frontier(self, entries: Iterable[FrontierEntry], *, mark: int) -> None:
+        """The runner's logged discard: removals, mark and the order-free delete as one.
+
+        The persist deletes every logged url and trusts the surviving prefix only
+        while ``order`` holds; ``mark`` is what the live prefix still covers.
+        """
+        removed = list(entries)
+        if isinstance(self.frontier, FrontierQueue):
+            self.frontier.discard_logged(removed, removed=removed)
+        else:
+            for entry in removed:
+                self.frontier.remove(entry)
+        self.frontier_removed.extend(entry.url for entry in removed)
+        self.frontier_mark = mark
 
     @classmethod
     def from_json(cls, data: CrawlJobRow, *, host_policy: HostPolicy, tier: PolicyTier) -> CrawlJobState:

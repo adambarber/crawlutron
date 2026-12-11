@@ -156,7 +156,7 @@ class JobStore(JobLease):
             visited = self._accumulators.read_visited(row["job_id"]) if with_accumulators else []
             results = self._accumulators.read_results(row["job_id"]) if with_accumulators else []
             frontier = self._accumulators.read_frontier(row["job_id"])
-        return row_to_state(
+        job = row_to_state(
             row,
             visited=visited,
             results=results,
@@ -164,6 +164,8 @@ class JobStore(JobLease):
             host_policy=self._host_policy,
             tier=self.tier,
         )
+        self._accumulators.remember_loaded_frontier(job)
+        return job
 
     def _row_to_job(self, row: sqlite3.Row, *, with_accumulators: bool = True) -> CrawlJobState:
         """One row read through the declared record; the frontier always loads."""
