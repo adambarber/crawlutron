@@ -115,7 +115,10 @@ timeout = "600s"
 # regenerate the two generated documents, then commit them. Exits 2 when a
 # conflict needs a writer, 3 when the regenerated documents need one -- a lane
 # can tell those apart from a failure without reading the log.
-run = "bash scripts/refresh_branch.sh"
+# The script path is derived from the git-common-dir, never a repo-relative
+# literal: a worktree predating the script's landing has no scripts/ copy and
+# would exit 127 resolving one (owner-derived 2026-12-05, measured).
+run = 'bash "$(git rev-parse --path-format=absolute --git-common-dir)/../scripts/refresh_branch.sh"'
 
 [[actions]]
 name = "publish"
@@ -126,7 +129,7 @@ timeout = "600s"
 # The push is `--force-with-lease`, which refuses when the remote moved under
 # us rather than clobbering a sibling's push. Use `refresh` alone when the lane
 # must stop before publishing.
-run = "bash scripts/refresh_branch.sh && git push --force-with-lease origin HEAD"
+run = 'bash "$(git rev-parse --path-format=absolute --git-common-dir)/../scripts/refresh_branch.sh" && git push --force-with-lease origin HEAD'
 
 [[actions]]
 name = "commit"

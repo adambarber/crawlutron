@@ -69,7 +69,7 @@ def _open_sites(tree: ast.Module, path: pathlib.Path) -> list[str]:
 
 #: Raw ``open`` ceiling, pinned AT the measured count with the door admitted: never raised.
 #: ``open``/``fdopen`` are door forms ``_FS_ATTRS`` cannot see, so they carry their own (#1994).
-_OPEN_CEILING = 34
+_OPEN_CEILING = 33
 
 
 def _open_sweep() -> list[str]:
