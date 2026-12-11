@@ -341,3 +341,29 @@ def test_no_elapsed_time_assertions(home: pathlib.Path) -> None:
 def test_every_clause_has_a_working_bite() -> None:
     """Each clause reddens on its own violation shape and names file and line (#1608)."""
     RULES.check_all_bite()
+
+
+def test_the_surface_reads_committed_blobs_not_half_written_worktree_files(tmp_path, monkeypatch):
+    """A sibling worker's mid-write file cannot reach the parser; a committed error still does."""
+    from tests.invariants import _timing_surface
+    from tests.release._scratch_repo import commit, stand_up, write
+
+    repo = stand_up(tmp_path / "repo")
+    write(repo / "tests" / "test_good.py", "value = 1\n")
+    commit(repo, "one good module")
+    monkeypatch.setattr(_timing_surface, "REPO_ROOT", repo)
+    monkeypatch.setattr(_timing_surface, "_test_homes", lambda: (repo / "tests",))
+    _timing_surface.test_trees.cache_clear()
+    try:
+        # The worktree is shared: a sibling xdist worker is mid-write right now.
+        write(repo / "tests" / "test_half_written.py", "def broken(:\n")
+        trees = _timing_surface.test_trees()
+        assert [path.name for path, _ in trees] == ["test_good.py"], "the live worktree leaked into the parse"
+        # CONTROL: the same text, committed, still reaches the parser and reds.
+        write(repo / "tests" / "test_broken.py", "def broken(:\n")
+        commit(repo, "a committed syntax error")
+        _timing_surface.test_trees.cache_clear()
+        with pytest.raises(SyntaxError):
+            _timing_surface.test_trees()
+    finally:
+        _timing_surface.test_trees.cache_clear()
