@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import datetime
+import io
 import json
-import tracemalloc
 import types
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -348,6 +348,17 @@ class TestParseJson:
             parse_json('"x"', expected=(dict, list), max_depth=5)
 
 
+def _recording_bytes_io(writes: list[int]) -> type[io.BytesIO]:
+    """A BytesIO that records every write's size, so the encoder's output is counted."""
+
+    class Recording(io.BytesIO):
+        def write(self, b, /) -> int:
+            writes.append(len(b))
+            return super().write(b)
+
+    return Recording
+
+
 class TestEncodeJsonBounded:
     """The bounded sibling: chunks encode as they are produced, so an oversized
     payload never materialises past the cap and a refusal is never a truncation.
@@ -381,15 +392,38 @@ class TestEncodeJsonBounded:
         with pytest.raises(EmissionRefused):
             encode_json_bounded(loop, max_bytes=1024)
 
-    def test_an_oversized_payload_stops_at_the_cap(self):
+    def test_an_oversized_payload_stops_within_one_chunk_of_the_cap(self, monkeypatch):
+        """Kills the mutant that renders the whole payload before comparing it to the cap."""
         value = {"results": ["x" * 200] * 5000}
         cap = 10_000
-        rendered = len(dump_json(value))
-        assert rendered > 4 * cap
-        tracemalloc.start()
-        try:
-            assert encode_json_bounded(value, max_bytes=cap) is None
-            _current, peak = tracemalloc.get_traced_memory()
-        finally:
-            tracemalloc.stop()
-        assert peak < 2 * cap, f"peak {peak} for a {rendered}-byte payload under a {cap} cap"
+        assert len(dump_json(value)) > 4 * cap
+        writes: list[int] = []
+        monkeypatch.setattr(io, "BytesIO", _recording_bytes_io(writes))
+        assert encode_json_bounded(value, max_bytes=cap) is None
+        written, largest = sum(writes), max(writes)
+        assert written > cap, f"stopped at {written} under a {cap} cap: a truncation, not a refusal"
+        assert written <= cap + largest, f"wrote {written} for a {cap} cap in chunks of {largest}"
+        assert largest < cap, f"one write carried {largest} bytes: the payload materialised whole"
+
+    @pytest.mark.parametrize(
+        ("value", "cap", "admitted"),
+        [
+            ({"a": 1}, len(dump_json({"a": 1})), True),
+            ({"a": 1}, len(dump_json({"a": 1})) - 1, False),
+            ({}, 2, True),
+            ({}, 1, False),
+        ],
+        ids=["exactly-at-cap", "one-past-cap", "empty-at-cap", "empty-past-cap"],
+    )
+    def test_the_boundary_band_holds_on_both_sides(self, monkeypatch, value, cap, admitted):
+        """The cap is a byte count of the writes: inclusive at cap, refused one past it."""
+        writes: list[int] = []
+        monkeypatch.setattr(io, "BytesIO", _recording_bytes_io(writes))
+        encoded = encode_json_bounded(value, max_bytes=cap)
+        written = sum(writes)
+        if admitted:
+            assert encoded == dump_json(value).encode()
+            assert written == cap
+        else:
+            assert encoded is None
+            assert written > cap

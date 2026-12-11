@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import sqlite3
 from itertools import islice
 from typing import TYPE_CHECKING
@@ -59,16 +58,30 @@ def _table_row_items(
 
 
 def _digest_total(value: object) -> object:
-    """The digest's input projection: persisted bytes may be corrupt, so a stored
-    non-finite float is tagged instead of refused. The digest is taken before
-    corruption is dropped entry by entry, so refusing here would lose the job."""
-    if isinstance(value, float) and not math.isfinite(value):
-        return f"<non-finite: {value!r}>"
+    """The digest's input projection: every node carries its type, so it is injective.
+
+    Persisted bytes may be corrupt, so a stored non-finite float is tagged rather
+    than refused. Scalars render as one tagged text; a container as a tagged list.
+    """
+    if value is None:
+        return "n"
+    if isinstance(value, bool):
+        return "b1" if value else "b0"
+    if isinstance(value, int):
+        return f"i{value}"
+    if isinstance(value, float):
+        return f"f{value!r}"
+    if isinstance(value, str):
+        return f"s{value}"
     if isinstance(value, dict):
-        return {_digest_total(key): _digest_total(item) for key, item in value.items()}
+        # Sort by repr: a total, deterministic order across mixed key types
+        # (a str key beside a container key has no common comparison).
+        pairs = [(_digest_total(key), _digest_total(item)) for key, item in value.items()]
+        pairs.sort(key=repr)
+        return ["d", *pairs]
     if isinstance(value, (list, tuple)):
-        return [_digest_total(item) for item in value]
-    return value
+        return ["l", *(_digest_total(item) for item in value)]
+    return f"s{value!r}"
 
 
 def _stored_frontier_item(row: sqlite3.Row, host_policy: HostPolicy) -> FrontierEntryDict:
