@@ -19,7 +19,7 @@ _CITATION = re.compile(r"#\d+\b")
 _CO_AUTHOR_CANDIDATE = re.compile(r"^[ \t]*co-authored-by[ \t]*:", re.IGNORECASE | re.MULTILINE)
 _CO_AUTHOR_KEY = "co-authored-by"
 # Reserved documentation domains: no real author can own one, so an author there is a probe.
-_PROBE_DOMAINS = ("example.invalid", "example.test")
+_PROBE_DOMAINS = ("example.invalid", "example.test", "example.com", "example.net", "example.org")
 _EMAIL = re.compile(r"<([^<>]+)>")
 _BREAKING_FEAT = re.compile(r"^feat(\([^()\s]+\))?!:", re.MULTILINE)
 _POLICY_PATH = "packages/core/src/crawlutron/models/crawl_policy.py"
@@ -95,8 +95,12 @@ def _author_email() -> str | None:
 
 
 def _probe_domain(email: str) -> str | None:
-    """The reserved probe domain ``email`` belongs to, or None for a real address."""
-    domain = email.rsplit("@", 1)[-1].lower()
+    """The reserved probe domain ``email`` belongs to, or None for a real address.
+
+    A DNS FQDN may carry a trailing dot (``gate@example.invalid.``); the root label is
+    stripped so the address cannot slip the law by spelling the same domain differently.
+    """
+    domain = email.rsplit("@", 1)[-1].rstrip(".").lower()
     return next(
         (probe for probe in _PROBE_DOMAINS if domain == probe or domain.endswith(f".{probe}")),
         None,
@@ -106,13 +110,17 @@ def _probe_domain(email: str) -> str | None:
 def _parsed_trailer_tokens(message: str) -> list[str] | None:
     """Git's parsed trailer keys, lowercased; None when git could not answer.
 
-    The whole message goes in verbatim: ``--parse`` is trailer-only mode, so a body
-    paragraph is never read as a trailer block and a prose mention is never a trailer.
+    Both parses run: a ``---`` divider hides trailers from each differently.
     """
-    parsed = run_git("interpret-trailers", "--parse", input=message.encode())
-    if parsed is None:
-        return None
-    return [line.split(":", 1)[0].strip().lower() for line in parsed.decode().splitlines() if ":" in line]
+    tokens: list[str] = []
+    for extra in ((), ("--no-divider",)):
+        parsed = run_git("interpret-trailers", "--parse", *extra, input=message.encode())
+        if parsed is None:
+            return None
+        tokens.extend(
+            line.split(":", 1)[0].strip().lower() for line in parsed.decode().splitlines() if ":" in line
+        )
+    return tokens
 
 
 def _refuse_unparsed_trailers(message_path: str) -> int:

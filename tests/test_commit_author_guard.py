@@ -146,6 +146,31 @@ def test_a_prose_mention_of_a_co_author_is_not_a_trailer(repo: Path, prose: str)
 @pytest.mark.parametrize(
     "trailer",
     [
+        "\n---\npatch shape\n\nCo-authored-by: Gate Probe <gate@example.invalid>\n",
+        "\nCo-authored-by: Gate Probe <gate@example.invalid>\n\n---\npatch text\n",
+    ],
+    ids=["after-a-divider", "before-a-divider"],
+)
+def test_a_co_author_trailer_across_a_patch_divider_is_refused(repo: Path, trailer: str) -> None:
+    """A ``---`` divider hides the trailer from one parse or the other, never from both."""
+    completed = _commit(repo, trailer=trailer)
+    assert completed.returncode != 0, f"the hook admitted a trailer across a divider: {trailer!r}"
+    assert "CO-AUTHOR TRAILER LAW" in completed.stderr
+
+
+def test_a_trailer_glued_to_a_divider_line_is_not_a_trailer(repo: Path) -> None:
+    """``---`` glued to the key makes one paragraph that git parses as no trailer.
+
+    The law follows git's parser, so this shape is quiet under both parses; it is
+    pinned so a future widening cannot red prose that git never read as a trailer.
+    """
+    completed = _commit(repo, trailer="\n---\nCo-authored-by: Gate Probe <gate@example.invalid>\n")
+    assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize(
+    "trailer",
+    [
         "\nCo-authored-by:\tGate Probe <gate@example.invalid>\n",
         "\nCo-Authored-By :\tGate Probe <gate@example.invalid>\n",
         "\nco-authored-by:\n  folded continuation <gate@example.invalid>\n",
@@ -188,17 +213,22 @@ def test_an_unparseable_message_is_refused_not_assumed_clean(
     assert "CO-AUTHOR TRAILER LAW" not in err
 
 
-@pytest.mark.parametrize(
-    ("email", "expected"),
-    [
-        ("gate@example.invalid", 1),
-        ("probe@example.test", 1),
-        ("probe@sub.example.invalid", 1),
-        ("gate@notexample.invalid", 0),
-        ("owner@crawlutron.dev", 0),
-    ],
-    ids=["probe", "probe-test-domain", "probe-subdomain", "lookalike-domain", "owner"],
-)
+def _probe_cases() -> list[tuple[str, int]]:
+    """One case per declared probe domain, exact and subdomain, plus the shape edges."""
+    cases = [
+        shape
+        for domain in gate._PROBE_DOMAINS
+        for shape in ((f"probe@{domain}", 1), (f"probe@sub.{domain}", 1))
+    ]
+    return cases + [("gate@example.invalid.", 1), ("gate@notexample.invalid", 0), ("owner@crawlutron.dev", 0)]
+
+
+#: The reserved probe domains, pinned here independently of the gate's own tuple: the
+#: per-domain rows are generated FROM it, so only this equality row can see a deletion.
+DECLARED_PROBE_DOMAINS = ("example.invalid", "example.test", "example.com", "example.net", "example.org")
+
+
+@pytest.mark.parametrize(("email", "expected"), _probe_cases())
 def test_the_author_law_matches_the_probe_domains_exactly(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -217,6 +247,11 @@ def test_the_author_law_matches_the_probe_domains_exactly(
         assert "PROBE-AUTHOR LAW" in err
     else:
         assert err == ""
+
+
+def test_the_declared_probe_domain_roster_equals_the_gate_tuple() -> None:
+    """The pinned roster and the gate's tuple are one fact with two derivations."""
+    assert gate._PROBE_DOMAINS == DECLARED_PROBE_DOMAINS
 
 
 @pytest.mark.parametrize("answer", [None, b"not an identity"], ids=["no-answer", "malformed"])
