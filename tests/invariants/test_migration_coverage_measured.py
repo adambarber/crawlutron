@@ -41,6 +41,15 @@ def _migration_modules() -> tuple[pathlib.Path, ...]:
     return discovered_files(_MIGRATIONS, "00*.py")
 
 
+def _search_path(roots: list[str], inherited: str) -> str:
+    """Join the member roots with the inherited PYTHONPATH, dropping falsy parts.
+
+    An empty segment means the CWD to the interpreter, so a trailing separator
+    would let a stale checkout shadow the measured tree.
+    """
+    return os.pathsep.join(part for part in [*roots, *inherited.split(os.pathsep)] if part)
+
+
 def _measured_migration_coverage() -> dict[str, list[int]]:
     """Per-file [covered, statements] from a subprocess that applies one schema.
 
@@ -48,7 +57,7 @@ def _measured_migration_coverage() -> dict[str, list[int]]:
     migration modules are measured exactly as the battery measures them.
     """
     roots = [str(root) for root in member_src_roots(REPO_ROOT)]
-    search_path = os.pathsep.join([*roots, os.environ.get("PYTHONPATH", "")])
+    search_path = _search_path(roots, os.environ.get("PYTHONPATH", ""))
     proc = run_cmd(
         [sys.executable, "-c", _MEASURE_CODE],
         cwd=REPO_ROOT,
@@ -62,6 +71,22 @@ def _measured_migration_coverage() -> dict[str, list[int]]:
 def _ratio(measured: dict[str, list[int]], name: str) -> tuple[int, int]:
     covered, statements = measured[name]
     return covered, statements
+
+
+def test_the_search_path_never_admits_the_working_directory() -> None:
+    """An unset or trailing-separator PYTHONPATH must not leave an empty segment.
+
+    The interpreter reads an empty segment as the CWD, where a stale crawlutron
+    checkout could shadow the tree being measured.
+    """
+    roots = ["/members/core/src", "/members/rest/src"]
+    sep = os.pathsep
+    cases = {"": roots[-1], "/inherited/src": "/inherited/src", "/inherited/src" + sep: "/inherited/src"}
+    for inherited, expected_tail in cases.items():
+        joined = _search_path(roots, inherited)
+        assert "" not in joined.split(os.pathsep), joined
+        assert joined.split(os.pathsep)[:2] == roots, joined
+        assert joined.endswith(expected_tail), joined
 
 
 def test_an_executed_migration_reports_its_real_coverage() -> None:

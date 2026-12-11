@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import pathlib
 import sqlite3
+import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 
@@ -22,6 +24,7 @@ from tests._store_leak_ledger import (
     _tracking_connect,
     live_ledgered_sites,
 )
+from tests.chokepoint_paths import REPO_ROOT
 
 
 @pytest.fixture(autouse=True)
@@ -54,6 +57,20 @@ def _sites_still_alive(cids: set[int]) -> set[int]:
                 continue
             alive.add(oid)
     return alive
+
+
+def test_sites_still_alive_excludes_a_connection_closed_under_a_live_track(tmp_path) -> None:
+    """A tracked connection is alive until closed; after close the probe's except arm excludes it."""
+    conn = _REAL_CONNECT(tmp_path / "closed.db")
+    try:
+        with _LEDGER_LOCK:
+            _SESSION_LEDGER[id(conn)] = conn
+        assert _sites_still_alive({id(conn)}) == {id(conn)}
+        conn.close()
+        assert _sites_still_alive({id(conn)}) == set()
+    finally:
+        with _LEDGER_LOCK:
+            _SESSION_LEDGER.pop(id(conn), None)
 
 
 def test_the_ledger_records_its_owner_as_module_and_function() -> None:
@@ -130,7 +147,7 @@ def test_the_sweep_leaves_another_openers_connection_alone() -> None:
     def another_opener() -> sqlite3.Connection:
         return sqlite3.connect(":memory:")
 
-    conn = _REAL_CONNECT(":memory:")
+    conn = another_opener()
     try:
         with _isolated_session_ledger():
             _seed_ledger(conn, _Owner(another_opener.__module__, another_opener.__name__))
@@ -138,6 +155,9 @@ def test_the_sweep_leaves_another_openers_connection_alone() -> None:
         conn.execute("SELECT 1")
     finally:
         conn.close()
+        with _LEDGER_LOCK:
+            _SESSION_LEDGER.pop(id(conn), None)
+            _SITES.pop(id(conn), None)
 
 
 def test_the_sweep_tolerates_an_owned_connection_closed_first() -> None:
@@ -191,6 +211,115 @@ def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
     assert not _sites_still_alive(mine), (
         f"leaked after close: {[_SITES.get(c, '?') for c in _sites_still_alive(mine)]}"
     )
+
+
+def _planted_leak_module(directory: pathlib.Path) -> pathlib.Path:
+    """A test module that opens one connection through the real door and never closes it."""
+    module = directory / "test_planted_leak.py"
+    body = "import sqlite3\n\n\ndef test_planted_leak():\n    conn = sqlite3.connect(':memory:')\n"
+    module.write_text(body + "    assert conn\n", encoding="utf-8")
+    return module
+
+
+def _run_nested_session(module: pathlib.Path, ini: pathlib.Path, *extra: str) -> tuple[int, str]:
+    """Run ``module`` in a fresh pytest session that loads the real suite conftest."""
+    from tests._subprocess_helpers import run_cmd
+
+    proc = run_cmd(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(module),
+            "-p",
+            "tests.conftest",
+            "-c",
+            str(ini),
+            "-p",
+            "no:cacheprovider",
+            *extra,
+            "-q",
+        ],
+        cwd=REPO_ROOT,
+        capture=True,
+    )
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+_PROBE_INI = "[pytest]\nasyncio_mode = auto\nasyncio_default_fixture_loop_scope = function\n"
+
+
+def _write_ini(directory: pathlib.Path) -> pathlib.Path:
+    ini = directory / "probe.ini"
+    ini.write_text(_PROBE_INI, encoding="utf-8")
+    return ini
+
+
+_LEAK_VERDICT = "sqlite3.Connection object(s) opened by this session were never closed"
+
+
+def test_a_leak_reds_the_session_sweep_fixture_at_teardown(tmp_path):
+    """The pin the fixture lacked: a planted leak reds at TEARDOWN, naming the nodeid.
+
+    Kills the mutant that deletes ``assert_no_live_session_connections()`` from
+    ``_per_worker_leak_sweep`` (or neuters the fixture): no assertion, no error.
+    """
+    module = _planted_leak_module(tmp_path)
+    code, output = _run_nested_session(module, _write_ini(tmp_path))
+    assert code == 1, output
+    assert "ERROR at teardown of test_planted_leak" in output, output
+    assert _LEAK_VERDICT in output, output
+    assert "test_planted_leak.py::test_planted_leak" in output, output
+
+
+def test_a_sibling_workers_leak_is_attributed_to_its_own_nodeid(tmp_path):
+    """Under xdist the clean module stays green; the leak reds on the worker that ran it."""
+    (tmp_path / "test_leaky_module.py").write_text(
+        "import sqlite3\n\n\ndef test_leaky():\n    conn = sqlite3.connect(':memory:')\n    assert conn\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_clean_module.py").write_text(
+        "import sqlite3\n\n\ndef test_clean():\n    sqlite3.connect(':memory:').close()\n",
+        encoding="utf-8",
+    )
+    code, output = _run_nested_session(tmp_path, _write_ini(tmp_path), "-n", "2")
+    assert code == 1, output
+    assert "ERROR at teardown of test_leaky" in output, output
+    assert _LEAK_VERDICT in output, output
+    assert "test_leaky_module.py::test_leaky" in output, output
+    assert output.count("ERROR at teardown") == 1, output
+
+
+def test_the_sweep_is_quiet_when_the_planted_connection_is_closed_first(tmp_path):
+    """Distinguishes leak-present from fixture-not-executed: a closed connection stays green."""
+    module = tmp_path / "test_planted_leak.py"
+    module.write_text(
+        "import sqlite3\n\n\ndef test_planted_leak():\n"
+        "    conn = sqlite3.connect(':memory:')\n    conn.close()\n    assert conn\n",
+        encoding="utf-8",
+    )
+    code, output = _run_nested_session(module, _write_ini(tmp_path))
+    assert code == 0, output
+    assert _LEAK_VERDICT not in output, output
+
+
+_APP_OWNED_LEFTOVER = (
+    "import sqlite3\n\n"
+    "from tests._store_leak_ledger import _APP_FACTORY_OWNER, _OWNERS, _SESSION_LEDGER\n\n"
+    "_LEFTOVER = sqlite3.connect(':memory:')\n"
+    "_SESSION_LEDGER[id(_LEFTOVER)] = _LEFTOVER\n"
+    "_OWNERS[id(_LEFTOVER)] = _APP_FACTORY_OWNER\n\n\n"
+    "def test_leftover_is_recovered():\n    assert _LEFTOVER\n"
+)
+
+
+def test_the_sweep_runs_and_recovers_the_app_factorys_leftover(tmp_path):
+    """Separates 'fixture never ran' from 'assert removed': only a running sweep closes this."""
+    module = tmp_path / "test_app_owned_leftover.py"
+    module.write_text(_APP_OWNED_LEFTOVER, encoding="utf-8")
+    code, output = _run_nested_session(module, _write_ini(tmp_path))
+    assert code == 0, output
+    assert _LEAK_VERDICT not in output, output
 
 
 def test_the_ledger_catches_a_leaked_connection(tmp_path):
