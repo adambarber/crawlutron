@@ -27,11 +27,13 @@ def _usable_index(root: Path | None, value: str) -> str | None:
     return value if candidate.is_file() else None
 
 
-def run_git(*args: str, root: Path | None = None, keep_index: bool = False) -> bytes | None:
+def run_git(
+    *args: str, root: Path | None = None, keep_index: bool = False, input: bytes | None = None
+) -> bytes | None:
     """Run one git command in ``root`` (default: the repository); None when git cannot answer.
 
-    ``keep_index`` preserves a usable ``GIT_INDEX_FILE``, so a caller reading the tree being
-    committed sees git's index instead of an empty one; an unusable value is discarded.
+    ``keep_index`` preserves a usable ``GIT_INDEX_FILE`` so a caller sees the tree being
+    committed; ``input`` feeds stdin-reading commands such as ``interpret-trailers``.
     """
     git = shutil.which("git")
     if git is None:
@@ -49,6 +51,7 @@ def run_git(*args: str, root: Path | None = None, keep_index: bool = False) -> b
             cwd=REPO_ROOT if root is None else root,
             env=environment,
             capture_output=True,
+            input=input,
             check=True,
             timeout=TIMEOUT_SECONDS,
         )

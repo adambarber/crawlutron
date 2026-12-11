@@ -14,8 +14,10 @@ from scripts.git_files import run_git
 _TYPES = ("feat", "fix", "docs", "chore", "refactor", "test", "build", "ci", "perf")
 _SUBJECT = re.compile(rf"^({'|'.join(_TYPES)})(\([^()\s]+\))?!?: \S")
 _CITATION = re.compile(r"#\d+\b")
-# A trailer is a line of its own; a prose sentence mentioning a co-author stays admitted.
-_CO_AUTHOR_TRAILER = re.compile(r"^Co-authored-by:", re.MULTILINE)
+# Cheap pre-filter only: git's own parser decides what is a trailer (#2164).
+# [ \t], never \s: a newline between the key and its colon is not one trailer.
+_CO_AUTHOR_CANDIDATE = re.compile(r"^[ \t]*co-authored-by[ \t]*:", re.IGNORECASE | re.MULTILINE)
+_CO_AUTHOR_KEY = "co-authored-by"
 # Reserved documentation domains: no real author can own one, so an author there is a probe.
 _PROBE_DOMAINS = ("example.invalid", "example.test")
 _EMAIL = re.compile(r"<([^<>]+)>")
@@ -101,6 +103,29 @@ def _probe_domain(email: str) -> str | None:
     )
 
 
+def _parsed_trailer_tokens(message: str) -> list[str] | None:
+    """Git's parsed trailer keys, lowercased; None when git could not answer.
+
+    The whole message goes in verbatim: ``--parse`` is trailer-only mode, so a body
+    paragraph is never read as a trailer block and a prose mention is never a trailer.
+    """
+    parsed = run_git("interpret-trailers", "--parse", input=message.encode())
+    if parsed is None:
+        return None
+    return [line.split(":", 1)[0].strip().lower() for line in parsed.decode().splitlines() if ":" in line]
+
+
+def _refuse_unparsed_trailers(message_path: str) -> int:
+    """Refuse when git cannot parse the trailers: silence is not evidence of none."""
+    print(
+        f"commit_citation_gate: {message_path} cannot be judged: `git interpret-trailers "
+        "--parse` did not answer, so the message's trailers are unknown and the no-co-author "
+        "law cannot be evaluated (#2164); repair the git environment and commit again",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def _refuse_co_author(message_path: str) -> int:
     """The no-co-author law: a trailer names an author the owner never authorized."""
     print(
@@ -153,9 +178,16 @@ def _check_message(message: str, message_path: str) -> int:
             file=sys.stderr,
         )
         return 1
-    if _CO_AUTHOR_TRAILER.search(message):
-        return _refuse_co_author(message_path)
+    if _CO_AUTHOR_CANDIDATE.search(message):
+        tokens = _parsed_trailer_tokens(message)
+        if tokens is None:
+            return _refuse_unparsed_trailers(message_path)
+        if _CO_AUTHOR_KEY in tokens:
+            return _refuse_co_author(message_path)
     if _BREAKING_FEAT.search(subject):
+        author = _check_author(message_path)
+        if author:
+            return author
         return _refuse_unless_schema_bumps(message_path)
     return _check_author(message_path)
 

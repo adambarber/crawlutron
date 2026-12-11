@@ -21,7 +21,8 @@ from tests.chokepoint_paths import REPO_ROOT
 
 OWNER_NAME, OWNER_EMAIL = "Adam Owner", "owner@crawlutron.dev"
 PROBE_NAME, PROBE_EMAIL = "Gate Probe", "gate@example.invalid"
-CITED = "test(guard): a cited subject\n\nCloses #2164\n"
+SUBJECT = "test(guard): a cited subject"
+CITED = f"{SUBJECT}\n\nCloses #1898\n"
 
 
 def _git(root: Path, *args: str) -> None:
@@ -54,7 +55,12 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _commit(
-    root: Path, *, name: str = OWNER_NAME, email: str = OWNER_EMAIL, trailer: str = ""
+    root: Path,
+    *,
+    name: str = OWNER_NAME,
+    email: str = OWNER_EMAIL,
+    trailer: str = "",
+    subject: str = SUBJECT,
 ) -> subprocess.CompletedProcess[str]:
     """Attempt one commit through the installed hook as ``name``/``email``."""
     env = git_env(
@@ -64,16 +70,27 @@ def _commit(
         GIT_COMMITTER_EMAIL=email,
         PYTHONPATH=str(REPO_ROOT),
     )
+    message = f"{subject}\n\nCloses #1898\n{trailer}"
     return run_cmd(
-        [require_executable(GIT), "-C", str(root), "commit", "-q", "--allow-empty", "-m", CITED + trailer],
+        [require_executable(GIT), "-C", str(root), "commit", "-q", "--allow-empty", "-m", message],
         env=env,
         cwd=root,
     )
 
 
-def test_a_co_author_trailer_is_refused_naming_the_trailer_law(repo: Path) -> None:
-    completed = _commit(repo, trailer="\nCo-authored-by: Gate Probe <gate@example.invalid>\n")
-    assert completed.returncode != 0, "the hook admitted a co-author trailer"
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        "\nCo-authored-by: Gate Probe <gate@example.invalid>\n",
+        "\nCo-Authored-By: Gate Probe <gate@example.invalid>\n",
+        "\nco-authored-by: Gate Probe <gate@example.invalid>\n",
+        "\nCo-authored-by : Gate Probe <gate@example.invalid>\n",
+    ],
+    ids=["canonical", "mixed-case", "lowercase", "spaced-colon"],
+)
+def test_a_co_author_trailer_is_refused_naming_the_trailer_law(repo: Path, trailer: str) -> None:
+    completed = _commit(repo, trailer=trailer)
+    assert completed.returncode != 0, f"the hook admitted a co-author trailer: {trailer!r}"
     assert "CO-AUTHOR TRAILER LAW" in completed.stderr
     assert "PROBE-AUTHOR LAW" not in completed.stderr
 
@@ -90,10 +107,85 @@ def test_an_owner_authored_cited_commit_is_admitted(repo: Path) -> None:
     assert completed.returncode == 0, completed.stderr
 
 
-def test_a_prose_mention_of_a_co_author_is_not_a_trailer(repo: Path) -> None:
-    prose = "\nThe co-author trailer (Co-authored-by:) is refused at line start.\n"
+@pytest.mark.parametrize(
+    "subject",
+    ["feat(policy)!: drop the wire version", "fix(policy): repair the wire version"],
+    ids=["breaking-feat", "plain-fix"],
+)
+def test_a_probe_author_is_refused_whatever_the_subject_type(repo: Path, subject: str) -> None:
+    """The author law runs on every message: a breaking feat must not skip it."""
+    completed = _commit(repo, name=PROBE_NAME, email=PROBE_EMAIL, subject=subject)
+    assert completed.returncode != 0, f"the hook admitted a probe-authored {subject!r}"
+    assert "PROBE-AUTHOR LAW" in completed.stderr
+    assert "SCHEMA LAW" not in completed.stderr
+
+
+def test_an_owner_authored_breaking_feat_still_reaches_the_schema_law(repo: Path) -> None:
+    """Ordering the author law first must not disable the schema law for the owner."""
+    completed = _commit(repo, subject="feat(policy)!: drop the wire version")
+    assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "\nThe co-author trailer (Co-authored-by:) is refused at line start.\n",
+        "\nCo-authored-by: is the trailer this repository refuses, quoted inside a sentence.\n"
+        "That paragraph is prose: git parses no trailer from it.\n",
+        "\nThis paragraph is prose and the next line is not a trailer block.\n"
+        "Co-authored-by: Gate Probe <gate@example.invalid>\n",
+    ],
+    ids=["quoted-in-sentence", "line-initial-key-then-prose", "glued-to-prose-line"],
+)
+def test_a_prose_mention_of_a_co_author_is_not_a_trailer(repo: Path, prose: str) -> None:
+    """Git parses trailers from trailer blocks only, so a prose mention is admitted."""
     completed = _commit(repo, trailer=prose)
     assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        "\nCo-authored-by:\tGate Probe <gate@example.invalid>\n",
+        "\nCo-Authored-By :\tGate Probe <gate@example.invalid>\n",
+        "\nco-authored-by:\n  folded continuation <gate@example.invalid>\n",
+    ],
+    ids=["tab-separated", "spaced-colon-tab", "folded-continuation"],
+)
+def test_a_co_author_trailer_git_still_parses_is_refused(repo: Path, trailer: str) -> None:
+    """Git's parser ignores case, colon spacing and folding, so the gate follows it."""
+    completed = _commit(repo, trailer=trailer)
+    assert completed.returncode != 0, f"the hook admitted a parsed trailer: {trailer!r}"
+    assert "CO-AUTHOR TRAILER LAW" in completed.stderr
+
+
+def test_a_newline_before_the_colon_is_not_a_trailer(repo: Path) -> None:
+    """A key and its colon split across lines parse as no trailer, so it stays quiet.
+
+    The pre-filter must not match either: ``\\s*`` would read the newline as the
+    separator and red this prose shape without git ever parsing a trailer.
+    """
+    completed = _commit(repo, trailer="\nCo-authored-by\n: Gate Probe <gate@example.invalid>\n")
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_the_candidate_pre_filter_never_spans_a_newline() -> None:
+    """The pre-filter is a line-local match; a newline before the colon is not its shape."""
+    assert gate._CO_AUTHOR_CANDIDATE.search("Co-authored-by\n: x\n") is None
+    assert gate._CO_AUTHOR_CANDIDATE.search("Co-authored-by:\tx\n") is not None
+
+
+def test_an_unparseable_message_is_refused_not_assumed_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A git that cannot parse trailers leaves the law unknown, which is a refusal."""
+    monkeypatch.setattr(gate, "run_git", lambda *args, **kwargs: None)
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text(CITED + "\nCo-authored-by: Gate Probe <gate@example.invalid>\n", encoding="utf-8")
+    assert gate.main([str(message)]) == 1
+    err = capsys.readouterr().err
+    assert "cannot be judged" in err
+    assert "CO-AUTHOR TRAILER LAW" not in err
 
 
 @pytest.mark.parametrize(

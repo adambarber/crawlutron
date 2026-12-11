@@ -7,12 +7,18 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from scripts.executables import require_executable
 from tests._gate_script_harness import gate_env, run_gate
+from tests._host_assert import host_in_text
 from tests._subprocess_helpers import run_cmd
 from utils.paths import REPO_ROOT
 
 DELIVERY_GATE = REPO_ROOT / "scripts" / "delivery_gate.sh"
+_SEED_IDENTITY = ["-c", "user.name=gate", "-c", "user.email=gate@example.invalid"]
+_OWNER = ["-c", "user.name=owner", "-c", "user.email=owner@crawlutron.dev"]
+_PROBE = ["-c", "user.name=Gate Probe", "-c", "user.email=gate@example.invalid"]
 
 
 def _scratch_repo(root: Path) -> Path:
@@ -86,19 +92,32 @@ def _two_sweep_shim(
     return str(bindir)
 
 
-def _pushed_repo(root: Path, branches: list[str]) -> Path:
-    """A checkout whose ``origin`` holds one branch per name in ``branches``."""
+def _pushed_repo(
+    root: Path,
+    branches: list[str],
+    *,
+    seed: list[str] | None = None,
+    ahead: list[str] | None = None,
+) -> Path:
+    """A checkout whose ``origin`` holds one branch per name in ``branches``.
+
+    ``seed`` is the identity main is committed with; ``ahead`` adds one commit to
+    the first branch under that identity, so a census can see a branch commit.
+    """
     git = require_executable("git")
     origin = root / "origin.git"
     repo = root / "scratch"
     repo.mkdir()
     run_cmd([git, "init", "-q", "--bare", str(origin)], env=gate_env())
     run_cmd([git, "init", "-q", "-b", "main", str(repo)], env=gate_env())
-    identity = ["-c", "user.name=gate", "-c", "user.email=gate@example.invalid"]
-    seed = ["-C", str(repo), *identity, "commit", "-q", "--allow-empty", "-m", "seed"]
-    run_cmd([git, *seed], env=gate_env())
+    identity = _SEED_IDENTITY if seed is None else seed
+    run_cmd([git, "-C", str(repo), *identity, "commit", "-q", "--allow-empty", "-m", "seed"], env=gate_env())
     for branch in branches:
         run_cmd([git, "-C", str(repo), "update-ref", f"refs/heads/{branch}", "HEAD"], env=gate_env())
+    if ahead is not None:
+        run_cmd([git, "-C", str(repo), "checkout", "-q", branches[0]], env=gate_env())
+        command = ["-C", str(repo), *ahead, "commit", "-q", "--allow-empty", "-m", "branch work"]
+        run_cmd([git, *command], env=gate_env())
     run_cmd([git, "-C", str(repo), "remote", "add", "origin", str(origin)], env=gate_env())
     run_cmd([git, "-C", str(repo), "push", "-q", "origin", "--all"], env=gate_env())
     return repo
@@ -301,3 +320,155 @@ def test_delivery_gate_refuses_a_failed_mergeability_resolve(tmp_path: Path) -> 
     assert completed.returncode == 2, completed.stdout
     assert "gh-unavailable" in completed.stdout, completed.stdout
     assert "pr view" in completed.stdout, completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("ahead", "expected"),
+    [(_PROBE, 1), (_OWNER, 0)],
+    ids=["probe-authored", "owner-authored"],
+)
+def test_delivery_gate_censuses_branch_authors(tmp_path: Path, ahead: list[str], expected: int) -> None:
+    """A branch commit outside main's identity is named; the owner's own stays quiet."""
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_OWNER, ahead=ahead)
+    completed = _delivery_gate(repo, [_pr(30, head="work/branch")])
+    assert completed.returncode == expected, completed.stdout
+    assert ("gate@example.invalid" in completed.stdout) is bool(expected), completed.stdout
+
+
+def _seed_history(repo: Path, identities: list[list[str]], branch: str, *, push: bool = True) -> None:
+    """Commit ``identities`` onto main, newest last, then return to ``branch``.
+
+    A setup failure must be loud; returning to the branch matters because the census
+    reads ``origin/main..HEAD``, which is empty while HEAD sits on main.
+    """
+    git = require_executable("git")
+    run_cmd([git, "-C", str(repo), "checkout", "-q", "main"], env=gate_env())
+    for identity in identities:
+        completed = run_cmd(
+            [git, "-C", str(repo), *identity, "commit", "-q", "--allow-empty", "-m", "history"],
+            env=gate_env(),
+        )
+        assert completed.returncode == 0, completed.stderr
+    if push:
+        pushed = run_cmd([git, "-C", str(repo), "push", "-q", "origin", "main"], env=gate_env())
+        assert pushed.returncode == 0, pushed.stderr
+    back = run_cmd([git, "-C", str(repo), "checkout", "-q", branch], env=gate_env())
+    assert back.returncode == 0, back.stderr
+
+
+_BOT = [
+    "-c",
+    "user.name=dependabot[bot]",
+    "-c",
+    "user.email=49699333+dependabot[bot]@users.noreply.github.com",
+]
+_CI_BOT = [
+    "-c",
+    "user.name=github-actions[bot]",
+    "-c",
+    "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+]
+_RENOVATE = [
+    "-c",
+    "user.name=renovate",
+    "-c",
+    "user.email=renovate@whitesourcesoftware.com",
+]
+
+
+def _branch_commit(repo: Path, identity: list[str], branch: str) -> None:
+    """One commit on ``branch`` under ``identity``, after main may have moved under it."""
+    git = require_executable("git")
+    run_cmd([git, "-C", str(repo), "checkout", "-q", branch], env=gate_env())
+    completed = run_cmd(
+        [git, "-C", str(repo), *identity, "commit", "-q", "--allow-empty", "-m", "branch work"],
+        env=gate_env(),
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_delivery_gate_refuses_a_tied_owner_history(tmp_path: Path) -> None:
+    """A one-one tie must not resolve by insertion order; the owner is unverifiable."""
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_OWNER)
+    _seed_history(repo, [_PROBE], "work/branch")
+    _branch_commit(repo, _OWNER, "work/branch")
+    completed = _delivery_gate(repo, [_pr(35, head="work/branch")])
+    assert completed.returncode != 0, completed.stdout
+    assert "delivery-gate: " in completed.stdout, completed.stdout
+    assert "owner identity" in completed.stdout, completed.stdout
+    assert "0 foreign-authored" not in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_prefers_the_owner_on_a_clear_majority(tmp_path: Path) -> None:
+    """A clear human majority still resolves, and the owner's branch commit stays quiet."""
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_OWNER)
+    _seed_history(repo, [_PROBE, _OWNER, _OWNER], "work/branch")
+    _branch_commit(repo, _OWNER, "work/branch")
+    completed = _delivery_gate(repo, [_pr(36, head="work/branch")])
+    assert completed.returncode == 0, completed.stdout
+    assert "0 foreign-authored" in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_does_not_adopt_a_scanless_automation_identity(tmp_path: Path) -> None:
+    """Renovate carries no [bot] suffix; dominating main must not make it the owner."""
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_OWNER)
+    _seed_history(repo, [_RENOVATE, _RENOVATE, _RENOVATE, _OWNER], "work/branch")
+    _branch_commit(repo, _OWNER, "work/branch")
+    completed = _delivery_gate(repo, [_pr(37, head="work/branch")])
+    assert completed.returncode == 0, completed.stdout
+    assert "0 foreign-authored" in completed.stdout, completed.stdout
+    assert not host_in_text(completed.stdout, "whitesourcesoftware.com"), completed.stdout
+
+
+def test_delivery_gate_never_takes_a_service_address_as_owner(tmp_path: Path) -> None:
+    """A bot-named address with a [bot]-less local is automation, not the owner."""
+    service = ["-c", "user.name=Release", "-c", "user.email=action@github.com"]
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_OWNER)
+    _seed_history(repo, [service, service, service, _OWNER], "work/branch")
+    _branch_commit(repo, _OWNER, "work/branch")
+    completed = _delivery_gate(repo, [_pr(38, head="work/branch")])
+    assert completed.returncode == 0, completed.stdout
+    assert "0 foreign-authored" in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_keeps_the_owner_identity_when_bots_dominate(tmp_path: Path) -> None:
+    """A bot-majority window must not flip the owner; the owner's branch commit stays quiet."""
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_OWNER, ahead=_OWNER)
+    _seed_history(repo, [_BOT, _BOT, _BOT, _CI_BOT, _BOT], "work/branch")
+    completed = _delivery_gate(repo, [_pr(31, head="work/branch")])
+    assert completed.returncode == 0, completed.stdout
+    assert "0 foreign-authored" in completed.stdout, completed.stdout
+    assert not host_in_text(completed.stdout, "crawlutron.dev"), completed.stdout
+
+
+def test_delivery_gate_still_names_a_probe_when_bots_dominate(tmp_path: Path) -> None:
+    """Bot exclusion narrows the owner, it does not widen it: a probe author is still named."""
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_OWNER, ahead=_PROBE)
+    _seed_history(repo, [_BOT, _BOT, _BOT, _CI_BOT, _BOT], "work/branch")
+    completed = _delivery_gate(repo, [_pr(32, head="work/branch")])
+    assert completed.returncode == 1, completed.stdout
+    assert "1 foreign-authored" in completed.stdout, completed.stdout
+    assert "gate@example.invalid" in completed.stdout, completed.stdout
+
+
+def test_delivery_gate_does_not_promote_a_dominant_bot_to_owner(tmp_path: Path) -> None:
+    """Excluding bots narrows the owner; a bot-authored branch commit is still foreign."""
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_OWNER, ahead=_BOT)
+    _seed_history(repo, [_BOT, _BOT, _BOT, _BOT, _CI_BOT], "work/branch")
+    completed = _delivery_gate(repo, [_pr(34, head="work/branch")])
+    assert completed.returncode == 1, completed.stdout
+    assert "1 foreign-authored" in completed.stdout, completed.stdout
+    named = [
+        line.split("\t")[1] for line in completed.stdout.splitlines() if line.lstrip().startswith("AUTHOR")
+    ]
+    assert named == ["49699333+dependabot[bot]@users.noreply.github.com"], completed.stdout
+
+
+def test_delivery_gate_refuses_a_history_of_pure_automation(tmp_path: Path) -> None:
+    """With every commit a bot there is no owner to derive, which is unverifiable, not clean."""
+    repo = _pushed_repo(tmp_path, ["work/branch"], seed=_BOT)
+    _seed_history(repo, [_BOT, _CI_BOT, _BOT], "work/branch")
+    completed = _delivery_gate(repo, [_pr(33, head="work/branch")])
+    assert completed.returncode == 1, completed.stdout
+    assert "cannot verify commit authorship" in completed.stdout, completed.stdout
+    assert "all automation" in completed.stdout, completed.stdout
