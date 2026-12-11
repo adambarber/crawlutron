@@ -397,6 +397,17 @@ jobs:
           path: junit/test-browser
       - name: Split battery JUnit by test family
         run: .venv/bin/python -m scripts.split_junit junit/battery junit/split
+      # The floors measure whatever files combine sees: a lost shard shrinks the
+      # denominator and raises the percentage, so the census refuses partial data.
+      - name: Census the downloaded coverage data
+        if: ${{ !cancelled() }}
+        env:
+          REAL_PBKDF2: ${{ needs.changes.outputs.real-pbkdf2 }}
+          TEST_BROWSER: ${{ needs.test-browser.result }}
+        run: >-
+          .venv/bin/python -m scripts.coverage_census
+          --real-pbkdf2 "$REAL_PBKDF2"
+          --test-browser "$TEST_BROWSER"
       - name: Combine coverage data
         run: .venv/bin/python -m coverage combine
       - name: Enforce coverage floors (global and per-package)
