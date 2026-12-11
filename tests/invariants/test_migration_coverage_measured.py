@@ -7,18 +7,19 @@ the derived migrations dir; yoyo names each module after its absolute path.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 
 from tests._subprocess_helpers import run_cmd
-from tests._walk_primitives import discovered_files
+from tests._walk_primitives import discovered_files, member_src_roots
 from tests.chokepoint_paths import REPO_ROOT
 
 _MIGRATIONS = REPO_ROOT / "packages/core/src/crawlutron/storage/migrations"
 _TEST_MIGRATIONS = REPO_ROOT / "tests/test_migrations.py"
 
 _MEASURE_CODE = (
-    "import coverage, json, tempfile\n"
+    "import coverage, json, os, tempfile\n"
     "from pathlib import Path\n"
     'cov = coverage.Coverage(config_file=True, data_file=tempfile.mktemp(suffix=".cov", dir="/tmp"))\n'
     "cov.start()\n"
@@ -26,7 +27,7 @@ _MEASURE_CODE = (
     "from crawlutron.storage.migrations.manifest import StoreSchema\n"
     'migrate_store(tempfile.mktemp(suffix=".db"), StoreSchema.CRAWL_JOBS)\n'
     "cov.stop()\n"
-    'root = Path("packages/core/src/crawlutron/storage/migrations").resolve()\n'
+    'root = Path(os.environ["CRAWLUTRON_MIGRATIONS_ROOT"]).resolve()\n'
     "measured = {}\n"
     'for m in sorted(root.glob("00*.py")):\n'
     "    _, statements, excluded, missing, _ = cov.analysis2(str(m))\n"
@@ -46,9 +47,12 @@ def _measured_migration_coverage() -> dict[str, list[int]]:
     The tracer starts before crawlutron is imported, so yoyo's exec_module'd
     migration modules are measured exactly as the battery measures them.
     """
+    roots = [str(root) for root in member_src_roots(REPO_ROOT)]
+    search_path = os.pathsep.join([*roots, os.environ.get("PYTHONPATH", "")])
     proc = run_cmd(
         [sys.executable, "-c", _MEASURE_CODE],
         cwd=REPO_ROOT,
+        env={**os.environ, "PYTHONPATH": search_path, "CRAWLUTRON_MIGRATIONS_ROOT": str(_MIGRATIONS)},
         capture=True,
         check=True,
     )

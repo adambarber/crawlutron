@@ -10,7 +10,6 @@ import gc
 import sqlite3
 import sys
 import threading
-import traceback
 from types import FrameType
 from typing import NamedTuple
 
@@ -36,29 +35,27 @@ _APP_FACTORY_OWNER = _Owner("tests._app_factory", "service_app")
 
 
 def _open_site() -> str:
-    stack = traceback.extract_stack()[:-1]
-    prod = [
-        f"{f.filename.split('/crawlutron/')[-1]}:{f.lineno}"
-        for f in reversed(stack)
-        if "/crawlutron/" in f.filename and "_store_leak_ledger" not in f.filename
-    ]
-    caller = next(
-        (
-            f"{f.filename.split('/tests/')[-1]}:{f.lineno} {f.name}"
-            for f in reversed(stack)
-            if "/tests/" in f.filename and "_store_leak_ledger" not in f.filename
-        ),
-        "?",
-    )
-    return f"{prod[0] if prod else '?'} <- {caller} [{_CURRENT_TEST}]"
+    """The opening site as display text: innermost production frame <- innermost tests frame."""
+    frame: FrameType | None = sys._getframe()
+    caller = connector = "?"
+    while frame is not None:
+        module = str(frame.f_globals.get("__name__", ""))
+        if module != __name__:
+            if module.split(".")[0] == "tests":
+                if caller == "?":
+                    caller = f"{module}:{frame.f_code.co_name}"
+            elif connector == "?" and "/crawlutron/" in frame.f_code.co_filename:
+                connector = f"{frame.f_code.co_filename.split('/crawlutron/')[-1]}:{frame.f_lineno}"
+        frame = frame.f_back
+    return f"{connector} <- {caller} [{_CURRENT_TEST}]"
 
 
 def _open_owner() -> _Owner:
-    """The innermost ``tests`` frame outside this module: the code that opened the connection."""
+    """The innermost ``tests`` frame outside this module, walking frame identity, never a path."""
     frame: FrameType | None = sys._getframe()
     while frame is not None:
         module = str(frame.f_globals.get("__name__", ""))
-        if module.split(".")[0] == "tests" and module != __name__:
+        if module != __name__ and module.split(".")[0] == "tests":
             return _Owner(caller_module=module, caller_function=frame.f_code.co_name)
         frame = frame.f_back
     return _NO_OWNER

@@ -462,7 +462,8 @@ def close_module_app_stores() -> None:
     try:
         apps.append(service_app())
     except (AssertionError, ImportError):
-        return
+        # The module app is unavailable, but the apps already booted are still ours to close.
+        pass
     for app in apps:
         if app is not None:
             asyncio.run(close_app_stores(app))

@@ -39,12 +39,6 @@ def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
         _LEDGER.clear()
 
 
-def _open_sites_for(nodeid: str) -> set[int]:
-    """Connection ids whose _SITES attribution contains ``nodeid``."""
-    with _LEDGER_LOCK:
-        return {cid for cid, site in _SITES.items() if f" [{nodeid}]" in site}
-
-
 def _sites_still_alive(cids: set[int]) -> set[int]:
     """Subset of ``cids`` whose connection object is still alive (gc.collect first)."""
     gc.collect()
@@ -131,7 +125,7 @@ def test_the_sweep_closes_a_connection_its_owner_left_open() -> None:
 
 
 def test_the_sweep_leaves_another_openers_connection_alone() -> None:
-    from tests._store_leak_ledger import _REAL_CONNECT, _Owner, close_app_factory_connections
+    from tests._store_leak_ledger import _Owner, close_app_factory_connections
 
     def another_opener() -> sqlite3.Connection:
         return sqlite3.connect(":memory:")
@@ -147,7 +141,7 @@ def test_the_sweep_leaves_another_openers_connection_alone() -> None:
 
 
 def test_the_sweep_tolerates_an_owned_connection_closed_first() -> None:
-    from tests._store_leak_ledger import _APP_FACTORY_OWNER, _REAL_CONNECT, close_app_factory_connections
+    from tests._store_leak_ledger import _APP_FACTORY_OWNER, close_app_factory_connections
 
     conn = _REAL_CONNECT(":memory:")
     conn.close()
@@ -200,13 +194,12 @@ def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
 
 
 def test_the_ledger_catches_a_leaked_connection(tmp_path):
-    """A connection opened and never closed is named by the session sweep."""
-    conn = _REAL_CONNECT(tmp_path / "leak.db")
+    """A connection opened through the real connect door and never closed is named by the sweep."""
+    conn = sqlite3.connect(tmp_path / "leak.db")
     try:
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER[id(conn)] = conn
-            _SITES[id(conn)] = "the_leak_test"
-        with pytest.raises(AssertionError, match="the_leak_test"):
+        with pytest.raises(
+            AssertionError, match=r"never closed at.*test_the_ledger_catches_a_leaked_connection"
+        ):
             from tests.conftest import assert_no_live_session_connections
 
             assert_no_live_session_connections()
@@ -215,6 +208,34 @@ def test_the_ledger_catches_a_leaked_connection(tmp_path):
         with _LEDGER_LOCK:
             _SESSION_LEDGER.pop(id(conn), None)
             _SITES.pop(id(conn), None)
+
+
+def test_the_ledger_attributes_an_opener_by_frame_identity_not_a_path(tmp_path):
+    """A ``tests``-named module that is not under a ``/tests/`` path still gets attributed."""
+    import importlib.util
+
+    source = tmp_path / "elsewhere.py"
+    source.write_text(_OPENER_SOURCE, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("tests.somewhere_else", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    conn = module.opener(tmp_path / "owned.db")
+    try:
+        with _LEDGER_LOCK:
+            site = _SITES[id(conn)]
+        assert "<- ?" not in site, f"a tests-named opener outside a /tests/ path was not attributed: {site}"
+        assert "tests.somewhere_else:opener" in site, site
+    finally:
+        conn.close()
+
+
+_OPENER_SOURCE = """import sqlite3
+
+
+def opener(path):
+    return sqlite3.connect(path)
+"""
 
 
 __all__ = ["live_ledgered_sites", "test_the_ledger_catches_a_leaked_connection"]

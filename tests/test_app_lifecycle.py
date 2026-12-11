@@ -200,6 +200,51 @@ class TestAppLifecycleEdges:
             main_mod.__dict__.pop("app", None)
             importlib.reload(main_mod)
 
+    def test_close_module_app_stores_closes_booted_apps_without_the_module_app(self):
+        """An unavailable module app must not skip closing apps already booted (#1110)."""
+        import importlib
+        import sqlite3
+
+        import crawlutron_rest.main as main_mod
+        from tests import _app_factory
+        from tests._app_factory import fresh_app
+        from tests._lifespan_doubles import track_booted_app
+        from tests.conftest import close_module_app_stores
+
+        # Build the module app (and its stores) now, then drop it so this test owns its state.
+        _ = _app_factory.service_app()
+        close_module_app_stores()
+
+        app = fresh_app()
+        track_booted_app(app)
+        stores = [
+            app.state.job_store,
+            app.state.result_store,
+            app.state.spill_store,
+            app.state.watch_store,
+            app.state.caller_key_store,
+            app.state.audit_store,
+        ]
+        for store in stores:
+            store._conn.execute("SELECT 1")
+
+        def _module_app_unavailable():
+            raise AssertionError("the module app is unavailable in this environment")
+
+        real_service_app = _app_factory.service_app
+        _app_factory.service_app = _module_app_unavailable
+        try:
+            close_module_app_stores()
+        finally:
+            # Re-arm the shared lazy app: its stores were closed above and later tests use them.
+            main_mod.__dict__.pop("app", None)
+            importlib.reload(main_mod)
+            _app_factory.service_app = real_service_app
+
+        for store in stores:
+            with pytest.raises(sqlite3.ProgrammingError):
+                store._conn.execute("SELECT 1")
+
     async def test_render_endpoint_value_error(self, async_client):
         # Own the premise explicitly: ordering must never decide it.
         assert_pool_unavailable(await post_render_with_pool(async_client, None, "invalid"))
