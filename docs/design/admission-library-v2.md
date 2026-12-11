@@ -590,11 +590,12 @@ set) are unaffected (MINOR-2).
   primitive lives OUTSIDE the decision core** — injected from the seam; the kernel
   declares only a `Signal` Protocol (`.wait(timeout)`, `.set()`). The
   source-scan gate (§9.6) scans the **decision core** (`gate.py`,
-  `gate_decisions.py`, `packages/core/src/crawlutron/admission/policy.py`, `values.py`, `seams.py`) for direct
+  `gate_decisions.py`, `packages/crawlutron-admit/src/crawlutron_admit/policy.py`, `values.py`,
+  `seams.py`) for direct
   `time.monotonic`/`asyncio.sleep` (and aliases). `crawlutron_admit/sensing/**`
   is a named, owner-sanctioned exemption: those host adapters own cache TTLs
   and default their injected clock/sleep to the real primitives; the gate
-  skips exactly those four files by name.
+  skips exactly two files by name: `cgroup_sense.py` and `pressure_memory.py`.
   **Never keyed on `packages/core/src/crawlutron/admission/`.** It is the **one** gate-side
   yield (§8).
 - **Versioned wakeup is global, not per-lane**: one monotonic `version: int`
@@ -963,7 +964,8 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
 - `Clock` / `Signal` — the only time/seam surfaces **of the decision core**;
   both declared as Protocols in the kernel, their concrete implementations
   injected from the seam (M4). No `time.monotonic`, no `asyncio.sleep`, no
-  concrete `asyncio.Event` in `gate.py`, `gate_decisions.py`, `packages/core/src/crawlutron/admission/policy.py`,
+  concrete `asyncio.Event` in `gate.py`, `gate_decisions.py`,
+  `packages/crawlutron-admit/src/crawlutron_admit/policy.py`,
   `values.py`, `seams.py` (source-scan gate, §9.6). The `sensing/**` adapters
   are an owner-sanctioned exemption for host cache TTLs and clock defaults.
 
@@ -1036,7 +1038,8 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    - **Source-scan gate**: a second `Rule` (same `Bites`/`Registry` shape)
      fails on any `time.monotonic`/`asyncio.sleep` (and aliases) in the
      **decision core** under `packages/crawlutron-admit/src/crawlutron_admit`;
-     the four `sensing/**` host adapters are the owner-sanctioned skip (§8, #1177).
+     the two `sensing/**` host adapters (`cgroup_sense.py`, `pressure_memory.py`)
+     are the owner-sanctioned skip (§8, #1177).
    - **Mutation gate on the floor law**: a scratch-tree mutation proof (per
      the canon) that a mutant removing `max(1, …)` from `floor_global`, or
      dropping a lane's `min(want, capacity)` clamp, reds a named test. `-n0`
@@ -1058,7 +1061,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
      `time.monotonic`/`asyncio.sleep`-and-aliases `Rule` scans the **decision
      core under `packages/crawlutron-admit/src/crawlutron_admit/`** with descriptor
      **`scope = lambda *, exclude: trees_under(ADMISSION_ROOT)`** and a named
-     `skip` of the four `sensing/**` host adapters (§8)
+     `skip` of the two `sensing/**` host adapters (`cgroup_sense.py`, `pressure_memory.py`) (§8)
      the `trees_under` helper function (in `scripts/walk_primitives.py`, beside the repo-root chokepoint constant). The default `Rule` scope is `app_trees`
      (crawlutron-only — `tests/rules.py:131`, `tests/_walk_trees.py:69-80`)
      and is **NOT** the right scope: an implementation that omits the explicit
@@ -1152,7 +1155,7 @@ and must stay green through the seam migration.
 | P1-2 ramp_multiplier | Retype as validated `Multiplier(≥1)`; batch ≤ `ramp_max`, growth ×multiplier | Multiplier is not a work Count; `Count×Count` is nonsense |
 | P1-3 completeness | `__post_init__` enforces `Sensing`/`Allocation`/`Want` completeness; `Budget`→memory-only | Prose completeness is no check; memory is the only defensible byte sum |
 | P1-4 `Limits` target≤hard | `__post_init__` rejects swapped pair | A swapped field constructs today; make it unrepresentable |
-| P1-5 ride_threshold | `ScaleSource = MinAll | RideCpuWhenFree(threshold)` sum type | Comment-is-not-check; sum type makes the inconsistent combination unrepresentable |
+| P1-5 ride_threshold | `ScaleSource = MinAll \| RideCpuWhenFree(threshold)` sum type | Comment-is-not-check; sum type makes the inconsistent combination unrepresentable |
 | P1-6 `Granted` zero | `Granted.__post_init__` asserts `allocation.total ≥ 1`; floor formula = property test under mutation | Floor is a tested law; a zero-total `Granted` is a lie unconstructible by type |
 | P1-7 `StallGuard(clock=…)` | Drop the param; read the gate's clock + `Progress` | The defaulted `time.monotonic` in `AdmissionStallGuard` (`admission_stall.py:63`) recreates the two-clock bug |
 | P1-8 `Instant` | Add monotonic `Instant` for `Clock.now()`, `Progress.last_advance/last_decision` | "Duration is the only time unit" contradicted by `now()->float`; monotonic by contract |

@@ -52,7 +52,7 @@ The helper fails such a call loudly.
 
 ## The fan-out wall
 
-Every hook runs whole-tree through `scripts/gate_fanout`, which kills each gate
+Every hook runs whole-tree through `scripts/gate_fanout.py`, which kills each gate
 child at `GATE_FANOUT_WALL_SECONDS`. That default belongs here, at the door every
 hook already runs through, and a caller's value still wins: the helper exports
 `"${GATE_FANOUT_WALL_SECONDS:-420}"` after the interpreter guard, and the engine
