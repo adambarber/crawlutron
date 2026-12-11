@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import threading
 from contextlib import contextmanager
 from typing import cast
 
@@ -168,6 +169,44 @@ def test_an_infinite_expiry_cookie_soft_fails_to_a_session_cookie_and_is_counted
     record = next(r for r in caplog.records if r.getMessage() == "cookie_record_refused")
     assert record.__dict__["reason"] == "expiry"
     assert math.inf not in record.__dict__.values(), "the refusal echoed the value"
+
+
+class _InterleavingCounts(dict[str, int]):
+    """The jar's refusal counters, widened so the read-read-write race is forced.
+
+    The first reader yields before returning; under the jar lock the sibling
+    cannot arrive, so the wait times out and the counts still add up.
+    """
+
+    def __init__(self, counts: dict[str, int]) -> None:
+        super().__init__(counts)
+        self._guard = threading.Lock()
+        self._arrivals = 0
+        self._sibling_read = threading.Event()
+
+    def __getitem__(self, key: str) -> int:
+        value = dict.__getitem__(self, key)
+        with self._guard:
+            self._arrivals += 1
+            first = self._arrivals == 1
+        if first:
+            self._sibling_read.wait(timeout=0.5)
+        else:
+            self._sibling_read.set()
+        return value
+
+
+def test_two_threads_counting_one_refusal_lose_nothing(tmp_path) -> None:
+    """Kills the mutant that increments the counters outside the jar lock."""
+    with _jar_holding(tmp_path, math.inf) as jar:
+        jar.rejected_records = _InterleavingCounts(jar.rejected_records)
+        url = canonical("http://a.example/")
+        threads = [threading.Thread(target=jar.cookie_header_for, args=(url,)) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert jar.rejected_records["expiry"] == 2
 
 
 def test_the_refusal_counters_are_per_instance(tmp_path) -> None:

@@ -114,8 +114,8 @@ class CookieJar:
         # (namespace, slot host) -> {name: deleted_at epoch}: the tombstones
         # this jar wrote, pruned after the union window.
         self._deleted: dict[tuple[str, str], dict[str, float]] = {}
-        # Guards every _deleted access; acquired before the medium lock, never
-        # the reverse (_deleted_lock -> medium lock).
+        # Guards every _deleted access and the refusal counters; acquired before
+        # the medium lock, never the reverse (_deleted_lock -> medium lock).
         self._deleted_lock = threading.Lock()
         #: Refused stored records by reason: a silent drop is what hid them.
         self.rejected_records: dict[str, int] = {reason: 0 for reason in _REJECTION_REASONS}
@@ -176,10 +176,16 @@ class CookieJar:
         return list(live_records(self._medium.slots_for_namespace(namespace), time.time()))
 
     def _note_rejection(self, reason: str) -> None:
-        """Count one refused cookie record and name it; the record's value is never logged."""
-        self.rejected_records[reason] += 1
-        self.last_rejection = reason
-        if self.rejected_records[reason] == 1:
+        """Count one refused cookie record and name it; the record's value is never logged.
+
+        The atwin twins call this from worker threads, so the read-increment-write
+        runs under the jar lock: an unguarded one loses increments and logs twice.
+        """
+        with self._deleted_lock:
+            self.rejected_records[reason] += 1
+            first = self.rejected_records[reason] == 1
+            self.last_rejection = reason
+        if first:
             _logger.warning("cookie_record_refused", extra={"reason": redact_urls_in_text(reason)})
 
     # One async twin for the one door async crawl frames await, derived

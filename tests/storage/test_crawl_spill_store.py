@@ -181,6 +181,22 @@ def test_a_nonfinite_spill_payload_is_refused_by_the_json_door(tmp_path):
         store.close()
 
 
+@pytest.mark.parametrize("payload", ["[]", '{"x": 1}'], ids=["list", "no-envelope"])
+def test_a_payload_without_a_result_envelope_is_the_named_refusal(tmp_path, payload):
+    """Kills the mutant that drops the isinstance(record, dict) guard: both
+    shapes must raise the named ValueError, never a KeyError or a type error."""
+    store = make_spill_store(tmp_path)
+    try:
+        store.put("r1", 0, engine_result("https://spill.test/0", "rendered"))
+        with closing(sqlite3.connect(tmp_path / "spills.db")) as conn:
+            conn.execute("UPDATE crawl_spills SET payload = ?", (payload,))
+            conn.commit()
+        with pytest.raises(ValueError, match="stored spill payload is not a result envelope"):
+            store.load_ordered("r1", policy=UNRESTRICTED_HOST_POLICY)
+    finally:
+        store.close()
+
+
 def test_the_async_twin_answers_the_same_ordered_read(tmp_path):
     import asyncio
 

@@ -12,19 +12,13 @@ from itertools import islice
 from typing import TYPE_CHECKING
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import dump_json, parse_stored_json
+from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.safe_db import in_txn, txn_read
 from crawlutron.storage.sqlite_store import connection_data_version
 from safe_url.host_policy import HostPolicy
 
-from .job_store_collections import (
-    FrontierEntryDict,
-    FrontierQueue,
-    _admit_cached,
-    _entry_priority,
-    _finite_priority,
-    _frontier_item,
-)
+from .job_store_collections import FrontierEntryDict, FrontierQueue, _entry_priority
+from .job_store_table_truth import _stored_frontier_item, _stored_object, _table_row_items
 
 if TYPE_CHECKING:
     from .job_store_state import CrawlJobState
@@ -44,31 +38,11 @@ _FULL_TABLE_SQL = {
 }
 
 
-def _stored_object(text: str, column: str) -> dict[str, JsonValue]:
-    """One stored object column through the JSON door, or a refusal naming the column."""
-    payload = parse_stored_json(text)
-    if not isinstance(payload, dict):
-        raise ValueError(f"stored {column} payload is not an object")
-    return payload
-
-
-def _table_row_items(
-    collection: str, row: sqlite3.Row, host_policy: HostPolicy
-) -> FrontierEntryDict | dict[str, JsonValue] | str:
-    """One DB row as the same item shape the live collection holds, so
-    digest comparison across the table boundary is exact."""
-    if collection == "results":
-        return _stored_object(row["payload"], "results")
-    if collection == "visited":
-        return row["url"]
-    return _stored_frontier_item(row, host_policy)
-
-
 def _digest_total(value: object) -> object:
     """The digest's input projection: every node carries its type, so it is injective.
 
-    Persisted bytes may be corrupt, so a stored non-finite float is tagged rather
-    than refused. Scalars render as one tagged text; a container as a tagged list.
+    Stored bytes are parsed by the JSON door, which refuses non-finite numbers.
+    Scalars render as one tagged text; a container as a tagged list.
     """
     if value is None:
         return "n"
@@ -89,18 +63,6 @@ def _digest_total(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return ["l", *(_digest_total(item) for item in value)]
     return f"s{value!r}"
-
-
-def _stored_frontier_item(row: sqlite3.Row, host_policy: HostPolicy) -> FrontierEntryDict:
-    """One stored row as the shared item shape.
-
-    The URL is re-admitted through the same memoized door the load uses; a
-    refusal keeps the raw text so the load still drops and logs it.
-    """
-    url = _admit_cached(row["url"], host_policy)
-    if url is None:
-        return {"url": row["url"], "depth": row["depth"]}
-    return _frontier_item(url, row["depth"], _finite_priority(row["priority"]))
 
 
 def _last_item_digest(accumulators: JobAccumulators, items: list) -> str:

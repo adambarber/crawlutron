@@ -61,6 +61,7 @@ def _kid_for(mac_key: bytes) -> bytes:
 def _parse_cookie_map(blob: bytes | str) -> dict[str, str] | None:
     """One stored-JSON read for both a frame and a legacy row; None when it is not a map."""
     try:
+        # Explicit utf-8: a legacy row written with a UTF-16/32 BOM now counts corrupt.
         decoded = parse_stored_json(blob.decode("utf-8") if isinstance(blob, bytes) else blob)
     except (UnicodeDecodeError, ParseRefused, ValueError):
         return None

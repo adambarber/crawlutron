@@ -317,7 +317,7 @@ class CrawlSpillStore(_PayloadStoreGuardrails):
         results: list[EngineCrawlResult] = []
         for (blob,) in rows:
             envelope = parse_stored_json(blob)
-            record = envelope["r"] if isinstance(envelope, dict) else None
+            record = envelope.get("r") if isinstance(envelope, dict) else None
             if not isinstance(record, dict):
                 raise ValueError("stored spill payload is not a result envelope")
             results.append(from_wire(EngineCrawlResult, record, policy=policy))

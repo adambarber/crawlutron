@@ -871,6 +871,9 @@ graph LR
     storage_job_store_state --> safety_json_safe
     storage_job_store_state --> host_policy
     storage_job_store_state --> normalized_url
+    storage_job_store_table_truth --> models_json_value
+    storage_job_store_table_truth --> safety_json_safe
+    storage_job_store_table_truth --> host_policy
     storage_migrations --> storage_migrations_drift
     storage_migrations --> storage_migrations_manifest
     storage_migrations --> storage_migrations_runner
