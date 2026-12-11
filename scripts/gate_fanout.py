@@ -243,8 +243,7 @@ def _purge(status_dir: Path, entry_start: float) -> None:
 def _publish(path: Path, text: str) -> None:
     """Write a status artifact atomically: sibling temp, then one os.replace.
 
-    Readers poll these files on a tight loop, so the destination never exists
-    in a truncated or empty state mid-write.
+    Readers poll on a tight loop, so the destination is never seen truncated.
     """
     tmp = path.with_name(f"{path.name}.tmp")
     tmp.write_text(text, encoding="utf-8")
