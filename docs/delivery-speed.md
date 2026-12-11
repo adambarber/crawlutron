@@ -54,8 +54,9 @@ merge happens only after an agent notices green.
    of the same build on the same runner: 35s to 14m05s - cache hits versus
    evictions. PRs now restore and never write.
 4. **Battery sharded four ways.** Duration-balanced from the duration store the
-   battery itself measures: CI restores and saves it through `actions/cache`,
-   and nothing about it is committed. It uses pytest-split's `least_duration`
+   battery itself measures: the shards restore ONE canonical store read-only and
+   a single `durations` job unions their measurements and saves it on main pushes
+   only, and nothing about it is committed. It uses pytest-split's `least_duration`
    algorithm, and the algorithm is load-bearing: the default chunks the
    collection order, and this suite randomizes order per run. Measured
    2026-12-10 over 11711 collected tests with a store from a full battery run:
@@ -67,9 +68,16 @@ merge happens only after an agent notices green.
 ### The duration store
 
 The store is runtime truth: the battery run measures it, CI caches it, and
-nothing in the tree mirrors it. A run with a cold cache splits tests evenly
-(pytest-split's average-duration fallback) and self-heals as later runs restore
-the cached timings. No branch, local run, or rebase needs to refresh anything.
+nothing in the tree mirrors it. Every shard restores the SAME canonical entry,
+read-only, so the split sees one weighting; one `durations` job is the only
+writer, and it unions the four shards' stores over the restored base and saves
+`canonical-durations-<run>-<attempt>` on main pushes only. The coverage job
+asserts the same property from the other side: the shards' JUnit union must be
+exactly the collected suite, so an overlap or a gap in selection fails the run
+instead of silently running some tests twice and others never. A run with a
+cold cache splits tests evenly (pytest-split's average-duration fallback) and
+self-heals as later runs restore the cached timings. No branch, local run, or
+rebase needs to refresh anything.
 
 ## After (PR #2124's own run 47982381264, head 24e03d13)
 

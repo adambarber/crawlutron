@@ -242,18 +242,16 @@ jobs:
           fetch-tags: false
           persist-credentials: false
       - uses: $/.github/actions/prepare
-      # The duration store is runtime truth: the battery run measures it and
-      # nothing in the tree mirrors it. pytest-split reads and writes its own
-      # default location (cwd/.test_durations), which is exactly this path at
-      # the workspace root -- one location, no --durations-path flag to drift.
-      # The key is per shard: four shards share this path, and a shared key
-      # would let the first finisher's store win for all of them.
-      - name: Restore and save the pytest duration store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The duration store is runtime truth: the battery measures it and nothing
+      # in the tree mirrors it. Every shard restores the ONE canonical store and
+      # never writes it, so all four shards split with the same weights; the
+      # `durations` job below is the single writer.
+      - name: Restore the canonical pytest duration store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .test_durations
-          key: durations-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: durations-${{ matrix.shard }}-
+          key: canonical-durations-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: canonical-durations-
       # #949: on a cold-cache runner the battery's first imports are compile
       # misses. Precompiling bytecode over the derived member src roots turns
       # them into .pyc hits (the S4 pattern) so the run starts warm.
@@ -263,6 +261,7 @@ jobs:
         with:
           shard: ${{ matrix.shard }}
           splits: ${{ strategy.job-total }}
+          collect_out: collected-ids.txt
       - name: Upload coverage data artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
@@ -278,6 +277,69 @@ jobs:
           name: junit-results-${{ matrix.shard }}
           path: junit-*.xml
           if-no-files-found: error
+      - name: Upload the shard duration store
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: durations-data-battery-${{ matrix.shard }}
+          path: .test_durations
+          if-no-files-found: error
+          include-hidden-files: true
+      # The inventory is a diagnostic input for the coverage union step, not a gate:
+      # a shard red before collection notes the miss instead of redding twice.
+      - name: Note a missing collected test inventory
+        if: ${{ always() && matrix.shard == 1 && hashFiles('collected-ids.txt') == '' }}
+        run: echo "::warning::shard 1 wrote no collected-ids.txt; the coverage shard-union step refuses it by name"
+      - name: Upload the collected test inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && matrix.shard == 1 && hashFiles('collected-ids.txt') != '' }}
+        with:
+          name: collected-ids
+          path: collected-ids.txt
+          if-no-files-found: error
+
+  # The single writer of the canonical duration store. The shards only read it;
+  # this job unions their measured stores over the restored base and saves ONE
+  # canonical entry, on main pushes only: a PR-scoped entry can never be read by
+  # main's runs and counts against the repository cache quota.
+  durations:
+    name: Duration store
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [battery]
+    # A gate wherever it can write; on main it must still run after a battery
+    # failure, so a missing shard store reds by name instead of hiding in a skip.
+    if: ${{ always() && (needs.battery.result == 'success' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+      - uses: $/.github/actions/prepare
+      - name: Restore the canonical duration store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test_durations
+          key: canonical-durations-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: canonical-durations-
+      - name: Download the shard duration stores
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: durations-data-battery-*
+          path: shard-durations
+      - name: Union the shard stores into the canonical store
+        run: >-
+          .venv/bin/python -m scripts.merge_durations --base .test_durations
+          --shards shard-durations --out .test_durations
+      - name: Save the canonical duration store
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test_durations
+          key: canonical-durations-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Coverage job: consumes artifacts from battery, real-pbkdf2 and test-browser
   # (never re-runs tests), enforces both floors, then reports and uploads.
@@ -313,6 +375,18 @@ jobs:
           pattern: junit-results-*
           path: junit/battery
           merge-multiple: true
+      - name: Download the collected test inventory
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !cancelled() && needs.battery.result == 'success' }}
+        with:
+          name: collected-ids
+          path: .
+      # The door judges each shard alone (it ran something, it was not all skips).
+      # This judges the UNION: an id in two shards or in none means the duration
+      # split diverged, which every per-shard check still reports as success.
+      - name: Assert the shards partition the collected suite
+        if: ${{ !cancelled() && needs.battery.result == 'success' }}
+        run: .venv/bin/python -m scripts.shard_union junit/battery collected-ids.txt
       - name: Download real-pbkdf2 coverage data
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}
@@ -646,6 +720,7 @@ jobs:
       - vulture
       - battery
       - coverage
+      - durations
       - real-pbkdf2
       - test-browser
       - audit
@@ -689,6 +764,7 @@ jobs:
           gate_check vulture "${{ needs.vulture.result }}"
           gate_check battery "${{ needs.battery.result }}"
           gate_check coverage "${{ needs.coverage.result }}"
+          gate_check durations "${{ needs.durations.result }}"
           gate_check real-pbkdf2 "${{ needs.real-pbkdf2.result }}"
           gate_check test-browser "${{ needs.test-browser.result }}"
           gate_check audit "${{ needs.audit.result }}"

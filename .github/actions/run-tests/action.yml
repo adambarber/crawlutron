@@ -19,6 +19,10 @@ inputs:
     description: "total battery shards, supplied by the matrix size"
     required: false
     default: ""
+  collect_out:
+    description: "write the selected node ids here before running (shard 1 only)"
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -65,8 +69,14 @@ runs:
         BROWSER: ${{ inputs.browser }}
         SHARD: ${{ inputs.shard }}
         SPLITS: ${{ inputs.splits }}
+        COLLECT_OUT: ${{ inputs.collect_out }}
       run: |
         set -euo pipefail
+        # One shard collects the whole selection; the split assigns that same
+        # collected set to every shard, so this inventory is the expected union.
+        if [ -n "$COLLECT_OUT" ] && [ "$SHARD" = "1" ]; then
+          .venv/bin/python -m pytest -m "$MARKER" --collect-only -q > "$COLLECT_OUT"
+        fi
         set --
         suffix=""
         if [ -n "$SHARD" ]; then

@@ -38,8 +38,10 @@ coverage_reports/
 tmp/
 *.log
 junit-*.xml
-# The pytest-split duration store is runtime truth owned by CI's cache.
+# The pytest-split duration store is runtime truth owned by CI's cache; the
+# guard quarantines a corrupt one beside it, so both spellings stay untracked.
 .test_durations
+.test_durations.unreadable
 .DS_Store
 
 .coverage.*
