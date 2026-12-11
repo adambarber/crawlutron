@@ -4,7 +4,7 @@ description: >
   action. No direct `run: pytest` lives outside this action.
 inputs:
   marker:
-    description: "pytest marker expression (deselects browser/slow/real_pbkdf2)"
+    description: "pytest marker expression; `all` selects every test (no deselection)"
     required: false
     default: "not (browser or slow or real_pbkdf2)"
   browser:
@@ -17,6 +17,10 @@ inputs:
     default: ""
   splits:
     description: "total battery shards, supplied by the matrix size"
+    required: false
+    default: ""
+  dist:
+    description: "xdist distribution mode override (empty keeps pytest.ini's default)"
     required: false
     default: ""
   collect_out:
@@ -70,19 +74,27 @@ runs:
         SHARD: ${{ inputs.shard }}
         SPLITS: ${{ inputs.splits }}
         COLLECT_OUT: ${{ inputs.collect_out }}
+        DIST: ${{ inputs.dist }}
       run: |
         set -euo pipefail
+        # `all` means no marker selection: -m "" matches every test AND overrides
+        # pytest.ini's -m in addopts. Dropping -m would leave that default in force.
+        # Normalized before the collect below: `-m all` is a strict-markers error.
+        if [ "$MARKER" = "all" ]; then MARKER=""; fi
         # One shard collects the whole selection; the split assigns that same
         # collected set to every shard, so this inventory is the expected union.
         if [ -n "$COLLECT_OUT" ] && [ "$SHARD" = "1" ]; then
           .venv/bin/python -m pytest -m "$MARKER" --collect-only -q > "$COLLECT_OUT"
         fi
         set --
+        # A caller that needs xdist_group pinning asks for loadgroup; the command
+        # line wins over pytest.ini's --dist in addopts.
+        if [ -n "$DIST" ]; then set -- --dist "$DIST"; fi
         suffix=""
         if [ -n "$SHARD" ]; then
           # least_duration is the only order-independent algorithm (the default
-          # chunks randomized order); the store is measured here, cached by CI.
-          set -- --splits "$SPLITS" --group "$SHARD" --splitting-algorithm least_duration
+          # chunks randomized order); "$@" keeps --dist; the store is cached by CI.
+          set -- "$@" --splits "$SPLITS" --group "$SHARD" --splitting-algorithm least_duration
           set -- "$@" --store-durations
           suffix="-$SHARD"
         fi

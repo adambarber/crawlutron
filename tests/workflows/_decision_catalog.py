@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from tests.workflows._door import effective_marker, marker_default, selected_rows
 from tests.workflows._model import PermissionLevel, PermissionScope, workflow
 from tests.workflows._registry import Decision, decision
 
 
 @decision("nightly", Decision.FULL_MARKER_SET, jobs=("test",))
-def test_nightly_runs_the_full_marker_set() -> None:
-    step = workflow("nightly").jobs["test"].step_named("Run full test suite (no -m filter) with coverage")
-    assert "-m" not in (step.run or "").replace("-m pytest", "")
+def test_nightly_runs_the_full_marker_set(tmp_path: Path) -> None:
+    """The nightly door's marker selects browser and slow rows, not the default deselection."""
+    door = next(
+        step for step in workflow("nightly").jobs["test"].steps if step.uses and "run-tests" in step.uses
+    )
+    raw_marker = str(door.with_.get("marker", marker_default()))
+    marker = effective_marker(tmp_path, raw_marker)
+    assert selected_rows(tmp_path) == {"test_plain_row"}, "the probe cannot see the default deselection"
+    assert {"test_browser_row", "test_slow_row"} <= selected_rows(tmp_path, marker=marker)
 
 
 @decision("release", Decision.TRUSTED_AT_PUBLISH, jobs=("publish", "testpypi"))
