@@ -46,6 +46,7 @@ pytest_plugins = (
         if not found.name.startswith("_")
     ),
     "tests.network_guard",
+    "tests._store_leak_hooks",
 )
 
 # The real asyncio.sleep, captured before any test module or fixture patch binds it.
@@ -228,8 +229,8 @@ def pytest_sessionfinish(session, exitstatus):  # args unused; hook signature
 
 @pytest.fixture(scope="session", autouse=True)
 def _per_worker_leak_sweep():
-    """Each worker verifies its own ledger (#1110): the session-finish hook runs
-    only on the xdist master, whose ledger is empty, so the gate passed vacuously."""
+    """Per-worker leak sweep: xdist asserts only on the master whose per-process
+    ledger is empty, so each worker verifies its own ledger at teardown (#1110)."""
     yield
     close_module_app_stores()
     assert_no_live_session_connections()
@@ -430,8 +431,8 @@ def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
     GC-chosen moment under Python 3.14, raising ResourceWarning inside whichever test is running. The
     ledger holds STRONG references so nothing finalizes mid-run; the session-finish sweep is exact.
     """
-    import tests.invariants.test_no_leaked_store_connections as ledger_mod
-    from tests.invariants.test_no_leaked_store_connections import (
+    import tests._store_leak_ledger as ledger_mod
+    from tests._store_leak_ledger import (
         _LEDGER,
         _LEDGER_LOCK,
         _tracking_connect,
@@ -447,39 +448,33 @@ def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
         _LEDGER.clear()
 
 
-#: The module app is built lazily by ``service_app()``; a second-door connection its
-#: build leaves open after store teardown is closed by this recorded owner identity.
-_MODULE_APP_OWNER = "tests._app_factory:service_app"
-
-
 def close_module_app_stores() -> None:
-    """Close the long-lived app-owned connections before a leak sweep (#838), then
-    whatever the module app's build left open, matched by recorded owner identity."""
+    """Close app-owned connections before the leak sweep (#1110).
+
+    Anything _module_app opened through a second door is closed from the ledger,
+    matched on its recorded owner function -- never a line number or path prefix."""
     import asyncio
 
     from crawlutron.service.store_shutdown import close_app_stores
     from tests._app_factory import service_app
     from tests._lifespan_doubles import take_booted_apps
-    from tests.invariants.test_no_leaked_store_connections import close_owner_connections
+    from tests._store_leak_ledger import close_app_factory_connections
 
     apps = take_booted_apps()
     try:
         apps.append(service_app())
     except (AssertionError, ImportError):
-        return
-
-    async def _close_all() -> None:
-        for app in apps:
-            if app is not None:
-                await close_app_stores(app)
-
-    asyncio.run(_close_all())
-    close_owner_connections(_MODULE_APP_OWNER)
+        # The module app is unavailable, but the apps already booted are still ours to close.
+        pass
+    for app in apps:
+        if app is not None:
+            asyncio.run(close_app_stores(app))
+    close_app_factory_connections()
 
 
 def assert_no_live_session_connections() -> None:
     """The session's own gate (#838): every connection the suite opened is closed."""
-    from tests.invariants.test_no_leaked_store_connections import live_ledgered_sites
+    from tests._store_leak_ledger import live_ledgered_sites
 
     leaked = live_ledgered_sites()
     assert not leaked, (

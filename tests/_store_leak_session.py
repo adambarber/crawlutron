@@ -1,0 +1,110 @@
+"""Nested-session harness for the end-to-end store-leak proofs (#1110).
+
+Each proof runs a real pytest session against a planted module, so the leak
+gates are shown wired end to end, not only unit-callable.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+from tests.chokepoint_paths import REPO_ROOT
+
+LEAK_VERDICT = "sqlite3.Connection object(s) opened by this session were never closed"
+PER_TEST_VERDICT = "sqlite3.Connection object(s) opened by"
+
+PROBE_INI = "[pytest]\nasyncio_mode = auto\nasyncio_default_fixture_loop_scope = function\n"
+
+#: Extends the real ``tests`` package's path with the plant, so ``_open_owner``
+#: attributes the planted module exactly as it attributes a real tests module.
+_PLANT_CONFTEST = (
+    "import pathlib\nimport sys\n\n"
+    "_HERE = pathlib.Path(__file__).parent\n"
+    "sys.path.insert(0, str(_HERE))\n"
+    "import tests\n\n"
+    'tests.__path__.append(str(_HERE / "tests"))\n'
+)
+
+_APP_OWNED_LEFTOVER = (
+    "import sqlite3\n\n"
+    "from tests._store_leak_ledger import _APP_FACTORY_OWNER, _OWNERS, _SESSION_LEDGER\n\n"
+    "_LEFTOVER = sqlite3.connect(':memory:')\n"
+    "_SESSION_LEDGER[id(_LEFTOVER)] = _LEFTOVER\n"
+    "_OWNERS[id(_LEFTOVER)] = _APP_FACTORY_OWNER\n\n\n"
+    "def test_leftover_is_recovered():\n    assert _LEFTOVER\n"
+)
+
+_LEFTOVER_CONFTEST = (
+    "def pytest_sessionfinish(session, exitstatus):\n"
+    "    import test_app_owned_leftover\n"
+    "    from tests._store_leak_ledger import _SESSION_LEDGER\n\n"
+    "    tracked = id(test_app_owned_leftover._LEFTOVER) in _SESSION_LEDGER\n"
+    "    print(f'LEFTOVER-STILL-TRACKED={tracked}')\n"
+)
+
+
+def write_ini(directory: pathlib.Path) -> pathlib.Path:
+    ini = directory / "probe.ini"
+    ini.write_text(PROBE_INI, encoding="utf-8")
+    return ini
+
+
+def run_nested_session(module: pathlib.Path, ini: pathlib.Path, *extra: str) -> tuple[int, str]:
+    """Run ``module`` in a fresh pytest session that loads the real suite conftest."""
+    from tests._subprocess_helpers import run_cmd
+
+    proc = run_cmd(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(module),
+            "-p",
+            "tests.conftest",
+            "-c",
+            str(ini),
+            "-p",
+            "no:cacheprovider",
+            *extra,
+            "-q",
+        ],
+        cwd=REPO_ROOT,
+        capture=True,
+    )
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def planted_leak_module(directory: pathlib.Path) -> pathlib.Path:
+    """A leaking test attributed under the real ``tests`` package, then a clean one.
+
+    The trailing clean test matters: the session sweep tears down during the last
+    item, and a teardown that already raised keeps its own failure.
+    """
+    package = directory / "tests"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    module = package / "test_planted_leak.py"
+    body = "import sqlite3\n\n\ndef test_planted_leak():\n    conn = sqlite3.connect(':memory:')\n"
+    tail = "\n\ndef test_after_the_leak():\n    assert True\n"
+    module.write_text(body + "    assert conn\n" + tail, encoding="utf-8")
+    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
+    return module
+
+
+def planted_app_owned_leftover(directory: pathlib.Path) -> pathlib.Path:
+    """A module seeding an app-factory-owned leftover, plus the conftest that reports it."""
+    module = directory / "test_app_owned_leftover.py"
+    module.write_text(_APP_OWNED_LEFTOVER, encoding="utf-8")
+    (directory / "conftest.py").write_text(_LEFTOVER_CONFTEST, encoding="utf-8")
+    return module
+
+
+__all__ = [
+    "LEAK_VERDICT",
+    "PER_TEST_VERDICT",
+    "planted_app_owned_leftover",
+    "planted_leak_module",
+    "run_nested_session",
+    "write_ini",
+]
