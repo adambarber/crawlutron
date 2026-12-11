@@ -416,11 +416,12 @@ async def test_operator_token_on_a_caller_route_still_burns_ip_bucket():
 async def test_valid_key_does_not_burn_anonymous_ip_bucket():
     """#986: a verified key creates no anonymous bucket on any remote.
 
-    Mutant: dropping the ``_verified`` short-circuit leaves one bucket per
-    remote (three), so the zero-residence assert reds.
+    The singleton's absolute residence is never the oracle -- another owner can
+    hold a bucket -- so this reads the delta. Mutant: no ``_verified`` skip (3).
     """
     process_state_reset()
-    assert shared_throttle().residence() == 0
+    throttle = shared_throttle()
+    before = throttle.residence()
 
     async def proven(_key: str) -> bool:
         return True
@@ -434,7 +435,8 @@ async def test_valid_key_does_not_burn_anonymous_ip_bucket():
             state=SimpleNamespace(caller_key_store=SimpleNamespace(akey_body_proven=proven))
         )
         assert await throttle_anonymous_surfaces(request, call_next) == "passed"
-    assert shared_throttle().residence() == 0, "a verified key burned an anonymous bucket"
+    burned = throttle.residence() - before
+    assert burned == 0, f"a verified key burned {burned} anonymous buckets"
 
 
 def _built_request(path: str, headers: dict[str, str], remote: str = "10.0.0.9") -> Request:
