@@ -53,9 +53,10 @@ default suite; CI's dedicated jobs cover the excluded tests.
 ### Pre-commit hooks
 
 `make install` runs `uv sync --extra dev` and then installs the git hooks, so
-every commit runs the declared gates (ruff, ruff-format, basedpyright, jscpd,
-mypy, vulture, the citation check and the battery). Run it once per clone. A
-blocked commit is the gate working: fix the finding, never pass `--no-verify`.
+every commit runs the declared gates. The roster is `.pre-commit-config.yaml`,
+not this paragraph: it is the single declaration of every hook, and it grows
+and shrinks as gates land and seal. Run `make install` once per clone. A blocked
+commit is the gate working: fix the finding, never pass `--no-verify`.
 
 ### Coverage floor
 

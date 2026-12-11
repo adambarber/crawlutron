@@ -10,8 +10,9 @@ each entry names the thing it describes, not a metaphor for it.
   holder, or the operator. Every route resolves one before doing work.
 - **frontier** — the queue of URLs still to visit during a crawl. The service
   is stateless: callers own frontier queueing, dedupe and persistence.
-- **job** — one crawl or render request with its own lifecycle (queued,
-  running, finished, cancelled) and its own stored result.
+- **job** — one crawl or render request with its own lifecycle (pending,
+  running, paused, completed, failed, cancelled) and its own stored result.
+  Completed, failed and cancelled are terminal; paused is not.
 - **watch** — a registered URL that is revalidated on a schedule instead of
   being crawled once.
 - **policy** (site policy) — the per-host rules a crawl obeys: robots rules,

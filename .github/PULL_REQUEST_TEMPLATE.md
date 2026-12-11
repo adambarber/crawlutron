@@ -10,13 +10,14 @@
 ## Tests run
 
 <!-- Paste the commands you ran and their summary lines, e.g.
-     ./scripts/run-tests.sh -q   ->  11689 passed
-     A default run deselects browser/slow tests; say so if you did not run the full suite. -->
+     ./scripts/run-tests.sh -q   ->  <N> passed (copy the summary line; N moves)
+     A default run deselects the browser, slow and real_pbkdf2 markers; say so
+     if you did not run the full suite. -->
 
 ## Checklist
 
 - [ ] The change has tests, and every new or changed line is covered by them.
-- [ ] Every commit message cites its issue (`Closes #12`), never a bare number.
+- [ ] Every commit message cites its issue by number (`#12` inside a Conventional Commit subject, e.g. `fix(api): ... (#12)`).
 - [ ] No `# noqa`, `# type: ignore`, or other inline suppressor was added.
 - [ ] Security-sensitive code touched? Call it out above and link the relevant
       section of `docs/reviews/ADVERSARIAL_REVIEW_BROWSER_CRAWLER.md`.

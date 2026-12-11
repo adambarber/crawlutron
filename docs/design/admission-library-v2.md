@@ -595,7 +595,7 @@ set) are unaffected (MINOR-2).
   `time.monotonic`/`asyncio.sleep` (and aliases). `crawlutron_admit/sensing/**`
   is a named, owner-sanctioned exemption: those host adapters own cache TTLs
   and default their injected clock/sleep to the real primitives; the gate
-  skips exactly those four files by name.
+  skips exactly two files by name: `cgroup_sense.py` and `pressure_memory.py`.
   **Never keyed on `packages/core/src/crawlutron/admission/`.** It is the **one** gate-side
   yield (§8).
 - **Versioned wakeup is global, not per-lane**: one monotonic `version: int`
@@ -1038,7 +1038,8 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    - **Source-scan gate**: a second `Rule` (same `Bites`/`Registry` shape)
      fails on any `time.monotonic`/`asyncio.sleep` (and aliases) in the
      **decision core** under `packages/crawlutron-admit/src/crawlutron_admit`;
-     the four `sensing/**` host adapters are the owner-sanctioned skip (§8, #1177).
+     the two `sensing/**` host adapters (`cgroup_sense.py`, `pressure_memory.py`)
+     are the owner-sanctioned skip (§8, #1177).
    - **Mutation gate on the floor law**: a scratch-tree mutation proof (per
      the canon) that a mutant removing `max(1, …)` from `floor_global`, or
      dropping a lane's `min(want, capacity)` clamp, reds a named test. `-n0`
@@ -1060,7 +1061,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
      `time.monotonic`/`asyncio.sleep`-and-aliases `Rule` scans the **decision
      core under `packages/crawlutron-admit/src/crawlutron_admit/`** with descriptor
      **`scope = lambda *, exclude: trees_under(ADMISSION_ROOT)`** and a named
-     `skip` of the four `sensing/**` host adapters (§8)
+     `skip` of the two `sensing/**` host adapters (`cgroup_sense.py`, `pressure_memory.py`) (§8)
      the `trees_under` helper function (in `scripts/walk_primitives.py`, beside the repo-root chokepoint constant). The default `Rule` scope is `app_trees`
      (crawlutron-only — `tests/rules.py:131`, `tests/_walk_trees.py:69-80`)
      and is **NOT** the right scope: an implementation that omits the explicit
