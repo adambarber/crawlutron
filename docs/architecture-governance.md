@@ -51,7 +51,7 @@ asked for, because it runs one hook in a fresh status dir. The declared hooks
 - `jscpd` at 2 lines / 30 tokens, threshold 0 — zero copy/clone tolerance, no exemption path (hook: `jscpd`).
 - `mypy` — `mypy.ini`'s `files` is the scope (hook: `mypy`).
 - `vulture` dead code, min-confidence 90, zero tolerance, no ignore-names/excludes/whitelist (hook: `vulture`).
-- `commit-citation` (commit-msg) — every commit message cites an issue (hook: `commit-citation`).
+- `commit-citation` (commit-msg) — every commit message cites an issue, carries no `Co-authored-by:` trailer, and is not authored by a probe identity (`example.invalid`/`example.test`) (hook: `commit-citation`).
 - `battery` — the full randomized test suite as commit admission control; exactly ONE pytest child runs at pre-commit and it covers the whole collected suite (hook: `battery`).
 
 ## Coverage: enforced in CI

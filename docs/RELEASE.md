@@ -161,7 +161,7 @@ place before the first release:
 
 ## Commit format (commit-msg gate)
 
-`scripts/commit_citation_gate.py` runs at commit-msg and enforces three laws, each
+`scripts/commit_citation_gate.py` runs at commit-msg and enforces five laws, each
 refusal naming the law that fired:
 
 - **Citation**: every commit cites an issue (`Closes #N`).
@@ -170,6 +170,10 @@ refusal naming the law that fired:
 - **Schema**: a `feat!` touching
   `packages/core/src/crawlutron/models/crawl_policy.py` must bump
   `POLICY_SCHEMA_VERSION` in the same commit.
+- **Trailer**: no `Co-authored-by:` trailer; the repository authorizes no co-author
+  (GitHub harvests branch authors into the squash trailer, #2164).
+- **Author**: the commit author must not be a probe identity in a reserved domain
+  (`example.invalid`, `example.test`); a commit that cannot name its author is refused.
 
 `CHANGELOG.md` is the release-please history; the pre-automation record
 lives in git history. Release

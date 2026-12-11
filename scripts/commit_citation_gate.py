@@ -1,10 +1,11 @@
-"""Commit-msg gate, two laws, one chokepoint (#561): every commit cites ``#<number>``; every subject is a
-Conventional Commit ``type(scope): ...`` with type in _TYPES. A breaking-feat commit staging
-crawl_policy.py must bump POLICY_SCHEMA_VERSION in the same commit. Refusals name which law fired.
+"""Commit-msg gate, five laws, one chokepoint (#561): citation, Conventional-Commit subject, no co-author
+trailer, no probe author, and a POLICY_SCHEMA_VERSION bump for a breaking feat staging crawl_policy.py.
+Refusals name which law fired.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 
@@ -13,6 +14,13 @@ from scripts.git_files import run_git
 _TYPES = ("feat", "fix", "docs", "chore", "refactor", "test", "build", "ci", "perf")
 _SUBJECT = re.compile(rf"^({'|'.join(_TYPES)})(\([^()\s]+\))?!?: \S")
 _CITATION = re.compile(r"#\d+\b")
+# Cheap pre-filter only: git's own parser decides what is a trailer (#2164).
+# [ \t], never \s: a newline between the key and its colon is not one trailer.
+_CO_AUTHOR_CANDIDATE = re.compile(r"^[ \t]*co-authored-by[ \t]*:", re.IGNORECASE | re.MULTILINE)
+_CO_AUTHOR_KEY = "co-authored-by"
+# Reserved documentation domains: no real author can own one, so an author there is a probe.
+_PROBE_DOMAINS = ("example.invalid", "example.test", "example.com", "example.net", "example.org")
+_EMAIL = re.compile(r"<([^<>]+)>")
 _BREAKING_FEAT = re.compile(r"^feat(\([^()\s]+\))?!:", re.MULTILINE)
 _POLICY_PATH = "packages/core/src/crawlutron/models/crawl_policy.py"
 _ADDED_DECL = re.compile(r'^\+POLICY_SCHEMA_VERSION\s*=\s*"([^"]*)"', re.MULTILINE)
@@ -74,8 +82,94 @@ def _refuse_unless_schema_bumps(message_path: str) -> int:
     return 1
 
 
+def _author_email() -> str | None:
+    """The author email: the hook env when git exports it, else the identity git derives."""
+    inherited = os.environ.get("GIT_AUTHOR_EMAIL")
+    if inherited:
+        return inherited
+    identity = run_git("var", "GIT_AUTHOR_IDENT")
+    if identity is None:
+        return None
+    match = _EMAIL.search(identity.decode())
+    return match.group(1) if match else None
+
+
+def _probe_domain(email: str) -> str | None:
+    """The reserved probe domain ``email`` belongs to, or None for a real address.
+
+    A DNS FQDN may carry a trailing dot (``gate@example.invalid.``) and the hook env is
+    read verbatim, so surrounding whitespace and the root label are both stripped.
+    """
+    domain = email.rsplit("@", 1)[-1].strip().rstrip(".").lower()
+    return next(
+        (probe for probe in _PROBE_DOMAINS if domain == probe or domain.endswith(f".{probe}")),
+        None,
+    )
+
+
+def _parsed_trailer_tokens(message: str) -> list[str] | None:
+    """Git's parsed trailer keys, lowercased; None when git could not answer.
+
+    Both parses run: a ``---`` divider hides trailers from each differently.
+    """
+    tokens: list[str] = []
+    for extra in ((), ("--no-divider",)):
+        parsed = run_git("interpret-trailers", "--parse", *extra, input=message.encode())
+        if parsed is None:
+            return None
+        tokens.extend(
+            line.split(":", 1)[0].strip().lower() for line in parsed.decode().splitlines() if ":" in line
+        )
+    return tokens
+
+
+def _refuse_unparsed_trailers(message_path: str) -> int:
+    """Refuse when git cannot parse the trailers: silence is not evidence of none."""
+    print(
+        f"commit_citation_gate: {message_path} cannot be judged: `git interpret-trailers "
+        "--parse` did not answer, so the message's trailers are unknown and the no-co-author "
+        "law cannot be evaluated (#2164); repair the git environment and commit again",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _refuse_co_author(message_path: str) -> int:
+    """The no-co-author law: a trailer names an author the owner never authorized."""
+    print(
+        f"commit_citation_gate: {message_path} violates the CO-AUTHOR TRAILER LAW: the message "
+        "carries a 'Co-authored-by:' trailer, and this repository authorizes no co-author "
+        "(#2164: GitHub harvests branch authors into the squash trailer)",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _check_author(message_path: str) -> int:
+    """The author law: a reserved probe identity, or none git could name, is refused."""
+    email = _author_email()
+    if email is None:
+        print(
+            f"commit_citation_gate: {message_path} cannot be judged: neither GIT_AUTHOR_EMAIL "
+            "nor `git var GIT_AUTHOR_IDENT` named the commit author; repair the git environment "
+            "and commit again (#2164)",
+            file=sys.stderr,
+        )
+        return 1
+    probe = _probe_domain(email)
+    if probe is None:
+        return 0
+    print(
+        f"commit_citation_gate: {message_path} violates the PROBE-AUTHOR LAW: the commit author "
+        f"'{email}' is a probe identity ({probe}); commit under the repository owner's identity, "
+        "never a gate probe (#2164)",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def _check_message(message: str, message_path: str) -> int:
-    """Apply the citation and commit-format laws; the refusal names the law."""
+    """Apply the message laws; the refusal names the law."""
     if not _CITATION.search(message):
         print(
             f"commit_citation_gate: {message_path} violates the CITATION LAW: it cites no issue; "
@@ -92,9 +186,18 @@ def _check_message(message: str, message_path: str) -> int:
             file=sys.stderr,
         )
         return 1
+    if _CO_AUTHOR_CANDIDATE.search(message):
+        tokens = _parsed_trailer_tokens(message)
+        if tokens is None:
+            return _refuse_unparsed_trailers(message_path)
+        if _CO_AUTHOR_KEY in tokens:
+            return _refuse_co_author(message_path)
     if _BREAKING_FEAT.search(subject):
+        author = _check_author(message_path)
+        if author:
+            return author
         return _refuse_unless_schema_bumps(message_path)
-    return 0
+    return _check_author(message_path)
 
 
 def main(argv: list[str]) -> int:

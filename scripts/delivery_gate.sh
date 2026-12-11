@@ -13,9 +13,12 @@ fi
 import json
 import subprocess
 import sys
+from collections import Counter
 
 #: The per-sweep item limit. Reaching it means the answer is truncated, not complete.
 LIMIT = 1000
+#: How many main commits the owner identity is derived from.
+OWNER_HISTORY = 50
 
 repo = sys.argv[1]
 
@@ -76,6 +79,71 @@ def mergeability(pr: dict[str, object]) -> str:
     return value if isinstance(value, str) else "UNKNOWN"
 
 
+#: Automation authors are never the owner: GitHub Apps are named ``<app>[bot]``.
+_BOT_SUFFIX = "[bot]"
+#: Service accounts that carry no ``[bot]`` suffix but are still automation.
+_BOT_EMAILS = frozenset(
+    {
+        "noreply@github.com",
+        "action@github.com",
+        "github-actions@github.com",
+        "renovate@whitesourcesoftware.com",
+    }
+)
+
+
+def is_bot(name: str, email: str) -> bool:
+    """True when an author identity is automation rather than a person."""
+    return (
+        name.strip().lower().endswith(_BOT_SUFFIX)
+        or email.rsplit("@", 1)[0].lower().endswith(_BOT_SUFFIX)
+        or email.lower() in _BOT_EMAILS
+    )
+
+
+def owner_identity() -> str:
+    """The identity main's history carries: the most frequent human author address.
+
+    The raw mode flips to whatever bot dominates a dependabot or CI burst, and then every
+    owner commit reads foreign; automation is excluded before the mode is taken.
+    """
+    rows = sh("git", "log", "--format=%an%x09%ae", f"-{OWNER_HISTORY}", "origin/main").splitlines()
+    if not rows:
+        raise Unverifiable("origin/main carries no commit to derive the owner identity from")
+    humans = [
+        email
+        for row in rows
+        for name, email in [row.split("\t", 1)]
+        if not is_bot(name, email)
+    ]
+    if not humans:
+        raise Unverifiable(
+            f"origin/main's last {OWNER_HISTORY} commits are all automation; "
+            "there is no owner identity to derive"
+        )
+    ranked = Counter(humans).most_common()
+    top_count = ranked[0][1]
+    leaders = sorted(email for email, count in ranked if count == top_count)
+    if len(leaders) > 1:
+        raise Unverifiable(
+            f"origin/main's last {OWNER_HISTORY} commits tie on the owner identity "
+            f"({', '.join(leaders)}); there is no single owner to derive"
+        )
+    return leaders[0]
+
+
+# Known evasions, documented not fixed: after a rebase-in origin/main..HEAD is empty and reads
+# quiet, and an author equal to the derived owner is indistinguishable from the owner.
+def foreign_authors(owner: str) -> list[str]:
+    """Work commits on this branch authored outside ``owner``; a merge's author is the merger.
+
+    Both evasions above under-report by construction: the census is a floor on foreign
+    authorship, never a proof that none exists.
+    """
+    rows = sh("git", "log", "--no-merges", "--format=%h%x09%ae%x09%s", "origin/main..HEAD").splitlines()
+    return [row for row in rows if row.split("\t")[1] != owner]
+
+
 try:
     heads = {
         line.split("refs/heads/", 1)[1]
@@ -123,6 +191,15 @@ if history_open != open_heads:
     )
     raise SystemExit(2)
 
+# A branch commit authored by a gate probe becomes a co-author trailer at squash time
+# (the #2164 incident), so the author census runs beside the delivery census.
+try:
+    owner = owner_identity()
+    foreign = foreign_authors(owner)
+except Unverifiable as exc:
+    print(f"delivery-gate: FAILED — cannot verify commit authorship in {repo}: {exc}")
+    raise SystemExit(1) from exc
+
 holes: list[dict[str, object]] = []
 blocked: list[dict[str, object]] = []
 unresolved: list[dict[str, object]] = []
@@ -155,12 +232,14 @@ print(
     f"delivery-gate: {len(remote)} pushed work branches · {len(open_prs)} open PRs · "
     f"{len(orphans)} orphaned · {len(abandoned)} abandoned · "
     f"{len(holes)} NO-CI-MERGEABLE · {len(blocked)} CI-BLOCKED-BY-CONFLICT · "
-    f"{len(unresolved)} CI-UNVERIFIED"
+    f"{len(unresolved)} CI-UNVERIFIED · {len(foreign)} foreign-authored"
 )
 for branch in orphans:
     print(f"  ORPHAN     {branch} — pushed, never had a PR, CI never ran")
 for branch in abandoned:
     print(f"  ABANDONED  {branch} — PR closed unmerged")
+for row in foreign:
+    print(f"  AUTHOR     {row} — not the identity main carries ({owner})")
 for pr in holes:
     print(
         f"  NO-CI-MERGEABLE #{pr['number']} — {pr['headRefName']}: mergeable with zero "
@@ -178,5 +257,5 @@ for pr in unresolved:
     )
 # A mergeable PR with no CI is a proven hole; a conflicted one is a rebase away, so it is
 # reported rather than fatal and cannot drown the hole signal.
-raise SystemExit(1 if orphans or holes else 0)
+raise SystemExit(1 if orphans or holes or foreign else 0)
 PYEOF
