@@ -83,3 +83,21 @@ def test_load_corruption_escapes_the_requested_id_and_error(tmp_path, caplog):
     assert record.__dict__["job_id"] == ESCAPED_FIELD
     assert "\n" not in record.__dict__["error"]
     assert "\\n" in record.__dict__["error"]
+
+
+def test_a_nonfinite_result_payload_is_refused_by_the_json_door(tmp_path, caplog):
+    """Kills the mutant that keeps bare json.loads (Infinity admitted) and the one
+    that drops the ParseRefused arm (the refusal escapes instead of loading None)."""
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        with raw_job_row(store) as connection:
+            connection.execute(
+                'INSERT INTO "crawl_job_results" (job_id, seq, payload) VALUES (?, ?, ?)',
+                (job.job_id, 0, '{"url": "http://example.com/", "n": Infinity}'),
+            )
+        with caplog.at_level(logging.WARNING):
+            assert store.load(job.job_id) is None
+    finally:
+        store.close()
+    assert any("job_store_load_corrupt" in r.message for r in caplog.records)

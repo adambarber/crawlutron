@@ -69,7 +69,7 @@ def _measured() -> dict[str, int]:
 # Detector-correction re-seed: down-only. Stored-blob narrowings are budgeted,
 # not exempted wholesale, so every new bare ``json.loads`` is a red gate.
 _RATCHET = {
-    "json_loads.load_bearing": 15,
+    "json_loads.load_bearing": 8,
 }
 
 

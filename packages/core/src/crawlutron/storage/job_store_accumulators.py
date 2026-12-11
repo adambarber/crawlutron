@@ -7,13 +7,12 @@ table-trust seam lives here: a skip compares against what the TABLE holds.
 from __future__ import annotations
 
 import hashlib
-import json
 import sqlite3
 from itertools import islice
 from typing import TYPE_CHECKING
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import dump_json
+from crawlutron.safety.json_safe import dump_json, parse_stored_json
 from crawlutron.storage.safe_db import in_txn, txn_read
 from crawlutron.storage.sqlite_store import connection_data_version
 from safe_url.host_policy import HostPolicy
@@ -45,13 +44,21 @@ _FULL_TABLE_SQL = {
 }
 
 
+def _stored_object(text: str, column: str) -> dict[str, JsonValue]:
+    """One stored object column through the JSON door, or a refusal naming the column."""
+    payload = parse_stored_json(text)
+    if not isinstance(payload, dict):
+        raise ValueError(f"stored {column} payload is not an object")
+    return payload
+
+
 def _table_row_items(
     collection: str, row: sqlite3.Row, host_policy: HostPolicy
 ) -> FrontierEntryDict | dict[str, JsonValue] | str:
     """One DB row as the same item shape the live collection holds, so
     digest comparison across the table boundary is exact."""
     if collection == "results":
-        return json.loads(row["payload"])
+        return _stored_object(row["payload"], "results")
     if collection == "visited":
         return row["url"]
     return _stored_frontier_item(row, host_policy)
@@ -230,7 +237,7 @@ class JobAccumulators:
             rows = self._conn.execute(
                 'SELECT payload FROM "crawl_job_results" WHERE job_id = ? ORDER BY seq', (job_id,)
             ).fetchall()
-        payloads = [json.loads(row["payload"]) for row in rows]
+        payloads = [_stored_object(row["payload"], "results") for row in rows]
         # The loaded page history is already persisted: remember its identity so a
         # fresh process's first save is a no-op instead of a resync.
         self._record_content(job_id, "results", len(payloads), self._digest([]), self._digest(payloads))

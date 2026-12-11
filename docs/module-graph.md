@@ -835,6 +835,7 @@ graph LR
     storage_coordination_throttle_store --> storage_migrations_manifest
     storage_coordination_throttle_store --> storage_safe_db
     storage_job_store --> admission_policy
+    storage_job_store --> safety_json_safe
     storage_job_store --> service_effects
     storage_job_store --> storage_coordination_store
     storage_job_store --> storage_ids

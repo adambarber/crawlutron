@@ -1,8 +1,12 @@
 """Result retrieval by request_id (fixes dead status_url + lost sync results)."""
 
+import sqlite3
+from contextlib import closing
+
 import pytest
 
 from crawlutron.models.json_value import JsonValue
+from crawlutron.safety.json_safe import ParseRefused
 from crawlutron.storage.result_store import CrawlResultStore
 from tests._clocks import advance_clock, arrange_clock
 
@@ -122,3 +126,33 @@ def test_retained_count_is_the_ttl_window_size():
     store.put("crawl_late", _payload("late"))
 
     assert store.retained_count() == 1
+
+
+def _store_with_corrupt_payload(tmp_path) -> CrawlResultStore:
+    """A real store whose one retained payload was overwritten with a bare Infinity."""
+    _state, clock = arrange_clock()
+    store = CrawlResultStore(tmp_path / "corrupt.db", ttl_seconds=3600, max_entries=10, clock=clock)
+    store.put("crawl_corrupt", _payload("corrupt"))
+    with closing(sqlite3.connect(tmp_path / "corrupt.db")) as conn:
+        conn.execute(
+            "UPDATE results SET payload = ? WHERE request_id = ?",
+            ('{"request_id": "crawl_corrupt", "n": Infinity}', "crawl_corrupt"),
+        )
+        conn.commit()
+    return store
+
+
+def test_a_nonfinite_payload_is_refused_by_the_json_door_on_get(tmp_path):
+    """Kills the mutant that keeps bare json.loads: Infinity would read back as a value."""
+    store = _store_with_corrupt_payload(tmp_path)
+
+    with pytest.raises(ParseRefused):
+        store.get("crawl_corrupt")
+
+
+def test_a_nonfinite_payload_is_refused_by_the_json_door_on_page(tmp_path):
+    """The page door parses the same column, so the refusal must hold there too."""
+    store = _store_with_corrupt_payload(tmp_path)
+
+    with pytest.raises(ParseRefused):
+        store.payloads_page(limit=10)
