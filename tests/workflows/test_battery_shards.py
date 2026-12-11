@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from scripts.executables import BASH, require_executable
+from scripts.walk_primitives import read_file_text
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 from tests.workflows._model import parse_document
@@ -34,50 +35,79 @@ def test_the_battery_shards_use_the_order_independent_split() -> None:
     door = next(step for step in battery["steps"] if "run-tests" in str(step.get("uses") or ""))
     assert door["with"]["shard"] == "${{ matrix.shard }}"
     assert door["with"]["splits"] == "${{ strategy.job-total }}"
+    assert door["with"]["collect_out"] == "collected-ids.txt"
 
 
-def _door_argv(tmp_path: Path, *, shard: str, splits: str, browser: bool) -> list[str]:
-    """The effective pytest argv the door's Run pytest step executes, via stub binaries."""
+def _door_calls(
+    tmp_path: Path, *, shard: str, splits: str, collect_out: str, browser: bool = False
+) -> list[list[str]]:
+    """Every pytest invocation the door's Run pytest step makes, from a stub that logs its argv."""
     step = next(step for step in _document(ACTION_PATH)["runs"]["steps"] if step.get("name") == "Run pytest")
+    log = tmp_path / "calls.log"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
     python = tmp_path / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
-    python.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+    log_line = f'printf "ARG:%s\\n" "$@" >> "{log}"\nprintf "END\\n" >> "{log}"\n'
+    python.write_text(f"#!/bin/sh\n{log_line}", encoding="utf-8")
     python.chmod(0o755)
-    xvfb = tmp_path / "bin" / "xvfb-run"
-    xvfb.parent.mkdir()
+    xvfb = bin_dir / "xvfb-run"
     xvfb.write_text('#!/bin/bash\nshift\nexec "$@"\n', encoding="utf-8")
     xvfb.chmod(0o755)
     output = tmp_path / "github-output"
     output.write_text("", encoding="utf-8")
     env = {
-        "PATH": f"{tmp_path / 'bin'}:/bin:/usr/bin",
+        "PATH": f"{bin_dir}:/bin:/usr/bin",
         "GITHUB_OUTPUT": str(output),
         "MARKER": "not (browser or slow or real_pbkdf2)",
         "BROWSER": "true" if browser else "false",
         "SHARD": shard,
         "SPLITS": splits,
-        "COLLECT_OUT": "",
+        "COLLECT_OUT": collect_out,
     }
     script = str(step["run"]).replace("${{ github.job }}", "battery")
-    completed = run_cmd(
-        [require_executable(BASH), "-e", "-c", script],
-        cwd=tmp_path,
-        env=env,
-    )
+    completed = run_cmd([require_executable(BASH), "-e", "-c", script], cwd=tmp_path, env=env)
     assert completed.returncode == 0, completed.stderr
-    return completed.stdout.split()
+    calls: list[list[str]] = []
+    current: list[str] = []
+    for line in read_file_text(log).splitlines() if log.exists() else []:
+        if line == "END":
+            calls.append(current)
+            current = []
+        else:
+            current.append(line.removeprefix("ARG:"))
+    return calls
+
+
+def _kinds(calls: list[list[str]]) -> list[str]:
+    return ["collect" if "--collect-only" in call else "run" for call in calls]
 
 
 @pytest.mark.parametrize("browser", [False, True])
-def test_the_door_passes_the_shard_to_the_effective_invocation(tmp_path: Path, browser: bool) -> None:
-    """Shard 3 is the decoy: a hardcoded --group 1 would red it."""
-    argv = _door_argv(tmp_path, shard="3", splits="4", browser=browser)
-    assert argv[argv.index("--splits") + 1] == "4"
-    assert argv[argv.index("--group") + 1] == "3"
-    assert argv[argv.index("--splitting-algorithm") + 1] == "least_duration"
+def test_the_first_shard_collects_the_selection_before_running(tmp_path: Path, browser: bool) -> None:
+    """Shard 1 collects the whole selection first, so every shard's union is known."""
+    calls = _door_calls(tmp_path, shard="1", splits="4", collect_out="collected-ids.txt", browser=browser)
+    assert _kinds(calls) == ["collect", "run"]
+    collect = calls[0]
+    assert collect[:2] == ["-m", "pytest"]
+    assert collect[collect.index("--collect-only") - 1] == "not (browser or slow or real_pbkdf2)"
+    assert collect[collect.index("--collect-only") + 1] == "-q"
+    run = calls[1]
+    assert run[run.index("--splits") + 1] == "4"
+    assert run[run.index("--group") + 1] == "1"
+    assert run[run.index("--splitting-algorithm") + 1] == "least_duration"
 
 
-def test_the_door_runs_the_whole_selection_when_unsharded(tmp_path: Path) -> None:
-    """The single-suite jobs (real PBKDF2, browser on main) pass no shard inputs."""
-    argv = _door_argv(tmp_path, shard="", splits="", browser=False)
-    assert "--splits" not in argv and "--group" not in argv
+@pytest.mark.parametrize(("shard", "collect_out"), [("3", "collected-ids.txt"), ("", "")])
+def test_only_the_first_shard_collects(tmp_path: Path, shard: str, collect_out: str) -> None:
+    """A later shard and an unsharded run never write the inventory; shard 1 alone does."""
+    calls = _door_calls(tmp_path, shard=shard, splits="4", collect_out=collect_out)
+    assert calls
+    assert "--collect-only" not in [token for call in calls for token in call]
+
+
+def test_an_unwired_inventory_collects_nothing(tmp_path: Path) -> None:
+    """With no COLLECT_OUT wired, shard 1 collects nothing: the guard is the variable."""
+    calls = _door_calls(tmp_path, shard="1", splits="4", collect_out="")
+    assert calls
+    assert _kinds(calls) == ["run"]
