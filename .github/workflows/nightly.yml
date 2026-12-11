@@ -140,3 +140,28 @@ jobs:
           report_type: test_results
           use_oidc: true
           fail_ci_if_error: false
+  # The failure reporter for nightly: a fixed tracking issue gets one comment
+  # per failed run, never a new card. GITHUB_TOKEN only, no new secret.
+  alert:
+    name: Report a failed nightly
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [test, coverage]
+    if: ${{ failure() }}
+    permissions:
+      contents: read
+      # One comment on the tracking issue per failed run; nothing else.
+      issues: write
+    steps:
+      - name: Comment the failure on the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: "1282"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          failed="$(gh run view "${RUN_URL##*/}" --repo "$GH_REPO" --json jobs \
+            --jq '[.jobs[] | select(.conclusion == "failure") | .name] | join(", ")')"
+          gh issue comment "$ISSUE" --repo "$GH_REPO" \
+            --body "Nightly run failed: ${RUN_URL}"$'\n\n'"Failed jobs: ${failed:-none reported}"

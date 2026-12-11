@@ -55,6 +55,7 @@ class PermissionScope(StrEnum):
     CHECKS = "checks"
     SECURITY_EVENTS = "security-events"
     ACTIONS = "actions"
+    ISSUES = "issues"
 
 
 class PermissionLevel(StrEnum):
