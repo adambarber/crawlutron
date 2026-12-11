@@ -1,6 +1,6 @@
-"""The undeclared body path is bounded by the per-read idle window: a slow-post
-client cannot pin the middleware task indefinitely (#1589), and a client that
-keeps delivering is never refused by a clock it keeps resetting (#2118)."""
+"""The undeclared body path is bounded per read and per body: a stalled client
+meets the idle window (#1589), and a client that keeps delivering still meets the
+aggregate budget (#2118)."""
 
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ import json
 
 from starlette.responses import Response
 
+import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
 from tests._asgi_request import make_request
-from tests._clocks import Timeline, lag_clock
+from tests._clocks import Timeline
 
 MAX_BYTES = 16 * 1024 * 1024
 
@@ -39,15 +40,16 @@ async def _run_undeclared(receive, call_next, *, clock=None):
     )
 
 
-async def test_undeclared_stalled_receive_is_a_named_refusal():
+async def test_undeclared_stalled_receive_is_a_named_refusal(monkeypatch):
     """A stalled receive on the undeclared path names the stall, never the byte cap."""
+    monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
     stalled = asyncio.Event()
 
     async def receive():
         await stalled.wait()
         return {"type": "http.request", "body": b"x", "more_body": True}
 
-    response = await _run_undeclared(receive, _draining_app(), clock=lag_clock(1_000.0, interval=1_000.0))
+    response = await _run_undeclared(receive, _draining_app(), clock=Timeline())
 
     assert response.status_code == 408, response.status_code
     assert response.headers["Connection"] == "close"
@@ -56,8 +58,9 @@ async def test_undeclared_stalled_receive_is_a_named_refusal():
     assert "stall" in envelope["message"].lower(), envelope
 
 
-async def test_undeclared_slow_but_complete_delivery_succeeds():
+async def test_undeclared_slow_but_complete_delivery_succeeds(monkeypatch):
     """A client that keeps delivering re-arms the window on every read."""
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 10_000.0)
     timeline = Timeline()
     delivered = 0
 
@@ -93,8 +96,9 @@ async def test_undeclared_truncation_drains_within_deadline():
     assert response.headers["Connection"] == "close"
 
 
-async def test_declared_stalled_receive_is_a_named_refusal():
+async def test_declared_stalled_receive_is_a_named_refusal(monkeypatch):
     """A stalled receive on the declared path names the stall - baseline."""
+    monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
     stalled = asyncio.Event()
 
     async def receive():
@@ -109,7 +113,7 @@ async def test_declared_stalled_receive_is_a_named_refusal():
             request,
             call_next,
             max_bytes=MAX_BYTES,
-            clock=lag_clock(1_000.0, interval=1_000.0),
+            clock=Timeline(),
         ),
         timeout=5.0,
     )

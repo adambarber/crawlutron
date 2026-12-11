@@ -11,7 +11,7 @@ from starlette.responses import Response
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
 from tests._asgi_request import make_request
-from tests._clocks import Timeline, lag_clock
+from tests._clocks import HANG_GUARD_SECONDS, Timeline
 
 DECLARED = 64 * 1024
 MAX_BYTES = 16 * 1024 * 1024
@@ -48,6 +48,7 @@ def _slow_draining_app(timeline: Timeline, seen: bytearray):
             if not message.get("more_body", False):
                 break
         probe = await request.receive()
+        assert probe.get("type") == "http.disconnect", probe
         seen.extend(probe.get("body", b""))
         return Response("")
 
@@ -57,8 +58,9 @@ def _slow_draining_app(timeline: Timeline, seen: bytearray):
 @pytest.mark.parametrize(
     "total", [4096, WINDOW, WINDOW + 1, 10_240], ids=["buffered", "at-window", "over-window", "issue-repro"]
 )
-async def test_a_slow_app_never_consumes_the_idle_window(total):
+async def test_a_slow_app_never_consumes_the_idle_window(monkeypatch, total):
     """#2118: the window bounds one wait, never the app's own processing time."""
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 10_000.0)
     timeline = Timeline()
     payload = b"m" * total
     request = make_request(
@@ -76,8 +78,9 @@ async def test_a_slow_app_never_consumes_the_idle_window(total):
     assert "Connection" not in response.headers
 
 
-async def test_a_slow_delivering_client_never_trips_the_idle_window():
+async def test_a_slow_delivering_client_never_trips_the_idle_window(monkeypatch):
     """Each delivered chunk re-arms the window: delivery is progress, not a stall."""
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 10_000.0)
     timeline = Timeline()
     messages = [
         {"type": "http.request", "body": b"ab", "more_body": True},
@@ -97,8 +100,13 @@ async def test_a_slow_delivering_client_never_trips_the_idle_window():
     assert bytes(seen) == b"abcd"
 
 
-async def test_a_stalled_streaming_read_is_a_named_refusal():
-    """A client that stops delivering is named as a stall, never as the byte cap."""
+async def test_a_stalled_streaming_read_is_a_named_refusal(monkeypatch):
+    """A client that stops delivering is named as a stall, never as the byte cap.
+
+    The window value is seamed while the wait itself is real time: the pending read
+    expires because the window elapsed, not because a clock read went negative.
+    """
+    monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
     stalled = asyncio.Event()
 
     async def receive():
@@ -107,11 +115,9 @@ async def test_a_stalled_streaming_read_is_a_named_refusal():
 
     request = _stream_request(receive)
 
-    response = await limit_request_body(
-        request,
-        _draining_into(bytearray()),
-        max_bytes=MAX_BYTES,
-        clock=lag_clock(1_000.0, interval=1_000.0),
+    response = await asyncio.wait_for(
+        limit_request_body(request, _draining_into(bytearray()), max_bytes=MAX_BYTES, clock=Timeline()),
+        timeout=HANG_GUARD_SECONDS,
     )
 
     assert response.status_code == 408, response.status_code
@@ -122,15 +128,114 @@ async def test_a_stalled_streaming_read_is_a_named_refusal():
     assert "details" not in envelope or "max_bytes" not in envelope["details"], envelope
 
 
+async def test_a_dribbling_streaming_client_is_refused_by_the_total_budget(monkeypatch):
+    """Progress re-arms the idle window, never the aggregate: a dribbler meets the total.
+
+    Kills mutant: delete the aggregate check -- this row drains the declared body
+    and answers 200 instead of the named aggregate refusal.
+    """
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+    declared = WINDOW + 1
+    chunks = iter([b"x" * 8000, b"y" * (declared - 8000)])
+
+    async def receive():
+        timeline.advance(300.0)  # one delivered chunk outlives the whole total
+        body = next(chunks)
+        return {"type": "http.request", "body": body, "more_body": len(body) == 8000}
+
+    request = make_request([], headers=[(b"content-length", str(declared).encode())], receive=receive)
+    seen = bytearray()
+
+    response = await limit_request_body(request, _draining_into(seen), max_bytes=MAX_BYTES, clock=timeline)
+
+    assert response.status_code == 413, response.status_code
+    assert response.headers["Connection"] == "close"
+    envelope = json.loads(bytes(response.body))
+    assert envelope["code"] == "request_body_deadline", envelope
+    assert bytes(seen) == b"x" * 8000, "the aggregate fired before the body completed"
+
+
+async def test_a_dribbling_buffered_client_is_refused_by_the_total_budget(monkeypatch):
+    """The buffered collect path is under the same aggregate, not only the stream.
+
+    Kills mutant: check the total only in the streaming wrapper -- this row answers 200.
+    """
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+    delivered = 0
+
+    async def receive():
+        nonlocal delivered
+        timeline.advance(300.0)
+        delivered += 1
+        return {"type": "http.request", "body": b"x", "more_body": True}
+
+    request = make_request([], headers=[(b"content-length", b"100")], receive=receive)
+
+    response = await limit_request_body(
+        request, _draining_into(bytearray()), max_bytes=MAX_BYTES, clock=timeline
+    )
+
+    assert response.status_code == 413, response.status_code
+    envelope = json.loads(bytes(response.body))
+    assert envelope["code"] == "request_body_deadline", envelope
+    assert delivered < 100, "the aggregate fired before the body completed"
+
+
+async def test_a_pending_read_that_outlives_the_total_is_the_aggregate_refusal(monkeypatch):
+    """A wait bounded by the total is the aggregate's, never the idle window's.
+
+    Kills mutant: classify every timeout as a stall -- this row answers 408.
+    """
+    monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 0.02)
+    stalled = asyncio.Event()
+
+    async def receive():
+        await stalled.wait()
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    request = _stream_request(receive)
+
+    response = await asyncio.wait_for(
+        limit_request_body(request, _draining_into(bytearray()), max_bytes=MAX_BYTES, clock=Timeline()),
+        timeout=HANG_GUARD_SECONDS,
+    )
+
+    assert response.status_code == 413, response.status_code
+    envelope = json.loads(bytes(response.body))
+    assert envelope["code"] == "request_body_deadline", envelope
+
+
+async def test_a_slow_app_inside_the_total_is_admitted(monkeypatch):
+    """The total bounds the body, not the app's own work inside its budget."""
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+    payload = b"m" * 4096
+    request = make_request(
+        [{"type": "http.request", "body": payload, "more_body": False}],
+        headers=[(b"content-length", str(len(payload)).encode())],
+    )
+    seen = bytearray()
+
+    response = await limit_request_body(
+        request, _slow_draining_app(timeline, seen), max_bytes=MAX_BYTES, clock=timeline
+    )
+
+    assert response.status_code == 200, response.status_code
+    assert bytes(seen) == payload
+
+
 async def test_non_request_message_refuses_streamed_body():
-    """Kills mutant: forwarding a disconnect as body bytes (middleware.py:209)."""
+    """Kills mutant: forwarding a disconnect as body bytes (_declared_stream_receive)."""
 
     async def receive():
         return {"type": "http.disconnect"}
 
     request = _stream_request(receive)
     response = await limit_request_body(request, _draining_into(bytearray()), max_bytes=MAX_BYTES)
-    assert response.status_code == 413, "middleware.py:209: a non-request message must answer 413"
+    assert response.status_code == 413, "_declared_stream_receive: a non-request message must answer 413"
     assert response.headers["Connection"] == "close"
 
 

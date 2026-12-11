@@ -10,6 +10,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import Message
 
+import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import MAX_REQUEST_BODY_BYTES, limit_request_body
 from tests._asgi_request import (
     body_reader_call_next,
@@ -245,9 +246,35 @@ async def test_post_replay_pass_through_is_capped(small_cap):
         declared=2,
     )
     seen: dict[str, bytes] = {}
-    await limit_request_body(request, body_reader_call_next(seen), max_bytes=small_cap)
+    response = await limit_request_body(request, body_reader_call_next(seen), max_bytes=small_cap)
     delivered = seen["body"]
     assert delivered == b"AB" + b"C" * (small_cap - 2) and len(delivered) == small_cap, delivered
+    assert response.headers["Connection"] == "close", "a post-replay truncation is still a close"
+
+
+async def test_the_aggregate_stops_a_drain_that_outlives_the_total(monkeypatch):
+    """The abandoned body's drain is bounded by the total too: it stops early.
+
+    Kills mutant: catch only the stall in the drain -- the aggregate then escapes.
+    """
+    from tests._clocks import Timeline
+
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+    messages = [{"type": "http.request", "body": b"X", "more_body": True} for _ in range(100)]
+
+    async def receive():
+        timeline.advance(300.0)
+        return messages.pop(0)
+
+    request = make_request([], headers=[(b"content-length", b"4096")], receive=receive)
+    response = await limit_request_body(
+        request, refuse_never("refused bodies never reach the app"), max_bytes=CAP, clock=timeline
+    )
+
+    assert response.status_code == 413
+    # One delivered read, then the aggregate stopped the drain: 99 of the 100 remain.
+    assert len(messages) == 99, len(messages)
 
 
 async def test_drain_stops_at_the_cap_not_one_chunk_past(small_cap):
@@ -321,8 +348,6 @@ def _stalled_body_under_test(monkeypatch, deadline: float):
     """The middleware module under a patched body deadline, plus a hold-Event: the
     setup the two stall shapes share (imports, deadline patch, the Event)."""
     import asyncio
-
-    import crawlutron_rest.api.middleware as mw
 
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", deadline)
     return mw, asyncio.Event()
