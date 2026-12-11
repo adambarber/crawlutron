@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
@@ -81,7 +82,11 @@ def _refuse_over_ceiling_knobs(profile: Mapping[str, object]) -> None:
 
     for key, ceiling in bounded_knob_table():
         value = refuse_boolean_numeric(profile.get(key))
-        if isinstance(value, (int, float)) and value > ceiling:
+        if not isinstance(value, (int, float)):
+            continue
+        if not math.isfinite(value):
+            raise ValueError(f"browser_profile {key} must be a finite number, got {value}")
+        if value > ceiling:
             raise ValueError(f"browser_profile {key} may be at most {ceiling}, got {value}")
 
     selectors = profile.get("screenshot_selectors")

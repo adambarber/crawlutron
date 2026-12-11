@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import sqlite3
 import threading
 import time
@@ -362,6 +363,31 @@ def read_closed_as[T](read: Callable[[], T], closed: T) -> T:
         return closed
 
 
+class _StoredNumberRefused(ValueError):
+    """A stored scalar that is not the number its column declares."""
+
+
+def stored_number[Number: (int, float)](
+    value: object, column: str, kind: Callable[[int | float | str], Number]
+) -> Number:
+    """One untyped SQLite scalar as its column's number, or a refusal naming the column.
+
+    A bool, a blob, padded text and a non-finite number are all refused: SQLite returns
+    whatever a writer stored, and each of those poisons a comparison instead of failing.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        raise _StoredNumberRefused(f"{column} is not a stored number: {value!r}")
+    if isinstance(value, str) and value != value.strip():
+        raise _StoredNumberRefused(f"{column} is not a stored number: padded text {value!r}")
+    try:
+        number = kind(value)
+    except (TypeError, ValueError, OverflowError):
+        raise _StoredNumberRefused(f"{column} is not a stored number: {value!r}") from None
+    if not math.isfinite(number):
+        raise _StoredNumberRefused(f"{column} is not a finite number: {value!r}")
+    return number
+
+
 def assert_data_version_stable(conn: sqlite3.Connection, before: int) -> None:
     """Raise ReadRejected if data_version changed since `before` was captured."""
     after = read_data_version(conn)
@@ -402,6 +428,7 @@ __all__ = [
     "read_data_version",
     "read_closed_as",
     "read_txn_depth",
+    "stored_number",
     "txn_read",
     "txn_write",
     "wal_checkpoint",

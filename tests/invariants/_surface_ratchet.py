@@ -339,7 +339,8 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/coordination_sync_slots.py": (1, 1),
     "packages/core/src/crawlutron/storage/coordination_store.py": (4, 2),
     # #1777: read_closed_as, the closed-store read door a teardown probe uses.
-    "packages/core/src/crawlutron/storage/safe_db.py": (17, 11),  # #1043 + read_txn_depth
+    # #2136: stored_number is the one door for an untyped SQLite scalar column.
+    "packages/core/src/crawlutron/storage/safe_db.py": (18, 12),  # #1043 + read_txn_depth
     "packages/core/src/crawlutron/storage/coordination_throttle_store.py": (1, 1),
     "packages/core/src/crawlutron/storage/job_store.py": (2, 1),
     # #552: FrontierQueue is the live queue with an explicit content version, so

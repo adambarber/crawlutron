@@ -52,3 +52,23 @@ class TestTheModelEdgeRefusesToo:
     def test_a_misspelled_viewport_is_a_validation_error(self):
         with pytest.raises(ValidationError):
             CrawlPolicy(browser_profile={"viewport": "mobil"})
+
+
+class TestTheCeilingIsTotal:
+    """A one-sided ceiling comparison admits what cannot be ordered: NaN compares False."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [float("nan"), float("inf"), float("-inf")],
+        ids=["nan", "inf", "neg-inf"],
+    )
+    def test_a_non_finite_knob_is_refused(self, value: float):
+        with pytest.raises(ValueError, match="finite"):
+            close_browser_profile_vocabulary({"lazy_scroll_steps": value})
+
+    def test_a_finite_knob_under_the_ceiling_passes(self):
+        assert close_browser_profile_vocabulary({"lazy_scroll_steps": 5}) == {"lazy_scroll_steps": 5}
+
+    def test_a_boolean_is_still_refused_by_the_existing_door(self):
+        with pytest.raises(ValueError, match="boolean"):
+            close_browser_profile_vocabulary({"lazy_scroll_steps": True})

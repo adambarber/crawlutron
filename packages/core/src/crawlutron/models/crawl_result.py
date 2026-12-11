@@ -6,6 +6,7 @@ error vocabularies, so they are declared together here and each stays findable.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -16,6 +17,7 @@ from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.literal_checked import LiteralChecked
+from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.models.page_metadata import PageMetadata
 from crawlutron.models.taxonomy import (
     Classification,
@@ -123,7 +125,10 @@ class EngineCrawlResult(LiteralChecked):
         if runtime is not None:
             observed = runtime.get("elapsed_ms")
             if isinstance(observed, int | float):
-                return int(observed)
+                checked = refuse_boolean_numeric(observed)
+                if not math.isfinite(checked):
+                    raise ValueError(f"diagnostics runtime elapsed_ms must be finite, got {checked!r}")
+                return int(checked)
         if self.attempted_strategies:
             return int(self.attempted_strategies[0].elapsed_ms)
         return 0
