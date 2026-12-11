@@ -47,7 +47,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # behind it stays private, and RobotsMatcher stays public as the function's return type.
     "packages/core/src/crawlutron/transport/robots.py": (13, 4),
     "packages/core/src/crawlutron/safety/bounded_io.py": (4, 2),
-    "packages/core/src/crawlutron/transport/decompression.py": (5, 2),
+    # RAISED (5,2) -> (7,4) by #1672/#1024: decompress_body_off_loop is the awaited
+    # CPU door and undecodable_codings is the header-consumption predicate.
+    "packages/core/src/crawlutron/transport/decompression.py": (7, 4),
     "packages/core/src/crawlutron/admission/credentials.py": (3, 3),
     # #1136: policy_wants_markdown is the markdown opt-in reader, mirroring
     # policy_wants_html; it raises the declared surface by one symbol.

@@ -16,9 +16,10 @@ from typing import Protocol
 from crawlutron.models.http_fetch_result import HttpFetchResult
 from crawlutron.transport.decompression import (
     DecompressionTooLargeError,
+    undecodable_codings,
 )
 from crawlutron.transport.decompression import (
-    decompress_body as _decompress_body,
+    decompress_body_off_loop as _decompress_body_off_loop,
 )
 from safe_url.normalized_url import NormalizedUrl
 
@@ -157,12 +158,16 @@ async def finish_fetch(
     transports so decompression and header casing cannot diverge. Cookie
     persistence is the walker's job (store_hop_cookies), not this tail's."""
     too_large = functools.partial(http_413, url, final_url, started)
+    content_encoding = headers.get("content-encoding", "")
     try:
-        body = _decompress_body(raw, headers.get("content-encoding", ""), max_output_bytes=max_bytes)
+        body = await _decompress_body_off_loop(raw, content_encoding, max_output_bytes=max_bytes)
     except DecompressionTooLargeError:
         return too_large()
     result_headers = {key: value for key, value in headers.items()}
-    result_headers.pop("content-encoding", None)
+    # The header is consumed only when every coding was decoded (or was a
+    # no-op); a coding that passed through stays named so extraction refuses it.
+    if not undecodable_codings(content_encoding):
+        result_headers.pop("content-encoding", None)
     return HttpFetchResult(
         url=url,
         final_url=final_url,

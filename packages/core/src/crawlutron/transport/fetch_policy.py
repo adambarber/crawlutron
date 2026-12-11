@@ -28,7 +28,7 @@ from crawlutron.models.http_fetcher import HttpFetcher
 from crawlutron.models.robots_diagnostics import RobotsDiagnostics
 from crawlutron.transport.body_decode import decode_body_off_loop
 from crawlutron.transport.classification import classify_error_code
-from crawlutron.transport.decompression import decompress_body as _decompress_body
+from crawlutron.transport.decompression import decompress_body_off_loop as _decompress_body_off_loop
 from crawlutron.transport.fetch_helpers import admit_same_site_locs
 from crawlutron.transport.robots_parse import parse_robots_crawl_delay, parse_robots_sitemaps
 from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES, DISCOVERY_BODY_MAX_BYTES
@@ -180,14 +180,12 @@ async def _fetch_robots_text(
         robots_response = await asyncio.wait_for(robots_response, timeout=timeout_seconds)
     response: _HttpFetchResult = cast(_HttpFetchResult, robots_response)
     robots_headers = {key.lower(): value for key, value in response.headers.items()}
-    return await decode_body_off_loop(
-        _decompress_body(
-            response.body,
-            robots_headers.get("content-encoding", ""),
-            max_output_bytes=DISCOVERY_BODY_MAX_BYTES,
-        ),
-        robots_headers.get("content-type"),
+    body = await _decompress_body_off_loop(
+        response.body,
+        robots_headers.get("content-encoding", ""),
+        max_output_bytes=DISCOVERY_BODY_MAX_BYTES,
     )
+    return await decode_body_off_loop(body, robots_headers.get("content-type"))
 
 
 async def _fetch_robot_directives(

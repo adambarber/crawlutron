@@ -7,14 +7,22 @@ body; these probes assert where that work runs and that the scheduler stays free
 from __future__ import annotations
 
 import asyncio
+import gzip
 import threading
 
+import brotli
+import pytest
+
+from crawlutron.admission.policy import read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.http_fetch_result import HttpFetchResult
-from crawlutron.transport import body_decode
+from crawlutron.transport import body_decode, decompression
+from crawlutron.transport.decompression import DecompressionError
 from crawlutron.transport.fetch_helpers import fetch_decode_discovery
+from crawlutron.transport.fetch_policy import discovery_diagnostics
 from crawlutron.transport.http_classify import extract_http_phase
 from crawlutron.transport.http_response import FetchedResponse, HttpStrategyContext
+from crawlutron.transport.transport import finish_fetch
 from tests._assertions import install_to_thread_spy
 from tests._fetch_doubles import FetcherDouble, make_fetch
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
@@ -123,3 +131,187 @@ async def test_crawl_metrics_measure_the_decoded_extraction() -> None:
 
     assert out.body_text == body_decode.decode_body(_HOSTILE_BODY, _CONTENT_TYPE)
     assert out.content_metrics == body_decode.content_metrics(out.text, out.html)
+
+
+def _decompress_workers(monkeypatch) -> list[int]:
+    """Record the thread each ``decompress_body`` call runs on.
+
+    The seam is the module global the off-loop door resolves at call time, so a
+    site still calling its own import-time alias never reaches this spy at all.
+    """
+    idents: list[int] = []
+    real = decompression.decompress_body
+
+    def spy(*args, **kwargs):
+        idents.append(threading.get_ident())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(decompression, "decompress_body", spy)
+    return idents
+
+
+def _off_the_loop(idents: list[int]) -> bool:
+    return bool(idents) and all(ident != threading.get_ident() for ident in idents)
+
+
+async def test_terminal_fetch_decompresses_off_the_loop(monkeypatch) -> None:
+    """Mutant: the finish_fetch site back to a direct decompress_body call."""
+    idents = _decompress_workers(monkeypatch)
+
+    result = await finish_fetch(
+        url=_URL,
+        final_url=_URL,
+        headers={"content-encoding": "gzip"},
+        started=0.0,
+        raw_headers=None,
+        raw=gzip.compress(b"payload"),
+        status_code=200,
+        max_bytes=1024,
+    )
+
+    assert result.body == b"payload"
+    assert _off_the_loop(idents), f"decompress ran on the event loop thread: {idents}"
+
+
+async def test_discovery_decompression_leaves_the_loop(monkeypatch) -> None:
+    """Mutant: the fetch_decode_discovery site back to a direct decompress_body call."""
+    idents = _decompress_workers(monkeypatch)
+    compressed = gzip.compress(_HOSTILE_BODY)
+    fetcher = FetcherDouble(
+        lambda *_: make_fetch(
+            body=compressed,
+            headers={"content-type": _CONTENT_TYPE, "content-encoding": "gzip"},
+        )
+    )
+
+    text, status, _ = await fetch_decode_discovery(fetcher, _URL, {}, 5)
+
+    assert status == 200
+    assert text == body_decode.decode_body(_HOSTILE_BODY, _CONTENT_TYPE)
+    assert _off_the_loop(idents), f"decompress ran on the event loop thread: {idents}"
+
+
+async def test_crawl_decompression_leaves_the_loop(monkeypatch) -> None:
+    """Mutant: the extract_http_phase site back to a direct decompress_body call."""
+    idents = _decompress_workers(monkeypatch)
+    fetch = make_fetch(
+        body=gzip.compress(_HOSTILE_BODY),
+        headers={"content-type": _CONTENT_TYPE, "content-encoding": "gzip"},
+    )
+
+    out = await extract_http_phase(_ctx(), FetchedResponse.of(fetch))
+
+    assert out.body_text == body_decode.decode_body(_HOSTILE_BODY, _CONTENT_TYPE)
+    assert _off_the_loop(idents), f"decompress ran on the event loop thread: {idents}"
+
+
+async def test_robots_decompression_leaves_the_loop(monkeypatch) -> None:
+    """Mutant: the _fetch_robots_text site back to a direct decompress_body call."""
+    idents = _decompress_workers(monkeypatch)
+    robots = b"User-agent: *\nDisallow: /secret\n"
+    fetcher = FetcherDouble(
+        lambda *_: make_fetch(
+            body=gzip.compress(robots),
+            headers={"content-type": "text/plain", "content-encoding": "gzip"},
+        )
+    )
+
+    diag = await discovery_diagnostics(
+        normalized_url=_URL,
+        html="<html></html>",
+        policy=read_policy({"discovery": {"robots": True}, "limits": {"timeout_seconds": 10}}),
+        host_policy=UNRESTRICTED_HOST_POLICY,
+        headers={},
+        http_fetcher=fetcher,
+        engine_robots_sitemaps=None,
+        robots_evaluated=True,
+    )
+
+    assert diag["robots"]["evaluation"] == "evaluated"
+    assert _off_the_loop(idents), f"decompress ran on the event loop thread: {idents}"
+
+
+async def test_a_ten_mib_brotli_body_decodes_off_the_loop(monkeypatch) -> None:
+    """The cap-sized worst case: the full 10 MiB body still leaves the loop."""
+    cap = 10 * 1024 * 1024
+    idents = _decompress_workers(monkeypatch)
+
+    out = await decompression.decompress_body_off_loop(
+        brotli.compress(b"\x00" * cap), "br", max_output_bytes=cap
+    )
+
+    assert len(out) == cap
+    assert _off_the_loop(idents), f"decompress ran on the event loop thread: {idents}"
+
+
+@pytest.mark.parametrize(
+    ("raw", "headers"),
+    [(b"", {}), (b"plain text", {"content-encoding": "identity"})],
+    ids=["zero-byte", "not-compressed"],
+)
+async def test_a_body_with_nothing_to_decode_takes_no_hop(monkeypatch, raw, headers) -> None:
+    """Mutant: an unconditional to_thread in the door, wrapping work that is not there."""
+    seen = install_to_thread_spy(monkeypatch)
+
+    result = await finish_fetch(
+        url=_URL,
+        final_url=_URL,
+        headers=headers,
+        started=0.0,
+        raw_headers=None,
+        raw=raw,
+        status_code=200,
+        max_bytes=1024,
+    )
+
+    assert result.body == raw
+    assert "decompress_body" not in seen, f"a no-op body took a worker hop: {seen}"
+
+
+async def test_terminal_fetch_keeps_an_undecodable_encoding_header() -> None:
+    """#1024 mutant: the unconditional content-encoding pop."""
+    raw = b"\x28\xb5\x2f\xfdopaque zstd bytes"
+
+    result = await finish_fetch(
+        url=_URL,
+        final_url=_URL,
+        headers={"content-encoding": "zstd"},
+        started=0.0,
+        raw_headers=None,
+        raw=raw,
+        status_code=200,
+        max_bytes=1024,
+    )
+
+    assert result.body == raw
+    assert result.headers.get("content-encoding") == "zstd", (
+        "the header was popped although nothing was decoded, so the compressed bytes read as text"
+    )
+
+
+async def test_terminal_fetch_drops_a_decoded_encoding_header() -> None:
+    """The other half of #1024: a decoded body's header is consumed and gone."""
+    result = await finish_fetch(
+        url=_URL,
+        final_url=_URL,
+        headers={"content-encoding": "gzip"},
+        started=0.0,
+        raw_headers=None,
+        raw=gzip.compress(b"payload"),
+        status_code=200,
+        max_bytes=1024,
+    )
+
+    assert result.body == b"payload"
+    assert "content-encoding" not in result.headers
+
+
+async def test_crawl_phase_refuses_an_undecodable_encoding() -> None:
+    """#1024: a zstd-coded text/html body is a named failure, never garbage-as-text."""
+    fetch = make_fetch(
+        body=b"\x28\xb5\x2f\xfdopaque zstd bytes",
+        headers={"content-type": "text/html", "content-encoding": "zstd"},
+    )
+
+    with pytest.raises(DecompressionError):
+        await extract_http_phase(_ctx(), FetchedResponse.of(fetch))

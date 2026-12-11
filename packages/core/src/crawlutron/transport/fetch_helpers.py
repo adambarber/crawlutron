@@ -23,7 +23,7 @@ from crawlutron.runtime import process_state
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
 from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 from crawlutron.transport.body_decode import decode_body_off_loop
-from crawlutron.transport.decompression import decompress_body as _decompress_body
+from crawlutron.transport.decompression import decompress_body_off_loop as _decompress_body_off_loop
 from crawlutron.vocabulary.limits import (
     DISCOVERY_BODY_MAX_BYTES,
     SITEMAP_CACHE_MAX_ENTRIES,
@@ -133,7 +133,7 @@ async def fetch_decode_discovery(
         resp_headers = {key.lower(): value for key, value in resp.headers.items()}
         if status == 200:
             try:
-                body = _decompress_body(
+                body = await _decompress_body_off_loop(
                     resp.body,
                     resp_headers.get("content-encoding", ""),
                     max_output_bytes=DISCOVERY_BODY_MAX_BYTES,
