@@ -548,6 +548,7 @@ graph LR
     service_crawl_executor --> normalized_url
     service_effects --> runtime_pressure_sizing
     service_effects --> service_errors
+    service_effects --> storage_coordination_store
     service_error_rendering --> models_error_response
     service_error_rendering --> models_json_value
     service_error_rendering --> service_errors

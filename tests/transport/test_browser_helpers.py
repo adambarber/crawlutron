@@ -1,12 +1,15 @@
 """Real tests for the browser strategy's logic (no browser; inject failing factories)."""
 
+import threading
+import time
+
 import pytest
 
 from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.render_options import RenderOptions
 from crawlutron.transport.browser import BrowserRenderer
 from crawlutron.transport.browser_driver import BrowserDriver
-from crawlutron.transport.driver_config import browser_kwargs
+from crawlutron.transport.driver_config import async_sleep, browser_kwargs
 from crawlutron.vocabulary.taxonomy import is_transient_classification
 from safe_url.normalized_url import NormalizedUrl
 from tests._browser_doubles import BrowserFakeContextManager, BrowserFakePage
@@ -202,3 +205,30 @@ class TestBrowserKwargs:
         kwargs = driver.browser_kwargs({"resource_mode": "reduced"})
         assert kwargs["i_know_what_im_doing"] is True
         assert "args" in kwargs, "profile additions must merge alongside the flag"
+
+
+async def test_async_sleep_waits_without_a_worker(monkeypatch) -> None:
+    """Mutant: back to ``to_thread(sleep, seconds)`` -- a wait is not work."""
+    from tests._assertions import install_to_thread_spy
+
+    seen = install_to_thread_spy(monkeypatch)
+    await async_sleep(time.sleep, 0.001)
+    assert seen == [], f"the real wait occupied a worker thread: {seen}"
+
+
+async def test_async_sleep_runs_an_injected_clock_inline() -> None:
+    """A test clock is a recorder, not a wait: it runs on the calling thread."""
+    idents: list[int] = []
+
+    def clock(seconds: float) -> None:
+        idents.append(threading.get_ident())
+        assert seconds == 0.5
+
+    await async_sleep(clock, 0.5)
+    assert idents == [threading.get_ident()], "an injected clock must not be shipped to a worker"
+
+
+async def test_async_sleep_skips_a_non_positive_wait() -> None:
+    calls: list[float] = []
+    await async_sleep(calls.append, 0)
+    assert calls == []

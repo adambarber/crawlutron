@@ -1,4 +1,8 @@
-"""Driver knobs: profiles, launch kwargs, storage validation, scroll bounds."""
+"""Driver knobs: profiles, launch kwargs, storage validation, scroll bounds.
+
+wall-consumer: the injected sleep is compared against the real time.sleep so a real
+wait takes the loop's timer while a test clock runs inline (#1672).
+"""
 
 from __future__ import annotations
 
@@ -6,6 +10,7 @@ import asyncio
 import contextlib
 import logging
 import math
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal, Protocol, TypedDict, TypeVar
@@ -159,7 +164,12 @@ async def async_sleep(sleep: Callable[[float], None], seconds: float) -> None:
     """
     if seconds <= 0:
         return
-    await asyncio.to_thread(sleep, seconds)
+    if sleep is time.sleep:
+        # Waiting is not work: the loop's own timer, never a worker's.
+        await asyncio.sleep(seconds)
+        return
+    # An injected clock is a test seam: it records, it does not wait.
+    sleep(seconds)
 
 
 def create_camoufox_browser(**kwargs: object) -> AsyncCamoufox:
