@@ -19,6 +19,7 @@ _LEDGER: dict[int, sqlite3.Connection] = {}  # per-test: strong refs, anti-final
 _SESSION_LEDGER: dict[int, sqlite3.Connection] = {}  # whole session: the sweep's input
 _SITES: dict[int, str] = {}  # connection id -> open site (attribution)
 _OWNERS: dict[int, _Owner] = {}  # connection id -> structured owner (identity sweeps)
+_CLOSED: set[int] = set()  # connection ids whose own close() was recorded
 _STORE_REFS: dict[int, weakref.ref[object]] = {}  # connection id -> owning store, weakly
 _CURRENT_TEST: str = "?"  # the running test's nodeid, set by the conftest fixture
 _REAL_CONNECT = sqlite3.connect
@@ -82,7 +83,21 @@ def _owning_store() -> weakref.ref[object] | None:
     return None
 
 
+class _RecordedCloseConnection(sqlite3.Connection):
+    """A connection whose close is recorded, so a cross-thread sweep can trust it.
+
+    A close on the opening thread is invisible to a probe from any other.
+    """
+
+    def close(self) -> None:
+        with _LEDGER_LOCK:
+            _CLOSED.add(id(self))
+        super().close()
+
+
 def _tracking_connect(*args, **kwargs):
+    if threading.current_thread() is not threading.main_thread() and len(args) < 6:
+        kwargs.setdefault("factory", _RecordedCloseConnection)
     conn = _REAL_CONNECT(*args, **kwargs)
     site = _open_site()
     owner = _open_owner()
@@ -100,11 +115,18 @@ def _tracking_connect(*args, **kwargs):
 
 
 def still_executing(conn: sqlite3.Connection) -> bool:
-    """True while ``conn`` can still run a statement, i.e. it was never closed."""
+    """True while ``conn`` can still run a statement, i.e. it was never closed.
+
+    Only a message naming a close proves one; a cross-thread refusal cannot decide.
+    """
     try:
         conn.execute("SELECT 1")
-    except sqlite3.ProgrammingError:
-        return False
+    except sqlite3.ProgrammingError as exc:
+        if "closed" in str(exc):
+            return False
+        with _LEDGER_LOCK:
+            recorded_close = id(conn) in _CLOSED
+        return not recorded_close
     return True
 
 
@@ -213,6 +235,7 @@ def close_app_factory_connections() -> None:
             _SESSION_LEDGER.pop(cid, None)
             _SITES.pop(cid, None)
             _OWNERS.pop(cid, None)
+            _CLOSED.discard(cid)
             _STORE_REFS.pop(cid, None)
 
 

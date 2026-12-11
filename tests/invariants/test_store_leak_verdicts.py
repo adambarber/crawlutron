@@ -6,6 +6,8 @@ units pin one verdict per connection, a worker's record, and the master's read.
 
 from __future__ import annotations
 
+import sqlite3
+import threading
 import weakref
 
 from tests._store_leak_hooks import LEAK_RECORD_KEY, aggregate_worker_records, leak_record
@@ -16,7 +18,7 @@ from tests._store_leak_ledger import (
     open_at_teardown,
     still_executing,
 )
-from tests._store_leak_session import _isolated_session_ledger, _seed_ledger
+from tests._store_leak_session import _forget_connection, _isolated_session_ledger, _seed_ledger
 
 
 class _OwnerStandIn:
@@ -194,3 +196,59 @@ def test_an_explicit_job_store_close_detaches_its_gc_finalizer(tmp_path) -> None
     assert store._lifecycle is None
     assert armed.alive is False
     assert still_executing(conn) is False
+
+
+def test_a_cross_thread_probe_of_an_open_connection_is_live() -> None:
+    """A probe from another thread must not read as closed: an open leak stays visible."""
+    conn = _REAL_CONNECT(":memory:")
+    verdict: list[bool] = []
+    try:
+        prober = threading.Thread(target=lambda: verdict.append(still_executing(conn)))
+        prober.start()
+        prober.join()
+        assert verdict == [True]
+    finally:
+        conn.close()
+
+
+def test_a_connection_opened_in_another_thread_is_live_from_this_one(monkeypatch) -> None:
+    """An off-thread connection reads live while open, and its own close is recorded."""
+    from tests._store_leak_ledger import _tracking_connect
+
+    monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
+    opened: list[sqlite3.Connection] = []
+    ready, release = threading.Event(), threading.Event()
+
+    def opener() -> None:
+        opened.append(sqlite3.connect(":memory:"))
+        ready.set()
+        release.wait(timeout=10)
+        opened[0].close()
+
+    thread = threading.Thread(target=opener)
+    thread.start()
+    try:
+        assert ready.wait(timeout=10)
+        assert still_executing(opened[0]) is True
+        release.set()
+        thread.join()
+        assert still_executing(opened[0]) is False
+    finally:
+        release.set()
+        thread.join()
+        _forget_connection(opened[0])
+
+
+def test_a_closed_connection_probed_from_another_thread_stays_quiet() -> None:
+    """A thread-agnostic connection is PROVABLY closed from any thread: never a red.
+
+    Mutant killer: a classifier that treats every cross-thread probe as live reds
+    this row (and two legitimate peer connections in the battery).
+    """
+    conn = _REAL_CONNECT(":memory:", check_same_thread=False)
+    conn.close()
+    verdict: list[bool] = []
+    prober = threading.Thread(target=lambda: verdict.append(still_executing(conn)))
+    prober.start()
+    prober.join()
+    assert verdict == [False]
