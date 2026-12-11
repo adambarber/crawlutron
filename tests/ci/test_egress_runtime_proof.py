@@ -275,9 +275,10 @@ def egress_stack():
     build_result = _docker_compose(project_name, build_cmd, capture=False, env=env)
     assert build_result.returncode == 0, "Failed to build images"
 
-    # Bring up the stack with --pull never on the up command only
+    # Bring up the stack with --pull missing on the up command only: the app images
+    # are local builds, while the pinned origin fixture image may need fetching.
     print("Bringing up egress topology stack...")
-    up_result = _docker_compose(project_name, ["up", "-d", "--pull", "never"], capture=False, env=env)
+    up_result = _docker_compose(project_name, ["up", "-d", "--pull", "missing"], capture=False, env=env)
     assert up_result.returncode == 0, "Failed to bring up stack"
 
     # Shared deadline for all setup waits (well under 120s global ceiling)

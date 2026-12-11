@@ -35,13 +35,23 @@ jobs:
       - name: Prepare browser runtime
         uses: $/.github/actions/prepare-browser
 
+      # The slow docker suite builds and starts the egress topology inside a
+      # 120s per-test clock; warm the images here so the build is not the test.
+      - name: Warm the egress topology images
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.test.yml build crawlutron egress-proxy api-ingress
+          docker compose -f docker-compose.yml -f docker-compose.test.yml pull origin
+
       - name: Pre-warm bytecode for the nightly run
         run: .venv/bin/python -m compileall -q packages/*/src tests scripts
 
-      - name: Run full test suite (no -m filter) with coverage
+      - name: Run every test (browser, slow, real_pbkdf2) with coverage
         uses: $/.github/actions/run-tests
         with:
           browser: true
+          # No marker deselection: nightly is where the rows no other workflow
+          # runs (browser, slow, real_pbkdf2) share one suite.
+          marker: all
 
       - name: Upload coverage data artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

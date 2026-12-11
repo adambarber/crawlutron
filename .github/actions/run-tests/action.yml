@@ -4,7 +4,7 @@ description: >
   action. No direct `run: pytest` lives outside this action.
 inputs:
   marker:
-    description: "pytest marker expression (deselects browser/slow/real_pbkdf2)"
+    description: "pytest marker expression; `all` selects every test (no deselection)"
     required: false
     default: "not (browser or slow or real_pbkdf2)"
   browser:
@@ -72,6 +72,10 @@ runs:
         COLLECT_OUT: ${{ inputs.collect_out }}
       run: |
         set -euo pipefail
+        # `all` means no marker selection: -m "" matches every test AND overrides
+        # pytest.ini's -m in addopts. Dropping -m would leave that default in force.
+        # Normalized before the collect below: `-m all` is a strict-markers error.
+        if [ "$MARKER" = "all" ]; then MARKER=""; fi
         # One shard collects the whole selection; the split assigns that same
         # collected set to every shard, so this inventory is the expected union.
         if [ -n "$COLLECT_OUT" ] && [ "$SHARD" = "1" ]; then
