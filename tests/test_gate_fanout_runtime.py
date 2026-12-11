@@ -322,6 +322,56 @@ def test_spawn_records_the_child_pid_through_publish(tmp_path, monkeypatch) -> N
     assert read_file_text(status / "battery.pid") == "4321"
 
 
+def test_child_publishes_its_verdict_through_publish(tmp_path, monkeypatch) -> None:
+    """Kills the truncate-in-place and no-publish mutants at the child's rc site: the
+    verdict must arrive via _publish (sibling then replace), never a direct write."""
+    rc = tmp_path / "battery.rc"
+    real_publish = gate_fanout._publish
+    published: list[str] = []
+
+    def watching_publish(path: Path, text: str) -> None:
+        published.append(f"{path.name}={text}")
+        real_publish(path, text)
+
+    monkeypatch.setattr(gate_fanout, "_publish", watching_publish)
+    monkeypatch.setattr(
+        gate_fanout, "_run_gate", lambda argv: SimpleNamespace(returncode=7, stdout="", stderr="")
+    )
+
+    assert gate_fanout._child(str(rc), ["true"]) == 7
+    assert published == ["battery.rc=7"], f"the verdict bypassed _publish: {published}"
+    assert read_file_text(rc) == "7"
+    assert not (tmp_path / "battery.rc.tmp").exists(), "the publish sibling outlived the replace"
+
+
+@pytest.mark.parametrize("abort_rc", [-6, 134])
+def test_child_retries_once_on_an_abort_verdict(tmp_path, monkeypatch, abort_rc) -> None:
+    """Kills the retry-first-attempt mutant: an abort rc with no 'failed' report runs the
+    gate a second time, and only the LAST attempt is published."""
+    rc = tmp_path / "battery.rc"
+    calls: list[int] = []
+    published: list[str] = []
+    real_publish = gate_fanout._publish
+
+    def watching_publish(path: Path, text: str) -> None:
+        published.append(f"{path.name}={text}")
+        real_publish(path, text)
+
+    def run_gate(argv: list[str]) -> SimpleNamespace:
+        del argv
+        calls.append(abort_rc)
+        code = abort_rc if len(calls) == 1 else 0
+        return SimpleNamespace(returncode=code, stdout="", stderr="")
+
+    monkeypatch.setattr(gate_fanout, "_publish", watching_publish)
+    monkeypatch.setattr(gate_fanout, "_run_gate", run_gate)
+    monkeypatch.setattr(gate_fanout.time, "sleep", lambda _s: None)
+
+    assert gate_fanout._child(str(rc), ["true"]) == 0
+    assert calls == [abort_rc, abort_rc], "the abort verdict was not retried once"
+    assert published == ["battery.rc=0"], f"the first attempt's verdict was published: {published}"
+
+
 def test_an_empty_pidfile_stops_cleanup_from_wiping_siblings(tmp_path) -> None:
     """Kills the empty-pid harm: the old reader called an empty pidfile 'no child', so
     cleanup wiped the whole dir. Empty is 'nothing to do', never a sibling unlink."""
