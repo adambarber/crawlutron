@@ -70,9 +70,11 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #127: the pool concept splits on a real async/sync axis -- AsyncPool for
     # BrowserPool, SyncPool for DocExtractionPool -- plus ThreadPool, the one pool type (#1672).
     "packages/core/src/crawlutron/runtime/pool.py": (4, 3),
-    # CookieJar transport module with equivalence pin for contributor derivation (#418).
-    # #1777: read_closed_as is imported here, not defined, so the surface is unchanged.
-    "packages/core/src/crawlutron/transport/cookie_jar.py": (11, 6),
+    # CookieJar transport: #418 contributor pin; read_closed_as is imported, not defined (#1777).
+    # #2136: the record codec split to cookie_records, so the surface went 11 -> 10.
+    "packages/core/src/crawlutron/transport/cookie_jar.py": (10, 6),
+    # #2136: the stored cookie record codec (shape, decode, expiry) split out of cookie_jar.
+    "packages/core/src/crawlutron/transport/cookie_records.py": (5, 4),
     # #441 + #544/S3: the header wire law for names and values, shared by the
     # policy, credential, and transport edges.
     "packages/core/src/crawlutron/safety/header_values.py": (3, 3),

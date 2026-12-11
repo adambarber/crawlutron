@@ -981,6 +981,7 @@ graph LR
     transport_browser_cookies --> runtime_resource_lifecycle
     transport_browser_cookies --> safety_json_safe
     transport_browser_cookies --> transport_cookie_jar
+    transport_browser_cookies --> transport_cookie_records
     transport_browser_cookies --> transport_cookie_store
     transport_browser_cookies --> transport_render_page
     transport_browser_cookies --> host_policy
@@ -1105,10 +1106,13 @@ graph LR
     transport_cookie_jar --> storage_coordination_cookies
     transport_cookie_jar --> storage_coordination_store
     transport_cookie_jar --> storage_safe_db
+    transport_cookie_jar --> transport_cookie_records
     transport_cookie_jar --> transport_cookie_store
     transport_cookie_jar --> transport_header_carrier
     transport_cookie_jar --> normalized_url
     transport_cookie_jar --> registrable_domain
+    transport_cookie_jar --> url_redaction
+    transport_cookie_records --> transport_freshness
     transport_cookie_store --> safety_json_safe
     transport_decompression --> brotli
     transport_document --> transport_extraction_offload

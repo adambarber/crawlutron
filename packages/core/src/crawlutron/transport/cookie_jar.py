@@ -8,25 +8,33 @@ wall-consumer
 from __future__ import annotations
 
 import contextvars
-import json
+import logging
 import os
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from http import cookiejar as _cookiejar_module
 from http.cookiejar import Cookie, DefaultCookiePolicy
 from http.cookiejar import CookieJar as StdCookieJar
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, cast
 
 from crawlutron.runtime import process_state
 from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.coordination_cookies import DEFAULT_MAX_HOSTS_PER_NAMESPACE
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.safe_db import read_closed_as
+from crawlutron.transport.cookie_records import (
+    CookieRecord,
+    host_cookie,
+    live_records,
+    load_record,
+    record_expired,
+)
 from crawlutron.transport.cookie_store import InMemoryCookieStore
 from crawlutron.transport.header_carrier import cookie_header_request
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.registrable_domain import is_public_suffix
+from safe_url.url_redaction import redact_urls_in_text
 
 if TYPE_CHECKING:
     from urllib.request import Request
@@ -53,9 +61,15 @@ COOKIE_JAR_MAX_HOSTS_PER_NAMESPACE = DEFAULT_MAX_HOSTS_PER_NAMESPACE
 # their own writer prunes them. Same order as the DNS cache's 60s union window.
 TOMBSTONE_WINDOW_SECONDS = 60.0
 
+_logger = logging.getLogger(__name__)
+
+#: Why a stored cookie record was refused. Counted per jar instance so a corrupt
+#: row is named and attributed instead of dropped in silence.
+_REASON_EXPIRY = "expiry"
+_REJECTION_REASONS: tuple[str, ...] = (_REASON_EXPIRY,)
+
 
 __all__ = [
-    "CookieRecord",
     "CookieJar",
     "global_cookie_jar",
     "set_global_cookie_jar",
@@ -67,20 +81,6 @@ __all__ = [
     "MAX_COOKIE_LIFETIME_SECONDS",
     "TOMBSTONE_WINDOW_SECONDS",
 ]
-
-
-class CookieRecord(TypedDict):
-    """One cookie's RFC 6265 state; stored as the slot dict value's JSON."""
-
-    value: str
-    domain: str
-    path: str
-    secure: bool
-    expires: float | None  # epoch seconds; None is a session cookie
-    host_only: bool
-
-
-_RECORD_KEYS = frozenset(CookieRecord.__annotations__)
 
 
 class RecordingSendPolicy(DefaultCookiePolicy):
@@ -117,6 +117,9 @@ class CookieJar:
         # Guards every _deleted access; acquired before the medium lock, never
         # the reverse (_deleted_lock -> medium lock).
         self._deleted_lock = threading.Lock()
+        #: Refused stored records by reason: a silent drop is what hid them.
+        self.rejected_records: dict[str, int] = {reason: 0 for reason in _REJECTION_REASONS}
+        self.last_rejection: str | None = None
 
     @property
     def store(self) -> SharedCookieStore | None:
@@ -162,7 +165,7 @@ class CookieJar:
         """
         ns = namespace or ""
         records = self._records_for(ns)
-        header, contributors = sendable_cookie_header(records, url)
+        header, contributors = sendable_cookie_header(records, url, on_refused=self._note_rejection)
         self._prune_deleted()
         for host in contributors:
             self._medium.touch(ns, host)
@@ -170,7 +173,14 @@ class CookieJar:
 
     def _records_for(self, namespace: str) -> list[tuple[str, str, CookieRecord]]:
         """Every live record in one namespace as (name, slot host, record)."""
-        return list(_live_records(self._medium.slots_for_namespace(namespace)))
+        return list(live_records(self._medium.slots_for_namespace(namespace), time.time()))
+
+    def _note_rejection(self, reason: str) -> None:
+        """Count one refused cookie record and name it; the record's value is never logged."""
+        self.rejected_records[reason] += 1
+        self.last_rejection = reason
+        if self.rejected_records[reason] == 1:
+            _logger.warning("cookie_record_refused", extra={"reason": redact_urls_in_text(reason)})
 
     # One async twin for the one door async crawl frames await, derived
     # from the sync method: the fetch tails' Set-Cookie path never holds the loop.
@@ -196,8 +206,8 @@ class CookieJar:
                     continue
 
                 def keep(name: str, payload: str) -> bool:
-                    record = _load_record(payload)
-                    return record is not None and not _is_expired(record, clock)
+                    record = load_record(payload)
+                    return record is not None and not record_expired(record, clock)
 
                 remaining = self._medium.retain(ns, host, keep)
                 if not remaining:
@@ -222,7 +232,7 @@ class CookieJar:
         export format. A missing or corrupt file is a no-op.
         """
         for host, cookies in self._read_legacy_file(path).items():
-            records = {name: dump_json(_host_cookie(host, value)) for name, value in cookies.items()}
+            records = {name: dump_json(host_cookie(host, value)) for name, value in cookies.items()}
             self._medium.merge("", host, records)
 
     @classmethod
@@ -364,46 +374,11 @@ def _max_age_seconds(raw: str) -> int | None:
         return None
 
 
-def _is_expired(record: CookieRecord, now: float) -> bool:
-    """RFC 6265 4.1.2.2: an expiry at or before now is dead (a tombstone)."""
-    return record["expires"] is not None and record["expires"] <= now
-
-
-def _live_records(slots: dict[str, dict[str, str]]) -> Iterator[tuple[str, str, CookieRecord]]:
-    """Yield (name, slot host, record) for every live record in the given slots."""
-    now = time.time()
-    for host, cookies in slots.items():
-        for name, payload in cookies.items():
-            record = _load_record(payload)
-            if record is not None and not _is_expired(record, now):
-                yield name, host, record
-
-
-def _load_record(payload: str) -> CookieRecord | None:
-    """Decode one stored record; None when the value is not a record shape."""
-    try:
-        decoded: object = json.loads(payload)
-    except ValueError:
-        return None
-    if not isinstance(decoded, dict) or not _RECORD_KEYS <= decoded.keys():
-        return None
-    if not all(isinstance(decoded[key], str) for key in ("value", "domain", "path")):
-        return None
-    if not all(isinstance(decoded[key], bool) for key in ("secure", "host_only")):
-        return None
-    expires = decoded["expires"]
-    if expires is not None and not isinstance(expires, (int, float)):
-        return None
-    return cast(CookieRecord, decoded)
-
-
-def _host_cookie(host: str, value: str) -> CookieRecord:
-    """A legacy file entry: name=value on the host itself, no attributes."""
-    return CookieRecord(value=value, domain=host, path="/", secure=False, expires=None, host_only=True)
-
-
 def sendable_cookie_header(
-    records: list[tuple[str, str, CookieRecord]], url: NormalizedUrl
+    records: list[tuple[str, str, CookieRecord]],
+    url: NormalizedUrl,
+    *,
+    on_refused: Callable[[str], None] | None = None,
 ) -> tuple[str, set[str]]:
     """The Cookie header RFC 6265 5.4 allows for ``url``, longest path first.
 
@@ -414,7 +389,7 @@ def sendable_cookie_header(
     jar = StdCookieJar(policy=policy)
     slots: dict[int, str] = {}
     for name, slot, record in sorted(records, key=lambda item: -len(item[2]["path"])):
-        cookie = cookie_from(name, record)
+        cookie = cookie_from(name, record, on_refused=on_refused)
         slots[id(cookie)] = slot
         jar.set_cookie(cookie)
     request = cookie_header_request(url.raw)
@@ -423,8 +398,27 @@ def sendable_cookie_header(
     return header, {slots[id(cookie)] for cookie in policy.accepted}
 
 
-def cookie_from(name: str, record: CookieRecord) -> Cookie:
-    """The stdlib Cookie shape for one record, mirroring its attributes."""
+def _stdlib_expiry(expires: float | None, *, on_refused: Callable[[str], None] | None) -> int | None:
+    """The stdlib's integer expiry, or None (a session cookie) with the refusal named."""
+    if expires is None:
+        return None
+    try:
+        return int(expires)
+    except (TypeError, ValueError, OverflowError):
+        if on_refused is not None:
+            on_refused(_REASON_EXPIRY)
+        return None
+
+
+def cookie_from(
+    name: str, record: CookieRecord, *, on_refused: Callable[[str], None] | None = None
+) -> Cookie:
+    """The stdlib Cookie shape for one record, mirroring its attributes.
+
+    An expiry the stdlib's integer field cannot hold soft-fails to a session
+    cookie and is reported by reason -- never by value.
+    """
+    expires = _stdlib_expiry(record["expires"], on_refused=on_refused)
     domain_specified = not record["host_only"]
     return Cookie(
         version=0,
@@ -438,8 +432,8 @@ def cookie_from(name: str, record: CookieRecord) -> Cookie:
         path=record["path"],
         path_specified=True,
         secure=record["secure"],
-        expires=int(record["expires"]) if record["expires"] is not None else None,
-        discard=record["expires"] is None,
+        expires=expires,
+        discard=expires is None,
         comment=None,
         comment_url=None,
         rest={},

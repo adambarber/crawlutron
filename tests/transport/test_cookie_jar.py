@@ -143,7 +143,8 @@ def test_contributor_derivation_equivalence_pin():
     """Equivalence pin for #414/#418: contributors == slots whose cookies stdlib sends.
     Case 1: same-named cookies at different paths -> both contributors.
     Case 2: secure cookie on plain HTTP filtered -> only non-secure contributor; OLD fails."""
-    from crawlutron.transport.cookie_jar import CookieRecord, sendable_cookie_header
+    from crawlutron.transport.cookie_jar import sendable_cookie_header
+    from crawlutron.transport.cookie_records import CookieRecord
     from tests._policy_factories import canonical
 
     # Case 1: two same-named cookies at different paths on same host
@@ -211,7 +212,7 @@ def test_contributor_derivation_equivalence_pin_old_fails():
     """WALK-PAST for #418: OLD name-membership fails pin on case 2.
     Not run by default; run manually to verify walk-past.
     """
-    from crawlutron.transport.cookie_jar import CookieRecord
+    from crawlutron.transport.cookie_records import CookieRecord
     from tests._policy_factories import canonical
 
     # Case 2: secure cookie filtered on plain HTTP + same-named non-secure

@@ -8,7 +8,8 @@ from typing import cast
 from crawlutron.runtime import process_state
 from crawlutron.runtime.resource_lifecycle import record_declined_close
 from crawlutron.safety.json_safe import dump_json, parse_stored_json
-from crawlutron.transport.cookie_jar import COOKIE_NAMESPACE, CookieRecord, sendable_cookie_header
+from crawlutron.transport.cookie_jar import COOKIE_NAMESPACE, sendable_cookie_header
+from crawlutron.transport.cookie_records import CookieRecord
 from crawlutron.transport.cookie_store import InMemoryCookieStore
 from crawlutron.transport.render_page import RenderPage
 from safe_url.host_policy import HostPolicy
