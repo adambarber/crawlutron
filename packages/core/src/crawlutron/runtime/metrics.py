@@ -260,7 +260,15 @@ class MetricsStore:
                         self._counters = previous
                 raise
         elif carried:
-            await counters.a_add_many(carried)
+            try:
+                await counters.a_add_many(carried)
+            except BaseException:
+                with self._write_lock:
+                    if self._counters is counters:
+                        self._counters = previous
+                        for name, value in carried.items():
+                            self._local[name] = self._local.get(name, 0.0) + value
+                raise
 
     def reset(self) -> None:
         """Zero every counter and gauge; clear the admitted-series cache."""
@@ -311,7 +319,7 @@ def get_metrics() -> MetricsStore:
 
 
 def unbind_metric_counters() -> None:
-    """Close the bound counters under the write lock, then detach.
+    """Detach the bound counters under the write lock, then close them.
 
     The check, detach and close are one critical section, so a concurrent
     rebind is serialized behind it; a raise still leaves the binding detached.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,37 @@ class _ParkedSnapshot(CoordinationCounters):
         self.entered.set()
         assert self.release.wait(timeout=5), "the parked snapshot was never released"
         return super().snapshot()
+
+
+class _RaisingAddMany(CoordinationCounters):
+    """Raises on the next batched add until disarmed, like a locked database."""
+
+    def __init__(self, path: str | Path) -> None:
+        super().__init__(path)
+        self.armed = True
+
+    def add_many(self, deltas: Mapping[str, float]) -> None:
+        if self.armed:
+            raise sqlite3.OperationalError("database is locked")
+        super().add_many(deltas)
+
+
+class _ParkedRaisingAddMany(CoordinationCounters):
+    """Parks the first batched add, then raises once released: the restore's race window."""
+
+    def __init__(self, path: str | Path) -> None:
+        super().__init__(path)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.parked = False
+
+    def add_many(self, deltas: Mapping[str, float]) -> None:
+        if not self.parked:
+            self.parked = True
+            self.entered.set()
+            assert self.release.wait(timeout=5), "the parked add was never released"
+            raise sqlite3.OperationalError("database is locked")
+        super().add_many(deltas)
 
 
 class _ParkedClose(CoordinationCounters):
@@ -290,6 +322,58 @@ async def test_a_lost_restore_leaves_the_binding_and_the_batch_with_their_owner(
     finally:
         first.release.set()
         first.close()
+        second.close()
+        third.close()
+
+
+async def test_a_failed_carry_over_restores_the_binding_and_keeps_the_batch(tmp_path):
+    """A raise while carrying local counters into a new store hands the binding
+    back and keeps the batch, so the retry carries it instead of losing it."""
+    store = MetricsStore()
+    await store.observe_crawl(accepted=True, elapsed_ms=5.0)
+    raising = _RaisingAddMany(tmp_path / "raising.db")
+    working = CoordinationCounters(tmp_path / "working.db")
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            await store.bind_counters(raising)
+
+        assert store.counters is None, "the failed carry left the new store published"
+        kept = await store.snapshot()
+        assert kept.crawl_requests_total == 1.0, "the carried batch vanished"
+        assert kept.crawl_requests_accepted_total == 1.0
+        assert kept.total_elapsed_ms == 5.0
+
+        await store.bind_counters(working)
+        retried = await store.snapshot()
+        assert retried.crawl_requests_total == 1.0, "the retry did not carry the batch"
+        assert retried.crawl_requests_accepted_total == 1.0
+    finally:
+        raising.armed = False
+        raising.close()
+        working.close()
+
+
+async def test_a_failed_carry_over_keeps_a_rebind_that_landed_meanwhile(tmp_path):
+    """The carry-over restore is identity-guarded: a rebind landing during the
+    failed carry keeps its binding (kills the unguarded-restore mutant)."""
+    store = MetricsStore()
+    await store.observe_crawl(accepted=True)
+    raising = _ParkedRaisingAddMany(tmp_path / "raising.db")
+    third = CoordinationCounters(tmp_path / "third.db")
+    errors: list[BaseException] = []
+    thread = _bind_in_thread(store, raising, errors)
+    try:
+        thread.start()
+        await await_until(raising.entered.is_set, "the carry-over add never parked")
+        await store.bind_counters(third)
+        raising.release.set()
+        _join(thread)
+
+        assert len(errors) == 1 and isinstance(errors[0], sqlite3.OperationalError), errors
+        assert store.counters is third, "the failed carry clobbered the rebind that landed meanwhile"
+    finally:
+        raising.release.set()
+        raising.close()
         third.close()
 
 
