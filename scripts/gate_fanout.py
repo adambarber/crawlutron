@@ -337,6 +337,11 @@ def _present_verdict(rc: Path) -> int | None:
 
 
 def _wait_own(hook_id: str, status_dir: Path) -> int:
+    """Wait for one hook's verdict, then diagnose or kill its group.
+
+    Progress follows the live pidfile; the kill arm touches only the first pid
+    observed, and only while the file still names it, so a respawn survives.
+    """
     rc = status_dir / f"{hook_id}.rc"
     pidfile = status_dir / f"{hook_id}.pid"
     start = time.monotonic()
@@ -371,8 +376,8 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
     pid = observed if observed is not None else _recorded_pid(pidfile)
     if pid is not None:
         child_pid = str(pid)
-        # A respawned sibling may have rewritten the pidfile since our first read;
-        # its group and its pidfile are not ours, so only an unchanged file is ours.
+        # The file may have changed since the last probe; only the pid it still
+        # names is ours, so a respawned sibling keeps its group and its file.
         if _recorded_pid(pidfile) == pid:
             if _alive(pid):
                 _kill_group(pid)
