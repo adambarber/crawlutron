@@ -42,13 +42,16 @@ class TestStorageStatePathValidation:
         with caplog.at_level(logging.WARNING, logger="crawlutron.transport.browser_driver"):
             assert r.driver.validate_storage_state_path(f"{tempfile.gettempdir()}/storage.json") is None
 
-        messages = [record.getMessage() for record in caplog.records]
-        assert any("cache_dir" in message for message in messages), (
-            f"the refusal did not name the setting to configure: {messages}"
-        )
-        assert [record.name for record in caplog.records] == ["crawlutron.transport.browser_driver"], (
-            f"the refusal moved module; the logger pinned above is now the wrong one: "
-            f"{[record.name for record in caplog.records]}"
+        # Pin the refusal's OWN record, never its position: a neighbor test's asyncio
+        # ERROR ("Task was destroyed") can land after it in the same capture.
+        refusals = [
+            record
+            for record in caplog.records
+            if record.name == "crawlutron.transport.browser_driver" and "cache_dir" in record.getMessage()
+        ]
+        assert refusals, (
+            f"no driver record named the setting to configure: "
+            f"{[(record.name, record.getMessage()) for record in caplog.records]}"
         )
 
     def test_storage_state_rejects_bare_names_that_are_not_paths(self):

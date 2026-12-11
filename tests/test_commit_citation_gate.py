@@ -29,13 +29,23 @@ NOT_CONVENTIONAL = "update stuff\n\nCloses #492\n"
 BAD_TYPE = "wibble(transport): the bug\n\nCloses #492\n"
 
 
+# `git var` derives an identity from the host when none is configured; pin one so a
+# machine with no gitconfig cannot decide whether the message is judgeable.
+SCRATCH_IDENTITY = {
+    "GIT_AUTHOR_NAME": SCRATCH_NAME,
+    "GIT_AUTHOR_EMAIL": SCRATCH_EMAIL,
+    "GIT_COMMITTER_NAME": SCRATCH_NAME,
+    "GIT_COMMITTER_EMAIL": SCRATCH_EMAIL,
+}
+
+
 def _run(message: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
     msg_file = tmp_path / "COMMIT_EDITMSG"
     msg_file.write_text(message, encoding="utf-8")
     return subprocess.run(
         [sys.executable, "-m", "scripts.commit_citation_gate", str(msg_file)],
         cwd=SERVICE_ROOT,
-        env=git_env(),
+        env=git_env(**SCRATCH_IDENTITY),
         capture_output=True,
         text=True,
         check=False,
@@ -157,7 +167,7 @@ def test_a_missing_message_file_fails_loudly(tmp_path):
     completed = subprocess.run(
         [sys.executable, "-m", "scripts.commit_citation_gate", str(tmp_path / "absent")],
         cwd=SERVICE_ROOT,
-        env=git_env(),
+        env=git_env(**SCRATCH_IDENTITY),
         capture_output=True,
         text=True,
         check=False,
