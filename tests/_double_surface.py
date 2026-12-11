@@ -85,7 +85,11 @@ def standin_members(source: str, fake: str) -> frozenset[str]:
 
 
 def _static_self_members(cls: type) -> frozenset[str]:
-    """One class body's public ``self.X`` targets: assignments, annotations, augments."""
+    """One class body's public ``self.X`` targets: assignments, annotations, augments.
+
+    An unreadable source is a loud skip -- the class contributes nothing and the
+    row stays honestly unprovable -- never a silent empty surface for the WHOLE row.
+    """
     try:
         source = textwrap.dedent(inspect.getsource(cls))
     except (OSError, TypeError):

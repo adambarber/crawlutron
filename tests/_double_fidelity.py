@@ -45,7 +45,7 @@ _DOUBLE_REAL_CEILING = 17
 _CONSTRUCTIBLE: dict[str, str] = {
     "crawlutron.transport.browser.BrowserRenderer": "builds bare; the driver opens lazily",
     "crawlutron.transport.browser_driver.BrowserDriver": "builds bare; no browser is launched",
-    "crawlutron.transport.browser_pool.BrowserPool": "builds bare; renderers warm lazily",
+    "crawlutron.transport.browser_pool.BrowserPool": "builds bare; __init__ calls derive_browser_pool_size",
     "httpx.AsyncBaseTransport": "the transport base opens no socket",
     "httpx.AsyncByteStream": "the stream base opens no socket",
     "httpx.AsyncClient": "builds without a transport dial",
@@ -113,7 +113,7 @@ _DECLARED_EXTRAS: dict[str, dict[str, str]] = {
     },
     "ScriptedTransport": {
         "calls": "records the transport calls a test asserted on",
-        "fetch": "crawlutron's transport verb over httpx's base",
+        "fetch": "crawlutron's transport.fetch verb; httpx's base has no such production method",
     },
     "SpyRenderer": {
         "closed": "counts the closes the pool performed",
