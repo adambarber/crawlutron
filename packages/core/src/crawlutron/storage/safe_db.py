@@ -383,7 +383,12 @@ def stored_number[Number: (int, float)](
         number = kind(value)
     except (TypeError, ValueError, OverflowError):
         raise _StoredNumberRefused(f"{column} is not a stored number: {value!r}") from None
-    if not math.isfinite(number):
+    try:
+        finite = math.isfinite(number)
+    except OverflowError:
+        # An integer past float range has no finite float reading: refused, not crashed.
+        finite = False
+    if not finite:
         raise _StoredNumberRefused(f"{column} is not a finite number: {value!r}")
     return number
 

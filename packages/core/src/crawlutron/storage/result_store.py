@@ -5,14 +5,13 @@ connection. Payloads store keyed by ``request_id`` with TTL + count + byte guard
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.serialization import from_wire, to_dict
-from crawlutron.safety.json_safe import dump_json
+from crawlutron.safety.json_safe import dump_json, parse_stored_json
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.migrations import StoreSchema
 from crawlutron.storage.safe_db import StorageError, txn_read, txn_write
@@ -158,7 +157,7 @@ class CrawlResultStore(_PayloadStoreGuardrails):
         stored_at, payload, _owner = row
         if self._ttl_seconds > 0 and stored_at < cutoff:
             return None
-        return json.loads(payload)
+        return parse_stored_json(payload)
 
     def _cutoff(self) -> float:
         now = self._clock()
@@ -206,7 +205,9 @@ class CrawlResultStore(_PayloadStoreGuardrails):
                             " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
                             (cutoff, owner, at, at, request_id, limit),
                         ).fetchall()
-        return [((stored_at, request_id), json.loads(payload)) for stored_at, request_id, payload in rows]
+        return [
+            ((stored_at, request_id), parse_stored_json(payload)) for stored_at, request_id, payload in rows
+        ]
 
     def retained_count(self, *, owner: str | None = None) -> int:
         """Rows the TTL window still retains -- the rollup's honest denominator.
@@ -313,7 +314,14 @@ class CrawlSpillStore(_PayloadStoreGuardrails):
                     "SELECT payload FROM crawl_spills WHERE request_id = ? ORDER BY sequence",
                     (request_id,),
                 ).fetchall()
-        return [from_wire(EngineCrawlResult, json.loads(blob)["r"], policy=policy) for (blob,) in rows]
+        results: list[EngineCrawlResult] = []
+        for (blob,) in rows:
+            envelope = parse_stored_json(blob)
+            record = envelope.get("r") if isinstance(envelope, dict) else None
+            if not isinstance(record, dict):
+                raise ValueError("stored spill payload is not a result envelope")
+            results.append(from_wire(EngineCrawlResult, record, policy=policy))
+        return results
 
     def release_spill(self, request_id: str) -> None:
         """The writer's release: this request's rows are served or its crawl has

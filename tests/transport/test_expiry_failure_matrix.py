@@ -7,7 +7,11 @@ NaN reads expired, Infinity never expires, and a non-finite TTL refuses the stor
 from __future__ import annotations
 
 import json
+import logging
 import math
+import threading
+from contextlib import contextmanager
+from typing import cast
 
 import pytest
 
@@ -16,7 +20,8 @@ from crawlutron.storage.coordination_cookies import SharedCookieStore
 from crawlutron.transport import freshness
 from crawlutron.transport.cache import HttpCache
 from crawlutron.transport.content_cache import ContentCache
-from crawlutron.transport.cookie_jar import CookieJar, CookieRecord, cookie_from
+from crawlutron.transport.cookie_jar import CookieJar, cookie_from
+from crawlutron.transport.cookie_records import CookieRecord
 from tests._cache_fixtures import entry_path, on_disk_bytes
 from tests._clocks import clocked_cache
 from tests._policy_factories import canonical, http_strategy_policy
@@ -135,20 +140,101 @@ def _cookie_record(expires: float | None) -> CookieRecord:
     )
 
 
-def _jar_holding(tmp_path, expires: float) -> CookieJar:
-    """A real store-backed jar whose one persisted record carries ``expires``."""
+@contextmanager
+def _jar_holding(tmp_path, expires: float):
+    """A real store-backed jar whose one persisted record carries ``expires``;
+    the store closes at exit so the connection ledger stays quiet."""
     store = SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key")
     store.merge("", "a.example", {"sid": json.dumps(_cookie_record(expires))})
-    return CookieJar(store=store)
+    try:
+        yield CookieJar(store=store)
+    finally:
+        store.close()
 
 
-@pytest.mark.parametrize(
-    ("expires", "error", "named"), [(math.inf, OverflowError, "infinity"), (math.nan, ValueError, "NaN")]
-)
-def test_a_recorded_cookie_with_a_nonfinite_expiry_is_loud(tmp_path, expires, error, named) -> None:
-    """Never a silent serve-forever: the stdlib conversion names the bad value."""
-    with pytest.raises(error, match=named):
-        _jar_holding(tmp_path, expires).cookie_header_for(canonical("http://a.example/"))
+def test_a_nan_expiry_cookie_reads_expired_and_is_never_served(tmp_path) -> None:
+    """Kills the mutant that compares ``expires <= now`` directly: NaN is unordered."""
+    with _jar_holding(tmp_path, math.nan) as jar:
+        assert jar.cookie_header_for(canonical("http://a.example/")) == ""
+
+
+def test_an_infinite_expiry_cookie_soft_fails_to_a_session_cookie_and_is_counted(tmp_path, caplog) -> None:
+    """Kills the mutant that keeps ``int(record["expires"])`` unguarded: inf crashes."""
+    with _jar_holding(tmp_path, math.inf) as jar:
+        with caplog.at_level(logging.WARNING):
+            assert jar.cookie_header_for(canonical("http://a.example/")) == "sid=v"
+
+        assert jar.rejected_records["expiry"] == 1
+        assert jar.last_rejection == "expiry"
+    record = next(r for r in caplog.records if r.getMessage() == "cookie_record_refused")
+    assert record.__dict__["reason"] == "expiry"
+    assert math.inf not in record.__dict__.values(), "the refusal echoed the value"
+
+
+class _InterleavingCounts(dict[str, int]):
+    """The jar's refusal counters, widened so both first readers meet before writing.
+
+    A reader rendezvouses only while the jar lock is free: under the lock the
+    sibling cannot arrive, so waiting there would deadlock the fixed code.
+    """
+
+    def __init__(self, counts: dict[str, int], lock: threading.Lock) -> None:
+        super().__init__(counts)
+        self._lock = lock
+        self._rendezvous = threading.Barrier(2)
+        self._thread = threading.local()
+        self._armed = True
+
+    def disarm(self) -> None:
+        self._armed = False
+
+    def __getitem__(self, key: str) -> int:
+        value = dict.__getitem__(self, key)
+        first = not getattr(self._thread, "read", False)
+        self._thread.read = True
+        if first and self._armed and not self._lock.locked():
+            self._rendezvous.wait()
+        return value
+
+
+def test_two_threads_counting_one_refusal_lose_nothing(tmp_path) -> None:
+    """Kills the mutant that increments the counters outside the jar lock."""
+    with _jar_holding(tmp_path, math.inf) as jar:
+        counts = _InterleavingCounts(jar.rejected_records, jar._deleted_lock)
+        jar.rejected_records = counts
+        url = canonical("http://a.example/")
+        threads = [threading.Thread(target=jar.cookie_header_for, args=(url,)) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        counts.disarm()
+        assert jar.rejected_records["expiry"] == 2
+
+
+def test_the_refusal_counters_are_per_instance(tmp_path) -> None:
+    """Kills the mutant that counts in module state: a sibling jar stays zero."""
+    (tmp_path / "clean").mkdir()
+    with _jar_holding(tmp_path, math.inf) as corrupt, _jar_holding(tmp_path / "clean", 1234.0) as clean:
+        corrupt.cookie_header_for(canonical("http://a.example/"))
+        clean.cookie_header_for(canonical("http://a.example/"))
+
+        assert corrupt.rejected_records["expiry"] == 1
+        assert clean.rejected_records["expiry"] == 0
+        assert clean.last_rejection is None
+
+
+@pytest.mark.parametrize("expires", [math.inf, math.nan, "not-a-time"], ids=["inf", "nan", "text"])
+def test_a_hostile_expiry_soft_fails_with_a_named_reason(expires) -> None:
+    """Kills the mutant that removes the guard: each shape crashed the stdlib int()."""
+    refused: list[str] = []
+    record = cast(CookieRecord, {**_cookie_record(None), "expires": expires})
+
+    cookie = cookie_from("sid", record, on_refused=refused.append)
+
+    assert cookie.expires is None
+    assert cookie.discard is True
+    assert refused == ["expiry"]
 
 
 @pytest.mark.parametrize(("expires", "converted"), [(None, None), (1234.9, 1234)])

@@ -835,6 +835,7 @@ graph LR
     storage_coordination_throttle_store --> storage_migrations_manifest
     storage_coordination_throttle_store --> storage_safe_db
     storage_job_store --> admission_policy
+    storage_job_store --> safety_json_safe
     storage_job_store --> service_effects
     storage_job_store --> storage_coordination_store
     storage_job_store --> storage_ids
@@ -870,6 +871,9 @@ graph LR
     storage_job_store_state --> safety_json_safe
     storage_job_store_state --> host_policy
     storage_job_store_state --> normalized_url
+    storage_job_store_table_truth --> models_json_value
+    storage_job_store_table_truth --> safety_json_safe
+    storage_job_store_table_truth --> host_policy
     storage_migrations --> storage_migrations_drift
     storage_migrations --> storage_migrations_manifest
     storage_migrations --> storage_migrations_runner
@@ -980,6 +984,7 @@ graph LR
     transport_browser_cookies --> runtime_resource_lifecycle
     transport_browser_cookies --> safety_json_safe
     transport_browser_cookies --> transport_cookie_jar
+    transport_browser_cookies --> transport_cookie_records
     transport_browser_cookies --> transport_cookie_store
     transport_browser_cookies --> transport_render_page
     transport_browser_cookies --> host_policy
@@ -1104,10 +1109,13 @@ graph LR
     transport_cookie_jar --> storage_coordination_cookies
     transport_cookie_jar --> storage_coordination_store
     transport_cookie_jar --> storage_safe_db
+    transport_cookie_jar --> transport_cookie_records
     transport_cookie_jar --> transport_cookie_store
     transport_cookie_jar --> transport_header_carrier
     transport_cookie_jar --> normalized_url
     transport_cookie_jar --> registrable_domain
+    transport_cookie_jar --> url_redaction
+    transport_cookie_records --> transport_freshness
     transport_cookie_store --> safety_json_safe
     transport_decompression --> brotli
     transport_document --> transport_extraction_offload

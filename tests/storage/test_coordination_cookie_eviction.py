@@ -344,3 +344,15 @@ def test_legacy_plaintext_row_without_a_key_reads_empty(tmp_path: Path) -> None:
         assert store.load("", "example.com") == {}
         assert store.last_read_rejection == "legacy"
         assert store.migrate_legacy_slots() == 0
+
+
+def test_a_nonfinite_legacy_slot_is_counted_corrupt(tmp_path: Path) -> None:
+    """Kills the mutant that reads the legacy payload without the JSON door:
+    Infinity would surface as the string 'inf' instead of a counted corruption."""
+    path = tmp_path / "cookies.db"
+    _plant_raw_row(path, '{"session": Infinity}')
+
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
+        assert store.load("", "example.com") == {}
+        assert store.last_read_rejection == "corrupt"
+        assert store.rejected_reads["corrupt"] == 1

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from crawlutron.admission.policy import PolicyLike, PolicyTier, read_policy
+from crawlutron.safety.json_safe import ParseRefused
 from crawlutron.service.effects import EffectContainer
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.ids import new_job_id
@@ -103,7 +104,7 @@ def _read_job_row(
                     state = factory(row, store._row_to_job, with_accumulators=with_accumulators)
             return state
     # A TypeError is a read-path bug, not row corruption: it propagates.
-    except ValueError as exc:
+    except (ParseRefused, ValueError) as exc:
         logger.warning(
             "job_store_load_corrupt",
             extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},

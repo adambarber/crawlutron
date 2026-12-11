@@ -9,14 +9,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import json
 import logging
 import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from crawlutron.safety.json_safe import dump_json
+from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
 from crawlutron.storage.coordination_store import CoordinationStore
 from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
@@ -59,11 +58,12 @@ def _kid_for(mac_key: bytes) -> bytes:
     return hmac.new(mac_key, b"crawlutron-cookie-kid", hashlib.sha256).digest()[:_COOKIE_KID_LEN]
 
 
-def _parse_cookie_map(blob: bytes) -> dict[str, str] | None:
-    """One JSON read for both a frame and a legacy row; None when it is not a map."""
+def _parse_cookie_map(blob: bytes | str) -> dict[str, str] | None:
+    """One stored-JSON read for both a frame and a legacy row; None when it is not a map."""
     try:
-        decoded = json.loads(blob)
-    except (UnicodeDecodeError, ValueError):
+        # Explicit utf-8: a legacy row written with a UTF-16/32 BOM now counts corrupt.
+        decoded = parse_stored_json(blob.decode("utf-8") if isinstance(blob, bytes) else blob)
+    except (UnicodeDecodeError, ParseRefused, ValueError):
         return None
     if not isinstance(decoded, dict):
         return None
@@ -169,7 +169,7 @@ class SharedCookieStore(CoordinationStore):
 
     def _decode_legacy(self, payload: str, *, note: bool = True) -> dict[str, str]:
         """A pre-encryption plaintext row: readable only while a key can re-seal it."""
-        parsed = _parse_cookie_map(payload.encode("utf-8"))
+        parsed = _parse_cookie_map(payload)
         if parsed is None:
             if note:
                 self._note_rejection(_REASON_CORRUPT)
