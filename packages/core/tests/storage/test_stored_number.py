@@ -31,6 +31,11 @@ class TestACorruptCellIsRefused:
         with pytest.raises(ValueError):
             stored_number(b"\x00\xff", "count", int)
 
+    def test_an_integer_beyond_float_range_is_the_named_refusal(self) -> None:
+        """math.isfinite(10**400) raises OverflowError: the guard must wrap the check."""
+        with pytest.raises(ValueError, match="count"):
+            stored_number("9" * 400, "count", int)
+
 
 class TestAFiniteCellReadsAsItsNumber:
     @pytest.mark.parametrize(
