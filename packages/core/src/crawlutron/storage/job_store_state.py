@@ -6,6 +6,8 @@ spelling; the read side (``job_store_read``) consumes that declared shape.
 
 from __future__ import annotations
 
+import logging
+import math
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -26,21 +28,49 @@ from .job_store_collections import (
     JobStatus,
     OrderedUrlSet,
     _entry_payload,
+    _finite_int,
+    _PersistedNumericRefused,
     normalize_frontier,
     normalize_visited,
     read_transient_retries,
 )
+from .job_store_lease import stamp_or_warn
 
 if TYPE_CHECKING:
     from crawlutron.models.json_value import JsonValue
 
     from .job_store import JobStore
 
+_logger = logging.getLogger(__name__)
+
 _STATS_KEYS = ("total_crawled", "total_failed", "cap_truncated", "cap_frontier", "cap_overcommitted")
 
 
 def _default_stats() -> dict[str, int]:
     return {key: 0 for key in _STATS_KEYS}
+
+
+def _finite_float(value: object, *, field_name: str, default: float) -> float:
+    """A persisted timestamp: a non-finite or uncoercible one reads as ``default``, logged."""
+    try:
+        number = (
+            float(value) if isinstance(value, int | float | str) and not isinstance(value, bool) else math.nan
+        )
+    except (ValueError, OverflowError):
+        number = math.nan
+    if not math.isfinite(number):
+        _logger.warning("persisted_numeric_corrupt", extra={"field": field_name})
+        return default
+    return number
+
+
+def _guarded_int(value: object, *, field_name: str, default: int) -> int:
+    """A persisted integer: a bool, non-finite or uncoercible one reads as ``default``, logged."""
+    try:
+        return _finite_int(value)
+    except (TypeError, ValueError):
+        _logger.warning("persisted_numeric_corrupt", extra={"field": field_name})
+        return default
 
 
 def _normalized_stats(value: object) -> dict[str, int]:
@@ -55,7 +85,9 @@ def _normalized_stats(value: object) -> dict[str, int]:
             if isinstance(raw, bool):
                 continue
             try:
-                stats[key] = int(raw)
+                stats[key] = _finite_int(raw)
+            except _PersistedNumericRefused:
+                _logger.warning("persisted_numeric_corrupt", extra={"field": f"stats.{key}"})
             except (TypeError, ValueError):
                 continue
     return stats
@@ -90,13 +122,9 @@ class CrawlJobRow(TypedDict):
 
 def _read_claim_fields(data: CrawlJobRow) -> tuple[str | None, float | None]:
     claimed_by = data.get("claimed_by")
-    claimed_at = data.get("claimed_at")
+    raw_at = data.get("claimed_at")
     owner = str(claimed_by) if isinstance(claimed_by, str) and claimed_by else None
-    at = (
-        float(claimed_at)
-        if isinstance(claimed_at, (int, float)) and not isinstance(claimed_at, bool)
-        else None
-    )
+    at = stamp_or_warn(raw_at, field="claimed_at")
     return owner, at
 
 
@@ -179,6 +207,9 @@ class CrawlJobState:
         frontier, deduped = normalize_frontier(
             data.get("frontier", []), root_url=root_url, policy=policy, host_policy=host_policy
         )
+        in_flight, _in_flight_dropped = normalize_frontier(
+            data.get("in_flight", []), root_url=root_url, policy=policy, host_policy=host_policy
+        )
         claimed_by, claimed_at = _read_claim_fields(data)
         job = cls(
             job_id=str(data.get("job_id") or ""),
@@ -189,18 +220,16 @@ class CrawlJobState:
             status=JobStatus(status),
             claimed_by=claimed_by,
             claimed_at=claimed_at,
-            generation=int(data.get("generation", 0)),
+            generation=_guarded_int(data.get("generation", 0), field_name="generation", default=0),
             frontier=frontier,
             visited=normalize_visited(list(data.get("visited", [])), host_policy=host_policy),
-            in_flight=normalize_frontier(
-                data.get("in_flight", []), root_url=root_url, policy=policy, host_policy=host_policy
-            )[0],
+            in_flight=in_flight,
             transient_retries=read_transient_retries(
                 dict(data.get("transient_retries", {})), host_policy=host_policy
             ),
             results=list(data.get("results", [])),
-            created_at=float(data.get("created_at", 0.0)),
-            updated_at=float(data.get("updated_at", 0.0)),
+            created_at=_finite_float(data.get("created_at", 0.0), field_name="created_at", default=0.0),
+            updated_at=_finite_float(data.get("updated_at", 0.0), field_name="updated_at", default=0.0),
             error=data.get("error") if isinstance(data.get("error"), str) else None,
             stats=_normalized_stats(data.get("stats", {})),
             host_policy=host_policy,

@@ -6,7 +6,7 @@ import datetime
 import io
 import json
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -17,12 +17,14 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.credential import Credential
 from crawlutron.safety.json_safe import (
     MAX_JSON_INPUT_BYTES,
+    DepthRefused,
     EmissionRefused,
     ParseRefused,
     dump_json,
     encode_json_bounded,
     json_default,
     parse_json,
+    parse_stored_json,
 )
 
 
@@ -427,3 +429,41 @@ class TestEncodeJsonBounded:
         else:
             assert encoded is None
             assert written > cap
+
+
+class TestStoredJsonDoor:
+    """A stored column is TEXT nothing bounded at write, so depth is a read refusal."""
+
+    def test_a_document_the_parser_cannot_decode_is_refused_not_raised(self):
+        """100000 nested arrays are refused by the declared depth bound."""
+        with pytest.raises(DepthRefused):
+            parse_stored_json("[" * 100_000 + "]" * 100_000)
+
+    def test_the_parser_stack_refusal_is_still_a_depth_refusal(self):
+        """The backstop: a text hiding its containers from the Python walk still recurses."""
+
+        class _HidingText(str):
+            def __iter__(self) -> Iterator[str]:
+                return iter("")
+
+        with pytest.raises(DepthRefused, match="parser's stack"):
+            parse_stored_json(_HidingText("[" * 100_000 + "]" * 100_000))
+
+    def test_the_depth_refusal_is_a_parse_refusal(self):
+        """The storage door catches ParseRefused: a sibling class would escape."""
+        with pytest.raises(ParseRefused):
+            parse_stored_json("[" * 100_000 + "]" * 100_000)
+
+    def test_the_numeric_hook_survives_the_depth_bound(self):
+        with pytest.raises(ParseRefused):
+            parse_stored_json('{"n": Infinity}')
+
+    def test_an_ordinary_document_round_trips(self):
+        assert parse_stored_json('{"a": [1, {"b": null}]}') == {"a": [1, {"b": None}]}
+
+    @pytest.mark.parametrize("raw", [b'{"a": 1}', b"\xff"], ids=["json-bytes", "blob"])
+    def test_a_non_str_column_value_is_refused_not_a_type_error(self, raw):
+        """SQLite hands a BLOB column back as bytes, and the depth walk iterates ints:
+        the door must refuse the type by name, never raise TypeError out of the walk."""
+        with pytest.raises(ParseRefused):
+            parse_stored_json(raw)

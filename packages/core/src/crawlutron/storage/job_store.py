@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import time
@@ -41,7 +40,7 @@ from .job_store_collections import (
     OrderedUrlSet,
     job_max_pages,
 )
-from .job_store_lease import DEFAULT_JOB_CLAIM_SECONDS, JobLease
+from .job_store_lease import DEFAULT_JOB_CLAIM_SECONDS, JobLease, claim_stamp
 from .job_store_list import read_job_list
 from .job_store_read import (
     JOB_STATUS_PROJECTION,
@@ -103,7 +102,8 @@ def _read_job_row(
                 else:
                     state = factory(row, store._row_to_job, with_accumulators=with_accumulators)
             return state
-    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+    # A TypeError is a read-path bug, not row corruption: it propagates.
+    except ValueError as exc:
         logger.warning(
             "job_store_load_corrupt",
             extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
@@ -142,6 +142,9 @@ class JobStore(JobLease):
         self.tier = tier
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn, memory_name = connect_store(self.db_path, schema=StoreSchema.CRAWL_JOBS)
+        # The lease predicates read a stamp through one SQL function, whose truth
+        # the reader shares: an undatable stamp is infinitely old, never fresh.
+        self._conn.create_function("claim_stamp", 1, claim_stamp, deterministic=True)
         self.lock_key = store_lock_key(self.db_path, memory_name)
         self._lock = process_lock(self.lock_key)
         self._conn.row_factory = sqlite3.Row

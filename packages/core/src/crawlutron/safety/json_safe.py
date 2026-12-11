@@ -11,6 +11,7 @@ import json
 import math
 
 from crawlutron.models.json_value import JsonValue
+from crawlutron_extract.json_door import MAX_JSON_DEPTH as _MAX_STORED_JSON_DEPTH
 from safe_url.url_redaction import is_secret_name, redacted_marker
 
 
@@ -19,6 +20,10 @@ class ParseRefused(Exception):
     echoes the attacker-controlled payload, so this door is safe to surface in
     logs, envelopes, and client errors.
     """
+
+
+class DepthRefused(ParseRefused):
+    """A refused JSON parse: the document nests deeper than the door admits."""
 
 
 #: One JSON byte cap, mirroring bounded_io's single-cap-per-input discipline: a
@@ -77,7 +82,7 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
     if len(encoded) > MAX_JSON_INPUT_BYTES:
         raise ParseRefused("JSON payload exceeds byte cap")
     if _json_depth(text) > max_depth:
-        raise ParseRefused("JSON depth exceeds max_depth")
+        raise DepthRefused("JSON depth exceeds max_depth")
     try:
         decoder = json.JSONDecoder(parse_constant=_finite_number, parse_float=_finite_number)
         payload: JsonValue = decoder.decode(text)
@@ -90,6 +95,22 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
     if not isinstance(payload, expected):
         raise ParseRefused(f"JSON payload is not a {_expected_name(expected)}")
     return payload
+
+
+def parse_stored_json(text: object) -> JsonValue:
+    """A stored JSON column: the numeric hook, depth as a refusal, str only.
+
+    Nothing at the write edge enforces the stored shape, so the door refuses a
+    nested document before the parser's stack decides, and a BLOB by its type.
+    """
+    if not isinstance(text, str):
+        raise ParseRefused("JSON input must be str, not bytes")
+    if _json_depth(text) > _MAX_STORED_JSON_DEPTH:
+        raise DepthRefused(f"stored JSON depth exceeds {_MAX_STORED_JSON_DEPTH}")
+    try:
+        return json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
+    except RecursionError as error:
+        raise DepthRefused("JSON depth exceeds the parser's stack") from error
 
 
 def _qualified_type_name(obj: object) -> str:

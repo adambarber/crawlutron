@@ -15,8 +15,9 @@ from crawlutron.models.watch_status import WatchStatus
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.ids import new_watch_id
+from crawlutron.storage.job_store_lease import stamp_or_warn
 from crawlutron.storage.migrations import StoreSchema
-from crawlutron.storage.safe_db import txn_read, txn_write
+from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
 from crawlutron.vocabulary.taxonomy import (
     CrawlClassification,
     status_for_classification,
@@ -198,8 +199,10 @@ class WatchStore(CoordinationStore):
         """Claim at most one sweep tick of due watches; the remainder waits for
         the next tick. CAS losers are skipped, never reworked.
         """
+        stale_before = now - claim_seconds
         with self._lock:
             with txn_write(self._conn, owner="watch_store.claim_due"):
+                _drop_undatable_claims(self._conn, now, stale_before)
                 self._conn.execute(
                     """
                     UPDATE watches SET claimed_by = ?, claimed_at = ?
@@ -216,7 +219,7 @@ class WatchStore(CoordinationStore):
                         now,
                         WatchStatus.ACTIVE,
                         now,
-                        now - claim_seconds,
+                        stale_before,
                         _WATCH_SWEEP_BATCH_SIZE,
                     ),
                 )
@@ -361,6 +364,20 @@ class WatchStore(CoordinationStore):
     adelete = atwin(delete)
     adelete_for_caller = atwin(delete_for_caller)
     adue = atwin(due)
+
+
+def _drop_undatable_claims(conn: sqlite3.Connection, now: float, stale_before: float) -> None:
+    """Clear a due claim whose stamp is no date: SQL sorts infinity and text after every instant."""
+    with in_txn(conn):
+        rows = conn.execute(
+            "SELECT rowid, claimed_at FROM watches "
+            "WHERE status = ? AND next_check_at <= ? AND claimed_at IS NOT NULL AND claimed_at >= ?",
+            (WatchStatus.ACTIVE, now, stale_before),
+        ).fetchall()
+        for rowid, claimed_at in rows:
+            if stamp_or_warn(claimed_at, field="claimed_at") is not None:
+                continue
+            conn.execute("UPDATE watches SET claimed_at = NULL, claimed_by = NULL WHERE rowid = ?", (rowid,))
 
 
 def _new_watch_state(

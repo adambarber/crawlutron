@@ -5,6 +5,8 @@ Extracted from ``JobStore`` to keep the store class and file within budgets.
 
 from __future__ import annotations
 
+import logging
+import math
 import sqlite3
 import threading
 import time
@@ -12,8 +14,33 @@ import time
 from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.job_store_collections import TERMINAL_STATUSES, JobStatus
 from crawlutron.storage.safe_db import txn_read, txn_write
+from safe_url.url_redaction import redact_urls_in_text
+
+_logger = logging.getLogger(__name__)
 
 DEFAULT_JOB_CLAIM_SECONDS = 300.0
+
+
+def _stamp(value: object) -> float | None:
+    """A persisted lease stamp as an instant, or None when it names none."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    return None
+
+
+def claim_stamp(value: object) -> float:
+    """SQL form of ``_stamp``: an undatable stamp is infinitely old, never fresh."""
+    stamp = _stamp(value)
+    return -math.inf if stamp is None else stamp
+
+
+def stamp_or_warn(value: object, *, field: str) -> float | None:
+    """``_stamp`` for a read door: an undatable numeric stamp is logged once, here."""
+    stamp = _stamp(value)
+    if stamp is None and isinstance(value, int | float) and not isinstance(value, bool):
+        _logger.warning("persisted_numeric_corrupt", extra={"field": redact_urls_in_text(field)})
+    return stamp
 
 
 def _execute(
@@ -48,12 +75,13 @@ class JobLease:
     ) -> bool:
         """Claim a RUNNING row for ``token`` when unclaimed/stale/self-owned."""
         stale_before = now - claim_seconds
+        # A stamp the reader refuses (text, infinity) is no instant: claim_stamp
+        # reads it as infinitely old, or the row wedges RUNNING forever.
         statement = """
             UPDATE crawl_jobs
                SET claimed_by = ?, claimed_at = ?, updated_at = ?
              WHERE job_id = ? AND deleted_at IS NULL AND status = ?
-               AND (claimed_by IS NULL OR claimed_at IS NULL
-                    OR claimed_at < ? OR claimed_by = ?)
+               AND (claimed_by IS NULL OR claim_stamp(claimed_at) < ? OR claimed_by = ?)
         """
         params = (token, now, now, job_id, JobStatus.RUNNING.value, stale_before, token)
         return _execute(self._conn, self._lock, statement, params).rowcount == 1
@@ -88,9 +116,7 @@ class JobLease:
         if row is None:
             return None
         claimed_by = row[0] if isinstance(row[0], str) and row[0] else None
-        claimed_at = (
-            float(row[1]) if isinstance(row[1], (int, float)) and not isinstance(row[1], bool) else None
-        )
+        claimed_at = stamp_or_warn(row[1], field="claimed_at")
         status = row[2] if isinstance(row[2], str) else None
         return claimed_by, claimed_at, status
 
@@ -126,7 +152,7 @@ class JobLease:
                SET status = ?, updated_at = ?, error = COALESCE(?, error),
                    generation = generation + 1, claimed_by = NULL, claimed_at = NULL
              WHERE job_id = ? AND deleted_at IS NULL AND status = ?
-               AND (claimed_by IS NULL OR claimed_at IS NULL OR claimed_at < ?)
+               AND (claimed_by IS NULL OR claim_stamp(claimed_at) < ?)
         """
         params = (new.value, now, error, job_id, JobStatus.RUNNING.value, stale_before)
         return _execute(self._conn, self._lock, statement, params).rowcount == 1
@@ -150,7 +176,7 @@ def _status_with_claim(
             "UPDATE crawl_jobs SET generation=generation+?, status=?, updated_at=?, "
             "error=COALESCE(?, error), claimed_by=?, claimed_at=? WHERE job_id=? "
             "AND deleted_at IS NULL AND status IN (SELECT value FROM json_each(?)) "
-            "AND (claimed_by IS NULL OR claimed_at IS NULL OR claimed_at < ? OR claimed_by = ?)"
+            "AND (claimed_by IS NULL OR claim_stamp(claimed_at) < ? OR claimed_by = ?)"
         )
         params = (
             bump,

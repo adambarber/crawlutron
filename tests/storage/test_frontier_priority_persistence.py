@@ -179,7 +179,7 @@ def test_a_constructor_priority_is_the_float_the_column_stores():
     assert entry.to_dict() == {"url": url.raw, "depth": 0, "priority": 1.0}
 
 
-@pytest.mark.parametrize("bad", ['"high"', "null", "true", "NaN", "Infinity", "[0.5]", str(10**400)])
+@pytest.mark.parametrize("bad", ['"high"', "null", "true", "[0.5]", str(10**400)])
 def test_a_malformed_persisted_priority_is_refused_not_coerced(store, bad, caplog):
     job = store.create(_ROOT, CrawlPolicy())
     payload = f'[{{"url": "https://example.test/child", "depth": 1, "priority": {bad}}}]'
@@ -189,6 +189,21 @@ def test_a_malformed_persisted_priority_is_refused_not_coerced(store, bad, caplo
     with caplog.at_level(logging.WARNING):
         assert store.load(job.job_id) is None
     assert any(record.getMessage() == "job_store_load_corrupt" for record in caplog.records)
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity"])
+def test_a_non_finite_persisted_priority_is_refused_at_the_parse(store, bad, caplog):
+    """A non-finite number never reaches the priority reader: the stored parse refuses it."""
+    job = store.create(_ROOT, CrawlPolicy())
+    payload = f'[{{"url": "https://example.test/child", "depth": 1, "priority": {bad}}}]'
+    with raw_job_row(store) as connection:
+        connection.execute("UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?", (payload, job.job_id))
+
+    with caplog.at_level(logging.WARNING):
+        loaded = loaded_job(store, job.job_id)
+
+    assert loaded.in_flight == []
+    assert any(record.getMessage() == "job_store_column_corrupt" for record in caplog.records)
 
 
 def test_a_malformed_table_priority_is_refused_not_coerced(store):

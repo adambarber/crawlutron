@@ -7,16 +7,57 @@ Every read here consumes the declared ``CrawlJobRow`` shape.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from typing import TypedDict
 
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.json_value import JsonValue
+from crawlutron.safety.json_safe import DepthRefused, ParseRefused, parse_stored_json
 from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.url_redaction import redact_urls_in_text
 
-from .job_store_collections import FrontierEntry, FrontierEntryDict, OrderedUrlSet
-from .job_store_state import CrawlJobRow, CrawlJobState, _normalized_stats
+from .job_store_collections import (
+    FrontierEntry,
+    FrontierEntryDict,
+    OrderedUrlSet,
+    _finite_int,
+    _PersistedNumericRefused,
+)
+from .job_store_state import (
+    CrawlJobRow,
+    CrawlJobState,
+    _normalized_stats,
+)
+
+_logger = logging.getLogger(__name__)
+
+
+def _refusal_reason(error: ParseRefused | ValueError) -> str:
+    """Why a stored document was refused, named for the log's ``reason`` field."""
+    if isinstance(error, DepthRefused):
+        return "excessive depth"
+    if isinstance(error, ParseRefused):
+        return "non-finite number"
+    if isinstance(error, json.JSONDecodeError):
+        return "invalid JSON"
+    return "unrepresentable number"
+
+
+def _stored_json[Stored](text: str, *, column: str, default: Stored) -> Stored:
+    """A stored JSON column: an unreadable document reads as ``default`` and is logged."""
+    try:
+        payload = parse_stored_json(text)
+    except (ParseRefused, ValueError) as error:
+        _logger.warning(
+            "job_store_column_corrupt",
+            extra={"column": column, "reason": _refusal_reason(error)},
+        )
+        return default
+    if isinstance(payload, type(default)):
+        return payload
+    return default
 
 
 def row_to_state(
@@ -32,10 +73,18 @@ def row_to_state(
     lands in ``CrawlJobRow`` under its declared type -- the read no longer
     guesses the shape it wrote."""
     job_id = row["job_id"]
-    policy: dict[str, JsonValue] = json.loads(row["policy"])
-    stats: dict[str, int] = json.loads(row["stats"]) if row["stats"] else {}
-    in_flight: list[FrontierEntryDict] = json.loads(row["in_flight"])
-    transient_retries: dict[str, int] = json.loads(row["transient_retries"])
+    try:
+        stored_policy = parse_stored_json(row["policy"])
+    except ParseRefused as error:
+        # Identity column CHOICE: a refused policy is no job, not a crash -- distinct
+        # from admission.read_policy, which repairs a policy to a value (a marker raises).
+        raise ValueError(f"stored policy refused: {error}") from error
+    policy: dict[str, JsonValue] = stored_policy if isinstance(stored_policy, dict) else {}
+    stats: dict[str, int] = _stored_json(row["stats"], column="stats", default={}) if row["stats"] else {}
+    in_flight: list[FrontierEntryDict] = _stored_json(row["in_flight"], column="in_flight", default=[])
+    transient_retries: dict[str, int] = _stored_json(
+        row["transient_retries"], column="transient_retries", default={}
+    )
     job = CrawlJobState.from_json(
         {
             "job_id": job_id,
@@ -83,7 +132,13 @@ def normalize_job_state(job: CrawlJobState) -> CrawlJobState:
     transient_retries: dict[NormalizedUrl, int] = {}
     for url, attempts in job.transient_retries.items():
         try:
-            value = max(0, int(attempts))
+            value = _finite_int(attempts)
+        except _PersistedNumericRefused:
+            _logger.warning(
+                "persisted_numeric_corrupt",
+                extra={"field": "transient_retries", "url": redact_urls_in_text(url.raw)},
+            )
+            continue
         except (TypeError, ValueError):
             continue
         transient_retries[url] = max(transient_retries.get(url, 0), value)
@@ -208,7 +263,9 @@ def status_row(row: sqlite3.Row, visited: int, results: int) -> JobStatusView:
         "cap_truncated": bool(row["cap_truncated"]),
         # The stats column was written from ``dict[str, int]``; the read is the
         # checked one, so a corrupt column reads as zeros, never as the raw value.
-        "stats": _normalized_stats(json.loads(row["stats"])) if row["stats"] else {},
+        "stats": _normalized_stats(_stored_json(row["stats"], column="stats", default={}))
+        if row["stats"]
+        else {},
         "error": row["error"],
     }
 
