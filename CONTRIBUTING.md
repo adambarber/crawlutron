@@ -26,15 +26,36 @@ required.
 ## Running the Test Suite
 
 ```bash
-# Fast hermetic suite (default; excludes browser/slow markers).
+# Fast hermetic suite (the default; browser/slow/real_pbkdf2 deselected).
 ./scripts/run-tests.sh
 
-# Single test
-./scripts/run-tests.sh -k test_cookie_namespace
+# One test, by its exact id.
+./scripts/run-tests.sh -k test_effective_cookie_namespace_defaults_to_caller
 
-# Full suite including browser-marked tests (requires Camoufox).
+# Every test, including the browser/slow ones (requires Camoufox,
+# a reachable network, and a docker daemon).
 ./scripts/run-tests.sh -o addopts=
 ```
+
+The default run is the fast suite, not the whole suite: it deselects the
+browser, slow and real_pbkdf2 markers, so a green default run says nothing
+about them. `make test`, `make test-all` and the pre-commit hooks read the same
+`pytest.ini`; `make test-all` is the `-o addopts=` form.
+
+The suite is hermetic by default: `tests/network_guard.py` fails any test that
+dials a real host, so a test that needs the network must mock it or carry a
+deselected marker. That is also why `-o addopts=` is only honest when the
+machine can host the excluded tests: without that, the browser tests fail on
+the guard (they download a fingerprint model) and the docker egress tests error
+on the image build. On a machine without Camoufox, network or docker, run the
+default suite; CI's dedicated jobs cover the excluded tests.
+
+### Pre-commit hooks
+
+`make install` runs `uv sync --extra dev` and then installs the git hooks, so
+every commit runs the declared gates (ruff, ruff-format, basedpyright, jscpd,
+mypy, vulture, the citation check and the battery). Run it once per clone. A
+blocked commit is the gate working: fix the finding, never pass `--no-verify`.
 
 ### Coverage floor
 

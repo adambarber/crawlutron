@@ -8,7 +8,7 @@ Interface appendix for `scripts/release/*` entrypoints and scripts/coverage_repo
 - Members from `[tool.uv.workspace].members = ["packages/*", "apps/*"]`: core, extract, mcp-sdk, rest, safe-url, sdk, crawlutron-admit (seven library wheels) plus the app members api, cli and mcp (the cli app ships `crawlutron_cli` and the `crawlutron` console script; the service app ships `crawlutron_service`, the `crawlutron-service` console script and the image's Dockerfile; the mcp app ships `crawlutron_mcp_app` and the `crawlutron-mcp` console script).
 - Per-package include patterns for coverage are derived from these members (`<member>/src` for each member), never hand-typed.
 
-## scripts/release_roster.py (retired; the roster functions live in scripts/release/_common.py)
+## Release roster helpers (scripts/release/_common.py; the old scripts/release_roster.py entrypoint is retired)
 
 CLI (retired, #2033): the emit entrypoint calls `released()`/`selected_component()` in-process, so no subprocess hop remains.
 Env contract:

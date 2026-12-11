@@ -19,7 +19,7 @@ PRE_COMMIT ?= $(if $(wildcard $(VENV_BIN)/pre-commit),$(VENV_BIN)/pre-commit,pre
 
 help:
 	@echo "crawlutron development tasks:"
-	@echo "  make install   - install package + dev dependencies"
+	@echo "  make install   - install dependencies and the git hooks"
 	@echo "  make test      - run the fast hermetic test suite (default pytest)"
 	@echo "  make test-fast - alias for 'make test'"
 	@echo "  make test-all  - run the full suite including browser-marked tests"
@@ -33,6 +33,7 @@ help:
 
 install:
 	uv sync --extra dev
+	$(VENV_BIN)/pre-commit install --hook-type pre-commit --hook-type commit-msg
 
 test test-fast:
 	cd "$(SUITE_DIR)" && $(PYTHON) -m pytest

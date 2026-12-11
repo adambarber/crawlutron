@@ -36,7 +36,7 @@ compares against are collected and checked against `app_names()`
 
 ## Pre-commit hook chain (.pre-commit-config.yaml)
 
-All gates run whole-tree through `scripts/gate_fanout`, which starts a gate
+All gates run whole-tree through `scripts/gate_fanout.py`, which starts a gate
 child for every gate and lets each hook wait only on its own child, so wall
 time is the slowest gate, not the sum; each child is hard-killed at the door's
 wall (`GATE_FANOUT_WALL_SECONDS`, 420 s by default, read per call). A local run

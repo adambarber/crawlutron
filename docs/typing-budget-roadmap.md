@@ -43,7 +43,7 @@ Rules that bite (from memory #4666 and the previous failed pass):
 | `packages/core/src/crawlutron/models/error_response.py` | `ErrorEnvelope` (new TypedDict) | record |
 | `packages/rest/src/crawlutron_rest/api/exceptions.py:18,32,52` | `error_envelope`/`error_envelope_from_detail`/`http_error` | return `ErrorEnvelope`; `details` → `JsonValue`; guarded `cast` at pydantic validation |
 | `packages/core/src/crawlutron/models/discovery_response.py` | `DiscoveryPayload` (new TypedDict) | record |
-| `packages/core/src/crawlutron/discovery/well_known.py:11,62` | `discovery_payload`/handler | return `DiscoveryPayload` seed identity keys explicitly |
+| `packages/rest/src/crawlutron_rest/discovery/well_known.py:12,55` | `discovery_payload`/handler | return `DiscoveryPayload` seed identity keys explicitly |
 
 Verified: mypy clean, ruff check + format clean, docstring gate, file-size,
 duplication, typing-budget gate all green (run from the main venv against the
