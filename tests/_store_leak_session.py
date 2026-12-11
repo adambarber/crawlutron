@@ -35,6 +35,15 @@ _APP_OWNED_LEFTOVER = (
     "def test_leftover_is_recovered():\n    assert _LEFTOVER\n"
 )
 
+_FIXTURE_LEAK = (
+    "import sqlite3\n\n"
+    "import pytest\n\n\n"
+    "@pytest.fixture\n"
+    "def leaking_store():\n"
+    "    return sqlite3.connect(':memory:')\n\n\n"
+    "def test_fixture_leak(leaking_store):\n    assert leaking_store\n"
+)
+
 _LEFTOVER_CONFTEST = (
     "def pytest_sessionfinish(session, exitstatus):\n"
     "    import test_app_owned_leftover\n"
@@ -92,6 +101,20 @@ def planted_leak_module(directory: pathlib.Path) -> pathlib.Path:
     return module
 
 
+def planted_fixture_leak_module(directory: pathlib.Path) -> pathlib.Path:
+    """A module whose fixture opens a connection and never closes it.
+
+    The open happens during setup, so a snapshot taken after setup cannot see it.
+    """
+    package = directory / "tests"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    module = package / "test_fixture_leak.py"
+    module.write_text(_FIXTURE_LEAK, encoding="utf-8")
+    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
+    return module
+
+
 def planted_app_owned_leftover(directory: pathlib.Path) -> pathlib.Path:
     """A module seeding an app-factory-owned leftover, plus the conftest that reports it."""
     module = directory / "test_app_owned_leftover.py"
@@ -104,6 +127,7 @@ __all__ = [
     "LEAK_VERDICT",
     "PER_TEST_VERDICT",
     "planted_app_owned_leftover",
+    "planted_fixture_leak_module",
     "planted_leak_module",
     "run_nested_session",
     "write_ini",

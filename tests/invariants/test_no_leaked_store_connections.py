@@ -28,6 +28,7 @@ from tests._store_leak_ledger import (
 from tests._store_leak_session import (
     LEAK_VERDICT,
     planted_app_owned_leftover,
+    planted_fixture_leak_module,
     planted_leak_module,
     run_nested_session,
     write_ini,
@@ -47,6 +48,35 @@ def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
     ledger_mod._CURRENT_TEST = "?"
     with _LEDGER_LOCK:
         _LEDGER.clear()
+
+
+def _connector_of(site: str) -> str:
+    """The production frame of a display site: text before the ``<-`` separator."""
+    return site.split(" <-", 1)[0]
+
+
+def test_a_production_store_open_is_attributed_to_its_production_opener(tmp_path) -> None:
+    """A store opened through the production door names ``storage/sqlite_store.py``.
+
+    The venv lives inside the repo, so ``/crawlutron/`` also matches pytest's own frames;
+    only the ``storage/`` prefix proves the production opener, never ``!= '?'``."""
+    from tests._policy_factories import job_store
+
+    before = dict(_SITES)
+    store = job_store(tmp_path / "jobs.db")
+    try:
+        with _LEDGER_LOCK:
+            new = {cid: site for cid, site in _SITES.items() if cid not in before}
+        connectors = [_connector_of(site) for site in new.values()]
+        assert any(c.startswith("storage/sqlite_store.py:") for c in connectors), (
+            f"a production store open was not attributed to its production opener: {connectors}"
+        )
+    finally:
+        store.close()
+        with _LEDGER_LOCK:
+            for cid in new:
+                _SESSION_LEDGER.pop(cid, None)
+                _SITES.pop(cid, None)
 
 
 def _sites_still_alive(cids: set[int]) -> set[int]:
@@ -297,6 +327,17 @@ def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
     assert not _sites_still_alive(mine), (
         f"leaked after close: {[_SITES.get(c, '?') for c in _sites_still_alive(mine)]}"
     )
+
+
+def test_a_fixture_that_leaks_reds_the_per_test_check_naming_it(tmp_path):
+    """Setup-order pin: a fixture's open must be inside the snapshot's window.
+
+    A snapshot taken after setup misses it, so the per-test gate stays quiet and only the
+    session sweep names the leak."""
+    module = planted_fixture_leak_module(tmp_path)
+    code, output = run_nested_session(module, write_ini(tmp_path))
+    assert code == 1, output
+    assert re.search(r"opened by \S+::test_fixture_leak were never closed", output), output
 
 
 def test_a_leak_reds_the_session_sweep_fixture_at_teardown(tmp_path):
