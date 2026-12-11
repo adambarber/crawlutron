@@ -148,9 +148,11 @@ class TestRenderPoolExhaustionCensus:
         assert out["submitted_count"] == 0
         assert out["results"] == []
 
-    async def test_a_worker_result_the_receive_point_cannot_convert_still_reports(self):
+    async def test_a_dropped_slot_reports_one_verdict_and_its_failure_metadata(self):
         """A worker breaking its result contract is refused at the receive point;
-        the slot still reports a terminal failure instead of vanishing from the batch."""
+        the slot still reports one verdict in both fields, with the retryable
+        metadata every other terminal producer sets.
+        """
 
         class _StatusOnlyProbe:
             status = "success"
@@ -163,6 +165,8 @@ class TestRenderPoolExhaustionCensus:
 
         assert out["submitted_count"] == 1
         assert len(out["results"]) == 1
-        assert out["results"][0].status == "failed"
-        assert out["results"][0].classification == "site_error"
-        assert out["results"][0].error == "unknown_error"
+        item = out["results"][0]
+        assert item.status == "failed"
+        assert item.classification == item.error == "unknown_error"
+        assert item.metadata["retryable"] is True
+        assert item.metadata["error_code"] == "unknown_error"

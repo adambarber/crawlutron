@@ -33,6 +33,7 @@ from crawlutron.transport.results import (
 from crawlutron.transport.robots import RobotsRules
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.robots import RobotsSource
+from crawlutron.vocabulary.taxonomy import is_transient_classification
 from safe_url.host_policy import HostPolicy
 
 #: The policy a render batch that does not honor robots is judged against: one
@@ -271,10 +272,9 @@ def _fill_missing_results(
     urls: list[NormalizedUrl],
     started: float,
 ) -> None:
-    """Terminal results for the slots no worker answered, then the capacity verdict.
-
-    An exhausted slot stays a per-item capacity failure; the endpoint's 503 is
-    raised only for a batch where EVERY slot exhausted. Never raw exception text.
+    """Terminal per-item results for the slots no worker answered, then the
+    capacity verdict: an all-exhausted batch raises for the endpoint's 503, a
+    partial one keeps every result. Never raw exception text.
     """
     from crawlutron.models.browser_pool_exhausted import BrowserPoolExhaustedError
 
@@ -283,23 +283,21 @@ def _fill_missing_results(
         if index in by_index:
             continue
         worker_error = worker_errors.get(index)
-        exhausted = isinstance(worker_error, BrowserPoolExhaustedError)
+        verdict = (
+            classify_error_code(worker_error) if worker_error is not None else Classification.unknown_error
+        )
         by_index[index] = terminal_crawl_result(
             url=urls[index],
             status="failed",
-            classification=(
-                Classification.browser_pool_exhausted if exhausted else Classification.site_error
-            ),
+            classification=verdict,
             attempts=0,
             elapsed_ms=elapsed_ms,
             domain="",
-            error=(
-                Classification.browser_pool_exhausted
-                if exhausted
-                else classify_error_code(worker_error)
-                if worker_error is not None
-                else Classification.unknown_error
-            ),
+            error=verdict,
+            metadata={
+                "retryable": is_transient_classification(verdict),
+                "error_code": verdict,
+            },
         )
     exhausted_count = sum(
         1 for result in by_index.values() if result.classification == Classification.browser_pool_exhausted
