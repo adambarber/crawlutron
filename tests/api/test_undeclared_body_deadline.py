@@ -96,6 +96,30 @@ async def test_undeclared_truncation_drains_within_deadline():
     assert response.headers["Connection"] == "close"
 
 
+async def test_undeclared_dribbler_meets_the_aggregate_budget(monkeypatch):
+    """The capped arm is armed from the injected clock: a dribbler meets the total.
+
+    Kills mutant: capped-arm ``clock=clock`` -> ``clock=None`` (the timeline
+    stops bounding it and the dribbler drains to 200).
+    """
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+    delivered = 0
+
+    async def receive():
+        nonlocal delivered
+        timeline.advance(300.0)
+        delivered += 1
+        return {"type": "http.request", "body": b"x", "more_body": delivered < 3}
+
+    response = await _run_undeclared(receive, _draining_app(), clock=timeline)
+
+    assert response.status_code == 413, response.status_code
+    envelope = json.loads(bytes(response.body))
+    assert envelope["code"] == "request_body_deadline", envelope
+    assert delivered == 1, "the aggregate fired before the dribbler completed"
+
+
 async def test_declared_stalled_receive_is_a_named_refusal(monkeypatch):
     """A stalled receive on the declared path names the stall - baseline."""
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
