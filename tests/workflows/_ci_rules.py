@@ -12,15 +12,19 @@ from tests.workflows._policy import Finding, RuleId
 _DOOR_PREFIX = "$/"
 _FPGEN_INSTALL = "ensure_fpgen_model()"
 
-# The real-pbkdf2 producer runs on every event, so its consumers are unconditional.
+# Every test producer runs on every event, so its consumers are gated only by its result.
 _CONSUMER_GUARDS = {
     "Download real-pbkdf2": "${{ always() && needs.real-pbkdf2.result != 'skipped' }}",
     "Upload real-pbkdf2": "${{ !cancelled() && needs.real-pbkdf2.result != 'skipped' }}",
+    "Upload test-browser": "${{ !cancelled() && needs.test-browser.result != 'skipped' }}",
 }
+
+# Each test producer's job key and the marker its run-tests door must select.
+_PRODUCER_MARKERS = {"real-pbkdf2": "real_pbkdf2", "test-browser": "browser"}
 
 
 def _consumer_guard(step_name: str) -> str | None:
-    """The exact guard a real-pbkdf2 consumer step carries, by step-name prefix."""
+    """The exact guard a producer consumer step carries, by step-name prefix."""
     return next((guard for prefix, guard in _CONSUMER_GUARDS.items() if step_name.startswith(prefix)), None)
 
 
@@ -131,23 +135,29 @@ def _pbkdf2_finding(workflow: Workflow, job: Job, line: int, message: str) -> Fi
     )
 
 
-def _real_pbkdf2_producer(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    """The producer runs on every event and reaches pytest through the door once."""
+def _test_producer(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """A test producer runs on every event and reaches pytest through the door once."""
+    marker = _PRODUCER_MARKERS[job.key]
     if job.if_ is not None:
-        yield _pbkdf2_finding(workflow, job, job.line, "real-pbkdf2 job must not carry a job-level if")
+        yield _pbkdf2_finding(workflow, job, job.line, f"{job.key} job must not carry a job-level if")
+    if "changes" in job.needs:
+        yield _pbkdf2_finding(
+            workflow,
+            job,
+            job.line,
+            f"{job.key} job reads no changes output, so it must not need changes",
+        )
     door_steps = [step for step in job.steps if step.uses and "run-tests" in step.uses]
     if len(door_steps) != 1:
         yield _pbkdf2_finding(
-            workflow, job, job.line, "real-pbkdf2 job must call the run-tests door exactly once"
+            workflow, job, job.line, f"{job.key} job must call the run-tests door exactly once"
         )
         return
     door = door_steps[0]
     if door.if_ is not None:
-        yield _pbkdf2_finding(
-            workflow, job, door.line, "real-pbkdf2 door step must not carry a step-level if"
-        )
-    if str(door.with_.get("marker", "")) != "real_pbkdf2":
-        yield _pbkdf2_finding(workflow, job, door.line, "real-pbkdf2 door must pass marker real_pbkdf2")
+        yield _pbkdf2_finding(workflow, job, door.line, f"{job.key} door step must not carry a step-level if")
+    if str(door.with_.get("marker", "")) != marker:
+        yield _pbkdf2_finding(workflow, job, door.line, f"{job.key} door must pass marker {marker}")
 
 
 def _coverage_data_consumers(workflow: Workflow, job: Job) -> Iterator[Finding]:
@@ -176,8 +186,8 @@ def _coverage_data_consumers(workflow: Workflow, job: Job) -> Iterator[Finding]:
 def ci_real_pbkdf2_door(workflow: Workflow, job: Job) -> Iterator[Finding]:
     if workflow.stem != "ci":
         return
-    if job.key == "real-pbkdf2":
-        yield from _real_pbkdf2_producer(workflow, job)
+    if job.key in _PRODUCER_MARKERS:
+        yield from _test_producer(workflow, job)
     if job.key == "coverage":
         yield from _coverage_data_consumers(workflow, job)
 

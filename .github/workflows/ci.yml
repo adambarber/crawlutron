@@ -469,7 +469,6 @@ jobs:
     name: Test suite (real PBKDF2)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [changes]
     permissions:
       contents: read
       pull-requests: read
@@ -513,7 +512,6 @@ jobs:
     # refuses.
     # Runs on every trigger; the coverage job reads this job's own result, never a
     # changes filter (a filter the producer ignores silently drops measured data).
-    needs: [changes]
     permissions:
       contents: read
       pull-requests: read
