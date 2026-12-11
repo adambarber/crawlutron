@@ -6,7 +6,6 @@ spelling; the read side (``job_store_read``) consumes that declared shape.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 import time
@@ -35,7 +34,7 @@ from .job_store_collections import (
     normalize_visited,
     read_transient_retries,
 )
-from .job_store_lease import _stamp
+from .job_store_lease import stamp_or_warn
 
 if TYPE_CHECKING:
     from crawlutron.models.json_value import JsonValue
@@ -54,7 +53,9 @@ def _default_stats() -> dict[str, int]:
 def _finite_float(value: object, *, field_name: str, default: float) -> float:
     """A persisted timestamp: a non-finite or uncoercible one reads as ``default``, logged."""
     try:
-        number = float(value) if isinstance(value, int | float | str) else math.nan
+        number = (
+            float(value) if isinstance(value, int | float | str) and not isinstance(value, bool) else math.nan
+        )
     except (ValueError, OverflowError):
         number = math.nan
     if not math.isfinite(number):
@@ -123,9 +124,7 @@ def _read_claim_fields(data: CrawlJobRow) -> tuple[str | None, float | None]:
     claimed_by = data.get("claimed_by")
     raw_at = data.get("claimed_at")
     owner = str(claimed_by) if isinstance(claimed_by, str) and claimed_by else None
-    at = _stamp(raw_at)
-    if at is None and isinstance(raw_at, int | float) and not isinstance(raw_at, bool):
-        _logger.warning("persisted_numeric_corrupt", extra={"field": "claimed_at"})
+    at = stamp_or_warn(raw_at, field="claimed_at")
     return owner, at
 
 

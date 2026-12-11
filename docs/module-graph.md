@@ -454,6 +454,7 @@ graph LR
     safety_header_authority --> vocabulary_identity
     safety_header_values --> safety_safe_regex
     safety_json_safe --> models_json_value
+    safety_json_safe --> json_door
     safety_json_safe --> url_redaction
     safety_safe_regex --> safe_regex
     safety_validation --> address_class
@@ -856,6 +857,7 @@ graph LR
     storage_job_store_lease --> safety_json_safe
     storage_job_store_lease --> storage_job_store_collections
     storage_job_store_lease --> storage_safe_db
+    storage_job_store_lease --> url_redaction
     storage_job_store_list --> storage_safe_db
     storage_job_store_read --> admission_policy
     storage_job_store_read --> models_json_value

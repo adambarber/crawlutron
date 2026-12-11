@@ -6,7 +6,7 @@ import datetime
 import io
 import json
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -17,8 +17,8 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.credential import Credential
 from crawlutron.safety.json_safe import (
     MAX_JSON_INPUT_BYTES,
-    EmissionRefused,
     DepthRefused,
+    EmissionRefused,
     ParseRefused,
     dump_json,
     encode_json_bounded,
@@ -435,9 +435,19 @@ class TestStoredJsonDoor:
     """A stored column is TEXT nothing bounded at write, so depth is a read refusal."""
 
     def test_a_document_the_parser_cannot_decode_is_refused_not_raised(self):
-        """Measured: json.loads raises RecursionError on 100000 nested arrays."""
+        """100000 nested arrays are refused by the declared depth bound."""
         with pytest.raises(DepthRefused):
             parse_stored_json("[" * 100_000 + "]" * 100_000)
+
+    def test_the_parser_stack_refusal_is_still_a_depth_refusal(self):
+        """The backstop: a text hiding its containers from the Python walk still recurses."""
+
+        class _HidingText(str):
+            def __iter__(self) -> Iterator[str]:
+                return iter("")
+
+        with pytest.raises(DepthRefused, match="parser's stack"):
+            parse_stored_json(_HidingText("[" * 100_000 + "]" * 100_000))
 
     def test_the_depth_refusal_is_a_parse_refusal(self):
         """The storage door catches ParseRefused: a sibling class would escape."""

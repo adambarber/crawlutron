@@ -11,6 +11,7 @@ import json
 import math
 
 from crawlutron.models.json_value import JsonValue
+from crawlutron_extract.json_door import MAX_JSON_DEPTH as _MAX_STORED_JSON_DEPTH
 from safe_url.url_redaction import is_secret_name, redacted_marker
 
 
@@ -99,9 +100,11 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
 def parse_stored_json(text: str) -> JsonValue:
     """A stored JSON column: the shared numeric hook, and depth as a refusal.
 
-    Nothing at the write edge enforces the stored shape, so a document nested
-    past the parser's stack reads as corruption instead of escaping as a crash.
+    Nothing at the write edge enforces the stored shape, so the door's own
+    depth bound refuses a nested document before the parser's stack can decide.
     """
+    if _json_depth(text) > _MAX_STORED_JSON_DEPTH:
+        raise DepthRefused(f"stored JSON depth exceeds {_MAX_STORED_JSON_DEPTH}")
     try:
         return json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
     except RecursionError as error:
