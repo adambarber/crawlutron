@@ -57,11 +57,12 @@ merge happens only after an agent notices green.
    battery itself measures: CI restores and saves it through `actions/cache`,
    and nothing about it is committed. It uses pytest-split's `least_duration`
    algorithm, and the algorithm is load-bearing: the default chunks the
-   collection order, and this suite randomizes order per run, so the default
-   produced shards that overlapped and missed tests (12178 slots over 10960
-   tests). `least_duration` produced 4x2740 disjoint shards covering the
-   collection, identical across two randomized runs. The matrix size feeds
-   `--splits` through `strategy.job-total`, so the count has one home.
+   collection order, and this suite randomizes order per run. Measured
+   2026-12-10 over 11711 collected tests with a store from a full battery run:
+   `least_duration` gave 2928/2928/2927/2928, with identical shard membership
+   when the collection was reversed; `duration_based_chunks` gave
+   [2187, 3721, 2486, 3317] and different membership reversed. The matrix size
+   feeds `--splits` through `strategy.job-total`, so the count has one home.
 
 ### The duration store
 
