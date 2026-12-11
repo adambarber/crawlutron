@@ -84,21 +84,25 @@ async def _own_framing_refusal(call_next, request, max_bytes: int) -> Response:
         return _error_413(max_bytes)
 
 
-def _make_deadline_receive(original_receive: Receive, *, clock: Callable[[], float] | None = None) -> Receive:
-    """One aggregate budget per body arm, then an idle window per read.
+def _make_deadline_receive(
+    original_receive: Receive,
+    *,
+    deadline: float,
+    clock: Callable[[], float] | None = None,
+) -> Receive:
+    """One aggregate budget per request, app time included, then an idle window per read.
 
-    The aggregate is the request's total budget, app time included: one budget per
-    body, the trickle bound is the idle window, and ``clock`` is a value seam only.
+    ``deadline`` is pinned on ``clock`` once by ``limit_request_body`` and shared by
+    every arm; ``clock`` is a value seam only.
     """
     terminated = False
     read_clock = clock or time.monotonic
-    total = read_clock() + BODY_TOTAL_DEADLINE_SECONDS
 
     async def receive() -> Message:
         nonlocal terminated
         if terminated:
             return _disconnect()
-        remaining = total - read_clock()
+        remaining = deadline - read_clock()
         window = min(BODY_DEADLINE_SECONDS, remaining)
         try:
             message = await asyncio.wait_for(original_receive(), window)
@@ -152,7 +156,11 @@ async def reject_hostile_origin(request: Request, call_next):
 
 
 async def _drain_declared_body(
-    original_receive: Receive, *, max_bytes: int, clock: Callable[[], float] | None = None
+    original_receive: Receive,
+    *,
+    max_bytes: int,
+    deadline: float,
+    clock: Callable[[], float] | None = None,
 ) -> None:
     """Discard a refused declared body up to ``max_bytes`` -- never unbounded.
 
@@ -160,7 +168,7 @@ async def _drain_declared_body(
     Connection: close aborts the remainder. The idle window bounds slow-post holds.
     """
     drained = 0
-    deadline_receive = _make_deadline_receive(original_receive, clock=clock)
+    deadline_receive = _make_deadline_receive(original_receive, deadline=deadline, clock=clock)
     while drained < max_bytes:
         try:
             message = await deadline_receive()
@@ -207,6 +215,7 @@ async def _collect_declared_body(
     *,
     declared: int,
     overflow: list[bool],
+    deadline: float,
     clock: Callable[[], float] | None = None,
 ) -> list[Message] | None:
     """Verify a declared length arrives, buffering at most those bytes (#921).
@@ -215,7 +224,7 @@ async def _collect_declared_body(
     ending at the declaration with more streaming flows capped-through (#666)."""
     buffered: list[Message] = []
     received = 0
-    deadline_receive = _make_deadline_receive(original_receive, clock=clock)
+    deadline_receive = _make_deadline_receive(original_receive, deadline=deadline, clock=clock)
     while received < declared:
         message = await deadline_receive()
         if message.get("type") != "http.request":
@@ -267,12 +276,13 @@ def _capped_receive_for(
     *,
     max_bytes: int,
     truncated: list[bool],
+    deadline: float,
     clock: Callable[[], float] | None = None,
 ):
     """The sticky cap for undeclared bodies: once truncating, every later
     receive hands the app nothing while the socket still drains."""
     bytes_delivered = 0
-    deadline_receive = _make_deadline_receive(original_receive, clock=clock)
+    deadline_receive = _make_deadline_receive(original_receive, deadline=deadline, clock=clock)
 
     async def receive() -> Message:
         nonlocal bytes_delivered, truncated
@@ -306,12 +316,13 @@ def _declared_stream_receive(
     max_bytes: int,
     overflow: list[bool],
     truncating: list[bool],
+    deadline: float,
     clock: Callable[[], float] | None = None,
 ) -> Receive:
     """Count a declared body through to the app without retaining it."""
     delivered = 0
     capped: Receive | None = None
-    deadline_receive = _make_deadline_receive(original_receive, clock=clock)
+    deadline_receive = _make_deadline_receive(original_receive, deadline=deadline, clock=clock)
 
     async def receive() -> Message:
         nonlocal delivered, capped
@@ -337,7 +348,11 @@ def _declared_stream_receive(
             raise _BodyFramingError
         if delivered == declared and message.get("more_body", False):
             capped = _capped_receive_for(
-                original_receive, max_bytes=max_bytes - declared, truncated=truncating, clock=clock
+                original_receive,
+                max_bytes=max_bytes - declared,
+                truncated=truncating,
+                deadline=deadline,
+                clock=clock,
             )
         return message
 
@@ -345,7 +360,7 @@ def _declared_stream_receive(
 
 
 async def _declared_length(
-    request: Request, *, max_bytes: int, clock: Callable[[], float] | None = None
+    request: Request, *, max_bytes: int, deadline: float, clock: Callable[[], float] | None = None
 ) -> int | None:
     """Validate the framing header; None means the caller must answer 413."""
     receive = request.receive
@@ -356,7 +371,7 @@ async def _declared_length(
     }
     if len(values) > 1:
         # Distinct values are a framing contradiction: drain, never pick one.
-        await _drain_declared_body(receive, max_bytes=max_bytes, clock=clock)
+        await _drain_declared_body(receive, max_bytes=max_bytes, deadline=deadline, clock=clock)
         return None
     raw = request.headers.get("content-length")
     if raw is None:
@@ -367,7 +382,7 @@ async def _declared_length(
         return None
     if not raw.isascii() or not raw.isdigit() or declared > max_bytes:
         # Mirror truncation: drain the refused body before the 413.
-        await _drain_declared_body(receive, max_bytes=max_bytes, clock=clock)
+        await _drain_declared_body(receive, max_bytes=max_bytes, deadline=deadline, clock=clock)
         return None
     return declared
 
@@ -379,6 +394,7 @@ async def _serve_declared_body(
     *,
     declared: int,
     max_bytes: int,
+    deadline: float,
     clock: Callable[[], float] | None = None,
 ):
     """Run one declared body through the bounded-window or streaming path."""
@@ -391,12 +407,13 @@ async def _serve_declared_body(
             max_bytes=max_bytes,
             overflow=overflow,
             truncating=truncating,
+            deadline=deadline,
             clock=clock,
         )
     else:
         try:
             buffered = await _collect_declared_body(
-                original_receive, declared=declared, overflow=overflow, clock=clock
+                original_receive, declared=declared, overflow=overflow, deadline=deadline, clock=clock
             )
         except _ClientStall:
             return _error_stall()
@@ -407,14 +424,18 @@ async def _serve_declared_body(
         request._receive = _replaying_receive(
             buffered,
             _capped_receive_for(
-                original_receive, max_bytes=max_bytes - declared, truncated=truncating, clock=clock
+                original_receive,
+                max_bytes=max_bytes - declared,
+                truncated=truncating,
+                deadline=deadline,
+                clock=clock,
             ),
         )
     response = await _own_framing_refusal(call_next, request, max_bytes)
     if overflow[0] or truncating[0]:
         # Close on any split/truncation so keep-alive cannot reuse the stream (#921).
         if overflow[1]:
-            await _drain_declared_body(original_receive, max_bytes=max_bytes, clock=clock)
+            await _drain_declared_body(original_receive, max_bytes=max_bytes, deadline=deadline, clock=clock)
         response.headers["Connection"] = "close"
     return response
 
@@ -430,16 +451,23 @@ async def limit_request_body(
     truncation and #675 malformed length both refuse 413 like an oversize body.
     ``clock`` seams both the idle window and the aggregate; production passes nothing."""
     original_receive = request.receive
-    declared = await _declared_length(request, max_bytes=max_bytes, clock=clock)
+    deadline = (clock or time.monotonic)() + BODY_TOTAL_DEADLINE_SECONDS
+    declared = await _declared_length(request, max_bytes=max_bytes, deadline=deadline, clock=clock)
     if declared is None:
         return _error_413(max_bytes)
     if declared:
         return await _serve_declared_body(
-            request, call_next, original_receive, declared=declared, max_bytes=max_bytes, clock=clock
+            request,
+            call_next,
+            original_receive,
+            declared=declared,
+            max_bytes=max_bytes,
+            deadline=deadline,
+            clock=clock,
         )
     truncating: list[bool] = [False]
     request._receive = _capped_receive_for(
-        original_receive, max_bytes=max_bytes, truncated=truncating, clock=clock
+        original_receive, max_bytes=max_bytes, truncated=truncating, deadline=deadline, clock=clock
     )
     response = await _own_framing_refusal(call_next, request, max_bytes)
     if truncating[0]:

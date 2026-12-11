@@ -27,7 +27,10 @@ def job_db(tmp_path):
     Both come from ``make_job_store`` and ``db_path`` is read off the store,
     so a measurement of a file the store is not using cannot pass."""
     store = make_job_store(str(tmp_path))
-    return store, store.db_path
+    try:
+        yield store, store.db_path
+    finally:
+        store.close()
 
 
 class TestConcurrentAccessHoldsTheConnectionLock:
@@ -42,7 +45,11 @@ class TestConcurrentAccessHoldsTheConnectionLock:
 
     @pytest.fixture
     def stored(self, tmp_path):
-        return make_crawled_job_store(tmp_path, self._PAGES)
+        store, job = make_crawled_job_store(tmp_path, self._PAGES)
+        try:
+            yield store, job
+        finally:
+            store.close()
 
     def test_readers_and_a_writer_never_share_the_connection_unlocked(self, stored):
         store, job = stored
@@ -259,17 +266,18 @@ def test_a_batch_save_visits_only_the_pages_it_added(job_db):
     assert visited_rows() == 35, "a resave re-inserted the visited set"
 
 
+@contextmanager
 def _sibling_adds_a_page(store_a, db_path, pages: int = 30):
     """A holds `pages` pages; a second store on the same file adds one of its own.
 
-    Returns A's pre-sibling job state and the sibling's store.
+    Yields A's pre-sibling job state and the sibling's store, closed on exit.
     """
     job = _job_with_pages(store_a, pages)
-    store_b = store_on(db_path)
-    b_job = loaded_job(store_b, job.job_id)
-    b_job.visited.add(canonical("https://example.com/from-b"))
-    store_b.save(b_job)
-    return job, store_b
+    with closing(store_on(db_path)) as store_b:
+        b_job = loaded_job(store_b, job.job_id)
+        b_job.visited.add(canonical("https://example.com/from-b"))
+        store_b.save(b_job)
+        yield job, store_b
 
 
 def test_a_second_processs_visited_pages_survive_the_watermark(job_db):
@@ -279,17 +287,17 @@ def test_a_second_processs_visited_pages_survive_the_watermark(job_db):
     must show 32. The old count check skipped the write and lost A's page.
     """
     store_a, db_path = job_db
-    job, _ = _sibling_adds_a_page(store_a, db_path)
-    assert _visited_rows(db_path, job.job_id) == 31
+    with _sibling_adds_a_page(store_a, db_path) as (job, _store_b):
+        assert _visited_rows(db_path, job.job_id) == 31
 
-    # A still holds its pre-B snapshot (the loaded `job`), and saves having
-    # added its own page: only a delta read past A's own writes sees B's page.
-    job.visited.add(canonical("https://example.com/from-a"))
-    store_a.save(job)
+        # A still holds its pre-B snapshot (the loaded `job`), and saves having
+        # added its own page: only a delta read past A's own writes sees B's page.
+        job.visited.add(canonical("https://example.com/from-a"))
+        store_a.save(job)
 
-    reloaded = loaded_job(store_a, job.job_id)
-    assert len(reloaded.visited) == 32
-    assert canonical("https://example.com/from-b") in reloaded.visited
+        reloaded = loaded_job(store_a, job.job_id)
+        assert len(reloaded.visited) == 32
+        assert canonical("https://example.com/from-b") in reloaded.visited
 
 
 def _visited_rows(db_path, job_id: str) -> int:
@@ -306,16 +314,15 @@ def test_a_fresh_process_resaves_an_existing_job_without_loss_or_duplication(job
     nor drops a sibling's page.
     """
     store_a, db_path = job_db
-    job, store_b = _sibling_adds_a_page(store_a, db_path)
+    with _sibling_adds_a_page(store_a, db_path) as (job, store_b):
+        store_b.save(loaded_job(store_b, job.job_id))
+        assert _visited_rows(db_path, job.job_id) == 31
 
-    store_b.save(loaded_job(store_b, job.job_id))
-    assert _visited_rows(db_path, job.job_id) == 31
-
-    store_c = store_on(db_path)
-    c_job = loaded_job(store_c, job.job_id)
-    c_job.visited.add(canonical("https://example.com/from-c"))
-    store_c.save(c_job)
-    assert _visited_rows(db_path, job.job_id) == 32
-    reloaded = loaded_job(store_c, job.job_id)
-    assert canonical("https://example.com/from-b") in reloaded.visited
-    assert canonical("https://example.com/from-c") in reloaded.visited
+        with closing(store_on(db_path)) as store_c:
+            c_job = loaded_job(store_c, job.job_id)
+            c_job.visited.add(canonical("https://example.com/from-c"))
+            store_c.save(c_job)
+            assert _visited_rows(db_path, job.job_id) == 32
+            reloaded = loaded_job(store_c, job.job_id)
+            assert canonical("https://example.com/from-b") in reloaded.visited
+            assert canonical("https://example.com/from-c") in reloaded.visited
