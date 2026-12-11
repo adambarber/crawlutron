@@ -9,6 +9,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.models.taxonomy import Classification
 from crawlutron.transport.scheduler import DomainScheduler, jittered_delay
+from crawlutron.transport.scheduler_delivery import deliver_verdicts
 from tests._host_assert import host_in
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result, make_job
@@ -18,6 +19,10 @@ from tests._timing_harnesses import recorder
 
 class _LaunchFault(Exception):
     """What a strategy raises when it cannot start: an ``Exception`` by definition."""
+
+
+class _Interrupt(BaseException):
+    """A non-``Exception`` escape shaped like cancellation without being it."""
 
 
 def _adaptive_scheduler() -> DomainScheduler:
@@ -330,6 +335,74 @@ class TestAnInterruptBelongsToTheCaller:
             )
 
         assert spilled == [], f"an interruption was reported as a page verdict: {spilled}"
+
+
+class TestAnEscapeNeverStarvesASiblingVerdict:
+    """A BaseException is not a page verdict, and it is not a sibling's either.
+
+    Cancel-like escapes belong to the caller, but the batch's remaining envelopes
+    must be delivered before the escape surfaces (#2098).
+    """
+
+    async def test_a_worker_escape_leaves_a_sibling_exception_envelope_intact(self):
+        """QUIET pin: gather settles every job first, so a worker's escape cannot
+        starve a sibling ``Exception`` of its envelope."""
+        scheduler = make_scheduler()
+        spilled: list[tuple[int, str]] = []
+
+        async def on_result(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result.status))
+
+        async def escaping(job: CrawlJob) -> EngineCrawlResult:
+            if job.index == 0:
+                raise _Interrupt("worker escape")
+            raise _LaunchFault("browser launch failed")
+
+        jobs = [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]
+        with pytest.raises(_Interrupt):
+            await scheduler.run(jobs, escaping, on_result=on_result, failed_result=engine_envelope)
+
+        assert spilled == [(1, "failed")], f"the sibling's envelope was lost: {spilled}"
+
+    async def test_the_verdict_loop_holds_an_escape_until_the_rest_of_the_batch_delivers(self):
+        """The escape sits between two undelivered verdicts: an immediate
+        re-raise loses index 2, and a reversed walk flips the delivered order."""
+        jobs = [
+            make_job(0, "http://example.com/a"),
+            make_job(1, "http://example.com/b"),
+            make_job(2, "http://example.com/c"),
+        ]
+        outcomes: list[object] = [_LaunchFault("first"), _Interrupt("escape"), _LaunchFault("last")]
+        spilled: list[tuple[int, str]] = []
+        escaped: list[BaseException] = []
+
+        async def deliver(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result.status))
+
+        with pytest.raises(_Interrupt):
+            await deliver_verdicts(jobs, outcomes, deliver, set(), engine_envelope, escaped)
+
+        assert spilled == [(0, "failed"), (2, "failed")], f"the loop stopped at the escape: {spilled}"
+        assert len(escaped) == 1, f"the escape must be held once, not lost or duplicated: {escaped}"
+
+    async def test_a_sink_escape_is_reraised_after_the_batch_delivers(self):
+        """RED (#2098): the sink's escape is not a verdict to swallow. Every job's
+        envelope still reaches the sink, and the escape surfaces afterwards."""
+        scheduler = make_scheduler()
+        spilled: list[tuple[int, str]] = []
+
+        async def interrupting_sink(index: int, result: EngineCrawlResult) -> None:
+            spilled.append((index, result.status))
+            if index == 0:
+                raise _Interrupt("sink escape")
+
+        jobs = [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]
+        with pytest.raises(_Interrupt):
+            await scheduler.run(jobs, ok_worker, on_result=interrupting_sink, failed_result=engine_envelope)
+
+        assert spilled == [(0, "success"), (1, "success")], (
+            f"an escape cost a sibling its delivery: {spilled}"
+        )
 
 
 class TestADeadJobStillReachesTheSink:

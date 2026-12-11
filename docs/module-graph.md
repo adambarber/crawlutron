@@ -1312,10 +1312,12 @@ graph LR
     transport_robots --> normalized_url
     transport_robots_parse --> vocabulary_identity
     transport_scheduler --> runtime_logging_config
+    transport_scheduler --> transport_scheduler_delivery
     transport_scheduler --> transport_scheduler_domain_state
     transport_scheduler --> transport_scheduler_exceptions
     transport_scheduler --> transport_scheduler_pacing
     transport_scheduler --> vocabulary_taxonomy
+    transport_scheduler_delivery --> vocabulary_taxonomy
     transport_timeouts --> transport_render_page
     transport_timeouts --> httpx
     transport_transport --> models_http_fetch_result
