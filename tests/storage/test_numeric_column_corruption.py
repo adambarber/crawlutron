@@ -300,6 +300,26 @@ class TestDistinguish:
 
         assert _warnings(caplog) == ["job_store_load_corrupt"]
 
+    def test_a_policy_past_the_parser_stack_is_a_row_miss_not_a_crash(self, tmp_path, caplog):
+        """A stored policy is TEXT nothing bounded at write: depth is refused, not raised."""
+        store, job = _store_and_job(tmp_path)
+        _update_row(store, job.job_id, "policy", "[" * 100_000 + "]" * 100_000)
+
+        with caplog.at_level(logging.WARNING):
+            assert store.load(job.job_id) is None
+
+        assert _warnings(caplog) == ["job_store_load_corrupt"]
+
+    def test_a_non_finite_policy_number_is_a_row_miss(self, tmp_path, caplog):
+        """Infinity in an identity column is corruption: it never reaches read_policy."""
+        store, job = _store_and_job(tmp_path)
+        _update_row(store, job.job_id, "policy", '{"limits": {"max_pages": Infinity}}')
+
+        with caplog.at_level(logging.WARNING):
+            assert store.load(job.job_id) is None
+
+        assert _warnings(caplog) == ["job_store_load_corrupt"]
+
     def test_an_unrelated_type_error_propagates(self, tmp_path):
         """A read-path bug is not row corruption: the net must not swallow it."""
 

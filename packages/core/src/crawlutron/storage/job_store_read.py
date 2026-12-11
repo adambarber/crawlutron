@@ -72,7 +72,12 @@ def row_to_state(
     lands in ``CrawlJobRow`` under its declared type -- the read no longer
     guesses the shape it wrote."""
     job_id = row["job_id"]
-    policy: dict[str, JsonValue] = json.loads(row["policy"])
+    try:
+        stored_policy = parse_stored_json(row["policy"])
+    except ParseRefused as error:
+        # The row net owns identity columns: a refused policy is no job, not a crash.
+        raise ValueError(f"stored policy refused: {error}") from error
+    policy: dict[str, JsonValue] = stored_policy if isinstance(stored_policy, dict) else {}
     stats: dict[str, int] = _stored_json(row["stats"], column="stats", default={}) if row["stats"] else {}
     in_flight: list[FrontierEntryDict] = _stored_json(row["in_flight"], column="in_flight", default=[])
     transient_retries: dict[str, int] = _stored_json(
