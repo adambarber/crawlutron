@@ -10,7 +10,7 @@ import pytest
 
 from crawlutron.models.render_options import RenderOptions
 from crawlutron.transport.browser_driver import BrowserDriver
-from crawlutron.transport.driver_config import MAX_ACTION_WAIT_SECONDS
+from crawlutron.vocabulary.limits import MAX_ACTION_WAIT_SECONDS
 from safe_url.normalized_url import NormalizedUrl
 from tests._browser_doubles import BrowserFakePage, pinned_page_renderer
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
@@ -77,6 +77,11 @@ class TestWaitActionClamp:
                 id="infinity-falls-back-to-default",
             ),
             pytest.param(
+                10**400,
+                lambda seen: seen == [5000],
+                id="int-beyond-float-falls-back-to-default",
+            ),
+            pytest.param(
                 float("-inf"),
                 lambda seen: seen == [5000],
                 id="negative-infinity-falls-back-to-default",
@@ -104,6 +109,24 @@ class TestWaitActionClamp:
         page = _TimeoutRecordingPage()
         await BrowserDriver().run_action_chain(page, [{"type": "wait", "selector": "#x"}])
         assert page.wait_timeouts == [5000]
+
+
+class TestBoundedSeconds:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param("forever", 1.0, id="unparseable-string-keeps-the-default"),
+            pytest.param(object(), 1.0, id="non-numeric-shape-keeps-the-default"),
+            pytest.param("inf", 10.0, id="infinity-string-clamps-to-ceiling"),
+            pytest.param(-3.0, 0.0, id="negative-floors-at-zero"),
+            pytest.param(1e9, 10.0, id="large-finite-clamps-to-ceiling"),
+            pytest.param(0.25, 0.25, id="in-range-value-stands"),
+        ],
+    )
+    def test_the_pause_is_held_to_the_ceiling(self, raw, expected):
+        from crawlutron.transport.driver_config import bounded_seconds
+
+        assert bounded_seconds(raw, MAX_ACTION_WAIT_SECONDS) == expected
 
 
 class _HangingPage(BrowserFakePage):

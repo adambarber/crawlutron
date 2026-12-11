@@ -969,6 +969,7 @@ graph LR
     transport_browser --> normalized_url
     transport_browser_actions --> transport_driver_config
     transport_browser_actions --> vocabulary_browser
+    transport_browser_actions --> vocabulary_limits
     transport_browser_cookies --> runtime_process_state
     transport_browser_cookies --> runtime_resource_lifecycle
     transport_browser_cookies --> safety_json_safe

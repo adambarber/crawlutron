@@ -16,7 +16,11 @@ from camoufox.async_api import AsyncCamoufox
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.vocabulary.browser import BrowserAction
-from crawlutron.vocabulary.limits import DEFAULT_LAZY_SCROLL_DELAY_SECONDS, DEFAULT_LAZY_SCROLL_STEPS
+from crawlutron.vocabulary.limits import (
+    DEFAULT_LAZY_SCROLL_DELAY_SECONDS,
+    DEFAULT_LAZY_SCROLL_STEPS,
+    MAX_ACTION_WAIT_SECONDS,
+)
 from safe_url import is_loopback_bind
 
 # Records keep the driver's name: a test pins the refusal's logger, and the
@@ -31,11 +35,9 @@ _Knob = TypeVar("_Knob", int, float)
 def _finite_number(raw: int | float | str) -> bool:
     """Whether raw denotes a finite number: inf/nan are garbage, not extremes.
 
-    Ints are finite by construction and float() of a huge one overflows, so
-    only floats and strings are parsed; an unparseable value is not finite.
+    An int is finite by value but may not be representable as a float, and every
+    consumer coerces to one, so the conversion itself is the test.
     """
-    if isinstance(raw, int):
-        return True
     try:
         return math.isfinite(float(raw))
     except (ValueError, OverflowError):
@@ -89,11 +91,6 @@ LAZY_SCROLL_STEPS = DEFAULT_LAZY_SCROLL_STEPS
 LAZY_SCROLL_DELAY_SECONDS = DEFAULT_LAZY_SCROLL_DELAY_SECONDS
 
 
-# Server-side clamp for caller action waits: a hostile policy must not
-# park a render (or the event loop) for an arbitrary time.
-MAX_ACTION_WAIT_SECONDS = 10.0
-
-
 def ACTION_WAIT_MS(action: BrowserAction) -> int:
     """Clamp a caller-supplied ``wait`` timeout the way ``wait_seconds`` is.
 
@@ -109,6 +106,25 @@ def ACTION_WAIT_MS(action: BrowserAction) -> int:
     except (TypeError, ValueError):
         requested_ms = 5000
     return max(1, min(requested_ms, int(MAX_ACTION_WAIT_SECONDS * 1000)))
+
+
+def bounded_seconds(raw: object, ceiling: float, default: float = 1.0) -> float:
+    """A caller-supplied pause held to ``[0, ceiling]``, never raising.
+
+    A value that is not a number keeps the default; a number too large for a
+    float saturates like infinity, and ``nan`` counts as no wait.
+    """
+    if not isinstance(raw, (int, float, str)):
+        return default
+    try:
+        number = float(raw)
+    except OverflowError:
+        number = math.inf
+    except ValueError:
+        return default
+    if math.isnan(number):
+        return 0.0
+    return min(max(number, 0.0), ceiling)
 
 
 def _refuse_storage_state_without_cache_dir(storage_state: str) -> None:
