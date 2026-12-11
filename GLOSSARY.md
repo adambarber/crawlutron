@@ -28,8 +28,9 @@ each entry names the thing it describes, not a metaphor for it.
 - **gate** (`AdmissionGate`) — the fair, bounded resource gate a caller enters
   to be granted capacity. Its decision core is pure; time and events arrive
   through injected seams.
-- **lease** (`Lease`) — the grant returned by a gate's `__aenter__`. It records
-  which gate issued it and is released exactly once (release is idempotent).
+- **lease** (`Lease`) — the reservation a grant commits, reached through
+  `granted.lease`. It records which gate issued it and is released exactly once
+  (release is idempotent).
 - **kernel** (`crawlutron_admit`) — the pure decision core: values, policy,
   gate decisions, and protocols for the seams it is handed.
 - **seam** (`seams.py`) — an injected boundary (`Clock`, `Signal`) the kernel

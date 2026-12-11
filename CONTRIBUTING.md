@@ -32,8 +32,8 @@ required.
 # One test, by its exact id.
 ./scripts/run-tests.sh -k test_effective_cookie_namespace_defaults_to_caller
 
-# Every test, including the browser/slow ones (requires Camoufox,
-# a reachable network, and a docker daemon).
+# The whole suite, no markers deselected (only honest on a machine with
+# Camoufox, a reachable network, and a docker daemon).
 ./scripts/run-tests.sh -o addopts=
 ```
 
@@ -64,7 +64,9 @@ a breach fails the Required quality gate. Both floor values come from the single
 measured artifact `coverage-floors.json`; package roots are derived from the uv
 workspace members. Floors ratchet UP only — a raise belongs in the same commit as
 the coverage improvement that earns it. Codecov statuses are informational, and
-the pre-push stage checks no coverage.
+the pre-push stage checks no coverage. To measure coverage locally, run
+`make coverage-report`: it produces its own measurement and a descriptive
+report with no threshold; the floors are enforced only in CI.
 
 ## Live End-to-End Verification
 
