@@ -240,9 +240,20 @@ def _purge(status_dir: Path, entry_start: float) -> None:
             path.unlink()
 
 
+def _publish(path: Path, text: str) -> None:
+    """Write a status artifact atomically: sibling temp, then one os.replace.
+
+    Readers poll these files on a tight loop, so the destination never exists
+    in a truncated or empty state mid-write.
+    """
+    tmp = path.with_name(f"{path.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _spawn(hook_id: str, argv: list[str], status_dir: Path) -> None:
     pidfile = status_dir / f"{hook_id}.pid"
-    with (status_dir / f"{hook_id}.log").open("w") as out, pidfile.open("w") as pid_out:
+    with (status_dir / f"{hook_id}.log").open("w") as out:
         child = subprocess.Popen(
             [_python(), "-m", ENGINE_MODULE, "__child__", str(status_dir / f"{hook_id}.rc"), *argv],
             cwd=SERVICE_ROOT,
@@ -250,7 +261,7 @@ def _spawn(hook_id: str, argv: list[str], status_dir: Path) -> None:
             stderr=out,
             start_new_session=True,
         )
-        pid_out.write(str(child.pid))
+    _publish(pidfile, str(child.pid))
 
 
 def _kill_group(pid: int) -> None:
@@ -317,8 +328,9 @@ def _diagnose(hook_id: str, status_dir: Path, reason: str, child_pid: str, elaps
 def _present_verdict(rc: Path) -> int | None:
     """The child's recorded verdict, or None while absent or empty.
 
-    A file present but empty is residue from an interrupted run, not a torn read:
-    it is still not a verdict, so callers keep polling until bytes land."""
+    Publish makes the write atomic, so an empty file is residue from an
+    interrupted run, not a torn read; it is still not a verdict.
+    """
     if not rc.is_file():
         return None
     text = rc.read_text()
@@ -330,6 +342,7 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
     pidfile = status_dir / f"{hook_id}.pid"
     start = time.monotonic()
     child_pid = ""
+    observed: int | None = None
     died = False
     deadline = time.monotonic() + _wall_seconds()
     while time.monotonic() < deadline:
@@ -337,8 +350,16 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
         if verdict is not None:
             return verdict
         pid = _recorded_pid(pidfile)
-        if pid is not None:
-            child_pid = str(pid)
+        if pid is None:
+            # Absent both files is not an unknown state: the child was never
+            # published or is gone, so no verdict can ever arrive.
+            if not pidfile.is_file() and not rc.is_file():
+                died = True
+                break
+        else:
+            if observed is None:
+                observed = pid
+            child_pid = str(observed)
             if not _alive(pid):
                 died = True
                 break
@@ -348,15 +369,15 @@ def _wait_own(hook_id: str, status_dir: Path) -> int:
     verdict = _present_verdict(rc)
     if verdict is not None:
         return verdict
-    # Re-read the pidfile: a respawned sibling may have rewritten it, and its
-    # group is not ours -- the loop's copy is stale by the time we get here.
-    fresh = _recorded_pid(pidfile)
-    if fresh is not None:
-        child_pid = str(fresh)
-        died = not _alive(fresh)
-        if not died:
-            _kill_group(fresh)
-        pidfile.unlink(missing_ok=True)
+    pid = observed if observed is not None else _recorded_pid(pidfile)
+    if pid is not None:
+        child_pid = str(pid)
+        # A respawned sibling may have rewritten the pidfile since our first read;
+        # its group and its pidfile are not ours, so only an unchanged file is ours.
+        if _recorded_pid(pidfile) == pid:
+            if _alive(pid):
+                _kill_group(pid)
+            pidfile.unlink(missing_ok=True)
     reason = FAIL_DIED if died else FAIL_WALL
     elapsed = time.monotonic() - start
     print(_diagnose(hook_id, status_dir, reason, child_pid, elapsed), file=sys.stderr)
@@ -371,7 +392,10 @@ def _cleanup(status_dir: Path) -> None:
     """
     for pidfile in status_dir.glob("*.pid"):
         try:
-            if _child_is_running(pidfile):
+            pid = _recorded_pid(pidfile)
+            # None is residue, not evidence its child exited: never wipe while a
+            # sibling's state is unknown.
+            if pid is None or _child_is_running(pidfile):
                 return
         except (OSError, ValueError):
             return
@@ -395,9 +419,7 @@ def _child(rc_path: str, argv: list[str]) -> int:
         time.sleep(3)
         attempts.append(_run_gate(argv))
     final = attempts[-1]
-    tmp = Path(f"{rc_path}.tmp")
-    tmp.write_text(str(final.returncode))
-    tmp.replace(rc_path)
+    _publish(Path(rc_path), str(final.returncode))
     print(*[attempt.stdout for attempt in attempts], sep="")
     print(*[attempt.stderr for attempt in attempts], sep="", file=sys.stderr)
     return final.returncode
