@@ -75,8 +75,7 @@ async def test_sustained_oversize_admission_backs_off_not_hot_spins(monkeypatch)
         d = 0.0 if delay is None else delay
         delays.append(d)
         simulated["now"] += d
-        if d == 0.0:
-            await real_sleep(0)
+        await real_sleep(0)
         return None
 
     monkeypatch.setattr("crawlutron.orchestration.admission_stall.asyncio.sleep", clocked_sleep)
