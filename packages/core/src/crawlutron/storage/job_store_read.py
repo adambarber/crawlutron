@@ -16,6 +16,7 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import DepthRefused, ParseRefused, parse_stored_json
 from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.url_redaction import redact_urls_in_text
 
 from .job_store_collections import (
     FrontierEntry,
@@ -135,7 +136,7 @@ def normalize_job_state(job: CrawlJobState) -> CrawlJobState:
         except _PersistedNumericRefused:
             _logger.warning(
                 "persisted_numeric_corrupt",
-                extra={"field": "transient_retries", "url": url.raw},
+                extra={"field": "transient_retries", "url": redact_urls_in_text(url.raw)},
             )
             continue
         except (TypeError, ValueError):

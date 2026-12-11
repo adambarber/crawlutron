@@ -175,6 +175,26 @@ class TestNonFiniteRetries:
         assert normalized.transient_retries == {}
         assert _warnings(caplog) == expected_warnings
 
+    @pytest.mark.parametrize("corrupt", [float("inf"), True], ids=["non-finite", "bool"])
+    def test_the_second_normalizing_layer_redacts_every_payload_field(self, caplog, monkeypatch, corrupt):
+        """Every payload field is pinned: the field name AND the url's redacted form."""
+        secret = "https://example.test/child?token=SUPERSECRET"
+        job = CrawlJobState(
+            job_id="second-layer-payload", root_url=_ROOT, host_policy=UNRESTRICTED_HOST_POLICY
+        )
+        monkeypatch.setattr(
+            job,
+            "transient_retries",
+            {NormalizedUrl(secret, policy=UNRESTRICTED_HOST_POLICY): corrupt},
+        )
+
+        with caplog.at_level(logging.WARNING):
+            normalize_job_state(job)
+
+        payload = _record(caplog, "persisted_numeric_corrupt").__dict__
+        assert payload["field"] == "transient_retries"
+        assert payload["url"] == "https://example.test/child?token=[REDACTED]"
+
 
 class TestBoolRetries:
     @pytest.mark.parametrize("raw", ["true", "false"], ids=["true", "false"])
