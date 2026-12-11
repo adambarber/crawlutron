@@ -163,8 +163,8 @@ async def crawl_batches(
         allowed_jobs = await stages.start_runner(run, state, metrics)
         try:
             if not allowed_jobs and len(state.frontier) < frontier_before:
-                # Robots refusals spill terminal rows and shrink the frontier
-                # without a page: that is progress, not a stall.
+                # Any shrink without a page is progress: the working set drained
+                # (robots refusals, or a terminal dedupe disposition).
                 stall_guard.record_progress()
             if not allowed_jobs and stall_guard.stalled():
                 if run.spill is not None:

@@ -148,12 +148,12 @@ async def test_robots_filtered_passes_reset_the_stall_clock(monkeypatch):
         robots_disallowed=_refused_result,
         spill=spill,
     )
-    guard = AdmissionStallGuard(clock=clock, no_progress_seconds=0.3)
+    guard = AdmissionStallGuard(clock=clock, no_progress_seconds=0.1)
     stages = BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results)
     await crawl_batches(run, state, guard, asyncio.Event(), get_metrics(), 50, stages)
 
-    # Mutant: dropping the frontier-shrink progress capture turns the last two
-    # URLs into admission_stalled; the oversize pin stays green under that mutant.
+    # Mutant: dropping the frontier-shrink capture turns the last URLs into
+    # admission_stalled; 0.1 < one backoff, so the record/check swap reds too.
     assert sorted(spill.writes) == [0, 1, 2, 3, 4]
     assert {result.classification for result in spill.writes.values()} == {"robots_disallowed"}
 
