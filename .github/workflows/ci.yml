@@ -285,9 +285,14 @@ jobs:
           path: .test_durations
           if-no-files-found: error
           include-hidden-files: true
+      # The inventory is a diagnostic input for the coverage union step, not a gate:
+      # a shard red before collection notes the miss instead of redding twice.
+      - name: Note a missing collected test inventory
+        if: ${{ always() && matrix.shard == 1 && hashFiles('collected-ids.txt') == '' }}
+        run: echo "::warning::shard 1 wrote no collected-ids.txt; the coverage shard-union step refuses it by name"
       - name: Upload the collected test inventory
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() && matrix.shard == 1 }}
+        if: ${{ always() && matrix.shard == 1 && hashFiles('collected-ids.txt') != '' }}
         with:
           name: collected-ids
           path: collected-ids.txt
@@ -302,6 +307,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: [battery]
+    # A gate wherever it can write; on main it must still run after a battery
+    # failure, so a missing shard store reds by name instead of hiding in a skip.
+    if: ${{ always() && (needs.battery.result == 'success' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     permissions:
       contents: read
     steps:

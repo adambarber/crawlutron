@@ -6,6 +6,7 @@ shards is an overlap, an id in none is a gap, and both mean the split diverged.
 
 from __future__ import annotations
 
+import re
 import sys
 from collections import Counter
 from collections.abc import Mapping
@@ -34,12 +35,20 @@ def junit_identity(nodeid: str) -> str:
     return f"{classname}::{names[-1]}"
 
 
+# The only non-node-id lines pytest -q --collect-only writes: the closing summary.
+_SUMMARY = re.compile(r"^(?:no tests collected|\d+(?:/\d+)? tests? collected)")
+
+
 def read_collected(path: Path) -> Counter[str]:
-    """The collected inventory: one node id per line, the summary line ignored."""
-    lines = [line for line in read_file_text(path).splitlines() if "::" in line]
-    if not lines:
+    """The collected inventory: one node id per line, pytest's summary line recognized."""
+    lines = [line.strip() for line in read_file_text(path).splitlines() if line.strip()]
+    nodeids = [line for line in lines if not _SUMMARY.match(line)]
+    for line in nodeids:
+        if "::" not in line:
+            raise ValueError(f"{path}: not a collected node id: {line!r}")
+    if not nodeids:
         raise ValueError(f"{path}: no collected node ids")
-    return Counter(junit_identity(line) for line in lines)
+    return Counter(junit_identity(line) for line in nodeids)
 
 
 def read_junit(directory: Path) -> Counter[str]:
