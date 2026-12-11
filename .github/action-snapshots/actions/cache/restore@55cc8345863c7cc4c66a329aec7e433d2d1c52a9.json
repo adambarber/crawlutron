@@ -1,0 +1,34 @@
+{
+  "dependency": "actions/cache/restore",
+  "inputs": {
+    "enableCrossOsArchive": {
+      "default": "false",
+      "description": "An optional boolean when enabled, allows windows runners to restore caches that were saved on other platforms",
+      "required": false
+    },
+    "fail-on-cache-miss": {
+      "default": "false",
+      "description": "Fail the workflow if cache entry is not found",
+      "required": false
+    },
+    "key": {
+      "description": "An explicit key for restoring the cache",
+      "required": true
+    },
+    "lookup-only": {
+      "default": "false",
+      "description": "Check if a cache entry exists for the given input(s) (key, restore-keys) without downloading the cache",
+      "required": false
+    },
+    "path": {
+      "description": "A list of files, directories, and wildcard patterns to restore",
+      "required": true
+    },
+    "restore-keys": {
+      "description": "An ordered multiline string listing the prefix-matched keys, that are used for restoring stale cache if no cache hit occurred for key. Note `cache-hit` returns false in this case.",
+      "required": false
+    }
+  },
+  "manifest": "restore/action.yml",
+  "sha": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+}

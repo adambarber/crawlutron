@@ -8,11 +8,11 @@ from pathlib import Path
 
 from lxml import etree
 
+from scripts.junit_xml import parsed, testcases
 from utils.paths import REPO_ROOT, get_test_roots
 
 _INVARIANT_SEGMENT = "invariants"
 _BUCKETS = ("behavioral", "invariants")
-_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
 
 
 def _resolve(path: Path) -> Path:
@@ -76,8 +76,8 @@ def split(source: Path, destination: Path) -> tuple[int, int]:
     for bucket in _BUCKETS:
         (dest / bucket).mkdir(parents=True, exist_ok=True)
     for path in files:
-        root = etree.parse(str(path), _PARSER).getroot()
-        for case in root.iter("testcase"):
+        root = parsed(path)
+        for case in testcases(root):
             classname = case.get("classname", "")
             if not classname:
                 raise ValueError(f"{path.name}: testcase has no classname")

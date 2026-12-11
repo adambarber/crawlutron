@@ -56,6 +56,12 @@ def _quarantined(tmp_path: Path) -> Path:
         b"[1]",
         b'[["tests/a.py::test_one"]]',
         b'[["tests/a.py::test_one", "slow"]]',
+        b'{"tests/a.py::test_one": true}',
+        b'{"tests/a.py::test_one": NaN}',
+        b'{"tests/a.py::test_one": Infinity}',
+        b'{"tests/a.py::test_one": 1e999}',
+        b'{"tests/a.py::test_one": -1.0}',
+        b'[["tests/a.py::test_one", true]]',
     ],
     ids=[
         "truncated-mid-write",
@@ -66,6 +72,12 @@ def _quarantined(tmp_path: Path) -> Path:
         "malformed-legacy-list",
         "short-pair",
         "non-numeric-pair",
+        "boolean-duration",
+        "nan-duration",
+        "infinite-duration",
+        "overflow-duration",
+        "negative-duration",
+        "boolean-legacy-pair",
     ],
 )
 def test_an_unreadable_store_is_named_and_moved_aside(
@@ -163,3 +175,10 @@ def test_an_unnamed_durations_path_stays_quiet(tmp_path: Path, capsys: pytest.Ca
     _run(tmp_path, None, named=False)
     assert capsys.readouterr().err == ""
     assert read_file_text(_store(tmp_path)) == "{"
+
+
+def test_a_zero_duration_is_still_a_measurement(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A sub-millisecond test stores 0.0; refusing it would quarantine a healthy store."""
+    _run(tmp_path, b'{"tests/a.py::test_one": 0.0}')
+    assert capsys.readouterr().err == ""
+    assert _store(tmp_path).exists()

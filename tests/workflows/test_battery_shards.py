@@ -56,6 +56,7 @@ def _door_argv(tmp_path: Path, *, shard: str, splits: str, browser: bool) -> lis
         "BROWSER": "true" if browser else "false",
         "SHARD": shard,
         "SPLITS": splits,
+        "COLLECT_OUT": "",
     }
     script = str(step["run"]).replace("${{ github.job }}", "battery")
     completed = run_cmd(

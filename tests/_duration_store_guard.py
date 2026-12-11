@@ -7,6 +7,7 @@ the root conftest's hook runs first and quarantines anything it could not consum
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from collections.abc import Mapping, Sequence
@@ -19,16 +20,27 @@ from tests._walk_primitives import read_file_text
 VERDICT = "[pytest-split] degraded: the duration store is unreadable; sharding evenly"
 
 
+def _is_duration(value: object) -> bool:
+    """A measured duration: real, finite and non-negative.
+
+    json accepts NaN, Infinity and 1e999, and true is an int subclass that
+    would sort as 1s, so the shape check is the guard, not a formality.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value) and value >= 0
+
+
 def _is_usable(parsed: object) -> bool:
     """pytest-split reads a mapping, or a legacy list of pairs it converts to one."""
     if isinstance(parsed, Mapping):
-        return all(isinstance(value, (int, float)) for value in parsed.values())
+        return all(_is_duration(value) for value in parsed.values())
     if isinstance(parsed, Sequence) and not isinstance(parsed, (str, bytes)):
         return all(
             isinstance(pair, Sequence)
             and not isinstance(pair, (str, bytes))
             and len(pair) == 2
-            and isinstance(pair[1], (int, float))
+            and _is_duration(pair[1])
             for pair in parsed
         )
     return False
