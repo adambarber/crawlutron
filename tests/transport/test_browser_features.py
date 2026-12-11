@@ -7,6 +7,8 @@ Drives the renderer over a fake Playwright-compatible page, no mocks; no
 import base64
 from typing import cast
 
+import pytest
+
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.render_options import RenderOptions
 from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
@@ -164,6 +166,25 @@ class TestActionChain:
 
         # One failed action must not cost the page its later actions.
         assert ("hover", "#after") in page.calls
+
+    @pytest.mark.parametrize(
+        ("seconds", "expected_sleeps"),
+        [
+            pytest.param(10**400, [10.0], id="int-beyond-float-clamps-to-ceiling"),
+            pytest.param(float("inf"), [10.0], id="infinity-clamps-to-ceiling"),
+            pytest.param(float("-inf"), [], id="negative-infinity-floors-at-zero"),
+            pytest.param(float("nan"), [], id="nan-is-no-wait"),
+            pytest.param(2.5, [2.5], id="ordinary-value-stands"),
+        ],
+    )
+    async def test_a_wait_seconds_is_bounded_even_when_not_a_number(self, seconds, expected_sleeps):
+        """``min(nan, 10.0)`` is nan (the comparison is False, so it returns its first
+        argument) and 10**400 raises at ``float()``; a non-positive pause is skipped.
+        """
+        sleeps: list[float] = []
+        driver = BrowserDriver(sleep=lambda value: sleeps.append(value))
+        await driver.run_action_chain(FakePage(), [{"type": "wait_seconds", "seconds": seconds}])
+        assert sleeps == expected_sleeps
 
 
 class TestElementScreenshot:

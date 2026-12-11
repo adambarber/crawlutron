@@ -5,6 +5,7 @@ on the crawl path, payload is the caller's ``include_html`` via :func:`policy_wa
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from crawlutron.models.crawl_policy import CrawlPolicy
@@ -51,6 +52,22 @@ def _pick(
     return defaults.get(key)
 
 
+def _whole_knob(value: int | float | str, key: str) -> int:
+    """Truncate a caller knob to int after refusing a non-finite value by name.
+
+    ``int(inf)`` raises OverflowError and ``int(nan)`` an unnamed ValueError,
+    past every floor check, so the refusal lives here and names the key.
+    """
+    if isinstance(value, (float, str)):
+        try:
+            number = float(value)
+        except ValueError:
+            raise ValueError(f"{key} must be a number, got {value!r}") from None
+        if not math.isfinite(number):
+            raise ValueError(f"{key} must be a finite number, got {value!r}")
+    return int(value)
+
+
 def resolve_render_options(
     request_options: Mapping[str, JsonValue] | None,
     defaults: Mapping[str, JsonValue] | None = None,
@@ -67,20 +84,20 @@ def resolve_render_options(
     # operator/policy-owned and ceilinged by its own validators already.
     timeout = refuse_boolean_numeric(request.get("timeout_seconds"))
     if isinstance(timeout, (int, float, str)):
-        seconds = int(timeout)
+        seconds = _whole_knob(timeout, "timeout_seconds")
         if seconds < 1:
             raise ValueError(f"timeout_seconds must be >= 1, got {seconds}")
         kwargs["timeout_seconds"] = min(seconds, MAX_HTTP_TIMEOUT_SECONDS)
     elif isinstance(base_timeout := base.get("timeout_seconds"), (int, float, str)):
-        kwargs["timeout_seconds"] = int(base_timeout)
+        kwargs["timeout_seconds"] = _whole_knob(base_timeout, "timeout_seconds")
     retries = refuse_boolean_numeric(request.get("max_retries"))
     if isinstance(retries, (int, float, str)):
-        count = int(retries)
+        count = _whole_knob(retries, "max_retries")
         if count < 0:
             raise ValueError(f"max_retries must be >= 0, got {count}")
         kwargs["max_retries"] = min(count, MAX_RETRIES)
     elif isinstance(base_retries := base.get("max_retries"), (int, float, str)):
-        kwargs["max_retries"] = int(base_retries)
+        kwargs["max_retries"] = _whole_knob(base_retries, "max_retries")
     for key in ("respect_robots", "include_html", "include_text"):
         value = _pick(request, base, key)
         if value is not None:

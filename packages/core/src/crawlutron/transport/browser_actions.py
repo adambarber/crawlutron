@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, NamedTuple
 
-from crawlutron.transport.driver_config import ACTION_WAIT_MS, MAX_ACTION_WAIT_SECONDS
+from crawlutron.transport.driver_config import ACTION_WAIT_MS, bounded_seconds
 from crawlutron.vocabulary.browser import ACTIONS_REQUIRING_SELECTOR, BrowserAction
+from crawlutron.vocabulary.limits import MAX_ACTION_WAIT_SECONDS
 
 if TYPE_CHECKING:
     from crawlutron.transport.browser_driver import BrowserDriver
@@ -40,7 +41,7 @@ async def _wait_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAct
 
 
 async def _wait_seconds_verb(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:
-    await driver.sleep_between_steps(min(float(action.get("seconds", 1)), MAX_ACTION_WAIT_SECONDS))
+    await driver.sleep_between_steps(bounded_seconds(action.get("seconds", 1), MAX_ACTION_WAIT_SECONDS))
 
 
 async def _refuse_execute_js(driver: BrowserDriver, page: RenderPage, action: BrowserAction) -> None:

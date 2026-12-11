@@ -25,6 +25,10 @@ MAX_LAZY_SCROLL_DELAY_SECONDS: Final[float] = 5.0
 #: pooled renderer, not the caller's own budget.
 MAX_COOKIE_HARVEST_TIMEOUT_SECONDS: Final[float] = 5.0
 
+#: Server-side clamp for caller action waits: a hostile policy must not park a
+#: render (or the event loop) for an arbitrary time.
+MAX_ACTION_WAIT_SECONDS: Final[float] = 10.0
+
 # Discovered links returned per selected page.
 DEFAULT_MAX_DISCOVERED_LINKS: int = 100
 # Default page ceiling per crawl; 0 is the model's unbounded sentinel, so the

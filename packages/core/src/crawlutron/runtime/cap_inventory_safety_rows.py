@@ -164,7 +164,7 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "disk cache entry ceiling so the cache cannot grow without limit",
     ),
     CapRow(
-        "packages/core/src/crawlutron/transport/driver_config.py",
+        "packages/core/src/crawlutron/vocabulary/limits.py",
         "MAX_ACTION_WAIT_SECONDS",
         SAFETY,
         "per-action wait ceiling so a stuck page action cannot stall a render",
