@@ -264,7 +264,11 @@ def test_main_is_quiet_on_the_workflows_own_promise(
 def test_the_module_entry_point_exits_with_the_verdict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`python -m scripts.coverage_census` is the CI invocation: the guard must exit 0 on the promise."""
+    """`python -m scripts.coverage_census` is the CI invocation.
+
+    The promised data set must exit 0; the refusal verdict (exit 1) is pinned by
+    the sibling tests, not here.
+    """
     for name in _COMPLETE:
         (tmp_path / name).write_text("stub", encoding="utf-8")
     argv = [
