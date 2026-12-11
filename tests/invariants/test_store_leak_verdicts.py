@@ -10,11 +10,14 @@ import sqlite3
 import threading
 import weakref
 
+import pytest
+
 from tests._store_leak_hooks import LEAK_RECORD_KEY, aggregate_worker_records, leak_record
 from tests._store_leak_ledger import (
     _NO_OWNER,
     _REAL_CONNECT,
     TeardownVerdict,
+    _RecordedConnection,
     open_at_teardown,
     still_executing,
 )
@@ -266,3 +269,112 @@ def test_the_sweep_problem_joins_this_process_and_every_worker() -> None:
     assert worker is not None and "WORKER_NO_VERDICT" in worker
     both = _sweep_problem(TeardownVerdict(("site",), (), 0, 0), {"gw1": leak_record(None, tests_run=3)})
     assert both is not None and "site" in both and "gw1" in both
+
+
+def test_a_failed_cross_thread_close_is_never_recorded_as_closed(monkeypatch) -> None:
+    """F1: the record follows the close. A close sqlite refuses (wrong thread)
+    must leave the connection LIVE, or a hidden leak sweeps as CLOSED."""
+    from tests._store_leak_ledger import _tracking_connect
+
+    monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
+    opened: list[sqlite3.Connection] = []
+    ready, release = threading.Event(), threading.Event()
+
+    def opener() -> None:
+        opened.append(sqlite3.connect(":memory:"))
+        ready.set()
+        release.wait(timeout=10)
+        opened[0].close()
+
+    thread = threading.Thread(target=opener)
+    thread.start()
+    try:
+        assert ready.wait(timeout=10)
+        with pytest.raises(sqlite3.ProgrammingError):
+            opened[0].close()  # refused: a foreign thread may not close it
+        assert still_executing(opened[0]) is True, "a failed close was recorded as a close"
+    finally:
+        release.set()
+        thread.join()
+
+
+class _CountingConnection(_RecordedConnection):
+    """A tracked connection counting every probe that executes on it."""
+
+    executes = 0
+
+    def execute(self, *args, **kwargs):
+        type(self).executes += 1
+        return super().execute(*args, **kwargs)
+
+
+def test_a_cross_thread_probe_of_an_open_connection_runs_no_sql(monkeypatch) -> None:
+    """F6: a foreign-thread probe reads the record, never SQL that can block on
+    the opener's mutex (one battery hang, two 120s dumps on loaded hosts)."""
+    from tests._store_leak_ledger import _tracking_connect
+
+    monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
+    opened: list[sqlite3.Connection] = []
+    ready, release = threading.Event(), threading.Event()
+
+    def opener() -> None:
+        opened.append(sqlite3.connect(":memory:", factory=_CountingConnection))
+        ready.set()
+        release.wait(timeout=10)
+        opened[0].close()
+
+    _CountingConnection.executes = 0
+    thread = threading.Thread(target=opener)
+    thread.start()
+    try:
+        assert ready.wait(timeout=10)
+        assert still_executing(opened[0]) is True
+        assert _CountingConnection.executes == 0, "a cross-thread probe executed SQL on a foreign connection"
+    finally:
+        release.set()
+        thread.join()
+
+
+def test_a_leaked_threads_late_open_names_its_opener_not_the_running_test(monkeypatch) -> None:
+    """F7: attribution comes from the opener's frames. A parked thread of this
+    module opening while an innocent test runs must name this module, never it."""
+    import tests._store_leak_ledger as ledger_mod
+    from tests._store_leak_ledger import (
+        _LEDGER_LOCK,
+        _OWNERS,
+        _SESSION_LEDGER,
+        _SITES,
+        _STORE_REFS,
+        _tracking_connect,
+    )
+
+    monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
+    opened: list[sqlite3.Connection] = []
+    parked, release = threading.Event(), threading.Event()
+
+    def leaked_worker() -> None:
+        parked.set()
+        release.wait(timeout=10)
+        opened.append(sqlite3.connect(":memory:", check_same_thread=False))
+
+    thread = threading.Thread(target=leaked_worker)
+    thread.start()
+    try:
+        assert parked.wait(timeout=10)
+        ledger_mod._CURRENT_TEST = "tests.innocent::test_b"
+        release.set()
+        thread.join()
+        with _LEDGER_LOCK:
+            site = _SITES[id(opened[0])]
+        assert "tests.innocent" not in site, f"a leaked thread charged the innocent test: {site}"
+        assert "<- ?" not in site, f"the opener degraded to unattributed: {site}"
+        assert __name__ in site, f"the opener's own module was not named: {site}"
+    finally:
+        release.set()
+        thread.join()
+        ledger_mod._CURRENT_TEST = "?"
+        if opened:
+            opened[0].close()
+            with _LEDGER_LOCK:
+                for table in (_SESSION_LEDGER, _SITES, _OWNERS, _STORE_REFS):
+                    table.pop(id(opened[0]), None)

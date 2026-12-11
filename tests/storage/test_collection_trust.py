@@ -58,8 +58,8 @@ def _raw_connection_save(db, job_id):
     )
     conn.commit()
     conn.close()
-    # Closed on this (worker) thread: a cross-thread probe cannot verify the close,
-    # so the ledger entry is dropped rather than left to read as a leak.
+    # The close on this worker thread IS recorded (the tracked connection carries
+    # its own record); dropping the entry is belt-and-braces against id-recycling.
     _forget_connection(conn)
 
 

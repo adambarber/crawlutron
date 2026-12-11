@@ -19,7 +19,6 @@ _LEDGER: dict[int, sqlite3.Connection] = {}  # per-test: strong refs, anti-final
 _SESSION_LEDGER: dict[int, sqlite3.Connection] = {}  # whole session: the sweep's input
 _SITES: dict[int, str] = {}  # connection id -> open site (attribution)
 _OWNERS: dict[int, _Owner] = {}  # connection id -> structured owner (identity sweeps)
-_CLOSED: set[int] = set()  # connection ids whose own close() was recorded
 _STORE_REFS: dict[int, weakref.ref[object]] = {}  # connection id -> owning store, weakly
 _CURRENT_TEST: str = "?"  # the running test's nodeid, set by the conftest fixture
 _REAL_CONNECT = sqlite3.connect
@@ -38,19 +37,45 @@ _APP_FACTORY_OWNER = _Owner("tests._app_factory", "service_app")
 
 
 def _open_site() -> str:
-    """The opening site as display text: innermost production frame <- innermost tests frame."""
+    """The opening site as display text: production frame <- innermost tests frame.
+
+    The running nodeid is named only when it agrees with the opener's frames, so a
+    leaked thread's late open never charges the innocent test that is running (#584).
+    """
     frame: FrameType | None = sys._getframe()
     caller = connector = "?"
+    caller_module = ""
     while frame is not None:
         module = str(frame.f_globals.get("__name__", ""))
         if module != __name__:
             if module.split(".")[0] == "tests":
                 if caller == "?":
                     caller = f"{module}:{frame.f_code.co_name}"
+                    caller_module = module
             elif connector == "?" and "/crawlutron/" in frame.f_code.co_filename:
                 connector = f"{frame.f_code.co_filename.split('/crawlutron/')[-1]}:{frame.f_lineno}"
         frame = frame.f_back
+    if not _names_the_opener(caller_module):
+        return f"{connector} <- {caller}"
     return f"{connector} <- {caller} [{_CURRENT_TEST}]"
+
+
+def _names_the_opener(caller_module: str) -> bool:
+    """Whether the running test may be named beside this opener.
+
+    Only the opener's own thread is reliable: a foreign thread (a leaked one)
+    has its own frames, and the process-global running nodeid is another test's.
+    """
+    if _CURRENT_TEST == "?":
+        return False
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    if not caller_module:
+        return True
+    if caller_module.rsplit(".", 1)[-1].startswith("_"):
+        return True  # support machinery: the running test is the best attribution
+    running_module = _CURRENT_TEST.split("::")[0].removesuffix(".py").replace("/", ".")
+    return caller_module == running_module
 
 
 def _open_owner() -> _Owner:
@@ -83,22 +108,27 @@ def _owning_store() -> weakref.ref[object] | None:
     return None
 
 
-class _RecordedCloseConnection(sqlite3.Connection):
-    """A connection whose close is recorded, so a cross-thread sweep can trust it.
+class _RecordedConnection(sqlite3.Connection):
+    """A tracked connection carrying its own record: opener thread and close state.
 
-    A close on the opening thread is invisible to a probe from any other.
+    The record lives on the object, so it dies with it: no id-keyed table whose
+    cleanup every pop site must remember (a recycled id can never inherit it).
     """
 
+    opener_thread: int = -1
+    recorded_closed: bool = False
+
     def close(self) -> None:
-        with _LEDGER_LOCK:
-            _CLOSED.add(id(self))
         super().close()
+        self.recorded_closed = True
 
 
 def _tracking_connect(*args, **kwargs):
-    if threading.current_thread() is not threading.main_thread() and len(args) < 6:
-        kwargs.setdefault("factory", _RecordedCloseConnection)
+    if len(args) < 6:
+        kwargs.setdefault("factory", _RecordedConnection)
     conn = _REAL_CONNECT(*args, **kwargs)
+    if isinstance(conn, _RecordedConnection):
+        conn.opener_thread = threading.get_ident()
     site = _open_site()
     owner = _open_owner()
     store_ref = _owning_store()
@@ -117,16 +147,18 @@ def _tracking_connect(*args, **kwargs):
 def still_executing(conn: sqlite3.Connection) -> bool:
     """True while ``conn`` can still run a statement, i.e. it was never closed.
 
-    Only a message naming a close proves one; a cross-thread refusal cannot decide.
+    The object's record answers first; a probe from a thread that is not the
+    opener reads live without SQL, which could block on the opener's mutex.
     """
+    if getattr(conn, "recorded_closed", False):
+        return False
+    opener = getattr(conn, "opener_thread", -1)
+    if opener != -1 and opener != threading.get_ident():
+        return True
     try:
         conn.execute("SELECT 1")
     except sqlite3.ProgrammingError as exc:
-        if "closed" in str(exc):
-            return False
-        with _LEDGER_LOCK:
-            recorded_close = id(conn) in _CLOSED
-        return not recorded_close
+        return "closed" not in str(exc)
     return True
 
 
@@ -227,15 +259,23 @@ def close_app_factory_connections() -> None:
     outlives its object and would keep the sweep's input dishonest.
     """
     with _LEDGER_LOCK:
-        for cid, conn in list(_SESSION_LEDGER.items()):
-            if _OWNERS.get(cid, _NO_OWNER) != _APP_FACTORY_OWNER:
-                continue
-            if still_executing(conn):
+        entries = [
+            (cid, conn)
+            for cid, conn in _SESSION_LEDGER.items()
+            if _OWNERS.get(cid, _NO_OWNER) == _APP_FACTORY_OWNER
+        ]
+    for cid, conn in entries:
+        if still_executing(conn):
+            try:
                 conn.close()
+            except sqlite3.ProgrammingError:
+                # A cross-thread refusal: the connection is still a leak. Keep it
+                # tracked so the verdict buckets it RED, and never abort the hook.
+                continue
+        with _LEDGER_LOCK:
             _SESSION_LEDGER.pop(cid, None)
             _SITES.pop(cid, None)
             _OWNERS.pop(cid, None)
-            _CLOSED.discard(cid)
             _STORE_REFS.pop(cid, None)
 
 

@@ -143,7 +143,6 @@ def _seed_ledger(conn: sqlite3.Connection, owner, store_ref=None) -> None:
 def _forget_connection(conn: sqlite3.Connection) -> None:
     """Drop every ledger record of ``conn``: a closed connection leaves no trace."""
     from tests._store_leak_ledger import (
-        _CLOSED,
         _LEDGER_LOCK,
         _OWNERS,
         _SESSION_LEDGER,
@@ -156,7 +155,6 @@ def _forget_connection(conn: sqlite3.Connection) -> None:
         _SITES.pop(id(conn), None)
         _OWNERS.pop(id(conn), None)
         _STORE_REFS.pop(id(conn), None)
-        _CLOSED.discard(id(conn))
 
 
 @contextmanager

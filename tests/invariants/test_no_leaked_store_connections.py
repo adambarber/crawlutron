@@ -21,6 +21,7 @@ from tests._store_leak_ledger import (
     _tracking_connect,
     live_ledgered_sites,
     live_sites_among,
+    open_at_teardown,
     still_executing,
 )
 from tests._store_leak_session import _isolated_session_ledger, _seed_ledger
@@ -170,6 +171,44 @@ def test_the_sweep_forgets_a_tracked_connection_already_closed() -> None:
         close_app_factory_connections()
         with _LEDGER_LOCK:
             assert id(conn) not in _SESSION_LEDGER
+
+
+def test_the_sweep_buckets_a_cross_thread_connection_red_without_aborting() -> None:
+    """F5: the sweep's own close cannot abort the hook chain. A cross-thread
+    refusal leaves the connection tracked, so the verdict buckets it RED."""
+    import threading
+
+    from tests._store_leak_ledger import (
+        _APP_FACTORY_OWNER,
+        _OWNERS,
+        _STORE_REFS,
+        close_app_factory_connections,
+    )
+
+    opened: list[sqlite3.Connection] = []
+    ready, release = threading.Event(), threading.Event()
+
+    def opener() -> None:
+        opened.append(sqlite3.connect(":memory:"))
+        ready.set()
+        release.wait(timeout=10)
+        opened[0].close()
+
+    thread = threading.Thread(target=opener)
+    thread.start()
+    try:
+        assert ready.wait(timeout=10)
+        with _isolated_session_ledger():
+            _seed_ledger(opened[0], _APP_FACTORY_OWNER)
+            close_app_factory_connections()  # must not raise from this thread
+            verdict = open_at_teardown()
+            assert verdict.red, f"the cross-thread connection was not bucketed red: {verdict}"
+    finally:
+        release.set()
+        thread.join()
+        with _LEDGER_LOCK:
+            for table in (_SESSION_LEDGER, _SITES, _OWNERS, _STORE_REFS):
+                table.pop(id(opened[0]), None)
 
 
 def test_the_live_scan_never_reports_a_closed_entry() -> None:
