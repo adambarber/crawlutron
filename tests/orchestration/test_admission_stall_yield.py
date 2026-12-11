@@ -20,7 +20,7 @@ from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from tests._admission_runs import minimum_admission_run
 from tests._recursive_harnesses import _allowed_url as _allows
 from tests._recursive_harnesses import drive_recursive_crawl, make_crawl_task
-from tests._result_builders import engine_result
+from tests._result_builders import Spill, engine_result
 
 
 class _ZeroGate(ResourceGate):
@@ -118,6 +118,96 @@ async def test_zero_admission_pass_yields_instead_of_hot_spinning(monkeypatch):
     stages = BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results)
     await crawl_batches(run, state, guard, asyncio.Event(), get_metrics(), 50, stages)
     assert delays, f"the empty pass never yielded to the loop: {delays}"
+
+
+async def test_robots_filtered_passes_reset_the_stall_clock(monkeypatch):
+    """A robots-filtered pass drains the frontier without a page: it is progress.
+
+    Robots refusals spill terminal rows and never touch ``page_count``, so a
+    page-count-only clock trips the stall bound and mislabels the rest stalled.
+    """
+    simulated = {"now": 0.0}
+
+    def clock() -> float:
+        return simulated["now"]
+
+    real_sleep = asyncio.sleep
+
+    async def clocked_sleep(delay=None):
+        simulated["now"] += 0.0 if delay is None else delay
+        await real_sleep(0)
+
+    monkeypatch.setattr("crawlutron.orchestration.admission_stall.asyncio.sleep", clocked_sleep)
+    jobs = [make_crawl_task(index, "a") for index in range(5)]
+    base_run, state, _ = minimum_admission_run(jobs, http_quota=1, browser_quota=0)
+    spill = Spill()
+    run = replace(
+        base_run,
+        respect_robots=True,
+        robots_allows=_refuse_all,
+        robots_disallowed=_refused_result,
+        spill=spill,
+    )
+    guard = AdmissionStallGuard(clock=clock, no_progress_seconds=0.3)
+    stages = BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results)
+    await crawl_batches(run, state, guard, asyncio.Event(), get_metrics(), 50, stages)
+
+    # Mutant: dropping the frontier-shrink progress capture turns the last two
+    # URLs into admission_stalled; the oversize pin stays green under that mutant.
+    assert sorted(spill.writes) == [0, 1, 2, 3, 4]
+    assert {result.classification for result in spill.writes.values()} == {"robots_disallowed"}
+
+
+async def test_zero_take_pass_without_frontier_shrink_still_stalls(monkeypatch):
+    """The shrink signal must not disarm the genuine stall: no shrink, no progress.
+
+    With the clock advancing on the empty-pass backoff, an untouched frontier
+    reaches the bound and every remaining URL fails as admission_stalled.
+    """
+    simulated = {"now": 0.0}
+
+    def clock() -> float:
+        return simulated["now"]
+
+    real_sleep = asyncio.sleep
+
+    async def clocked_sleep(delay=None):
+        simulated["now"] += 0.0 if delay is None else delay
+        await real_sleep(0)
+
+    monkeypatch.setattr("crawlutron.orchestration.admission_stall.asyncio.sleep", clocked_sleep)
+    jobs = [make_crawl_task(index, "a") for index in range(2)]
+    base_run, state, _ = minimum_admission_run(jobs, http_quota=1, browser_quota=0)
+    spill = Spill()
+    run = replace(base_run, spill=spill)
+    guard = AdmissionStallGuard(clock=clock, no_progress_seconds=0.3)
+
+    async def zero_take(_run, _state, _metrics):
+        return []
+
+    async def unreachable_crawl(_run, _allowed):
+        raise AssertionError("crawl_batch must not run on a zero-take pass")
+
+    async def unreachable_commit(_run, _state, _allowed, _results):
+        raise AssertionError("commit_batch must not run on a zero-take pass")
+
+    await asyncio.wait_for(
+        crawl_batches(
+            run,
+            state,
+            guard,
+            asyncio.Event(),
+            get_metrics(),
+            50,
+            BatchStages(zero_take, unreachable_crawl, unreachable_commit),
+        ),
+        timeout=2.0,
+    )
+
+    # Mutant: recording progress on every empty pass never returns; wait_for is
+    # the bound, and the terminal rows prove the genuine stall still fires.
+    assert sorted(spill.writes) == [0, 1]
+    assert {result.classification for result in spill.writes.values()} == {"admission_stalled"}
 
 
 async def test_saturated_admission_makes_floor_progress_and_terminates() -> None:

@@ -159,8 +159,13 @@ async def crawl_batches(
         if shutdown_event.is_set():
             return
         page_count_before = state.page_count
+        frontier_before = len(state.frontier)
         allowed_jobs = await stages.start_runner(run, state, metrics)
         try:
+            if not allowed_jobs and len(state.frontier) < frontier_before:
+                # Robots refusals spill terminal rows and shrink the frontier
+                # without a page: that is progress, not a stall.
+                stall_guard.record_progress()
             if not allowed_jobs and stall_guard.stalled():
                 if run.spill is not None:
                     await fail_remaining_frontier(run, state.frontier)
