@@ -5,9 +5,14 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Protocol, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from crawlutron.runtime.logging_config import failure_extra
+from crawlutron.transport.scheduler_delivery import (
+    ScheduledJob,
+    SchedulerResult,
+    deliver_verdicts,
+)
 from crawlutron.transport.scheduler_domain_state import DomainGate, DomainState
 from crawlutron.transport.scheduler_exceptions import CircuitBreakerOpen
 from crawlutron.transport.scheduler_pacing import (
@@ -17,7 +22,7 @@ from crawlutron.transport.scheduler_pacing import (
     jittered_delay,
     sleep_out,
 )
-from crawlutron.vocabulary.taxonomy import DOMAIN_HEALTH_BY_STATUS, ResultStatus
+from crawlutron.vocabulary.taxonomy import DOMAIN_HEALTH_BY_STATUS
 
 if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
@@ -29,41 +34,7 @@ logger = logging.getLogger(__name__)
 _STRATEGY_PIN_TTL_SECONDS = 300.0
 
 
-class ScheduledJob(Protocol):
-    """The structural contract ``DomainScheduler.run`` depends on: the crawl and
-    render pipelines submit different job shapes, and the reporting URL is
-    deliberately not a member. Members are read-only properties."""
-
-    @property
-    def index(self) -> int:
-        """Submission order; the key the caller aligns results against."""
-        ...
-
-    @property
-    def domain(self) -> str:
-        """Registrable domain pacing/breakers are scoped to."""
-        ...
-
-
 _Job = TypeVar("_Job", bound=ScheduledJob)
-
-
-class SchedulerResult(Protocol):
-    """What the domain scheduler reads off a worker's result: ``.status`` and
-    ``.elapsed_ms``. A protocol keeps ``run`` generic, and ``elapsed_ms`` is
-    declared so a shape without it isn't silently skipped."""
-
-    @property
-    def status(self) -> ResultStatus:
-        """Terminal status of this job's attempt."""
-        ...
-
-    @property
-    def elapsed_ms(self) -> int:
-        """Milliseconds this attempt took, or 0 when nothing observed it."""
-        ...
-
-
 _Result = TypeVar("_Result", bound=SchedulerResult)
 # The worker is parameterized on the job it accepts; the alias uses a bound
 # TypeVar because mypy cannot solve a contravariant one from a bare alias.
@@ -111,24 +82,6 @@ async def _skip_if_breaker_open[Job: ScheduledJob, Result: SchedulerResult](
         await deliver(job.index, failed_result(job, skip))
         return True
     return False
-
-
-def _escaped_verdict[Job: ScheduledJob, Result: SchedulerResult](
-    job: Job,
-    outcome: object,
-    failed_result: Callable[[Job, Exception], Result],
-) -> Result:
-    """The verdict for a job whose ``run_one`` raised instead of delivering.
-    An interruption belongs to the caller -- classified it reads as a transient
-    ``network_error`` and re-queues forever -- so it propagates unchanged.
-    """
-    if isinstance(outcome, Exception):
-        return failed_result(job, outcome)
-    if isinstance(outcome, BaseException):
-        raise outcome
-    # Unreachable: ``run_one`` either delivers a result or raises, so an
-    # undelivered job always carries its own raise; None means the two disagree.
-    raise AssertionError(f"job {job.index} neither delivered a result nor raised")
 
 
 class DomainScheduler:
@@ -353,6 +306,9 @@ class DomainScheduler:
         # with on_result set they spill per-job and never accumulate here.
         results: dict[int, _Result] = {}
         delivered: set[int] = set()  # indices that already reached their channel
+        # A sink's non-Exception escape is the caller's, not a page verdict: it is
+        # held here so every sibling envelope still delivers, then re-raised (#2098).
+        escaped: list[BaseException] = []
 
         # on_result and the mapping are exclusive channels; a sink failure is never a verdict.
         async def deliver(index: int, result: _Result) -> None:
@@ -364,6 +320,8 @@ class DomainScheduler:
                 await on_result(index, result)
             except Exception as error:
                 _log_result_failure(error, index, result)
+            except BaseException as error:
+                escaped.append(error)
 
         async def run_one(job: _Job) -> None:
             """Drive one job to a delivered result; returns None or raises."""
@@ -375,10 +333,7 @@ class DomainScheduler:
 
         # return_exceptions=True: one job's failure must not cancel the others.
         outcomes = await asyncio.gather(*(run_one(job) for job in jobs), return_exceptions=True)
-        for job, outcome in zip(jobs, outcomes, strict=True):
-            if job.index in delivered:
-                continue
-            await deliver(job.index, _escaped_verdict(job, outcome, failed_result))
+        await deliver_verdicts(jobs, list(outcomes), deliver, delivered, failed_result, escaped)
         return None if on_result is not None else results
 
     def _reserve_fire(self, domain: str) -> float:
