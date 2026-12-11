@@ -171,6 +171,7 @@ graph LR
     models_crawl_result --> models_discovered_link
     models_crawl_result --> models_json_value
     models_crawl_result --> models_literal_checked
+    models_crawl_result --> models_numeric_knob
     models_crawl_result --> models_page_metadata
     models_crawl_result --> models_taxonomy
     models_crawl_result --> vocabulary_taxonomy
