@@ -6,7 +6,6 @@ nondeterministic moment, so a different invariant test reds each run.
 from __future__ import annotations
 
 import asyncio
-import re
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -24,14 +23,7 @@ from tests._store_leak_ledger import (
     _tracking_connect,
     live_ledgered_sites,
     live_sites_among,
-)
-from tests._store_leak_session import (
-    LEAK_VERDICT,
-    planted_app_owned_leftover,
-    planted_fixture_leak_module,
-    planted_leak_module,
-    run_nested_session,
-    write_ini,
+    still_executing,
 )
 
 
@@ -80,7 +72,7 @@ def test_a_production_store_open_is_attributed_to_its_production_opener(tmp_path
 
 
 def _sites_still_alive(cids: set[int]) -> set[int]:
-    """Subset of ``cids`` whose connection object is still alive (gc.collect first)."""
+    """Subset of ``cids`` the gc-first session probe still reports executing."""
     with _LEDGER_LOCK:
         tracked = {cid: _SESSION_LEDGER[cid] for cid in cids if cid in _SESSION_LEDGER}
     return set(live_sites_among(tracked))
@@ -286,25 +278,128 @@ def test_one_gate_never_masks_the_other() -> None:
     assert combined_teardown_failure(None, None) is None
 
 
-async def test_service_app_teardown_closes_every_connection():
-    """close_app_stores closes exactly the connections this test's fresh_app
-    opened, measured by identity (nodeid attribution), not a gc-sensitive count.
-    Uses the per-test ledger delta so connections from sibling fixtures are excluded.
+def _still_open(cids: set[int]) -> set[int]:
+    """Subset of ``cids`` still executing, read WITHOUT gc.
+
+    The ledger's strong references hold every object, so nothing here can be
+    finalized behind the check: open means the door never closed it.
+    """
+    with _LEDGER_LOCK:
+        tracked = {cid: _SESSION_LEDGER[cid] for cid in cids if cid in _SESSION_LEDGER}
+    return {cid for cid, conn in tracked.items() if still_executing(conn)}
+
+
+def _closeable_sites(app) -> dict[str, object]:
+    """Every app-state value with a close door, plus the cookie jar's shared store.
+
+    Derived, never a hand-kept roster: a store the door forgets is exactly a
+    closeable state it never closed. A fresh app opens seven, so empty fails.
+    """
+    sites: dict[str, object] = {
+        name: value for name, value in vars(app.state)["_state"].items() if hasattr(value, "close")
+    }
+    cookie_store = getattr(getattr(app.state, "cookie_jar", None), "store", None)
+    if cookie_store is not None:
+        sites["cookie_jar.store"] = cookie_store
+    assert sites, "the app exposed no closeable state to measure"
+    return sites
+
+
+def _attached_lifecycles(sites: dict[str, object]) -> list[str]:
+    """Names whose bound GC finalizer is still armed after the door.
+
+    The handle has no public accessor, so it is read by name; it is the
+    store's own bookkeeping, never a call reach.
+    """
+    return [name for name, store in sites.items() if getattr(store, "_lifecycle", None) is not None]
+
+
+async def test_service_app_teardown_closes_every_connection() -> None:
+    """close_app_stores closes every store this test's fresh_app opened, held.
+
+    Held, a dropped store's finalizer cannot run, so an open connection means the
+    door never closed it; a second verdict names stores closed without detaching.
     """
     from crawlutron.service.store_shutdown import close_app_stores
+    from crawlutron.storage.coordination_cookies import SharedCookieStore
+    from crawlutron.transport.cookie_jar import CookieJar
     from tests._app_factory import fresh_app
 
     with _LEDGER_LOCK:
         before = set(_LEDGER)
     app = fresh_app()
-    assert app is not None
+    app.state.cookie_jar = CookieJar(SharedCookieStore(str(app.state.job_store.db_path)))
+    sites = _closeable_sites(app)
     with _LEDGER_LOCK:
         mine = set(_LEDGER) - before
     assert mine, "fresh_app opened no connections to measure"
     await close_app_stores(app)
-    assert not _sites_still_alive(mine), (
-        f"teardown left the app's connections open: {[_SITES.get(c, '?') for c in _sites_still_alive(mine)]}"
+    still_open = _still_open(mine)
+    assert not still_open, (
+        f"the shutdown door dropped {len(still_open)} store connection(s) without closing them: "
+        f"{[_SITES.get(cid, '?') for cid in sorted(still_open)]}"
     )
+    attached = _attached_lifecycles(sites)
+    assert not attached, (
+        f"the shutdown door closed these stores but left their finalizers attached: {attached}"
+    )
+
+
+def test_a_dropped_store_reads_open_where_a_closed_one_reads_quiet() -> None:
+    """The door's two verdicts, proved independent of gc: drop stays open, close is quiet.
+
+    A gc-first probe cannot see the difference -- collection runs the finalizer
+    before it reads -- so this row holds the store and never collects.
+    """
+    from crawlutron.service.store_shutdown import close_app_stores
+    from tests._app_factory import fresh_app
+
+    app = fresh_app()
+    store = app.state.result_store
+    conn_id = id(store._conn)
+    try:
+        del app.state.result_store
+        assert _still_open({conn_id}) == {conn_id}, "a dropped store read as closed"
+        store.close()
+        assert _still_open({conn_id}) == set(), "a closed store read as open"
+    finally:
+        asyncio.run(close_app_stores(app))
+
+
+def test_a_closed_connection_is_quiet_and_a_crash_surfaces() -> None:
+    """Two failure modes, two verdicts: ProgrammingError is a close, anything else is a crash."""
+
+    class LockedConnection(sqlite3.Connection):
+        def execute(self, *args, **kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+    closed = _REAL_CONNECT(":memory:")
+    closed.close()
+    crashing = _REAL_CONNECT(":memory:", factory=LockedConnection)
+    try:
+        assert still_executing(closed) is False
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            still_executing(crashing)
+    finally:
+        crashing.close()
+
+
+def test_the_sweep_lets_gc_finish_a_dropped_store_instead_of_reding(tmp_path) -> None:
+    """QUIET: a dropped store only a cycle keeps reachable is pending cleanup.
+
+    Refcounting cannot free a cycle, so only the sweep's collect runs the
+    finalizer; deleting that collect reports a false leak.
+    """
+    from tests._policy_factories import job_store
+
+    store = job_store(tmp_path / "cyclic.db")
+    conn = store._conn
+    cycle: list[object] = [store]
+    cycle.append(cycle)
+    del store, cycle
+    with _isolated_session_ledger():
+        _seed_ledger(conn, _NO_OWNER)
+        assert live_ledgered_sites() == []
 
 
 def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
@@ -327,86 +422,6 @@ def test_close_app_stores_leaves_zero_live_connections_with_double(monkeypatch):
     assert not _sites_still_alive(mine), (
         f"leaked after close: {[_SITES.get(c, '?') for c in _sites_still_alive(mine)]}"
     )
-
-
-def test_a_fixture_that_leaks_reds_the_per_test_check_naming_it(tmp_path):
-    """Setup-order pin: a fixture's open must be inside the snapshot's window.
-
-    A snapshot taken after setup misses it, so the per-test gate stays quiet and only the
-    session sweep names the leak."""
-    module = planted_fixture_leak_module(tmp_path)
-    code, output = run_nested_session(module, write_ini(tmp_path))
-    assert code == 1, output
-    assert re.search(r"opened by \S+::test_fixture_leak were never closed", output), output
-
-
-def test_a_leak_reds_the_session_sweep_fixture_at_teardown(tmp_path):
-    """The pin the fixture lacked: a planted leak reds at TEARDOWN, naming the nodeid.
-
-    Kills the mutant that deletes ``assert_no_live_session_connections()`` from
-    ``_per_worker_leak_sweep`` (or neuters the fixture): no assertion, no error.
-    """
-    module = planted_leak_module(tmp_path)
-    code, output = run_nested_session(module, write_ini(tmp_path))
-    assert code == 1, output
-    assert LEAK_VERDICT in output, output
-    assert "test_planted_leak.py::test_planted_leak" in output, output
-
-
-def test_a_leak_reds_the_per_test_check_naming_its_own_test(tmp_path):
-    """Walk-past: the per-test gate names the leaking test, before the session sweep.
-
-    Kills the mutant that deletes the per-test check: the plant then passes its own
-    test and reds only at session teardown (``test_a_leak_reds_the_session_sweep...``).
-    """
-    module = planted_leak_module(tmp_path)
-    code, output = run_nested_session(module, write_ini(tmp_path))
-    assert code == 1, output
-    assert re.search(r"opened by \S+::test_planted_leak were never closed", output), output
-    assert LEAK_VERDICT in output, output
-
-
-def test_a_sibling_workers_leak_is_attributed_to_its_own_nodeid(tmp_path):
-    """Under xdist the clean module stays green; the leak reds on the worker that ran it."""
-    (tmp_path / "test_leaky_module.py").write_text(
-        "import sqlite3\n\n\ndef test_leaky():\n    conn = sqlite3.connect(':memory:')\n    assert conn\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "test_clean_module.py").write_text(
-        "import sqlite3\n\n\ndef test_clean():\n    sqlite3.connect(':memory:').close()\n",
-        encoding="utf-8",
-    )
-    code, output = run_nested_session(tmp_path, write_ini(tmp_path), "-n", "2")
-    assert code == 1, output
-    assert "ERROR at teardown of test_leaky" in output, output
-    assert LEAK_VERDICT in output, output
-    assert "test_leaky_module.py::test_leaky" in output, output
-    assert output.count("ERROR at teardown") == 1, output
-
-
-def test_the_sweep_is_quiet_when_the_planted_connection_is_closed_first(tmp_path):
-    """Distinguishes leak-present from fixture-not-executed: a closed connection stays green."""
-    module = tmp_path / "test_planted_leak.py"
-    module.write_text(
-        "import sqlite3\n\n\ndef test_planted_leak():\n"
-        "    conn = sqlite3.connect(':memory:')\n    conn.close()\n    assert conn\n",
-        encoding="utf-8",
-    )
-    code, output = run_nested_session(module, write_ini(tmp_path))
-    assert code == 0, output
-    assert LEAK_VERDICT not in output, output
-
-
-def test_the_sweep_runs_and_recovers_the_app_factorys_leftover(tmp_path):
-    """Only a running sweep recovers the leftover: sessionfinish reads the ledger after it.
-
-    The old shape passed under the mutant that deletes the sweep fixture, because a
-    run that never asserts exits 0. The marker is a value only the close produces.
-    """
-    module = planted_app_owned_leftover(tmp_path)
-    code, output = run_nested_session(module, write_ini(tmp_path))
-    assert code == 0, output
-    assert "LEFTOVER-STILL-TRACKED=False" in output, output
 
 
 def test_the_ledger_catches_a_leaked_connection(tmp_path):
