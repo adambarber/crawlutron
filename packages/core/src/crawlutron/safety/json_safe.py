@@ -97,12 +97,14 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
     return payload
 
 
-def parse_stored_json(text: str) -> JsonValue:
-    """A stored JSON column: the shared numeric hook, and depth as a refusal.
+def parse_stored_json(text: object) -> JsonValue:
+    """A stored JSON column: the numeric hook, depth as a refusal, str only.
 
-    Nothing at the write edge enforces the stored shape, so the door's own
-    depth bound refuses a nested document before the parser's stack can decide.
+    Nothing at the write edge enforces the stored shape, so the door refuses a
+    nested document before the parser's stack decides, and a BLOB by its type.
     """
+    if not isinstance(text, str):
+        raise ParseRefused("JSON input must be str, not bytes")
     if _json_depth(text) > _MAX_STORED_JSON_DEPTH:
         raise DepthRefused(f"stored JSON depth exceeds {_MAX_STORED_JSON_DEPTH}")
     try:

@@ -460,3 +460,10 @@ class TestStoredJsonDoor:
 
     def test_an_ordinary_document_round_trips(self):
         assert parse_stored_json('{"a": [1, {"b": null}]}') == {"a": [1, {"b": None}]}
+
+    @pytest.mark.parametrize("raw", [b'{"a": 1}', b"\xff"], ids=["json-bytes", "blob"])
+    def test_a_non_str_column_value_is_refused_not_a_type_error(self, raw):
+        """SQLite hands a BLOB column back as bytes, and the depth walk iterates ints:
+        the door must refuse the type by name, never raise TypeError out of the walk."""
+        with pytest.raises(ParseRefused):
+            parse_stored_json(raw)

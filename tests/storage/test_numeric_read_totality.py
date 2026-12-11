@@ -129,6 +129,18 @@ class TestStoredJsonDoor:
         }
         assert reasons == {"unrepresentable number"}
 
+    def test_a_blob_in_a_text_column_reads_as_its_default(self, store_and_job, caplog):
+        """SQLite returns a BLOB as bytes whatever the column declares; the depth walk
+        iterates ints, so the door's type guard is what keeps the load from crashing."""
+        store, job = store_and_job
+        _update_row(store, job.job_id, "stats", b"\xff")
+
+        with caplog.at_level(logging.WARNING):
+            loaded = store.load(job.job_id)
+
+        assert loaded is not None and loaded.stats == _DEFAULT_STATS
+        assert _record(caplog, "job_store_column_corrupt").__dict__["column"] == "stats"
+
     def test_invalid_json_in_a_column_reads_as_its_default(self, store_and_job, caplog):
         store, job = store_and_job
         _write_stats(store, job.job_id, "{not json")
