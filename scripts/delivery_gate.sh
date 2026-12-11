@@ -11,6 +11,7 @@ fi
 
 "$PY" - "$REPO" <<'PYEOF'
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -19,6 +20,8 @@ from collections import Counter
 LIMIT = 1000
 #: How many main commits the owner identity is derived from.
 OWNER_HISTORY = 50
+#: Steady-state local-only work branches: the active writer's and the landing candidate.
+LOCAL_ONLY_DEFAULT = 2
 
 repo = sys.argv[1]
 
@@ -144,6 +147,96 @@ def foreign_authors(owner: str) -> list[str]:
     return [row for row in rows if row.split("\t")[1] != owner]
 
 
+def git_verdict(*args: str) -> bool:
+    """True when a yes/no git query exits 0; ancestry is a verdict, never a failure."""
+    return subprocess.run(("git", *args), cwd=repo, capture_output=True, text=True).returncode == 0
+
+
+def merge_commit_oid(pr: dict[str, object]) -> str | None:
+    """The squash commit gh reported for a merged PR, or None when it cannot be verified."""
+    commit = pr.get("mergeCommit")
+    if isinstance(commit, dict):
+        oid = commit.get("oid")
+        if isinstance(oid, str) and oid:
+            return oid
+    return None
+
+
+def content_on_main(tip: str) -> bool:
+    """Best-effort: the branch's changes are already on origin/main.
+
+    Ancestry sees fast-forward and merge landings; a squash rewrites the tip, so the
+    fallback computes the branch's merge tree and compares it to main's tree.
+    """
+    if git_verdict("merge-base", "--is-ancestor", tip, "origin/main"):
+        return True
+    merged = subprocess.run(
+        ("git", "merge-tree", "--write-tree", "origin/main", tip),
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    if merged.returncode != 0:
+        return False
+    return merged.stdout.splitlines()[0].strip() == sh("git", "rev-parse", "origin/main^{tree}")
+
+
+def local_heads() -> dict[str, str]:
+    """Local work/* branch tips, read through for-each-ref so packed refs are seen."""
+    rows = sh("git", "for-each-ref", "--format=%(objectname)%09%(refname)", "refs/heads/work/")
+    tips: dict[str, str] = {}
+    for row in rows.splitlines():
+        oid, _, ref = row.partition("\t")
+        name = ref.removeprefix("refs/heads/")
+        if oid and name.startswith("work/"):
+            tips[name] = oid
+    return tips
+
+
+def local_cap() -> int:
+    """The local-only allowance; an unreadable override is refused, never defaulted away."""
+    raw = os.environ.get("DELIVERY_GATE_LOCAL_ONLY_ALLOWED", "").strip()
+    if not raw:
+        return LOCAL_ONLY_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise Unverifiable(f"DELIVERY_GATE_LOCAL_ONLY_ALLOWED={raw!r} is not an integer") from exc
+    if value < 0:
+        raise Unverifiable(f"DELIVERY_GATE_LOCAL_ONLY_ALLOWED={raw!r} is negative")
+    return value
+
+
+def classify_local(branch: str, tip: str, history: list[dict[str, object]]) -> tuple[str, bool]:
+    """One local-only row and whether it is lost work; the parent adjudicates live writers."""
+    prs = [pr for pr in history if pr.get("headRefName") == branch]
+    opened = [pr for pr in prs if pr.get("state") == "OPEN"]
+    if opened:
+        return (
+            f"IN-FLIGHT {branch} (local-only) — PR #{opened[0].get('number')} is open; "
+            "a live writer is indistinguishable here",
+            False,
+        )
+    merged = [pr for pr in prs if pr.get("state") == "MERGED"]
+    if merged:
+        number = merged[0].get("number")
+        commit = merge_commit_oid(merged[0])
+        if commit is None:
+            return f"SQUASH-UNVERIFIED {branch} (local-only) — PR #{number} merged with no mergeCommit", False
+        if git_verdict("merge-base", "--is-ancestor", commit, "origin/main"):
+            return f"SQUASH-LANDED {branch} (local-only) — PR #{number} merged at {commit[:9]}", False
+        return (
+            f"SQUASH-UNVERIFIED {branch} (local-only) — PR #{number} merged at {commit[:9]}, "
+            "not on origin/main (stale ref?)",
+            False,
+        )
+    if prs:
+        return f"ABANDONED {branch} (local-only) — PR #{prs[0].get('number')} closed unmerged", False
+    if content_on_main(tip):
+        return f"LANDED-DIVERGED {branch} (local-only) — content on main, no PR", False
+    return f"TRUE-ORPHAN {branch} (local-only) — unpushed, no PR, content absent from main", True
+
+
 try:
     heads = {
         line.split("refs/heads/", 1)[1]
@@ -228,6 +321,31 @@ covered = {pr["headRefName"] for pr in history}
 orphans = sorted(b for b in remote if b not in covered)
 abandoned = sorted(b for b in remote if b in closed)
 
+# --- local-only census: the branches the remote sweep above can never see ---
+try:
+    local_tips = local_heads()
+except Unverifiable as exc:
+    print(f"delivery-gate: FAILED — cannot read local work branches in {repo}: {exc}")
+    raise SystemExit(1) from exc
+try:
+    cap = local_cap()
+except Unverifiable as exc:
+    print(f"delivery-gate: FAILED — cannot read the local-only allowance: {exc}")
+    raise SystemExit(2) from exc
+local_only = sorted(branch for branch in local_tips if branch not in heads)
+local_rows: list[str] = []
+true_orphans: list[str] = []
+try:
+    for branch in local_only:
+        row, lost = classify_local(branch, local_tips[branch], history)
+        local_rows.append(row)
+        if lost:
+            true_orphans.append(branch)
+except Unverifiable as exc:
+    print(f"delivery-gate: FAILED — cannot classify local work branches in {repo}: {exc}")
+    raise SystemExit(1) from exc
+over_cap = len(local_only) > cap
+
 print(
     f"delivery-gate: {len(remote)} pushed work branches · {len(open_prs)} open PRs · "
     f"{len(orphans)} orphaned · {len(abandoned)} abandoned · "
@@ -255,7 +373,16 @@ for pr in unresolved:
         f"  CI-UNVERIFIED #{pr['number']} — {pr['headRefName']}: zero checks and mergeability "
         f"{pr.get('mergeable')!r}"
     )
+for row in local_rows:
+    print(f"  {row}")
+if over_cap:
+    print(
+        f"delivery-gate: LOCAL-ONLY {len(local_only)} local work branches exceed the cap {cap}: "
+        f"{', '.join(local_only)}"
+    )
+else:
+    print(f"delivery-gate: local-only {len(local_only)}/{cap} allowed: {', '.join(local_only) or 'none'}")
 # A mergeable PR with no CI is a proven hole; a conflicted one is a rebase away, so it is
 # reported rather than fatal and cannot drown the hole signal.
-raise SystemExit(1 if orphans or holes or foreign else 0)
+raise SystemExit(1 if orphans or holes or foreign or true_orphans or over_cap else 0)
 PYEOF
