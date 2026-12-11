@@ -18,6 +18,7 @@ from typing import TextIO
 import pytest
 
 from tests._duration_store_guard import pytest_configure as pytest_configure
+from tests._shard_selection import pytest_collection_modifyitems as pytest_collection_modifyitems
 from tests._walk_primitives import member_import_names, prepend_member_roots
 from tests.chokepoint_paths import REPO_ROOT
 
