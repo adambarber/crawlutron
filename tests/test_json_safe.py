@@ -460,4 +460,3 @@ class TestStoredJsonDoor:
 
     def test_an_ordinary_document_round_trips(self):
         assert parse_stored_json('{"a": [1, {"b": null}]}') == {"a": [1, {"b": None}]}
->>>>>>> 37438fecc (fix(storage): totalize stored depth and bool retries (#2136))
