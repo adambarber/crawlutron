@@ -164,13 +164,20 @@ class FrontierQueue(list[FrontierEntry]):
         super().__delitem__(index)
         self._bump(order=True)
 
-    def discard_logged(self, entries: Iterable[FrontierEntry], /) -> None:
+    def discard_logged(
+        self, entries: Iterable[FrontierEntry], /, *, removed: Iterable[FrontierEntry]
+    ) -> None:
         """Remove entries the persist deletes anyway: the one order-free deletion.
 
-        Only a caller that logged every removal and re-covered ``frontier_mark``
-        may use it; any other deletion moves ``order`` through ``__delitem__``.
+        ``removed`` is the logged batch, equal to ``entries`` and each present; the
+        identity doors move ``order``, so the log is this deletion's proof.
         """
         doomed = Counter(entries)
+        if doomed != Counter(removed):
+            raise ValueError("the discarded batch and the logged removals disagree")
+        missing = [entry for entry in doomed if entry not in self]
+        if missing:
+            raise ValueError(f"a logged removal is not in the queue: {missing[0]!r}")
         kept: list[FrontierEntry] = []
         for entry in self:
             if doomed[entry]:

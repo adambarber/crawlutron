@@ -6,6 +6,7 @@ of them -- and the one order-free door exists only for the runner's logged pops.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import cast
 
 import pytest
@@ -181,8 +182,8 @@ def test_a_delitem_then_appends_is_not_hidden_by_the_saved_identity(store):
 def test_a_logged_pop_keeps_the_tail_delta_for_the_next_admitted_batch(store, monkeypatch):
     """Kills the mutant that makes the prefix-discard door bump order.
 
-    The pop batch is logged, so the persist appends only the new tail instead
-    of resyncing the whole queue.
+    The reload equality proves the kept tail is what persisted, not only that
+    no resync was counted.
     """
     job = store.create(_ROOT, CrawlPolicy())
     seed_frontier(job, [_entry(f"p{i}") for i in range(10)])
@@ -193,9 +194,11 @@ def test_a_logged_pop_keeps_the_tail_delta_for_the_next_admitted_batch(store, mo
 
     pop_frontier(loaded)
     loaded.frontier.extend([_entry("x1"), _entry("x2")])
+    live = list(loaded.frontier)
     store.save(loaded)
 
     assert resyncs == [], "a logged pop lost the tail delta and resynced the queue"
+    assert loaded_job(store, job.job_id).frontier == live, "the kept tail is not what persisted"
 
 
 def _first_save_digest_cost(tmp_path, count: int) -> int:
@@ -272,7 +275,7 @@ def test_the_logged_discard_is_the_one_order_free_deletion():
     queue = FrontierQueue([_A, _B, _C])
     before = queue.order
 
-    queue.discard_logged([_B])
+    queue.discard_logged([_B], removed=[_B])
 
     assert queue == [_A, _C]
     assert queue.order == before
@@ -283,9 +286,39 @@ def test_the_logged_discard_removes_one_occurrence_per_named_entry():
     """Kills a set-based implementation: a repeated entry is removed once."""
     queue = FrontierQueue([_A, _A, _B])
 
-    queue.discard_logged([_A])
+    queue.discard_logged([_A], removed=[_A])
 
     assert queue == [_A, _B]
+
+
+def test_the_logged_discard_cannot_run_without_naming_the_removed_batch():
+    """The log is the contract: the batch is required, so nothing discards unlogged."""
+    queue = FrontierQueue([_A, _B])
+    discard: Callable[..., None] = queue.discard_logged  # widened: the missing batch is the subject
+
+    with pytest.raises(TypeError, match="removed"):
+        discard([_B])
+
+    assert queue == [_A, _B]
+
+
+def test_the_logged_discard_refuses_a_batch_the_log_does_not_name():
+    queue = FrontierQueue([_A, _B])
+    before = (queue.version, queue.order, list(queue))
+
+    with pytest.raises(ValueError, match="disagree"):
+        queue.discard_logged([_B], removed=[_A])
+
+    assert (queue.version, queue.order, list(queue)) == before
+
+
+def test_the_logged_discard_refuses_a_logged_entry_the_queue_cannot_supply():
+    queue = FrontierQueue([_A])
+
+    with pytest.raises(ValueError, match="not in the queue"):
+        queue.discard_logged([_B], removed=[_B])
+
+    assert queue == [_A]
 
 
 def test_deleting_from_an_empty_queue_moves_nothing():
@@ -335,3 +368,17 @@ def test_the_logged_discard_still_works_on_an_untracked_list():
 
     assert job.frontier == [_B]
     assert job.frontier_mark == 1
+
+
+def test_a_refused_logged_discard_logs_nothing_and_keeps_the_mark():
+    """The log and the mark follow a removal that happened, never precede it."""
+    job = CrawlJobState(job_id="refused", policy=CrawlPolicy())
+    job.frontier = [_A, _B]
+    job.frontier_mark = 2
+
+    with pytest.raises(ValueError, match="not in the queue"):
+        job.discard_logged_frontier([_C], mark=0)
+
+    assert job.frontier_removed == []
+    assert job.frontier_mark == 2
+    assert job.frontier == [_A, _B]

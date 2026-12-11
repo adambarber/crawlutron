@@ -159,13 +159,13 @@ class CrawlJobState:
         while ``order`` holds; ``mark`` is what the live prefix still covers.
         """
         removed = list(entries)
-        self.frontier_removed.extend(entry.url for entry in removed)
-        self.frontier_mark = mark
         if isinstance(self.frontier, FrontierQueue):
-            self.frontier.discard_logged(removed)
+            self.frontier.discard_logged(removed, removed=removed)
         else:
             for entry in removed:
                 self.frontier.remove(entry)
+        self.frontier_removed.extend(entry.url for entry in removed)
+        self.frontier_mark = mark
 
     @classmethod
     def from_json(cls, data: CrawlJobRow, *, host_policy: HostPolicy, tier: PolicyTier) -> CrawlJobState:
