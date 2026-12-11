@@ -238,18 +238,21 @@ class MetricsStore:
         return self._counters
 
     async def bind_counters(self, counters: CoordinationCounters) -> None:
-        """Attach shared storage mid-life, carrying over any local counters unconditionally."""
-        if self._counters is not None:
-            self._counters = counters
-            with self._write_lock:
-                self._known_series.clear()
-            return
+        """Attach shared storage mid-life: carry local counters over, retire the displaced store."""
         with self._write_lock:
-            carried = self._local
+            previous = self._counters
+            if previous is None:
+                carried = self._local
+                self._local = {}
+            else:
+                carried = {}
             self._counters = counters
             self._known_series.clear()
-            self._local = {}
-        if carried:
+        if previous is not None:
+            await previous.aflush()
+            if self._counters is not previous:
+                previous.close()
+        elif carried:
             await counters.a_add_many(carried)
 
     def reset(self) -> None:
