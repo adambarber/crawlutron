@@ -227,19 +227,6 @@ def pytest_sessionfinish(session, exitstatus):  # args unused; hook signature
         logging.getLogger(__name__).debug("final flush unavailable")
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _per_worker_leak_sweep(request):
-    """Per-worker leak sweep: every process verifies its own ledger at teardown
-    and publishes the verdict for the master's aggregate (#1110)."""
-    yield
-    close_module_app_stores()
-    from tests._store_leak_hooks import _SWEEP_VERDICT
-    from tests._store_leak_ledger import open_at_teardown
-
-    verdict = open_at_teardown()
-    request.config.stash[_SWEEP_VERDICT] = verdict
-
-
 @pytest.fixture(autouse=True)
 def clamp_pbkdf2_iterations(request, monkeypatch):
     """Hold caller-key hashing at a 1_000-iteration work factor in tests.

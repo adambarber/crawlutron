@@ -23,7 +23,6 @@ from tests._store_leak_ledger import (
 
 _BEFORE = pytest.StashKey[dict[int, sqlite3.Connection]]()
 _TESTS_RUN = pytest.StashKey[int]()
-_SWEEP_VERDICT = pytest.StashKey[TeardownVerdict]()
 _WORKER_RECORDS: dict[str, object] = {}
 LEAK_RECORD_KEY = "leak_sweep"
 
@@ -103,13 +102,20 @@ def _sweep_problem(verdict: TeardownVerdict | None, worker_records: Mapping[str,
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):
-    """Publish this process's record FIRST, then fail the run on any leak problem.
+    """Sweep after every session fixture finalizer, publish, then fail on a problem.
 
     A raised verdict would abort the xdist hookwrapper that sends workeroutput.
     """
     config = session.config
-    verdict = config.stash.get(_SWEEP_VERDICT, None)
-    record = leak_record(verdict, config.stash.get(_TESTS_RUN, 0))
+    tests_run = config.stash.get(_TESTS_RUN, 0)
+    verdict = None
+    if tests_run:
+        from tests._store_leak_ledger import open_at_teardown
+        from tests.conftest import close_module_app_stores
+
+        close_module_app_stores()
+        verdict = open_at_teardown()
+    record = leak_record(verdict, tests_run)
     workeroutput = getattr(config, "workeroutput", None)
     if workeroutput is not None:
         workeroutput[LEAK_RECORD_KEY] = record

@@ -6,6 +6,7 @@ are shown wired end to end; the ledger units live beside their door.
 
 from __future__ import annotations
 
+import os
 import re
 
 from tests._store_leak_session import (
@@ -16,6 +17,7 @@ from tests._store_leak_session import (
     planted_fixture_leak_module,
     planted_held_store_module,
     planted_leak_module,
+    planted_session_fixture,
     planted_sweepless_session,
     run_nested_session,
     write_ini,
@@ -153,3 +155,22 @@ def test_a_dropped_worker_record_reds_the_master_as_no_verdict(tmp_path):
     code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
     assert code == 1, output
     assert "WORKER_NO_VERDICT" in output, output
+
+
+def test_a_session_fixture_torn_down_after_the_sweep_is_not_a_leak(tmp_path):
+    """The sweep reads the ledger after every session fixture finalizer.
+
+    Kills the definition-ordered fixture shape: it tore down before a holding fixture.
+    """
+    module = tmp_path / "test_clean.py"
+    module.write_text("def test_clean():\n    assert True\n", encoding="utf-8")
+    plugin_dir = planted_session_fixture(tmp_path)
+    pythonpath = f"{plugin_dir}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"
+    code, output = run_nested_session(
+        module,
+        write_ini(tmp_path),
+        env={"PYTHONPATH": pythonpath},
+        plugins=("held_connection_plugin",),
+    )
+    assert code == 0, output
+    assert LEAK_VERDICT not in output, output

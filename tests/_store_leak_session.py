@@ -48,7 +48,10 @@ _FIXTURE_LEAK = (
 )
 
 _LEFTOVER_CONFTEST = (
+    "import pytest\n\n"
+    "@pytest.hookimpl(hookwrapper=True)\n"
     "def pytest_sessionfinish(session, exitstatus):\n"
+    "    yield\n"
     "    import test_app_owned_leftover\n"
     "    from tests._store_leak_ledger import _SESSION_LEDGER\n\n"
     "    tracked = id(test_app_owned_leftover._LEFTOVER) in _SESSION_LEDGER\n"
@@ -95,6 +98,28 @@ _EXIT_WITH_HELD_STORE = (
     "    _STORE = job_store(tempfile.mkdtemp() + '/held.db')\n"
     "    pytest.exit('planted early exit')\n"
 )
+
+
+_HELD_CONNECTION_PLUGIN = (
+    "import sqlite3\n\n"
+    "import pytest\n\n"
+    "from tests._store_leak_ledger import _NO_OWNER\n"
+    "from tests._store_leak_session import _seed_ledger\n\n\n"
+    "@pytest.fixture(scope='session', autouse=True)\n"
+    "def planted_holder():\n"
+    "    conn = sqlite3.connect(':memory:')\n"
+    "    _seed_ledger(conn, _NO_OWNER)\n"
+    "    yield\n"
+    "    conn.close()\n"
+)
+
+
+def planted_session_fixture(directory: pathlib.Path) -> pathlib.Path:
+    """A plugin loaded before the suite conftest, holding one tracked connection."""
+    plugin_dir = directory / "plant"
+    plugin_dir.mkdir()
+    (plugin_dir / "held_connection_plugin.py").write_text(_HELD_CONNECTION_PLUGIN, encoding="utf-8")
+    return plugin_dir
 
 
 def write_ini(directory: pathlib.Path) -> pathlib.Path:
@@ -158,27 +183,27 @@ def _isolated_session_ledger() -> Generator[None, None, None]:
             _STORE_REFS.update(saved_store_refs)
 
 
-def run_nested_session(module: pathlib.Path, ini: pathlib.Path, *extra: str) -> tuple[int, str]:
+def run_nested_session(
+    module: pathlib.Path,
+    ini: pathlib.Path,
+    *extra: str,
+    env: dict[str, str] | None = None,
+    plugins: tuple[str, ...] = (),
+) -> tuple[int, str]:
     """Run ``module`` in a fresh pytest session that loads the real suite conftest."""
+    import os
+
     from tests._subprocess_helpers import run_cmd
 
+    argv = [sys.executable, "-m", "pytest", str(module)]
+    for name in plugins:
+        argv.extend(("-p", name))
+    argv.extend(("-p", "tests.conftest", "-c", str(ini), "-p", "no:cacheprovider", *extra, "-q"))
     proc = run_cmd(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            str(module),
-            "-p",
-            "tests.conftest",
-            "-c",
-            str(ini),
-            "-p",
-            "no:cacheprovider",
-            *extra,
-            "-q",
-        ],
+        argv,
         cwd=REPO_ROOT,
         capture=True,
+        env={**os.environ, **env} if env else None,
     )
     return proc.returncode, proc.stdout + proc.stderr
 
@@ -263,6 +288,7 @@ __all__ = [
     "planted_fixture_leak_module",
     "planted_held_store_module",
     "planted_leak_module",
+    "planted_session_fixture",
     "planted_sweepless_session",
     "run_nested_session",
     "write_ini",
