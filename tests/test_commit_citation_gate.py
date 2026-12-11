@@ -17,6 +17,9 @@ from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
 POLICY_PATH = "packages/core/src/crawlutron/models/crawl_policy.py"
+# The gate resolves the author from GIT_AUTHOR_EMAIL, then `git var GIT_AUTHOR_IDENT`;
+# the scratch repo must name this owner itself, never inherit the host's identity.
+SCRATCH_NAME, SCRATCH_EMAIL = "Adam Owner", "owner@crawlutron.dev"
 BREAKING = "feat(policy)!: drop the wire version\n\nCloses #561\n"
 
 UNCITED = "Fix the transport bug\n"
@@ -80,8 +83,10 @@ def policy_repo(tmp_path: Path) -> Path:
     git = require_executable(GIT)
     for args in (
         ("init", "-q"),
+        ("config", "user.name", SCRATCH_NAME),
+        ("config", "user.email", SCRATCH_EMAIL),
         ("add", POLICY_PATH),
-        ("-c", "user.name=Adam Owner", "-c", "user.email=owner@crawlutron.dev", "commit", "-qm", "base"),
+        ("commit", "-qm", "base"),
     ):
         completed = run_cmd([git, "-C", str(root), *args], env=git_env())
         assert completed.returncode == 0, completed.stderr
