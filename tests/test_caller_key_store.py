@@ -283,11 +283,15 @@ def test_verify_cost_one_pbkdf2_on_current_hit_two_on_previous_hit(tmp_path):
 
 async def test_async_rotate_twin_moves_current_to_previous(tmp_path):
     store = CallerKeyStore(tmp_path / "keys.db")
-    issued = await store.aissue_key("agent-a")
-    new_secret = await store.arotate_key(issued.key_id)
-    assert new_secret is not None
-    assert await store.averify_key(issued.secret) is not None
-    assert await store.averify_key(new_secret) is not None
+    try:
+        issued = await store.aissue_key("agent-a")
+        new_secret = await store.arotate_key(issued.key_id)
+        assert new_secret is not None
+        assert await store.averify_key(issued.secret) is not None
+        assert await store.averify_key(new_secret) is not None
+    finally:
+        # Same thread-pool race as the round-trip twin: close before teardown.
+        store.close()
 
 
 def _stalled_derivation(monkeypatch) -> tuple[threading.Event, threading.Event]:
