@@ -72,6 +72,6 @@ the wall for a child that was never spawned.
 
 The value had been declared a second time in `hardstand.toml` and spread into
 action `env` lists (#1956). That declaration made every `hardstand` command
-refuse to load, and it made one value have two owners. `tests/test_hardstand_wall.py`
-executes this door to prove the default and the override, and refuses the literal
-in `hardstand.toml`.
+refuse to load, and it made one value have two owners. Hardstand refuses such a
+declaration itself, so the repo carries no test for it: the system that owns
+the config is the proof, and a second owner fails at load, not in review.
