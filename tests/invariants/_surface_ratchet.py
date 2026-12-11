@@ -47,7 +47,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # behind it stays private, and RobotsMatcher stays public as the function's return type.
     "packages/core/src/crawlutron/transport/robots.py": (13, 4),
     "packages/core/src/crawlutron/safety/bounded_io.py": (4, 2),
-    "packages/core/src/crawlutron/transport/decompression.py": (5, 2),
+    # RAISED (5,2) -> (7,4) by #1672/#1024: decompress_body_off_loop is the awaited
+    # CPU door and undecodable_codings is the header-consumption predicate.
+    "packages/core/src/crawlutron/transport/decompression.py": (7, 4),
     "packages/core/src/crawlutron/admission/credentials.py": (3, 3),
     # #1136: policy_wants_markdown is the markdown opt-in reader, mirroring
     # policy_wants_html; it raises the declared surface by one symbol.
@@ -339,7 +341,9 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/coordination_cookies.py": (3, 1),  # #1531: CookiePersistenceRefused
     "packages/core/src/crawlutron/storage/coordination_counters.py": (1, 1),
     "packages/core/src/crawlutron/storage/coordination_sync_slots.py": (1, 1),
-    "packages/core/src/crawlutron/storage/coordination_store.py": (4, 2),
+    # RAISED (4,2) -> (5,3) by #1672: store_executor is the public door db_write
+    # routes through, so store work never rides the default asyncio pool.
+    "packages/core/src/crawlutron/storage/coordination_store.py": (5, 3),
     # #1777: read_closed_as, the closed-store read door a teardown probe uses.
     # #2136: stored_number is the one door for an untyped SQLite scalar column.
     "packages/core/src/crawlutron/storage/safe_db.py": (18, 12),  # #1043 + read_txn_depth

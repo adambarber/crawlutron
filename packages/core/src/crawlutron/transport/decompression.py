@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import zlib
 from typing import Protocol, cast
 
@@ -33,6 +34,8 @@ __all__ = [
     "DecompressionTooLargeError",
     "decompress_bounded",
     "decompress_body",
+    "decompress_body_off_loop",
+    "undecodable_codings",
 ]
 
 
@@ -111,6 +114,29 @@ def _decode_one(body: bytes | bytearray | memoryview, coding: str, max_output_by
     )
 
 
+def _declared_codings(content_encoding: str) -> list[str]:
+    """The coding layers a header declares: lowercased, blanks and identity dropped."""
+    codings = [part.strip() for part in content_encoding.lower().split(",")]
+    return [coding for coding in codings if coding and coding != "identity"]
+
+
+def _decoding_applies(content_encoding: str) -> bool:
+    """Whether this module can decode every declared coding (nothing declared is a no)."""
+    codings = _declared_codings(content_encoding)
+    return bool(codings) and all(coding in DECODABLE_ENCODINGS for coding in codings)
+
+
+def undecodable_codings(content_encoding: str) -> tuple[str, ...]:
+    """The declared codings this module cannot decode, in header order.
+
+    A caller that keeps the header after a passthrough uses this to refuse; an
+    empty tuple means the header was either absent, identity-only, or consumed.
+    """
+    return tuple(
+        coding for coding in _declared_codings(content_encoding) if coding not in DECODABLE_ENCODINGS
+    )
+
+
 def decompress_body(
     body: bytes | bytearray | memoryview,
     content_encoding: str,
@@ -121,16 +147,33 @@ def decompress_body(
     keyword (no call site can expand attacker bytes uncapped) applied to every
     layer; an unreadable header passes the body through unchanged.
     """
-    codings = [part.strip() for part in content_encoding.lower().split(",")]
-    codings = [coding for coding in codings if coding and coding != "identity"]
-    if not codings or not set(codings) <= DECODABLE_ENCODINGS:
+    if not _decoding_applies(content_encoding):
         return _passthrough(body)
+    codings = _declared_codings(content_encoding)
     decoded: bytes | bytearray | memoryview = body
     remaining = max_output_bytes
     for coding in reversed(codings):
         decoded = _decode_one(decoded, coding, remaining)
         remaining -= len(decoded)
     return _passthrough(decoded)
+
+
+async def decompress_body_off_loop(
+    body: bytes | bytearray | memoryview,
+    content_encoding: str,
+    *,
+    max_output_bytes: int,
+) -> bytes:
+    """Decompress one body on a worker thread so its bounded CPU cost leaves the loop.
+
+    A header with nothing decodable is passed through inline: a worker hop for no
+    work is its own cost, and a hostile coding is refused by the caller, not here.
+    """
+    if not _decoding_applies(content_encoding):
+        # Nothing is decoded: the passthrough is the whole work, and routing it
+        # through the decoding door would name a blocking call that never runs.
+        return _passthrough(body)
+    return await asyncio.to_thread(decompress_body, body, content_encoding, max_output_bytes=max_output_bytes)
 
 
 def _brotli_stream(

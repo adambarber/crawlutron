@@ -19,7 +19,7 @@ from crawlutron.runtime.resource_budget import store_worker_count
 from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.sqlite_store import bind_conn_lifecycle, connect_store, process_lock, store_lock_key
 
-__all__ = ["CoordinationStore", "atwin"]
+__all__ = ["CoordinationStore", "atwin", "store_executor"]
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -30,6 +30,13 @@ _STORE_WORKERS = store_worker_count()
 _STORE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
     max_workers=_STORE_WORKERS, thread_name_prefix="coordination-store"
 )
+
+
+def store_executor() -> concurrent.futures.ThreadPoolExecutor:
+    """The dedicated store executor: store work never rides the default pool, where
+    it would queue behind decode, extraction and every other worker job.
+    """
+    return _STORE_EXECUTOR
 
 
 class CoordinationStore:

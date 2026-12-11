@@ -10,7 +10,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `admission-uses-no-concrete-time-or-sleep` | `packages/crawlutron-admit/src/crawlutron_admit/sensing/cgroup_sense.py` | skip (path-keyed) | reason at call site |
 | `admission-uses-no-concrete-time-or-sleep` | `packages/crawlutron-admit/src/crawlutron_admit/sensing/pressure_memory.py` | skip (path-keyed) | reason at call site |
 | `readiness-slots-go-through-the-gate` | `packages/core/src/crawlutron/service/main_helpers.py` | skip (path-keyed) | reason at call site |
-| `discovery-response` | `packages/core/src/crawlutron/transport/fetch_helpers.py` | skip (path-keyed) | reason at call site |
+| `discovery-response` | `packages/core/src/crawlutron/transport/discovery_fetch.py` | skip (path-keyed) | reason at call site |
 | `browser-doubles-import-only-through-the-door` | `tests/_browser_doubles.py` | skip (path-keyed) | reason at call site |
 | `staged-transport-doubles-import-only-through-the-door` | `tests/_fetcher_factories.py` | skip (path-keyed) | reason at call site |
 | `fetch-executors-reach-work-only-through-the-gate` | `packages/core/src/crawlutron/service/async_crawl_runner.py` | skip (path-keyed) | reason at call site |
@@ -32,7 +32,6 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `settings-only-at-or-above-service-layer` | `packages/core/src/crawlutron/transport/http.py` | skip (path-keyed) | reason at call site |
 | `settings-only-at-or-above-service-layer` | `packages/core/src/crawlutron/transport/http_response.py` | skip (path-keyed) | reason at call site |
 | `thread-pool-executor-only-in-pool` | `packages/core/src/crawlutron/storage/coordination_store.py` | skip (path-keyed) | reason at call site |
-| `thread-pool-executor-only-in-pool` | `packages/core/src/crawlutron/transport/document.py` | skip (path-keyed) | reason at call site |
 | `thread-pool-executor-only-in-pool` | `packages/core/src/crawlutron/transport/pinned_dns.py` | skip (path-keyed) | reason at call site |
 | `thread-pool-executor-only-in-pool` | `packages/rest/src/crawlutron_rest/main.py` | skip (path-keyed) | reason at call site |
 | `module-level-mutable-containers-register-process-state` | `packages/core/src/crawlutron/transport/robots.py` | skip (path-keyed) | reason at call site |
@@ -122,9 +121,9 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 ### ADMITTED_NARROWING entries
 | Rule | walked / claimed | kind | reason |
 | --- | --- | --- | --- |
-| `fetch-fakes-come-from-the-sanctioned-builder` | 1119 walked of 1120 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
-| `no-hand-rolled-error-envelopes` | 469 walked of 471 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
-| `storage-reads-funnel-through-the-read-door` | 430 walked of 462 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
-| `storage-writes-funnel-through-the-write-door` | 430 walked of 462 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
+| `fetch-fakes-come-from-the-sanctioned-builder` | 1120 walked of 1121 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
+| `no-hand-rolled-error-envelopes` | 470 walked of 472 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
+| `storage-reads-funnel-through-the-read-door` | 431 walked of 463 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
+| `storage-writes-funnel-through-the-write-door` | 431 walked of 463 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
 
 Detector-internal filename gates are not declarative on :class:`Rule` (they live inside detector call bodies), so they are not enumerated here.

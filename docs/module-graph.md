@@ -548,6 +548,7 @@ graph LR
     service_crawl_executor --> normalized_url
     service_effects --> runtime_pressure_sizing
     service_effects --> service_errors
+    service_effects --> storage_coordination_store
     service_error_rendering --> models_error_response
     service_error_rendering --> models_json_value
     service_error_rendering --> service_errors
@@ -1118,6 +1119,12 @@ graph LR
     transport_cookie_records --> transport_freshness
     transport_cookie_store --> safety_json_safe
     transport_decompression --> brotli
+    transport_discovery_fetch --> models_http_fetch_result
+    transport_discovery_fetch --> models_http_fetcher
+    transport_discovery_fetch --> transport_body_decode
+    transport_discovery_fetch --> transport_decompression
+    transport_discovery_fetch --> vocabulary_limits
+    transport_discovery_fetch --> normalized_url
     transport_document --> transport_extraction_offload
     transport_document --> transport_httpx_transport
     transport_document --> transport_pooled_clients
@@ -1145,13 +1152,11 @@ graph LR
     transport_extraction_offload --> runtime_resource_budget
     transport_extraction_offload --> crawlutron_extract
     transport_extraction_offload --> limits
-    transport_fetch_helpers --> models_http_fetch_result
     transport_fetch_helpers --> models_http_fetcher
     transport_fetch_helpers --> runtime_process_state
     transport_fetch_helpers --> safety_bounded_ttl
     transport_fetch_helpers --> safety_safe_regex
-    transport_fetch_helpers --> transport_body_decode
-    transport_fetch_helpers --> transport_decompression
+    transport_fetch_helpers --> transport_discovery_fetch
     transport_fetch_helpers --> vocabulary_limits
     transport_fetch_helpers --> task_scope
     transport_fetch_helpers --> host_policy
@@ -1313,6 +1318,7 @@ graph LR
     transport_results --> normalized_url
     transport_robots --> models_http_fetcher
     transport_robots --> safety_bounded_ttl
+    transport_robots --> transport_discovery_fetch
     transport_robots --> transport_fetch_helpers
     transport_robots --> transport_robots_parse
     transport_robots --> vocabulary_limits

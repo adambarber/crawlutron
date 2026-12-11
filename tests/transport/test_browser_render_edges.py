@@ -147,8 +147,8 @@ class TestWorkerExtractorErrorDegrades:
         assert cm.exits == 1, "the close never attempted the teardown"
         assert driver.browser is not None, "a raising teardown forgot the handle it never released"
 
-    def test_browser_renderer_pdf_text_extractor_error(self):
-        text = _bare_renderer().pdf_text_extractor(canonical("http://127.0.0.1:1/nonexistent.pdf"))
+    async def test_browser_renderer_pdf_text_extractor_error(self):
+        text = await _bare_renderer().pdf_text_extractor(canonical("http://127.0.0.1:1/nonexistent.pdf"))
         assert text == ""
 
     async def test_driver_capture_element_screenshots_error(self):
@@ -175,8 +175,17 @@ class TestWorkerExtractorErrorDegrades:
         await _bare_driver().flatten_shadow_dom(_page(evaluate=_record_then_fail))
         assert calls == ["evaluate"]
 
-    async def test_browser_renderer_extract_with_challenge_wait_timeout(self):
+    async def test_browser_renderer_extract_with_challenge_wait_timeout(self, monkeypatch):
         """Challenge never clears: the injected clock drives the poll loop, never escapes."""
+        import types
+
+        # The deadline reads the real clock, so a fake timeline must drive it too:
+        # an instant fake sleep would otherwise let the loop poll past the budget.
+        ticks = iter(range(10_000))
+        monkeypatch.setattr(
+            "crawlutron.transport.browser.time",
+            types.SimpleNamespace(monotonic=lambda: next(ticks) * 0.001),
+        )
         sleeps, record_sleep = _sleeps()
         renderer = _bare_renderer(sleep=record_sleep, challenge_wait_seconds=0.01)
         page = _ChallengePage(settle_on_poll=999)

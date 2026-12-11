@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, TypeVar, cast
 
 from crawlutron.service.errors import DomainError
+from crawlutron.storage.coordination_store import store_executor
 
 if TYPE_CHECKING:
     from crawlutron.storage.job_store import JobStore
@@ -188,7 +189,7 @@ class EffectContainer:
         semaphore = self._semaphore(EffectKind.DB_WRITE)
         await semaphore.acquire()
         try:
-            thread_future = asyncio.get_running_loop().run_in_executor(None, txn)
+            thread_future = asyncio.get_running_loop().run_in_executor(store_executor(), txn)
         except BaseException:
             semaphore.release()
             raise

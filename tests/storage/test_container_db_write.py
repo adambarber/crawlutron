@@ -129,3 +129,18 @@ def test_container_db_write_no_allow_on_loop_import() -> None:
     assert not hasattr(effects, "allow_on_loop")
     assert not hasattr(effects, "allow_on_loop_read")
     assert "allow_on_loop" not in job_store_mod.__dict__
+
+
+async def test_db_write_runs_on_the_store_executor() -> None:
+    """Mutant: back to ``run_in_executor(None, txn)`` -- store work on the default pool."""
+    container = EffectContainer()
+    names: list[str] = []
+
+    def txn() -> None:
+        names.append(threading.current_thread().name)
+
+    await container.db_write(txn, owner="test.executor", timeout_seconds=5.0)
+
+    assert names and names[0].startswith("coordination-store"), (
+        f"db_write ran on {names}, not the dedicated store executor"
+    )

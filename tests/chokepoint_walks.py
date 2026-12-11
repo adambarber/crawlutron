@@ -29,6 +29,7 @@ from tests._walk_primitives import (
     offender_at,
     parent_map,
     parsed_source,
+    read_file_text,
     trees_under,
 )
 from tests._walk_readers import (
@@ -67,6 +68,7 @@ from tests._walk_resolution import (
     calls_to_any,
     has_method_call,
     local_call_leaf_names,
+    module_name,
     named_calls_to_any,
     resolved_call_name,
     resolved_expr_name,
@@ -123,6 +125,7 @@ __all__ = [
     "local_call_leaf_names",
     "local_nodes",
     "local_subtree",
+    "module_name",
     "name_reads",
     "named_calls_to_any",
     "nodes_of",
@@ -135,6 +138,7 @@ __all__ = [
     "parsed_source",
     "plain_imports",
     "real_members",
+    "read_file_text",
     "resolved_call_name",
     "resolved_expr_name",
     "returns",

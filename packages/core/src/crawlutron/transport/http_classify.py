@@ -13,7 +13,13 @@ from crawlutron.models.request_profile_diagnostics import RequestProfileDiagnost
 from crawlutron.models.taxonomy import Classification
 from crawlutron.transport import body_decode
 from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync, is_document_body, run_job
-from crawlutron.transport.decompression import decompress_body as _decompress_body
+from crawlutron.transport.decompression import (
+    DecompressionError,
+    undecodable_codings,
+)
+from crawlutron.transport.decompression import (
+    decompress_body_off_loop as _decompress_body_off_loop,
+)
 from crawlutron.transport.http_response import ExtractedHttpContent, FetchedResponse, HttpStrategyContext
 from crawlutron.vocabulary.extraction import EXTRACTION_METHOD_HTTP_BODY, EXTRACTION_METHOD_HTTP_HTML
 
@@ -100,8 +106,14 @@ async def extract_http_phase(ctx: HttpStrategyContext, resp: FetchedResponse) ->
     attacker-controlled body never spends its CPU time on the event loop.
     """
     content_encoding = resp.headers.get("content-encoding", "")
+    if undecodable_codings(content_encoding):
+        # A coding this service cannot decode has no text to offer: refuse it
+        # instead of letting compressed bytes read as a rendered page.
+        raise DecompressionError("unsupported content-encoding")
     if content_encoding:
-        decompressed = _decompress_body(resp.body, content_encoding, max_output_bytes=ctx.max_content_length)
+        decompressed = await _decompress_body_off_loop(
+            resp.body, content_encoding, max_output_bytes=ctx.max_content_length
+        )
         strategy_decompression_failed = False
     else:
         decompressed = resp.body
