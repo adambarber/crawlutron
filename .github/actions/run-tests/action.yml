@@ -70,9 +70,10 @@ runs:
         set --
         suffix=""
         if [ -n "$SHARD" ]; then
-          # least_duration is the only order-independent algorithm: the default
-          # chunks the randomized collection order, so shards overlap and miss.
+          # least_duration is the only order-independent algorithm (the default
+          # chunks randomized order); the store is measured here, cached by CI.
           set -- --splits "$SPLITS" --group "$SHARD" --splitting-algorithm least_duration
+          set -- "$@" --store-durations
           suffix="-$SHARD"
         fi
         export COVERAGE_FILE=".coverage.${{ github.job }}$suffix"

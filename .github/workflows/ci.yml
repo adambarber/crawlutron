@@ -242,6 +242,18 @@ jobs:
           fetch-tags: false
           persist-credentials: false
       - uses: $/.github/actions/prepare
+      # The duration store is runtime truth: the battery run measures it and
+      # nothing in the tree mirrors it. pytest-split reads and writes its own
+      # default location (cwd/.test_durations), which is exactly this path at
+      # the workspace root -- one location, no --durations-path flag to drift.
+      # The key is per shard: four shards share this path, and a shared key
+      # would let the first finisher's store win for all of them.
+      - name: Restore and save the pytest duration store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test_durations
+          key: durations-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: durations-${{ matrix.shard }}-
       # #949: on a cold-cache runner the battery's first imports are compile
       # misses. Precompiling bytecode over the derived member src roots turns
       # them into .pyc hits (the S4 pattern) so the run starts warm.
