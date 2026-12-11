@@ -28,6 +28,10 @@ from crawlutron.models.http_fetcher import HttpFetcher
 from crawlutron.models.robots_diagnostics import RobotsDiagnostics
 from crawlutron.transport.body_decode import decode_body_off_loop
 from crawlutron.transport.classification import classify_error_code
+from crawlutron.transport.decompression import (
+    DecompressionError,
+    undecodable_codings,
+)
 from crawlutron.transport.decompression import decompress_body_off_loop as _decompress_body_off_loop
 from crawlutron.transport.fetch_helpers import admit_same_site_locs
 from crawlutron.transport.robots_parse import parse_robots_crawl_delay, parse_robots_sitemaps
@@ -180,9 +184,14 @@ async def _fetch_robots_text(
         robots_response = await asyncio.wait_for(robots_response, timeout=timeout_seconds)
     response: _HttpFetchResult = cast(_HttpFetchResult, robots_response)
     robots_headers = {key.lower(): value for key, value in response.headers.items()}
+    content_encoding = robots_headers.get("content-encoding", "")
+    if undecodable_codings(content_encoding):
+        # Refused by name: a coding this service cannot decode is not robots text,
+        # and parsing its bytes would invent directives out of garbage.
+        raise DecompressionError("unsupported content-encoding")
     body = await _decompress_body_off_loop(
         response.body,
-        robots_headers.get("content-encoding", ""),
+        content_encoding,
         max_output_bytes=DISCOVERY_BODY_MAX_BYTES,
     )
     return await decode_body_off_loop(body, robots_headers.get("content-type"))

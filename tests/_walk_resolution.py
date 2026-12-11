@@ -1,11 +1,13 @@
 """Callee and import resolution: names behind calls."""
 
 import ast
+import pathlib
 from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache
 
-from tests._walk_primitives import nodes_of
+from tests._walk_primitives import import_roots, nodes_of
 from tests._walk_readers import assignment_targets, call_nodes, local_calls
+from tests.chokepoint_paths import relative_posix
 
 
 def _call_leaf_name(call: ast.Call) -> str:
@@ -193,8 +195,10 @@ def _static_string(expr: ast.AST, bindings: dict[str, str]) -> str | None:
 
 
 @lru_cache(maxsize=256)
-def _import_bindings(tree: ast.AST) -> dict[str, str]:
+def _import_bindings(tree: ast.AST, module: str | None = None) -> dict[str, str]:
     bindings: dict[str, str] = {}
+    if module is not None:
+        bindings.update(_module_definitions(tree, module))
     nodes = nodes_of(tree)
     for node in nodes:
         if isinstance(node, ast.ImportFrom) and node.module:
@@ -227,6 +231,39 @@ def _import_bindings(tree: ast.AST) -> dict[str, str]:
     return bindings
 
 
+def _module_definitions(tree: ast.AST, module: str) -> dict[str, str]:
+    """The module's own top-level definitions, bound to the names callers use.
+
+    So ``decompress_body`` inside its own module resolves to that module's member.
+    """
+    if not isinstance(tree, ast.Module):
+        return {}
+    return {
+        node.name: f"{module}.{node.name}"
+        for node in ast.iter_child_nodes(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    }
+
+
+@lru_cache(maxsize=256)
+def module_name(path: pathlib.Path) -> str:
+    """A source file's dotted import name, derived from the declared import roots.
+
+    The resolver needs it to place a same-module definition: a parsed tree
+    carries no module identity of its own.
+    """
+    relative = relative_posix(path)
+    for root in import_roots():
+        if relative == root or relative.startswith(f"{root}/"):
+            parts = [part for part in relative[len(root) :].split("/") if part]
+            if parts and parts[-1] == "__init__.py":
+                parts.pop()
+            elif parts and parts[-1].endswith(".py"):
+                parts[-1] = parts[-1][: -len(".py")]
+            return ".".join([root.rsplit("/", 1)[-1], *parts])
+    raise AssertionError(f"{relative} is under no declared import root")
+
+
 def _resolved_expr(expr: ast.AST, bindings: dict[str, str]) -> str:
     """Resolve import aliases and constant-folded ``getattr`` names.
 
@@ -249,11 +286,15 @@ def _resolved_expr(expr: ast.AST, bindings: dict[str, str]) -> str:
     return ""
 
 
-def resolved_expr_name(tree: ast.AST, expr: ast.AST) -> str:
-    """Return an expression's import-resolved dotted name for AST detectors."""
-    return _resolved_expr(expr, _import_bindings(tree))
+def resolved_expr_name(tree: ast.AST, expr: ast.AST, *, module: str | None = None) -> str:
+    """Return an expression's import-resolved dotted name for AST detectors.
+
+    ``module`` places the module's own top-level definitions; without it a
+    same-module call stays a bare local name.
+    """
+    return _resolved_expr(expr, _import_bindings(tree, module))
 
 
-def resolved_call_name(tree: ast.AST, call: ast.Call) -> str:
+def resolved_call_name(tree: ast.AST, call: ast.Call, *, module: str | None = None) -> str:
     """Return a call's import-resolved dotted name for AST detectors."""
-    return resolved_expr_name(tree, call)
+    return resolved_expr_name(tree, call, module=module)

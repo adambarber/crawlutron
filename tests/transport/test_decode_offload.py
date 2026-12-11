@@ -18,7 +18,7 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.http_fetch_result import HttpFetchResult
 from crawlutron.transport import body_decode, decompression
 from crawlutron.transport.decompression import DecompressionError
-from crawlutron.transport.fetch_helpers import fetch_decode_discovery
+from crawlutron.transport.discovery_fetch import fetch_decode_discovery
 from crawlutron.transport.fetch_policy import discovery_diagnostics
 from crawlutron.transport.http_classify import extract_http_phase
 from crawlutron.transport.http_response import FetchedResponse, HttpStrategyContext
@@ -266,6 +266,55 @@ async def test_a_body_with_nothing_to_decode_takes_no_hop(monkeypatch, raw, head
 
     assert result.body == raw
     assert "decompress_body" not in seen, f"a no-op body took a worker hop: {seen}"
+
+
+@pytest.mark.parametrize("coding", ["zstd", "gzip, zstd", ""], ids=["undecodable", "stacked", "none"])
+async def test_the_off_loop_door_passes_through_exactly_like_the_sync_door(coding) -> None:
+    """Mutant: the no-work branch diverging from the sync door it twins."""
+    body = b"\x28\xb5\x2f\xfdopaque zstd bytes"
+    assert await decompression.decompress_body_off_loop(
+        body, coding, max_output_bytes=1024
+    ) == decompression.decompress_body(body, coding, max_output_bytes=1024)
+
+
+async def test_discovery_refuses_an_undecodable_encoding() -> None:
+    """#1024 mutant: decoding an undecodable body as text at the discovery site."""
+    raw = b"\x28\xb5\x2f\xfdopaque zstd bytes"
+    fetcher = FetcherDouble(
+        lambda *_: make_fetch(body=raw, headers={"content-type": "text/html", "content-encoding": "zstd"})
+    )
+
+    text, status, headers = await fetch_decode_discovery(fetcher, _URL, {}, 5)
+
+    assert text is None, "compressed bytes were handed to the text decoder"
+    assert status == 200
+    assert headers is not None and headers.get("content-encoding") == "zstd", (
+        "the header was dropped although nothing was decoded"
+    )
+
+
+async def test_robots_refuses_an_undecodable_encoding() -> None:
+    """#1024 mutant: an undecodable robots body parsed as if it were directives."""
+    fetcher = FetcherDouble(
+        lambda *_: make_fetch(
+            body=b"\x28\xb5\x2f\xfdopaque zstd bytes",
+            headers={"content-type": "text/plain", "content-encoding": "zstd"},
+        )
+    )
+
+    diag = await discovery_diagnostics(
+        normalized_url=_URL,
+        html="<html></html>",
+        policy=read_policy({"discovery": {"robots": True}, "limits": {"timeout_seconds": 10}}),
+        host_policy=UNRESTRICTED_HOST_POLICY,
+        headers={},
+        http_fetcher=fetcher,
+        engine_robots_sitemaps=None,
+        robots_evaluated=True,
+    )
+
+    assert diag["robots"]["error"] == "http_error", diag["robots"]
+    assert diag["robots"]["allowed"] is True
 
 
 async def test_terminal_fetch_keeps_an_undecodable_encoding_header() -> None:

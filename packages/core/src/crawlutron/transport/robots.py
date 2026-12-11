@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from crawlutron.models.http_fetcher import HttpFetcher
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
-from crawlutron.transport.fetch_helpers import fetch_and_decode as default_fetch_and_decode
+from crawlutron.transport.discovery_fetch import fetch_and_decode as default_fetch_and_decode
 from crawlutron.transport.fetch_helpers import single_flight
 from crawlutron.transport.robots_parse import (
     parse_robots_crawl_delay,

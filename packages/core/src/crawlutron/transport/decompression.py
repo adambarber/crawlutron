@@ -170,7 +170,9 @@ async def decompress_body_off_loop(
     work is its own cost, and a hostile coding is refused by the caller, not here.
     """
     if not _decoding_applies(content_encoding):
-        return decompress_body(body, content_encoding, max_output_bytes=max_output_bytes)
+        # Nothing is decoded: the passthrough is the whole work, and routing it
+        # through the decoding door would name a blocking call that never runs.
+        return _passthrough(body)
     return await asyncio.to_thread(decompress_body, body, content_encoding, max_output_bytes=max_output_bytes)
 
 

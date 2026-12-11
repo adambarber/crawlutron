@@ -264,7 +264,7 @@ _DISCOVERY_FETCH = "fetch_decode_discovery"
 
 
 # The chokepoint module that legitimately owns what it bans.
-_DISCOVERY_CHOKEPOINT = "packages/core/src/crawlutron/transport/fetch_helpers.py"
+_DISCOVERY_CHOKEPOINT = "packages/core/src/crawlutron/transport/discovery_fetch.py"
 
 
 def _is_discovery_fetch(value: ast.AST | None) -> bool:

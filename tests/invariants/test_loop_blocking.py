@@ -9,21 +9,20 @@ from __future__ import annotations
 import ast
 import functools
 import importlib
-import inspect
 import pathlib
 import sqlite3
-from collections import Counter
 from dataclasses import dataclass
 
-from crawlutron.transport import body_decode, decompression, extraction_offload, pinned_dns
-from tests.chokepoint_paths import TESTS_DIR, relative_posix
+from tests.chokepoint_paths import APP_ROOT, TESTS_DIR, TRANSPORT_DIR, relative_posix
 from tests.chokepoint_walks import (
     app_trees,
     async_function_defs,
     functions,
     local_nodes,
+    module_name,
     nodes_of,
     offender_at,
+    read_file_text,
     resolved_call_name,
     resolved_expr_name,
 )
@@ -93,10 +92,6 @@ BLOCKING_CALLS: tuple[BlockingCall, ...] = (
     BlockingCall("cpu-door", "crawlutron_extract", "extract"),
 )
 
-#: The modules whose ``__all__`` owns the awaited off-loop vocabulary. The tuple is
-#: the ownership declaration; every NAME comes from ``__all__``, never from here.
-_DOOR_MODULES = (body_decode, decompression, extraction_offload, pinned_dns)
-
 #: Scheduling doors that hand work to a worker by construction, so a call to one is
 #: never itself the blocking site; the work they are handed is.
 _ASYNCIO_DOORS = frozenset({"asyncio.sleep", "asyncio.to_thread"})
@@ -110,35 +105,6 @@ def _catalogue_resolves() -> None:
         for part in entry.name.split("."):
             target = getattr(target, part)
         assert callable(target), f"{entry.spelled} is not callable"
-
-
-def _doors_are_declared() -> None:
-    """Each door module declares at least one awaited off-loop door in ``__all__``."""
-    for module in _DOOR_MODULES:
-        found = _doors_of(module)
-        assert found, (
-            f"{module.__name__} declares no awaited off-loop door; the vocabulary this "
-            "rule sanctions is derived from it, so a renamed door must red here, not vanish"
-        )
-
-
-@functools.cache
-def _doors_of(module: object) -> frozenset[str]:
-    """The awaited doors one module declares: its ``__all__`` when declared, else its
-    public coroutine members."""
-    declared = getattr(module, "__all__", None)
-    names = declared if declared is not None else dir(module)
-    return frozenset(
-        name
-        for name in names
-        if not name.startswith("_") and inspect.iscoroutinefunction(getattr(module, name, None))
-    )
-
-
-@functools.cache
-def _awaited_doors() -> frozenset[str]:
-    """The off-loop vocabulary, derived from the door modules' own ``__all__``."""
-    return frozenset(name for module in _DOOR_MODULES for name in _doors_of(module))
 
 
 @functools.cache
@@ -203,13 +169,11 @@ def _local_calls(root: ast.AST) -> tuple[ast.Call, ...]:
 
 
 def _is_offload(call: ast.Call, tree: ast.Module) -> bool:
-    """Whether a call is an off-loop door: an asyncio scheduling call, a derived door
-    name, or an atwin twin."""
+    """Whether a call is an off-loop door: an asyncio scheduling call or an atwin twin."""
     resolved = resolved_call_name(tree, call)
-    leaf = resolved.rsplit(".", 1)[-1]
     if resolved in _ASYNCIO_DOORS or resolved.endswith(".run_in_executor"):
         return True
-    return leaf in _awaited_doors() or leaf in _atwin_twins(tree)
+    return resolved.rsplit(".", 1)[-1] in _atwin_twins(tree)
 
 
 @functools.cache
@@ -229,9 +193,9 @@ def _offloaded_nodes(tree: ast.Module) -> frozenset[int]:
     return frozenset(offloaded)
 
 
-def _blocking_family(call: ast.Call, tree: ast.Module, receivers: dict[str, str]) -> str | None:
+def _blocking_family(call: ast.Call, tree: ast.Module, receivers: dict[str, str], module: str) -> str | None:
     """The ratchet family a call belongs to, or None when it is not in the catalogue."""
-    resolved = resolved_call_name(tree, call)
+    resolved = resolved_call_name(tree, call, module=module)
     for entry in BLOCKING_CALLS:
         if entry.matches(resolved):
             return entry.family
@@ -246,11 +210,12 @@ def _sites_in(function: ast.AST, tree: ast.Module, path: pathlib.Path) -> list[t
     """Blocking calls in one function's own body, with the off-loop half applied."""
     offloaded = _offloaded_nodes(tree)
     receivers = _sqlite_receivers(function, tree)
+    module = module_name(path)
     sites: list[tuple[str, str]] = []
     for call in _local_calls(function):
         if id(call) in offloaded or _is_offload(call, tree):
             continue
-        family = _blocking_family(call, tree, receivers)
+        family = _blocking_family(call, tree, receivers, module)
         if family is None:
             continue
         sites.append(
@@ -301,9 +266,8 @@ def _blocking_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
 
 
 def _premise() -> None:
-    """The catalogue and the door vocabulary are each derived from a live source."""
+    """The catalogue is derived from a live source."""
     _catalogue_resolves()
-    _doors_are_declared()
 
 
 _ONE_HOP = "def _wait():\n    time.sleep(1)\nasync def handler():\n    _wait()\n"
@@ -335,14 +299,16 @@ BLOCKING_CALLS_STAY_OFF_THE_LOOP = Rule(
     clean=lambda: (
         "async def f(g):\n    return await asyncio.to_thread(g)\n",
         "async def f():\n    await asyncio.sleep(1)\n",
+        # A door call is not blocking work: the catalogue names blocking callees only.
         "from crawlutron.transport.body_decode import decode_body_off_loop\n"
         "async def f(b):\n    return await decode_body_off_loop(b, None)\n",
         # A sync frame with no async ancestor: startup recovery and test setup are entitled.
         "def f():\n    time.sleep(1)\n",
         # The blocking body runs in the worker the door hands it to, not on the loop.
         "async def f(g):\n    return await asyncio.to_thread(lambda: time.sleep(1))\n",
-        # A twin declared from the sync call is the off-loop spelling of it.
-        "class S:\n    aload = atwin(load)\nasync def f(s):\n    return await s.aload(1)\n",
+        # The import binding wins the resolution, so ONLY the twin clause spares this:
+        # delete it and time.sleep is catalogued again.
+        "from time import sleep\nsleep = atwin(sleep)\nasync def f():\n    await sleep(1)\n",
         Silent(
             "async def f():\n    time.sleep(1)\n",
             at=TESTS_DIR / "test_probe.py",
@@ -352,15 +318,11 @@ BLOCKING_CALLS_STAY_OFF_THE_LOOP = Rule(
 
 RULES = Registry((BLOCKING_CALLS_STAY_OFF_THE_LOOP,))
 
-#: Down-only budget per family. A family at zero has no row: the subset assertion
-#: below is then an unconditional zero for it, so a sealed group cannot reopen.
-_BUDGETS: dict[str, int] = {}
-
 
 @functools.cache
-def _live_counts() -> Counter[str]:
-    """Today's offenders per family over the whole app tree."""
-    return Counter(family for path, tree in app_trees() for family, _offender in _blocking_sites(tree, path))
+def _blocking_sites_of_tree(path: pathlib.Path, tree: ast.Module) -> tuple[str, ...]:
+    """One module's offenders, the family dropped: the message names file and line."""
+    return tuple(offender for _family, offender in _blocking_sites(tree, path))
 
 
 def test_every_rule_has_a_working_bite() -> None:
@@ -368,26 +330,32 @@ def test_every_rule_has_a_working_bite() -> None:
     RULES.check_all_bite()
 
 
+def test_a_same_module_call_to_a_catalogued_name_is_caught() -> None:
+    """Mutant: the module-definition seed deleted -- the call resolves bare and vanishes."""
+    path = TRANSPORT_DIR / "decompression.py"
+    source = read_file_text(path) + (
+        "\nasync def probe(b):\n    return decompress_body(b, 'gzip', max_output_bytes=8)\n"
+    )
+    offenders = BLOCKING_CALLS_STAY_OFF_THE_LOOP.offenders(ast.parse(source), path)
+    assert offenders, "a same-module call to a catalogued CPU door was invisible"
+
+
+def test_the_same_module_seed_is_path_exact_not_leaf_matching() -> None:
+    """A local ``decompress_body`` in another module is not the catalogue entry."""
+    source = (
+        "def decompress_body(body, coding, *, max_output_bytes):\n"
+        "    return body\n"
+        "async def probe(b):\n"
+        "    return decompress_body(b, 'gzip', max_output_bytes=8)\n"
+    )
+    assert (
+        BLOCKING_CALLS_STAY_OFF_THE_LOOP.offenders(ast.parse(source), APP_ROOT / "transport" / "unrelated.py")
+        == []
+    )
+
+
 def test_blocking_calls_stay_off_the_loop() -> None:
     trees = app_trees()
     assert len(trees) > 100, f"the sweep reached only {len(trees)} modules; an empty walk proves nothing"
-    counts = _live_counts()
-    over = {
-        family: (count, _BUDGETS.get(family, 0))
-        for family, count in counts.items()
-        if count > _BUDGETS.get(family, 0)
-    }
-    assert not over, f"blocking work grew on the event loop (family: count/budget): {over}"
-
-
-def test_every_budget_is_tight() -> None:
-    counts = _live_counts()
-    stale = {
-        family: (budget, counts.get(family, 0))
-        for family, budget in _BUDGETS.items()
-        if counts.get(family, 0) != budget
-    }
-    assert not stale, (
-        f"budget no longer matches the tree (budget/measured): {stale}. Lower it in the same "
-        "commit that earned it; a row at zero is deleted, never left standing"
-    )
+    offenders = [offender for path, tree in trees for offender in _blocking_sites_of_tree(path, tree)]
+    assert not offenders, "blocking work grew on the event loop:\n" + "\n".join(offenders)
