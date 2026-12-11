@@ -248,7 +248,7 @@ except Unverifiable as exc:
     raise SystemExit(1) from exc
 
 try:
-    history = sweep("number,state,headRefName", "all")
+    history = sweep("number,state,headRefName,mergeCommit", "all")
     open_prs = sweep("number,state,headRefName,mergeable,statusCheckRollup", "open")
 except Unverifiable as exc:
     print(f"delivery-gate: gh-unavailable — cannot sweep pull requests in {repo}: {exc}")

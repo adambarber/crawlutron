@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -121,6 +123,50 @@ def test_a_squash_landed_local_branch_reports_its_merge_commit(tmp_path: Path) -
     completed = delivery_gate(repo, [anchor, landed])
     assert completed.returncode == 0, completed.stdout
     assert "SQUASH-LANDED work/landed" in completed.stdout, completed.stdout
+
+
+def _projecting_gh(root: Path, rows: list[dict[str, object]]) -> str:
+    """A PATH whose gh answers each --json request with exactly the fields asked for.
+
+    The shared canned shim ignores --json, so it cannot see a sweep that never
+    requests a field its classifier reads; real gh projects, and so does this one.
+    """
+    bindir = root / "projecting"
+    bindir.mkdir()
+    for name in ("git", "dirname"):
+        (bindir / name).symlink_to(require_executable(name))
+    payload = bindir / "rows.json"
+    payload.write_text(json.dumps(rows), encoding="utf-8")
+    gh = bindir / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"rows = json.loads(open({str(payload)!r}).read())\n"
+        "args = sys.argv[1:]\n"
+        "fields = args[args.index('--json') + 1].split(',')\n"
+        "state = args[args.index('--state') + 1]\n"
+        "kept = [\n"
+        "    {key: row[key] for key in fields if key in row}\n"
+        "    for row in rows\n"
+        "    if state == 'all' or row.get('state') == state.upper()\n"
+        "]\n"
+        "print(json.dumps(kept))\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    return str(bindir)
+
+
+def test_the_history_sweep_requests_the_merge_commit(tmp_path: Path) -> None:
+    """Mutant: a history sweep that never asks for mergeCommit cannot verify a landing."""
+    repo = pushed_repo(tmp_path, [], seed=OWNER)
+    _local_branch(repo, "work/landed")
+    squash = _land(repo, "work/landed")
+    shim = _projecting_gh(tmp_path, [_merged(12, "work/landed", squash)])
+    completed = run_gate(DELIVERY_GATE, cwd=repo, PATH=shim)
+    assert completed.returncode == 0, completed.stdout
+    assert "SQUASH-LANDED work/landed" in completed.stdout, completed.stdout
+    assert "SQUASH-UNVERIFIED" not in completed.stdout, completed.stdout
 
 
 def test_a_merged_pr_whose_merge_commit_is_off_main_is_unverified(tmp_path: Path) -> None:
