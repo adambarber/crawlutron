@@ -74,8 +74,8 @@ JUNIT_SHAPE = {
 DOWNLOAD_GUARDS = {
     "coverage-data-battery-*": "${{ always() }}",
     "junit-results-*": "${{ always() }}",
-    "coverage-data-real-pbkdf2": "${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}",
-    "junit-real-pbkdf2": "${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}",
+    "coverage-data-real-pbkdf2": "${{ always() && needs.real-pbkdf2.result != 'skipped' }}",
+    "junit-real-pbkdf2": "${{ always() && needs.real-pbkdf2.result != 'skipped' }}",
     "coverage-data-test-browser": "${{ always() && needs.test-browser.result != 'skipped' }}",
     "junit-test-browser": "${{ always() && needs.test-browser.result != 'skipped' }}",
 }
@@ -171,11 +171,7 @@ def ci_junit_split_order(bundle: Bundle) -> Iterator[Finding]:
         )
     for _, step in uploads:
         flag = str(step.with_.get("flags", ""))
-        expected_if = (
-            "${{ !cancelled() && needs.changes.outputs.real-pbkdf2 == 'true' }}"
-            if flag == "real-pbkdf2"
-            else "${{ !cancelled() }}"
-        )
+        expected_if = "${{ !cancelled() }}"
         if flag in JUNIT_FILES and (
             step.with_.get("files") != JUNIT_FILES[flag] or str(step.if_ or "") != expected_if
         ):

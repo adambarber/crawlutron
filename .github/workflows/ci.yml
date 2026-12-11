@@ -41,12 +41,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      core-storage: ${{ steps.filter.outputs.core-storage }}
-      tests: ${{ steps.filter.outputs.tests }}
-      lockfile: ${{ steps.filter.outputs.lockfile }}
-      browser: ${{ steps.filter.outputs.browser }}
       image: ${{ steps.image.outputs.build }}
-      real-pbkdf2: ${{ github.event_name != 'pull_request' || steps.filter.outputs.core-storage == 'true' || steps.filter.outputs.tests == 'true' || steps.filter.outputs.lockfile == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,17 +52,6 @@ jobs:
         id: filter
         with:
           filters: |
-            core-storage:
-              - 'packages/core/src/crawlutron/storage/**'
-            tests:
-              - 'tests/**'
-            lockfile:
-              - 'uv.lock'
-            browser:
-              - 'packages/core/src/crawlutron/transport/browser*.py'
-              - 'packages/core/src/crawlutron/transport/browser_*.py'
-              - 'tests/transport/test_browser*.py'
-              - 'tests/transport/test_browser_*.py'
             # Every path the service image's build context can see, derived from
             # the Dockerfile COPY sources plus .dockerignore. A test pins this
             # list to the Dockerfile, so a new COPY source cannot go stale here.
@@ -389,13 +373,13 @@ jobs:
         run: .venv/bin/python -m scripts.shard_union junit/battery collected-ids.txt
       - name: Download real-pbkdf2 coverage data
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}
+        if: ${{ always() && needs.real-pbkdf2.result != 'skipped' }}
         with:
           name: coverage-data-real-pbkdf2
           path: .
       - name: Download real-pbkdf2 junit results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.changes.outputs.real-pbkdf2 == 'true' }}
+        if: ${{ always() && needs.real-pbkdf2.result != 'skipped' }}
         with:
           name: junit-real-pbkdf2
           path: junit/real-pbkdf2
@@ -456,7 +440,7 @@ jobs:
           use_oidc: true
           fail_ci_if_error: false
       - name: Upload real-pbkdf2 coverage to Codecov
-        if: ${{ !cancelled() && needs.changes.outputs.real-pbkdf2 == 'true' }}
+        if: ${{ !cancelled() && needs.real-pbkdf2.result != 'skipped' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: junit/real-pbkdf2/junit-real-pbkdf2-*.xml
@@ -465,7 +449,7 @@ jobs:
           use_oidc: true
           fail_ci_if_error: false
       - name: Upload test-browser coverage to Codecov
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.test-browser.result != 'skipped' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: junit/test-browser/junit-test-browser-*.xml
@@ -479,13 +463,12 @@ jobs:
   # job runs that surface alone; the 1_000-iteration autouse clamp stays in
   # place for the fast battery and is not weakened.
   # Runs with coverage and uploads data artifact for the report-only coverage job.
-  # The job always reports a result so the required gate never sees "skipped";
-  # its test step is filtered to core storage paths + tests + lockfile on PRs.
+  # The job runs on every event (no job-level if), so its data always exists and the
+  # coverage job consumes it unconditionally; a changes filter here once dropped it.
   real-pbkdf2:
     name: Test suite (real PBKDF2)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [changes]
     permissions:
       contents: read
       pull-requests: read
@@ -527,8 +510,8 @@ jobs:
     # the `browser` marker on every trigger: a wider filter re-runs the whole
     # fast suite, which is the expensive shape `ci-browser-marker-selection`
     # refuses.
-    # Gated on PRs via changes job (browser paths); UNCONDITIONAL on main push and release calls.
-    needs: [changes]
+    # Runs on every trigger; the coverage job reads this job's own result, never a
+    # changes filter (a filter the producer ignores silently drops measured data).
     permissions:
       contents: read
       pull-requests: read

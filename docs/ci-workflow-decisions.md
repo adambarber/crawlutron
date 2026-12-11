@@ -8,7 +8,7 @@ This document records the architectural decisions made in the CI workflow redesi
 - A new package is added to the uv workspace (packages/*/pyproject.toml)
 - A new top-level directory with Python code is added
 - The browser test surface expands beyond `packages/core/src/crawlutron/transport/browser*.py` and `tests/transport/test_browser*.py`
-- The real-pbkdf2 surface expands beyond `packages/core/src/crawlutron/storage/**`
+- The real-pbkdf2 surface expands beyond `packages/core/src/crawlutron/storage/**` (the job runs on every event; the floors assume its data is always combined)
 - A new gate job is added that could benefit from path filtering
 
 **Revisit process:** When triggered, the owner must:
@@ -40,40 +40,48 @@ This document records the architectural decisions made in the CI workflow redesi
 
 ## Path Filtering Contract
 
+The `changes` job emits exactly one output, `image`, and `packaging` is its only
+consumer. The image decision only skips the container build step on a pull request
+whose diff misses the build context; the job still runs and reports success.
+
 **Jobs that MAY carry an `if` condition (skipped passes BY DESIGN):**
-- `real-pbkdf2` — filtered to core storage paths + tests + lockfile on PRs; unconditional on main push and release calls
-- `test-browser` — gated on PRs via browser paths; UNCONDITIONAL on main push and release calls
-- `testpypi-build` — only on main push; skips when version exists on TestPyPI
-- `testpypi` — only on main push; depends on testpypi-build not being skipped
-- `dependency-review` — runs on all PRs and main pushes (no path filter, but could be added in future)
+- `testpypi-build` -- only on main push; skips when every declared version exists on TestPyPI
+- `testpypi` -- only on main push; depends on testpypi-build not being skipped
+- `dependency-review` -- runs on all PRs and main pushes (no path filter today, but could gain one)
 
 **Jobs that MUST NOT carry an `if` condition (always run):**
 - `actionlint`, `ruff`, `ruff-format`, `basedpyright`, `jscpd`, `mypy`, `lock`, `vulture`
-- `battery` — NEVER scoped, always runs (commit admission gate)
-- `coverage` — enforces both coverage floors, depends on battery/real-pbkdf2/test-browser
+- `battery` -- NEVER scoped, always runs (commit admission gate)
+- `real-pbkdf2`, `test-browser` -- their artifacts feed the coverage floors
+- `coverage` -- enforces both coverage floors from every producer's data
 - `audit`, `secret-scan`, `zizmor`
-- `required` — aggregate gate
-- `packaging` — downstream of required
+- `required` -- aggregate gate: a skipped need FAILS it
+- `packaging` -- runs beside the gates, upstream of `required`
 
-**Rationale:** The battery is the commit admission gate and must run on every commit. The lint/type gates are fast and catch cross-cutting issues. The audit/secret-scan/zizmor gates are supply-chain security and must not be skipped. The `required` aggregate uses `contains(needs.*.result,'failure')||contains(needs.*.result,'cancelled')` so skipped jobs (result: "skipped") pass by design — this is intentional for the filtered jobs above.
+**Rationale:** The battery is the commit admission gate and must run on every commit.
+The lint/type gates are fast and catch cross-cutting issues. The audit/secret-scan/zizmor
+gates are supply-chain security and must not be skipped. The coverage floors are
+calibrated on whole-suite data, so every producer of that data must run and every
+consumer must read it: the real-pbkdf2 consumers once gated on a `changes` filter the
+producing job ignored, a docs-only PR silently dropped already-measured data, and the
+per-package floors failed on incomplete data (PR #2176). Consumption now mirrors
+production -- no filter stands between a producer and its data.
 
 ## Shallow Checkout Validation
 
 **Jobs using shallow checkout (fetch-depth: 1, fetch-tags: false):**
-- All gate jobs (actionlint, ruff, ruff-format, basedpyright, jscpd, mypy, lock, vulture, battery, audit, secret-scan, zizmor)
-- `changes` job
-- `real-pbkdf2` (filtered)
-- `test-browser` (filtered on PRs)
-- `testpypi-build`
-- `coverage`
+- Every gate job except `battery`, `real-pbkdf2`, `test-browser` and `secret-scan`
+- `changes`, `coverage`, `dependency-review`, `pin-freshness`, `required`, `testpypi-build`
 
 **Jobs requiring full checkout (W0-justified):**
+- `battery`, `real-pbkdf2`, `test-browser` -- the policy-schema gate walks `git log` and refuses a shallow clone rather than passing over zero commits
+- `secret-scan` -- gitleaks scans the whole history
 - `release.yml` jobs (tag pushes need tags for version derivation)
 - `release-please.yml` (needs tags for version derivation)
 - `rehearsal.yml` (tag pushes)
 - `packaging-distributions` (needs tags for version derivation via hatch-vcs)
 
-**Validation:** The battery job was proven to work with shallow checkout locally (fetch-depth: 1). The pre-warm bytecode step (compileall) ensures cold-run performance is acceptable. No gate job requires git history beyond the current commit.
+**Validation:** Every job's depth is read from its checkout step; the policy-schema gate is the reason the three test jobs cannot be shallow.
 
 ## Zizmor Exception for Audit Cache
 
