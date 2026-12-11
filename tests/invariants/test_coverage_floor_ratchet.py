@@ -16,7 +16,7 @@ def test_floor_gate_names_the_package_and_floor_on_a_drop() -> None:
     violations = check_floors(measured, PACKAGE_FLOORS)
     assert len(violations) == 1
     assert "packages/extract" in violations[0]
-    assert "92.5" in violations[0]
+    assert "94.6" in violations[0]
 
 
 def test_floor_gate_passes_when_every_package_meets_its_floor() -> None:
@@ -29,9 +29,9 @@ def test_floors_cover_every_derived_package_root() -> None:
     assert set(PACKAGE_FLOORS) == set(package_roots())
 
 
-def test_overall_floor_is_the_owner_ruled_value() -> None:
-    """The artifact's floor is the owner-ruled 90%, and the CI coverage job reads this object."""
-    assert OVERALL_FLOOR == 90.0
+def test_overall_floor_is_the_seeded_measurement() -> None:
+    """The overall floor is the artifact's seeded value, and the CI coverage job reads this object."""
+    assert OVERALL_FLOOR == 96.2
 
 
 def test_floors_are_the_measured_seeds_not_hand_typed() -> None:

@@ -16,10 +16,10 @@ _ROSTER_ANCHOR = "every project the release matrix publishes:"
 _BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
 
 
-def _enforced_overall_floor() -> int:
+def _enforced_overall_floor() -> float:
     """The one declared overall floor: the JSON artifact the CI coverage job reads."""
     floors = json.loads(read_doc("coverage-floors.json"))
-    return int(floors["overall_floor"])
+    return float(floors["overall_floor"])
 
 
 def _coverage_offenders(text: str, document: str) -> list[str]:

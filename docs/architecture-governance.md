@@ -58,7 +58,7 @@ asked for, because it runs one hook in a fresh status dir. The declared hooks
 
 The codecov badge is informational. The CI `coverage` job consumes the data the
 battery, real-pbkdf2 and test-browser jobs upload, combines it, and runs both
-`scripts.coverage_gate` (90% overall floor) and `scripts.coverage_floor_gate`
+`scripts.coverage_gate` (96.2% overall floor) and `scripts.coverage_floor_gate`
 (per-package floors) from `coverage-floors.json`, which ratchet up only. A breach
 fails the job and therefore the Required quality gate. The pre-push stage checks
 no coverage, so a rebase invalidates no clearance. Coverage is a gate, not the
