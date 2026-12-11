@@ -11,7 +11,8 @@ import pathlib
 import pytest
 
 import tests._double_fidelity as fidelity
-from tests._double_fidelity import class_members, fidelity_findings
+from tests._double_fidelity import fidelity_findings
+from tests._double_surface import class_members
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import TESTS_DIR
 
@@ -131,10 +132,23 @@ def test_an_attribute_base_resolves_through_its_module() -> None:
     assert fidelity._derived_real(source, "Planted") == "httpx.Response"
 
 
-def _quiet_gate(monkeypatch, *, index, doubles, real, admitted, helpers=None, declared=None) -> None:
+def _quiet_gate(
+    monkeypatch,
+    *,
+    index,
+    doubles,
+    real,
+    admitted,
+    helpers=None,
+    declared=None,
+    constructible=None,
+    forwarding=None,
+) -> None:
     """Pin the gate's tables and census so one test sees exactly its planted findings."""
     helpers = helpers or {}
     declared = declared or {}
+    constructible = constructible or {}
+    forwarding = forwarding or {}
     monkeypatch.setattr(fidelity, "_home_index", lambda: index)
     monkeypatch.setattr(fidelity, "_DOUBLE_REAL", real)
     monkeypatch.setattr(fidelity, "_DOUBLE_REAL_CEILING", len(real))
@@ -143,6 +157,9 @@ def _quiet_gate(monkeypatch, *, index, doubles, real, admitted, helpers=None, de
     monkeypatch.setattr(fidelity, "_HELPERS", helpers)
     monkeypatch.setattr(fidelity, "_HELPERS_CEILING", len(helpers))
     monkeypatch.setattr(fidelity, "_DECLARED_EXTRAS", declared)
+    monkeypatch.setattr(fidelity, "_CONSTRUCTIBLE", constructible)
+    monkeypatch.setattr(fidelity, "_FORWARDING", forwarding)
+    monkeypatch.setattr(fidelity, "_FORWARDING_CEILING", len(forwarding))
     monkeypatch.setattr(fidelity, "_census", lambda _doubles: doubles)
 
 
@@ -335,6 +352,127 @@ def test_the_governed_roster_is_pinned(monkeypatch) -> None:
     )
     monkeypatch.setattr(fidelity, "_DOUBLE_REAL_CEILING", 0)
     assert fidelity_findings() == ["governed roster holds 1, pinned at 0"]
+
+
+def test_a_class_only_member_is_quiet_when_constructibility_is_declared() -> None:
+    """Kills the union-to-dir(Cls) mutant: a member the class publishes and an
+    instance only has after construction (httpx's max_redirects) is honest on a
+    row DECLARED constructible -- the double carrying it is not an invention."""
+    source = (
+        "class Planted(httpx.AsyncClient):\n"
+        "    def __init__(self):\n"
+        "        super().__init__()\n"
+        "        self.max_redirects = 5\n"
+    )
+    assert fidelity.invented_members(source, "Planted", "httpx.AsyncClient") == frozenset()
+
+
+def test_a_class_only_member_is_reported_when_constructibility_is_not_declared() -> None:
+    """The other half of the same mutant: Browser cannot be constructed here, so
+    its row is declared non-constructible and the class-only read is the oracle;
+    a double publishing a member only construction would add must be named."""
+    source = (
+        "class Planted(playwright.async_api.Browser):\n"
+        "    def __init__(self):\n"
+        "        self.is_connected = True\n"
+        "        self.guess = True\n"
+    )
+    invented = fidelity.invented_members(source, "Planted", "playwright.async_api.Browser")
+    assert invented == frozenset({"guess"}), invented
+
+
+def test_a_getattr_double_without_a_forwarding_row_is_named(monkeypatch) -> None:
+    """Refuse-by-default: a governed double that forwards unknown attributes
+    must name the real class it forwards to, or the gate cannot tell a
+    faithful delegation from an invention."""
+    source = "class Planted:\n    def __getattr__(self, name):\n        return getattr(object(), name)\n"
+    _quiet_gate(
+        monkeypatch,
+        index={"Planted": [(_PLANTED_HOME, source)]},
+        doubles={"Planted": (_PLANTED_HOME, source)},
+        real={"Planted": "pathlib.Path"},
+        admitted={},
+    )
+    assert fidelity_findings() == [
+        "Planted forwards unknown attributes but no _FORWARDING row names its target"
+    ]
+
+
+def test_a_forwarding_row_resolves_through_the_real_class(monkeypatch) -> None:
+    """Kills the mutant that reads a forwarding double's own AST only: the
+    adapter's stream is a real AsyncClient member, so with the row it is quiet."""
+    source = (
+        "class Planted:\n"
+        "    def __init__(self, client):\n"
+        "        self._client = client\n"
+        "    def stream(self, *args):\n"
+        "        return self._client.stream(*args)\n"
+        "    def __getattr__(self, name):\n"
+        "        return getattr(self._client, name)\n"
+    )
+    _quiet_gate(
+        monkeypatch,
+        index={"Planted": [(_PLANTED_HOME, source)]},
+        doubles={"Planted": (_PLANTED_HOME, source)},
+        real={"Planted": "pathlib.Path"},
+        admitted={},
+        forwarding={"Planted": "httpx.AsyncClient"},
+    )
+    assert fidelity_findings() == []
+
+
+def test_a_forwarding_row_whose_own_members_are_not_on_the_target_is_named(monkeypatch) -> None:
+    """Kills the mutant that trusts a forwarding row: an adapter declaring a
+    member its forwarding target lacks is still an invention, named against the
+    row's target rather than the census base."""
+    source = (
+        "class Planted:\n"
+        "    def __init__(self, client):\n"
+        "        self._client = client\n"
+        "    def frobnicate(self):\n"
+        "        return None\n"
+        "    def __getattr__(self, name):\n"
+        "        return getattr(self._client, name)\n"
+    )
+    _quiet_gate(
+        monkeypatch,
+        index={"Planted": [(_PLANTED_HOME, source)]},
+        doubles={"Planted": (_PLANTED_HOME, source)},
+        real={"Planted": "pathlib.Path"},
+        admitted={},
+        forwarding={"Planted": "httpx.AsyncClient"},
+    )
+    assert fidelity_findings() == ["Planted publishes 'frobnicate', which httpx.AsyncClient does not declare"]
+
+
+def test_a_classified_constructibility_row_names_its_real_class(monkeypatch) -> None:
+    """Constructibility is a DECLARED fact per row: a name no governed row backs
+    is a stale declaration, never a silent default."""
+    _quiet_gate(
+        monkeypatch,
+        index={},
+        doubles={},
+        real={},
+        admitted={},
+        constructible={"Ghost": True},
+    )
+    assert fidelity_findings() == ["constructibility declared for an ungoverned double: Ghost"]
+
+
+def test_the_forwarding_table_is_pinned(monkeypatch) -> None:
+    """Kills the mutant that drops the forwarding ceiling: helpers are a closed
+    set too, so a new row is a deliberate ratchet edit."""
+    source = "class Planted:\n    pass\n"
+    _quiet_gate(
+        monkeypatch,
+        index={"Planted": [(_PLANTED_HOME, source)]},
+        doubles={"Planted": (_PLANTED_HOME, source)},
+        real={"Planted": "pathlib.Path"},
+        admitted={},
+        forwarding={"Planted": "httpx.AsyncClient"},
+    )
+    monkeypatch.setattr(fidelity, "_FORWARDING_CEILING", 0)
+    assert fidelity_findings() == ["forwarding table holds 1, pinned at 0"]
 
 
 def test_the_helper_table_is_pinned(monkeypatch) -> None:

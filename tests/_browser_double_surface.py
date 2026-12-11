@@ -10,7 +10,7 @@ import ast
 import pathlib
 from collections.abc import Iterable
 
-from tests._double_fidelity import class_members, class_table, standin_members
+from tests._double_surface import class_members, class_table, standin_members
 from tests._walk_primitives import canonical_tree, read_file_text
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
 

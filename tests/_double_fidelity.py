@@ -9,8 +9,9 @@ from __future__ import annotations
 import ast
 import importlib
 import pathlib
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 
+from tests._double_surface import class_table, mro_static_members, standin_members
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import TESTS_DIR
 
@@ -38,6 +39,17 @@ _DOUBLE_REAL: dict[str, str] = {
 #: Measured at #1786. A row is added only for a double whose base cannot name its real
 #: class; everything else is derived, so the roster is a floor the census can shrink.
 _DOUBLE_REAL_CEILING = 17
+
+#: Real classes this gate may instantiate, with why bare construction is safe here.
+#: Constructibility is DECLARED, never inferred; absence means unprovable, not "no state".
+_CONSTRUCTIBLE: dict[str, str] = {
+    "crawlutron.transport.browser.BrowserRenderer": "builds bare; the driver opens lazily",
+    "crawlutron.transport.browser_driver.BrowserDriver": "builds bare; no browser is launched",
+    "crawlutron.transport.browser_pool.BrowserPool": "builds bare; renderers warm lazily",
+    "httpx.AsyncBaseTransport": "the transport base opens no socket",
+    "httpx.AsyncByteStream": "the stream base opens no socket",
+    "httpx.AsyncClient": "builds without a transport dial",
+}
 
 #: Members a governed double publishes on purpose, with why the real class cannot.
 _DECLARED_EXTRAS: dict[str, dict[str, str]] = {
@@ -106,6 +118,9 @@ _DECLARED_EXTRAS: dict[str, dict[str, str]] = {
     "SpyRenderer": {
         "closed": "counts the closes the pool performed",
     },
+    "_PinnedClient": {
+        "captured_headers": "the headers each pooled call carried, beside httpx's own surface",
+    },
     "_ContextSwappingPage": {
         "context_cls": "the context class a subclass swaps in",
     },
@@ -142,83 +157,18 @@ _HELPERS: dict[str, str] = {
 
 _HELPERS_CEILING = 7
 
+#: Helpers that forward unknown attributes, mapped to the real class they forward to.
+#: Refuse-by-default: a ``__getattr__`` double with no row here cannot be judged.
+_FORWARDING: dict[str, str] = {"_PinnedClient": "httpx.AsyncClient"}
+
+#: Down only: a row is a deliberate ratchet edit, never an incidental add.
+_FORWARDING_CEILING = 1
+
 _CENSUS_WORDS = ("Fake", "Stub", "Spy", "Scripted", "Recording", "Dummy")
 
 #: Marker/ABC namespaces and sibling test modules: inheriting one says nothing
 #: about which runtime class a double is faithful to.
 _NON_COUNTERPART_ROOTS = frozenset({"abc", "builtins", "collections", "tests", "typing"})
-
-
-def class_members(node: ast.ClassDef) -> frozenset[str]:
-    """One class body's public members: annotations, defs, and ``self.X`` targets.
-
-    Every method body counts, nested scopes excluded; ``setattr`` and other
-    dynamic writes are invisible to a static read.
-    """
-    names: set[str] = set()
-    for stmt in node.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if not stmt.name.startswith("_"):
-                names.add(stmt.name)
-            names.update(_self_attributes(stmt))
-        elif isinstance(stmt, ast.Assign):
-            names.update(_target_names(stmt.targets, names=True))
-        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
-            names.update(_target_names([stmt.target], names=True))
-    return frozenset(names)
-
-
-def _target_names(targets: Iterable[ast.expr], *, names: bool) -> Iterator[str]:
-    """Public names assignment targets bind: ``self.X`` always, plain names if asked."""
-    for target in targets:
-        if isinstance(target, ast.Name):
-            if names and not target.id.startswith("_"):
-                yield target.id
-        elif isinstance(target, ast.Attribute):
-            if isinstance(target.value, ast.Name) and target.value.id == "self":
-                if not target.attr.startswith("_"):
-                    yield target.attr
-        elif isinstance(target, (ast.Tuple, ast.List)):
-            yield from _target_names(target.elts, names=names)
-        elif isinstance(target, ast.Starred):
-            yield from _target_names([target.value], names=names)
-
-
-def _self_attributes(node: ast.AST) -> Iterator[str]:
-    """The public ``self.X`` names one statement establishes, nested scopes pruned."""
-    for inner in _own_scope(node):
-        if isinstance(inner, ast.Assign):
-            yield from _target_names(inner.targets, names=False)
-        elif isinstance(inner, (ast.AnnAssign, ast.AugAssign)):
-            yield from _target_names([inner.target], names=False)
-
-
-def _own_scope(node: ast.AST) -> Iterator[ast.AST]:
-    """Every descendant of `node` in its own frame: functions, lambdas and classes pruned."""
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            continue
-        yield child
-        yield from _own_scope(child)
-
-
-def class_table(source: str) -> dict[str, ast.ClassDef]:
-    """Every top-level class in one module source, by name."""
-    return {node.name: node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)}
-
-
-def standin_members(source: str, fake: str) -> frozenset[str]:
-    """The members `fake` carries, including everything it inherits in that module."""
-    classes = class_table(source)
-    seen: set[str] = set()
-    stack = [classes[fake]]
-    while stack:
-        node = stack.pop()
-        seen |= class_members(node)
-        for base in node.bases:
-            if isinstance(base, ast.Name) and base.id in classes:
-                stack.append(classes[base.id])
-    return frozenset(seen)
 
 
 def _import_bindings(tree: ast.Module) -> dict[str, str]:
@@ -284,13 +234,56 @@ def real_class(dotted: str) -> type:
     return getattr(importlib.import_module(module), name)
 
 
+def _instance_members(real: type) -> frozenset[str]:
+    """Public members only a constructed instance carries, for a DECLARED row.
+
+    Every declared row builds without dialing, so the instance is dropped unclosed.
+    """
+    instance = real()
+    return frozenset(name for name in dir(instance) if not name.startswith("_"))
+
+
+def _oracle_members(dotted: str) -> frozenset[str]:
+    """What the REAL `dotted` class may honestly publish: its class surface, widened.
+
+    A declared-constructible row unions a real instance; every other row unions
+    the MRO-wide static ``self.X`` read, which is all source can prove.
+    """
+    real = real_class(dotted)
+    members = {name for name in dir(real) if not name.startswith("_")}
+    if dotted in _CONSTRUCTIBLE:
+        members |= _instance_members(real)
+    else:
+        members |= mro_static_members(real)
+    return frozenset(members)
+
+
 def invented_members(source: str, fake: str, dotted: str) -> frozenset[str]:
     """What `fake` publishes that the REAL `dotted` class does not, extras admitted.
 
-    Subset check by construction: a member the real class later gains cannot appear here.
+    Subset check by construction: the oracle is the class surface unioned with
+    a declared-constructible instance's, so a later member cannot appear here.
     """
-    real_members = {name for name in dir(real_class(dotted)) if not name.startswith("_")}
-    return standin_members(source, fake) - real_members - _declared(source, fake)
+    return standin_members(source, fake) - _oracle_members(dotted) - _declared(source, fake)
+
+
+def _forwards_unknown(source: str, fake: str) -> bool:
+    """Whether `fake`, or a local base it inherits in this module, defines ``__getattr__``."""
+    classes = class_table(source)
+    stack = [fake] if fake in classes else []
+    seen: set[str] = set()
+    while stack:
+        node = classes[stack.pop()]
+        if any(
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "__getattr__"
+            for stmt in node.body
+        ):
+            return True
+        for base in node.bases:
+            if isinstance(base, ast.Name) and base.id in classes and base.id not in seen:
+                seen.add(base.id)
+                stack.append(base.id)
+    return False
 
 
 def _declared(source: str, fake: str) -> frozenset[str]:
@@ -340,7 +333,7 @@ def _census_findings(census: dict[str, tuple[pathlib.Path, str]], governed: dict
             yield f"{name} is exempt but inherits {derived}; govern it"
 
 
-def _table_findings(census: dict[str, tuple[pathlib.Path, str]]) -> Iterator[str]:
+def _table_findings(census: dict[str, tuple[pathlib.Path, str]], governed: dict[str, str]) -> Iterator[str]:
     """Stale, overlapping and over-ceiling classification tables."""
     for name in sorted(_ADMITTED):
         if name not in census:
@@ -361,6 +354,14 @@ def _table_findings(census: dict[str, tuple[pathlib.Path, str]]) -> Iterator[str
         yield f"admitted list holds {len(_ADMITTED)}, pinned at {_ADMITTED_CEILING}"
     if len(_HELPERS) != _HELPERS_CEILING:
         yield f"helper table holds {len(_HELPERS)}, pinned at {_HELPERS_CEILING}"
+    if len(_FORWARDING) != _FORWARDING_CEILING:
+        yield f"forwarding table holds {len(_FORWARDING)}, pinned at {_FORWARDING_CEILING}"
+    for name in sorted(_CONSTRUCTIBLE):
+        if name not in governed.values():
+            yield f"constructibility declared for an ungoverned double: {name}"
+    for name in sorted(_FORWARDING):
+        if name not in census:
+            yield f"forwarding row but not in the census: {name}"
 
 
 def _extra_findings(
@@ -368,7 +369,7 @@ def _extra_findings(
 ) -> Iterator[str]:
     """Declared extras whose double is not governed, or that the double does not carry."""
     for fake, extras in sorted(_DECLARED_EXTRAS.items()):
-        if fake not in governed:
+        if fake not in governed and fake not in _FORWARDING:
             yield f"declared extras for an ungoverned double: {fake}"
             continue
         homes = index.get(fake, [])
@@ -379,6 +380,33 @@ def _extra_findings(
         for extra in sorted(extras):
             if extra not in members:
                 yield f"{fake} declares {extra!r}, which it does not carry"
+
+
+def _forwarding_findings(
+    index: dict[str, list[tuple[pathlib.Path, str]]], governed: dict[str, str]
+) -> Iterator[str]:
+    """Refuse-by-default for ``__getattr__`` doubles: a forwarding class needs a row.
+
+    A row names the real class the double forwards to; the double's own members
+    are then judged against it, never against the census base it delegates away from.
+    """
+    for name in sorted(set(governed) | set(_HELPERS)):
+        homes = index.get(name, [])
+        if len(homes) != 1 or not _forwards_unknown(homes[0][1], name):
+            continue
+        row = _FORWARDING.get(name)
+        if row is None:
+            yield f"{name} forwards unknown attributes but no _FORWARDING row names its target"
+            continue
+        try:
+            real_class(row)
+        except (ImportError, AttributeError, ValueError):
+            yield f"{name} forwards to {row!r}, which is not a real class"
+            continue
+        invented = invented_members(homes[0][1], name, row)
+        yield from (
+            f"{name} publishes {member!r}, which {row} does not declare" for member in sorted(invented)
+        )
 
 
 def fidelity_findings() -> list[str]:
@@ -398,11 +426,14 @@ def fidelity_findings() -> list[str]:
             findings.append(f"{fake} has {len(homes)} homes; a governed double must be unique")
             continue
         real_class(dotted)
+        if _forwards_unknown(homes[0][1], fake):
+            continue
         invented = invented_members(homes[0][1], fake, dotted)
         findings.extend(
             f"{fake} publishes {member!r}, which {dotted} does not declare" for member in sorted(invented)
         )
+    findings.extend(_forwarding_findings(index, governed))
     findings.extend(_census_findings(census, governed))
-    findings.extend(_table_findings(census))
+    findings.extend(_table_findings(census, governed))
     findings.extend(_extra_findings(index, governed))
     return findings
