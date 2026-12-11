@@ -222,6 +222,36 @@ class TestCallerKnobsBehindClosedKeysAreCeilinged:
         negative: dict[str, object] = {"lazy_scroll_steps": -5, "lazy_scroll_delay_seconds": 0.5}
         assert driver.scroll_config_for(negative) == (0, 0.5)
 
+    def test_non_finite_profile_knobs_fall_back_to_defaults(self):
+        """An infinite knob is not a large number: ``int(inf)`` raises OverflowError past the
+        reader's catch and ``float(inf)`` silently clamps to the ceiling, so both keep the default.
+        """
+        from crawlutron.transport.browser_driver import BrowserDriver
+
+        driver = BrowserDriver(
+            lazy_scroll_steps=3, lazy_scroll_delay_seconds=0.5, harvest_timeout_seconds=2.0
+        )
+        for poison in (float("inf"), float("-inf"), float("nan"), "inf", "nan"):
+            assert driver.scroll_config_for(
+                {"lazy_scroll_steps": poison, "lazy_scroll_delay_seconds": poison}
+            ) == (3, 0.5)
+            assert driver.harvest_timeout_for({"cookie_harvest_timeout_seconds": poison}) == 2.0
+        # The finite value still moves the knob: a guard pinning everything to the default would pass above.
+        moved = driver.scroll_config_for({"lazy_scroll_steps": 7, "lazy_scroll_delay_seconds": 0.5})
+        assert moved == (7, 0.5)
+        # Past finiteness the coercion still refuses a fraction string for an int knob while the
+        # float sibling takes it, and a non-numeric shape keeps the default instead of raising.
+        assert driver.scroll_config_for({"lazy_scroll_steps": "1.5", "lazy_scroll_delay_seconds": "1.5"}) == (
+            3,
+            1.5,
+        )
+        assert driver.scroll_config_for(
+            {"lazy_scroll_steps": [1], "lazy_scroll_delay_seconds": object()}
+        ) == (
+            3,
+            0.5,
+        )
+
 
 class TestProfileStringsAreCeilinged:
     """#444: closed keys answered WHICH keys; string VALUES were unsized.

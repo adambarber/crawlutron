@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal, Protocol, TypedDict, TypeVar
@@ -27,6 +28,20 @@ logger = logging.getLogger("crawlutron.transport.browser_driver")
 _Knob = TypeVar("_Knob", int, float)
 
 
+def _finite_number(raw: int | float | str) -> bool:
+    """Whether raw denotes a finite number: inf/nan are garbage, not extremes.
+
+    Ints are finite by construction and float() of a huge one overflows, so
+    only floats and strings are parsed; an unparseable value is not finite.
+    """
+    if isinstance(raw, int):
+        return True
+    try:
+        return math.isfinite(float(raw))
+    except (ValueError, OverflowError):
+        return False
+
+
 def _profile_knob[Knob: (int, float)](
     profile: Mapping[str, object],
     key: str,
@@ -43,9 +58,9 @@ def _profile_knob[Knob: (int, float)](
         raw = profile.get(key, default)
         if not isinstance(raw, (int, float, str)):
             return default
-        value = coerce(raw)
-        if value != value:  # NaN: keep the default rather than poisoning waits
+        if not _finite_number(raw):
             return default
+        value = coerce(raw)
     except (TypeError, ValueError):
         return default
     return _clamp_knob(type(default)(max(0, value)), ceiling)
@@ -86,7 +101,11 @@ def ACTION_WAIT_MS(action: BrowserAction) -> int:
     entirely; garbage falls back to the 5s default rather than failing.
     """
     try:
-        requested_ms = int(action.get("timeout", 5000))
+        raw = action.get("timeout", 5000)
+        if not isinstance(raw, (int, float, str)) or not _finite_number(raw):
+            requested_ms = 5000
+        else:
+            requested_ms = int(raw)
     except (TypeError, ValueError):
         requested_ms = 5000
     return max(1, min(requested_ms, int(MAX_ACTION_WAIT_SECONDS * 1000)))

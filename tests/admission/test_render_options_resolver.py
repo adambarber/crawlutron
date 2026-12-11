@@ -341,6 +341,29 @@ class TestRawDictCallerFloors:
         with pytest.raises(ValueError, match="timeout_seconds"):
             resolve_render_options({"timeout_seconds": "0"}, {})
 
+    @pytest.mark.parametrize(
+        ("key", "bad"),
+        [
+            ("timeout_seconds", float("inf")),
+            ("timeout_seconds", float("-inf")),
+            ("timeout_seconds", float("nan")),
+            ("max_retries", float("inf")),
+            ("max_retries", float("-inf")),
+            ("max_retries", float("nan")),
+        ],
+    )
+    def test_a_non_finite_caller_knob_is_refused_by_name(self, key, bad):
+        """``int(inf)`` raises OverflowError past every named refusal and ``int(nan)`` an unnamed
+        ValueError: the resolver owns the refusal, so both name the key like every other floor.
+        """
+        with pytest.raises(ValueError, match=key):
+            resolve_render_options({key: bad}, {})
+
+    @pytest.mark.parametrize("key", ["timeout_seconds", "max_retries"])
+    def test_a_non_finite_default_knob_is_refused_by_name(self, key):
+        with pytest.raises(ValueError, match=key):
+            resolve_render_options(None, {key: float("inf")})
+
 
 class TestBooleanRenderKnobs:
     """The three render knobs admit only real booleans: strings and numbers

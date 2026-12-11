@@ -71,12 +71,39 @@ class TestWaitActionClamp:
                 lambda seen: seen == [5000],
                 id="garbage-falls-back-to-default",
             ),
+            pytest.param(
+                float("inf"),
+                lambda seen: seen == [5000],
+                id="infinity-falls-back-to-default",
+            ),
+            pytest.param(
+                float("-inf"),
+                lambda seen: seen == [5000],
+                id="negative-infinity-falls-back-to-default",
+            ),
+            pytest.param(
+                float("nan"),
+                lambda seen: seen == [5000],
+                id="nan-falls-back-to-default",
+            ),
+            pytest.param(5, lambda seen: seen == [5], id="small-value-stands"),
+            pytest.param(5000, lambda seen: seen == [5000], id="default-sized-value-stands"),
+            pytest.param(10000, lambda seen: seen == [10000], id="value-at-the-ceiling-stands"),
+            pytest.param(-5, lambda seen: len(seen) == 1 and seen[0] >= 1, id="negative-is-floored"),
+            pytest.param(True, lambda seen: len(seen) == 1 and seen[0] >= 1, id="boolean-is-floored"),
+            pytest.param(None, lambda seen: seen == [5000], id="null-falls-back-to-default"),
+            pytest.param("1e3", lambda seen: seen == [5000], id="float-shaped-string-falls-back"),
         ],
     )
     async def test_wait_timeout_is_bounded(self, timeout, assert_timeout):
         page = _TimeoutRecordingPage()
         await BrowserDriver().run_action_chain(page, [{"type": "wait", "selector": "#x", "timeout": timeout}])
         assert assert_timeout(page.wait_timeouts), page.wait_timeouts
+
+    async def test_an_omitted_timeout_uses_the_default(self):
+        page = _TimeoutRecordingPage()
+        await BrowserDriver().run_action_chain(page, [{"type": "wait", "selector": "#x"}])
+        assert page.wait_timeouts == [5000]
 
 
 class _HangingPage(BrowserFakePage):
