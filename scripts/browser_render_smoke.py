@@ -33,6 +33,10 @@ OTHER_OS_GROUPS = frozenset({"M", "MW", "W"})
 #: renderer can fall back to a font the bundle does not carry.
 SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic"})
 
+#: The exact system families the image ships fonts for. Measured on amd64: the
+#: bundled fonts.conf keeps a system directory, so these are the fallback faces.
+SHIPPED_SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic"})
+
 
 def _entries(directory: Path) -> list[str]:
     """Sorted entry names, or an empty list when the directory does not exist."""
@@ -101,9 +105,15 @@ def main() -> int:
     if title != "smoke":
         print(f"browser render smoke failed: unexpected page title {title!r}", file=sys.stderr)
         return 1
-    reachable = sorted(family for family, seen in reach.items() if seen)
-    print(f"system font families reachable: {reachable or 'none'}")
-    print(f"{MARKER} ({fonts})")
+    reachable = frozenset(family for family, seen in reach.items() if seen)
+    if reachable != SHIPPED_SYSTEM_FAMILIES:
+        print(
+            "browser render smoke failed: system font families "
+            f"{sorted(reachable)} are not the shipped set {sorted(SHIPPED_SYSTEM_FAMILIES)}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"{MARKER} ({fonts}, {len(reachable)} system font family(ies) reachable)")
     return 0
 
 
