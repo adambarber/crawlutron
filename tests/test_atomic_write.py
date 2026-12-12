@@ -168,3 +168,33 @@ def test_a_failed_fdopen_that_closed_the_fd_surfaces_the_original_error(
     assert len(watch.fds) == 1
     with pytest.raises(OSError):
         os.fstat(watch.fds[0])
+
+
+def test_an_unknown_encoding_is_refused_before_the_temp_file_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the late-encoding-validation mutant: no fd is created for a bad encoding."""
+    watch = _TempFdWatch(monkeypatch, contend=False)
+    with pytest.raises(LookupError):
+        atomic_write_text(tmp_path / "a.json", "x", encoding="no-such-codec")
+    assert watch.fds == [], "the encoding was validated only after the temp file existed"
+
+
+def test_an_unknown_encoding_never_closes_a_reused_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the fstat-reuse mutant: a failed fdopen must not close a reused number."""
+    decoys: list[int] = []
+
+    def _reusing_fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        os.close(fd)
+        decoy, _ = tempfile.mkstemp()  # the lowest free number: the one just closed
+        decoys.append(decoy)
+        raise LookupError("unknown encoding")
+
+    monkeypatch.setattr(os, "fdopen", _reusing_fdopen)
+    with pytest.raises(LookupError):
+        atomic_write_text(tmp_path / "a.json", "x", encoding="no-such-codec")
+    for decoy in decoys:
+        os.fstat(decoy)  # still open: the number was reused, not ours to close
+        os.close(decoy)

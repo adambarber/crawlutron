@@ -146,8 +146,11 @@ class Throttle(MeterLedger):
             if prior is not None:
                 try:
                     prior.close()
-                except BaseException:
-                    replacement.close()
+                except BaseException as first:
+                    try:
+                        replacement.close()
+                    except BaseException as cleanup:
+                        raise first from cleanup
                     raise
             self._store = replacement
             self._shared_db_path = target

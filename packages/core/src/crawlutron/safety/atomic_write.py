@@ -6,6 +6,7 @@ crash class is closed in exactly one place.
 
 from __future__ import annotations
 
+import codecs
 import errno
 import fcntl
 import os
@@ -23,6 +24,8 @@ def atomic_write_text(path: str | Path, data: str, *, encoding: str = "utf-8", d
     whole to power loss, never half-written.
     """
     target = Path(path)
+    # Validate before any fd exists: fdopen must not fail after taking ownership.
+    codecs.lookup(encoding)
     parent = target.parent
     if str(parent):
         os.makedirs(parent, exist_ok=True)
@@ -59,7 +62,7 @@ def atomic_write_text(path: str | Path, data: str, *, encoding: str = "utf-8", d
 def _close_unless_taken(fd: int) -> None:
     """Close the raw temp fd unless a failed ``fdopen`` already did.
 
-    ``os.fdopen`` validates the text encoding last, after owning the fd.
+    The encoding is pre-validated, so this guards a residual post-ownership failure.
     """
     try:
         os.fstat(fd)

@@ -175,3 +175,26 @@ def test_a_failed_rebind_keeps_the_original_store_and_closes_the_replacement(
     finally:
         monkeypatch.undo()
         throttle.unbind_shared_db()
+
+
+def test_a_failed_rebind_reports_the_first_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills the cleanup-masks-original mutant: the prior store's error wins over the replacement's."""
+    throttle = Throttle(shared_db_path=tmp_path / "original.db")
+    attempts: list[CoordinationThrottleStore] = []
+
+    def _double_failure(store: CoordinationThrottleStore) -> None:
+        attempts.append(store)
+        raise RuntimeError(f"close-{len(attempts)}")
+
+    monkeypatch.setattr(CoordinationThrottleStore, "close", _double_failure)
+    try:
+        with pytest.raises(RuntimeError) as raised:
+            throttle.bind_shared_db(tmp_path / "other.db")
+        assert str(raised.value) == "close-1", f"the cleanup error masked the first: {raised.value}"
+        assert raised.value.__cause__ is not None
+        assert str(raised.value.__cause__) == "close-2"
+    finally:
+        monkeypatch.undo()
+        for store in attempts:
+            store.close()
+        throttle.unbind_shared_db()
