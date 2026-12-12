@@ -23,6 +23,7 @@ __all__ = [
     "close_on_thread",
     "discard_if_unowned_loop",
     "drain_pending_client_closes",
+    "bound_loop_of",
     "safe_aclose",
 ]
 
@@ -103,8 +104,12 @@ def close_on_thread(close: Callable[[], Awaitable[object]]) -> None:
         raise exc[0]
 
 
-def _bound_loop_of(client: PooledClient) -> asyncio.AbstractEventLoop | None:
-    """The loop the client is bound to, via its attribute seam, else None."""
+def bound_loop_of(client: object) -> asyncio.AbstractEventLoop | None:
+    """The loop a pooled client was built on, or None if never bound.
+
+    The one reader of ``_bound_loop`` (``bind_to_running_loop`` writes it), so the seam
+    stays a pair: tolerate foreign objects yet answer the loop identity comparisons need.
+    """
     return getattr(client, "_bound_loop", None)
 
 
@@ -195,7 +200,7 @@ def discard_if_unowned_loop(
     client = namespace[slot]
     if client is None:
         return
-    bound = _bound_loop_of(client)
+    bound = bound_loop_of(client)
     if bound is not None and not bound.is_closed():
         # A real pooled client is loop-bound: close on its loop instead of
         # whichever loop happens to be current at teardown.
@@ -269,7 +274,7 @@ def _reset_release_state() -> None:
     closed_loops: list[asyncio.AbstractEventLoop] = []
     live_queued: list[PooledClient] = []
     for client in queued_snapshot:
-        bound = _bound_loop_of(client)
+        bound = bound_loop_of(client)
         if bound is not None and bound.is_closed():
             closed_loops.append(bound)
         else:
@@ -281,7 +286,7 @@ def _reset_release_state() -> None:
     for t, client in tasks_snapshot.items():
         loop = t.get_loop()
         if loop is None or loop.is_closed():
-            bound = _bound_loop_of(client)
+            bound = bound_loop_of(client)
             if bound is not None:
                 abort_transport_sockets((bound,))
             if not t.done():

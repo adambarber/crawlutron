@@ -10,10 +10,11 @@ import pathlib
 
 import pytest
 
+from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import canonical_tree, from_imports, trees_under
 from tests.invariants._private_imports_walk import (
-    _attribute_reach_keys,
+    _cross_module_reach_keys,
     _private_app_names,
 )
 from tests.invariants._shared import _private_from_import_names, module_level_bindings
@@ -39,8 +40,9 @@ PRIVATE_IMPORT_LEDGER = Rule(
     name="the-suite-imports-only-public-app-names",
     find=_undeclared_private_import_offenders,
     summary=(
-        "imports a private app name; a private name is the owner's seam, so the test needs a "
-        "public door through the module's own surface"
+        "imports or reads a private app name, by attribute or by a literal getattr/setattr/delattr; "
+        "every module under tests/ is in scope, conftest included; a private name is the owner's "
+        "seam, so the test needs a public door through the module's own surface"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
     surface=tuple(path for path, _ in trees_under(_TESTS_DIR)),
@@ -62,6 +64,9 @@ PRIVATE_IMPORT_LEDGER = Rule(
         # And the string-FIRST form, where the target is the first argument, not the replacement.
         "import pytest\n\n"
         'monkeypatch.setattr("crawlutron.service.job_runner._undeclared_probe", lambda: None)\n',
+        # And the getattr form: the private name is a literal argument, invisible to an attribute-only walk.
+        "import crawlutron.orchestration.engine as engine\n\n"
+        'reach = getattr(engine, "_undeclared_probe_name")\n',
     ),
     clean=lambda: (
         # A public name is the whole point -- it carries no exemption.
@@ -84,6 +89,11 @@ PRIVATE_IMPORT_LEDGER = Rule(
         "p = _LocalProbe()\n\nassert p._probe\n",
         # A string-first setattr of a PUBLIC app name still needs no row.
         'monkeypatch.setattr("crawlutron.service.job_runner.run_job", fake)\n',
+        # A computed attribute name is the stated dynamic hole: only literals resolve.
+        "import crawlutron.orchestration.engine as engine\n\n"
+        'name = "_undeclared_probe"\n\nreach = getattr(engine, name)\n',
+        # A public literal through getattr is the same public name, so it needs no row.
+        'import crawlutron.orchestration.engine as engine\n\nreach = getattr(engine, "crawl_request")\n',
     ),
 )
 
@@ -96,12 +106,12 @@ def test_no_rule_violations():
 
 def _module_of(path: pathlib.Path) -> str:
     """A module's import name from its repo path, past the workspace member prefix."""
-    parts = path.relative_to(REPO_ROOT).with_suffix("").parts
-    try:
-        start = parts.index("crawlutron")
-    except ValueError:
-        return ".".join(parts)
-    return ".".join(parts[start:])
+    relative = relative_posix(path)
+    for root in import_roots():
+        if relative.startswith(f"{root}/"):
+            parts = relative[len(root) + 1 :].removesuffix(".py").split("/")
+            return ".".join([root.rsplit("/", 1)[-1], *parts])
+    return relative.removesuffix(".py").replace("/", ".")
 
 
 def _cross_module_private_names(tree: ast.Module, path: pathlib.Path) -> dict[str, int]:
@@ -113,7 +123,7 @@ def _cross_module_private_names(tree: ast.Module, path: pathlib.Path) -> dict[st
     found: dict[str, int] = _private_from_import_names(
         tree, lambda module: module.startswith("crawlutron"), here
     )
-    for key, lineno in _attribute_reach_keys(tree, {}):
+    for key, lineno in _cross_module_reach_keys(tree, here):
         if not key.startswith("crawlutron."):
             continue
         owner, _, attr = key.rpartition(".")
@@ -136,8 +146,9 @@ APP_PRIVATE_WELDS = Rule(
     name="app-modules-reach-each-other-through-public-names",
     find=_cross_module_private_offenders,
     summary=(
-        "reaches into another module's private name; a sibling module is a caller, so the name is "
-        "part of the seam between them and the module boundary is a fiction until it is public"
+        "reaches into another module's private name, by attribute or by a literal "
+        "getattr/setattr/delattr; a sibling module is a caller, so the name is part of the seam "
+        "between them and the module boundary is a fiction until it is public"
     ),
     bite=lambda: (
         "from crawlutron.transport import body_decode\n\ntext = body_decode._undeclared_probe\n",
@@ -146,6 +157,12 @@ APP_PRIVATE_WELDS = Rule(
         "from crawlutron.transport.http_cache import _undeclared_fromimport_probe\n",
         # A private TYPE from-import is the same removable seam.
         "from crawlutron.orchestration.request_pipeline import _UndeclaredPipelineState\n",
+        # A same-module class: its home is only known when the walk is told the module it is in.
+        "class PooledClient:\n    _bound_loop = None\n\n\n"
+        'def read(client: PooledClient):\n    return getattr(client, "_bound_loop", None)\n',
+        # The setattr sibling: the write form reaches the same private member.
+        "class PooledClient:\n    _bound_loop = None\n\n\n"
+        'def write(client: PooledClient):\n    setattr(client, "_bound_loop", None)\n',
     ),
     clean=lambda: (
         # The public name for the same reach.
@@ -156,6 +173,11 @@ APP_PRIVATE_WELDS = Rule(
         "from crawlutron.transport import pooled_clients as pool\n\npool.drain_pending_client_closes()\n",
         # A from-import of a PUBLIC name is not a weld.
         "from crawlutron.transport.http_cache import is_expired\n",
+        # A sibling function's annotation must not type this function's local: the same name,
+        # two scopes, and only the annotated one is an app instance.
+        "from crawlutron.transport.pooled_client_release import PooledClient\n\n\n"
+        "def typed(client: PooledClient):\n    client.close()\n\n\n"
+        'def untyped(client: object):\n    return getattr(client, "_bound_loop", None)\n',
     ),
 )
 

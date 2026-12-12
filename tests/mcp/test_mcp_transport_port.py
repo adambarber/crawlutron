@@ -26,8 +26,12 @@ def test_the_port_declares_the_five_door_operations() -> None:
 
 def test_the_port_is_a_runtime_checkable_protocol() -> None:
     """A structural protocol the app can satisfy without importing the library's types."""
-    assert getattr(ServiceTransport, "_is_protocol", False) is True
-    assert getattr(ServiceTransport, "_is_runtime_protocol", False) is True
+
+    class _Satisfier:
+        def call_tool(self, *args: object, **kwargs: object) -> object: ...
+
+    assert isinstance(_Satisfier(), ServiceTransport)
+    assert not isinstance(object(), ServiceTransport)
 
 
 def test_the_refusal_names_the_unreachable_service() -> None:
