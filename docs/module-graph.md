@@ -1461,7 +1461,9 @@ graph LR
     office --> limits
     office --> safe_regex
     pagination --> _html_common
+    pdf_inflate --> limits
     pdf_pass --> limits
+    pdf_pass --> pdf_inflate
     pdf_pass --> pdfminer
     pdf_pass --> safe_regex
     schema --> css_match
