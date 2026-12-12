@@ -206,6 +206,26 @@ def _drop_rejected(raw: dict[str, JsonValue], exc: ValidationError) -> dict[str,
 PolicyLike = CrawlPolicy | dict[str, JsonValue]
 
 
+def _detach_refused_scope(candidate: dict[str, JsonValue]) -> tuple[dict[str, JsonValue], str | None]:
+    """Split off a stated ``scope`` the model refuses, so the repair loop cannot delete it.
+
+    Deleting a restriction ``widens`` a crawl, unlike deleting a bound: an unparseable
+    stored scope must be carried and refused at the door. Empty is the legacy repair.
+    """
+    declared = candidate.get("scope")
+    rest = {key: value for key, value in candidate.items() if key != "scope"}
+    if declared is None:
+        return rest, None
+    text = declared if isinstance(declared, str) else str(declared)
+    if not text.strip():
+        return rest, None
+    try:
+        CrawlPolicy.model_validate({"scope": text})
+    except ValidationError:
+        return rest, text
+    return candidate, None
+
+
 def _policy_input(raw: PolicyLike | None) -> CrawlPolicy | dict[str, JsonValue] | None:
     """``raw`` as the one of three things a policy edge can act on: a model (handed
     straight back -- re-validating one used to reject it as "invalid_policy"), a
@@ -237,7 +257,7 @@ def _refuse_redacted_credentials(raw: dict[str, JsonValue]) -> None:
 def read_policy(raw: PolicyLike | None, tier: PolicyTier | None = None) -> CrawlPolicy:
     """Read edge: every input resolves to a policy, repairing what failed, except
     a redacted credential marker -- that raises, because a marker is not a live
-    secret. Repair is field-scoped; rejected locations drop and re-validate.
+    secret. Repair is field-scoped; rejected bounds drop, a refused scope is carried.
     """
     resolved = _policy_input(raw)
     if isinstance(resolved, dict):
@@ -249,6 +269,8 @@ def read_policy(raw: PolicyLike | None, tier: PolicyTier | None = None) -> Crawl
         else:
             return resolved
     candidate = _with_omitted_defaults(resolved, tier)
+    candidate, carried_scope = _detach_refused_scope(candidate)
+    policy = CrawlPolicy.model_validate({"limits": {"max_pages": DEFAULT_MAX_PAGES}})
     for _ in range(len(CrawlPolicy.model_fields)):
         # A stated value (0 or valid positive) stands; absent or repair-dropped
         # max_pages, and a non-mapping limits, resolve to the default cap (never 0).
@@ -256,15 +278,20 @@ def read_policy(raw: PolicyLike | None, tier: PolicyTier | None = None) -> Crawl
         if not isinstance(_limits, Mapping):
             candidate = {**candidate, "limits": {"max_pages": DEFAULT_MAX_PAGES}}
         elif "max_pages" not in _limits:
-            candidate = {**candidate, "limits": {**dict(_limits), "max_pages": DEFAULT_MAX_PAGES}}
+            candidate = {**candidate, "limits": {**_limits, "max_pages": DEFAULT_MAX_PAGES}}
         try:
-            return CrawlPolicy.model_validate(candidate)
+            policy = CrawlPolicy.model_validate(candidate)
+            break
         except ValidationError as exc:
             trimmed = _drop_rejected(candidate, exc)
             if trimmed is None:
                 break
             candidate = trimmed
-    return CrawlPolicy.model_validate({"limits": {"max_pages": DEFAULT_MAX_PAGES}})
+    if carried_scope is None:
+        return policy
+    # ``model_copy`` skips validation on purpose: this is the row's own stated text,
+    # handed on so the door refuses it, never a value the read edge invented.
+    return policy.model_copy(update={"scope": carried_scope})
 
 
 def stored_policy(policy: PolicyLike | None) -> dict[str, JsonValue]:
