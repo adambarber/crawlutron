@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from crawlutron.admission.policy import read_policy
-from crawlutron.admission.render_options import policy_wants_html, resolve_render_options
+from crawlutron.admission.render_options import policy_wants_html, policy_wants_text, resolve_render_options
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.render_options import RenderOptions
@@ -458,3 +458,15 @@ class TestNumericKnobTypeMatrix:
         """
         with pytest.raises(ValueError):
             resolve_render_options({key: "not_a_number"}, {})
+
+
+class TestPolicyWantsText:
+    """The crawl path's text knob, the sole reader of browser_profile.include_text."""
+
+    def test_defaults_to_text_on_when_absent(self):
+        """Text is the default payload; an absent knob must not turn it off."""
+        assert policy_wants_text(read_policy({})) is True
+
+    def test_reads_the_profile_knob(self):
+        for value in (True, False):
+            assert policy_wants_text(read_policy({"browser_profile": {"include_text": value}})) is value

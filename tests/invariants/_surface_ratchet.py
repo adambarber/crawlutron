@@ -51,9 +51,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # CPU door and undecodable_codings is the header-consumption predicate.
     "packages/core/src/crawlutron/transport/decompression.py": (7, 4),
     "packages/core/src/crawlutron/admission/credentials.py": (3, 3),
-    # #1136: policy_wants_markdown is the markdown opt-in reader, mirroring
-    # policy_wants_html; it raises the declared surface by one symbol.
-    "packages/core/src/crawlutron/admission/render_options.py": (4, 3),
+    # #1136 raised this row for policy_wants_markdown; #1598 adds policy_wants_text.
+    "packages/core/src/crawlutron/admission/render_options.py": (5, 4),
     # RAISED to (2, 2): `payload_policy` was `_payload_policy` until the layout put its only production caller
     # (the engine) in another package.
     "packages/core/src/crawlutron/admission/payload_helpers.py": (2, 2),
@@ -312,7 +311,10 @@ DECLARED_SURFACE_RATCHET = {
     # #1791: undispatched_result is the one row for a job admission never dispatched,
     # shared by the recursive frontier and the sync batch so neither invents a verdict.
     "packages/core/src/crawlutron/orchestration/admission_stall.py": (7, 5),
-    "packages/core/src/crawlutron/orchestration/recursive.py": (9, 6),
+    "packages/core/src/crawlutron/orchestration/recursive.py": (7, 5),
+    # The recursive crawl's data model split off at the 500-line ceiling; both
+    # declared types are doors, and CrawlState carries the one entry-point method.
+    "packages/core/src/crawlutron/orchestration/recursive_state.py": (2, 1),
     # #552 slice 0: the focus model and its selector; entry points are
     # FocusQuery.from_description, LexicalPriority.score and select_priority_batch.
     "packages/core/src/crawlutron/focus.py": (4, 3),

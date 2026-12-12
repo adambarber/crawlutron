@@ -18,6 +18,7 @@ class BrowserProfileRecord(TypedDict, total=False):
     actions: JsonValue
     include_html: bool
     include_markdown: bool
+    include_text: bool
     include_screenshot: bool
     screenshot_selectors: list[str]
     auto_accept_cookie_consent: bool

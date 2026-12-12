@@ -23,7 +23,13 @@ if TYPE_CHECKING:
 
     from crawlutron.models.browser_profile_record import BrowserProfileRecord
 
-__all__ = ["RenderOptionsWire", "policy_wants_html", "policy_wants_markdown", "resolve_render_options"]
+__all__ = [
+    "RenderOptionsWire",
+    "policy_wants_html",
+    "policy_wants_markdown",
+    "policy_wants_text",
+    "resolve_render_options",
+]
 
 
 class RenderOptionsWire(TypedDict, total=False):
@@ -134,3 +140,11 @@ def policy_wants_markdown(policy: CrawlPolicy) -> bool:
     record and the wire; sole reader of that field outside this module.
     """
     return bool(policy.browser_profile.get("include_markdown", False))
+
+
+def policy_wants_text(policy: CrawlPolicy) -> bool:
+    """The caller's payload knob: keep extracted text or drop it, read once via
+    ``policy.browser_profile["include_text"]``. Text is the default payload, so
+    absent means kept; sole reader of that field outside this module.
+    """
+    return bool(policy.browser_profile.get("include_text", True))

@@ -19,7 +19,7 @@ from curl_cffi.requests.models import STREAM_END
 from crawlutron.runtime.resource_lifecycle import record_declined_close
 from crawlutron.safety.bounded_io import BodyTooLarge, read_capped_async
 from crawlutron.transport import http_client_pool, pinned_transport, pooled_clients
-from crawlutron.transport.timeouts import Timeouts
+from crawlutron.transport.timeouts import Timeouts, stream_read_wait_seconds
 from crawlutron.transport.transport import (
     Closeable,
     FetchRequest,
@@ -40,20 +40,25 @@ class _CffiResponse(Protocol):
     async def aclose(self) -> None: ...
 
 
-async def _cffi_chunks(response: _CffiResponse, timeout_seconds: float) -> AsyncIterator[bytes]:
+async def _cffi_chunks(
+    response: _CffiResponse, timeout_seconds: float, started: float
+) -> AsyncIterator[bytes]:
     """Yield curl_cffi queue chunks as bytes, ending at STREAM_END.
 
     A queued RequestException is raised; a stall raises TimeoutError so the
     caller's finally releases the handle without awaiting the producer.
     """
-    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    deadline = started + timeout_seconds
     while True:
-        if deadline is not None and time.monotonic() >= deadline:
+        if time.monotonic() >= deadline:
             raise TimeoutError("cffi chunk stream exceeded its overall deadline")
-        chunk = await asyncio.wait_for(
-            response.queue.get(),
-            timeout=max(Timeouts.for_request(timeout_seconds).read + 5.0, 10.0),
-        )
+        # The total bound is the caller's remaining deadline (httpx's shape); the inner
+        # wait is headroom the join guard derives from, never the live limit.
+        async with asyncio.timeout(deadline - time.monotonic()):
+            chunk = await asyncio.wait_for(
+                response.queue.get(),
+                timeout=stream_read_wait_seconds(timeout_seconds),
+            )
         if isinstance(chunk, RequestException):
             raise chunk
         if chunk is STREAM_END:
@@ -149,18 +154,20 @@ class CffiTransport:
 
             # Terminal: cap the body via read_capped_async (one cap, both transports).
             try:
-                raw = await read_capped_async(_cffi_chunks(response, request.timeout_seconds), max_bytes)
+                raw = await read_capped_async(
+                    _cffi_chunks(response, request.timeout_seconds, started), max_bytes
+                )
             except BodyTooLarge:
                 stream_release(response)
                 raise
-            except (RequestException, asyncio.CancelledError):
+            except (RequestException, asyncio.CancelledError, TimeoutError):
                 stream_release(response)
                 raise
 
             return await terminal_from_response(
                 response, request, started, max_bytes, response.headers, raw, status_code
             )
-        except (BodyTooLarge, RequestException, asyncio.CancelledError):
+        except (BodyTooLarge, RequestException, asyncio.CancelledError, TimeoutError):
             raise
         except Exception:
             # Best-effort release on any unexpected error.

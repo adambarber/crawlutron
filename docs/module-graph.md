@@ -360,6 +360,7 @@ graph LR
     orchestration_recursive --> models_crawl_result
     orchestration_recursive --> models_crawl_task
     orchestration_recursive --> orchestration_admission_stall
+    orchestration_recursive --> orchestration_recursive_state
     orchestration_recursive --> orchestration_resource_governor
     orchestration_recursive --> runtime_metrics
     orchestration_recursive --> storage_result_store
@@ -372,6 +373,16 @@ graph LR
     orchestration_recursive --> host_policy
     orchestration_recursive --> normalized_url
     orchestration_recursive --> url_redaction
+    orchestration_recursive_state --> admission_admission_links
+    orchestration_recursive_state --> admission_admission_scope
+    orchestration_recursive_state --> models_crawl_result
+    orchestration_recursive_state --> models_crawl_task
+    orchestration_recursive_state --> orchestration_resource_governor
+    orchestration_recursive_state --> storage_result_store
+    orchestration_recursive_state --> transport_scheduler
+    orchestration_recursive_state --> sensing_pressure_gates
+    orchestration_recursive_state --> host_policy
+    orchestration_recursive_state --> normalized_url
     orchestration_request_pipeline --> admission_admission
     orchestration_request_pipeline --> admission_admission_scope
     orchestration_request_pipeline --> admission_policy

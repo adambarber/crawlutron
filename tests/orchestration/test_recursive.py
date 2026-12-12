@@ -125,6 +125,28 @@ class TestRecursiveCrawl:
         )
         _assert_memory_stripped(out)
 
+    async def test_text_strip_when_include_text_false(self):
+        """The text knob owns text at every depth: html survives, only text clears."""
+        pages = {
+            "/": (200, '<html><body><p>root page</p><a href="/a">/a</a></body></html>', "text/html"),
+            "/a": (200, "<html><body><p>hello</p></body></html>", "text/html"),
+        }
+
+        async def run(max_depth):
+            return await crawled_results(
+                pages,
+                limits={"max_depth": max_depth, "max_pages": 10},
+                policy={"browser_profile": {"include_text": False, "include_markdown": True}},
+            )
+
+        for max_depth in (0, 1):
+            out = await run(max_depth)
+            assert out["results"], f"depth {max_depth} returned nothing, so nothing was stripped"
+            for result in out["results"]:
+                assert result.text is None
+                assert result.html is not None, "the html knob was on, so html must survive"
+                assert result.markdown is not None, "markdown is its own field and is never stripped"
+
 
 class TestRecursiveCrawlServer:
     async def test_real_server_recursive_follows_links(self, base_url):

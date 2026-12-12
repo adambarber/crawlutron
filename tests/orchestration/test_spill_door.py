@@ -18,7 +18,7 @@ async def test_none_spill_drops_the_result_without_a_put():
 
 
 async def test_include_html_false_strips_html_and_text(tmp_path):
-    """include_html=False strips body fields before the write; the door owns it."""
+    """include_html=False strips html and text before the write; the door owns it."""
     store = CrawlSpillStore(tmp_path / "s.db")
     try:
         result = engine_result("https://example.test/0", "rendered", html="<b>body</b>", text="body")
@@ -26,6 +26,63 @@ async def test_include_html_false_strips_html_and_text(tmp_path):
         out = await store.aload_ordered("r-probe", policy=UNRESTRICTED_HOST_POLICY)
         assert out[0].html is None
         assert out[0].text is None
+    finally:
+        store.close()
+
+
+async def test_include_text_false_strips_text_and_keeps_html(tmp_path):
+    """include_text=False clears text alone: each knob owns its field.
+
+    The html knob survives, so this is the arm where only the text knob can
+    strip text -- a config combining include_html=true with include_text=false.
+    """
+    store = CrawlSpillStore(tmp_path / "s.db")
+    try:
+        result = engine_result("https://example.test/0", "rendered", html="<b>body</b>", text="body")
+        await spill_result(store, "r-probe", 0, result, include_html=True, include_text=False)
+        out = await store.aload_ordered("r-probe", policy=UNRESTRICTED_HOST_POLICY)
+        assert out[0].html == "<b>body</b>"
+        assert out[0].text is None
+    finally:
+        store.close()
+
+
+async def test_include_text_true_keeps_text(tmp_path):
+    """Quiet row: include_text=True leaves the text field alone."""
+    store = CrawlSpillStore(tmp_path / "s.db")
+    try:
+        result = engine_result("https://example.test/0", "rendered", html="<b>body</b>", text="body")
+        await spill_result(store, "r-probe", 0, result, include_html=True, include_text=True)
+        out = await store.aload_ordered("r-probe", policy=UNRESTRICTED_HOST_POLICY)
+        assert out[0].html == "<b>body</b>"
+        assert out[0].text == "body"
+    finally:
+        store.close()
+
+
+async def test_include_html_false_strips_text_whatever_the_text_knob(tmp_path):
+    """The html arm already clears text; include_text=True does not resurrect it."""
+    store = CrawlSpillStore(tmp_path / "s.db")
+    try:
+        result = engine_result("https://example.test/0", "rendered", html="<b>body</b>", text="body")
+        await spill_result(store, "r-probe", 0, result, include_html=False, include_text=True)
+        out = await store.aload_ordered("r-probe", policy=UNRESTRICTED_HOST_POLICY)
+        assert out[0].html is None
+        assert out[0].text is None
+    finally:
+        store.close()
+
+
+async def test_markdown_survives_every_stripping_arm(tmp_path):
+    """Markdown is its own field: no html/text knob strips it (owner ruling)."""
+    store = CrawlSpillStore(tmp_path / "s.db")
+    try:
+        result = engine_result(
+            "https://example.test/0", "rendered", html="<b>body</b>", text="body", markdown="# body"
+        )
+        await spill_result(store, "r-probe", 0, result, include_html=False, include_text=False)
+        out = await store.aload_ordered("r-probe", policy=UNRESTRICTED_HOST_POLICY)
+        assert out[0].markdown == "# body"
     finally:
         store.close()
 

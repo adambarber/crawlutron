@@ -49,13 +49,17 @@ class RecordingSession:
 class CffiResponseDouble:
     """The stream shape production drains: status, headers, queue, aclose."""
 
-    def __init__(self, items):
+    def __init__(self, items, close_gate: asyncio.Event | None = None):
         self.status_code = 200
-        self.headers = {}
+        self.headers: dict[str, str] = {}
         self.queue = _Queue(items)
+        self._close_gate = close_gate
         self.closed = False
 
     async def aclose(self):
+        # The real aclose joins astream_task; a gate models a producer that never ends.
+        if self._close_gate is not None:
+            await self._close_gate.wait()
         self.closed = True
 
 

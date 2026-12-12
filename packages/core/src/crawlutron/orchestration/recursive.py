@@ -7,18 +7,10 @@ import logging
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
 from typing import Protocol, cast
 
-from crawlutron.admission.admission_links import (
-    AdmittedLink,
-    admit_discovered_links,
-    remaining_page_capacity,
-)
-from crawlutron.admission.admission_scope import (
-    ROBOTS_CHUNK_DEADLINE_SLACK_SECONDS,
-    gather_robots_decisions,
-)
+from crawlutron.admission.admission_links import admit_discovered_links, remaining_page_capacity
+from crawlutron.admission.admission_scope import gather_robots_decisions
 from crawlutron.focus import select_priority_batch
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
@@ -29,6 +21,7 @@ from crawlutron.orchestration.admission_stall import (
     spill_result,
     undispatched_result,
 )
+from crawlutron.orchestration.recursive_state import CrawlRun, CrawlState
 from crawlutron.orchestration.resource_governor import (
     ResourceGovernor,
     build_resource_governor,
@@ -65,39 +58,6 @@ class _LeasedBatch(list[_Admitted]):
     async def release_lease(self) -> None:
         """Close the lease after the crawl stage consumed this batch."""
         await self.stack.aclose()
-
-
-@dataclass(frozen=True, slots=True)
-class CrawlRun:
-    """One recursive crawl's fixed configuration and wiring, frozen at start.
-
-    Per-batch state lives in ``CrawlState``; the two never mix, so a stage
-    signature ``(run, state, ...)`` says which values it may rewrite.
-    """
-
-    scheduler: DomainScheduler
-    worker: Callable[[CrawlTask], Awaitable[EngineCrawlResult]]
-    robots_allows: Callable[[NormalizedUrl], Awaitable[bool]]
-    robots_crawl_delay: Callable[[NormalizedUrl], Awaitable[float | None]] | None
-    robots_disallowed: Callable[[CrawlTask], Awaitable[EngineCrawlResult]]
-    sitemap_seeds: Callable[[], Awaitable[list[NormalizedUrl]]]
-    spill: CrawlSpillStore | None
-    request_id: str
-    max_depth: int
-    max_pages: int
-    respect_robots: bool
-    include_html: bool
-    want_document_bodies: bool
-    scope: NormalizedUrl | None
-    global_concurrency: int
-    seed_sitemaps: bool
-    resource_gate: ResourceGate
-    admission: ResourceGovernor
-    host_policy: HostPolicy
-    robots_timeout_seconds: float = 30.0
-    # Slack past that timeout before the chunk deadline fires; the recursive
-    # path tunes it exactly as link admission does.
-    robots_deadline_slack_seconds: float = ROBOTS_CHUNK_DEADLINE_SLACK_SECONDS
 
 
 class _PinProvider(Protocol):
@@ -187,6 +147,7 @@ async def _robots_admitted_batch(
                 job.index,
                 await run.robots_disallowed(job),
                 include_html=run.include_html,
+                include_text=run.include_text,
             )
             state.visited.add(job.normalized_url)
             continue
@@ -277,32 +238,6 @@ def requeue_transient(
     return True
 
 
-@dataclass(slots=True)
-class CrawlState:
-    """The only mutable carrier of one recursive crawl: rewritten per batch."""
-
-    frontier: deque[tuple[int, CrawlTask]]
-    visited: set[NormalizedUrl]
-    next_index: int
-    # The threaded occupied set: each admission's ``known_delta`` unioned
-    # in, so each expansion dedupes against the value without re-deriving it.
-    known: set[NormalizedUrl]
-    page_count: int = 0
-    transient_requeues: dict[NormalizedUrl, int] = field(default_factory=dict)
-    cap_truncated: bool = False
-    #: Relevance ranking while focus is active; None keeps strict frontier order.
-    priority: Callable[[_Admitted], float] | None = None
-
-    def make_admitted_task(self, link: AdmittedLink) -> tuple[int, CrawlTask]:
-        task = CrawlTask(
-            index=self.next_index,
-            original_url=link.original_url,
-            normalized_url=link.normalized_url,
-        )
-        self.next_index += 1
-        return link.depth, task
-
-
 async def _seed_recursive_frontier(
     run: CrawlRun,
     state: CrawlState,
@@ -352,7 +287,14 @@ async def _commit_recursive_result(
     ):
         state.visited.discard(job.normalized_url)
         return False
-    await spill_result(run.spill, run.request_id, job.index, result, include_html=run.include_html)
+    await spill_result(
+        run.spill,
+        run.request_id,
+        job.index,
+        result,
+        include_html=run.include_html,
+        include_text=run.include_text,
+    )
     state.page_count += 1
     return True
 
@@ -441,6 +383,7 @@ async def run_recursive_crawl(
     max_pages: int,
     respect_robots: bool,
     include_html: bool,
+    include_text: bool,
     want_document_bodies: bool,
     scope: NormalizedUrl | None,
     global_concurrency: int,
@@ -464,6 +407,7 @@ async def run_recursive_crawl(
         max_pages=max_pages,
         respect_robots=respect_robots,
         include_html=include_html,
+        include_text=include_text,
         want_document_bodies=want_document_bodies,
         scope=scope,
         global_concurrency=global_concurrency,

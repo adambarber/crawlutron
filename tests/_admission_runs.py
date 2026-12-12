@@ -176,6 +176,7 @@ def minimum_admission_run(frontier, *, http_quota, browser_quota, batch_pages=10
         max_pages=batch_pages,
         respect_robots=False,
         include_html=True,
+        include_text=True,
         want_document_bodies=False,
         scope=None,
         global_concurrency=4,
