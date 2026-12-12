@@ -35,7 +35,8 @@ class RunSpy:
     def purge(self, *_args: object) -> None:
         self.purge_calls += 1
 
-    def dispatch(self, _status_dir: Path, only: str | None = None) -> None:
+    def dispatch(self, _status_dir: Path, only: str | None = None, lock_fd: int | None = None) -> None:
+        del lock_fd
         self.dispatch_calls.append(only)
 
     def wait(self, hook_id: str, _status_dir: Path) -> int:
@@ -48,6 +49,12 @@ class RunSpy:
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(gate_fanout, "_status_dir", self.status_dir)
         monkeypatch.setattr(gate_fanout, "_purge", self.purge)
+        # The machine-wide lock is shared with any real battery; take a private one.
+        monkeypatch.setattr(
+            gate_fanout.battery_lock,
+            "battery_lock_path",
+            lambda capture: self.status_path.parent / "battery-gate.lock",
+        )
         monkeypatch.setattr(gate_fanout, "_dispatch", self.dispatch)
         monkeypatch.setattr(gate_fanout, "_wait_own", self.wait)
         monkeypatch.setattr(gate_fanout, "_cleanup", self.cleanup)

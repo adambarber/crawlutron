@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts import battery_lock
 from utils.paths import REPO_ROOT, SCAN_ROOTS
 
 SERVICE_ROOT = REPO_ROOT
@@ -250,7 +251,7 @@ def _publish(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def _spawn(hook_id: str, argv: list[str], status_dir: Path) -> None:
+def _spawn(hook_id: str, argv: list[str], status_dir: Path, pass_fds: tuple[int, ...] = ()) -> None:
     pidfile = status_dir / f"{hook_id}.pid"
     with (status_dir / f"{hook_id}.log").open("w") as out:
         child = subprocess.Popen(
@@ -259,6 +260,7 @@ def _spawn(hook_id: str, argv: list[str], status_dir: Path) -> None:
             stdout=out,
             stderr=out,
             start_new_session=True,
+            pass_fds=pass_fds,
         )
     _publish(pidfile, str(child.pid))
 
@@ -284,8 +286,11 @@ def _child_is_running(pidfile: Path) -> bool:
     return False
 
 
-def _dispatch(status_dir: Path, only: str | None = None) -> None:
-    """Spawn every gate without a verdict yet, or only ``only`` when scoped."""
+def _dispatch(status_dir: Path, only: str | None = None, lock_fd: int | None = None) -> None:
+    """Spawn every gate without a verdict yet, or only ``only`` when scoped.
+
+    Only the battery child inherits ``lock_fd``: the machine-wide hold is its lifetime.
+    """
     for hook_id, argv in _gate_argv().items():
         if only is not None and hook_id != only:
             continue
@@ -295,7 +300,10 @@ def _dispatch(status_dir: Path, only: str | None = None) -> None:
         if pidfile.is_file() and _child_is_running(pidfile):
             continue
         pidfile.unlink(missing_ok=True)
-        _spawn(hook_id, argv, status_dir)
+        if hook_id == battery_lock.BATTERY_HOOK_ID and lock_fd is not None:
+            _spawn(hook_id, argv, status_dir, pass_fds=(lock_fd,))
+        else:
+            _spawn(hook_id, argv, status_dir)
 
 
 def _sibling_states(status_dir: Path, own: str) -> str:
@@ -439,7 +447,7 @@ def main() -> int:
         print(f"gate fanout: {refusal}", file=sys.stderr)
         return 2
     try:
-        _wall_seconds()
+        budget = battery_lock.battery_wait_seconds(_wall_seconds())
     except ValueError as refusal:
         print(f"gate fanout: {refusal}", file=sys.stderr)
         return 2
@@ -454,8 +462,18 @@ def main() -> int:
     status_dir = _status_dir()
     entry_start = time.time()
     _purge(status_dir, entry_start)
+    scope = hook_id if own else None
+    lock_fd: int | None = None
     try:
-        _dispatch(status_dir, only=hook_id if own else None)
+        if battery_lock.battery_spawn_planned(status_dir, scope, _child_is_running):
+            started = time.monotonic()
+            lock_path = battery_lock.battery_lock_path(_git_capture)
+            lock_fd = battery_lock.acquire_battery_lock(lock_path, budget)
+            if lock_fd is None:
+                holder = _recorded_pid(lock_path)
+                print(battery_lock.held_line(time.monotonic() - started, budget, holder), file=sys.stderr)
+                return battery_lock.EXIT_HELD
+        _dispatch(status_dir, only=scope, lock_fd=lock_fd)
         code = _wait_own(hook_id, status_dir)
         if code != 0:
             log = status_dir / f"{hook_id}.log"
@@ -463,6 +481,8 @@ def main() -> int:
                 sys.stderr.write("".join(log.read_text().splitlines(keepends=True)[-80:]))
         return code
     finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
         _cleanup(status_dir)
 
 
