@@ -106,13 +106,20 @@ class _RaisingAddMany(CoordinationCounters):
 
 
 class _ParkedRaisingAddMany(CoordinationCounters):
-    """Parks the first batched add, then raises once released: the restore's race window."""
+    """Parks the first batched add, then raises once released: the restore's race window.
+    With ``flush_armed`` set, flush raises instead of committing."""
 
     def __init__(self, path: str | Path) -> None:
         super().__init__(path)
         self.entered = threading.Event()
         self.release = threading.Event()
         self.parked = False
+        self.flush_armed = False
+
+    def flush(self) -> None:
+        if self.flush_armed:
+            raise sqlite3.OperationalError("database is locked")
+        super().flush()
 
     def add_many(self, deltas: Mapping[str, float]) -> None:
         if not self.parked:
@@ -354,8 +361,9 @@ async def test_a_failed_carry_over_restores_the_binding_and_keeps_the_batch(tmp_
 
 
 async def test_a_failed_carry_over_keeps_a_rebind_that_landed_meanwhile(tmp_path):
-    """The carry-over restore is identity-guarded: a rebind landing during the
-    failed carry keeps its binding (kills the unguarded-restore mutant)."""
+    """The carried merge is unconditional: a rebind landing during the failed carry
+    keeps its binding and the batch stays local for the next carry (kills the
+    guarded-merge and unguarded-restore mutants)."""
     store = MetricsStore()
     await store.observe_crawl(accepted=True)
     raising = _ParkedRaisingAddMany(tmp_path / "raising.db")
@@ -371,10 +379,73 @@ async def test_a_failed_carry_over_keeps_a_rebind_that_landed_meanwhile(tmp_path
 
         assert len(errors) == 1 and isinstance(errors[0], sqlite3.OperationalError), errors
         assert store.counters is third, "the failed carry clobbered the rebind that landed meanwhile"
+        assert store.local_counters == {
+            "crawl_requests_total": 1.0,
+            "crawl_requests_accepted_total": 1.0,
+            "crawl_errors_total": 0.0,
+            "total_elapsed_ms": 0.0,
+        }, "the failed carry dropped the batch a meanwhile rebind made unreachable"
     finally:
         raising.release.set()
         raising.close()
         third.close()
+
+
+async def test_a_lost_flush_restore_never_clobbers_a_rebind_back(tmp_path):
+    """The flush restore is generation-guarded: when the binding left and came BACK
+    to the parked store during the failed flush, the stale restore is skipped
+    (kills the identity-only guard, which cannot tell a rebind-back from never-rebound)."""
+    first = _ParkedFailure(tmp_path / "first.db")
+    first.add_pending("requests_total", 3.0)
+    second = CoordinationCounters(tmp_path / "second.db")
+    third = CoordinationCounters(tmp_path / "third.db")
+    store = MetricsStore(counters=first)
+    errors: list[BaseException] = []
+    thread = _bind_in_thread(store, second, errors)
+    try:
+        thread.start()
+        await await_until(first.entered.is_set, "the displaced flush never parked")
+        await store.bind_counters(third)
+        await store.bind_counters(second)  # the rebind-back: the parked store owns the binding again
+        first.release.set()
+        _join(thread)
+
+        assert len(errors) == 1 and isinstance(errors[0], sqlite3.OperationalError), errors
+        assert store.counters is second, "the stale restore clobbered the rebind-back"
+    finally:
+        first.release.set()
+        first.close()
+        second.close()
+        third.close()
+
+
+async def test_a_carry_restore_never_clobbers_the_flush_restore_that_landed_first(tmp_path):
+    """Inverse order: the flush-raise restore hands the parked store back first, then the
+    failed carry's restore must not overwrite it with the old binding (generation-guarded),
+    and the batch still merges back into the local totals."""
+    parked = _ParkedRaisingAddMany(tmp_path / "parked.db")
+    parked.flush_armed = True
+    second = CoordinationCounters(tmp_path / "second.db")
+    store = MetricsStore()
+    await store.observe_crawl(accepted=True)
+    errors: list[BaseException] = []
+    thread = _bind_in_thread(store, parked, errors)
+    try:
+        thread.start()
+        await await_until(parked.entered.is_set, "the carry-over add never parked")
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            await store.bind_counters(second)  # its flush of the parked store raises and restores it
+        parked.release.set()
+        _join(thread)
+
+        assert len(errors) == 1 and isinstance(errors[0], sqlite3.OperationalError), errors
+        assert store.counters is parked, "the stale carry restore clobbered the flush restore"
+        assert store.local_counters["crawl_requests_total"] == 1.0, "the carried batch vanished"
+    finally:
+        parked.release.set()
+        parked.flush_armed = False
+        parked.close()
+        second.close()
 
 
 async def test_the_teardown_close_is_one_critical_section(tmp_path):

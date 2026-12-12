@@ -33,6 +33,8 @@ class MetricsStore:
 
     def __init__(self, counters: CoordinationCounters | None = None) -> None:
         self._counters = counters
+        #: Bumped on every binding publish; a restore compares the value it captured.
+        self._binding_generation = 0
         #: One dict for every counter and label; a counter is added in one place, store-attached or not.
         self._local: dict[str, float] = {}
         #: One write lock serializes the local RMW and caller check-then-insert across threads.
@@ -237,6 +239,18 @@ class MetricsStore:
         """The shared storage backing these counters, or None before binding."""
         return self._counters
 
+    @property
+    def local_counters(self) -> dict[str, float]:
+        """Increments held locally, not yet carried into a bound store."""
+        with self._write_lock:
+            return dict(self._local)
+
+    def _publish_binding(self, counters: CoordinationCounters | None) -> int:
+        """Set the binding and return its generation; the caller holds the write lock."""
+        self._counters = counters
+        self._binding_generation += 1
+        return self._binding_generation
+
     async def bind_counters(self, counters: CoordinationCounters) -> None:
         """Attach shared storage mid-life: carry local counters over, flush the displaced store.
 
@@ -249,25 +263,25 @@ class MetricsStore:
                 self._local = {}
             else:
                 carried = {}
-            self._counters = counters
+            generation = self._publish_binding(counters)
             self._known_series.clear()
         if previous is not None:
             try:
                 await previous.aflush()
             except BaseException:
                 with self._write_lock:
-                    if self._counters is counters:
-                        self._counters = previous
+                    if self._binding_generation == generation:
+                        self._publish_binding(previous)
                 raise
         elif carried:
             try:
                 await counters.a_add_many(carried)
             except BaseException:
                 with self._write_lock:
-                    if self._counters is counters:
-                        self._counters = previous
-                        for name, value in carried.items():
-                            self._local[name] = self._local.get(name, 0.0) + value
+                    if self._binding_generation == generation:
+                        self._publish_binding(previous)
+                    for name, value in carried.items():
+                        self._local[name] = self._local.get(name, 0.0) + value
                 raise
 
     def reset(self) -> None:
@@ -328,5 +342,5 @@ def unbind_metric_counters() -> None:
         counters = metrics._counters
         if counters is None:
             return
-        metrics._counters = None
+        metrics._publish_binding(None)
         counters.close()
