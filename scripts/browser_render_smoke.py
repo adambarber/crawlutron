@@ -29,26 +29,20 @@ SHARED_FAMILIES = frozenset({"Inter", "Metropolis"})
 #: Groups only a macOS or Windows identity can read; the pin removes these.
 OTHER_OS_GROUPS = frozenset({"M", "MW", "W"})
 
-#: A family no font source provides: its measured width IS the fallback width, so
-#: a family whose width differs from it is one the renderer can actually use.
-FALLBACK_FAMILY = "__crawlutron_absent_family__"
-
-#: The system families a font source could provide; none is usable in this image,
-#: and a family that changed the fallback width would mean one had become reachable.
-SHIPPED_SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic"})
-
-#: Families the probe measures: the shipped set plus the fallback baseline.
-SYSTEM_FAMILIES = SHIPPED_SYSTEM_FAMILIES | {FALLBACK_FAMILY}
-
 
 def _entries(directory: Path) -> list[str]:
     """Sorted entry names, or an empty list when the directory does not exist."""
     return sorted(os.listdir(directory)) if directory.is_dir() else []
 
 
+def _cache_home() -> Path:
+    """The runtime user's camoufox cache root, where the launch writes."""
+    return Path.home() / ".cache" / "camoufox"
+
+
 def _bundle_fonts_dir() -> Path:
     """The one browser build's ``fonts`` directory inside the bundle."""
-    official = Path.home() / ".cache" / "camoufox" / "browsers" / "official"
+    official = _cache_home() / "browsers" / "official"
     builds = _entries(official)
     if len(builds) != 1:
         raise RuntimeError(f"expected one browser build, found {builds}")
@@ -58,8 +52,8 @@ def _bundle_fonts_dir() -> Path:
 def _check_fonts() -> str:
     """Prove the bundled groups are exactly linux's and the launch wrote its cache.
 
-    A prune that drops a group linux reads and a prune that keeps another OS's
-    both fail here; the fontconfig is the file a root-owned cache could not write.
+    A prune of a group linux reads, or one that keeps another OS's, fails here;
+    the runtime fontconfig is the file a root-owned cache cannot write.
     """
     fonts = _bundle_fonts_dir()
     groups = {name for name in _entries(fonts) if (fonts / name).is_dir()}
@@ -75,38 +69,32 @@ def _check_fonts() -> str:
     empty = sorted(name for name in LINUX_GROUPS if not _entries(fonts / name))
     if empty:
         raise RuntimeError(f"bundled font groups carry no faces: {empty}")
-    generated = _entries(Path.home() / ".cache" / "camoufox" / "fontconfig")
+    if not (fonts / "groups.json").is_file():
+        raise RuntimeError("the bundle carries no groups.json, so the launch cannot select faces")
+    generated = _entries(_cache_home() / "fontconfig")
     if not [name for name in generated if name.endswith(".conf")]:
         raise RuntimeError("the launch wrote no runtime fontconfig")
     return f"{len(LINUX_GROUPS)} linux font group(s), runtime fontconfig present"
 
 
-async def _render() -> tuple[str, dict[str, float]]:
-    """Open one page and report its title plus a measured width per font family."""
+async def _render() -> str:
+    """Open one page on the bundled browser and return its title."""
     from camoufox.async_api import AsyncCamoufox
 
     async with AsyncCamoufox(headless=True, humanize=True, i_know_what_im_doing=True) as browser:
         page = await browser.new_page()
         await page.goto("data:text/html,<title>smoke</title><p>rendered</p>")
-        widths = await page.evaluate(
-            """(families) => {
-                const ctx = document.createElement("canvas").getContext("2d");
-                const sample = "Wqfi mmm WWW 123 Go";
-                const width = (family) => {
-                    ctx.font = `16px "${family}", monospace`;
-                    return ctx.measureText(sample).width;
-                };
-                return Object.fromEntries(families.map((f) => [f, width(f)]));
-            }""",
-            sorted(SYSTEM_FAMILIES),
-        )
-        return await page.title(), widths
+        return await page.title()
 
 
 def main() -> int:
-    """Render one page and print the marker, or report why it failed."""
+    """Render one page and print the marker, or report why it failed.
+
+    The marker carries the font-group census, so a log reader can see which face
+    sets the bundle shipped without a second measurement path existing.
+    """
     try:
-        title, widths = asyncio.run(asyncio.wait_for(_render(), timeout=RENDER_TIMEOUT_SECONDS))
+        title = asyncio.run(asyncio.wait_for(_render(), timeout=RENDER_TIMEOUT_SECONDS))
         fonts = _check_fonts()
     except Exception as error:
         print(f"browser render smoke failed: {type(error).__name__}: {error}", file=sys.stderr)
@@ -114,17 +102,7 @@ def main() -> int:
     if title != "smoke":
         print(f"browser render smoke failed: unexpected page title {title!r}", file=sys.stderr)
         return 1
-    reachable = frozenset(
-        family for family in SHIPPED_SYSTEM_FAMILIES if widths[family] != widths[FALLBACK_FAMILY]
-    )
-    if reachable:
-        print(
-            f"browser render smoke failed: system font families {sorted(reachable)} are "
-            "usable, so a font source outside the bundle is being read",
-            file=sys.stderr,
-        )
-        return 1
-    print(f"{MARKER} ({fonts}, no system font family usable)")
+    print(f"{MARKER} ({fonts})")
     return 0
 
 

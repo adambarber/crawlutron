@@ -145,8 +145,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Install runtime system dependencies: the browser shared libraries Camoufox
-# needs and curl for the healthcheck. No font package: fontconfig in the image
-# reads only the bundle's own directories, so system faces never render text.
+# needs, curl for the healthcheck, and the system fonts a non-Latin page renders
+# with. An amd64 run measured these families resolving with the packages absent
+# -- a substituted face reads like a real one -- so "unreadable" stays unproven.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -154,6 +155,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     libdbus-glib-1-2=0.112-3 libxt6=1:1.2.1-1.1 libxtst6=2:1.2.3-1.1 \
     libxrandr2=2:1.5.2-2+b1 libgbm1=22.3.6-1+deb12u2 \
     ca-certificates=20250419~deb12u2 curl=7.88.1-10+deb12u15 \
+    fonts-liberation=1:1.07.4-11 fonts-noto-core=20201225-1 \
     libx11-xcb1=2:1.8.4-2+deb12u2 \
     libxcomposite1=1:0.4.5-1 libxdamage1=1:1.1.6-1 libxfixes3=1:6.0.0-2 \
     libxcb1=1.15-1 libxcb-shm0=1.15-1 libxcb-render0=1.15-1 \
