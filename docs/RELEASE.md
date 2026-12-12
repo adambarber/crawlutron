@@ -180,6 +180,24 @@ refusal naming the law that fired:
 lives in git history. Release
 notes come from release-please's changelogs, built from commit subjects.
 
+## Signing
+
+Every published artifact carries a signature a verifier can check, and each is
+produced in the run that publishes it:
+
+| Artifact | Signature | Where it is produced |
+| --- | --- | --- |
+| wheel + sdist | PEP 740 attestations | `publish` (PyPI's own upload path) |
+| wheel, sdist, checksums | `actions/attest` bundle, attached as `<tag>.intoto.jsonl` | `release-artifacts` |
+| image | SBOM attestation pushed to the registry | `image` |
+| image | keyless Cosign signature on the index and each platform digest | `image` |
+
+`release-backfill.yml` is the repair path for a release that shipped before this
+existed: it downloads the assets the release already carries, attests exactly
+that with this repository's publication predicate
+(`.github/attestation/release-publication-v1.schema.json`, which states that
+nothing was rebuilt), and keyless-signs the image digests the registry holds.
+
 ## Deferred
 
 Deploy, fleet concerns, and the Homebrew / npx channels are out of scope per the

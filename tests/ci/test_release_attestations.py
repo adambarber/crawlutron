@@ -17,7 +17,7 @@ from tests.release._script_loader import load_script
 
 SERVICE_ROOT = REPO_ROOT
 IMAGE_SCRIPT = SERVICE_ROOT / "scripts" / "release" / "image.py"
-SUPPORTED_ACTIONS = ("actions/attest-sbom",)
+SUPPORTED_ACTIONS = ("actions/attest-sbom", "actions/attest")
 #: Env-key markers that name a credential a publish job must never bind.
 _CREDENTIAL_MARKERS = ("PYPI", "TOKEN", "PASSWORD", "USERNAME")
 
@@ -224,11 +224,13 @@ class TestPublishBoundaryTrust:
         assert marked == named, f"the marker scan and the input set disagree: {sorted(marked ^ named)}"
 
     def test_the_oidc_boundary_is_the_image_and_upload_boundary(self) -> None:
-        """The image job signs the pushed image; the publish job signs its upload."""
+        """Every artifact boundary signs: the image SBOM, the dist bundle, the dist upload."""
         holders = set(_attestation_step_sites())
-        assert holders == {"image"}, f"the image job is the only attester, found {sorted(holders)}"
-        assert _oidc_jobs() == {"ci", "image", "publish"}, (
-            f"only the called-coverage, image, and publish jobs may hold id-token, "
+        assert holders == {"image", "release-artifacts"}, (
+            f"only the SBOM and the distribution bundle attest in the release, found {sorted(holders)}"
+        )
+        assert _oidc_jobs() == {"ci", "image", "publish", "release-artifacts"}, (
+            f"only the called-coverage, image, publish, and bundle jobs may hold id-token, "
             f"found {sorted(_oidc_jobs())}"
         )
 

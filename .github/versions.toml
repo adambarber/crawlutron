@@ -3,6 +3,7 @@
 # `pin-verify refresh` peels each tag upstream and fails closed on drift.
 
 [actions]
+"actions/attest" = { version = "4.1.0", sha = "59d89421af93a897026c735860bf21b6eb4f7b26" }
 "actions/attest-sbom" = { version = "4.1.0", sha = "c604332985a26aa8cf1bdc465b92731239ec6b9e" }
 "actions/cache" = { version = "6.1.0", sha = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9" }
 "actions/checkout" = { version = "7.0.1", sha = "3d3c42e5aac5ba805825da76410c181273ba90b1" }
@@ -23,6 +24,7 @@
 "googleapis/release-please-action" = { version = "5.0.2", sha = "668c1de704f17c706ec89857d41bc761a4835d9a" }
 "ossf/scorecard-action" = { version = "2.6.0", sha = "23f22cd43608bae7a1f1fa2603d7314dee9538a5" }
 "pypa/gh-action-pypi-publish" = { version = "1.14.3", sha = "7245906fb61fa33a13554f9d5fb856fe61758086" }
+"sigstore/cosign-installer" = { version = "4.1.4", sha = "881c63bd87e38389154debd8331404ce7ca8a3ab" }
 
 # Producer/consumer pairs: both halves must be registry-governed AND present in a
 # workflow. The two are not on one release train upstream (upload-artifact v7,

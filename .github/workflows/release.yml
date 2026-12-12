@@ -253,6 +253,15 @@ jobs:
           subject-digest: ${{ steps.image.outputs.digest }}
           sbom-path: ${{ steps.image.outputs.sbom-path }}
           push-to-registry: true
+      - name: Sign the pushed digests keyless
+        # An SBOM attestation is not an image signature, and a verifier asking
+        # cosign for one reads nothing until this runs.
+        if: github.event_name != 'pull_request'
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/crawlutron:${{ needs.released.outputs.root_version }}
+        run: python3 -m scripts.release.sign_image_digests
 
   sbom:
     name: Attach the dependency SBOM to the ${{ matrix.package.name }} release
@@ -291,6 +300,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -314,3 +325,16 @@ jobs:
           TAG: ${{ matrix.package.tag }}
           SELECTOR: ${{ matrix.package.selector }}
         run: python3 -m scripts.release.release_artifacts
+      - name: Attest the distribution bundle
+        id: attest
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Attach the attestation bundle to the release
+        # An asset must end .intoto.jsonl for Signed-Releases, so the generated
+        # bundle is staged under that name; an upload never renames an asset.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ matrix.package.tag }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: python3 -m scripts.release.attestation_bundle

@@ -1,0 +1,87 @@
+name: Release backfill
+
+# Dispatch-only repair path for a release that shipped before the release
+# workflow attested its artifacts. It rebuilds and republishes nothing: it reads
+# the assets the release already carries, attests exactly that, and keyless-signs
+# the image digests the registry already holds. New releases need no backfill --
+# release.yml does both in the run that builds them.
+#
+# The attestation is a generic one with this repository's publication predicate,
+# not provenance: a provenance statement would claim this run built artifacts it
+# only downloaded.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag whose existing assets are attested, e.g. crawlutron-v0.6.2
+        required: true
+        type: string
+      image:
+        description: Image reference to sign instead of the one derived from the tag
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # One release per group, so two backfills cannot interleave two attestations
+  # of one asset set. The group is the tag, and a dispatch always names a tag.
+  group: backfill-${{ inputs.release }}
+  cancel-in-progress: false
+
+jobs:
+  attest:
+    name: Attest ${{ inputs.release }} and sign its image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      # The attestation is signed with the run's OIDC identity and stored here.
+      attestations: write
+      # The keyless signature is pushed to the registry beside the digest.
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only the scripts under test are read; no history and no credentials.
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Download the assets the release already carries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release }}
+        run: gh release download "$TAG" --dir assets
+      - name: Describe the assets and write their subject checksums
+        env:
+          TAG: ${{ inputs.release }}
+          ASSETS: assets
+          OUT: ${{ runner.temp }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -m scripts.release.publication_predicate
+      - name: Attest the release assets
+        id: attest
+        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        with:
+          subject-checksums: ${{ runner.temp }}/subjects.sha256
+          predicate-type: https://raw.githubusercontent.com/adambarber/crawlutron/main/.github/attestation/release-publication-v1.schema.json
+          predicate-path: ${{ runner.temp }}/predicate.json
+      - name: Attach the attestation bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: python3 -m scripts.release.attestation_bundle
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the image digests keyless
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release }}
+          IMAGE: ${{ inputs.image }}
+        run: python3 -m scripts.release.sign_image_digests

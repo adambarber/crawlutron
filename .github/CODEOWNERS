@@ -20,6 +20,7 @@
 .github/workflows/rehearsal.yml @adambarber
 .github/workflows/released.yml @adambarber
 .github/workflows/release.yml @adambarber
+.github/workflows/release-backfill.yml @adambarber
 .github/workflows/release-please.yml @adambarber
 .github/workflows/ci.yml @adambarber
 .github/workflows/weekly.yml @adambarber
@@ -31,6 +32,16 @@
 .github/versions.toml @adambarber
 scripts/release/_common.py @adambarber
 scripts/release/image.py @adambarber
+||||||| parent of c4d916522 (feat(release): attest every distribution bundle and sign both image digests)
+scripts/agent_review.py @adambarber
+scripts/review_probes.py @adambarber
+scripts/review_registry.py @adambarber
+scripts/review_support.py @adambarber
+scripts/release/image_smoke.py @adambarber
+scripts/release/attestation_bundle.py @adambarber
+scripts/release/publication_predicate.py @adambarber
+scripts/release/sign_image_digests.py @adambarber
+.github/attestation/ @adambarber
 docs/RELEASE.md @adambarber
 # The image definition the release script resolves: the app's own Dockerfile sits on the
 # publish boundary, so changing how the image is built needs the same review.

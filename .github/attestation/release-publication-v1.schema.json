@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/adambarber/crawlutron/main/.github/attestation/release-publication-v1.schema.json",
+  "title": "Crawlutron release publication attestation",
+  "description": "Predicate for a re-attested release: the digests were read from the release named here by the run named here, and nothing was rebuilt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claim", "release", "releaseUrl", "assets", "attestedBy"],
+  "properties": {
+    "claim": {
+      "type": "string",
+      "const": "these asset digests were read from the named release by the named run; nothing was rebuilt"
+    },
+    "release": {
+      "type": "string",
+      "description": "The release tag whose assets were attested."
+    },
+    "releaseUrl": {
+      "type": "string",
+      "format": "uri",
+      "description": "The release the assets were downloaded from."
+    },
+    "assets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "sha256"],
+        "properties": {
+          "name": {"type": "string"},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "attestedBy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workflow", "run", "commit", "at"],
+      "properties": {
+        "workflow": {"type": "string"},
+        "run": {"type": "string", "format": "uri"},
+        "commit": {"type": "string"},
+        "at": {"type": "string", "format": "date-time"}
+      }
+    }
+  }
+}

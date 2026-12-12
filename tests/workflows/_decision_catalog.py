@@ -37,7 +37,7 @@ def test_publish_authenticates_with_trusted_publishing_and_no_token() -> None:
     assert release.jobs["image"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     assert release.jobs["ci"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     for name, job in release.jobs.items():
-        if name not in {"ci", "image", "publish"}:
+        if name not in {"ci", "image", "publish", "release-artifacts"}:
             assert PermissionScope.ID_TOKEN not in job.permissions
     for name, job in workflow("ci").jobs.items():
         if name not in {"testpypi", "coverage"}:
@@ -96,3 +96,17 @@ def test_scorecard_runs_on_a_schedule_and_writes_findings() -> None:
 @decision("weekly", Decision.MUTATION_RETIRED, jobs=())
 def test_weekly_has_no_mutation_testing_job() -> None:
     assert "mutation-testing" not in workflow("weekly").jobs
+
+
+@decision("release-backfill", Decision.ATTEST_EXISTING_ASSETS, jobs=("attest",))
+def test_the_backfill_attests_what_the_release_already_carries() -> None:
+    """A repair path observes; it never rebuilds, so no build machinery is reachable."""
+    item = workflow("release-backfill")
+    assert set(item.on_) == {"workflow_dispatch"}
+    job = item.jobs["attest"]
+    assert job.permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
+    assert job.permissions.get(PermissionScope.ATTESTATIONS) == PermissionLevel.WRITE
+    assert all("uv build" not in (step.run or "") for step in job.steps)
+    assert all("twine" not in (step.run or "") for step in job.steps)
+    download = job.step_named("Download the assets the release already carries")
+    assert download.run is not None and download.run.startswith("gh release download")

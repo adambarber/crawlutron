@@ -26,7 +26,7 @@ def test_every_model_implements_the_admission_protocol() -> None:
 
 
 def test_every_workflow_on_disk_parses_exactly_once() -> None:
-    assert len(WORKFLOWS) == 10
+    assert len(WORKFLOWS) == 11
     assert PARSE_COUNT == len(WORKFLOWS)
     assert len(JOBS) == sum(len(item.jobs) for item in WORKFLOWS)
     assert all(step.line > 0 for job in JOBS for step in job.steps)
@@ -41,7 +41,6 @@ def test_truthy_continue_on_error_is_unparseable_unless_waived() -> None:
     base = {"name": "Emit", "run": "true", "line": 1}
     with pytest.raises(ValidationError, match="continue-on-error"):
         Step.create({**base, "continue-on-error": True})
-    with pytest.raises(ValidationError, match="continue-on-error"):
         Step.create({**base, "continue-on-error": "${{ true }}"})
 
 

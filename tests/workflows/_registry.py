@@ -24,6 +24,7 @@ class Decision(StrEnum):
     SECURITY_EVENTS_WRITE = "security-events-write"
     SCHEDULED_ANALYSIS = "scheduled-analysis"
     MUTATION_RETIRED = "mutation-retired"
+    ATTEST_EXISTING_ASSETS = "attest-existing-assets"
 
 
 def _known_workflow(value: str) -> str:

@@ -1,0 +1,27 @@
+{
+  "dependency": "sigstore/cosign-installer",
+  "inputs": {
+    "cosign-release": {
+      "default": "v3.1.5",
+      "description": "cosign release version to be installed",
+      "required": false
+    },
+    "curl-retries": {
+      "default": "6",
+      "description": "number of times to retry each download on transient network failures (e.g. GitHub CDN 504s)",
+      "required": false
+    },
+    "install-dir": {
+      "default": "$HOME/.cosign",
+      "description": "Where to install the cosign binary",
+      "required": false
+    },
+    "use-sudo": {
+      "default": "false",
+      "description": "set to true if install-dir location requires sudo privs",
+      "required": false
+    }
+  },
+  "manifest": "action.yml",
+  "sha": "881c63bd87e38389154debd8331404ce7ca8a3ab"
+}

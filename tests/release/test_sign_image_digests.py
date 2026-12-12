@@ -1,0 +1,212 @@
+"""Behavioral tests for scripts/release/sign_image_digests.py."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from tests.release._fake_run import FakeRun
+from tests.release._script_loader import load_script
+
+_INDEX = "sha256:" + "a" * 64
+_AMD64 = "sha256:" + "b" * 64
+_ARM64 = "sha256:" + "c" * 64
+
+
+def _index_document() -> str:
+    return json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.docker.distribution.manifest.list.v2+json",
+            "manifests": [
+                {"digest": _AMD64, "platform": {"os": "linux", "architecture": "amd64"}},
+                {"digest": _ARM64, "platform": {"os": "linux", "architecture": "arm64"}},
+            ],
+        }
+    )
+
+
+def _module_with_registry(monkeypatch: pytest.MonkeyPatch, *, resolve: int = 0, raw: int = 0):
+    module = load_script("sign_image_digests")
+    fake = FakeRun()
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX if resolve == 0 else "")
+    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document() if raw == 0 else "")
+    monkeypatch.setattr(module, "_run", fake)
+    return module, fake
+
+
+def test_the_root_tag_names_the_image_the_release_published() -> None:
+    """A root release publishes one image per version; the tag is the version."""
+    module = load_script("sign_image_digests")
+    assert (
+        module.image_reference("crawlutron-v0.6.2", "adambarber/crawlutron")
+        == "ghcr.io/adambarber/crawlutron:0.6.2"
+    )
+
+
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [
+        ("crawlutron-sdk-v0.6.2", None),
+        ("v0.6.2", None),
+        ("crawlutron-v0.7.0+local", "ghcr.io/adambarber/crawlutron:0.7.0-local"),
+    ],
+)
+def test_only_a_root_release_publishes_an_image(tag: str, expected: str | None) -> None:
+    """A component tag shares the commit but publishes no image; a local segment is retagged."""
+    module = load_script("sign_image_digests")
+    assert module.image_reference(tag, "adambarber/crawlutron") == expected
+
+
+def test_every_platform_digest_is_read_from_the_index() -> None:
+    """Signing only the index leaves the manifests a runtime pulls unsigned."""
+    module = load_script("sign_image_digests")
+    assert module._platform_digests(_index_document()) == (_AMD64, _ARM64)
+
+
+def test_a_single_arch_manifest_lists_no_platforms() -> None:
+    """A manifest, not an index: nothing to enumerate, and the index digest still signs."""
+    module = load_script("sign_image_digests")
+    assert module._platform_digests(json.dumps({"schemaVersion": 2, "config": {}})) == ()
+
+
+@pytest.mark.parametrize("document", ["[]", '{"manifests": 3}'])
+def test_a_malformed_index_refuses_rather_than_guessing(document: str) -> None:
+    """A shape this cannot read must raise, never silently sign an empty list."""
+    module = load_script("sign_image_digests")
+    with pytest.raises((ValueError, TypeError)):
+        module._platform_digests(document)
+
+
+def test_the_index_digest_is_taken_from_the_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The value signed is the registry's answer, never a locally assumed digest."""
+    module = load_script("sign_image_digests")
+    commands: list[list[str]] = []
+
+    def resolve(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        commands.append(list(command))
+        return subprocess.CompletedProcess(command, 0, f"{_INDEX}\n", "")
+
+    monkeypatch.setattr(module, "_run", resolve)
+
+    assert module._index_digest("ghcr.io/adambarber/crawlutron:0.6.2") == _INDEX
+    assert commands[0][:3] == ["docker", "buildx", "imagetools"]
+    assert commands[0][-1] == "ghcr.io/adambarber/crawlutron:0.6.2"
+
+
+def test_a_failed_resolution_exits_3(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unreachable registry is a named failure, not an empty signature list."""
+    module = load_script("sign_image_digests")
+    fake = FakeRun(returncode=1, stderr="denied")
+    monkeypatch.setattr(module, "_run", fake)
+    with pytest.raises(SystemExit) as exc:
+        module._index_digest("ghcr.io/adambarber/crawlutron:0.6.2")
+    assert exc.value.code == 3
+
+
+def test_the_raw_index_is_read_from_the_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The platform list comes from the published index, never a composed guess."""
+    module = load_script("sign_image_digests")
+    commands: list[list[str]] = []
+
+    def read(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        commands.append(list(command))
+        return subprocess.CompletedProcess(command, 0, _index_document(), "")
+
+    monkeypatch.setattr(module, "_run", read)
+
+    assert module._raw_index("ghcr.io/adambarber/crawlutron:0.6.2") == _index_document()
+    assert commands[0][:4] == ["docker", "buildx", "imagetools", "inspect"]
+    assert commands[0][-2:] == ["--raw", "ghcr.io/adambarber/crawlutron:0.6.2"]
+
+
+def test_a_failed_raw_index_read_exits_3(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unreadable index stops the run: an unsigned platform must not pass silently."""
+    module = load_script("sign_image_digests")
+    monkeypatch.setattr(module, "_run", FakeRun(returncode=1, stderr="denied"))
+
+    with pytest.raises(SystemExit) as exc:
+        module._raw_index("ghcr.io/adambarber/crawlutron:0.6.2")
+    assert exc.value.code == 3
+    assert "cannot read the index" in capsys.readouterr().err
+
+
+def test_main_signs_the_index_and_each_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three signatures per tag: the index and both platform manifests."""
+    module, fake = _module_with_registry(monkeypatch)
+    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+
+    assert module.main() == 0
+
+    signed = [command[-1] for command in fake.commands]
+    assert signed == [
+        f"ghcr.io/adambarber/crawlutron:0.6.2@{_INDEX}",
+        f"ghcr.io/adambarber/crawlutron:0.6.2@{_AMD64}",
+        f"ghcr.io/adambarber/crawlutron:0.6.2@{_ARM64}",
+    ]
+
+
+def test_registry_credentials_ride_the_sign_when_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pushing a signature needs registry auth; cosign reads it directly, no docker login."""
+    module, fake = _module_with_registry(monkeypatch)
+    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+    monkeypatch.setenv("GHCR_USERNAME", "octocat")
+    monkeypatch.setenv("GHCR_TOKEN", "secret")
+
+    assert module.main() == 0
+
+    assert "--registry-username" in fake.commands[0]
+    assert fake.commands[0][fake.commands[0].index("--registry-username") + 1] == "octocat"
+    assert fake.environments[0] is None
+
+
+def test_one_platform_repeated_in_the_index_is_signed_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A digest that appears twice is one signature, never a duplicate push."""
+    module = load_script("sign_image_digests")
+    repeated = json.dumps({"manifests": [{"digest": _INDEX}, {"digest": _AMD64}]})
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: repeated)
+    assert module.digests("ghcr.io/adambarber/crawlutron:0.6.2") == (_INDEX, _AMD64)
+
+
+def test_a_non_digest_reference_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Signing a tag name would sign a mutable pointer; only a digest is acceptable."""
+    module = load_script("sign_image_digests")
+    monkeypatch.setattr(module, "_index_digest", lambda reference: "latest")
+    monkeypatch.setattr(module, "_raw_index", lambda reference: "{}")
+    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+
+    assert module.main() == 3
+    assert "not a sha256: digest" in capsys.readouterr().err
+
+
+def test_a_failed_signature_exits_4(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A refused push is reported, and the run stops rather than reporting success."""
+    module, fake = _module_with_registry(monkeypatch)
+    fake.result = FakeRun(returncode=1, stderr="unauthorized").result
+    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+
+    assert module.main() == 4
+    assert "cosign sign failed" in capsys.readouterr().err
+
+
+def test_a_component_release_signs_nothing_and_succeeds(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A component tag publishes no image, which is not a failure of the backfill."""
+    module = load_script("sign_image_digests")
+    monkeypatch.delenv("IMAGE", raising=False)
+    monkeypatch.setenv("TAG", "crawlutron-sdk-v0.6.2")
+
+    assert module.main() == 0
+    assert "publishes no image" in capsys.readouterr().out
