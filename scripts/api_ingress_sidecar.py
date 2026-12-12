@@ -64,12 +64,12 @@ async def relay_connection(
         )
         await asyncio.gather(*(handle.task for handle in pumps), return_exceptions=True)
     finally:
+        for handle in pumps:
+            scope.stop_now(handle)
         streams = tuple(stream for stream in (writer, upstream_writer) if stream is not None)
         for stream in streams:
             stream.close()
         await asyncio.gather(*(stream.wait_closed() for stream in streams), return_exceptions=True)
-        for handle in pumps:
-            scope.stop_now(handle)
 
 
 async def start(
@@ -100,13 +100,17 @@ async def start(
 
 
 async def serve_forever(server: asyncio.Server, scope: TaskScope) -> None:
-    """Serve until cancelled, then close every admitted relay through the door."""
+    """Serve until the listener closes, then drain every admitted relay through the door.
+
+    Never ``Server.serve_forever``: its cancellation handler waits for every live
+    connection, and a relay the scope has not stopped yet would hang it forever.
+    """
     async with scope:
         try:
-            await server.serve_forever()
+            await server.start_serving()
+            await server.wait_closed()
         finally:
             server.close()
-            await server.wait_closed()
 
 
 async def main() -> int:

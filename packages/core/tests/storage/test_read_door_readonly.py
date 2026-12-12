@@ -7,6 +7,9 @@ reaches the database, and the flag enforcing it never outlives the door.
 from __future__ import annotations
 
 import sqlite3
+import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 
 import pytest
 
@@ -29,6 +32,43 @@ def _seeded(tmp_path) -> sqlite3.Connection:
     with txn_write(conn):
         conn.execute("INSERT INTO t (k, v) VALUES (1, 7)")
     return conn
+
+
+def _shared_seeded(tmp_path, name: str = "shared.db") -> sqlite3.Connection:
+    """A seeded connection admitted on every thread, as the store's connections are."""
+    conn = sqlite3.connect(str(tmp_path / name), isolation_level=None, check_same_thread=False)
+    conn.execute("CREATE TABLE t (k INTEGER PRIMARY KEY, v INTEGER)")
+    with txn_write(conn):
+        conn.execute("INSERT INTO t (k, v) VALUES (1, 7)")
+    return conn
+
+
+@contextmanager
+def _read_door_held_on_another_thread(conn: sqlite3.Connection) -> Generator[int, None, None]:
+    """Open a read door on a worker thread, yielding its ident until the block ends."""
+    entered, release = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+
+    def hold() -> None:
+        try:
+            with txn_read(conn):
+                entered.set()
+                release.wait(5.0)
+        except BaseException as exc:
+            errors.append(exc)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    try:
+        assert entered.wait(5.0), "the read door never opened on the worker thread"
+        ident = holder.ident
+        assert ident is not None, "a started thread has an ident"
+        yield ident
+    finally:
+        release.set()
+        holder.join(5.0)
+    assert not holder.is_alive(), "the read door thread never exited"
+    assert not errors, errors
 
 
 @pytest.mark.parametrize("statement", _REFUSED)
@@ -120,11 +160,58 @@ def test_a_write_door_attempt_inside_a_read_door_leaves_it_read_only(tmp_path) -
     conn = _seeded(tmp_path)
     try:
         with txn_read(conn):
-            with pytest.raises(WriteRejected, match="query_only"):
+            with pytest.raises(WriteRejected, match="query_only") as caught:
                 with txn_write(conn):
                     conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
+            assert "leaked" not in str(caught.value)
             with pytest.raises(sqlite3.OperationalError, match="readonly"):
                 conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
         assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
     finally:
         conn.close()
+
+
+def test_a_read_door_on_another_thread_is_not_reported_as_a_leak(tmp_path) -> None:
+    """The flag is connection-global: a cross-thread holder is named, never called a leak."""
+    conn = _shared_seeded(tmp_path)
+    try:
+        with _read_door_held_on_another_thread(conn) as holder_ident:
+            with pytest.raises(WriteRejected) as caught:
+                with txn_write(conn):
+                    conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
+            message = str(caught.value)
+            assert "leaked" not in message, message
+            assert str(holder_ident) in message, message
+            assert conn.execute("PRAGMA query_only").fetchone() == (1,)
+            assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
+    finally:
+        conn.close()
+
+
+def test_a_genuine_leak_is_still_named_after_a_cross_thread_door_closes(tmp_path) -> None:
+    """The holder record is cleared with the door: a real leak is a leak again."""
+    conn = _shared_seeded(tmp_path)
+    try:
+        with _read_door_held_on_another_thread(conn):
+            pass
+        conn.execute("PRAGMA query_only=ON")
+        with pytest.raises(WriteRejected, match="leaked"):
+            with txn_write(conn):
+                pass
+    finally:
+        conn.close()
+
+
+def test_a_read_door_on_another_connection_never_excuses_this_one(tmp_path) -> None:
+    """Holders are per connection: a door elsewhere cannot explain this flag."""
+    conn = _shared_seeded(tmp_path, "mine.db")
+    other = _shared_seeded(tmp_path, "other.db")
+    try:
+        with _read_door_held_on_another_thread(other):
+            conn.execute("PRAGMA query_only=ON")
+            with pytest.raises(WriteRejected, match="leaked"):
+                with txn_write(conn):
+                    pass
+    finally:
+        conn.close()
+        other.close()
