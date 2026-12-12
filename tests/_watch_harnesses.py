@@ -83,8 +83,8 @@ def capture_announcements(monkeypatch):
     return calls
 
 
-def watch_client(store) -> AsyncClient:
-    """An AsyncClient over ``/v1/watches``, backed by ``store``."""
+def watch_client(store, settings: dict[str, str] | None = None) -> AsyncClient:
+    """An AsyncClient over ``/v1/watches``, backed by ``store`` and ``settings``."""
     app = harness_app(watch_router)
     from tempfile import mkdtemp
 
@@ -92,7 +92,7 @@ def watch_client(store) -> AsyncClient:
 
     app.state.caller_key_store = CallerKeyStore(mkdtemp() + "/keys.db")
     app.dependency_overrides[get_watch_store] = lambda: store
-    app.dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping({})
+    app.dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping(settings or {})
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 

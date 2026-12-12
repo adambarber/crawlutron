@@ -167,6 +167,12 @@ https-only (#651): both webhook doors refuse `http://` callback targets.
   secret-vocabulary door, e.g. `token`, `api_key`, `password`) are refused at
   creation with a 422 naming the parameter. Watch URLs are echoed verbatim to
   webhook receivers on change, so the raw spelling never carries a secret.
+- Registering a watch with a webhook target requires an authenticated caller
+  (#1151): the anonymous identity may register poll-only watches, but a
+  `webhook_url` registration is refused with a 401 naming authentication,
+  because it turns the service into a third-party POST relay. Webhook delivery
+  is HMAC-signed only when `CRAWLUTRON_WEBHOOK_SECRET` is set; unsigned
+  delivery is the documented posture and never fails closed (#655).
 
 ## Audit Trail
 
