@@ -54,8 +54,12 @@ async def _sweep(watch_store, stop: asyncio.Event, clock):
 
 @pytest.fixture
 def sweeper(watch_store):
-    """A sweeper over this test's store."""
-    return default_sweeper(watch_store)
+    """A sweeper over this test's store; its in-memory spill store closes at teardown."""
+    spill = CrawlSpillStore(":memory:")
+    try:
+        yield default_sweeper(watch_store, spill_store=spill)
+    finally:
+        spill.close()
 
 
 @pytest.fixture
