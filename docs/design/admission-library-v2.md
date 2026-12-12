@@ -123,7 +123,7 @@ unit 8's kernel/seam conflation: it is the **seam's** crawl-side stall detector
 that consumes `(CrawlState).page_count`; the kernel keeps no caller-output
 visibility (see 4.4), and the crawl-stall detector seam is not 9.6's
 decision-identity seam-parity. R8-B3 states the batch-synchronous property
-(the sole page-count increment (recursive.py:365) runs to completion
+(the sole page-count increment (recursive.py:298) runs to completion
 inside `commit_batch` before the same-pass stall check) and that `page_count`
 counts committed results including spilled permanent failures, not only
 caller-returned pages. Historical changelog entries stay verbatim.
@@ -136,7 +136,7 @@ explicitness corrections. R9-M1: a cold no-admission pass parks inside the admit
 (RETRY_PRESSURE/cold) is bounded by `stale_bound`→STALE, not the 60s stop
 (which fires only when the loop reaches a zero-admission pass);
 post-migration that branch is fillable only by NON-admission empties (e.g. the
-robots filter in `admit_recursive_batch` (`recursive.py:202`), never by the
+robots filter in `admit_recursive_batch` (`recursive.py:161`), never by the
 admission gate returning 0. R9-M3: the batch-synchronous property lives once,
 in 4.2, with the `BatchStages` (`admission_stall.py:146`) anchor; migration unit 8 now
 cross-references 4.2 instead of restating it. Historical changelog entries
@@ -374,7 +374,7 @@ Every value object validates in `__post_init__`:
 The gate owns the ramp privately. **No public reset; no caller mutation.**
 `CrawlState.ramp` is removed from the crawl state (`recursive.py:281`) and
 internalized into `AdmissionGate`; the caller-overwrite bug this design exists
-to kill (`_resource_admitted_batch` growth/decay at `recursive.py:215`) is
+to kill (`_resource_admitted_batch` growth/decay at `recursive.py:176`) is
 structurally impossible because the caller holds no ramp reference.
 
 - **Initial ramp**: constructed from `global_concurrency` (the v1 default;
@@ -518,7 +518,7 @@ granted work. **Ultimate bound (R10-B1, scoped R11-B1):** each granted job on
    so a zero-output loop that keeps being granted work has **no
    admission-machinery wall-clock bound**. The admission machinery (kernel
    StallGuard and the delegated seam stop) cannot and does not bound it. **Batch-synchronous (R8-B3):** the crawl-side record is
-batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:365) runs to completion) precedes the same-pass record check in `crawl_batches` (`admission_stall.py:154`), so the record cannot lag
+batch-synchronous — `commit_batch` (where state.page-count increments (recursive.py:298) runs to completion) precedes the same-pass record check in `crawl_batches` (`admission_stall.py:154`), so the record cannot lag
 the work and a saturated-but-producing box never false-stalls. Note
 `page_count` counts committed results including spilled permanent failures,
 not only pages returned to the caller. **(Single home: this is the one
@@ -804,7 +804,7 @@ absorbed: the floor is internalized (the `(0,0)`-yield at
 `crawl_batches` (`admission_stall.py:154`) — `if not allowed_jobs` gate,
 `stalled()` — is fillable post-migration only by **NON-admission empties**: a
 pass that *granted* work but produced none of it back, e.g. the robots filter
-in `admit_recursive_batch` (`recursive.py:202`) rejecting every granted item.
+in `admit_recursive_batch` (`recursive.py:161`) rejecting every granted item.
 The gate itself never fills that branch by returning zero; a reader must not
 assume the admission-0 path reaches the 60s stop.
 
@@ -1104,7 +1104,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    delegated record — `allowed_jobs` truthy with `page_count` unchanged → no
    `record_progress()` (mutant "record_progress on allowed_jobs" reds,
    acceptance row 10). The record is batch-synchronous per 4.2 (single home —
-   R9-M3): see 4.2 for the `BatchStages` (`admission_stall.py:146`) + `recursive.py:365`
+   R9-M3): see 4.2 for the `BatchStages` (`admission_stall.py:146`) + `recursive.py:298`
    anchors; no restated claim here.
 
 ## 10. Acceptance-test program (10 items) mapped to gates
@@ -1141,7 +1141,7 @@ and must stay green through the seam migration.
 
 | Finding | Ruling | Reason (one line) |
 |---|---|---|
-| P0-1 ramp ownership | Gate owns ramp privately; caller `CrawlState.ramp` deleted; read-only snapshot + quiescent reset only | Caller-owned ramp (recursive.py:215) is the overwrite bug the design kills; structural removal, not a reset guard |
+| P0-1 ramp ownership | Gate owns ramp privately; caller `CrawlState.ramp` deleted; read-only snapshot + quiescent reset only | Caller-owned ramp (recursive.py:176) is the overwrite bug the design kills; structural removal, not a reset guard |
 | P0-2 floor vs hard capacity | Capacity wins; floor is a *minimum-progress* law bounded by want & capacity; terminal `AdmissionRefused(IdleReason.OVERSIZE)` when one unit can't fit | A floor-granted item past a hard ceiling is an OOM risk; terminal oversize is the escape hatch, never retry-forever |
 | P0-3 lease/release | Every `Granted` carries a lease; exactly-once idempotent, scoped, cancellation-safe, wrong-gate rejected; no TTL/fencing in v1 | Fencing undefined → double accounting; idempotent scope handles success/exception/cancel |
 | P0-4 concurrency | `admit` sync/nonblocking/atomic under a state lock; no external code/I/O under lock; versioned wakeup closes lost-wakeup; `Idle` reasons retryable vs terminal | Stateless→stateful model must be pinned; threads safe, events before wait not lost |

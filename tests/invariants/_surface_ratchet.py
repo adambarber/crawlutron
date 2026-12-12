@@ -311,7 +311,10 @@ DECLARED_SURFACE_RATCHET = {
     # #1791: undispatched_result is the one row for a job admission never dispatched,
     # shared by the recursive frontier and the sync batch so neither invents a verdict.
     "packages/core/src/crawlutron/orchestration/admission_stall.py": (7, 5),
-    "packages/core/src/crawlutron/orchestration/recursive.py": (9, 6),
+    "packages/core/src/crawlutron/orchestration/recursive.py": (7, 5),
+    # The recursive crawl's data model split off at the 500-line ceiling; both
+    # declared types are doors, and CrawlState carries the one entry-point method.
+    "packages/core/src/crawlutron/orchestration/recursive_state.py": (2, 1),
     # #552 slice 0: the focus model and its selector; entry points are
     # FocusQuery.from_description, LexicalPriority.score and select_priority_batch.
     "packages/core/src/crawlutron/focus.py": (4, 3),
