@@ -434,10 +434,15 @@ def shared_content_cache() -> ContentCache:
 
 
 def _reset() -> None:
-    """Empty the shared cache when built; a reset starts a new process lifetime."""
+    """Empty and drop the shared cache; a reset starts a new process lifetime.
+
+    The reference goes, not just the entries: the next access rebuilds from the
+    settings current then, so a re-armed cache directory or TTL is honored.
+    """
     global _SHARED_CONTENT_CACHE
     if _SHARED_CONTENT_CACHE is not None:
         _SHARED_CONTENT_CACHE.clear()
+        _SHARED_CONTENT_CACHE = None
 
 
 def _has() -> bool:

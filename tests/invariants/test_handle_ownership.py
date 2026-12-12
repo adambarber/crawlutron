@@ -266,8 +266,8 @@ def test_no_rule_violations():
 # The holder's runtime semantics, locked where the AST rule locks its shape.
 
 
-def test_the_holder_is_one_value_with_exactly_the_two_fields():
-    """Single holder: the semaphore and its loop are one dataclass value, not two globals."""
+def test_the_holder_is_one_value_with_its_semaphore_loop_and_width():
+    """Single holder: the semaphore, its loop, and the width it bounds are one value."""
     source = (APP_ROOT / "service/async_crawl_runner.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     holders = [
@@ -279,7 +279,9 @@ def test_the_holder_is_one_value_with_exactly_the_two_fields():
         for stmt in holders[0].body
         if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
     ]
-    assert fields == ["semaphore", "loop"], "the holder carries exactly the semaphore and its loop"
+    assert fields == ["semaphore", "loop", "width"], (
+        "the holder carries the semaphore, the loop that built it, and its width"
+    )
 
 
 def test_the_holder_is_loop_bound_and_reset_clears_it():

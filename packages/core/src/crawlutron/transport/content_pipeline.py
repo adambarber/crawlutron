@@ -64,6 +64,11 @@ def _deadline(settings: CrawlerSettings | None) -> float | None:
     return settings.extraction_doc_timeout if settings is not None else None
 
 
+def _admission_ceiling(settings: CrawlerSettings | None) -> float | None:
+    """The slot-wait ceiling this crawl resolved, or the operator knob when unset."""
+    return settings.extraction_doc_acquire_timeout if settings is not None else None
+
+
 #: The content-type prefixes whose parse is the expensive document class.
 _DOCUMENT_TYPE_PREFIXES = (
     "application/pdf",
@@ -132,6 +137,7 @@ async def _document_extraction(job: ExtractionJob) -> ExtractedContent:
         url=_raw_url(job),
         limits=_extract_limits(job.settings),
         deadline_seconds=_deadline(job.settings),
+        admission_ceiling_seconds=_admission_ceiling(job.settings),
     )
     return _assembled(result, job)
 
@@ -177,7 +183,12 @@ def extract_sync(job: ExtractionJob) -> ExtractedContent:
     limits = _extract_limits(job.settings)
     if is_document_body(job.content_type):
         result = extract_off_loop_sync(
-            payload, job.content_type or "", url=url, limits=limits, deadline_seconds=_deadline(job.settings)
+            payload,
+            job.content_type or "",
+            url=url,
+            limits=limits,
+            deadline_seconds=_deadline(job.settings),
+            admission_ceiling_seconds=_admission_ceiling(job.settings),
         )
     else:
         # The document deadline governs documents; the hot path keeps its own pool.

@@ -233,7 +233,7 @@ class TestTheQueueWaitIsBounded:
         request_id = "crawl_queue_admitted"
         _seed_single_shot(job_store, request_id)
         recorder = _WaitRecorder(async_crawl_runner.async_crawl_semaphore())
-        monkeypatch.setattr(async_crawl_runner, "async_crawl_semaphore", lambda: recorder)
+        monkeypatch.setattr(async_crawl_runner, "async_crawl_semaphore", lambda _settings=None: recorder)
 
         async def quick_crawl(*args, **kwargs):
             return _quick_crawl_result(request_id)

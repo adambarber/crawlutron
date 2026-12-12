@@ -138,11 +138,10 @@ class TestBatchSizeLoBound:
 def test_the_extraction_deadlines_are_settings_rather_than_module_snapshots():
     """The extraction deadlines are operator knobs, so they belong in settings: read
     at import they were the only knobs with no config home, and a deadline frozen at
-    import is a knob no caller can move -- hence fourteen patch sites for three numbers.
+    import is a knob no caller can move -- hence fourteen patch sites for two numbers.
     """
     defaults = CrawlerSettings.from_mapping()
     assert defaults.extraction_doc_timeout == 10.0
-    assert defaults.extraction_selector_timeout == 2.0
     assert defaults.extraction_doc_acquire_timeout == 8.0
     assert defaults.extraction_doc_acquire_timeout < defaults.extraction_doc_timeout, (
         "the acquire ceiling must bind first: admission and the parse share one budget"
@@ -152,14 +151,12 @@ def test_the_extraction_deadlines_are_settings_rather_than_module_snapshots():
         os.environ,
         {
             "CRAWLUTRON_EXTRACTION_DOC_TIMEOUT": "0.25",
-            "CRAWLUTRON_EXTRACTION_SELECTOR_TIMEOUT": "0.5",
             "CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT": "1.5",
         },
         clear=False,
     ):
         configured = CrawlerSettings.from_mapping()
     assert configured.extraction_doc_timeout == 0.25
-    assert configured.extraction_selector_timeout == 0.5
     assert configured.extraction_doc_acquire_timeout == 1.5
 
 

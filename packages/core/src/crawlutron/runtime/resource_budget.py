@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 
-from crawlutron.config.env import get_env_float, get_env_int
+from crawlutron.config.env import get_env_float, get_env_int, in_range
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from crawlutron_admit.sensing.pressure_probes import read_cpu_quota
 
@@ -28,6 +28,7 @@ __all__ = [
     "dns_worker_count",
     "doc_worker_count",
     "store_worker_count",
+    "webhook_crawl_width",
     "worker_count",
 ]
 
@@ -161,3 +162,19 @@ def derived_webhook_concurrency(global_concurrency: int, *, cpus: float | None =
     budget = max(CONCURRENT_CRAWL_FLOOR, int(global_concurrency))
     drivable = max(CONCURRENT_CRAWL_FLOOR, int(_cpus(cpus)))
     return min(budget, drivable)
+
+
+def webhook_crawl_width(global_concurrency: int) -> int:
+    """Background crawl width: the explicit knob, else the budget bounded by CPU.
+
+    The caller resolves which settings object holds the budget; no cache is read here.
+    """
+    explicit = get_env_int(
+        "CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY",
+        0,
+        lo=0,
+        hi=MAX_OPERATOR_CONCURRENCY,
+        validate=in_range(0, MAX_OPERATOR_CONCURRENCY),
+        validate_event="operator_webhook_concurrency_out_of_range",
+    )
+    return explicit or derived_webhook_concurrency(global_concurrency)

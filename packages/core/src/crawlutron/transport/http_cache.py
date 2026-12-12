@@ -74,6 +74,7 @@ async def resolve_http_limits(ctx: HttpStrategyContext) -> None:
         ctx.policy,
         ctx.normalized_url,
         profile=ctx.profile,
+        settings=ctx.settings,
     )
     ctx.request_headers = dict(ctx.base_headers)
     # A stored validator is replayed only where a cached body can answer the 304

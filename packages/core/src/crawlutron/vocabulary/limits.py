@@ -151,10 +151,9 @@ DEFAULT_LAZY_SCROLL_STEPS: int = 3
 DEFAULT_LAZY_SCROLL_DELAY_SECONDS = 1
 DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS: float = 5.0
 
-# Extraction deadlines: one document extraction, one selector evaluation, one
-# worker acquisition. Change via CrawlerSettings/env, never by editing these.
+# Extraction deadlines: one document extraction and one worker acquisition.
+# Change via CrawlerSettings/env, never by editing these.
 DEFAULT_EXTRACTION_DOC_TIMEOUT: float = 10.0
-DEFAULT_EXTRACTION_SELECTOR_TIMEOUT: float = 2.0
 # Below the document deadline on purpose: admission and the parse share one budget,
 # so a ceiling at or above it can never bind first and the parse gets nothing.
 DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT: float = 8.0

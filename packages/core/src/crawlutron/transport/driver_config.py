@@ -13,7 +13,7 @@ import math
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Literal, Protocol, TypedDict, TypeVar
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
 from camoufox.async_api import AsyncCamoufox
@@ -27,6 +27,9 @@ from crawlutron.vocabulary.limits import (
     MAX_ACTION_WAIT_SECONDS,
 )
 from safe_url import is_loopback_bind
+
+if TYPE_CHECKING:
+    from crawlutron.config.settings import CrawlerSettings
 
 # Records keep the driver's name: a test pins the refusal's logger, and the
 # validator moved here without moving its surface.
@@ -187,9 +190,9 @@ async def exit_quietly(cm: Closable) -> None:
         await asyncio.shield(cm.__aexit__(None, None, None))
 
 
-def headless_enabled() -> bool:
-    """The headless switch, parsed once at the settings home."""
-    return get_cached_settings().headless
+def headless_enabled(settings: CrawlerSettings | None = None) -> bool:
+    """The headless switch: the caller's settings when held, else the settings home."""
+    return (settings if settings is not None else get_cached_settings()).headless
 
 
 def validate_storage_state_path(storage_state: str, cache_dir: str | Path | None) -> str | None:
@@ -232,10 +235,11 @@ def browser_kwargs(
     browser_profile: BrowserProfileRecord | None,
     cache_dir: str | Path | None,
     proxy_url: str | None = None,
+    settings: CrawlerSettings | None = None,
 ) -> dict[str, object]:
     """Launch kwargs for Camoufox; sets loopback egress proxy when provided (S4)."""
     kwargs: dict[str, object] = {
-        "headless": headless_enabled(),
+        "headless": headless_enabled(settings),
         "humanize": True,
         "i_know_what_im_doing": True,
     }

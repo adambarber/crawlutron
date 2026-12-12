@@ -289,6 +289,56 @@ class TestFingerprintInjectionRotation:
         h = headers_for_strategy("HTTP_DECLARED_CRAWLER", read_policy(profile), canonical("http://a.com/"))
         assert h["User-Agent"] == "forced"
 
+    def test_a_caller_held_user_agent_beats_the_cached_one(self, monkeypatch):
+        """The crawl's own settings decide its UA; the process cache is only the fallback."""
+        monkeypatch.setenv("CRAWLUTRON_USER_AGENT", "global-agent")
+        held = CrawlerSettings.from_mapping({"CRAWLUTRON_USER_AGENT": "caller-agent"})
+        headers = headers_for_strategy(
+            "HTTP_DECLARED_CRAWLER",
+            read_policy({"request_profile": {}, "headers": {}}),
+            canonical("http://x/"),
+            settings=held,
+        )
+        assert headers["User-Agent"] == "caller-agent"
+
+    def test_without_held_settings_the_cached_user_agent_still_applies(self, monkeypatch):
+        """The fallback is the settings home, not an empty string: a caller with no
+        settings object keeps the operator's configured identity."""
+        monkeypatch.setenv("CRAWLUTRON_USER_AGENT", "global-agent")
+        headers = headers_for_strategy(
+            "HTTP_DECLARED_CRAWLER",
+            read_policy({"request_profile": {}, "headers": {}}),
+            canonical("http://x/"),
+        )
+        assert headers["User-Agent"] == "global-agent"
+
+    async def test_the_http_strategy_frame_builds_headers_from_its_held_settings(self, monkeypatch):
+        """The context one frame below the caller carries its settings into the header
+        build; the cache must not stomp them."""
+        from crawlutron.transport.http_cache import resolve_http_limits
+        from crawlutron.transport.http_response import HttpStrategyContext
+        from tests._fetch_doubles import FetcherDouble
+
+        monkeypatch.setenv("CRAWLUTRON_USER_AGENT", "global-agent")
+        held = CrawlerSettings.from_mapping({"CRAWLUTRON_USER_AGENT": "caller-agent"})
+        ctx = HttpStrategyContext(
+            original_url="http://x/",
+            normalized_url=canonical("http://x/"),
+            strategy=HTTP_DECLARED_CRAWLER,
+            policy=read_policy({"request_profile": {}, "headers": {}}),
+            host_policy=UNRESTRICTED_HOST_POLICY,
+            http_fetcher=FetcherDouble(lambda *_: (200, b"", "text/html")),
+            cache=None,
+            content_cache=None,
+            caller_validators={},
+            robots_sitemaps=[],
+            global_concurrency=2,
+            started=0.0,
+            settings=held,
+        )
+        await resolve_http_limits(ctx)
+        assert ctx.base_headers["User-Agent"] == "caller-agent"
+
 
 class TestQualityScore:
     def test_http_quality_score_failed(self):

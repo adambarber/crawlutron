@@ -506,7 +506,6 @@ graph LR
     service_admit_endpoint --> transport_robots
     service_admit_endpoint --> host_policy
     service_admit_endpoint --> normalized_url
-    service_async_crawl_runner --> config_env
     service_async_crawl_runner --> config_settings
     service_async_crawl_runner --> config_settings_cache
     service_async_crawl_runner --> delta

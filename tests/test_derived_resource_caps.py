@@ -245,16 +245,20 @@ def test_webhook_width_never_falls_below_one(monkeypatch: pytest.MonkeyPatch) ->
     assert rb.derived_webhook_concurrency(4) == 1
 
 
-def _semaphore_width(runner: types.ModuleType) -> int:
+async def _drained_width(semaphore: asyncio.Semaphore) -> int:
+    """The width a live semaphore admits, read through public acquire/locked."""
+    taken = 0
+    while not semaphore.locked():
+        await semaphore.acquire()
+        taken += 1
+    return taken
+
+
+def _semaphore_width(runner: types.ModuleType, settings=None) -> int:
     """The width the live semaphore was built at, read through public acquire/locked."""
 
     async def _read() -> int:
-        semaphore = runner.async_crawl_semaphore()
-        taken = 0
-        while not semaphore.locked():
-            await semaphore.acquire()
-            taken += 1
-        return taken
+        return await _drained_width(runner.async_crawl_semaphore(settings))
 
     return asyncio.run(_read())
 
@@ -276,6 +280,49 @@ def test_an_explicit_webhook_width_still_wins(monkeypatch: pytest.MonkeyPatch) -
     _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "2")
     assert _semaphore_width(runner) == 2
+
+
+def test_a_held_settings_object_decides_the_semaphore_width(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On ONE loop, a caller-held settings object rebuilds the holder at its own
+    width: the cached settings are only the fallback for a caller that has none."""
+    from crawlutron.service import async_crawl_runner as runner
+
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+    monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=1))
+    held = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"})
+
+    async def _widths_on_one_loop() -> tuple[int, int]:
+        cached = runner.async_crawl_semaphore()
+        from_held = runner.async_crawl_semaphore(held)
+        return await _drained_width(cached), await _drained_width(from_held)
+
+    cached_width, held_width = asyncio.run(_widths_on_one_loop())
+    assert cached_width == 1
+    assert held_width == rb.derived_webhook_concurrency(8) == 8
+
+
+def test_the_crawl_slot_hands_the_crawl_settings_to_the_semaphore(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner's slot door forwards the crawl's own settings, so a DI-injected
+    width reaches admission instead of the process cache's stale one."""
+    from crawlutron.models.crawl_request import CrawlRequest
+    from crawlutron.service import async_crawl_runner as runner
+
+    seen: list[object] = []
+
+    def _spy(crawl_settings=None) -> asyncio.Semaphore:
+        seen.append(crawl_settings)
+        return asyncio.Semaphore(1)
+
+    monkeypatch.setattr(runner, "async_crawl_semaphore", _spy)
+    held = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"})
+
+    async def _take() -> None:
+        slot = await runner.acquire_crawl_slot(CrawlRequest(url="http://probe.example/"), held)
+        slot.release()
+
+    asyncio.run(_take())
+    assert seen == [held], "the slot door ignored the crawl's held settings"
 
 
 def test_the_default_concurrency_budget_is_derived(monkeypatch: pytest.MonkeyPatch) -> None:

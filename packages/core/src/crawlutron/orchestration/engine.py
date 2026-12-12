@@ -109,10 +109,12 @@ def seed_is_fresh(
     lastmod: str | None,
     content_cache: SeedCache | None,
     policy: CrawlPolicy,
+    settings: CrawlerSettings | None = None,
 ) -> bool:
-    """True if ``url`` is cached and the sitemap ``lastmod`` is not newer than
-    our cache timestamp, i.e. our cached copy is fresh and the crawl can skip
-    re-fetching it.
+    """True if the cached copy is fresh, so the sitemap crawl can skip re-fetching.
+
+    ``settings`` is the crawl's held configuration; the key is built exactly as
+    the fetch path builds it.
     """
     if content_cache is None or not lastmod:
         return False
@@ -128,7 +130,7 @@ def seed_is_fresh(
         key = build_content_cache_key(
             url,
             strategy,
-            headers_for_strategy(strategy, policy, url),
+            headers_for_strategy(strategy, policy, url, settings=settings),
             extraction,
             css,
             xp,
@@ -144,12 +146,15 @@ def fresh_seeds(
     candidates: Iterable[tuple[NormalizedUrl, str | None]],
     content_cache: SeedCache | None,
     policy: CrawlPolicy,
+    settings: CrawlerSettings | None = None,
 ) -> set[NormalizedUrl]:
     """Batch the sitemap freshness filter (call from a worker thread), returning
     the cached-fresh seeds the caller excludes; ``seed_is_fresh`` stays fail-open
     to re-crawl.
     """
-    return {url for url, lastmod in candidates if seed_is_fresh(url, lastmod, content_cache, policy)}
+    return {
+        url for url, lastmod in candidates if seed_is_fresh(url, lastmod, content_cache, policy, settings)
+    }
 
 
 def _set_cookie_namespace(policy: CrawlPolicy):

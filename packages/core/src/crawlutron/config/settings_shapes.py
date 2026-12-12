@@ -73,7 +73,6 @@ class ExtractionFields(TypedDict):
     """The keys `_extraction_fields` reads: extraction deadlines and caps."""
 
     extraction_doc_timeout: float
-    extraction_selector_timeout: float
     extraction_doc_acquire_timeout: float
     extraction_max_markdown: int
     extraction_pdf_page_chars: int

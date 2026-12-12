@@ -156,14 +156,16 @@ class DocumentSlot:
         return self._expires - time.monotonic()
 
 
-async def reserve_document_slot(deadline_seconds: float | None = None) -> DocumentSlot | None:
+async def reserve_document_slot(
+    deadline_seconds: float | None = None, admission_ceiling_seconds: float | None = None
+) -> DocumentSlot | None:
     """Take one admission slot; the wait ends at the ceiling or the caller's budget."""
-    return await _reserve_slot_until(_document_deadline(deadline_seconds))
+    return await _reserve_slot_until(_document_deadline(deadline_seconds), admission_ceiling_seconds)
 
 
-async def _reserve_slot_until(expires: float) -> DocumentSlot | None:
+async def _reserve_slot_until(expires: float, ceiling: float | None = None) -> DocumentSlot | None:
     """The admission wait for one budget: the ceiling capped by the time it has left."""
-    allowance = _admission_allowance(expires)
+    allowance = _admission_allowance(expires, ceiling)
     end = time.monotonic() + allowance
     while not _GATE.try_acquire():
         left = end - time.monotonic()
@@ -174,9 +176,9 @@ async def _reserve_slot_until(expires: float) -> DocumentSlot | None:
     return DocumentSlot(_GATE, expires)
 
 
-def _reserve_slot_blocking(expires: float) -> DocumentSlot | None:
+def _reserve_slot_blocking(expires: float, ceiling: float | None = None) -> DocumentSlot | None:
     """The same reservation for a caller already off the loop, bounded the same way."""
-    allowance = _admission_allowance(expires)
+    allowance = _admission_allowance(expires, ceiling)
     if not _GATE.acquire_within(allowance):
         _admission_denied(allowance)
         return None
@@ -203,14 +205,14 @@ def _remaining(expires: float) -> float:
     return expires - time.monotonic()
 
 
-def _admission_ceiling() -> float:
-    """The operator's bound on waiting for a document slot; non-positive never queues."""
-    return float(get_cached_settings().extraction_doc_acquire_timeout)
+def _admission_ceiling(explicit: float | None = None) -> float:
+    """The bound on waiting for a document slot; non-positive never queues."""
+    return float(explicit if explicit is not None else get_cached_settings().extraction_doc_acquire_timeout)
 
 
-def _admission_allowance(expires: float) -> float:
+def _admission_allowance(expires: float, ceiling: float | None = None) -> float:
     """The wait: the ceiling capped by what is left of the caller's own budget."""
-    return max(0.0, min(_admission_ceiling(), _remaining(expires)))
+    return max(0.0, min(_admission_ceiling(ceiling), _remaining(expires)))
 
 
 def _admission_denied(allowance: float) -> None:
@@ -312,11 +314,13 @@ async def extract_off_loop(
     url: str | None = None,
     limits: ExtractLimits = DEFAULT_LIMITS,
     deadline_seconds: float | None = None,
+    admission_ceiling_seconds: float | None = None,
     slot: DocumentSlot | None = None,
 ) -> Extraction:
     """Parse one body off the loop; a slot carries the budget it was admitted under.
 
-    Without a slot this door reserves its own under ``deadline_seconds``.
+    Without a slot this door reserves its own under ``deadline_seconds``, bounded by
+    the caller's ``admission_ceiling_seconds`` when one is held.
     """
     if slot is not None:
         remaining = slot.remaining()
@@ -324,7 +328,7 @@ async def extract_off_loop(
         timeout, refusal = _bounded_timeout(deadline_seconds)
         if refusal is not None:
             return refusal
-        slot = await _reserve_slot_until(time.monotonic() + timeout)
+        slot = await _reserve_slot_until(time.monotonic() + timeout, admission_ceiling_seconds)
         if slot is None:
             return _admission_refusal()
         remaining = slot.remaining()
@@ -399,13 +403,14 @@ def extract_off_loop_sync(
     *,
     limits: ExtractLimits = DEFAULT_LIMITS,
     deadline_seconds: float | None = None,
+    admission_ceiling_seconds: float | None = None,
 ) -> Extraction:
     """The sync door for a caller already off the loop: one budget, admission then parse."""
     timeout, refusal = _bounded_timeout(deadline_seconds)
     if refusal is not None:
         return refusal
     expires = time.monotonic() + timeout
-    slot = _reserve_slot_blocking(expires)
+    slot = _reserve_slot_blocking(expires, admission_ceiling_seconds)
     if slot is None:
         return _admission_refusal()
     remaining = _remaining(expires)

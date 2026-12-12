@@ -110,6 +110,58 @@ async def test_a_breach_is_a_refusal_never_mistaken_for_a_worker_timeout(monkeyp
     assert result.quality is Quality.FAILED
 
 
+async def test_the_held_ceiling_reaches_the_async_admission_door(monkeypatch):
+    """Kills the mutant dropping the kwarg: the offload would fall back to the
+    process cache, so a caller's own ceiling would be silently ignored."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron.transport import content_pipeline
+
+    seen: dict[str, object] = {}
+
+    async def _spy(payload: bytes, content_type: str, **kwargs: object) -> Extraction:
+        seen.update(kwargs)
+        return Extraction(text="ok", quality=Quality.MEDIUM)
+
+    monkeypatch.setattr(content_pipeline, "extract_off_loop", _spy)
+    held = CrawlerSettings.from_mapping({"CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT": "0.25"})
+    await content_pipeline.run_extraction(
+        content=b"%PDF-1.4 x",
+        decoded="",
+        content_type="application/pdf",
+        final_url=None,
+        default_method="http_body",
+        markdown=False,
+        settings=held,
+    )
+    assert seen["admission_ceiling_seconds"] == 0.25, "the async door kept the process ceiling"
+
+
+def test_the_held_ceiling_reaches_the_sync_admission_door(monkeypatch):
+    """Kills the same mutant on the sync door: one door is not the whole family."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron.transport import content_pipeline
+
+    seen: dict[str, object] = {}
+
+    def _spy(payload: bytes, content_type: str, **kwargs: object) -> Extraction:
+        seen.update(kwargs)
+        return Extraction(text="ok", quality=Quality.MEDIUM)
+
+    monkeypatch.setattr(content_pipeline, "extract_off_loop_sync", _spy)
+    held = CrawlerSettings.from_mapping({"CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT": "0.25"})
+    job = content_pipeline.ExtractionJob(
+        content=b"%PDF-1.4 x",
+        content_type="application/pdf",
+        decoded="",
+        final_url=None,
+        default_method="http_body",
+        markdown=False,
+        settings=held,
+    )
+    assert content_pipeline.extract_sync(job).text == "ok"
+    assert seen["admission_ceiling_seconds"] == 0.25, "the sync door kept the process ceiling"
+
+
 def test_the_sync_door_refuses_past_the_deadline(monkeypatch, release):
     """The sync door carries the same bound: past it, a flagged refusal, never a raise."""
     monkeypatch.setattr(crawlutron_extract, "extract", stalled_parse(release))

@@ -93,6 +93,15 @@ def test_headless_decision_uses_shared_bool_parser(monkeypatch, raw, expected):
     assert BrowserDriver(allow_direct_egress=True).browser_kwargs({})["headless"] is expected
 
 
+def test_a_held_settings_headless_flag_beats_the_cache(monkeypatch):
+    """The driver keeps its settings: an injected headless=False reaches launch,
+    while a driver with none still reads the settings home."""
+    set_optional_env(monkeypatch, "CRAWLUTRON_HEADLESS", "1")
+    held = BrowserDriver(settings=_settings(headless=False), allow_direct_egress=True)
+    assert held.browser_kwargs({})["headless"] is False
+    assert BrowserDriver(allow_direct_egress=True).browser_kwargs({})["headless"] is True
+
+
 def test_explicit_cache_dir_wins_over_settings():
     """An explicit ``cache_dir=`` must not be silently discarded when ``settings`` is
     also supplied: the explicit argument beats the settings default (#222)."""
