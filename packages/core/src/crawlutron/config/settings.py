@@ -69,16 +69,6 @@ def default_http_keepalive() -> int:
     return max(20, min(128, default_http_max_connections() // 2))
 
 
-ENVIRONMENT_FIELD_ALIASES: dict[str, str] = {
-    "browser_cookie_harvest_timeout_seconds": "CRAWLUTRON_COOKIE_HARVEST_TIMEOUT_SECONDS",
-    "browser_lazy_scroll_delay_seconds": "CRAWLUTRON_LAZY_SCROLL_DELAY_SECONDS",
-    "browser_lazy_scroll_steps": "CRAWLUTRON_LAZY_SCROLL_STEPS",
-    "log_file_backup_count": "CRAWLUTRON_LOG_BACKUP_COUNT",
-    "log_file_path": "CRAWLUTRON_LOG_FILE",
-    "log_file_max_bytes": "CRAWLUTRON_LOG_MAX_BYTES",
-}
-
-
 @dataclass(frozen=True)
 class CrawlerSettings:
     # Loopback by default: the service has no caller authentication, and a
@@ -100,9 +90,9 @@ class CrawlerSettings:
     allowed_ports: str = ""
     denied_ports: str = ""
     log_level: str = "info"
-    log_file_path: str = "./logs/crawlutron.jsonl"
-    log_file_max_bytes: int = 10 * 1024 * 1024
-    log_file_backup_count: int = 3
+    log_file: str = "./logs/crawlutron.jsonl"
+    log_max_bytes: int = 10 * 1024 * 1024
+    log_backup_count: int = 3
     cache_dir: str = "./cache"
     cache_ttl_seconds: int = 3600
     # Opt-in disk content cache. Disabled by default so per-URL content is
@@ -127,9 +117,9 @@ class CrawlerSettings:
     challenge_wait_seconds: int = DEFAULT_CHALLENGE_WAIT_SECONDS
     # Browser fixed-overhead knobs (defaults equal the built-in behavior); the
     # per-request browser_profile keys override them per render.
-    browser_lazy_scroll_steps: int = DEFAULT_LAZY_SCROLL_STEPS
-    browser_lazy_scroll_delay_seconds: float = DEFAULT_LAZY_SCROLL_DELAY_SECONDS
-    browser_cookie_harvest_timeout_seconds: float = DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS
+    lazy_scroll_steps: int = DEFAULT_LAZY_SCROLL_STEPS
+    lazy_scroll_delay_seconds: float = DEFAULT_LAZY_SCROLL_DELAY_SECONDS
+    cookie_harvest_timeout_seconds: float = DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS
     # Extraction deadlines, centralized like the browser ones so a caller can
     # construct one instead of an operator moving a module constant before start.
     extraction_doc_timeout: float = DEFAULT_EXTRACTION_DOC_TIMEOUT
@@ -176,7 +166,10 @@ class CrawlerSettings:
         """Build settings from a mapping (os.environ by default); explicit mapping refuses unknown keys."""
         source = os.environ if values is None else values
         if values is not None:
-            unknown = sorted(set(values) - RECOGNIZED_SETTING_KEYS)
+            # One conventional environment name per field: no alias table stands
+            # between a field and the key an operator sets for it.
+            recognized = {f"CRAWLUTRON_{item.name.upper()}" for item in fields(cls)}
+            unknown = sorted(set(values) - recognized)
             if unknown:
                 raise ValueError("unknown setting keys: " + ", ".join(unknown))
         return cls(
@@ -190,15 +183,6 @@ class CrawlerSettings:
             **retention_fields(cls, source),
             **_ops_fields(cls, source),
         )
-
-
-# Recognized keys: readers' consumed keys minus alias-source field forms they
-# never read, plus alias targets they do. Alias-source field forms are unknown.
-RECOGNIZED_SETTING_KEYS: frozenset[str] = frozenset(
-    {f"CRAWLUTRON_{f.name.upper()}" for f in fields(CrawlerSettings)}
-    - {f"CRAWLUTRON_{f.name.upper()}" for f in fields(CrawlerSettings) if f.name in ENVIRONMENT_FIELD_ALIASES}
-    | set(ENVIRONMENT_FIELD_ALIASES.values())
-)
 
 
 def _core_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> CoreFields:
@@ -261,13 +245,9 @@ def _policy_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Pol
         "allowed_ports": source.get("CRAWLUTRON_ALLOWED_PORTS", cls.allowed_ports),
         "denied_ports": source.get("CRAWLUTRON_DENIED_PORTS", cls.denied_ports),
         "log_level": source.get("CRAWLUTRON_LOG_LEVEL", cls.log_level),
-        "log_file_path": source.get(ENVIRONMENT_FIELD_ALIASES["log_file_path"], cls.log_file_path),
-        "log_file_max_bytes": get_mapping_int(
-            source, ENVIRONMENT_FIELD_ALIASES["log_file_max_bytes"], cls.log_file_max_bytes
-        ),
-        "log_file_backup_count": get_mapping_int(
-            source, ENVIRONMENT_FIELD_ALIASES["log_file_backup_count"], cls.log_file_backup_count
-        ),
+        "log_file": source.get("CRAWLUTRON_LOG_FILE", cls.log_file),
+        "log_max_bytes": get_mapping_int(source, "CRAWLUTRON_LOG_MAX_BYTES", cls.log_max_bytes),
+        "log_backup_count": get_mapping_int(source, "CRAWLUTRON_LOG_BACKUP_COUNT", cls.log_backup_count),
     }
 
 
@@ -368,23 +348,14 @@ def _browser_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Br
             validate=in_range(_cw_lo, _cw_hi),
             validate_event="challenge_wait_seconds_out_of_range",
         ),
-        "browser_lazy_scroll_steps": get_mapping_int(
-            source,
-            ENVIRONMENT_FIELD_ALIASES["browser_lazy_scroll_steps"],
-            cls.browser_lazy_scroll_steps,
-            lo=0,
+        "lazy_scroll_steps": get_mapping_int(
+            source, "CRAWLUTRON_LAZY_SCROLL_STEPS", cls.lazy_scroll_steps, lo=0
         ),
-        "browser_lazy_scroll_delay_seconds": get_mapping_float(
-            source,
-            ENVIRONMENT_FIELD_ALIASES["browser_lazy_scroll_delay_seconds"],
-            cls.browser_lazy_scroll_delay_seconds,
-            lo=0.0,
+        "lazy_scroll_delay_seconds": get_mapping_float(
+            source, "CRAWLUTRON_LAZY_SCROLL_DELAY_SECONDS", cls.lazy_scroll_delay_seconds, lo=0.0
         ),
-        "browser_cookie_harvest_timeout_seconds": get_mapping_float(
-            source,
-            ENVIRONMENT_FIELD_ALIASES["browser_cookie_harvest_timeout_seconds"],
-            cls.browser_cookie_harvest_timeout_seconds,
-            lo=0.0,
+        "cookie_harvest_timeout_seconds": get_mapping_float(
+            source, "CRAWLUTRON_COOKIE_HARVEST_TIMEOUT_SECONDS", cls.cookie_harvest_timeout_seconds, lo=0.0
         ),
     }
 

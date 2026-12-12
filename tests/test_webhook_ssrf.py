@@ -148,35 +148,35 @@ class TestWebhookDeliveryStaysLogical:
 
 def test_webhook_size_cap_honors_a_live_env_override(monkeypatch):
     """The cap comes from the settings home; an env change is honored after a re-parse."""
-    from crawlutron.config.settings_cache import reset_cached_settings
     from crawlutron.service import webhooks
+    from tests._settings_reset import reset_settings_cache
 
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "1234")
-    reset_cached_settings()
+    reset_settings_cache()
     assert webhooks.max_webhook_size() == 1234, "the override was not honored"
 
     # A later change is picked up through the settings re-parse.
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "4321")
-    reset_cached_settings()
+    reset_settings_cache()
     assert webhooks.max_webhook_size() == 4321, "a cached value shadowed the new override"
 
     # Removing the override restores the default, not a stale cached value.
     monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_SIZE")
-    reset_cached_settings()
+    reset_settings_cache()
     assert webhooks.max_webhook_size() == 10_485_760
 
 
 def test_webhook_size_cap_keeps_the_unit_floor(monkeypatch):
     """The ``lo=1`` floor survives the settings path: a zero cap drops no webhooks."""
-    from crawlutron.config.settings_cache import reset_cached_settings
     from crawlutron.service import webhooks
+    from tests._settings_reset import reset_settings_cache
 
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "0")
-    reset_cached_settings()
+    reset_settings_cache()
     assert webhooks.max_webhook_size() == 1
 
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "not-an-int")
-    reset_cached_settings()
+    reset_settings_cache()
     assert webhooks.max_webhook_size() == 10_485_760, "a garbage value must fall back, not raise"
 
 

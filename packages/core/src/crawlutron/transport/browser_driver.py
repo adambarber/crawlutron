@@ -104,18 +104,12 @@ class BrowserDriver:
             cache_dir if cache_dir is not None else (settings.cache_dir if settings is not None else None)
         )
 
-        self._lazy_scroll_steps = (
-            lazy_scroll_steps if settings is None else int(settings.browser_lazy_scroll_steps)
-        )
+        self._lazy_scroll_steps = lazy_scroll_steps if settings is None else int(settings.lazy_scroll_steps)
         self._lazy_scroll_delay_seconds = (
-            lazy_scroll_delay_seconds
-            if settings is None
-            else float(settings.browser_lazy_scroll_delay_seconds)
+            lazy_scroll_delay_seconds if settings is None else float(settings.lazy_scroll_delay_seconds)
         )
         self._harvest_timeout_seconds = (
-            harvest_timeout_seconds
-            if settings is None
-            else float(settings.browser_cookie_harvest_timeout_seconds)
+            harvest_timeout_seconds if settings is None else float(settings.cookie_harvest_timeout_seconds)
         )
         self._browser_cm: BrowserContextManager | None = None
         self._browser: BrowserHandle | None = None

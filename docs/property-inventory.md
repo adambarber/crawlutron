@@ -104,8 +104,8 @@ route gate, which is why the same defect keeps reappearing at a new call site.
 | # | Property | Owner | Seam | Gate | Status |
 |---|---|---|---|---|---|
 | F1 | An environment boolean has one spelling policy, in either polarity, wherever it is read | `packages/core/src/crawlutron/config/env.py:parse_bool_value` | runtime construction | property registry `bool-env` + decision-path tests | `GATED` — `CRAWLUTRON_LOOP_LAG_PROBE` and every other env boolean now resolve through the shared reader (`packages/core/src/crawlutron/config/env.py`); no `== "1"` readers remain in production code |
-| F2 | Every documented `CRAWLUTRON_*` knob has a real production consumer, and env names resolve through declared aliases | `packages/core/src/crawlutron/config/settings.py` | runtime construction | documented-knob detector | `PARTIAL` — a bare mention was accepted as a consumer (being fixed) |
-| F3 | Two documented knobs cannot silently collapse onto one settings field | `packages/core/src/crawlutron/config/settings.py:ENVIRONMENT_FIELD_ALIASES` | runtime construction | alias integrity check | `PARTIAL` — duplicate targets were accepted (being fixed) |
+| F2 | Every documented `CRAWLUTRON_*` knob has a real production consumer, and each field's env name is its conventional `CRAWLUTRON_<FIELD>` (no alias table) | `packages/core/src/crawlutron/config/settings.py` | runtime construction | documented-knob detector + `test_settings_fail_loud.py` source-form refusal | `GATED` — the alias table is deleted; one name per field, and a second spelling is an unknown key |
+| F3 | Two documented knobs cannot silently collapse onto one settings field | `packages/core/src/crawlutron/config/settings.py:CrawlerSettings.from_mapping` | runtime construction | conventional-name derivation in the readers + `test_field_typed_spelling_refused` | `GATED` — with no alias table two fields cannot share a name; collapse is impossible by construction |
 | F4 | Numeric settings are read through never-raise readers that warn and fall back; there is one int face and one float face | `packages/core/src/crawlutron/safety/validation.py:_mapping_number` | runtime construction | differential tests over bounds, garbage, non-finite | `GATED` |
 | F5 | The process bind port is owned by the process invocation, not duplicated into application settings | `apps/service/src/crawlutron_service/runtime.py:SERVICE_PORT` (the app resolves the bind; compose names it) | config | documented-knob detector (field removed) | `GATED` |
 | F6 | A settings default that DEPENDS on the machine is derived when the settings are constructed, never evaluated once at import | `packages/core/src/crawlutron/config/settings.py` (the two httpx pool fields) | runtime construction | `test_the_pool_default_is_derived_per_construction_not_frozen_at_import` — patches the memory read and asserts a freshly built instance follows it | `GATED` — new this cycle; a call in the class body froze the cgroup read (and its 4 GiB failure fallback) for the process lifetime, and nothing in the config could explain the resulting number |
@@ -202,7 +202,8 @@ Ordered by what a violation costs. This is the budget the remaining waves spend.
    weakness. *Fix in the shared matcher, once, family-wide.*
 9. **C7 diagnostics honesty** — being fixed this wave; verify no other call site
    defaults an evaluation flag.
-10. **F2 / F3 configuration ownership** — being fixed this wave.
+10. **F2 / F3 configuration ownership** — closed with the alias table: one
+    conventional env name per settings field, and a second spelling is refused.
 
 ## What this file owes the next wave
 

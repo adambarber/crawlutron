@@ -14,7 +14,7 @@ def _driver(sleeps: list[float], steps: int = 5) -> BrowserDriver:
 def _settings(steps: int):
     from crawlutron.config.settings import CrawlerSettings
 
-    return CrawlerSettings(browser_lazy_scroll_steps=steps, browser_lazy_scroll_delay_seconds=0.25)
+    return CrawlerSettings(lazy_scroll_steps=steps, lazy_scroll_delay_seconds=0.25)
 
 
 async def test_a_static_page_skips_the_remaining_waits():

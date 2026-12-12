@@ -1,6 +1,6 @@
 """Every CrawlerSettings field is returned by a reader, derived from the readers themselves.
 
-RECOGNIZED_SETTING_KEYS is derived from the dataclass fields, so a declared field with no
+The recognized-key set is the readers' own output: a declared field with no
 reader is accepted from the environment and then silently dropped (#1974).
 """
 

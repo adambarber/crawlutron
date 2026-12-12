@@ -174,8 +174,6 @@ _ENV_HOME = frozenset(
     }
 )
 _ENV_READ_ALLOWANCES: dict[str, int] = {
-    # Test-only reset interlock: read at call time, deliberately outside the cache.
-    "packages/core/src/crawlutron/config/settings_cache.py": 1,
     # Caller-side connection home (#1003): the endpoint/key pair every app resolves
     # through, never a server settings field.
     "packages/core/src/crawlutron/console.py": 2,

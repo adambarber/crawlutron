@@ -10,12 +10,10 @@ import ast
 import pathlib
 import re
 
-from crawlutron.config.settings import ENVIRONMENT_FIELD_ALIASES
 from scripts.ast_scopes import is_body_owner
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import app_trees, parent_map, resolved_call_name, string_literals, trees_under
-from tests.invariants._shared import _relative_app_path
 
 __all__ = ["_KNOB_PATTERN", "_consumed_knobs", "_dockerfile_knobs", "_image_dockerfiles"]
 
@@ -48,7 +46,6 @@ def _first_statement_of_block(scope: ast.AST) -> ast.stmt | None:
 def _environment_reader_reference(
     tree: ast.AST,
     node: ast.Constant,
-    field_environments: dict[str, str],
 ) -> str | None:
     parents = parent_map(tree)
     expression = parents.get(id(node))
@@ -64,19 +61,9 @@ def _environment_reader_reference(
     ):
         return None
     current: ast.AST = node
-    alias_value: str | None = None
-    is_alias_lookup = False
     reaches_reader = False
     while id(current) in parents:
         current = parents[id(current)]
-        if (
-            isinstance(current, ast.Subscript)
-            and isinstance(current.value, ast.Name)
-            and current.value.id == "ENVIRONMENT_FIELD_ALIASES"
-        ):
-            is_alias_lookup = True
-            if isinstance(current.slice, ast.Constant) and isinstance(current.slice.value, str):
-                alias_value = field_environments.get(current.slice.value)
         if (
             isinstance(current, ast.Call)
             and resolved_call_name(tree, current).rsplit(".", 1)[-1] in _ENV_READER_NAMES
@@ -84,32 +71,11 @@ def _environment_reader_reference(
             reaches_reader = True
     if not reaches_reader:
         return None
-    if is_alias_lookup:
-        return alias_value
     # ast.Constant.value is the full literal union, so a prefix test is a claim about the value being a str,
     # not about the node being a Constant.
     if isinstance(node.value, str) and node.value.startswith("CRAWLUTRON_"):
         return node.value
     return None
-
-
-def _settings_alias_declaration_constant(
-    path,
-    tree,
-    node,
-) -> bool:
-    if _relative_app_path(path) != "packages/core/src/crawlutron/config/settings.py":
-        return False
-    parents = parent_map(tree)
-    current: ast.AST = node
-    while id(current) in parents:
-        current = parents[id(current)]
-        if isinstance(current, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "ENVIRONMENT_FIELD_ALIASES"
-            for target in current.targets
-        ):
-            return True
-    return False
 
 
 def _consumed_knobs() -> set[str]:
@@ -122,7 +88,7 @@ def _consumed_knobs() -> set[str]:
     for _path, tree in app_trees():
         for node in string_literals(tree):
             if isinstance(node.value, str):
-                reference = _environment_reader_reference(tree, node, ENVIRONMENT_FIELD_ALIASES)
+                reference = _environment_reader_reference(tree, node)
                 if reference is not None:
                     names.add(reference)
     return names

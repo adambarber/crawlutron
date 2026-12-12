@@ -1,13 +1,16 @@
-"""Fail-loud settings: unknown keys refused, alias targets parsed, cache door gated."""
+"""Fail-loud settings: unknown keys refused, every field's key parses, cache door behaves."""
 
 from __future__ import annotations
 
 import pytest
 
-from crawlutron.config.settings import RECOGNIZED_SETTING_KEYS, CrawlerSettings
-from crawlutron.config.settings_cache import get_cached_settings, reset_cached_settings
+from crawlutron.config.settings import CrawlerSettings
+from crawlutron.config.settings_cache import get_cached_settings
+from tests._settings_reset import reset_settings_cache
 
-_ALIAS_SOURCE_FIELD_FORMS = {
+# The field-typed spelling is not a knob: it was refused before the rename
+# (the alias table excluded it) and is refused now that the table is gone.
+_FIELD_FORM_KEYS = {
     "CRAWLUTRON_LOG_FILE_PATH",
     "CRAWLUTRON_LOG_FILE_MAX_BYTES",
     "CRAWLUTRON_LOG_FILE_BACKUP_COUNT",
@@ -16,7 +19,7 @@ _ALIAS_SOURCE_FIELD_FORMS = {
     "CRAWLUTRON_BROWSER_COOKIE_HARVEST_TIMEOUT_SECONDS",
 }
 
-_ALIAS_TARGETS = {
+_CONVENTIONAL_KEYS = {
     "CRAWLUTRON_LOG_FILE",
     "CRAWLUTRON_LOG_MAX_BYTES",
     "CRAWLUTRON_LOG_BACKUP_COUNT",
@@ -26,22 +29,14 @@ _ALIAS_TARGETS = {
 }
 
 
-def test_recognized_keys_exclude_alias_source_field_forms():
-    """RECOGNIZED_SETTING_KEYS must not include alias-source field forms."""
-    for key in _ALIAS_SOURCE_FIELD_FORMS:
-        assert key not in RECOGNIZED_SETTING_KEYS
-    for key in _ALIAS_TARGETS:
-        assert key in RECOGNIZED_SETTING_KEYS
-
-
-@pytest.mark.parametrize("key", sorted(_ALIAS_SOURCE_FIELD_FORMS))
-def test_alias_source_field_form_refused(key):
+@pytest.mark.parametrize("key", sorted(_FIELD_FORM_KEYS))
+def test_field_typed_spelling_refused(key):
     with pytest.raises(ValueError, match="unknown setting"):
         CrawlerSettings.from_mapping({key: "x"})
 
 
-@pytest.mark.parametrize("key", sorted(_ALIAS_TARGETS))
-def test_alias_target_parses(key):
+@pytest.mark.parametrize("key", sorted(_CONVENTIONAL_KEYS))
+def test_conventional_key_parses(key):
     CrawlerSettings.from_mapping({key: "9"})
 
 
@@ -71,13 +66,7 @@ def test_reset_forces_reparse_after_env_change(monkeypatch):
     monkeypatch.setenv("CRAWLUTRON_HOST", "127.0.0.1")
     before = get_cached_settings()
     monkeypatch.setenv("CRAWLUTRON_HOST", "0.0.0.0")
-    reset_cached_settings()
+    reset_settings_cache()
     after = get_cached_settings()
     assert after is not before
     assert after.host == "0.0.0.0"
-
-
-def test_reset_requires_test_flag(monkeypatch):
-    monkeypatch.delenv("CRAWLUTRON_TEST_ALLOW_SETTINGS_RESET", raising=False)
-    with pytest.raises(RuntimeError, match="test-only"):
-        reset_cached_settings()

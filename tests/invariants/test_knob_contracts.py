@@ -7,7 +7,6 @@ import pathlib
 
 import pytest
 
-from crawlutron.config.settings import ENVIRONMENT_FIELD_ALIASES
 from tests._release_git import git_env
 from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import discovered_files
@@ -19,9 +18,8 @@ from tests.invariants._env_knobs import (
     _dockerfile_knobs,
     _environment_reader_reference,
     _image_dockerfiles,
-    _relative_app_path,
-    _settings_alias_declaration_constant,
 )
+from tests.invariants._shared import _relative_app_path
 from tests.property_registry import Property
 
 
@@ -52,52 +50,20 @@ def _settings_fields() -> set[str]:
     return set()
 
 
-def _settings_alias_failures(
-    aliases: dict[str, str],
-    fields: set[str] | None = None,
-) -> list[str]:
-    known_fields = fields if fields is not None else _settings_fields()
-    failures = [
-        f"{field} maps to invalid environment name {environment}"
-        for field, environment in aliases.items()
-        if field not in known_fields or not environment.startswith("CRAWLUTRON_")
-    ]
-    fields_by_environment: dict[str, list[str]] = {}
-    for field, environment in aliases.items():
-        fields_by_environment.setdefault(environment, []).append(field)
-    failures.extend(
-        f"{', '.join(sorted(fields_for_environment))} map to {environment}"
-        for environment, fields_for_environment in sorted(fields_by_environment.items())
-        if len(fields_for_environment) > 1
-    )
-    return failures
-
-
 def _production_browser_knob_references() -> set[str]:
     references: set[str] = set()
     fields = _settings_fields()
     field_knobs = {f"CRAWLUTRON_{field.upper()}": field for field in fields}
     for path, tree in app_trees(exclude=frozenset()):
         for node in nodes_of(tree):
-            if (
-                isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-                and not _settings_alias_declaration_constant(path, tree, node)
-            ):
-                environment = _environment_reader_reference(
-                    tree,
-                    node,
-                    ENVIRONMENT_FIELD_ALIASES,
-                )
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                environment = _environment_reader_reference(tree, node)
                 if environment is not None:
                     references.add(environment)
             if (
                 isinstance(node, ast.Attribute)
                 and _relative_app_path(path) != "packages/core/src/crawlutron/config/settings.py"
             ):
-                environment = ENVIRONMENT_FIELD_ALIASES.get(node.attr)
-                if environment is not None:
-                    references.add(environment)
                 conventional = f"CRAWLUTRON_{node.attr.upper()}"
                 if conventional in field_knobs:
                     references.add(conventional)
@@ -129,7 +95,7 @@ def _resolved_env_reader_offenders(tree: ast.AST, path: pathlib.Path, prop: Prop
     references: set[str] = set()
     for node in string_literals(tree):
         if isinstance(node.value, str):
-            environment = _environment_reader_reference(tree, node, ENVIRONMENT_FIELD_ALIASES)
+            environment = _environment_reader_reference(tree, node)
             if environment is not None:
                 references.add(environment)
     return _documented_knob_offenders(
@@ -233,7 +199,6 @@ def test_every_consumed_knob_is_documented_bites():
 
 
 def test_documented_browser_knobs_have_consumers():
-    assert not _settings_alias_failures(ENVIRONMENT_FIELD_ALIASES)
     failures = _documented_knob_offenders(
         _documented_browser_knobs(),
         _production_browser_knob_references(),

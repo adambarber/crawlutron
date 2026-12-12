@@ -99,12 +99,11 @@ _INHERITED_CACHE_DIR = os.environ.get("CRAWLUTRON_CACHE_DIR", "")
 
 
 @pytest.fixture(autouse=True)
-def _reset_settings_cache_per_test(monkeypatch):
-    """Reset the settings cache per test (test-only seam)."""
-    monkeypatch.setenv("CRAWLUTRON_TEST_ALLOW_SETTINGS_RESET", "1")
-    from crawlutron.config.settings_cache import reset_cached_settings
+def _reset_settings_cache_per_test():
+    """Drop the cached settings per test (the suite's test-owned seam)."""
+    from tests._settings_reset import reset_settings_cache
 
-    reset_cached_settings()
+    reset_settings_cache()
 
 
 # (Suite plumbing, not a knob default: the gate reads the settings-home default, never this face.)

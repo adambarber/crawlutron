@@ -1,7 +1,7 @@
 """Typed return shapes for the settings field readers.
 
-Declared here so ``settings.py`` stays under the file ceiling; the reader
-functions themselves stay with the defaults and aliases they consume.
+Declared here so ``settings.py`` stays under the file ceiling; each reader
+consumes the conventional ``CRAWLUTRON_<FIELD>`` name with no alias table.
 """
 
 from __future__ import annotations
@@ -30,9 +30,9 @@ class PolicyFields(TypedDict):
     allowed_ports: str
     denied_ports: str
     log_level: str
-    log_file_path: str
-    log_file_max_bytes: int
-    log_file_backup_count: int
+    log_file: str
+    log_max_bytes: int
+    log_backup_count: int
 
 
 class PersistenceFields(TypedDict):
@@ -64,9 +64,9 @@ class BrowserFields(TypedDict):
     max_browser_renders: int
     max_concurrent_pages: int
     challenge_wait_seconds: int
-    browser_lazy_scroll_steps: int
-    browser_lazy_scroll_delay_seconds: float
-    browser_cookie_harvest_timeout_seconds: float
+    lazy_scroll_steps: int
+    lazy_scroll_delay_seconds: float
+    cookie_harvest_timeout_seconds: float
 
 
 class ExtractionFields(TypedDict):

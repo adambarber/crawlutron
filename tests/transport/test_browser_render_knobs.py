@@ -32,7 +32,7 @@ async def test_lazy_scroll_follows_settings_or_profile(profile, expected_evaluat
     sleeps: list[float] = []
     driver = BrowserDriver(
         sleep=lambda seconds: sleeps.append(seconds),
-        settings=_settings(browser_lazy_scroll_steps=1, browser_lazy_scroll_delay_seconds=0.25),
+        settings=_settings(lazy_scroll_steps=1, lazy_scroll_delay_seconds=0.25),
     )
     page = ScriptedPage(answers={})
     await driver.lazy_load_scroll(page, profile)
@@ -43,7 +43,7 @@ async def test_lazy_scroll_follows_settings_or_profile(profile, expected_evaluat
 async def test_lazy_scroll_zero_steps_skips_work():
     driver = BrowserDriver(
         sleep=lambda seconds: (_ for _ in ()).throw(AssertionError("must not sleep")),
-        settings=_settings(browser_lazy_scroll_steps=0),
+        settings=_settings(lazy_scroll_steps=0),
     )
     page = ScriptedPage(answers={})
     await driver.lazy_load_scroll(page)
@@ -54,9 +54,9 @@ def test_harvest_timeout_resolution_order():
     """profile -> settings -> 5.0 default; garbage falls back, never raises."""
     default = BrowserDriver().harvest_timeout_for({})
     assert default == 5.0
-    via_settings = BrowserDriver(
-        settings=_settings(browser_cookie_harvest_timeout_seconds=0.75)
-    ).harvest_timeout_for({})
+    via_settings = BrowserDriver(settings=_settings(cookie_harvest_timeout_seconds=0.75)).harvest_timeout_for(
+        {}
+    )
     assert via_settings == 0.75
     via_profile = BrowserDriver().harvest_timeout_for({"cookie_harvest_timeout_seconds": 1.5})
     assert via_profile == 1.5
@@ -79,9 +79,9 @@ def test_browser_knob_defaults_unchanged():
     assert DEFAULT_LAZY_SCROLL_DELAY_SECONDS == 1
     assert DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS == 5.0
     plain = _settings()
-    assert plain.browser_lazy_scroll_steps == 3
-    assert plain.browser_lazy_scroll_delay_seconds == 1
-    assert plain.browser_cookie_harvest_timeout_seconds == 5.0
+    assert plain.lazy_scroll_steps == 3
+    assert plain.lazy_scroll_delay_seconds == 1
+    assert plain.cookie_harvest_timeout_seconds == 5.0
     assert BrowserDriver(settings=plain).harvest_timeout_for({}) == 5.0
     assert BrowserDriver(settings=plain).scroll_config_for({}) == (3, 1)
 
@@ -124,9 +124,9 @@ def test_browser_knob_env_mapping():
             "CRAWLUTRON_COOKIE_HARVEST_TIMEOUT_SECONDS": "2.5",
         }
     )
-    assert mapped.browser_lazy_scroll_steps == 7
-    assert mapped.browser_lazy_scroll_delay_seconds == 0.2
-    assert mapped.browser_cookie_harvest_timeout_seconds == 2.5
+    assert mapped.lazy_scroll_steps == 7
+    assert mapped.lazy_scroll_delay_seconds == 0.2
+    assert mapped.cookie_harvest_timeout_seconds == 2.5
     junk = CrawlerSettings.from_mapping(
         {
             "CRAWLUTRON_LAZY_SCROLL_STEPS": "junk",
@@ -134,9 +134,9 @@ def test_browser_knob_env_mapping():
             "CRAWLUTRON_COOKIE_HARVEST_TIMEOUT_SECONDS": "junk",
         }
     )
-    assert junk.browser_lazy_scroll_steps == 3
-    assert junk.browser_lazy_scroll_delay_seconds == 1
-    assert junk.browser_cookie_harvest_timeout_seconds == 5.0
+    assert junk.lazy_scroll_steps == 3
+    assert junk.lazy_scroll_delay_seconds == 1
+    assert junk.cookie_harvest_timeout_seconds == 5.0
 
 
 def test_log_knob_env_mapping():
@@ -151,6 +151,6 @@ def test_log_knob_env_mapping():
         }
     )
 
-    assert mapped.log_file_path == log_file
-    assert mapped.log_file_max_bytes == 4096
-    assert mapped.log_file_backup_count == 7
+    assert mapped.log_file == log_file
+    assert mapped.log_max_bytes == 4096
+    assert mapped.log_backup_count == 7
