@@ -300,13 +300,15 @@ async def poll_crawl_completion(
     return response
 
 
-async def accepted_crawl(client, payload: dict[str, JsonValue]) -> dict[str, JsonValue]:
+async def accepted_crawl(
+    client, payload: dict[str, JsonValue], *, headers: dict[str, str] | None = None
+) -> dict[str, JsonValue]:
     """POST a crawl that must be accepted for background execution.
 
     Asserts the 202/``accepted`` contract once, so a webhook or status-URL test
     is not also the place that re-spells the accept envelope; returns it.
     """
-    response = await client.post("/v1/crawl", json=payload)
+    response = await client.post("/v1/crawl", json=payload, headers=headers)
     assert response.status_code == 202, response.text
     body = response.json()
     assert isinstance(body, dict)

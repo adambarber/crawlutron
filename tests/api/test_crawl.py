@@ -153,9 +153,12 @@ class TestCrawlApi(_AsgiEndpointTests):
             )
 
     async def test_v1_crawl_webhook_returns_202_and_delivers(self, monkeypatch):
+        from tests._api_harnesses import issue_agent_key
+        from tests._app_factory import service_app
         from tests._webhook_doubles import recorded_webhook_posts
 
         recorded = recorded_webhook_posts(monkeypatch)
+        _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
         body = await accepted_crawl(
             self.client,
             {
@@ -166,6 +169,7 @@ class TestCrawlApi(_AsgiEndpointTests):
                 },
                 "webhook_url": "https://webhook.example.com/sink",
             },
+            headers=headers,
         )
         assert "status_url" in body
         # The accepted envelope is a promise that the work outlives the request, so the delivery is polled for

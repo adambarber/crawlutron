@@ -30,7 +30,7 @@ from crawlutron.service.crawl_endpoint_cores import (
 )
 from crawlutron.service.crawl_executor import execute_crawl
 from crawlutron.service.effects import EffectBounds, EffectContainer, EffectOutcome
-from crawlutron.service.errors import DomainError, validation_refusal
+from crawlutron.service.errors import AuthRefusal, DomainError, validation_refusal
 from crawlutron.service.job_lifecycle import start_tracked_task
 from crawlutron.service.main_helpers import crawl_tail, request_gate
 from crawlutron.service.request_identity import IDEMPOTENCY_HEADER, derive_request_id
@@ -126,6 +126,12 @@ async def crawl(
             # One chokepoint: validate (https, SSRF) then admit before
             # admission.admit holds the caller's slot_lock.
             webhook_url = await admit_webhook_target(payload.webhook_url, host_policy=host_policy)
+        if webhook_url is not None and not active_caller.authenticated:
+            # Same posture as watch registration (#1151): delivery is a relay.
+            raise AuthRefusal(
+                "invalid_api_key",
+                "Unauthenticated: an API key is required to deliver crawl results to a webhook_url",
+            )
         container = EffectContainer()
         return await _admitted_crawl(
             payload,

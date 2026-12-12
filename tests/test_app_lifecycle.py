@@ -268,10 +268,15 @@ class TestAppLifecycleEdges:
         # #513: the crawl is stubbed at the runner's execute seam so the failure path
         # runs without real robots/DNS I/O -- the #513 flake was this I/O exceeding the window.
         monkeypatch.setattr(async_crawl_runner, "execute_crawl", _failing_crawl)
+        from tests._api_harnesses import issue_agent_key
+        from tests._app_factory import service_app
+
+        _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
         with caplog.at_level(logging.WARNING, logger="crawlutron.service.webhooks"):
             resp = await async_client.post(
                 "/v1/crawl",
                 json={"url": "http://example.com/", "webhook_url": "https://unreachable.invalid/"},
+                headers=headers,
             )
         assert resp.status_code == 202, f"webhook_url accepts for background delivery, got {resp.status_code}"
         body = resp.json()

@@ -174,6 +174,13 @@ https-only (#651): both webhook doors refuse `http://` callback targets.
   is HMAC-signed only when `CRAWLUTRON_WEBHOOK_SECRET` is set; unsigned
   delivery is the documented posture and never fails closed (#655).
 
+## Webhook delivery
+
+- One-shot crawl webhook delivery requires an authenticated caller: an
+  anonymous request carrying `webhook_url` is refused with a 401 naming
+  authentication, the same posture as watch webhooks, which require an
+  authenticated caller (#1151).
+
 ## Audit Trail
 
 - `docs/reviews/ADVERSARIAL_REVIEW_BROWSER_CRAWLER.md` tracks the findings and

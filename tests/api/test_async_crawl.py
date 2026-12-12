@@ -118,7 +118,12 @@ class TestAsyncCrawlApi:
     async def test_v1_crawl_async_mode_with_webhook_delivers(self, crawl_api, monkeypatch):
         """Async_mode with webhook_url delivers result to webhook on completion."""
 
+        from tests._api_harnesses import issue_agent_key
+        from tests._app_factory import service_app
+
         recorded = recorded_webhook_posts(monkeypatch)
+        _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
+        crawl_api.client.headers.update(headers)
         resp = await crawl_api.client.post(
             "/v1/crawl",
             json=crawl_api.payload(async_mode=True, webhook_url="https://webhook.example.com/sink"),
@@ -215,9 +220,13 @@ class TestAsyncCrawlApi:
     async def test_v1_crawl_webhook_backward_compat(self, crawl_api, monkeypatch):
         """Webhook_url without async_mode still works (backward compat)."""
 
+        from tests._api_harnesses import issue_agent_key
+        from tests._app_factory import service_app
+
         recorded = recorded_webhook_posts(monkeypatch)
+        _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
         payload = crawl_api.payload(webhook_url="https://webhook.example.com/sink")
-        body = await accepted_crawl(crawl_api.client, payload)
+        body = await accepted_crawl(crawl_api.client, payload, headers=headers)
         assert "request_id" in body
 
         delivered = await poll_webhook_delivery(recorded)
@@ -239,8 +248,12 @@ class TestAsyncCrawlApi:
         """
         from crawlutron.models.webhook_target import WebhookTarget
         from safe_url.normalized_url import NormalizedUrl
+        from tests._api_harnesses import issue_agent_key
+        from tests._app_factory import service_app
 
         recorded = recorded_webhook_posts(monkeypatch)
+        _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
+        crawl_api.client.headers.update(headers)
         monkeypatch.setattr(
             WebhookTarget,
             "admit",
