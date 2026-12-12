@@ -9,8 +9,8 @@ import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import assert_never
-from urllib.parse import urljoin
 
+from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.css_match import find_all_any
 from crawlutron_extract.css_select import (
     SelectorChain,
@@ -76,12 +76,11 @@ def _resolve_url(base_url: str | None, href: str, policy: HostPolicy) -> str | N
     if not href:
         return None
     if href.startswith(("http://", "https://")):
-        admitted = admit_or_none(href, policy=policy)
-        return admitted._raw if admitted is not None else None
-    if base_url is None:
+        admitted = resolve_or_admit(href, None, policy)
+    elif base_url is None:
         return None
-    resolved = urljoin(base_url, href)
-    admitted = admit_or_none(resolved, policy=policy)
+    else:
+        admitted = resolve_or_admit(href, base_url, policy)
     return admitted._raw if admitted is not None else None
 
 

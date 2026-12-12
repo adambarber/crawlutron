@@ -6,8 +6,9 @@ Mirrors core's ``PageMetadata`` key set (see ``crawlutron.models.page_metadata``
 
 from __future__ import annotations
 
+from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.json_door import parse_json
-from safe_url import HostPolicy, NormalizedUrl, admit_or_none
+from safe_url import HostPolicy, NormalizedUrl
 from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import redact_url
 
@@ -105,13 +106,8 @@ class MetadataCollector:
     def _resolve(self, href: str, policy: HostPolicy) -> str | None:
         if not href:
             return None
-        if self.base_url is None:
-            return None
-        resolved = self.base_url.resolve(href)
-        if resolved is None:
-            return None
-        admitted = admit_or_none(resolved._raw, policy=policy)
-        return admitted._raw if admitted is not None else None
+        resolved = resolve_or_admit(href, self.base_url, policy, refuse_without_target=True)
+        return resolved._raw if resolved is not None else None
 
     def _handle_link(self, attrs: dict[str, str]) -> None:
         href = attrs.get("href") or ""

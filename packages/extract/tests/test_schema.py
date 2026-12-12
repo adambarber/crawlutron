@@ -105,6 +105,13 @@ def test_schema_link_refused():
     assert result.records == ()
 
 
+def test_schema_link_absolute_href_needs_no_base():
+    """The door admits an absolute href even when the document has no base URL."""
+    html = b'<div class="record"><a class="link" href="https://e.test/page">Link</a></div>'
+    result = _extract_schema(html, ".record", _f("link", ".link", kind=FieldKind.LINK))
+    assert result.records == ({"link": "https://e.test/page"},)
+
+
 def test_schema_attr_extraction():
     """ATTR kind extracts an attribute value."""
     html = b'<div class="record"><img class="img" src="image.png" alt="Image"></div>'
