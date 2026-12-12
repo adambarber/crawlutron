@@ -29,6 +29,10 @@ SHARED_FAMILIES = frozenset({"Inter", "Metropolis"})
 #: Groups only a macOS or Windows identity can read; the pin removes these.
 OTHER_OS_GROUPS = frozenset({"M", "MW", "W"})
 
+#: System families the image's fontconfig could expose; a reachable one means the
+#: renderer can fall back to a font the bundle does not carry.
+SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic"})
+
 
 def _entries(directory: Path) -> list[str]:
     """Sorted entry names, or an empty list when the directory does not exist."""
@@ -70,20 +74,26 @@ def _check_fonts() -> str:
     return f"{len(LINUX_GROUPS)} linux font group(s), runtime fontconfig present"
 
 
-async def _render() -> str:
-    """Open one page on the bundled browser and return its title."""
+async def _render() -> tuple[str, dict[str, bool]]:
+    """Open one page on the bundled browser and report its title and font reach."""
     from camoufox.async_api import AsyncCamoufox
 
     async with AsyncCamoufox(headless=True, humanize=True, i_know_what_im_doing=True) as browser:
         page = await browser.new_page()
         await page.goto("data:text/html,<title>smoke</title><p>rendered</p>")
-        return await page.title()
+        reach = await page.evaluate(
+            """(families) => Object.fromEntries(
+                families.map((family) => [family, document.fonts.check(`16px "${family}"`)])
+            )""",
+            sorted(SYSTEM_FAMILIES),
+        )
+        return await page.title(), reach
 
 
 def main() -> int:
     """Render one page and print the marker, or report why it failed."""
     try:
-        title = asyncio.run(asyncio.wait_for(_render(), timeout=RENDER_TIMEOUT_SECONDS))
+        title, reach = asyncio.run(asyncio.wait_for(_render(), timeout=RENDER_TIMEOUT_SECONDS))
         fonts = _check_fonts()
     except Exception as error:
         print(f"browser render smoke failed: {type(error).__name__}: {error}", file=sys.stderr)
@@ -91,6 +101,8 @@ def main() -> int:
     if title != "smoke":
         print(f"browser render smoke failed: unexpected page title {title!r}", file=sys.stderr)
         return 1
+    reachable = sorted(family for family, seen in reach.items() if seen)
+    print(f"system font families reachable: {reachable or 'none'}")
     print(f"{MARKER} ({fonts})")
     return 0
 
