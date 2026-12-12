@@ -17,7 +17,7 @@ from typing import NoReturn
 
 from fastapi.responses import JSONResponse
 
-from crawlutron.service.errors import DomainError, KeyVerifyThrottled
+from crawlutron.service.errors import KeyVerifyThrottled
 from crawlutron.service.meter_ledger import MeterLedger, register_shared_meter
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.coordination_throttle_store import CoordinationThrottleStore
@@ -84,10 +84,6 @@ class _Reservation:
     remaining: int
 
 
-def _throttled() -> DomainError:
-    return KeyVerifyThrottled()
-
-
 def _finite_wall(read: Callable[[], float]) -> Callable[[], float]:
     """Wrap a wall clock so no non-finite stamp can reach a persisted comparison."""
 
@@ -140,27 +136,36 @@ class Throttle(MeterLedger):
         return self._store is not None and self._shared_db_path is not None
 
     def bind_shared_db(self, db_path: str | Path) -> None:
+        """Install a store for ``db_path``: the prior one is closed before it is replaced."""
         target = Path(db_path)
         if self._shared_db_path == target and self._store is not None:
             return
         replacement = CoordinationThrottleStore(target)
         with self._lock:
             prior = self._store
+            if prior is not None:
+                try:
+                    prior.close()
+                except BaseException as first:
+                    try:
+                        replacement.close()
+                    except BaseException as cleanup:
+                        raise first from cleanup
+                    raise
             self._store = replacement
             self._shared_db_path = target
             self._clear_maps()
-        if prior is not None:
-            prior.close()
         admit_bound(self)
 
     def unbind_shared_db(self) -> None:
+        """Close the shared store, then detach it: a failed close stays owned and retryable."""
         with self._lock:
             prior = self._store
+            if prior is not None:
+                prior.close()
             self._store = None
             self._shared_db_path = None
             self._clear_maps()
-        if prior is not None:
-            prior.close()
         drop_bound(self)
 
     # -- anonymous -----------------------------------------------------------
@@ -289,7 +294,7 @@ class Throttle(MeterLedger):
         from crawlutron.runtime.metrics import get_metrics
 
         get_metrics().record_key_verify_throttle_trip()
-        raise _throttled()
+        raise KeyVerifyThrottled()
 
     def _kv_record_fail(self, key: str, max_failures: int) -> None:
         if self._store is not None:
