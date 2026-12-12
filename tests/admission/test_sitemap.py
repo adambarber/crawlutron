@@ -7,7 +7,7 @@ from crawlutron.admission.policy import read_policy
 from crawlutron.orchestration.engine import fresh_seeds, parse_lastmod, seed_is_fresh
 from crawlutron.transport.content_cache import ContentCache
 from crawlutron.transport.content_cache_key import build_content_cache_key
-from crawlutron.transport.fetch_helpers import SITEMAP_CACHE, fetch_sitemap_urls
+from crawlutron.transport.fetch_helpers import SITEMAP_CACHE, fetch_sitemap_urls, sitemap_cache_key
 from crawlutron.transport.request_profile import cookie_namespace_for, headers_for_strategy
 from crawlutron.vocabulary.limits import (
     SITEMAP_CACHE_TTL_SECONDS,
@@ -39,7 +39,7 @@ def _resp(status, body="", etag=None, last_modified=None, ctype="application/xml
 def _seed_expired_entry(url: NormalizedUrl, *, etag: str = "v1") -> None:
     """An expired cached sitemap entry, seeded through the chokepoint seam."""
     SITEMAP_CACHE.put(
-        (url.raw, UNRESTRICTED_HOST_POLICY),
+        sitemap_cache_key(url, UNRESTRICTED_HOST_POLICY, 10),
         ([("http://x.test/p1", None)], etag, None),
         ttl=-1.0,
     )
@@ -90,13 +90,13 @@ async def test_304_reuses_cached_urls_without_reparsing():
     assert any(h.get("If-None-Match") == "v1" for h in sent)
     # Cache TTL was refreshed (entry still present, not re-parsed).
     assert (
-        SITEMAP_CACHE.peek((url.raw, UNRESTRICTED_HOST_POLICY)) is not None
+        SITEMAP_CACHE.peek(sitemap_cache_key(url, UNRESTRICTED_HOST_POLICY, 10)) is not None
     )  # TTL refreshed, entry fresh again
 
 
 async def test_etag_captured_and_stored_on_200():
     url = canonical("http://x.test/sitemap.xml")
-    SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+    SITEMAP_CACHE.clear()
     xml = """<?xml version="1.0"?>
     <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
       <url><loc>http://x.test/p1</loc><lastmod>2024-01-01</lastmod></url>
@@ -117,7 +117,7 @@ async def test_etag_captured_and_stored_on_200():
     out = await fetch_sitemap_urls(fetcher, url, 10, host_policy=UNRESTRICTED_HOST_POLICY)
     assert (canonical("http://x.test/p1"), "2024-01-01") in out
     # The new etag/last-modified are stored so the next crawl can send a 304 check.
-    cached = SITEMAP_CACHE.peek((url.raw, UNRESTRICTED_HOST_POLICY))
+    cached = SITEMAP_CACHE.peek(sitemap_cache_key(url, UNRESTRICTED_HOST_POLICY, 10))
     assert cached is not None, "the fetch must have stored its conditional-request headers"
     assert cached[1] == "v2"
     assert cached[2] == "Wed, 01 Jan 2024 00:00:00 GMT"
@@ -153,7 +153,7 @@ def _child_xml(i: int) -> str:
 class TestSitemapFanoutBound:
     async def test_child_scheduling_capped_by_remaining_need(self, monkeypatch):
         url = canonical("http://fanout.test/sitemap.xml")
-        SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+        SITEMAP_CACHE.clear()
         index_body = _index_xml(200)
         child_fetches = 0
         tasks_created = 0
@@ -196,7 +196,7 @@ class TestSitemapFanoutBound:
                 host_policy=UNRESTRICTED_HOST_POLICY,
             )
         finally:
-            SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+            SITEMAP_CACHE.clear()
         assert len(out) == 20
         # Enqueue-time cap, both directions: exactly one scheduled walk and one fetch
         # per admitted child -- 20 is the max_urls this test asks for, never fewer.
@@ -266,23 +266,23 @@ async def test_failed_sitemap_fetch_is_cached_on_the_short_clock():
     """A transient failure must not poison discovery for the full hour:
     the failure entry lapses on the short clock like robots' does."""
     url = canonical("http://x.test/sitemap.xml")
-    SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+    SITEMAP_CACHE.clear()
     try:
         fetcher = FetcherDouble(lambda url, *_: {"status": 500, "ctype": "application/xml", "body": b""})
         out = await fetch_sitemap_urls(fetcher, url, 10, host_policy=UNRESTRICTED_HOST_POLICY)
         assert out == set()
-        delta = SITEMAP_CACHE.time_until_expiry((url.raw, UNRESTRICTED_HOST_POLICY))
+        delta = SITEMAP_CACHE.time_until_expiry(sitemap_cache_key(url, UNRESTRICTED_HOST_POLICY, 10))
         # A band, not a ceiling: a near-zero TTL is an entry that was never really
         # cached, and "short" means the short clock, not a tenth of it.
         assert delta is not None and SITEMAP_FAILURE_TTL_SECONDS / 2 < delta <= SITEMAP_FAILURE_TTL_SECONDS
     finally:
-        SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+        SITEMAP_CACHE.clear()
 
 
 async def test_successful_sitemap_fetch_keeps_the_long_ttl():
     """A resolved sitemap is a real result -- the full TTL, not the failure clock."""
     url = canonical("http://x.test/sitemap.xml")
-    SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+    SITEMAP_CACHE.clear()
     try:
         out = await fetch_sitemap_urls(
             _sitemap_fetcher(
@@ -294,11 +294,11 @@ async def test_successful_sitemap_fetch_keeps_the_long_ttl():
             host_policy=UNRESTRICTED_HOST_POLICY,
         )
         assert out
-        delta = SITEMAP_CACHE.time_until_expiry((url.raw, UNRESTRICTED_HOST_POLICY))
+        delta = SITEMAP_CACHE.time_until_expiry(sitemap_cache_key(url, UNRESTRICTED_HOST_POLICY, 10))
         assert delta is not None and delta > SITEMAP_FAILURE_TTL_SECONDS
         assert delta <= SITEMAP_CACHE_TTL_SECONDS
     finally:
-        SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+        SITEMAP_CACHE.clear()
 
 
 def _policy(extra=None, *, extraction=None):

@@ -19,7 +19,7 @@ from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.json_value import JsonValue as JsonValue
 from crawlutron.runtime import process_state
-from safe_url.host_policy import HostPolicy
+from safe_url.host_policy import HostPolicy, allow_private_targets
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 from safe_url.url_redaction import redact_urls_in_text
 
@@ -277,13 +277,11 @@ def job_max_pages(policy: CrawlPolicy | dict[str, JsonValue] | None, tier: Polic
     return read_policy(policy, tier).limits.max_pages
 
 
+#: The private-target decision is a key input: it flips at runtime and a refusal is
+#: memoized too, so a newer decision reaches a new entry, never the stale answer.
 @lru_cache(maxsize=4096)
-def _admit_cached(raw: str, policy: HostPolicy) -> NormalizedUrl | None:
-    """Admit ``raw`` once per (raw, policy) pair; repeats read the cache.
-
-    Stored values were admitted at write, so re-admitting on every load is pure
-    re-work; refusals are cached too, so a hostile raw stays refused on each read.
-    """
+def _admit_cached(raw: str, policy: HostPolicy, _private_targets: bool) -> NormalizedUrl | None:
+    """Admit ``raw`` once per (raw, policy, private-target decision); repeats read the memo."""
     return admit_or_none(raw, policy=policy)
 
 
@@ -328,7 +326,7 @@ def read_transient_retries(retries: dict[str, int], *, host_policy: HostPolicy) 
     admitted_retries: dict[NormalizedUrl, int] = {}
     for url, attempts in retries.items():
         try:
-            key = _admit_cached(url, host_policy)
+            key = _admit_cached(url, host_policy, allow_private_targets())
             if key is not None:
                 admitted_retries[key] = _finite_int(attempts)
         except _PersistedNumericRefused:
@@ -399,7 +397,7 @@ def normalize_frontier(
         depth = value.get("depth", legacy_depth)
         if not isinstance(raw_url, str) or not raw_url:
             continue
-        url = _admit_cached(raw_url, host_policy)
+        url = _admit_cached(raw_url, host_policy, allow_private_targets())
         if url is None:
             continue
         try:
@@ -423,7 +421,7 @@ def normalize_visited(visited: list[str], *, host_policy: HostPolicy) -> Ordered
     normalized = OrderedUrlSet()
     for url in visited:
         if isinstance(url, str) and url:
-            admitted = _admit_cached(url, host_policy)
+            admitted = _admit_cached(url, host_policy, allow_private_targets())
             if admitted is not None:
                 normalized.add(admitted)
     return normalized

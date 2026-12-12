@@ -27,6 +27,7 @@ from crawlutron.transport.cache_control import (
     max_age_seconds,
     requires_revalidation,
 )
+from crawlutron.transport.content_cache import ContentCache
 from crawlutron.transport.http_response import (
     FetchedResponse,
     HttpStrategyContext,
@@ -113,7 +114,9 @@ async def revalidate_content_cache(ctx: HttpStrategyContext) -> None:
         return
 
     must_revalidate = requires_revalidation(cached_headers)
-    validator = ctx.cache.conditional_headers(ctx.normalized_url) if ctx.cache is not None else {}
+    # The validator must describe the body it will answer for: read it under the
+    # SAME identity the body entry is keyed by, never a looser URL-only key.
+    validator = ctx.cache.conditional_headers(ckey) if ctx.cache is not None else {}
     if not validator and ctx.caller_conditional:
         validator = dict(ctx.caller_conditional)
     if must_revalidate and not validator:
@@ -202,35 +205,49 @@ def not_modified_result(ctx: HttpStrategyContext, resp: FetchedResponse) -> Engi
 
 
 async def store_http_caches(ctx: HttpStrategyContext, resp: FetchedResponse) -> None:
-    """Store origin validators and fresh content after a successful fetch."""
+    """Store a fresh body and the validator that describes it -- together or not at all.
+
+    A validator is replayable only beside the body it answers a 304 for, so a fresh 200
+    the cache refuses cannot advance it: a later 304 would replay the older body.
+    """
     if forbids_shared_store(resp.headers):
         # no-store bans every cache; private bans the shared one (RFC 9111 5.2.2.6)
         # -- a single-user body must never persist for another caller's replay.
         return
-    if (
-        ctx.cache is not None
-        and resp.status_code < 400
-        and (resp.headers.get("etag") or resp.headers.get("last-modified"))
-    ):
-        ctx.cache.store(ctx.normalized_url, dict(resp.headers))
-    if ctx.content_cache is None or ctx.ckey is None or ctx.content_hit:
-        return
-    if resp.status_code < 300:
+    # A replayed body is already the entry this answer serves, so its validator may
+    # be refreshed beside it; otherwise the body must land for the validator to count.
+    stored = ctx.content_hit
+    content_cache = ctx.content_cache
+    if not stored and content_cache is not None and ctx.ckey is not None and resp.status_code < 300:
         # The origin's freshness lifetime wins over the local default (RFC 9111
         # 5.2.2.1), and max-age beats a conflicting Expires (5.3).
-        origin_ttl = max_age_seconds(resp.headers)
-        if origin_ttl is None:
-            # wall: HTTP-date Expires is a wall instant by RFC 7234.
-            origin_ttl = expires_seconds(resp.headers, now=time.time())
-        ttl = int(min(ctx.content_cache.default_ttl, origin_ttl)) if origin_ttl is not None else None
-        if ttl is not None and ttl <= 0:
-            # Already stale at write time (max-age=0 or a past Expires): the
-            # OFF convention stores nothing rather than inverting it.
-            return
-        with contextlib.suppress(Exception):
-            # The full-body base64 is part of the offloaded write, never argument
-            # construction: encoding a multi-MB body on the loop stalls it.
-            payload = await asyncio.to_thread(serialize_response, resp.raw)
-            # Validated boundary: serialize_response is the only writer here, so
-            # the envelope is the JsonValue its TypedDict spellings carry.
-            await ctx.content_cache.aset(ctx.ckey, cast("JsonValue", payload), ttl=ttl)
+        ttl = _origin_capped_ttl(content_cache, resp)
+        if ttl is None or ttl > 0:
+            with contextlib.suppress(Exception):
+                # The full-body base64 is part of the offloaded write, never argument
+                # construction: encoding a multi-MB body on the loop stalls it.
+                payload = await asyncio.to_thread(serialize_response, resp.raw)
+                # Validated boundary: serialize_response is the only writer here, so
+                # the envelope is the JsonValue its TypedDict spellings carry.
+                await content_cache.aset(ctx.ckey, cast("JsonValue", payload), ttl=ttl)
+                stored = True
+    if (
+        stored
+        and ctx.cache is not None
+        and ctx.ckey is not None
+        and (resp.headers.get("etag") or resp.headers.get("last-modified"))
+    ):
+        # Same identity as the body entry: a validator stored for a response no
+        # body can be replayed for is an entry no reader could ever match.
+        ctx.cache.store(ctx.ckey, dict(resp.headers))
+
+
+def _origin_capped_ttl(content_cache: ContentCache, resp: FetchedResponse) -> int | None:
+    """The origin's freshness lifetime capped by the local default, or ``None`` for it."""
+    origin_ttl = max_age_seconds(resp.headers)
+    if origin_ttl is None:
+        # wall: HTTP-date Expires is a wall instant by RFC 7234.
+        origin_ttl = expires_seconds(resp.headers, now=time.time())
+    if origin_ttl is None:
+        return None
+    return int(min(content_cache.default_ttl, origin_ttl))

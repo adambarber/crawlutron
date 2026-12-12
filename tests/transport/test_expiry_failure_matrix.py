@@ -128,9 +128,9 @@ async def test_a_nonfinite_ttl_stores_nothing_through_the_async_twin(tmp_path) -
 
 def test_an_infinite_http_ttl_stores_no_validator() -> None:
     cache = HttpCache(ttl_seconds=math.inf)
-    url = canonical("http://x.example/")
-    cache.store(url, {"etag": '"v1"'})
-    assert cache.conditional_headers(url) == {}
+    key = canonical("http://x.example/").raw
+    cache.store(key, {"etag": '"v1"'})
+    assert cache.conditional_headers(key) == {}
 
 
 def _plant_envelope(cache, key: str, *, expires: object, cached_at: object) -> None:

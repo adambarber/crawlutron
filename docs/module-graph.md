@@ -1065,9 +1065,7 @@ graph LR
     transport_browser_targets --> host_policy
     transport_browser_targets --> normalized_url
     transport_cache --> runtime_process_state
-    transport_cache --> transport_cookie_jar
     transport_cache --> transport_freshness
-    transport_cache --> normalized_url
     transport_cache_control --> _time
     transport_cffi_transport --> runtime_resource_lifecycle
     transport_cffi_transport --> safety_bounded_io
@@ -1237,6 +1235,7 @@ graph LR
     transport_http_cache --> models_result_factory
     transport_http_cache --> models_taxonomy
     transport_http_cache --> transport_cache_control
+    transport_http_cache --> transport_content_cache
     transport_http_cache --> transport_content_cache_key
     transport_http_cache --> transport_fetch_policy
     transport_http_cache --> transport_http_response
