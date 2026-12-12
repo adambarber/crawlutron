@@ -298,6 +298,10 @@ class LoopGuardJobStore(JobStore):
         _refuse_on_loop("JobStore.close")
         return super().close()
 
+    def checkpoint(self):
+        _refuse_on_loop("JobStore.checkpoint")
+        return super().checkpoint()
+
     def reap_tombstones(self, *, grace_seconds, now):
         _refuse_on_loop("JobStore.reap_tombstones")
         return super().reap_tombstones(grace_seconds=grace_seconds, now=now)

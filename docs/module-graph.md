@@ -718,7 +718,6 @@ graph LR
     service_retention_sweep --> service_sweep_loop
     service_retention_sweep --> storage_job_store
     service_retention_sweep --> storage_result_store
-    service_retention_sweep --> storage_safe_db
     service_retention_sweep --> transport_freshness
     service_retention_sweep --> vocabulary_limits
     service_settings_access --> config_settings
