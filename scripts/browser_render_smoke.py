@@ -29,9 +29,9 @@ SHARED_FAMILIES = frozenset({"Inter", "Metropolis"})
 #: Groups only a macOS or Windows identity can read; the pin removes these.
 OTHER_OS_GROUPS = frozenset({"M", "MW", "W"})
 
-#: System families the image's fontconfig could expose; a reachable one means the
-#: renderer can fall back to a font the bundle does not carry.
-SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic"})
+#: Families the probe asks about: the shipped set plus a negative control that no
+#: font source provides, so a probe that reported everything reachable fails here.
+SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic", "Wingdings (control)"})
 
 #: The exact system families the image ships fonts for. Measured on amd64: the
 #: bundled fonts.conf keeps a system directory, so these are the fallback faces.
