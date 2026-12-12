@@ -687,6 +687,7 @@ graph LR
     service_render --> transport_robots
     service_render --> transport_scheduler
     service_render --> vocabulary_robots
+    service_render --> vocabulary_taxonomy
     service_render --> host_policy
     service_render_endpoint --> config_settings
     service_render_endpoint --> models_browser_pool_exhausted

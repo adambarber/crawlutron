@@ -33,6 +33,7 @@ from crawlutron.transport.results import (
 from crawlutron.transport.robots import RobotsRules
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.robots import RobotsSource
+from crawlutron.vocabulary.taxonomy import is_transient_classification
 from safe_url.host_policy import HostPolicy
 
 #: The policy a render batch that does not honor robots is judged against: one
@@ -271,36 +272,41 @@ def _fill_missing_results(
     urls: list[NormalizedUrl],
     started: float,
 ) -> None:
-    """Terminal site_error results for the slots no worker answered.
-
-    Pool exhaustion is a capacity condition, not a per-URL failure: the 503 is
-    the endpoint's mapping. Never raw exception text: str(exc) would leak.
+    """Terminal per-item results for the slots no worker answered, then the
+    capacity verdict: an all-exhausted batch raises for the endpoint's 503, a
+    partial one keeps every result. Never raw exception text.
     """
     from crawlutron.models.browser_pool_exhausted import BrowserPoolExhaustedError
 
-    if any(r.classification == "browser_pool_exhausted" for r in by_index.values()):
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    for index in range(len(urls)):
+        if index in by_index:
+            continue
+        worker_error = worker_errors.get(index)
+        verdict = (
+            classify_error_code(worker_error) if worker_error is not None else Classification.unknown_error
+        )
+        by_index[index] = terminal_crawl_result(
+            url=urls[index],
+            status="failed",
+            classification=verdict,
+            attempts=0,
+            elapsed_ms=elapsed_ms,
+            domain="",
+            error=verdict,
+            metadata={
+                "retryable": is_transient_classification(verdict),
+                "error_code": verdict,
+            },
+        )
+    exhausted_count = sum(
+        1 for result in by_index.values() if result.classification == Classification.browser_pool_exhausted
+    )
+    if exhausted_count and exhausted_count == len(urls):
         raise BrowserPoolExhaustedError(
             # Static text only: the endpoint puts this message on the wire, so
             # it must carry no host/path/stack detail (the redaction contract).
             "browser pool exhausted: no renderer became available within the acquire bound"
-        )
-    missing = [index for index in range(len(urls)) if index not in by_index]
-    if missing and all(isinstance(worker_errors.get(index), BrowserPoolExhaustedError) for index in missing):
-        raise worker_errors[missing[0]]
-    for index in missing:
-        worker_error = worker_errors.get(index)
-        by_index[index] = terminal_crawl_result(
-            url=urls[index],
-            status="failed",
-            classification=Classification.site_error,
-            attempts=0,
-            elapsed_ms=int((time.monotonic() - started) * 1000),
-            domain="",
-            error=(
-                classify_error_code(worker_error)
-                if worker_error is not None
-                else Classification.unknown_error
-            ),
         )
 
 
