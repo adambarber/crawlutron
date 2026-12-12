@@ -6,11 +6,14 @@ import configparser
 import fnmatch
 
 from tests._walk_primitives import get_test_roots as derived_test_roots
-from tests._walk_primitives import import_roots
+from tests._walk_primitives import import_roots, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
-from tests.invariants._mypy_scope_helpers import _jsonc_load_source
+from tests.invariants._mypy_scope_helpers import _jsonc_load_source, pattern_module, untyped_import_sections
 
 _MYPY_INI = REPO_ROOT / "mypy.ini"
+_MYPY_SOURCE = read_file_text(_MYPY_INI)
+#: The top-level module names mypy's ``files`` scope already checks as first party.
+_FIRST_PARTY = frozenset(root.rsplit("/", 1)[-1] for root in import_roots())
 #: The derived test scope terms mypy.ini must carry; one per python-bearing
 #: test home (the flat ``tests`` plus each ``packages/<member>/tests``).
 _TEST_TERMS = set(derived_test_roots())
@@ -225,4 +228,37 @@ def test_exhaustiveness_stays_compile_enforced() -> None:
     parser.read(_MYPY_INI)
     assert parser["mypy"].getboolean("warn_unreachable") is True, (
         "mypy.ini warn_unreachable must stay True: a closed dispatch that forgot a member would silently pass"
+    )
+
+
+def test_no_untyped_section_names_a_first_party_module() -> None:
+    """QUIET half: a real third-party carve-out is admitted, a first-party one refused.
+
+    A section for a module mypy's ``files`` scope already checks can only hide a broken
+    import; mypy reports such a section as unused.
+    """
+    first_party = sorted(
+        section
+        for section, pattern in untyped_import_sections(_MYPY_SOURCE)
+        if pattern_module(pattern) in _FIRST_PARTY
+    )
+    assert not first_party, (
+        "mypy.ini waives typing for modules inside its own files scope: "
+        + repr(first_party)
+        + "; delete the section, the module is first party"
+    )
+
+
+def test_a_planted_first_party_section_is_the_input_that_reds_the_guard() -> None:
+    """Bites: the guard must NAME a first-party section and admit a foreign one, so
+    ''no section'' cannot read as ''no offender'': the two verdicts differ."""
+    planted = (
+        "[mypy]\nfiles = packages/core/src/crawlutron\n\n[mypy-safe_url.*]\nignore_missing_imports = True\n"
+    )
+    rows = untyped_import_sections(planted)
+    assert [section for section, _ in rows] == ["mypy-safe_url.*"], rows
+    assert pattern_module(rows[0][1]) in _FIRST_PARTY, "a planted first-party section must be refused"
+    foreign = "[mypy-yoyo.*]\nignore_missing_imports = True\n"
+    assert pattern_module(untyped_import_sections(foreign)[0][1]) not in _FIRST_PARTY, (
+        "a genuine third-party carve-out must stay admitted"
     )
