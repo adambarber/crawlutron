@@ -143,13 +143,6 @@ class Waiver(BaseModel):
 
 WAIVERS: tuple[Waiver, ...] = (
     Waiver(
-        rule=RuleId.CONTINUE_ON_ERROR,
-        workflow="agent-review",
-        job="review",
-        step="Create GitHub App token",
-        reason="A fail-closed guard step follows; the token is advisory, not the gate",
-    ),
-    Waiver(
         rule=RuleId.NO_PIP_INSTALL,
         workflow="weekly",
         job="lowest-direct-resolution",
@@ -160,7 +153,7 @@ WAIVERS: tuple[Waiver, ...] = (
 
 CEILINGS: Mapping[RuleId, int] = MappingProxyType(
     {
-        RuleId.CONTINUE_ON_ERROR: 1,
+        RuleId.CONTINUE_ON_ERROR: 0,
         RuleId.NO_EVENT_SPLICING: 0,
         RuleId.NO_BARE_PYTEST: 0,
         RuleId.NO_PIP_INSTALL: 1,

@@ -26,7 +26,7 @@ def test_every_model_implements_the_admission_protocol() -> None:
 
 
 def test_every_workflow_on_disk_parses_exactly_once() -> None:
-    assert len(WORKFLOWS) == 11
+    assert len(WORKFLOWS) == 10
     assert PARSE_COUNT == len(WORKFLOWS)
     assert len(JOBS) == sum(len(item.jobs) for item in WORKFLOWS)
     assert all(step.line > 0 for job in JOBS for step in job.steps)
@@ -43,12 +43,6 @@ def test_truthy_continue_on_error_is_unparseable_unless_waived() -> None:
         Step.create({**base, "continue-on-error": True})
     with pytest.raises(ValidationError, match="continue-on-error"):
         Step.create({**base, "continue-on-error": "${{ true }}"})
-
-
-def test_the_only_truthy_continue_on_error_in_the_tree_is_the_waived_guard() -> None:
-    waived = [step for job in JOBS for step in job.steps if step.continue_on_error is True]
-    assert len(waived) == 1
-    assert waived[0].name == "Create GitHub App token"
 
 
 def test_a_job_with_both_uses_and_steps_is_unparseable() -> None:

@@ -10,7 +10,7 @@ from pydantic import TypeAdapter, ValidationError
 from tests.workflows._admission import admit_or_none
 from tests.workflows._cache_keys import CacheKey
 from tests.workflows._facts import CommandFacts
-from tests.workflows._model import JOBS, Job, Step, Workflow, parse_workflow, workflow
+from tests.workflows._model import Job, Step, Workflow, parse_workflow, workflow
 from tests.workflows._names import ActionRef, DisplayName, EnvName, Expression, ExpressionText, StepName
 
 
@@ -154,7 +154,11 @@ def test_admit_or_none_collapses_only_refusals() -> None:
 
 
 def test_copying_a_waived_step_keeps_its_admission() -> None:
-    waived = next(step for job in JOBS for step in job.steps if step.continue_on_error)
+    """A Step admitted through a waived line keeps its flag when model_copy re-admits."""
+    waived = Step.create(
+        {"name": "Guard", "run": "true", "continue-on-error": True, "line": 7},
+        context={"waived_lines": {7}},
+    )
     copied = waived.model_copy(update={"name": waived.name})
     assert copied.continue_on_error is True
 

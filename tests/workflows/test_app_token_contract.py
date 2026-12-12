@@ -53,9 +53,6 @@ def test_the_live_steps_name_the_client_id_variable() -> None:
     text = read_file_text(_LIVE_WORKFLOWS / "release-please.yml")
     assert "client-id: ${{ vars.RELEASE_APP_ID }}" in text
     assert "app-id:" not in text
-    review = read_file_text(_LIVE_WORKFLOWS / "agent-review.yml")
-    assert "client-id: ${{ vars.REVIEW_APP_ID }}" in review
-    assert "app-id:" not in review
 
 
 def _written_probe(tmp_path: Path, body: str) -> Path:

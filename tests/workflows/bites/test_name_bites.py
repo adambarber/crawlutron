@@ -34,7 +34,7 @@ def test_a_name_that_violates_its_grammar_is_unrepresentable(adapter, value) -> 
         (TypeAdapter(StepName), "Run pytest (browser, PRs only)"),
         (TypeAdapter(DisplayName), "Build ${{ matrix.package.name }} for PyPI"),
         (TypeAdapter(JobId), "real-pbkdf2"),
-        (TypeAdapter(WorkflowStem), "agent-review"),
+        (TypeAdapter(WorkflowStem), "release-please"),
         (TypeAdapter(EnvName), "PYTEST_ADDOPTS"),
     ],
 )

@@ -18,7 +18,6 @@ _SCRIPTS = REPO_ROOT / "scripts"
 #: Named exceptions, each a module whose helpers the gate truly needs. Down only.
 ALLOWED: dict[str, frozenset[str]] = {
     "_jscpd_pair_resolution.py": frozenset({"tests._support._jscpd_report_types"}),
-    "agent_review.py": frozenset({"tests._support._review_contract"}),
     "bench_spill_setup.py": frozenset({"tests._fetch_doubles"}),
     "coverage_floor_gate.py": frozenset({"tests.invariants._coverage_floors"}),
     "coverage_gate.py": frozenset({"tests.invariants._coverage_floors"}),
@@ -27,10 +26,6 @@ ALLOWED: dict[str, frozenset[str]] = {
     "jscpd_gate.py": frozenset({"tests._support._jscpd_report_types"}),
     "jscpd_sweep.py": frozenset({"tests._support._jscpd_report_types"}),
     "release/image.py": frozenset({"tests._support._image_types"}),
-    "review_probes.py": frozenset({"tests._support._review_contract"}),
-    "review_registry.py": frozenset({"tests._support._review_contract"}),
-    "review_support.py": frozenset({"tests._support._review_contract"}),
-    "review_verdict_bounds.py": frozenset({"tests._support._review_contract"}),
     "test_inventory.py": frozenset({"tests.chokepoint_walks"}),
 }
 
@@ -129,9 +124,9 @@ def test_a_planted_test_tree_import_is_detected() -> None:
     assert _test_tree_imports(from_import) == {"tests._walk_primitives"}
     plain = parsed_source("import tests.chokepoint_walks\n")
     assert _test_tree_imports(plain) == {"tests.chokepoint_walks"}
-    dynamic_source = "import importlib\nmod = importlib.import_module('tests._support._review_contract')\n"
+    dynamic_source = "import importlib\nmod = importlib.import_module('tests._support._jscpd_report_types')\n"
     dynamic = parsed_source(dynamic_source)
-    assert _test_tree_imports(dynamic) == {"tests._support._review_contract"}
+    assert _test_tree_imports(dynamic) == {"tests._support._jscpd_report_types"}
 
 
 def test_the_doors_and_stdlib_stay_quiet() -> None:
@@ -152,20 +147,20 @@ def test_a_local_relative_import_is_not_a_test_tree_import() -> None:
 
 def test_a_builtin_dunder_import_is_detected() -> None:
     """BYPASS: the ``__import__`` name form is a dynamic import too, not only the module one."""
-    source = parsed_source("mod = __import__('tests._support._review_contract')\n")
-    assert _test_tree_imports(source) == {"tests._support._review_contract"}
+    source = parsed_source("mod = __import__('tests._support._jscpd_report_types')\n")
+    assert _test_tree_imports(source) == {"tests._support._jscpd_report_types"}
 
 
 def test_a_literal_import_call_through_another_helper_is_quiet() -> None:
     """BOUNDARY: a tests-shaped literal handed to a non-import helper is not an import."""
-    source = parsed_source("from somewhere import loader\nmod = loader('tests._support._review_contract')\n")
+    source = parsed_source("from somewhere import loader\nmod = loader('tests._support._doors')\n")
     assert not _test_tree_imports(source)
 
 
 def test_the_ledger_row_is_path_exact_not_name_wide() -> None:
     """BYPASS: an allowed import stays an offender in a module the ledger never names."""
-    source = parsed_source("from tests._support._review_contract import RECORD\n")
-    assert _unledgered_imports(source, _SCRIPTS / "agent_review.py") == []
+    source = parsed_source("from tests._support._jscpd_report_types import RECORD\n")
+    assert _unledgered_imports(source, _SCRIPTS / "_jscpd_pair_resolution.py") == []
     assert _unledgered_imports(source, _SCRIPTS / "other_tool.py")
 
 
@@ -179,8 +174,8 @@ def test_a_nested_ledger_row_matches_only_its_own_path() -> None:
 def test_a_ledgered_module_still_reports_an_unlisted_import() -> None:
     """MUTANT: the ledger subtracts per module, never as a union of every row."""
     source = parsed_source(
-        "from tests._support._review_contract import A\nfrom tests._walk_primitives import B\n"
+        "from tests._support._jscpd_report_types import A\nfrom tests._walk_primitives import B\n"
     )
-    offenders = _unledgered_imports(source, _SCRIPTS / "agent_review.py")
+    offenders = _unledgered_imports(source, _SCRIPTS / "_jscpd_pair_resolution.py")
     assert len(offenders) == 1
     assert "tests._walk_primitives" in offenders[0]

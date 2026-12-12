@@ -21,7 +21,6 @@ class Decision(StrEnum):
     ROSTER_OUTPUTS = "roster-outputs"
     REUSABLE_ONLY = "reusable-only"
     DISPATCH_ONLY = "dispatch-only"
-    TWO_PLANE_TRUST = "two-plane-trust"
     SECURITY_EVENTS_WRITE = "security-events-write"
     SCHEDULED_ANALYSIS = "scheduled-analysis"
     MUTATION_RETIRED = "mutation-retired"

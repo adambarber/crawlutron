@@ -32,7 +32,6 @@ _SANCTIONED_SCRIPTS = frozenset(
         "scripts/egress_proxy_sidecar.py",
         "scripts/e2e_verify.py",
         "scripts/probe_session.py",
-        "scripts/review_support.py",
     }
 )
 _SANCTIONED = _SANCTIONED_APP | _SANCTIONED_SCRIPTS

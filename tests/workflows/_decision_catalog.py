@@ -80,12 +80,6 @@ def test_release_please_is_owner_dispatched() -> None:
     assert set(workflow("release-please").on_) == {"workflow_dispatch"}
 
 
-@decision("agent-review", Decision.TWO_PLANE_TRUST, jobs=("probes",))
-def test_the_probe_plane_holds_no_trusted_credential() -> None:
-    probes = workflow("agent-review").jobs["probes"]
-    assert all(name not in step.env for step in probes.steps for name in ("NVIDIA_API_KEY", "GITHUB_TOKEN"))
-
-
 @decision("codeql", Decision.SECURITY_EVENTS_WRITE, jobs=("analyze",))
 def test_codeql_uploads_findings_with_the_narrow_write_scope() -> None:
     analyze = workflow("codeql").jobs["analyze"]

@@ -1,10 +1,6 @@
 # zizmor policy for this repository's workflows. Each accepted class is a
 # deliberate design decision, written down here so the audit is honest rather
 # than silencing whatever it finds; anything not listed must be fixed.
-#
-# agent-review.yml uses workflow_run deliberately with a two-plane trust split:
-# - Plane A (probes): no secrets, runs only pinned base-tree scripts
-# - Plane B (review): consumes probe artifacts as data only, never executes PR code
 rules:
   cache-poisoning:
     ignore:
@@ -16,12 +12,6 @@ rules:
       # Enforced by publish-no-cache-restore in tests/workflows/_publish_rules.py.
       - ci.yml
       - packaging.yml
-  dangerous-triggers:
-    ignore:
-      # agent-review.yml uses workflow_run with a two-plane trust split.
-      # Plane A (probes) has no secrets and runs only pinned base-tree scripts.
-      # Plane B (review) consumes probe artifacts as data only, never executes PR code.
-      - agent-review.yml
   use-trusted-publishing:
     ignore:
       # Both publish steps ride Trusted Publishing (id-token: write, no
