@@ -33,10 +33,20 @@ def _close_bound_stores() -> None:
     """Close every shared store still held, through the owning Throttle's door."""
     with _BOUND_LOCK:
         bound = list(_BOUND)
-        # Clear before unbinding: a Throttle admitted mid-sweep must stay owned.
-        _BOUND.clear()
+    first_error: BaseException | None = None
     for throttle in bound:
-        throttle.unbind_shared_db()
+        try:
+            throttle.unbind_shared_db()
+        except BaseException as exc:
+            if first_error is None:
+                first_error = exc
+    with _BOUND_LOCK:
+        # The emptying door never runs over held state: a failed close (or an
+        # admit mid-sweep) stays owned and retryable.
+        if not _BOUND:
+            _BOUND.clear()
+    if first_error is not None:
+        raise first_error
 
 
 def _has_bound_stores() -> bool:

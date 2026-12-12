@@ -140,27 +140,29 @@ class Throttle(MeterLedger):
         return self._store is not None and self._shared_db_path is not None
 
     def bind_shared_db(self, db_path: str | Path) -> None:
+        """Install a store for ``db_path``: the prior one is closed before it is replaced."""
         target = Path(db_path)
         if self._shared_db_path == target and self._store is not None:
             return
         replacement = CoordinationThrottleStore(target)
         with self._lock:
             prior = self._store
+            if prior is not None:
+                prior.close()
             self._store = replacement
             self._shared_db_path = target
             self._clear_maps()
-        if prior is not None:
-            prior.close()
         admit_bound(self)
 
     def unbind_shared_db(self) -> None:
+        """Close the shared store, then detach it: a failed close stays owned and retryable."""
         with self._lock:
             prior = self._store
+            if prior is not None:
+                prior.close()
             self._store = None
             self._shared_db_path = None
             self._clear_maps()
-        if prior is not None:
-            prior.close()
         drop_bound(self)
 
     # -- anonymous -----------------------------------------------------------
