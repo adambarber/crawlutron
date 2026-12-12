@@ -7,6 +7,8 @@ so N URLs paid N sequential round-trips; tests pin the concurrent contract.
 import asyncio
 from contextlib import asynccontextmanager
 
+import pytest
+
 from crawlutron.admission.admission import RobotsGate
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.discovered_link import DiscoveredLink
@@ -190,16 +192,9 @@ async def test_a_robots_deadline_artifact_is_reported_retryable_not_a_denial():
     """
     from crawlutron.orchestration.engine import crawl_request
 
-    attempts = {"robots": 0}
-
     async def hanging_fetcher(url, headers, timeout_seconds, max_content_length=0):
         if url.raw.endswith("/robots.txt"):
-            attempts["robots"] += 1
-            if attempts["robots"] == 1:
-                await asyncio.Event().wait()
-            # A second read after the deadline would be the defect re-fetching
-            # robots for a verdict nobody observed; fail it instead of hanging.
-            raise TimeoutError("robots fetch timed out after the deadline")
+            await asyncio.Event().wait()
 
         class _PageResp:
             status_code = 200
@@ -210,15 +205,26 @@ async def test_a_robots_deadline_artifact_is_reported_retryable_not_a_denial():
 
         return _PageResp()
 
-    result = await crawl_request(
-        {
-            "urls": ["http://nc-deadline.example/page"],
-            "policy": {"limits": {"timeout_seconds": 1}},
-        },
-        http_fetcher=hanging_fetcher,
-        cffi_fetcher=hanging_fetcher,
-        browser_worker=None,
-    )
+    try:
+        result = await asyncio.wait_for(
+            crawl_request(
+                {
+                    "urls": ["http://nc-deadline.example/page"],
+                    "policy": {"limits": {"timeout_seconds": 1}},
+                },
+                http_fetcher=hanging_fetcher,
+                cffi_fetcher=hanging_fetcher,
+                browser_worker=None,
+            ),
+            # Past the 6s chunk bound, far under the global 120s: the mutant (branch
+            # deleted) re-enters the shielded fetch and must fail HERE by assertion.
+            timeout=15.0,
+        )
+    except TimeoutError:
+        pytest.fail(
+            "the crawl never returned: a degraded robots verdict was re-dispatched "
+            "into the shielded single-flight fetch"
+        )
 
     (row,) = result["results"]
     assert row.classification == "admission_stalled"

@@ -395,7 +395,7 @@ structurally impossible because the caller holds no ramp reference.
 - **Decay with separated bounds**: when `scale < 1.0`,
   `ramp = max(ramp_floor, ramp * scale)` — the legacy
   `max(global_concurrency, ramp*scale)` where `global_concurrency` is the
-  **named floor** (`recursive.py:223`). P0-1's point —
+  **named floor** (`gate_decisions.py:327`). P0-1's point —
   `max(global_concurrency, ramp*scale)` conflates a maximum with a floor — is
   resolved by **naming the two bounds**: `ramp_floor = global_concurrency`
   (the floor it never decays below) and `ramp_max = 16 × widest ceiling` (the
@@ -797,8 +797,8 @@ caller-side `wait_while_saturated` (its fate, §6.5). Legacy
 `_dispatch_paced`'s `saturated_dispatch_floor` and the recursive
 `asyncio.sleep(0)` in `crawl_batches` (`admission_stall.py:150`) are
 absorbed: the floor is internalized (the `(0,0)`-yield at
-`pressure_sizing.py:245-246` and the post-admit overwrite at
-`recursive.py:248` become impossible — `admit` never returns 0 total);
+`pressure_sizing.py` and the post-admit overwrite at
+`recursive.py` become impossible — `admit` never returns 0 total);
 `paced` becomes telemetry. **Reachability of the zero-admission branch
 (R9-M2):** because `admit` never returns 0 total, the crawl-side
 `crawl_batches` (`admission_stall.py:150`) — `if not allowed_jobs` gate,
@@ -1104,7 +1104,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    delegated record — `allowed_jobs` truthy with `page_count` unchanged → no
    `record_progress()` (mutant "record_progress on allowed_jobs" reds,
    acceptance row 10). The record is batch-synchronous per 4.2 (single home —
-   R9-M3): see 4.2 for the `BatchStages` (`admission_stall.py:142`) + `recursive.py:346`
+   R9-M3): see 4.2 for the `BatchStages` (`admission_stall.py:142`) + `recursive.py:356`
    anchors; no restated claim here.
 
 ## 10. Acceptance-test program (10 items) mapped to gates
@@ -1175,8 +1175,8 @@ and must stay green through the seam migration.
 
 ## Corrections to the combined review (grounded in the live tree)
 
-1. **`recursive.py:241/248` citations superseded (v1 `batch_size` removed)**
-   (the review's M5 warned of ~20 line drift). The v1 statements
+1. **The v1 `batch_size` line cites are superseded** (the review's M5
+   warned of ~20 line drift). The v1 statements
    `batch_size = max(1, int(batch_size*scale))` and
    `batch_size = admit_http + admit_browser` no longer exist anywhere in
    `recursive.py`; per-line batch sizing was replaced by the per-lane
