@@ -280,6 +280,16 @@ def open_at_teardown() -> TeardownVerdict:
     return TeardownVerdict(tuple(owned_open), tuple(unclosed_after_finalize), finalized, closed)
 
 
+def _forget_connection(conn: sqlite3.Connection) -> None:
+    """Drop every session record of ``conn``: one door, so no table keeps a stale id."""
+    cid = id(conn)
+    with _LEDGER_LOCK:
+        _SESSION_LEDGER.pop(cid, None)
+        _SITES.pop(cid, None)
+        _OWNERS.pop(cid, None)
+        _STORE_REFS.pop(cid, None)
+
+
 def close_app_factory_connections() -> None:
     """Close every open connection the app factory left, forgetting each entry.
 
@@ -292,7 +302,7 @@ def close_app_factory_connections() -> None:
             for cid, conn in _SESSION_LEDGER.items()
             if _OWNERS.get(cid, _NO_OWNER) == _APP_FACTORY_OWNER
         ]
-    for cid, conn in entries:
+    for _, conn in entries:
         if still_executing(conn):
             try:
                 conn.close()
@@ -300,11 +310,7 @@ def close_app_factory_connections() -> None:
                 # A cross-thread refusal: the connection is still a leak. Keep it
                 # tracked so the verdict buckets it RED, and never abort the hook.
                 continue
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER.pop(cid, None)
-            _SITES.pop(cid, None)
-            _OWNERS.pop(cid, None)
-            _STORE_REFS.pop(cid, None)
+        _forget_connection(conn)
 
 
 __all__ = ["close_app_factory_connections", "live_ledgered_sites", "live_sites_among"]

@@ -140,23 +140,6 @@ def _seed_ledger(conn: sqlite3.Connection, owner, store_ref=None) -> None:
             _STORE_REFS[id(conn)] = store_ref
 
 
-def _forget_connection(conn: sqlite3.Connection) -> None:
-    """Drop every ledger record of ``conn``: a closed connection leaves no trace."""
-    from tests._store_leak_ledger import (
-        _LEDGER_LOCK,
-        _OWNERS,
-        _SESSION_LEDGER,
-        _SITES,
-        _STORE_REFS,
-    )
-
-    with _LEDGER_LOCK:
-        _SESSION_LEDGER.pop(id(conn), None)
-        _SITES.pop(id(conn), None)
-        _OWNERS.pop(id(conn), None)
-        _STORE_REFS.pop(id(conn), None)
-
-
 @contextmanager
 def _isolated_session_ledger() -> Generator[None, None, None]:
     """Run one sweep against its own ledger window; the session's entries return after."""

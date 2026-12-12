@@ -17,11 +17,12 @@ from tests._store_leak_ledger import (
     _NO_OWNER,
     _REAL_CONNECT,
     TeardownVerdict,
+    _forget_connection,
     _RecordedConnection,
     open_at_teardown,
     still_executing,
 )
-from tests._store_leak_session import _forget_connection, _isolated_session_ledger, _seed_ledger
+from tests._store_leak_session import _isolated_session_ledger, _seed_ledger
 
 
 class _OwnerStandIn:
@@ -140,6 +141,22 @@ def test_the_isolated_window_restores_every_table_exactly() -> None:
         with _LEDGER_LOCK:
             after = (dict(_SESSION_LEDGER), dict(_SITES), dict(_OWNERS), dict(_STORE_REFS))
         assert after == before
+    finally:
+        conn.close()
+
+
+def test_the_forget_door_drops_every_session_table_entry() -> None:
+    """One door, four tables: no table keeps a stale id after a connection is forgotten."""
+    from tests._store_leak_ledger import _LEDGER_LOCK, _OWNERS, _SESSION_LEDGER, _SITES, _STORE_REFS
+
+    conn = _REAL_CONNECT(":memory:")
+    try:
+        with _isolated_session_ledger():
+            _seed_ledger(conn, _NO_OWNER, store_ref=_dead_owner())
+            _forget_connection(conn)
+            with _LEDGER_LOCK:
+                kept = [table.get(id(conn)) for table in (_SESSION_LEDGER, _SITES, _OWNERS, _STORE_REFS)]
+            assert kept == [None, None, None, None], kept
     finally:
         conn.close()
 
@@ -370,10 +387,7 @@ def test_a_leaked_threads_late_open_names_its_opener_not_the_running_test(monkey
     import tests._store_leak_ledger as ledger_mod
     from tests._store_leak_ledger import (
         _LEDGER_LOCK,
-        _OWNERS,
-        _SESSION_LEDGER,
         _SITES,
-        _STORE_REFS,
         _tracking_connect,
     )
 
@@ -404,6 +418,4 @@ def test_a_leaked_threads_late_open_names_its_opener_not_the_running_test(monkey
         ledger_mod._CURRENT_TEST = "?"
         if opened:
             opened[0].close()
-            with _LEDGER_LOCK:
-                for table in (_SESSION_LEDGER, _SITES, _OWNERS, _STORE_REFS):
-                    table.pop(id(opened[0]), None)
+            _forget_connection(opened[0])

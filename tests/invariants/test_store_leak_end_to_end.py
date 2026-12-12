@@ -38,8 +38,7 @@ def test_a_fixture_that_leaks_reds_the_per_test_check_naming_it(tmp_path):
 def test_a_leak_reds_the_session_sweep_fixture_at_teardown(tmp_path):
     """The pin the fixture lacked: a planted leak reds at TEARDOWN, naming the nodeid.
 
-    Kills the mutant that deletes ``assert_no_live_session_connections()`` from
-    ``_per_worker_leak_sweep`` (or neuters the fixture): no assertion, no error.
+    Kills the mutant that deletes the sweep from ``pytest_sessionfinish``: no verdict, no error.
     """
     module = planted_leak_module(tmp_path)
     code, output = run_nested_session(module, write_ini(tmp_path))

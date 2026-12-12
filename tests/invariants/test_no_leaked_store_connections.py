@@ -17,13 +17,14 @@ from tests._store_leak_ledger import (
     _REAL_CONNECT,
     _SESSION_LEDGER,
     _SITES,
+    _forget_connection,
     _Owner,
     live_ledgered_sites,
     live_sites_among,
     open_at_teardown,
     still_executing,
 )
-from tests._store_leak_session import _forget_connection, _isolated_session_ledger, _seed_ledger
+from tests._store_leak_session import _isolated_session_ledger, _seed_ledger
 
 
 def _connector_of(site: str) -> str:
@@ -161,8 +162,6 @@ def test_the_sweep_buckets_a_cross_thread_connection_red_without_aborting() -> N
 
     from tests._store_leak_ledger import (
         _APP_FACTORY_OWNER,
-        _OWNERS,
-        _STORE_REFS,
         close_app_factory_connections,
     )
 
@@ -187,9 +186,7 @@ def test_the_sweep_buckets_a_cross_thread_connection_red_without_aborting() -> N
     finally:
         release.set()
         thread.join()
-        with _LEDGER_LOCK:
-            for table in (_SESSION_LEDGER, _SITES, _OWNERS, _STORE_REFS):
-                table.pop(id(opened[0]), None)
+        _forget_connection(opened[0])
 
 
 def test_the_live_scan_never_reports_a_closed_entry() -> None:

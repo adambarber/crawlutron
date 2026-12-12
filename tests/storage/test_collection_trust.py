@@ -48,7 +48,7 @@ def _raw_connection_save(db, job_id):
     """One out-of-band writer: raw sqlite3, no store lock, no snapshot law."""
     import sqlite3
 
-    from tests._store_leak_session import _forget_connection
+    from tests._store_leak_ledger import _forget_connection
 
     conn = sqlite3.connect(db)
     conn.execute("UPDATE crawl_jobs SET stats = ? WHERE job_id = ?", ('{"total_crawled": 99}', job_id))
