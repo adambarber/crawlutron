@@ -21,6 +21,8 @@ from tests._policy_factories import canonical
 URL = "http://example.test/page"
 _BUDGET_SECONDS = 0.05
 _DIAL_SECONDS = 0.02
+#: A hang guard, never an oracle: the fetch must finish on its own well inside it.
+_JOIN_GUARD_SECONDS = 1.0
 
 
 class _TimeoutBudgetSpy:
@@ -62,6 +64,9 @@ async def test_a_stalled_chunk_read_ends_at_the_caller_deadline(stub_builder, mo
     between chunks: without it a stalled producer waits out the 10s backstop."""
     spy = _TimeoutBudgetSpy()
     monkeypatch.setattr(cffi_transport.asyncio, "timeout", spy.timeout)
+    # A frozen clock makes the recorded budget deterministic: wall time elapsed
+    # before the first deadline entry can no longer empty the spy.
+    monkeypatch.setattr(cffi_transport, "time", SimpleNamespace(monotonic=Timeline()))
     _stalled_session(stub_builder)
     request = FetchRequest(headers={}, url=canonical(URL), timeout_seconds=_BUDGET_SECONDS)
 
@@ -70,6 +75,27 @@ async def test_a_stalled_chunk_read_ends_at_the_caller_deadline(stub_builder, mo
 
     assert spy.budgets, "the cffi chunk read opened no total deadline"
     assert all(budget is not None and 0 < budget <= _BUDGET_SECONDS for budget in spy.budgets), spy.budgets
+
+
+async def test_a_deadline_expiry_releases_the_stream_without_joining_it(stub_builder):
+    """The cleanup after a deadline expiry must release, never await, the close.
+
+    The real ``aclose`` joins ``astream_task``; a trickling producer never ends.
+    """
+    gate = asyncio.Event()
+    session = RecordingSession()
+    session.response = CffiResponseDouble([b"first"], close_gate=gate)
+    stub_builder("cffi", lambda settings: session)
+    request = FetchRequest(headers={}, url=canonical(URL), timeout_seconds=_BUDGET_SECONDS)
+    guard = asyncio.timeout(_JOIN_GUARD_SECONDS)
+    try:
+        with pytest.raises(TimeoutError):
+            async with guard:
+                await CffiTransport().fetch(request, max_bytes=4096)
+    finally:
+        gate.set()
+        await asyncio.sleep(0)
+    assert not guard.expired(), "the hang guard fired: the deadline joined the producer"
 
 
 async def test_the_total_deadline_is_the_remaining_budget(stub_builder, monkeypatch):

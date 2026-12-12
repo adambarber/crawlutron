@@ -101,9 +101,9 @@ class CrawlPolicy(BaseModel):
         default_factory=lambda: cast(BrowserProfileRecord, {}),
         description="Browser interaction profile for browser strategies. Supported keys: viewport "
         "(desktop or mobile), resource_mode (full or reduced), storage_state, actions, include_html, "
-        "include_screenshot, screenshot_selectors, auto_accept_cookie_consent (default false; when "
-        "true the browser may click consent banners), lazy_scroll_steps, lazy_scroll_delay_seconds, "
-        "and cookie_harvest_timeout_seconds. "
+        "include_markdown, include_text, include_screenshot, screenshot_selectors, "
+        "auto_accept_cookie_consent (default false; when true the browser may click consent "
+        "banners), lazy_scroll_steps, lazy_scroll_delay_seconds, and cookie_harvest_timeout_seconds. "
         "Viewport changes Firefox window size; reduced resource mode disables images.",
     )
     discovery: Annotated[

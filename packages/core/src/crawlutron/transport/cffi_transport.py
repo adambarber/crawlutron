@@ -160,14 +160,14 @@ class CffiTransport:
             except BodyTooLarge:
                 stream_release(response)
                 raise
-            except (RequestException, asyncio.CancelledError):
+            except (RequestException, asyncio.CancelledError, TimeoutError):
                 stream_release(response)
                 raise
 
             return await terminal_from_response(
                 response, request, started, max_bytes, response.headers, raw, status_code
             )
-        except (BodyTooLarge, RequestException, asyncio.CancelledError):
+        except (BodyTooLarge, RequestException, asyncio.CancelledError, TimeoutError):
             raise
         except Exception:
             # Best-effort release on any unexpected error.
