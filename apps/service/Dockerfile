@@ -179,10 +179,12 @@ COPY --from=camoufox-binary /camoufox-bundle /home/appuser/.cache/camoufox
 # offline. The installer uses a direct URL, never GitHub's rate-limited REST API.
 RUN /app/.venv/bin/python -c "from camoufox.fpgen_model import ensure_fpgen_model; ensure_fpgen_model()"
 
-# No application source is copied: the builder's venv carries all six members as
-# installed wheels (crawlutron, crawlutron_admit, crawlutron_extract, crawlutron_mcp,
-# crawlutron_rest, crawlutron_sdk, safe_url), so the wheel set cannot drift from
-# the source tree the way a partial COPY list did.
+# No application source is copied: the builder's venv carries every workspace
+# member as an installed wheel (crawlutron, crawlutron-admit, crawlutron-api,
+# crawlutron-cli, crawlutron-core, crawlutron-extract, crawlutron-mcp,
+# crawlutron-mcp-sdk, crawlutron-rest, crawlutron-safe-url, crawlutron-sdk), so
+# the wheel set cannot drift from the source tree the way a partial COPY list
+# did.
 
 # uvicorn applies its logging config in ``Config.__init__`` -- BEFORE the app
 # is imported -- so the service's JSON sink must exist by then or uvicorn's own

@@ -3,20 +3,29 @@ Copyright (c) 2026 Adam Barber
 
 This project is distributed under the MIT License; see LICENSE.
 
-The workspace's own member wheels (crawlutron, crawlutron_admit,
-crawlutron_cli, crawlutron_extract, crawlutron_mcp, crawlutron_rest,
-crawlutron_sdk, crawlutron_service, safe_url) are first-party and covered by
-that license.
+The workspace's own member distributions (crawlutron, crawlutron-admit,
+crawlutron-api, crawlutron-cli, crawlutron-core, crawlutron-extract,
+crawlutron-mcp, crawlutron-mcp-sdk, crawlutron-rest, crawlutron-safe-url,
+crawlutron-sdk) are first-party: the root project plus the `-e` lines of
+`uv export` (the same set as `[tool.uv.sources]`). Each declares MIT, so all are
+covered by that license.
 
 
 THIRD-PARTY DEPENDENCIES
------------------------
+------------------------
 
-The packages below are the RUNTIME closure of the workspace -- every Python
-distribution a `uv sync --no-dev` installs from uv.lock -- derived with
-`uv export --no-dev`, not copied from the dev toolchain. None is vendored into
-this tree; each is installed unmodified from its own distribution. Licenses are
-read from each installed distribution's metadata.
+The packages below are the third-party RUNTIME closure of the workspace -- the
+non-member distributions of `uv export --no-dev --no-hashes --no-emit-project
+--frozen` over uv.lock -- derived, not copied from the dev toolchain. None is
+vendored into this tree; each is installed unmodified from its own
+distribution. Licenses are read from each installed distribution's metadata.
+
+Marker-gated entries are noted where the marker changes what is installed:
+`sys_platform == 'win32'` entries (ansicon, colorama) are lock-only and appear
+in no artifact this project builds; `sys_platform == 'darwin'` entries (cython,
+pyobjc-core, pyobjc-framework-cocoa) are absent from the Linux image. The list
+below is therefore this host's (macOS) install set, 74 third-party
+distributions; the Linux image installs 71.
 
   MIT
     annotated-doc, annotated-types, anyio, blessed, brotli, camoufox,
@@ -68,19 +77,21 @@ read from each installed distribution's metadata.
 A distribution that prints a full license text instead of an identifier is
 grouped by the identifier that text states. One declaring only "Apache" (or the
 Apache classifier) is grouped under Apache-2.0; one declaring only "BSD" is
-recorded as BSD with no clause asserted.
+recorded as BSD with no clause asserted. Where a distribution declares neither
+an expression nor a text, its license classifier is the source (here:
+markdown-it-py, mdurl, wcwidth and sqlparse).
 
-ansicon and colorama are win32-only entries of the lock. Neither is installed on
-this host, so neither license can be read from installed metadata here, and
-neither is guessed.
+ansicon and colorama are win32-only entries of the lock; they appear in no
+artifact this project builds. Neither is installed on this host, so neither
+license can be read from installed metadata here, and neither is guessed.
 
 MPL-2.0 is weak (file-scope) copyleft: a party that distributes modified
-MPL-covered files must publish those modifications under the MPL. certifi,
-jinxed, orjson and publicsuffixlist are used unmodified, as installed
-dependencies, and this project does not modify or relicense their files. They
-are recorded here because they are the runtime dependencies that are not purely
-permissive, so a reader redistributing this software can see that without
-inspecting the dependency tree.
+MPL-covered files must publish those modifications under the MPL. The MPL-2.0
+entries above, and orjson (whose expression includes MPL-2.0), are used
+unmodified, as installed dependencies, and this project does not modify or
+relicense their files. They are recorded here because they are the runtime
+dependencies that are not purely permissive, so a reader redistributing this
+software can see that without inspecting the dependency tree.
 
 
 BINARY BUNDLES AND CONTAINER CONTENT
