@@ -223,6 +223,8 @@ async def test_a_robots_deadline_artifact_is_reported_retryable_not_a_denial():
     (row,) = result["results"]
     assert row.classification == "admission_stalled"
     assert row.status == "failed"
+    # The name claims retryable: pin the property, not just the label.
+    assert row.diagnostics["retryable"] is True
 
 
 async def test_gather_preserves_order_and_skips_delay_when_disallowed():

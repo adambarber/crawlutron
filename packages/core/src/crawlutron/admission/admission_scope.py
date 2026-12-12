@@ -199,8 +199,8 @@ async def gather_robots_decisions(
         urls[o : o + ROBOTS_ADMISSION_CHUNK_SIZE] for o in range(0, len(urls), ROBOTS_ADMISSION_CHUNK_SIZE)
     ]
     loop = asyncio.get_running_loop()
-    # The whole pass finishes inside the effect reaper: one admit is groups of
-    # chunks, and without a pass budget a big frontier holds the loop for 10x35s.
+    # One admit is groups of chunks, so the pass carries the reaper's bound: at the
+    # default 30s timeout 35s lands inside the 60s stall bound; a raised timeout widens both.
     pass_budget = effect_deadline_seconds(timeout_seconds)
     deadline = loop.time() + pass_budget
     # Bounded-concurrent chunks: each is independently deadline-bounded, so a

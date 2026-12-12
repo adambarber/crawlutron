@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable, Iterator, MutableSequence
 from dataclasses import dataclass
 
@@ -20,6 +21,8 @@ from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 from safe_url.scope_match import scope_allows
+
+_logger = logging.getLogger(__name__)
 
 __all__ = [
     "AdmissionOutcome",
@@ -283,7 +286,10 @@ async def admit_discovered_links[T](
             pass_=admission_pass,
         )
     )
-    return await _admission_loop(admission_pass, candidates)
+    outcome = await _admission_loop(admission_pass, candidates)
+    if outcome.robots_timed_out:
+        _logger.warning("robots_admission_degraded", extra={"count": outcome.robots_timed_out})
+    return outcome
 
 
 def remaining_page_capacity(admitted_count: int, max_pages: int) -> int | None:

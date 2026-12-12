@@ -372,14 +372,14 @@ Every value object validates in `__post_init__`:
 
 ### 4.1 Ramp ownership and growth/decay (P0-1, resolved)
 The gate owns the ramp privately. **No public reset; no caller mutation.**
-`CrawlState.ramp` is removed from the crawl state (`recursive.py:301`) and
+`CrawlState.ramp` is removed from the crawl state (`recursive.py:281`) and
 internalized into `AdmissionGate`; the caller-overwrite bug this design exists
-to kill (`_resource_admitted_batch` growth/decay at `recursive.py:220-223`) is
+to kill (`_resource_admitted_batch` growth/decay at `recursive.py:215`) is
 structurally impossible because the caller holds no ramp reference.
 
 - **Initial ramp**: constructed from `global_concurrency` (the v1 default;
-  today `_start_recursive_state` sets `ramp=float(run.global_concurrency)` at
-  `recursive.py:433`) and coupled with the cold posture (§7): a cold start gets
+  today `_start_recursive_state` seeds the run's concurrency in
+  `recursive.py`) and coupled with the cold posture (§7): a cold start gets
   a **small explicit `initial_ramp: Count`** (default
   `max(1, global_concurrency // 4)`), so fail-open-at-startup admits are
   bounded.
@@ -911,7 +911,7 @@ GENERAL cold admits can fill `cold_in_flight` and refuse the HEAVY cold probe;
 accepted in v1**, MINOR-5; today cold CPU returns full scale via
 full scale at usage 0, `pressure_memory.py:221-224`, and
 `crawl_batches`/recursive only offsets it by `concurrency_multiplier=1` at
-`recursive.py:218-219`). Cold **prevents ramp growth** — the growth arm
+`recursive.py`). Cold **prevents ramp growth** — the growth arm
 (`scale >= 1.0`) is suppressed while any resource is cold or unhealthy. The
 coupling is now explicit: **`initial_ramp` (cold) + `cold_probe` (cap) +
 "no ramp growth while cold"** together bound the startup admit rate.
@@ -1010,9 +1010,9 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    delta in v2's design notes, with a seam-parity test (§9.6) asserting the
    old knob's decision ≈ the new kernel's at equal observed pressure.
 5. **Line-number drift re-pinned from the live tree**: the v1 plan's cited
-   `recursive.py:241/248` is **correct on this HEAD** (215
-   `batch_size = max(1, int(batch_size*scale))`; 222
-   `batch_size = admit_http + admit_browser`). Pre-deletion, the drift table
+   `recursive.py` lines for `batch_size` are superseded -- those statements
+   were deleted in v2 (see the corrections section), so no number is repointed
+   to a statement that no longer exists. Pre-deletion, the drift table
    is re-derived from the live tree (`git grep` the four `pressure_*` sites
    and `recursive.py` floor lines) and pinned by string in each deletion
    commit (string-drift doctrine).
@@ -1141,7 +1141,7 @@ and must stay green through the seam migration.
 
 | Finding | Ruling | Reason (one line) |
 |---|---|---|
-| P0-1 ramp ownership | Gate owns ramp privately; caller `CrawlState.ramp` deleted; read-only snapshot + quiescent reset only | Caller-owned ramp (recursive.py:220-223) is the overwrite bug the design kills; structural removal, not a reset guard |
+| P0-1 ramp ownership | Gate owns ramp privately; caller `CrawlState.ramp` deleted; read-only snapshot + quiescent reset only | Caller-owned ramp (recursive.py:215) is the overwrite bug the design kills; structural removal, not a reset guard |
 | P0-2 floor vs hard capacity | Capacity wins; floor is a *minimum-progress* law bounded by want & capacity; terminal `AdmissionRefused(IdleReason.OVERSIZE)` when one unit can't fit | A floor-granted item past a hard ceiling is an OOM risk; terminal oversize is the escape hatch, never retry-forever |
 | P0-3 lease/release | Every `Granted` carries a lease; exactly-once idempotent, scoped, cancellation-safe, wrong-gate rejected; no TTL/fencing in v1 | Fencing undefined → double accounting; idempotent scope handles success/exception/cancel |
 | P0-4 concurrency | `admit` sync/nonblocking/atomic under a state lock; no external code/I/O under lock; versioned wakeup closes lost-wakeup; `Idle` reasons retryable vs terminal | Stateless→stateful model must be pinned; threads safe, events before wait not lost |
@@ -1169,7 +1169,7 @@ and must stay green through the seam migration.
 | M2 `wait_while_saturated` | Absorbed into gate yield; recursive never-park contract survives | No prod path calls it; keep the not-world-park doctrine (recursive harness assert) |
 | M3 derivation layer | Stays seam-side in `pressure_sizing.py`, produces LaneSpec inputs | Already sited; "home" = keep seam-side, produce ceiling/cost/mapping |
 | M4 loop-lag delta | Preserve multiplicative role via `loop_lag_multiplier`; not a third min-all LIMITS member | `base × lag.factor()` (pressure_gates.py:199) is multiplicative today; record the dispatch-curve delta |
-| M5 line drift | Re-pin from live tree pre-deletion; plan's 215/222 correct on this HEAD | String-drift doctrine; drift table re-derived at migration time |
+| M5 line drift | Re-pin from live tree pre-deletion; the plan's `batch_size` line cites are superseded, not repointed | String-drift doctrine; drift table re-derived at migration time |
 | M6 ratchet/gates | Add `admission` to `SCAN_ROOTS`+`_BUDGETS` in same commit; add import-contract/time-seam source-scan + floor mutation + seam-parity gates | Derived scan surface (`test_scan_roots.py:16`, `test_file_size.py:88-91`) auto-claims new roots; gates not comments |
 | M7 release sequencing | rc0 → library → seam migration → pooling spec | Tree ready; CHANGELOG empty |
 
@@ -1193,8 +1193,8 @@ and must stay green through the seam migration.
    distinct.
 3. **The review's P0-10 claim of fail-open at startup needs the exact
    coupling named**: the live coupling is `concurrency_multiplier=1` when
-   not cpu.is_warm() (`recursive.py:218-219`) and `ramp = global_concurrency`
-   initial (`recursive.py:433`) — a bounded initial ramp already exists. v2
+   not cpu.is_warm() (`recursive.py`) and `ramp = global_concurrency`
+   initial (`recursive.py`) — a bounded initial ramp already exists. v2
    hardens this into the `initial_ramp`+`cold_probe`+"no growth while cold"
    triple.
 4. **The review's M1 inventory omits `tests/_recursive_harnesses.py:

@@ -10,7 +10,8 @@ from dataclasses import replace
 import pytest
 
 from crawlutron.admission.admission_links import gather_robots_decisions
-from crawlutron.admission.admission_scope import chunk_deadline_seconds
+from crawlutron.admission.admission_scope import chunk_deadline_seconds, effect_deadline_seconds
+from crawlutron.orchestration.admission_stall import NO_PROGRESS_STALL_SECONDS
 from crawlutron.orchestration.recursive import MAX_TRANSIENT_REQUEUES, admit_recursive_batch
 from crawlutron.runtime.metrics import get_metrics
 from crawlutron.service.effects import EffectContainer
@@ -51,7 +52,7 @@ async def test_one_slow_origin_keeps_the_completed_decisions():
     assert decisions[:49] == [(True, None, False)] * 49
 
 
-async def test_link_admission_hung_robots_is_a_deadline_artifact_not_a_block():
+async def test_link_admission_hung_robots_is_a_deadline_artifact_not_a_block(caplog):
     """Link admission names a deadline artifact apart from a robots refusal.
 
     A hung check was never answered, so it is neither accepted nor counted
@@ -76,6 +77,8 @@ async def test_link_admission_hung_robots_is_a_deadline_artifact_not_a_block():
     )
 
     assert (outcome.accepted, outcome.robots_blocked, outcome.robots_timed_out) == (0, 0, 2)
+    # The count's one production reader: reported, never a silent drop.
+    assert "robots_admission_degraded" in caplog.text
 
 
 async def test_a_hung_crawl_delay_read_is_bounded_by_the_chunk_deadline():
@@ -216,6 +219,17 @@ async def test_the_robots_pass_finishes_inside_the_effect_reaper(monkeypatch):
     )
 
     assert decisions == [(False, None, True)] * 3
+
+
+def test_the_pass_budget_is_the_reaper_band():
+    """The default band finishes inside the stall bound; an extreme timeout is not capped.
+
+    Deliberate: capping under 60s would abort legitimately-progressing long passes
+    at large timeouts, so only the default band's claim is pinned.
+    """
+    assert effect_deadline_seconds(30.0) == 35.0
+    assert effect_deadline_seconds(30.0) < NO_PROGRESS_STALL_SECONDS
+    assert effect_deadline_seconds(120.0) == 125.0
 
 
 @pytest.mark.parametrize("timeout_seconds", [1.0, 30.0, 120.0])
