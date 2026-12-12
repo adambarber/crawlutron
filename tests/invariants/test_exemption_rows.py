@@ -16,13 +16,36 @@ def _justification(index: int) -> str:
 
 @pytest.mark.parametrize(
     "pattern",
-    ["**", "*", "*.py"],
+    ["**", "*", "*.py", "?", "?.py", "[ab]", "[ab].py", "*/*", ""],
 )
 def test_a_pattern_with_no_literal_segment_is_refused(pattern: str) -> None:
-    """``**``, ``*`` and ``*.py`` match the whole tree; a row must name a segment."""
+    """Kills the star-only mutant: ``?`` and ``[ab]`` are fnmatch wildcards too, so a
+    pattern made of them alone names no literal segment and exempts the whole tree."""
     rows = ((pattern, "anything", _justification(0)),)
-    with pytest.raises(ValueError, match="no literal path segment"):
+    with pytest.raises(ValueError, match="no literal path segment|names no path"):
         is_exempt("tests/one.py", "anything", rows)
+
+
+@pytest.mark.parametrize(
+    "allowed",
+    ["".join(("\x00whole", "-file\x00")), "\x00whole-file\x00 ".strip()],
+)
+def test_the_whole_file_sentinel_is_honoured_by_value_not_identity(allowed: str) -> None:
+    """Kills the identity mutant: a sentinel built by concatenation or stripping is not
+    interned, so ``is`` would read it as a substring and exempt nothing."""
+    rows = (("tests/one.py", allowed, "one file's ledger"),)
+    assert is_exempt("tests/one.py", "any value at all", rows) == "one file's ledger"
+
+
+def test_a_malformed_row_is_refused_even_after_a_matching_row() -> None:
+    """Kills the validate-while-matching mutant: the whole table is checked up front,
+    so a bare glob behind a matching row cannot survive on position."""
+    rows = (
+        ("tests/one.py", "ledger", "the ledger row"),
+        ("**", "anything", _justification(1)),
+    )
+    with pytest.raises(ValueError, match="no literal path segment"):
+        is_exempt("tests/one.py", "the ledger table", rows)
 
 
 @pytest.mark.parametrize("pattern", ["**", "x.py", "tests/*"])

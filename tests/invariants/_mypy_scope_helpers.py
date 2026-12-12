@@ -40,18 +40,47 @@ def _jsonc_load_source(source: str) -> dict[str, object]:
     return json.loads("".join(out))
 
 
+#: The switches that turn a strictness check off wholesale, wherever they are set. A
+#: waiver set on ``[mypy]`` itself lifts the check over mypy's WHOLE checked scope.
+WAIVER_KEYS = ("ignore_missing_imports", "ignore_errors", "follow_imports")
+
+
+def _waives(section: configparser.SectionProxy, key: str) -> bool:
+    """Whether one key is set to its waiving value in one section.
+
+    ``follow_imports`` waives only at ``skip``: ``normal``, ``silent`` and ``error``
+    all still analyze the import.
+    """
+    raw = section.get(key, fallback="")
+    if key == "follow_imports":
+        return raw.strip().lower() == "skip"
+    return section.getboolean(key, fallback=False)
+
+
 def untyped_import_sections(source: str) -> list[tuple[str, str]]:
-    """Every ``[mypy-<pattern>]`` section that sets ``ignore_missing_imports``, as
-    (section, pattern) pairs -- the section names, never a guess at their spelling."""
+    """Every ``[mypy-<pattern>]`` section that sets one of :data:`WAIVER_KEYS`, as
+    (section, pattern) pairs. ``[mypy]`` itself is skipped: it carries no pattern,
+    and :func:`global_waivers` reports its keys by name.
+    """
     parser = configparser.ConfigParser()
     parser.read_string(source)
     rows: list[tuple[str, str]] = []
     for section in parser.sections():
         if not section.startswith("mypy-"):
             continue
-        if parser[section].getboolean("ignore_missing_imports", fallback=False):
+        if any(_waives(parser[section], waiver) for waiver in WAIVER_KEYS):
             rows.append((section, section.removeprefix("mypy-")))
     return rows
+
+
+def global_waivers(source: str) -> tuple[str, ...]:
+    """The waiver keys set on ``[mypy]`` itself: each one lifts the check for every
+    module in mypy's ``files`` and ``mypy_path`` scope at once."""
+    parser = configparser.ConfigParser()
+    parser.read_string(source)
+    if not parser.has_section("mypy"):
+        return ()
+    return tuple(waiver for waiver in WAIVER_KEYS if _waives(parser["mypy"], waiver))
 
 
 def pattern_module(pattern: str) -> str:

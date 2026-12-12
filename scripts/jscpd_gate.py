@@ -30,7 +30,6 @@ jscpd_report = resolver.jscpd_report
 
 
 def configured_floor() -> tuple[int, int, float]:
-    """The hook's own (min-lines, min-tokens, threshold), read as one triple."""
     """The floor the pre-commit hook actually runs at, read from the hook itself.
 
     ``.pre-commit-config.yaml`` is the threshold source; :func:`_require_configured_floor`
@@ -74,6 +73,7 @@ def _require_configured_floor(args: argparse.Namespace) -> None:
 
 __all__ = [
     "CONFIG_PATH",
+    "IGNORE_RULES",
     "PRECOMMIT_CONFIG_PATH",
     "PROFILE_PATHS",
     "SANCTIONED_IGNORE_GLOBS",
@@ -113,7 +113,7 @@ def _run(args: argparse.Namespace) -> int:
         print(f"jscpd {args.profile}: analyzed only {sources} sources", file=sys.stderr)
         return 1
 
-    census, measured = resolver.scope_census(floor, args.profile)
+    census, measured = resolver.scope_census(floor, args.profile, sources)
     try:
         resolver.require_declared_scope(sources, census, measured)
     except ValueError as refusal:

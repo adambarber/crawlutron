@@ -50,7 +50,7 @@ TREE_ROOTS = {
 # The gate holds this table, so each suppressed glob carries its reason and a pinned minimum.
 PROFILE_PATHS = {"all": tuple(root for roots in TREE_ROOTS.values() for root in roots)}
 #: glob -> (reason, least sources it must hide). Measured 2026-12-12 at floor 2/30.
-#: 493 sources with the table, 1726 with no ignore list: tests hides 1208, migrations 25.
+#: 496 sources with the table, 1736 with no ignore list: tests hides 1215, migrations 25.
 IGNORE_RULES: dict[str, tuple[str, int]] = {
     "**/__pycache__/**": ("build artifacts, not source", 0),
     "**/.pytest_cache/**": ("pytest cache, not source", 0),
@@ -107,7 +107,7 @@ def _validate_scan_config(path: Path) -> None:
         raise ValueError(
             f"{path.name} ignore list is not the sanctioned table "
             f"(added={added}, removed={removed}, so {drift}); one glob, one reason and one "
-            f"pinned minimum live in jscpd_gate.IGNORE_RULES"
+            f"pinned minimum live in scripts._jscpd_pair_resolution.IGNORE_RULES"
         )
 
 
@@ -238,6 +238,12 @@ def require_declared_scope(
 
     Attribution catches an undeclared glob; the pin catches a row gone stale.
     """
+    pinned = {glob for glob, _reason, _minimum in declared_hiding_rules()}
+    unmeasured = sorted(pinned - set(measured))
+    if unmeasured:
+        raise ValueError(
+            f"declared exemption {unmeasured[0]!r} was never measured, so its reason is untested"
+        )
     attributed = sum(measured.values())
     unattributed = census_sources - verdict_sources - attributed
     if unattributed > 0:
@@ -246,8 +252,6 @@ def require_declared_scope(
             f"suppresses more than its rows account for, so this gate's scope is not what it claims"
         )
     for glob, reason, minimum in declared_hiding_rules():
-        if glob not in measured:
-            raise ValueError(f"declared exemption {glob!r} was never measured, so its reason is untested")
         hides = measured[glob]
         if hides >= minimum:
             continue
@@ -256,22 +260,49 @@ def require_declared_scope(
             f"minimum {minimum} (reason: {reason}); the row no longer suppresses what it "
             f"claims, so it is stale scope, not an exemption"
         )
+    for glob, hides in measured.items():
+        if glob in pinned or hides <= 0:
+            continue
+        reason, minimum = IGNORE_RULES[glob]
+        raise ValueError(
+            f"declared exemption {glob!r} hides {hides} source(s) while pinning a minimum of "
+            f"{minimum} (reason: {reason}); a cache row that hides source is stale scope, not "
+            f"an exemption"
+        )
 
 
-def measure_declared_scope(floor: tuple[int, int], profile: str) -> dict[str, int]:
-    """What each declared row hides: one scan per row, with only that glob dropped."""
-    baseline = _census_sources(floor, profile, list(SANCTIONED_IGNORE_GLOBS))
+def measure_declared_scope(
+    floor: tuple[int, int], profile: str, baseline: int, rows: tuple[str, ...]
+) -> dict[str, int]:
+    """What each named row hides: one scan per row, with only that glob dropped.
+
+    ``baseline`` is the source count the caller's own sanctioned scan already measured.
+    """
     return {
         glob: _census_sources(floor, profile, [kept for kept in SANCTIONED_IGNORE_GLOBS if kept != glob])
         - baseline
-        for glob, _reason, _minimum in declared_hiding_rules()
+        for glob in rows
     }
 
 
-def scope_census(floor: tuple[int, int], profile: str) -> tuple[int, dict[str, int]]:
-    """The ignore-free source count and what each declared row hides."""
+def _unpinned_rows() -> tuple[str, ...]:
+    """The rows that pin no minimum: they hide caches and vendored trees, never source."""
+    pinned = {glob for glob, _reason, _minimum in declared_hiding_rules()}
+    return tuple(glob for glob in IGNORE_RULES if glob not in pinned)
+
+
+def scope_census(floor: tuple[int, int], profile: str, baseline: int) -> tuple[int, dict[str, int]]:
+    """The ignore-free source count and what each row hides.
+
+    A residue sends the sweep on to the unpinned rows, so the refusal names the row
+    that really hides the source instead of claiming no row does.
+    """
     census = _census_sources(floor, profile, [])
-    return census, measure_declared_scope(floor, profile)
+    pinned = tuple(glob for glob, _reason, _minimum in declared_hiding_rules())
+    measured = measure_declared_scope(floor, profile, baseline, pinned)
+    if census - baseline - sum(measured.values()) > 0:
+        measured.update(measure_declared_scope(floor, profile, baseline, _unpinned_rows()))
+    return census, measured
 
 
 def _tree_of(duplicate: JscpdDuplicate, profile: str) -> str:

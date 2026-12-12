@@ -119,7 +119,7 @@ def test_source_floor_fails_on_thin_scan(monkeypatch) -> None:
     assert gate._run(_args()) == 1
 
 
-def test_a_declared_row_that_hides_nothing_is_refused(monkeypatch) -> None:
+def test_a_declared_row_that_hides_nothing_is_refused(monkeypatch, capsys) -> None:
     """Bites: a row whose glob no longer hides a declared root reds the gate by name.
 
     ``tests/**`` hiding nothing is exactly the shape a stale exemption wears: the
@@ -128,6 +128,20 @@ def test_a_declared_row_that_hides_nothing_is_refused(monkeypatch) -> None:
     _stub_report(monkeypatch, [], sources=200, hidden={"tests/**": 0})
 
     assert gate._run(_args()) == 1
+    refused = capsys.readouterr().err
+    assert "'tests/**'" in refused, "the refusal must name the stale row's own glob"
+    assert "hides 0 source(s), below its pinned minimum" in refused
+
+
+def test_a_cache_row_that_hides_source_is_refused_by_name(monkeypatch, capsys) -> None:
+    """Bites the pin-0 exemption: a cache row is a scope claim too, so one that hides
+    real sources must be named, never read as 'hidden by no declared row'."""
+    _stub_report(monkeypatch, [], sources=200, hidden={"**/__pycache__/**": 3})
+
+    assert gate._run(_args()) == 1
+    refused = capsys.readouterr().err
+    assert "'**/__pycache__/**'" in refused, refused
+    assert "pinning a minimum of 0" in refused
 
 
 def test_a_source_no_row_declares_is_refused_by_the_gate(monkeypatch, capsys) -> None:
@@ -147,12 +161,27 @@ def test_a_green_run_prints_every_declared_exemption(monkeypatch, capsys) -> Non
 
 
 def test_every_sanctioned_glob_is_one_declared_row() -> None:
-    """The ignore list and the declared rows are one table, so a glob cannot be orphaned."""
-    declared = tuple(res.IGNORE_RULES)
-    assert gate.SANCTIONED_IGNORE_GLOBS == declared
+    """The ignore list and the declared rows are one table, so a glob cannot be orphaned.
+
+    Compared against the config FILE, a different source: a re-export of the same table
+    would agree with itself no matter which glob was orphaned.
+    """
     config = json.loads(read_file_text(gate.CONFIG_PATH))["ignore"]
-    assert tuple(config) == declared, "a .jscpd.json glob with no declared row hides without a reason"
-    assert all(reason for reason, _minimum in res.IGNORE_RULES.values()), "every row needs a reason"
+    assert tuple(config) == tuple(res.IGNORE_RULES), (
+        ".jscpd.json and IGNORE_RULES disagree, so a glob hides without a reason or a row "
+        "names a glob the scan never applies"
+    )
+    assert all(reason for (reason, _minimum) in res.IGNORE_RULES.values()), "every row needs a reason"
+
+
+def test_a_declared_row_the_caller_did_not_measure_is_refused() -> None:
+    """Bites the silent-skip: an unmeasured row would never have its pin read, so a
+    caller that drops one row from the mapping must be refused by name."""
+    measured = _measured("")
+    dropped = next(iter(res.declared_hiding_rules()))[0]
+    measured.pop(dropped)
+    with pytest.raises(ValueError, match="was never measured"):
+        res.require_declared_scope(100, 100 + _pin_total(), measured)
 
 
 def _measured(rule_minus: str) -> dict[str, int]:
@@ -302,7 +331,10 @@ def test_the_scope_census_runs_one_scan_per_declared_row(monkeypatch) -> None:
     seen: list[set[str]] = []
     _run_against_empty_tree(monkeypatch, seen=seen)
     rows = {glob for glob, _reason, _minimum in res.declared_hiding_rules()}
-    assert len(seen) == len(rows) + 2, f"one ignore-free census, one baseline, one scan per row: {seen}"
+    assert len(seen) == len(rows) + 1, (
+        f"one ignore-free census, one scan per row, and no baseline pass (the gate's own "
+        f"verdict count is the baseline): {seen}"
+    )
     assert sum(1 for keep in seen if not keep) == 1, "the ignore-free census is one scan"
     assert sorted(sum(1 for keep in seen if keep and glob not in keep) for glob in rows) == [1] * len(rows), (
         "every row is dropped by exactly one per-row scan, so its count is its own"

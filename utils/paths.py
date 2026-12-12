@@ -254,15 +254,24 @@ def scan_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
 WHOLE_FILE = "\x00whole-file\x00"
 
 
+#: Every fnmatch wildcard: a segment carrying one is not a literal segment.
+_WILDCARDS = frozenset("*?[]")
+
+
 def _refuse_unmatchable(pattern: str, allowed: str, justification: str) -> None:
-    """Refuse the three row shapes that mean nothing: an empty substring, a bare glob,
-    an empty justification."""
-    if allowed is not WHOLE_FILE and not allowed.strip():
+    """Refuse the row shapes that mean nothing: an empty substring, a pattern with no
+    literal segment, an empty justification."""
+    if allowed != WHOLE_FILE and not allowed.strip():
         raise ValueError(
             f"exemption row for {pattern!r} has an empty allowed substring, which matches "
             f"every value; spell it WHOLE_FILE to exempt the whole file on purpose"
         )
-    if not any("*" not in segment for segment in pattern.split("/")):
+    if not pattern.strip():
+        raise ValueError(
+            f"exemption row {pattern!r} names no path, so it exempts nothing; name the "
+            f"directory or file the row is about"
+        )
+    if not any(segment and _WILDCARDS.isdisjoint(segment) for segment in pattern.split("/")):
         raise ValueError(
             f"exemption row {pattern!r} has no literal path segment, so it exempts the "
             f"whole tree; name the directory or file the row is about"
@@ -274,18 +283,27 @@ def _refuse_unmatchable(pattern: str, allowed: str, justification: str) -> None:
         )
 
 
+@cache
+def _validated_rows(
+    exemptions: tuple[tuple[str, str, str], ...],
+) -> tuple[tuple[str, str, str], ...]:
+    """The same table, refused whole: a bad row cannot hide behind a match."""
+    for row in exemptions:
+        _refuse_unmatchable(*row)
+    return exemptions
+
+
 def is_exempt(relative: str, value: str, exemptions: tuple[tuple[str, str, str], ...]) -> str | None:
     """The justification of the row that exempts ``value`` in ``relative``, or None.
 
-    Rows that match anything (empty ``allowed``, a bare glob) and rows with no
-    justification are refused, so a match always carries its stated reason.
+    The table is validated once up front, so a malformed row is refused even when a
+    matching row comes first; a match always carries its stated reason.
     """
     path = pathlib.PurePosixPath(relative)
-    for pattern, allowed, justification in exemptions:
-        _refuse_unmatchable(pattern, allowed, justification)
+    for pattern, allowed, justification in _validated_rows(exemptions):
         if path != pathlib.PurePosixPath(pattern) and not path.match(pattern):
             continue
-        if allowed is WHOLE_FILE or allowed in value:
+        if allowed == WHOLE_FILE or allowed in value:
             return justification
     return None
 

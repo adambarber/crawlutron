@@ -158,7 +158,8 @@ def _stub_report(
     stub_resolver_probe(monkeypatch)
 
     def seen_sources(command, roots) -> int | None:
-        """The verdict count for the verdict scan; otherwise what its own config reveals."""
+        """``None`` for the verdict scan, which falls back to the caller's count; the
+        count its own config reveals for every census scan."""
         config = Path(command[command.index("--config") + 1])
         if config == res.CONFIG_PATH:
             return None
@@ -166,22 +167,25 @@ def _stub_report(
         if seen is not None:
             seen.append(kept)
         verdict = _sources_found(sources, roots)
-        return verdict + sum(count for glob, count in actual.items() if glob not in kept) + extra
+        # ``extra`` models sources an ignore entry outside the table hides: dropping every
+        # entry reveals them, dropping one table row does not, so they are never per-row.
+        undeclared = extra if not kept else 0
+        return verdict + sum(count for glob, count in actual.items() if glob not in kept) + undeclared
 
     def scan(command) -> object:
         positionals = command[command.index("--fail-on-empty") + 1 :]
         roots = [argument for argument in positionals if argument in _KNOWN_ROOTS]
         scoped = _scoped_duplicates(duplicates, roots)
-        seen = seen_sources(command, roots)
+        verdict_sources = seen_sources(command, roots)
         report = {
             "statistics": {
                 "total": {
-                    "sources": _sources_found(sources, roots) if seen is None else seen,
+                    "sources": _sources_found(sources, roots) if verdict_sources is None else verdict_sources,
                     "percentage": percentage,
                     "duplicatedLines": 5 * len(scoped),
                 }
             },
-            "duplicates": scoped if seen is None else [],
+            "duplicates": scoped if verdict_sources is None else [],
         }
         output = Path(command[command.index("--output") + 1])
         output.mkdir(exist_ok=True)

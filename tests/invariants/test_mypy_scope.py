@@ -11,6 +11,7 @@ from tests.chokepoint_paths import REPO_ROOT
 from tests.invariants._mypy_scope_helpers import (
     _jsonc_load_source,
     checked_module_tops,
+    global_waivers,
     pattern_module,
     untyped_import_sections,
 )
@@ -246,42 +247,75 @@ def test_exhaustiveness_stays_compile_enforced() -> None:
     )
 
 
+def _shipped_scope_offenders(source: str) -> tuple[str, ...]:
+    """Every waiver the shipped config carries: first-party sections by name, then the
+    ``[mypy]`` global keys. Both halves are checked, so one door cannot mask the other."""
+    first_party = sorted(
+        section
+        for section, pattern in untyped_import_sections(source)
+        if pattern_module(pattern) in _FIRST_PARTY
+    )
+    return (*first_party, *global_waivers(source))
+
+
 def test_no_untyped_section_names_a_first_party_module() -> None:
     """QUIET half: a real third-party carve-out is admitted, a first-party one refused.
 
     A section for a module mypy already checks (``files`` plus ``mypy_path``) can only
     hide a broken import; mypy reports such a section as unused.
     """
-    first_party = sorted(
-        section
-        for section, pattern in untyped_import_sections(_MYPY_SOURCE)
-        if pattern_module(pattern) in _FIRST_PARTY
+    offenders = _shipped_scope_offenders(_MYPY_SOURCE)
+    assert not offenders, (
+        "mypy.ini waives typing inside its own checked scope: "
+        + repr(offenders)
+        + "; delete the section or key, the module is first party"
     )
-    assert not first_party, (
-        "mypy.ini waives typing for modules inside its own checked scope: "
-        + repr(first_party)
-        + "; delete the section, the module is first party"
-    )
+
+
+def test_a_global_waiver_is_refused_by_name() -> None:
+    """Kills the sections-only mutant: ``[mypy] ignore_errors`` lifts the check over the
+    whole checked scope, so a census that only reads ``[mypy-<pattern>]`` admits it."""
+    planted = "[mypy]\nfiles = tests\nignore_errors = True\n"
+    assert _shipped_scope_offenders(planted) == ("ignore_errors",)
+    quiet = "[mypy]\nfiles = tests\nfollow_imports = normal\n"
+    assert global_waivers(quiet) == (), "a non-waiving follow_imports must stay quiet"
+
+
+def test_a_follow_imports_skip_is_a_global_waiver() -> None:
+    """``follow_imports = skip`` stops analysis of every import the scope names."""
+    assert global_waivers("[mypy]\nfollow_imports = skip\n") == ("follow_imports",)
 
 
 def test_the_checked_scope_includes_every_config_declared_tree() -> None:
     """The derivation's own inputs are on trial: the flat test home (``files``) and the
-    ``mypy_path`` script roots are config-declared first-party trees."""
-    expected = {"tests", "scripts"}
-    assert expected <= _FIRST_PARTY, f"mypy's checked scope lost {sorted(expected - _FIRST_PARTY)}"
+    ``mypy_path`` script roots are config-declared first-party trees, and the walk also
+    reaches a product member, so the set cannot be the two declared terms alone."""
+    assert {"tests", "scripts", "crawlutron"} <= _FIRST_PARTY, (
+        f"mypy's checked scope lost {sorted({'tests', 'scripts', 'crawlutron'} - _FIRST_PARTY)}"
+    )
 
 
 def test_planted_test_and_script_sections_are_refused() -> None:
     """Kills the import-roots-only mutant: a waiver on ``[mypy-tests.*]`` or
     ``[mypy-scripts.*]`` hides a broken import in mypy's own checked scope."""
     planted = (
-        "[mypy]\nfiles = tests\n\n[mypy-tests.*]\nignore_missing_imports = True\n\n"
+        "[mypy]\nfiles = tests\nignore_errors = True\n\n[mypy-tests.*]\nignore_missing_imports = True\n\n"
         "[mypy-scripts.*]\nignore_missing_imports = True\n"
     )
-    planted_modules = [pattern_module(pattern) for _section, pattern in untyped_import_sections(planted)]
-    assert planted_modules == ["tests", "scripts"], planted_modules
-    admitted = sorted(set(planted_modules) - _FIRST_PARTY)
-    assert not admitted, f"a planted waiver was admitted: {admitted}"
+    assert _shipped_scope_offenders(planted) == ("mypy-scripts.*", "mypy-tests.*", "ignore_errors")
+
+
+def test_a_planted_first_party_waiver_outside_mypy_path_is_refused() -> None:
+    """Kills the files-only mutant: ``crawlutron`` is checked through ``files``, not
+    ``mypy_path``, so a census built from the path roots alone admits its waiver. The
+    near miss stays quiet: ``crawl`` is a different module, never a prefix match.
+    """
+    refused = (
+        "[mypy]\nfiles = packages/core/src/crawlutron\n\n[mypy-crawlutron.models.*]\nignore_errors = True\n"
+    )
+    assert _shipped_scope_offenders(refused) == ("mypy-crawlutron.models.*",)
+    near_miss = "[mypy]\nfiles = packages/core/src/crawlutron\n\n[mypy-crawl.*]\nignore_errors = True\n"
+    assert _shipped_scope_offenders(near_miss) == (), "a different top-level module must stay admitted"
 
 
 def test_import_roots_are_a_subset_of_the_checked_scope() -> None:
