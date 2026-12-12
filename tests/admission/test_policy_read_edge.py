@@ -256,6 +256,17 @@ class TestScopeIsValidatedAtTheBoundary:
         read edge drops the field, which is the same unrestricted answer."""
         assert read_policy({"scope": ""}).scope is None
 
+    def test_the_read_edge_never_widens_a_stored_scope_it_cannot_parse(self):
+        """Deleting a restriction widens a crawl, unlike deleting a bound: a non-empty
+        scope the model refuses is carried as stated, so the door refuses the job."""
+        assert read_policy({"scope": "ftp://example.com/"}).scope == "ftp://example.com/"
+        assert read_policy({"scope": "example.com"}).scope == "example.com"
+
+    def test_a_stored_scope_that_is_not_text_is_carried_as_its_declared_text(self):
+        """A row written outside the wire can hold any JSON value; its text is what the
+        door refuses, and dropping it would widen the crawl exactly as a bad string does."""
+        assert read_policy({"scope": 5}).scope == "5"
+
 
 class TestOperatorTier:
     """A deployment's default must be the same number on the API and job paths."""

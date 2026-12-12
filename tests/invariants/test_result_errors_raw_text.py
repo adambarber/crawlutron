@@ -11,10 +11,18 @@ from tests.rules import Bites, Registry, Rule
 
 _ERROR_DOOR_SURFACE_PATHS = tuple(path for path, _ in error_door_trees())
 
-#: Every boundary that carries an ``error`` field onto the wire, not only the two
-#: named envelopes: a spelling mutant inside the per-attempt construct was invisible.
+#: Every boundary construct that carries an ``error`` field onto the wire, not only the
+#: envelopes a strategy builds: both REST wire models sat outside it.
 _RESULT_ERROR_SINKS = frozenset(
-    {"CrawlResult", "EngineCrawlResult", "TerminalResult", "terminal_crawl_result", "terminal_attempt"}
+    {
+        "CrawlResult",
+        "EngineCrawlResult",
+        "TerminalResult",
+        "terminal_crawl_result",
+        "terminal_attempt",
+        "UnifiedCrawlResult",
+        "JobStatusResponse",
+    }
 )
 _TOOL_ERROR_SINKS = frozenset({"ToolResult"})
 
@@ -109,6 +117,9 @@ NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
         # The same leak through a boundary construct rather than a named envelope.
         Bites("def f(exc):\n    return EngineCrawlResult(error=str(exc))\n", "raw exception text"),
         Bites("def f(exc):\n    return TerminalResult(error=str(exc))\n", "raw exception text"),
+        # Both REST wire models carry ``error: str | None`` and accept a plain string.
+        Bites("def f(exc):\n    return UnifiedCrawlResult(error=str(exc))\n", "raw exception text"),
+        Bites("def f(exc):\n    return JobStatusResponse(error=str(exc))\n", "raw exception text"),
     ),
     clean=lambda: (
         # The classified shape: an already-classified error reaches the wire.
@@ -118,6 +129,8 @@ NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
         "def g(error: CrawlError | None):\n    return terminal_crawl_result(error=error)\n",
         # A string variable is not an exception name, whatever it is called.
         "def h(some_str_var):\n    return CrawlResult(error=some_str_var)\n",
+        # A stored row's own classified text, re-served by the status model.
+        "def i(job):\n    return JobStatusResponse(error=job.error)\n",
     ),
 )
 
