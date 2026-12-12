@@ -24,16 +24,12 @@ class TestADeniedHostScopeRefusesTheJob:
         with pytest.raises(ValueError, match="host_denied"):
             JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
 
-    def test_a_malformed_scope_raises_unsupported_scheme(self):
-        policy = CrawlPolicy(scope="://not-a-url/")
-        settings = CrawlerSettings.from_mapping({})
-        with pytest.raises(ValueError, match="unsupported_scheme"):
-            JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
-
-    def test_a_well_formed_disallowed_scheme_scope_raises_unsupported_scheme(self):
-        # A well-formed URL whose scheme is not http/https is still refused,
-        # and its reason is distinguishable from host_denied.
-        policy = CrawlPolicy(scope="ftp://example.com/")
+    @pytest.mark.parametrize("scope", ["://not-a-url/", "ftp://example.com/"])
+    def test_a_scope_the_model_cannot_admit_is_still_refused_at_the_door(self, scope):
+        """The model refuses these at the boundary, so the only policy that reaches
+        the door carrying one is a row from before that boundary (or a
+        ``model_construct`` bypass); the door still refuses it, never degrading to unscoped."""
+        policy = CrawlPolicy.model_construct(scope=scope)
         settings = CrawlerSettings.from_mapping({})
         with pytest.raises(ValueError, match="unsupported_scheme"):
             JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)

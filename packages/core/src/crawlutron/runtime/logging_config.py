@@ -100,6 +100,10 @@ def _redact_extra(value: object, depth: int, seen: frozenset[int]) -> object:
             return _CYCLE_MARKER
         inner = seen | {id(value)}
         return [_redact_extra(item, depth - 1, inner) for item in value]
+    if isinstance(value, BaseException):
+        # The log door reports what happened, so the text is kept; the wire door in
+        # ``json_default`` publishes the type alone, and this is the one door that reads it.
+        return redact_urls_in_text(f"{type(value).__name__}: {value}")
     try:
         rendered = json_default(value)
     except Exception:

@@ -49,8 +49,21 @@ class TestJsonDefault:
     def test_set_becomes_list(self):
         assert json.loads(json.dumps({1}, default=json_default)) == [1]
 
-    def test_exception_carries_class_name(self):
-        assert json.dumps(ValueError("bad"), default=json_default) == '"ValueError: bad"'
+    def test_an_exception_renders_its_type_never_its_message(self):
+        """The message is free-form state: a URL, a token, or a body snippet rides it.
+        Only the type -- the part a reader greps for -- is the serializer's to publish.
+        """
+        rendered = json.loads(
+            json.dumps(ValueError("fetch failed for https://user:hunter2@host/x"), default=json_default)
+        )
+
+        assert rendered == {"exception_type": "builtins.ValueError"}
+        assert "hunter2" not in json.dumps(rendered)
+
+    def test_a_plain_exception_is_named_for_the_slot_it_filled(self):
+        """The slot's own name tells a reader what the value was, so a diagnostic is
+        never a bare type string that reads as a valid error code."""
+        assert json_default(RuntimeError("boom")) == {"exception_type": "builtins.RuntimeError"}
 
     def test_an_object_with_no_door_is_named_not_dumped(self):
         """An unknown object loses its fields rather than its secrets: the type is

@@ -43,7 +43,6 @@ ERROR_CODE_BY_FIELD: dict[str, str] = {
     "request_profile": "invalid_policy_profile",
     "browser_profile": "invalid_policy_profile",
     "discovery": "invalid_policy_profile",
-    "scope_regex": "invalid_policy",
     "scope": "invalid_policy",
     "css_selector": "invalid_policy",
     "xpath": "invalid_policy",
