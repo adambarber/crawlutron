@@ -128,7 +128,8 @@ def test_every_served_route_is_guarded_or_exempt():
     exempt = {_route_key(row) for row in LAYER_EXEMPT_RATCHET}
     anonymous = {(row.method, row.path) for row in ANONYMOUS_METERED}
     refused = {(row.method, row.path) for row in HANDLER_REFUSAL_ROUTES}
-    # Starlette derives HEAD from every GET route, so HEAD mirrors GET here.
+    # Defensive rewrite: framework HEAD routes fold onto GET here, so a HEAD key
+    # can only come from the framework docs routes this table never serves.
     served = _head_folded(_served_routes())
     ungoverned = []
     for method, path in sorted(served - guarded - exempt - anonymous - refused):
