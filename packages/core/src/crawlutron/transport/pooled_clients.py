@@ -22,6 +22,7 @@ from crawlutron.transport.pooled_client_release import (
     PENDING_CLIENT_CLOSE,
     PENDING_CLIENT_CLOSE_LOCK,
     PooledClient,
+    bound_loop_of,
     close_on_fresh_loop,
     close_on_thread,
     discard_if_unowned_loop,
@@ -237,7 +238,7 @@ class LoopBoundPooledClient:
                 # Nothing to release: never built, or already closed by someone
                 # else. A closed client owns no live sockets.
                 return self._rebuild(settings, None)
-            if _loop_bound_to(current) is loop:
+            if bound_loop_of(current) is loop:
                 # Hot path: a pooled client alive on the current loop is reused as
                 # is; settings are pool config consumed only at construction.
                 return current
@@ -400,14 +401,6 @@ def bind_to_running_loop[T](client: T) -> T:
     return client
 
 
-def _loop_bound_to(client: object) -> asyncio.AbstractEventLoop | None:
-    """The loop a pooled client was built on, or None if never bound. Read with a
-    default because the reader must tolerate objects this module didn't build (a
-    test double, or a pre-attribute client), yet typed so the comparison is a loop-identity check.
-    """
-    return getattr(client, "_bound_loop", None)
-
-
 _SUPERSEDED_CLOSE: DeferredClose[PooledClient] = DeferredClose(aclose=safe_aclose)
 
 T = TypeVar("T")
@@ -424,7 +417,7 @@ def _reset() -> None:
     from crawlutron.transport.pooled_socket_abort import abort_transport_sockets
 
     if _DEFAULT_HTTP_CLIENT is not None:
-        bound = _loop_bound_to(_DEFAULT_HTTP_CLIENT)
+        bound = bound_loop_of(_DEFAULT_HTTP_CLIENT)
         if bound is not None and bound.is_closed():
             # The owning loop is dead: no loop can complete its transports'
             # close, so abort the sockets directly (the unraisable __del__ family).

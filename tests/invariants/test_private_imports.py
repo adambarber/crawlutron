@@ -7,18 +7,15 @@ from __future__ import annotations
 
 import ast
 import pathlib
-from collections.abc import Iterator
 
 import pytest
 
+from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
-from tests.chokepoint_walks import (
-    assignment_targets,
-    canonical_tree,
-    from_imports,
-    nodes_of,
-    resolved_expr_name,
-    trees_under,
+from tests.chokepoint_walks import canonical_tree, from_imports, trees_under
+from tests.invariants._private_imports_walk import (
+    _cross_module_reach_keys,
+    _private_app_names,
 )
 from tests.invariants._shared import _private_from_import_names, module_level_bindings
 from tests.rules import Bites, Registry, Rule
@@ -28,113 +25,6 @@ _TESTS_DIR = REPO_ROOT / "tests"
 # Conftest is where the harness reaches the process lifecycle it started, and it is the one file whose imports
 # are plumbing rather than assertions.
 _LIFECYCLE_OWNER = "conftest"
-
-# The three spellings by which the suite substitutes a private name. All three are in live use:
-# ``monkeypatch.setattr`` (112 sites), ``unittest.mock.patch.object`` (3) and ``monkeypatch.delattr`` (1).
-_PATCH_CALLS = frozenset({"setattr", "object", "delattr"})
-
-
-def _app_class_instances(tree: ast.Module) -> dict[str, str]:
-    """``local -> app class path`` for identifiers typed as a ``crawlutron`` class.
-
-    An instance-private reach (``cache._index``) names no module, so only a
-    base whose type names a ``crawlutron`` class can pin it to that class' home."""
-    typed: dict[str, str] = {}
-    for node in nodes_of(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for arg in node.args.args + node.args.kwonlyargs + node.args.posonlyargs:
-                if arg.annotation is not None and isinstance(arg.annotation, ast.Name):
-                    home = resolved_expr_name(tree, arg.annotation)
-                    if home.startswith("crawlutron."):
-                        typed[arg.arg] = home
-    for node in nodes_of(tree):
-        if not isinstance(node, ast.AnnAssign) or isinstance(node.target, ast.Attribute):
-            continue
-        if isinstance(node.target, ast.Name) and isinstance(node.annotation, ast.Name):
-            home = resolved_expr_name(tree, node.annotation)
-            if home.startswith("crawlutron."):
-                typed[node.target.id] = home
-    for node in nodes_of(tree):
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(node.value, ast.Call):
-            continue
-        home = resolved_expr_name(tree, node.value.func)
-        if not home.startswith("crawlutron."):
-            continue
-        # A call result is an crawlutron-class instance only when the callee is a class
-        # name; PascalCase is the tree's class convention.
-        if home.rsplit(".", 1)[-1][:1].islower():
-            continue
-        for target in assignment_targets(node):
-            if isinstance(target, ast.Name):
-                typed.setdefault(target.id, home)
-    return typed
-
-
-def _instance_private_key(tree: ast.Module, node: ast.Attribute, instances: dict[str, str]) -> str:
-    """Class-qualified reach key for ``inst._private`` on an crawlutron-class instance.
-
-    ``cache._index`` with ``cache: ContentCache`` is the same weld as
-    ``ContentCache._index``, so the key must share the class' ledger row."""
-    if not node.attr.startswith("_") or node.attr.startswith("__"):
-        return ""
-    if not isinstance(node.value, ast.Name):
-        return ""
-    home = instances.get(node.value.id)
-    if not home:
-        return ""
-    return f"{home}.{node.attr}"
-
-
-def _attribute_reach_keys(tree: ast.Module, instances: dict[str, str]) -> Iterator[tuple[str, int]]:
-    """Resolved reach key and line for every private crawlutron attribute read.
-
-    An instance base resolves to its class home via ``_instance_private_key``;
-    any other base falls through to the import-resolved dotted name."""
-    for node in nodes_of(tree):
-        if not isinstance(node, ast.Attribute) or node.attr.startswith("__"):
-            continue
-        key = _instance_private_key(tree, node, instances) or resolved_expr_name(tree, node)
-        if key:
-            yield key, node.lineno
-
-
-def _private_app_names(tree: ast.Module) -> dict[str, int]:
-    """``"module.name" -> lineno`` for every private ``crawlutron`` name the file reaches.
-
-    Import, bound module object, instance attribute and ``setattr`` (both
-    orders) all resolve to one key; non-``crawlutron`` targets are skipped."""
-    found: dict[str, int] = {}
-    instances = _app_class_instances(tree)
-
-    def record(key: str, lineno: int) -> None:
-        module, _, name = key.rpartition(".")
-        if module.startswith("crawlutron") and name.startswith("_") and not name.startswith("__"):
-            found.setdefault(key, lineno)
-
-    from_nodes: tuple[ast.ImportFrom, ...] = from_imports(tree)
-    for import_node in from_nodes:
-        if not import_node.module or not import_node.module.startswith("crawlutron") or import_node.level:
-            continue
-        for alias in import_node.names:
-            record(f"{import_node.module}.{alias.name}", import_node.lineno)
-    for key, lineno in _attribute_reach_keys(tree, instances):
-        record(key, lineno)
-    reached: tuple[ast.AST, ...] = nodes_of(tree)
-    for node in reached:
-        if not isinstance(node, ast.Call) or len(node.args) < 2:
-            continue
-        callee = node.func
-        spelling = callee.attr if isinstance(callee, ast.Attribute) else getattr(callee, "id", "")
-        if spelling not in _PATCH_CALLS:
-            continue
-        target = resolved_expr_name(tree, node.args[0])
-        literal = node.args[1]
-        if isinstance(literal, ast.Constant) and isinstance(literal.value, str) and target:
-            record(f"{target}.{literal.value}", node.lineno)
-        first = node.args[0]
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            record(first.value, node.lineno)
-    return found
 
 
 def _undeclared_private_import_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -150,8 +40,9 @@ PRIVATE_IMPORT_LEDGER = Rule(
     name="the-suite-imports-only-public-app-names",
     find=_undeclared_private_import_offenders,
     summary=(
-        "imports a private app name; a private name is the owner's seam, so the test needs a "
-        "public door through the module's own surface"
+        "imports or reads a private app name, by attribute or by a literal getattr/setattr/delattr; "
+        "every module under tests/ is in scope, conftest included; a private name is the owner's "
+        "seam, so the test needs a public door through the module's own surface"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
     surface=tuple(path for path, _ in trees_under(_TESTS_DIR)),
@@ -173,6 +64,9 @@ PRIVATE_IMPORT_LEDGER = Rule(
         # And the string-FIRST form, where the target is the first argument, not the replacement.
         "import pytest\n\n"
         'monkeypatch.setattr("crawlutron.service.job_runner._undeclared_probe", lambda: None)\n',
+        # And the getattr form: the private name is a literal argument, invisible to an attribute-only walk.
+        "import crawlutron.orchestration.engine as engine\n\n"
+        'reach = getattr(engine, "_undeclared_probe_name")\n',
     ),
     clean=lambda: (
         # A public name is the whole point -- it carries no exemption.
@@ -195,6 +89,11 @@ PRIVATE_IMPORT_LEDGER = Rule(
         "p = _LocalProbe()\n\nassert p._probe\n",
         # A string-first setattr of a PUBLIC app name still needs no row.
         'monkeypatch.setattr("crawlutron.service.job_runner.run_job", fake)\n',
+        # A computed attribute name is the stated dynamic hole: only literals resolve.
+        "import crawlutron.orchestration.engine as engine\n\n"
+        'name = "_undeclared_probe"\n\nreach = getattr(engine, name)\n',
+        # A public literal through getattr is the same public name, so it needs no row.
+        'import crawlutron.orchestration.engine as engine\n\nreach = getattr(engine, "crawl_request")\n',
     ),
 )
 
@@ -207,12 +106,12 @@ def test_no_rule_violations():
 
 def _module_of(path: pathlib.Path) -> str:
     """A module's import name from its repo path, past the workspace member prefix."""
-    parts = path.relative_to(REPO_ROOT).with_suffix("").parts
-    try:
-        start = parts.index("crawlutron")
-    except ValueError:
-        return ".".join(parts)
-    return ".".join(parts[start:])
+    relative = relative_posix(path)
+    for root in import_roots():
+        if relative.startswith(f"{root}/"):
+            parts = relative[len(root) + 1 :].removesuffix(".py").split("/")
+            return ".".join([root.rsplit("/", 1)[-1], *parts])
+    return relative.removesuffix(".py").replace("/", ".")
 
 
 def _cross_module_private_names(tree: ast.Module, path: pathlib.Path) -> dict[str, int]:
@@ -224,7 +123,7 @@ def _cross_module_private_names(tree: ast.Module, path: pathlib.Path) -> dict[st
     found: dict[str, int] = _private_from_import_names(
         tree, lambda module: module.startswith("crawlutron"), here
     )
-    for key, lineno in _attribute_reach_keys(tree, {}):
+    for key, lineno in _cross_module_reach_keys(tree, here):
         if not key.startswith("crawlutron."):
             continue
         owner, _, attr = key.rpartition(".")
@@ -247,8 +146,9 @@ APP_PRIVATE_WELDS = Rule(
     name="app-modules-reach-each-other-through-public-names",
     find=_cross_module_private_offenders,
     summary=(
-        "reaches into another module's private name; a sibling module is a caller, so the name is "
-        "part of the seam between them and the module boundary is a fiction until it is public"
+        "reaches into another module's private name, by attribute or by a literal "
+        "getattr/setattr/delattr; a sibling module is a caller, so the name is part of the seam "
+        "between them and the module boundary is a fiction until it is public"
     ),
     bite=lambda: (
         "from crawlutron.transport import body_decode\n\ntext = body_decode._undeclared_probe\n",
@@ -257,6 +157,12 @@ APP_PRIVATE_WELDS = Rule(
         "from crawlutron.transport.http_cache import _undeclared_fromimport_probe\n",
         # A private TYPE from-import is the same removable seam.
         "from crawlutron.orchestration.request_pipeline import _UndeclaredPipelineState\n",
+        # A same-module class: its home is only known when the walk is told the module it is in.
+        "class PooledClient:\n    _bound_loop = None\n\n\n"
+        'def read(client: PooledClient):\n    return getattr(client, "_bound_loop", None)\n',
+        # The setattr sibling: the write form reaches the same private member.
+        "class PooledClient:\n    _bound_loop = None\n\n\n"
+        'def write(client: PooledClient):\n    setattr(client, "_bound_loop", None)\n',
     ),
     clean=lambda: (
         # The public name for the same reach.
@@ -267,6 +173,11 @@ APP_PRIVATE_WELDS = Rule(
         "from crawlutron.transport import pooled_clients as pool\n\npool.drain_pending_client_closes()\n",
         # A from-import of a PUBLIC name is not a weld.
         "from crawlutron.transport.http_cache import is_expired\n",
+        # A sibling function's annotation must not type this function's local: the same name,
+        # two scopes, and only the annotated one is an app instance.
+        "from crawlutron.transport.pooled_client_release import PooledClient\n\n\n"
+        "def typed(client: PooledClient):\n    client.close()\n\n\n"
+        'def untyped(client: object):\n    return getattr(client, "_bound_loop", None)\n',
     ),
 )
 
