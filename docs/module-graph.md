@@ -950,6 +950,7 @@ graph LR
     storage_migrations_runner --> storage_migrations_manifest
     storage_migrations_runner --> storage_sqlite_store
     storage_migrations_runner --> yoyo
+    storage_read_door_registry --> runtime_process_state
     storage_result_store --> models_crawl_result
     storage_result_store --> models_json_value
     storage_result_store --> models_serialization
@@ -959,6 +960,7 @@ graph LR
     storage_result_store --> transport_freshness
     storage_result_store --> host_policy
     storage_safe_db --> runtime_process_state
+    storage_safe_db --> storage_read_door_registry
     storage_sqlite_store --> runtime_process_state
     storage_url_admission_memo --> runtime_process_state
     storage_url_admission_memo --> host_policy

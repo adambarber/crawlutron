@@ -107,7 +107,6 @@ async def serve_forever(server: asyncio.Server, scope: TaskScope) -> None:
     """
     async with scope:
         try:
-            await server.start_serving()
             await server.wait_closed()
         finally:
             server.close()

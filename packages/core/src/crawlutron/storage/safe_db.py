@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from crawlutron.runtime import process_state
+from crawlutron.storage import read_door_registry
 
 
 class StorageError(Exception):
@@ -41,33 +42,6 @@ class ReadRejected(StorageError):
 
 _WRITE_TXN = threading.local()
 _READ_TXN = threading.local()
-
-# Which threads hold an open read door on a connection: the read-only flag is
-# connection-global while the door is thread-local, so only this record can tell them apart.
-_READ_DOORS: dict[sqlite3.Connection, set[int]] = {}
-_READ_DOORS_LOCK = threading.Lock()
-
-
-def _enter_read_door(conn: sqlite3.Connection) -> None:
-    """Record this thread as a holder of the connection's read-only flag."""
-    with _READ_DOORS_LOCK:
-        _READ_DOORS.setdefault(conn, set()).add(threading.get_ident())
-
-
-def _leave_read_door(conn: sqlite3.Connection) -> None:
-    """Drop this thread's hold; the row goes with the last holder."""
-    with _READ_DOORS_LOCK:
-        holders = _READ_DOORS.get(conn)
-        if holders is not None:
-            holders.discard(threading.get_ident())
-            if not holders:
-                del _READ_DOORS[conn]
-
-
-def _read_door_holders(conn: sqlite3.Connection) -> list[int]:
-    """Threads holding a read door on this connection right now."""
-    with _READ_DOORS_LOCK:
-        return sorted(_READ_DOORS.get(conn, ()))
 
 
 def _exec(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> sqlite3.Cursor:
@@ -173,6 +147,12 @@ def _state_for(conn: sqlite3.Connection) -> _TxnState:
         return state
 
 
+def _held_state(conn: sqlite3.Connection) -> _TxnState | None:
+    """The state already recorded for this connection, never a new row."""
+    with _CONN_STATE_LOCK:
+        return _CONN_STATE.get(conn)
+
+
 def _drop_state(conn: sqlite3.Connection) -> None:
     with _CONN_STATE_LOCK:
         _CONN_STATE.pop(conn, None)
@@ -182,11 +162,13 @@ def _drop_state(conn: sqlite3.Connection) -> None:
 def txn_write(conn: sqlite3.Connection, *, owner: str = "") -> Generator[None]:
     """BEGIN IMMEDIATE, commit, roll back on failure; one write txn per thread."""
     _off_loop()
-    state = _state_for(conn)
-    if state.poisoned:
+    # Every refusal below happens before a row exists: a row created for a write
+    # that never opened would pin the connection in the registry until restart.
+    current = _held_state(conn)
+    if current is not None and current.poisoned:
         raise StoreConnectionPoisoned(f"connection {conn!r} is poisoned; fail-closed")
-    if state.active:
-        raise WriteRejected(f"nested write transaction on {conn!r}; already open by {state.owner}")
+    if current is not None and current.active:
+        raise WriteRejected(f"nested write transaction on {conn!r}; already open by {current.owner}")
     depth = getattr(_WRITE_TXN, "depth", 0)
     if depth > 0:
         raise WriteRejected("second concurrent write transaction on this thread")
@@ -194,12 +176,13 @@ def txn_write(conn: sqlite3.Connection, *, owner: str = "") -> Generator[None]:
     # it, so a write can never defeat a read door that still holds the connection.
     flag = cast(tuple[int], _exec(conn, "PRAGMA query_only").fetchone())
     if flag[0] != 0:
-        holders = _read_door_holders(conn)
+        holders = read_door_registry.live_holders(conn)
         if holders:
             raise WriteRejected(
                 f"connection {conn!r} is read-only; query_only held by a read door on thread(s) {holders}"
             )
         raise WriteRejected(f"connection {conn!r} is read-only; PRAGMA query_only leaked on")
+    state = _state_for(conn)
     state.active = True
     state.owner = owner
     state.statements = set()
@@ -221,15 +204,12 @@ def txn_write(conn: sqlite3.Connection, *, owner: str = "") -> Generator[None]:
 @contextmanager
 def in_txn(conn: sqlite3.Connection) -> Generator[None]:
     """Assert an active transaction; run statements without opening one."""
-    state = _state_for(conn)
+    state = _held_state(conn)
     if not conn.in_transaction:
         raise WriteRejected("in_txn used outside an active transaction")
-    if not state.active:
+    if state is None or not state.active:
         raise WriteRejected("in_txn used outside a write transaction")
-    try:
-        yield
-    except BaseException:
-        raise
+    yield
 
 
 def _row_byte_width(row) -> int:
@@ -335,15 +315,25 @@ def _read_only(conn: sqlite3.Connection) -> Generator[None]:
     The flag is connection-global; the holder record is what tells a concurrent
     reader on another thread apart from a genuine leak.
     """
-    _enter_read_door(conn)
-    try:
-        _exec(conn, "PRAGMA query_only=ON")
+    holder = threading.get_ident()
+    # The flag follows the holder count: a second door must not re-issue ON, and an
+    # exit that is not the last must not clear a flag a surviving holder still needs.
+    if not read_door_registry.enter(conn, holder):
         try:
             yield
         finally:
-            _exec(conn, "PRAGMA query_only=OFF")
+            read_door_registry.leave(conn, holder)
+        return
+    try:
+        _exec(conn, "PRAGMA query_only=ON")
+    except BaseException:
+        read_door_registry.leave(conn, holder)
+        raise
+    try:
+        yield
     finally:
-        _leave_read_door(conn)
+        if read_door_registry.leave(conn, holder):
+            _exec(conn, "PRAGMA query_only=OFF")
 
 
 @contextmanager
@@ -442,9 +432,13 @@ def wal_checkpoint(conn: sqlite3.Connection) -> None:
 
 
 def _reset() -> None:
-    """Drop every stored transaction state (test isolation)."""
-    _CONN_STATE.clear()
-    _READ_DOORS.clear()
+    """Drop every stored transaction state (test isolation).
+
+    Door rows belong to ``read_door_registry``, which is registered on its own so a
+    live holder's row survives a reset instead of stranding the flag unclaimed.
+    """
+    with _CONN_STATE_LOCK:
+        _CONN_STATE.clear()
 
 
 def _has() -> bool:

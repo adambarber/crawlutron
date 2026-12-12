@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from crawlutron.storage import safe_db
 from crawlutron.storage.coordination_throttle_store import CoordinationThrottleStore
 from crawlutron.storage.safe_db import (
     ReadRejected,
@@ -99,6 +100,7 @@ def test_in_txn_requires_active_transaction() -> None:
         with pytest.raises(WriteRejected, match="outside"):
             with in_txn(conn):
                 pass
+        assert safe_db._held_state(conn) is None, "a refusal inside no transaction registered state"
     finally:
         conn.close()
 

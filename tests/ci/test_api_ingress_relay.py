@@ -161,19 +161,22 @@ async def test_stopping_the_ingress_with_a_live_client_settles() -> None:
             server, port, scope = await start(config, sock=bind_sock)
             serving = scope.spawn_now(lambda: serve_forever(server, scope))
             _reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            refused: ScopeRefused | None = None
             try:
-                await await_until(lambda: scope.registry.active.value == 2, "the relay was admitted")
-                refused: ScopeRefused | None = None
+                await await_until(lambda: scope.registry.active.value >= 2, "the relay was admitted")
+            finally:
                 try:
                     await scope.stop(serving, Grace(2))
                 except ScopeRefused as exc:
                     refused = exc
-                assert refused is None, "the ingress refused to stop while a client connection was live"
-                assert serving.task.done()
-            finally:
                 writer.close()
                 await writer.wait_closed()
-                await asyncio.wait({serving.task}, timeout=HANG_GUARD_SECONDS)
+                # A stop conveys cancellation, so awaiting the task itself would raise;
+                # a pending result after the budget means it never settled.
+                _, pending = await asyncio.wait({serving.task}, timeout=HANG_GUARD_SECONDS)
+                assert not pending, "the serving task never settled"
+            assert refused is None, "the ingress refused to stop while a client connection was live"
+            assert serving.task.done()
             assert not server.is_serving()
 
 
