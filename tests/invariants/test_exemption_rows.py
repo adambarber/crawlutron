@@ -40,6 +40,14 @@ def test_a_whole_file_row_exempts_the_file_and_nothing_else() -> None:
     assert is_exempt("tests/two.py", "any value at all", rows) is None
 
 
+def test_a_row_with_an_empty_justification_is_refused() -> None:
+    """Kills the missing-truthiness mutant: ``''`` reads as "not exempt" at both call
+    sites, so an unjustified row would silently exempt nothing."""
+    rows = (("tests/one.py", WHOLE_FILE, ""),)
+    with pytest.raises(ValueError, match="empty justification"):
+        is_exempt("tests/one.py", "anything", rows)
+
+
 def test_no_matching_row_returns_none_and_a_match_returns_its_justification() -> None:
     """False is the only non-exempt answer; a match carries the reason, never a bare True."""
     rows = (("tests/one.py", "ledger", "the ledger row"),)

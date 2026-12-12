@@ -8,12 +8,15 @@ import fnmatch
 from tests._walk_primitives import get_test_roots as derived_test_roots
 from tests._walk_primitives import import_roots, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
-from tests.invariants._mypy_scope_helpers import _jsonc_load_source, pattern_module, untyped_import_sections
+from tests.invariants._mypy_scope_helpers import (
+    _jsonc_load_source,
+    checked_module_tops,
+    pattern_module,
+    untyped_import_sections,
+)
 
 _MYPY_INI = REPO_ROOT / "mypy.ini"
 _MYPY_SOURCE = read_file_text(_MYPY_INI)
-#: The top-level module names mypy's ``files`` scope already checks as first party.
-_FIRST_PARTY = frozenset(root.rsplit("/", 1)[-1] for root in import_roots())
 #: The derived test scope terms mypy.ini must carry; one per python-bearing
 #: test home (the flat ``tests`` plus each ``packages/<member>/tests``).
 _TEST_TERMS = set(derived_test_roots())
@@ -29,6 +32,18 @@ def _declared_scope_files() -> str:
 def _declared_scope_terms() -> tuple[str, ...]:
     """The ``files`` value's terms, comma-split and stripped."""
     return tuple(term.strip() for term in _declared_scope_files().split(","))
+
+
+def _mypy_path_terms() -> tuple[str, ...]:
+    """The ``mypy_path`` value's terms, colon-split and stripped."""
+    parser = configparser.ConfigParser()
+    parser.read(_MYPY_INI)
+    return tuple(term.strip() for term in parser["mypy"]["mypy_path"].split(":"))
+
+
+#: The top-level module names mypy checks: its ``files`` scope plus ``mypy_path`` roots,
+#: so the flat/per-package test homes and ``scripts`` sit inside the census.
+_FIRST_PARTY = checked_module_tops((*_declared_scope_terms(), *_mypy_path_terms()), REPO_ROOT)
 
 
 def _test_terms() -> tuple[str, ...]:
@@ -234,8 +249,8 @@ def test_exhaustiveness_stays_compile_enforced() -> None:
 def test_no_untyped_section_names_a_first_party_module() -> None:
     """QUIET half: a real third-party carve-out is admitted, a first-party one refused.
 
-    A section for a module mypy's ``files`` scope already checks can only hide a broken
-    import; mypy reports such a section as unused.
+    A section for a module mypy already checks (``files`` plus ``mypy_path``) can only
+    hide a broken import; mypy reports such a section as unused.
     """
     first_party = sorted(
         section
@@ -243,10 +258,37 @@ def test_no_untyped_section_names_a_first_party_module() -> None:
         if pattern_module(pattern) in _FIRST_PARTY
     )
     assert not first_party, (
-        "mypy.ini waives typing for modules inside its own files scope: "
+        "mypy.ini waives typing for modules inside its own checked scope: "
         + repr(first_party)
         + "; delete the section, the module is first party"
     )
+
+
+def test_the_checked_scope_includes_every_config_declared_tree() -> None:
+    """The derivation's own inputs are on trial: the flat test home (``files``) and the
+    ``mypy_path`` script roots are config-declared first-party trees."""
+    expected = {"tests", "scripts"}
+    assert expected <= _FIRST_PARTY, f"mypy's checked scope lost {sorted(expected - _FIRST_PARTY)}"
+
+
+def test_planted_test_and_script_sections_are_refused() -> None:
+    """Kills the import-roots-only mutant: a waiver on ``[mypy-tests.*]`` or
+    ``[mypy-scripts.*]`` hides a broken import in mypy's own checked scope."""
+    planted = (
+        "[mypy]\nfiles = tests\n\n[mypy-tests.*]\nignore_missing_imports = True\n\n"
+        "[mypy-scripts.*]\nignore_missing_imports = True\n"
+    )
+    planted_modules = [pattern_module(pattern) for _section, pattern in untyped_import_sections(planted)]
+    assert planted_modules == ["tests", "scripts"], planted_modules
+    admitted = sorted(set(planted_modules) - _FIRST_PARTY)
+    assert not admitted, f"a planted waiver was admitted: {admitted}"
+
+
+def test_import_roots_are_a_subset_of_the_checked_scope() -> None:
+    """One equivalence, so a new member is covered for free: every derived import-root
+    top name must be inside mypy's checked set."""
+    tops = {root.rsplit("/", 1)[-1] for root in import_roots()}
+    assert tops <= _FIRST_PARTY, f"import roots outside mypy's checked scope: {sorted(tops - _FIRST_PARTY)}"
 
 
 def test_a_planted_first_party_section_is_the_input_that_reds_the_guard() -> None:

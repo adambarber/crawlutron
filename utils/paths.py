@@ -254,8 +254,9 @@ def scan_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
 WHOLE_FILE = "\x00whole-file\x00"
 
 
-def _refuse_unmatchable(pattern: str, allowed: str) -> None:
-    """Refuse the two row shapes that match anything: an empty substring, a bare glob."""
+def _refuse_unmatchable(pattern: str, allowed: str, justification: str) -> None:
+    """Refuse the three row shapes that mean nothing: an empty substring, a bare glob,
+    an empty justification."""
     if allowed is not WHOLE_FILE and not allowed.strip():
         raise ValueError(
             f"exemption row for {pattern!r} has an empty allowed substring, which matches "
@@ -266,17 +267,22 @@ def _refuse_unmatchable(pattern: str, allowed: str) -> None:
             f"exemption row {pattern!r} has no literal path segment, so it exempts the "
             f"whole tree; name the directory or file the row is about"
         )
+    if not justification.strip():
+        raise ValueError(
+            f"exemption row {pattern!r} has an empty justification, which both call sites "
+            f"read as 'not exempt'; state the reason the row exists"
+        )
 
 
 def is_exempt(relative: str, value: str, exemptions: tuple[tuple[str, str, str], ...]) -> str | None:
     """The justification of the row that exempts ``value`` in ``relative``, or None.
 
-    An empty ``allowed`` and a pattern with no literal path segment would each match
-    everything, so both are refused rather than silently exempting a whole tree.
+    Rows that match anything (empty ``allowed``, a bare glob) and rows with no
+    justification are refused, so a match always carries its stated reason.
     """
     path = pathlib.PurePosixPath(relative)
     for pattern, allowed, justification in exemptions:
-        _refuse_unmatchable(pattern, allowed)
+        _refuse_unmatchable(pattern, allowed, justification)
         if path != pathlib.PurePosixPath(pattern) and not path.match(pattern):
             continue
         if allowed is WHOLE_FILE or allowed in value:
