@@ -42,6 +42,33 @@ class ReadRejected(StorageError):
 _WRITE_TXN = threading.local()
 _READ_TXN = threading.local()
 
+# Which threads hold an open read door on a connection: the read-only flag is
+# connection-global while the door is thread-local, so only this record can tell them apart.
+_READ_DOORS: dict[sqlite3.Connection, set[int]] = {}
+_READ_DOORS_LOCK = threading.Lock()
+
+
+def _enter_read_door(conn: sqlite3.Connection) -> None:
+    """Record this thread as a holder of the connection's read-only flag."""
+    with _READ_DOORS_LOCK:
+        _READ_DOORS.setdefault(conn, set()).add(threading.get_ident())
+
+
+def _leave_read_door(conn: sqlite3.Connection) -> None:
+    """Drop this thread's hold; the row goes with the last holder."""
+    with _READ_DOORS_LOCK:
+        holders = _READ_DOORS.get(conn)
+        if holders is not None:
+            holders.discard(threading.get_ident())
+            if not holders:
+                del _READ_DOORS[conn]
+
+
+def _read_door_holders(conn: sqlite3.Connection) -> list[int]:
+    """Threads holding a read door on this connection right now."""
+    with _READ_DOORS_LOCK:
+        return sorted(_READ_DOORS.get(conn, ()))
+
 
 def _exec(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> sqlite3.Cursor:
     """Execute one statement, translating a closed-connection error into StoreClosed."""
@@ -167,6 +194,11 @@ def txn_write(conn: sqlite3.Connection, *, owner: str = "") -> Generator[None]:
     # it, so a write can never defeat a read door that still holds the connection.
     flag = cast(tuple[int], _exec(conn, "PRAGMA query_only").fetchone())
     if flag[0] != 0:
+        holders = _read_door_holders(conn)
+        if holders:
+            raise WriteRejected(
+                f"connection {conn!r} is read-only; query_only held by a read door on thread(s) {holders}"
+            )
         raise WriteRejected(f"connection {conn!r} is read-only; PRAGMA query_only leaked on")
     state.active = True
     state.owner = owner
@@ -300,14 +332,18 @@ def txn_read(
 def _read_only(conn: sqlite3.Connection) -> Generator[None]:
     """Refuse writes on this connection for one read transaction.
 
-    The flag is cleared on every exit path, so a refused write or a raising body
-    can never leave the connection read-only.
+    The flag is connection-global; the holder record is what tells a concurrent
+    reader on another thread apart from a genuine leak.
     """
-    _exec(conn, "PRAGMA query_only=ON")
+    _enter_read_door(conn)
     try:
-        yield
+        _exec(conn, "PRAGMA query_only=ON")
+        try:
+            yield
+        finally:
+            _exec(conn, "PRAGMA query_only=OFF")
     finally:
-        _exec(conn, "PRAGMA query_only=OFF")
+        _leave_read_door(conn)
 
 
 @contextmanager
@@ -408,6 +444,7 @@ def wal_checkpoint(conn: sqlite3.Connection) -> None:
 def _reset() -> None:
     """Drop every stored transaction state (test isolation)."""
     _CONN_STATE.clear()
+    _READ_DOORS.clear()
 
 
 def _has() -> bool:
