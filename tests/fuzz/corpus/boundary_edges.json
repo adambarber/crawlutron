@@ -116,6 +116,23 @@
     "++//",
     "A" 
   ],
+  "html": [
+    "",
+    "<html>",
+    "<!-- unclosed comment",
+    "<!-->",
+    "<!-- a -- b -->",
+    "<script>var a = '</script><p>x</p>",
+    "<style>a{content:'</style>'}</style>",
+    "<div class=\"a\" class=\"b\">x</div>",
+    "<p>a<b>b</p>c</b>d",
+    "<br/><img/><hr /><input>",
+    "<!DOCTYPE html><html><head><title>\u0000</title></head></html>",
+    "\u00e9\u4e2d\u6587 \u0645\u0631\u062d\u0628\u0627 \ud83d\ude00",
+    "<a href=\"javascript:alert(1)\">x</a>",
+    "<table><tr><td>1</table>",
+    "<?xml version=\"1.0\"?><root><![CDATA[x]]></root>"
+  ],
   "rest": [
     "",
     " ",

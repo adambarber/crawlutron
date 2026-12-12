@@ -136,8 +136,8 @@ def test_binary_and_office_prefixes_refuse_instead_of_raising() -> None:
 
 
 def test_the_checked_in_edge_cases_never_escape() -> None:
-    """The shared edge table's empty and hostile bodies, on the text and html branches."""
-    cases = [(raw.encode("utf-8", "surrogatepass"), "text/html") for raw in edges("url")]
+    """The checked-in edge table's empty and hostile bodies, on the text and html branches."""
+    cases = [(raw.encode("utf-8", "surrogatepass"), "text/html") for raw in edges("html")]
     walk("extract/edges", cases, lambda case: _check_extract(extract, case))
 
 

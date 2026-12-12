@@ -53,7 +53,7 @@ def _check_stored_json(text: str) -> str | None:
     return None
 
 
-def _check_non_str_input(value: object) -> str | None:
+def _check_non_text_input(value: object) -> str | None:
     """The door's declared type law: a BLOB is refused, never a TypeError."""
     try:
         parse_stored_json(value)
@@ -103,7 +103,7 @@ def test_stored_json_refuses_or_decodes_but_never_escapes() -> None:
 def test_the_typed_door_refuses_non_string_input_by_type() -> None:
     """Bytes, None, an int: each is a declared refusal, never a TypeError."""
     for value in (b'{"a": 1}', None, 7, ("a",)):
-        assert _check_non_str_input(value) is None, value
+        assert _check_non_text_input(value) is None, value
 
 
 def test_cache_envelopes_read_as_a_miss_or_a_record() -> None:
@@ -111,14 +111,14 @@ def test_cache_envelopes_read_as_a_miss_or_a_record() -> None:
     cases = corpus(SEED + 1, 30, lambda rng: byte_samples(rng, max_len=200))
     walk(
         "envelope/cache",
-        [*cases, *(raw.encode("utf-8", "surrogatepass") for raw in edges("url"))],
+        [*cases, *(raw.encode("utf-8", "surrogatepass") for raw in edges("json"))],
         _check_envelope,
     )
 
 
 def test_cookie_records_read_as_a_miss_or_a_record() -> None:
     """Seeded stored values plus the shared edge bodies never forge a record."""
-    walk("envelope/cookie", [*corpus(SEED + 2, 30, _stored_text), *edges("url")], _check_record)
+    walk("envelope/cookie", [*corpus(SEED + 2, 30, _stored_text), *edges("json")], _check_record)
 
 
 def test_an_intact_envelope_and_record_still_decode() -> None:

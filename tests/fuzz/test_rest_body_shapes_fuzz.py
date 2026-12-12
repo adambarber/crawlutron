@@ -95,7 +95,7 @@ async def _post_all(client: AsyncClient, bodies: list[bytes], doors: tuple[str, 
 
 async def test_no_seeded_or_edge_body_reaches_the_handler_as_a_crash() -> None:
     """Every live body door refuses the whole corpus with an envelope, never a 5xx."""
-    bodies = [*SEED_BODIES, *(raw.encode("utf-8", "surrogatepass") for raw in edges("url"))]
+    bodies = [*SEED_BODIES, *(raw.encode("utf-8", "surrogatepass") for raw in edges("rest"))]
     transport = httpx.ASGITransport(app=service_app())
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         verdicts = await _post_all(client, bodies, _paths())
