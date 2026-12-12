@@ -14,6 +14,7 @@ from collections.abc import (
     Awaitable,
     Callable,
 )
+from functools import partial
 from typing import TYPE_CHECKING
 
 from crawlutron.config.env import get_env_float, get_env_int
@@ -121,7 +122,7 @@ class BrowserRenderer:
         *,
         sleep: Callable[[float], None] = time.sleep,
         challenge_wait_seconds: float | None = None,
-        pdf_text_extractor: Callable[[NormalizedUrl], Awaitable[str]] | None = None,
+        pdf_text_extractor: Callable[..., Awaitable[str]] | None = None,
         extract: Callable[
             [RenderPage, RenderOptions], Awaitable[tuple[str | None, str | None, Classification, bool]]
         ]
@@ -147,7 +148,10 @@ class BrowserRenderer:
                 lo=_cw_lo,
                 hi=_cw_hi,
             )
-        self._pdf_text_extractor = pdf_text_extractor or extract_document_text
+        self._settings = settings
+        # The default extractor is the document door bound to this render's own
+        # settings, so a render honors the held deadline and admission ceiling.
+        self._pdf_text_extractor = pdf_text_extractor or partial(extract_document_text, settings=settings)
         # The two renderer-owned predicates a test steers (page yield, PDF);
         # overridable collaborators, so a test substitutes behaviour, not internals.
         self._extract = extract or self.extract_with_challenge_wait
@@ -178,10 +182,10 @@ class BrowserRenderer:
         await async_sleep(self._sleep, seconds)
 
     @property
-    def pdf_text_extractor(self) -> Callable[[NormalizedUrl], Awaitable[str]]:
+    def pdf_text_extractor(self) -> Callable[..., Awaitable[str]]:
         """The collaborator that turns a PDF URL into text; public as an injection
         point so a test or caller does not read a private attribute to name the
-        extractor in play.
+        extractor in play. Called with the URL and the render phase's own budget.
         """
         return self._pdf_text_extractor
 

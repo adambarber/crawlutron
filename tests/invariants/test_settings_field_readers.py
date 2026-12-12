@@ -11,6 +11,7 @@ import re
 import sys
 from collections.abc import Iterable
 from dataclasses import fields
+from pathlib import Path
 
 from crawlutron.config.settings import CrawlerSettings
 
@@ -35,17 +36,46 @@ _NOT_A_READER = frozenset(
 
 
 class _RecordingSettings(CrawlerSettings):
-    """A settings value that records every declared field name read off it."""
+    """A settings value that records every declared field name and the reading file."""
 
-    def __init__(self, source: CrawlerSettings, touched: set[str]) -> None:
+    def __init__(self, source: CrawlerSettings, touched: set[tuple[str, str]]) -> None:
         for item in fields(CrawlerSettings):
             object.__setattr__(self, item.name, getattr(source, item.name))
         object.__setattr__(self, "_touched", touched)
 
     def __getattribute__(self, name: str):
-        if not name.startswith("_") and sys._getframe(1).f_code.co_name not in _NOT_A_READER:
-            object.__getattribute__(self, "_touched").add(name)
+        frame = sys._getframe(1)
+        if not name.startswith("_") and frame.f_code.co_name not in _NOT_A_READER:
+            object.__getattribute__(self, "_touched").add((name, frame.f_code.co_filename))
         return object.__getattribute__(self, name)
+
+
+def _production_reads(touched: set[tuple[str, str]]) -> dict[str, set[str]]:
+    """Field name -> the production files that read it, excluding test frames.
+
+    A test that calls a production function is a real read; a test that touches
+    the attribute itself is not, and the file is how the two are told apart.
+    """
+    return {
+        name: sources
+        for name, sources in (
+            (
+                touched_name,
+                {
+                    where
+                    for where_name, where in touched
+                    if where_name == touched_name and not _in_tests(where)
+                },
+            )
+            for touched_name in {touched_name for touched_name, _ in touched}
+        )
+        if sources
+    }
+
+
+def _in_tests(where: str) -> bool:
+    """Whether a reading frame lives under the test tree rather than in production."""
+    return "/tests/" in Path(where).as_posix()
 
 
 def _armed_env(tmp_path, base_url: str) -> dict[str, str]:
@@ -97,6 +127,27 @@ async def _drive_app(recorder: CrawlerSettings, env: dict[str, str], monkeypatch
     await _drive_search(recorder, monkeypatch)
     _drive_webhooks()
     await _drive_transport_doors(recorder)
+    await _drive_render_document(recorder, monkeypatch)
+
+
+async def _drive_render_document(recorder: CrawlerSettings, monkeypatch) -> None:
+    """A render's document extraction reads the held knobs at its own door.
+
+    The fetch is refused at DNS -- the egress proxy owns resolution -- so only
+    admission runs, and admission is where the deadline and ceiling are read.
+    """
+    from crawlutron.transport import browser
+    from tests._extract_admission_harness import refuse_app_dns
+    from tests._policy_factories import canonical
+
+    refuse_app_dns(monkeypatch)
+    renderer = browser.BrowserRenderer(settings=recorder)
+    try:
+        report = canonical("http://documents.example/report.pdf")
+        assert await renderer.pdf_text_extractor(report, 1.0) == ""
+        assert await renderer.pdf_text_extractor(report) == ""
+    finally:
+        await renderer.close()
 
 
 def _stand_in_settings_home(recorder: CrawlerSettings, monkeypatch) -> None:
@@ -204,20 +255,78 @@ def _drive_webhooks() -> None:
     webhooks.webhook_secret()
 
 
+#: The render path's document extraction is a second consumer of these two; it
+#: must take them from the render's held settings, never the settings home.
+_RENDER_DOCUMENT_KNOBS = ("extraction_doc_timeout", "extraction_doc_acquire_timeout")
+
+
 async def test_every_declared_setting_is_read_by_a_production_consumer(
     monkeypatch, tmp_path, base_url
 ) -> None:
-    touched: set[str] = set()
+    touched: set[tuple[str, str]] = set()
     env = _armed_env(tmp_path, base_url)
     recorder = _RecordingSettings(CrawlerSettings.from_mapping(env), touched)
     await _drive_app(recorder, env, monkeypatch, base_url)
+    reads = _production_reads(touched)
     declared = {item.name for item in fields(CrawlerSettings)}
     assert declared, "the dataclass declares no fields: the scan read an empty roster"
-    assert touched, "the workload never read a settings field: the recorder is not installed"
-    unread = declared - touched
+    assert reads, "the workload never read a settings field: the recorder is not installed"
+    unread = declared - set(reads)
     assert not unread, "declared settings no production reader touched:\n  " + "\n  ".join(
         _unread_verdicts(unread)
     )
+    unattributed = [
+        name
+        for name in _RENDER_DOCUMENT_KNOBS
+        if not any(source.endswith("transport/document.py") for source in reads.get(name, ()))
+    ]
+    assert not unattributed, (
+        "the render document door took these knobs from somewhere else than the held settings:\n  "
+        + "\n  ".join(
+            f"{name}: read from {sorted(reads.get(name, ()))} -- transport/document.py never read it"
+            for name in unattributed
+        )
+    )
+
+
+def test_the_document_budget_prefers_the_explicit_budget_and_the_held_ceiling() -> None:
+    """An explicit request budget is the deadline; the held ceiling always binds."""
+    from crawlutron.transport.document import document_budget
+
+    held = CrawlerSettings.from_mapping(
+        {"CRAWLUTRON_EXTRACTION_DOC_TIMEOUT": "10.0", "CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT": "8.0"}
+    )
+    assert document_budget(None, held) == (10.0, 8.0)
+    assert document_budget(0.5, held) == (0.5, 8.0)
+    assert document_budget(None, None) == (None, None)
+    assert document_budget(0.5, None) == (0.5, None)
+
+
+async def test_the_renderer_forwards_its_held_settings_to_the_document_door(monkeypatch) -> None:
+    """A render's held settings reach its document extraction; none means the home."""
+    from crawlutron.transport import browser
+    from tests._policy_factories import canonical
+
+    seen: list[CrawlerSettings | None] = []
+
+    async def _spy(_url, _timeout=None, *, settings=None) -> str:
+        seen.append(settings)
+        return "text"
+
+    monkeypatch.setattr(browser, "extract_document_text", _spy)
+    held = CrawlerSettings.from_mapping({"CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT": "1.5"})
+    renderer = browser.BrowserRenderer(settings=held)
+    try:
+        assert await renderer.pdf_text_extractor(canonical("http://x/d.pdf"), 1.0) == "text"
+        assert seen == [held], f"the renderer held settings but the door received {seen[-1]!r}"
+        holding = browser.BrowserRenderer()
+        try:
+            await holding.pdf_text_extractor(canonical("http://x/d.pdf"))
+        finally:
+            await holding.close()
+    finally:
+        await renderer.close()
+    assert seen == [held, None], "a renderer with no settings must defer to the settings home"
 
 
 def _production_mentions() -> dict[str, list[tuple[str, int, str]]]:
@@ -275,11 +384,20 @@ def _unread_verdicts(unread: Iterable[str]) -> list[str]:
     return verdicts
 
 
+def test_a_touch_from_a_test_frame_is_not_a_production_read() -> None:
+    """A field touched by a test helper itself must not green the gate."""
+    touched: set[tuple[str, str]] = set()
+    recorder = _RecordingSettings(CrawlerSettings.from_mapping({}), touched)
+    assert recorder.cache_dir
+    assert touched, "the recorder did not record the touch"
+    assert _production_reads(touched) == {}, f"a test frame was credited as production: {touched}"
+
+
 def test_a_copied_or_printed_value_is_not_a_read() -> None:
     """repr/eq/asdict touch every field; counting them would green the whole gate."""
     import dataclasses
 
-    touched: set[str] = set()
+    touched: set[tuple[str, str]] = set()
     recorder = _RecordingSettings(CrawlerSettings.from_mapping({}), touched)
     twin = _RecordingSettings(CrawlerSettings.from_mapping({}), set())
     repr(recorder)
@@ -287,4 +405,4 @@ def test_a_copied_or_printed_value_is_not_a_read() -> None:
     dataclasses.asdict(recorder)
     assert not touched, f"copy shapes counted as reads: {sorted(touched)}"
     assert recorder.cache_dir  # the same instance still records a real read
-    assert touched == {"cache_dir"}
+    assert [name for name, _where in touched] == ["cache_dir"]
