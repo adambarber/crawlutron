@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Callable
 
 from crawlutron.runtime import process_state
 
@@ -23,49 +24,57 @@ def _live_idents() -> set[int]:
     return {thread.ident for thread in threading.enumerate() if thread.ident is not None}
 
 
-def enter(conn: sqlite3.Connection, ident: int) -> bool:
-    """Record a holder; True only for the first, the one that turns the flag on."""
+def enter(conn: sqlite3.Connection, ident: int, flip: Callable[[int], None]) -> None:
+    """Record a holder; only the first turns the shared flag on, inside the same lock."""
     with _READ_DOORS_LOCK:
         holders = _READ_DOORS.setdefault(conn, set())
-        first = not holders
         holders.add(ident)
-        return first
+        if len(holders) > 1:
+            return
+        try:
+            flip(1)
+        except BaseException:
+            holders.discard(ident)
+            del _READ_DOORS[conn]
+            raise
 
 
-def leave(conn: sqlite3.Connection, ident: int) -> bool:
-    """Drop one holder's hold; True only for the last, the one that clears the flag."""
+def leave(conn: sqlite3.Connection, ident: int, flip: Callable[[int], None]) -> None:
+    """Drop one holder's hold; only the last turns the shared flag off, inside the lock."""
     with _READ_DOORS_LOCK:
         holders = _READ_DOORS.get(conn)
         if holders is None:
-            return False
+            return
         holders.discard(ident)
         if holders:
-            return False
+            return
         del _READ_DOORS[conn]
-        return True
+        flip(0)
 
 
 def live_holders(conn: sqlite3.Connection) -> list[int]:
-    """Live threads holding a door on this connection; dead holders are pruned."""
+    """Live threads holding a door on this connection, for a refusal to name.
+
+    Never prunes: the row is the only record that authorizes clearing the flag, so a
+    diagnostic must leave it for the door's own exit to delete.
+    """
     with _READ_DOORS_LOCK:
         holders = _READ_DOORS.get(conn)
         if holders is None:
             return []
-        holders &= _live_idents()
-        if not holders:
-            del _READ_DOORS[conn]
-            return []
-        return sorted(holders)
+        return sorted(holders & _live_idents())
 
 
 def _reset() -> None:
     """Drop door rows for test isolation; a live holder's row survives with its flag."""
     with _READ_DOORS_LOCK:
-        if not any(holders & _live_idents() for holders in _READ_DOORS.values()):
+        live = _live_idents()
+        held = {conn for conn, holders in _READ_DOORS.items() if holders & live}
+        if not held:
             _READ_DOORS.clear()
             return
-        for conn in list(_READ_DOORS):
-            live_holders(conn)
+        for conn in [conn for conn in _READ_DOORS if conn not in held]:
+            del _READ_DOORS[conn]
 
 
 def _has() -> bool:

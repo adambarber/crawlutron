@@ -316,24 +316,17 @@ def _read_only(conn: sqlite3.Connection) -> Generator[None]:
     reader on another thread apart from a genuine leak.
     """
     holder = threading.get_ident()
-    # The flag follows the holder count: a second door must not re-issue ON, and an
-    # exit that is not the last must not clear a flag a surviving holder still needs.
-    if not read_door_registry.enter(conn, holder):
-        try:
-            yield
-        finally:
-            read_door_registry.leave(conn, holder)
-        return
-    try:
-        _exec(conn, "PRAGMA query_only=ON")
-    except BaseException:
-        read_door_registry.leave(conn, holder)
-        raise
+
+    def flip(value: int) -> None:
+        _exec(conn, f"PRAGMA query_only={'ON' if value else 'OFF'}")
+
+    # The registry owns the flag transition: flipping outside its lock let an exit's OFF
+    # land after a new door's ON, leaving a live holder on a connection writes accept.
+    read_door_registry.enter(conn, holder, flip)
     try:
         yield
     finally:
-        if read_door_registry.leave(conn, holder):
-            _exec(conn, "PRAGMA query_only=OFF")
+        read_door_registry.leave(conn, holder, flip)
 
 
 @contextmanager

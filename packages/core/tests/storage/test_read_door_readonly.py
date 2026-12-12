@@ -14,7 +14,7 @@ from contextlib import contextmanager
 import pytest
 
 from crawlutron.runtime import process_state
-from crawlutron.storage import safe_db
+from crawlutron.storage import read_door_registry, safe_db
 from crawlutron.storage.safe_db import StorageBusy, WriteRejected, txn_read, txn_write
 
 _REFUSED = (
@@ -236,8 +236,7 @@ def test_a_colliding_read_leaves_the_surviving_door_enforcing(tmp_path) -> None:
                     conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
             message = str(caught.value)
             assert "leaked" not in message, message
-            assert message.rstrip().endswith(f"[{holder_ident}]"), message
-            assert str(threading.main_thread().ident) not in message, message
+            assert message.rstrip().endswith(f"thread(s) [{holder_ident}]"), message
             assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
         assert conn.execute("PRAGMA query_only").fetchone() == (0,)
         with txn_write(conn):
@@ -271,7 +270,7 @@ def test_a_door_finalized_on_another_thread_leaves_no_holder_row(tmp_path) -> No
     """The exit drops the ident captured at entry, never the exiting thread's own.
 
     Kills ``leave`` discarding the exiting thread's ident: a door finalized by another
-    thread kept its row forever, pinning the connection against writes until restart.
+    thread kept its row, pinning the connection against writes until restart.
     """
     conn = _shared_seeded(tmp_path)
     entered, release = threading.Event(), threading.Event()
@@ -291,14 +290,14 @@ def test_a_door_finalized_on_another_thread_leaves_no_holder_row(tmp_path) -> No
     try:
         assert entered.wait(5.0), "the read door never opened on the worker thread"
         door.__exit__(None, None, None)  # finalization on this thread, holder still alive
-        conn.execute("PRAGMA query_only=ON")
-        with pytest.raises(WriteRejected, match="leaked"):
-            with txn_write(conn):
-                pass
+        assert conn.execute("PRAGMA query_only").fetchone() == (0,), "the flag outlived its door"
+        assert not read_door_registry.live_holders(conn), "a cross-thread exit kept its row"
+        with txn_write(conn):
+            conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
+        assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (2,)
     finally:
         release.set()
         holder.join(5.0)
-        conn.execute("PRAGMA query_only=OFF")
         conn.close()
     assert not errors, errors
 
@@ -309,7 +308,7 @@ def test_a_process_state_reset_never_drops_a_live_read_door_row(tmp_path) -> Non
     Kills ``_reset`` clearing the whole holder record and a probe that hides a row.
     """
     conn = _shared_seeded(tmp_path)
-    doors = "crawlutron.storage.read_door_registry"
+    doors = read_door_registry.__name__
     try:
         with _read_door_held_on_another_thread(conn) as holder_ident:
             process_state.reset_all_process_state()
@@ -327,9 +326,10 @@ def test_a_process_state_reset_never_drops_a_live_read_door_row(tmp_path) -> Non
 
 
 def test_a_refusal_names_only_live_holders(tmp_path) -> None:
-    """A row left by a dead thread is pruned: the message never blames a ghost.
+    """A row left by a dead thread is pruned from the report, and its flag still clears.
 
-    Kills ``live_holders`` reporting recorded idents without the liveness filter.
+    Kills ``live_holders`` printing a ghost ident, and kills a diagnostic that prunes the
+    row: the door's late exit then finds nothing to authorize ``OFF`` and strands the flag.
     """
     conn = _shared_seeded(tmp_path)
     entered = threading.Event()
@@ -349,13 +349,14 @@ def test_a_refusal_names_only_live_holders(tmp_path) -> None:
     ghost.join(5.0)
     try:
         assert not ghost.is_alive(), "the thread that left the row must be dead"
-        conn.execute("PRAGMA query_only=ON")
         with pytest.raises(WriteRejected, match="leaked"):
             with txn_write(conn):
                 pass
-    finally:
-        conn.execute("PRAGMA query_only=OFF")
         door.__exit__(None, None, None)
+        assert conn.execute("PRAGMA query_only").fetchone() == (0,), "a pruned row stranded the flag"
+        with txn_write(conn):
+            conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
+    finally:
         conn.close()
     assert not errors, errors
 
