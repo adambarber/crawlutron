@@ -85,3 +85,10 @@ class Timeouts:
             write=self.write,
             pool=self.pool,
         )
+
+
+def stream_read_wait_seconds(timeout_seconds: float) -> float:
+    """One streamed chunk's wait bound: the caller's read budget plus slack,
+    floored at 10s so a sub-second budget still allows a real transfer to answer.
+    """
+    return max(Timeouts.for_request(timeout_seconds).read + 5.0, 10.0)

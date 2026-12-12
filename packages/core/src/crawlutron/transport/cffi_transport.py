@@ -19,7 +19,7 @@ from curl_cffi.requests.models import STREAM_END
 from crawlutron.runtime.resource_lifecycle import record_declined_close
 from crawlutron.safety.bounded_io import BodyTooLarge, read_capped_async
 from crawlutron.transport import http_client_pool, pinned_transport, pooled_clients
-from crawlutron.transport.timeouts import Timeouts
+from crawlutron.transport.timeouts import Timeouts, stream_read_wait_seconds
 from crawlutron.transport.transport import (
     Closeable,
     FetchRequest,
@@ -46,14 +46,17 @@ async def _cffi_chunks(response: _CffiResponse, timeout_seconds: float) -> Async
     A queued RequestException is raised; a stall raises TimeoutError so the
     caller's finally releases the handle without awaiting the producer.
     """
-    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    deadline = time.monotonic() + timeout_seconds
     while True:
-        if deadline is not None and time.monotonic() >= deadline:
+        if time.monotonic() >= deadline:
             raise TimeoutError("cffi chunk stream exceeded its overall deadline")
-        chunk = await asyncio.wait_for(
-            response.queue.get(),
-            timeout=max(Timeouts.for_request(timeout_seconds).read + 5.0, 10.0),
-        )
+        # The total bound is the caller's remaining deadline (the httpx sibling's
+        # shape); the per-wait backstop still floors a generous deadline.
+        async with asyncio.timeout(deadline - time.monotonic()):
+            chunk = await asyncio.wait_for(
+                response.queue.get(),
+                timeout=stream_read_wait_seconds(timeout_seconds),
+            )
         if isinstance(chunk, RequestException):
             raise chunk
         if chunk is STREAM_END:

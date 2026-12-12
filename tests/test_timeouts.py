@@ -10,7 +10,7 @@ import dataclasses
 import httpx
 import pytest
 
-from crawlutron.transport.timeouts import Timeouts
+from crawlutron.transport.timeouts import Timeouts, stream_read_wait_seconds
 
 
 class TestTimeoutsChokepoint:
@@ -31,6 +31,14 @@ class TestTimeoutsChokepoint:
 
     def test_defaults_match_service_posture(self):
         assert Timeouts.defaults().read == 30.0
+
+    def test_the_stream_read_wait_is_the_caller_budget_plus_slack(self):
+        assert stream_read_wait_seconds(20.0) == 25.0
+
+    def test_the_stream_read_wait_keeps_the_policy_floor_for_a_short_budget(self):
+        """Owner ruling: the 10s floor stands. A common 0.25s fetch budget still
+        gets a real transfer's worth of wait, never a bare sub-second one."""
+        assert stream_read_wait_seconds(0.25) == 10.0
 
     def test_frozen(self):
         # object.__setattr__ BYPASSES frozen, so the guarded path is the plain

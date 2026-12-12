@@ -19,6 +19,7 @@ import httpx
 import pytest
 
 from crawlutron.models.http_fetch_result import HttpFetchResult
+from crawlutron.transport.timeouts import stream_read_wait_seconds
 from crawlutron.transport.transport import FetchRequest
 from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES
 from safe_url.normalized_url import NormalizedUrl
@@ -387,8 +388,8 @@ def join_or_kill(worker: BaseProcess, join_timeout: float, what: str) -> None:
         pytest.fail(f"{what} was still running {join_timeout}s after the join")
 
 
-#: Inherited from the flat join_timeout=8.0 this work deleted: at the 0.25 s budget
-#: it buys ~2x headroom (child work ~1.79s against a 4.05s bound) under load.
+#: Inherited from the flat join_timeout=8.0 this work deleted: the factor scales the
+#: measured boot floor (the load-sensitive cost) while the door's wait bound is added whole.
 _GUARD_FACTOR = 8.0
 #: The closed port the floor probe dials: connection refused, no fetch work.
 _FLOOR_PROBE_URL = "http://127.0.0.1:1/"
@@ -424,7 +425,9 @@ def real_cffi_fetch_outcome(
     The default join bound derives from the measured child floor plus the timeout,
     so the guard scales with the work it guards; loopback callers set the private env."""
     if join_timeout is None:
-        join_timeout = (_measured_child_floor_seconds() + timeout_seconds) * _GUARD_FACTOR
+        join_timeout = _measured_child_floor_seconds() * _GUARD_FACTOR + stream_read_wait_seconds(
+            timeout_seconds
+        )
     out_queue = isolated_queue()
     worker = isolated_process(outcome_worker, (url, timeout_seconds, max_content_length, out_queue))
     worker.start()
