@@ -9,6 +9,7 @@ import time
 import pytest
 
 import crawlutron.transport.pinned_dns as pt
+from tests._clocks import HANG_GUARD_SECONDS
 from tests._fetcher_factories import ParkedResolver
 from tests._timing_harnesses import await_until
 
@@ -68,8 +69,10 @@ def await_guarded(work):
 
     worker = threading.Thread(target=runner, daemon=True)
     worker.start()
+    assert finished.wait(HANG_GUARD_SECONDS), (
+        "the guarded call did not finish: it queued behind an uncancellable thread"
+    )
     worker.join()
-    assert finished.is_set(), "the worker returned without signalling completion"
     if "error" in outcome:
         raise outcome["error"]
     return outcome.get("value")
@@ -93,6 +96,38 @@ def test_await_guarded_waits_out_work_that_outlives_the_retired_ceiling():
 
     threading.Thread(target=releaser, daemon=True).start()
     assert await_guarded(slow_but_finishing) == "done"
+
+
+def test_await_guarded_fails_by_name_instead_of_hanging(monkeypatch):
+    """A call that never returns reds with the named verdict, not a session hang.
+
+    Mutant killer: dropping the wait (join alone) leaves this row hanging to
+    the global timeout instead of naming the queued call.
+    """
+    import tests.test_dns_saturation as this_module
+
+    monkeypatch.setattr(this_module, "HANG_GUARD_SECONDS", 0.05)
+    release = threading.Event()
+    try:
+        with pytest.raises(AssertionError, match="did not finish"):
+            await_guarded(release.wait)
+    finally:
+        release.set()
+
+
+def test_the_submit_observer_installs_once(monkeypatch):
+    """Two installs in one test never stack wrappers: the second is a no-op.
+
+    Mutant killer: dropping the identity guard wraps the observer in itself.
+    """
+    import concurrent.futures
+
+    from tests._fetcher_factories import dns_resolutions
+
+    dns_resolutions(monkeypatch)
+    first = concurrent.futures.ThreadPoolExecutor.submit
+    dns_resolutions(monkeypatch)
+    assert concurrent.futures.ThreadPoolExecutor.submit is first
 
 
 def test_a_leftover_registration_is_charged_to_its_opener(monkeypatch):

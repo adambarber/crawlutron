@@ -18,28 +18,12 @@ from tests._store_leak_ledger import (
     _SESSION_LEDGER,
     _SITES,
     _Owner,
-    _tracking_connect,
     live_ledgered_sites,
     live_sites_among,
     open_at_teardown,
     still_executing,
 )
 from tests._store_leak_session import _isolated_session_ledger, _seed_ledger
-
-
-@pytest.fixture(autouse=True)
-def _every_store_connection_a_test_opens_it_closes(monkeypatch, request):
-    """Track every sqlite3.connect this test module performs (self-coverage only)."""
-    import tests._store_leak_ledger as ledger_mod
-
-    with _LEDGER_LOCK:
-        _LEDGER.clear()
-    monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
-    ledger_mod._CURRENT_TEST = request.node.nodeid
-    yield
-    ledger_mod._CURRENT_TEST = "?"
-    with _LEDGER_LOCK:
-        _LEDGER.clear()
 
 
 def _connector_of(site: str) -> str:
@@ -463,6 +447,38 @@ def test_the_ledger_attributes_an_opener_by_frame_identity_not_a_path(tmp_path):
         assert "tests.somewhere_else:opener" in site, site
     finally:
         conn.close()
+
+
+def test_a_frame_outside_the_package_is_not_attributed_by_path_text(tmp_path) -> None:
+    """A foreign tree whose path contains the package's name is not this package.
+
+    Mutant killer: the old ``/crawlutron/`` substring split attributed it.
+    """
+    import importlib.util
+
+    source = tmp_path / "crawlutron" / "fake.py"
+    source.parent.mkdir()
+    source.write_text(_FOREIGN_OPENER_SOURCE, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("crawlutron.fake", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    conn = module.opener()
+    try:
+        with _LEDGER_LOCK:
+            site = _SITES[id(conn)]
+        assert site.startswith("? <-"), f"a foreign frame was attributed as this package: {site}"
+        assert "fake.py" not in site, site
+    finally:
+        conn.close()
+
+
+_FOREIGN_OPENER_SOURCE = """import sqlite3
+
+
+def opener():
+    return sqlite3.connect(':memory:')
+"""
 
 
 _OPENER_SOURCE = """import sqlite3

@@ -242,6 +242,18 @@ def test_a_connection_opened_in_another_thread_is_live_from_this_one(monkeypatch
         _forget_connection(opened[0])
 
 
+def test_a_foreign_connection_factory_is_refused_loudly(monkeypatch) -> None:
+    """The tracked door never hands back an unrecorded connection: a foreign
+    factory would bypass the opener record and re-open the cross-thread hang."""
+    from tests._store_leak_ledger import _tracking_connect
+
+    class ThirdPartyConnection(sqlite3.Connection):
+        pass
+
+    with pytest.raises(AssertionError, match="ThirdPartyConnection"):
+        _tracking_connect(":memory:", factory=ThirdPartyConnection)
+
+
 def test_a_closed_connection_probed_from_another_thread_stays_quiet() -> None:
     """A thread-agnostic connection is PROVABLY closed from any thread: never a red.
 

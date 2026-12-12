@@ -210,13 +210,20 @@ def wait_resolutions_settled(what: str, timeout: float = 5.0) -> None:
             raise AssertionError(f"{what}: in flight from {sorted(set(_RESOLUTIONS.values()))}")
 
 
+_OBSERVER: object | None = None
+
+
 def dns_resolutions(monkeypatch) -> None:
     """Observe DNS submissions for this test, attributing each to its opener.
 
     The registry is public read-only state with no change signal, so the
     submission itself is observed: the future's done callback is the discard.
     """
-    real_submit = concurrent.futures.ThreadPoolExecutor.submit
+    global _OBSERVER
+    current = concurrent.futures.ThreadPoolExecutor.submit
+    if current is _OBSERVER:
+        return  # already observed in this test: one install, never a wrapper stack
+    real_submit = current
 
     def observed_submit(self, fn, /, *args, **kwargs):
         future = real_submit(self, fn, *args, **kwargs)
@@ -224,6 +231,7 @@ def dns_resolutions(monkeypatch) -> None:
             record_resolution(future)
         return future
 
+    _OBSERVER = observed_submit
     monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", observed_submit)
 
 

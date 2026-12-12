@@ -91,6 +91,21 @@ def test_the_refusal_guard_owns_its_port_and_the_dial_never_connects() -> None:
         _dial_never_connects(port)
 
 
+def test_the_dial_probe_separates_an_owned_port_from_a_listening_one() -> None:
+    """Two-sided: a listening port connects, the owned one never does.
+
+    The band excludes both a successful dial on the owned port and a refused
+    dial on a live one, so neither direction can pass by accident.
+    """
+    with owned_refusal_socket() as owned, socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        with socket.socket() as dialer:
+            dialer.settimeout(1)
+            dialer.connect(listener.getsockname())  # the probe can see an open port
+        _dial_never_connects(int(owned.getsockname()[1]))
+
+
 def test_the_refusal_guard_skips_a_tcp_occupied_candidate() -> None:
     """A TCP-occupied candidate is never handed back: the retry takes the next free port."""
     occupied = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

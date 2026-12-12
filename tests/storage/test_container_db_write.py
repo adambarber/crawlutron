@@ -144,3 +144,29 @@ async def test_db_write_runs_on_the_store_executor() -> None:
     assert names and names[0].startswith("coordination-store"), (
         f"db_write ran on {names}, not the dedicated store executor"
     )
+
+
+def test_a_container_shared_across_loops_rebinds_its_semaphore() -> None:
+    """A semaphore binds on its first CONTENDED acquire, so a module-level
+    container would hand a later loop one bound to an earlier loop (the
+    retention-sweep CI sighting). Each loop must get its own."""
+    from crawlutron.service.effects import EffectKind
+
+    container = EffectContainer(concurrency_per_kind={EffectKind.DB_WRITE: 1})
+
+    async def contended() -> None:
+        gate = threading.Event()
+
+        def txn() -> None:
+            gate.wait()
+
+        writes = asyncio.gather(
+            container.db_write(txn, owner="one", timeout_seconds=5.0),
+            container.db_write(txn, owner="two", timeout_seconds=5.0),
+        )
+        await asyncio.sleep(0)  # both reached the semaphore: the first holds it, parked
+        gate.set()
+        await writes
+
+    asyncio.run(contended())
+    asyncio.run(contended())

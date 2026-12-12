@@ -7,6 +7,7 @@ Python 3.14 finalization, redding a different invariant test each run (#838).
 from __future__ import annotations
 
 import gc
+import pathlib
 import sqlite3
 import sys
 import threading
@@ -52,12 +53,34 @@ def _open_site() -> str:
                 if caller == "?":
                     caller = f"{module}:{frame.f_code.co_name}"
                     caller_module = module
-            elif connector == "?" and "/crawlutron/" in frame.f_code.co_filename:
-                connector = f"{frame.f_code.co_filename.split('/crawlutron/')[-1]}:{frame.f_lineno}"
+            elif connector == "?":
+                relative = _package_relative(frame.f_code.co_filename)
+                if relative is not None:
+                    connector = f"{relative}:{frame.f_lineno}"
         frame = frame.f_back
     if not _names_the_opener(caller_module):
         return f"{connector} <- {caller}"
     return f"{connector} <- {caller} [{_CURRENT_TEST}]"
+
+
+_PACKAGE_ROOT: pathlib.Path | None = None
+
+
+def _package_relative(filename: str) -> str | None:
+    """``filename`` relative to the live package root, when it is under it.
+
+    Derived from the imported package's own location, never a checkout-path
+    substring: a venv or sibling tree containing the name must not match.
+    """
+    global _PACKAGE_ROOT
+    if _PACKAGE_ROOT is None:
+        import crawlutron
+
+        _PACKAGE_ROOT = pathlib.Path(crawlutron.__file__).resolve().parent
+    try:
+        return str(pathlib.Path(filename).resolve().relative_to(_PACKAGE_ROOT))
+    except ValueError:
+        return None
 
 
 def _names_the_opener(caller_module: str) -> bool:
@@ -127,8 +150,13 @@ def _tracking_connect(*args, **kwargs):
     if len(args) < 6:
         kwargs.setdefault("factory", _RecordedConnection)
     conn = _REAL_CONNECT(*args, **kwargs)
-    if isinstance(conn, _RecordedConnection):
-        conn.opener_thread = threading.get_ident()
+    if not isinstance(conn, _RecordedConnection):
+        conn.close()
+        raise AssertionError(
+            f"connection factory {type(conn).__qualname__} bypasses the leak ledger: "
+            "the tracked door must produce a _RecordedConnection"
+        )
+    conn.opener_thread = threading.get_ident()
     site = _open_site()
     owner = _open_owner()
     store_ref = _owning_store()
