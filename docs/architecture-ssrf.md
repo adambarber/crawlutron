@@ -95,7 +95,7 @@ stripping) and `:90-100` (same-origin credentials kept).
 ## Browser proxy-mediated egress (browser_targets.py, driver_config.py)
 
 S4 (#1364) routes browser egress through the loopback CONNECT egress proxy at
-launch: `browser_kwargs` (`driver_config.py:221`) sets launch-level `proxy`, so
+launch: `browser_kwargs` (`driver_config.py:231`) sets launch-level `proxy`, so
 the browser never resolves target hostnames. The proxy admits the authority,
 resolves fresh, validates every answer public, and dials that exact IP; the
 hostname survives only as `Host` and TLS SNI. The browser performs no
@@ -154,7 +154,7 @@ admitted and the SSRF boundary is intentionally relaxed.
 | Address classification incl. IPv4-mapped/6to4/Teredo, resolver-numeric forms | `classify` (`packages/safe-url/src/safe_url/address_class.py:138`) | `tests/test_addresses.py:14-31`, `tests/transport/test_ssrf.py:62` |
 | Per-fetch fresh pin; validation cached, pin never cached | `resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:187`), `_resolve_ips` (`packages/core/src/crawlutron/transport/pinned_dns.py:123`) | `tests/transport/test_dns_cache.py:25-35` |
 | Redirect re-anchor, hop budget, credential strip | `redirect_target` (`packages/core/src/crawlutron/transport/pinned_transport.py:33`), `MAX_REDIRECT_HOPS` (`packages/core/src/crawlutron/transport/pinned_transport.py:28`), `_stripped_credentials` (`packages/core/src/crawlutron/transport/pinned_transport.py:62`), `RedirectWalker` (`packages/core/src/crawlutron/transport/redirect_walker.py:34`) | `tests/transport/test_redirect_target.py:61-142` |
-| Browser proxy-mediated egress, no browser DNS resolve | `make_ssrf_route_handler` (`packages/core/src/crawlutron/transport/browser_targets.py:47`), `browser_kwargs` (`packages/core/src/crawlutron/transport/driver_config.py:221`) | `tests/transport/test_browser_target_stability.py`, `tests/transport/test_browser_ssrf.py` |
+| Browser proxy-mediated egress, no browser DNS resolve | `make_ssrf_route_handler` (`packages/core/src/crawlutron/transport/browser_targets.py:47`), `browser_kwargs` (`packages/core/src/crawlutron/transport/driver_config.py:231`) | `tests/transport/test_browser_target_stability.py`, `tests/transport/test_browser_ssrf.py` |
 | Origin check, non-loopback → 403, Origin never echoed | `reject_hostile_origin` (`packages/rest/src/crawlutron_rest/api/middleware.py:136`), `origin_allowed` (`packages/rest/src/crawlutron_rest/api/middleware.py:120`) | `tests/api/test_origin_guard.py` |
 | Private-target guard; warned once per enabled value at first use | `allow_private_targets` (`packages/safe-url/src/safe_url/host_policy.py:168`) | `tests/transport/test_ssrf.py:128` |
 
