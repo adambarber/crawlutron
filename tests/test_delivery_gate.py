@@ -325,13 +325,14 @@ def test_a_live_writer_branch_is_in_flight_not_orphaned(tmp_path: Path) -> None:
     assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
 
 
-def test_a_rebasing_worktree_branch_is_in_flight_not_orphaned(tmp_path: Path) -> None:
+@pytest.mark.parametrize("state_dir", ["rebase-merge", "rebase-apply"])
+def test_a_rebasing_worktree_branch_is_in_flight_not_orphaned(tmp_path: Path, state_dir: str) -> None:
     """Mutant: a detached rebase HEAD hides the branch its writer is rewriting."""
     repo, anchor = _anchored(tmp_path)
     _local_branch(repo, "work/rebasing", commits=2)
     _held(repo, "work/rebasing")
     _git(repo, "checkout", "-q", "--detach")
-    state = repo / ".git" / "rebase-merge"
+    state = repo / ".git" / state_dir
     state.mkdir()
     (state / "head-name").write_text("refs/heads/work/rebasing\n", encoding="utf-8")
     completed = delivery_gate(repo, [anchor])
