@@ -15,11 +15,12 @@ import crawlutron.transport.cffi_transport as cffi_transport
 from crawlutron.transport.cffi_transport import CffiTransport
 from crawlutron.transport.transport import FetchRequest
 from tests._cffi_doubles import CffiResponseDouble, RecordingSession
-from tests._clocks import lag_clock
+from tests._clocks import Timeline
 from tests._policy_factories import canonical
 
 URL = "http://example.test/page"
 _BUDGET_SECONDS = 0.05
+_DIAL_SECONDS = 0.02
 
 
 class _TimeoutBudgetSpy:
@@ -36,9 +37,21 @@ class _TimeoutBudgetSpy:
         return self._real(delay)
 
 
-def _stalled_session(stub_builder) -> RecordingSession:
+class _DialLagSession(RecordingSession):
+    """A session whose dial spends part of the caller's budget on the clock."""
+
+    def __init__(self, timeline: Timeline) -> None:
+        super().__init__()
+        self._timeline = timeline
+
+    async def get(self, url, **kwargs):
+        self._timeline.advance(_DIAL_SECONDS)
+        return await super().get(url, **kwargs)
+
+
+def _stalled_session(stub_builder, session: RecordingSession | None = None) -> RecordingSession:
     """Install a session whose one response yields a chunk and then wedges."""
-    session = RecordingSession()
+    session = session or RecordingSession()
     session.response = CffiResponseDouble([b"first"])
     stub_builder("cffi", lambda settings: session)
     return session
@@ -64,12 +77,15 @@ async def test_the_total_deadline_is_the_remaining_budget(stub_builder, monkeypa
     exactly the httpx sibling's arithmetic; the full budget would be too loose."""
     spy = _TimeoutBudgetSpy()
     monkeypatch.setattr(cffi_transport.asyncio, "timeout", spy.timeout)
-    monkeypatch.setattr(cffi_transport, "time", SimpleNamespace(monotonic=lag_clock(lag=0.02, interval=0.0)))
-    _stalled_session(stub_builder)
+    timeline = Timeline()
+    monkeypatch.setattr(cffi_transport, "time", SimpleNamespace(monotonic=timeline))
+    _stalled_session(stub_builder, _DialLagSession(timeline))
     request = FetchRequest(headers={}, url=canonical(URL), timeout_seconds=_BUDGET_SECONDS)
 
     with pytest.raises(TimeoutError):
         await CffiTransport().fetch(request, max_bytes=4096)
 
     assert spy.budgets and spy.budgets[0] is not None
-    assert spy.budgets[0] <= _BUDGET_SECONDS - 0.01, "the deadline was not reduced by the time already spent"
+    assert spy.budgets[0] == pytest.approx(_BUDGET_SECONDS - _DIAL_SECONDS), (
+        "the read budget did not charge the dial's consumption"
+    )

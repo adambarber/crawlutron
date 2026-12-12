@@ -40,18 +40,20 @@ class _CffiResponse(Protocol):
     async def aclose(self) -> None: ...
 
 
-async def _cffi_chunks(response: _CffiResponse, timeout_seconds: float) -> AsyncIterator[bytes]:
+async def _cffi_chunks(
+    response: _CffiResponse, timeout_seconds: float, started: float
+) -> AsyncIterator[bytes]:
     """Yield curl_cffi queue chunks as bytes, ending at STREAM_END.
 
     A queued RequestException is raised; a stall raises TimeoutError so the
     caller's finally releases the handle without awaiting the producer.
     """
-    deadline = time.monotonic() + timeout_seconds
+    deadline = started + timeout_seconds
     while True:
         if time.monotonic() >= deadline:
             raise TimeoutError("cffi chunk stream exceeded its overall deadline")
-        # The total bound is the caller's remaining deadline (the httpx sibling's
-        # shape); the per-wait backstop still floors a generous deadline.
+        # The total bound is the caller's remaining deadline (httpx's shape); the inner
+        # wait is headroom the join guard derives from, never the live limit.
         async with asyncio.timeout(deadline - time.monotonic()):
             chunk = await asyncio.wait_for(
                 response.queue.get(),
@@ -152,7 +154,9 @@ class CffiTransport:
 
             # Terminal: cap the body via read_capped_async (one cap, both transports).
             try:
-                raw = await read_capped_async(_cffi_chunks(response, request.timeout_seconds), max_bytes)
+                raw = await read_capped_async(
+                    _cffi_chunks(response, request.timeout_seconds, started), max_bytes
+                )
             except BodyTooLarge:
                 stream_release(response)
                 raise

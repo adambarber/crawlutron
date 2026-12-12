@@ -21,7 +21,7 @@ def test_the_hang_guard_covers_the_doors_own_wait(
     monkeypatch, timeout_seconds: float, measured_floor: float
 ) -> None:
     """The join bound covers the child's worst case: its boot floor plus the
-    door's per-wait bound (which keeps the 10s policy floor at a short budget).
+    door's per-wait bound (pure headroom -- the caller's total deadline binds first).
 
     Stubbing the floor, the recorded bound asserts both the formula and its band.
     """
