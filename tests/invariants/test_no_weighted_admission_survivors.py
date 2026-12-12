@@ -10,6 +10,7 @@ import pathlib
 
 from tests._walk_primitives import SCAN_ROOTS, comment_lines, is_exempt, string_constants
 from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import WHOLE_FILE
 
 __all__ = ["RETIRED_SYMBOLS"]
 
@@ -31,7 +32,7 @@ EXEMPTIONS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "tests/invariants/test_no_weighted_admission_survivors.py",
-        "",
+        WHOLE_FILE,
         "this module's own ledger table, probes, and docstrings",
     ),
     (
@@ -42,7 +43,7 @@ EXEMPTIONS: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def _exempt(relative: str, value: str) -> bool:
+def _exempt(relative: str, value: str) -> str | None:
     return is_exempt(relative, value, EXEMPTIONS)
 
 

@@ -250,15 +250,38 @@ def scan_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
     return tuple(sorted(packages | (set(python_bearing_roots(base)) - containers)))
 
 
-def is_exempt(relative: str, value: str, exemptions: tuple[tuple[str, str, str], ...]) -> bool:
-    """True if a (path-pattern, allowed-substring) exemption row covers ``value``.
-    Shared by the string-drift invariant gates so their ``_exempt`` is one home."""
-    for pattern, allowed, _justification in exemptions:
-        path = pathlib.PurePosixPath(relative)
-        if path == pathlib.PurePosixPath(pattern) or path.match(pattern):
-            if allowed in value:
-                return True
-    return False
+#: The ``allowed`` spelling of a row that exempts every value in one file.
+WHOLE_FILE = "\x00whole-file\x00"
+
+
+def _refuse_unmatchable(pattern: str, allowed: str) -> None:
+    """Refuse the two row shapes that match anything: an empty substring, a bare glob."""
+    if allowed is not WHOLE_FILE and not allowed.strip():
+        raise ValueError(
+            f"exemption row for {pattern!r} has an empty allowed substring, which matches "
+            f"every value; spell it WHOLE_FILE to exempt the whole file on purpose"
+        )
+    if not any("*" not in segment for segment in pattern.split("/")):
+        raise ValueError(
+            f"exemption row {pattern!r} has no literal path segment, so it exempts the "
+            f"whole tree; name the directory or file the row is about"
+        )
+
+
+def is_exempt(relative: str, value: str, exemptions: tuple[tuple[str, str, str], ...]) -> str | None:
+    """The justification of the row that exempts ``value`` in ``relative``, or None.
+
+    An empty ``allowed`` and a pattern with no literal path segment would each match
+    everything, so both are refused rather than silently exempting a whole tree.
+    """
+    path = pathlib.PurePosixPath(relative)
+    for pattern, allowed, justification in exemptions:
+        _refuse_unmatchable(pattern, allowed)
+        if path != pathlib.PurePosixPath(pattern) and not path.match(pattern):
+            continue
+        if allowed is WHOLE_FILE or allowed in value:
+            return justification
+    return None
 
 
 def _import_root(name: str) -> pathlib.Path:

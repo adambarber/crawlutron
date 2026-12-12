@@ -44,6 +44,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_engine_import_seam.py",
         "tests/invariants/test_env_documentation.py",
         "tests/invariants/test_env_pool_bound.py",
+        "tests/invariants/test_exemption_rows.py",
         "tests/invariants/test_extract_leaf.py",
         "tests/invariants/test_extract_offload_entry_points.py",
         "tests/invariants/test_extract_readme_contract.py",
@@ -104,7 +105,6 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_secret_redaction_single_homing.py",
         "tests/invariants/test_service_error_codes.py",
         "tests/invariants/test_service_framework_seal.py",
-        "tests/invariants/test_settings_field_readers.py",
         "tests/invariants/test_settings_reader_parity.py",
         "tests/invariants/test_spill_single_pass.py",
         "tests/invariants/test_ssrf_doc_symbols.py",
@@ -123,8 +123,8 @@ PLAIN_ASSERTION_SET = frozenset(
     }
 )
 
-#: Class-B census at #1474: down only, except a new module's named row (#1263, #741,
-#: #1672, #1890, #1944, #1974, #1995, #2013, #2014, #2061, #2063, #2006, #2126, #1110 -- 102 today).
+#: Class-B census at #1474: down only, except a new module's named row (last: #1757's
+#: exemption-row door) -- 103 today.
 PLAIN_ASSERTION_CEILING = 103
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.

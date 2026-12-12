@@ -91,7 +91,7 @@ def _comment_mentions(source: str) -> list[tuple[int, str]]:
     return mentions
 
 
-def _exempt(relative: str, value: str) -> bool:
+def _exempt(relative: str, value: str) -> str | None:
     return is_exempt(relative, value, EXEMPTIONS)
 
 
