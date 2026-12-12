@@ -34,8 +34,8 @@ def _connector_of(site: str) -> str:
 def test_a_production_store_open_is_attributed_to_its_production_opener(tmp_path) -> None:
     """A store opened through the production door names ``storage/sqlite_store.py``.
 
-    The venv sits in the repo, so ``/crawlutron/`` matches pytest frames too: only the
-    ``storage/`` prefix proves the opener, read in an isolated window.
+    The store's own live connection is the subject: its id is read back to that
+    same object before the opener is trusted, never a reused connection id.
     """
     from tests._policy_factories import job_store
 
@@ -43,10 +43,10 @@ def test_a_production_store_open_is_attributed_to_its_production_opener(tmp_path
         store = job_store(tmp_path / "jobs.db")
         try:
             with _LEDGER_LOCK:
-                sites = dict(_SITES)
-            connectors = [_connector_of(site) for site in sites.values()]
-            assert any(c.startswith("storage/sqlite_store.py:") for c in connectors), (
-                f"a production store open was not attributed to its production opener: {connectors}"
+                tracked = _SESSION_LEDGER.get(id(store._conn))
+                site = _SITES.get(id(store._conn), "?")
+            assert tracked is store._conn and _connector_of(site).startswith("storage/sqlite_store.py:"), (
+                f"the store open was not attributed to its opener: {tracked is store._conn}, {site}"
             )
         finally:
             store.close()
