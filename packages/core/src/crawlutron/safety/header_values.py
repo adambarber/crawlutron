@@ -1,6 +1,6 @@
 """The one law for headers on the wire: control characters can end one header
-and start another, and curl_cffi transmits embedded CRLF verbatim, so every
-edge handing a name or value to a transport refuses all C0 controls plus DEL.
+and start another, so every edge refuses C0 controls plus DEL in a VALUE, and
+refuses any NAME outside the RFC 7230 token set (separators can split a header).
 """
 
 from __future__ import annotations
@@ -19,12 +19,17 @@ __all__ = [
 #: framing in some lenient parser; multibyte text stays a legal header value.
 _INJECTABLE = compile_bounded(r"[\x00-\x1f\x7f]")
 
+#: The RFC 7230 tchar set: the only characters a header NAME may carry. A name
+#: outside it (space, separator, quote, non-ASCII) is a framing hazard, not a name.
+_HEADER_NAME_TOKEN = compile_bounded(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+
 
 def reject_injectable_header_name(name: str) -> None:
     """Raise ValueError when the header NAME could smuggle bytes onto the wire."""
-    if match_bounded(_INJECTABLE, name):
+    if not match_bounded(_HEADER_NAME_TOKEN, name, op="fullmatch"):
         raise ValueError(
-            f"header name '{name}' is not permitted: control bytes can smuggle extra headers onto the wire"
+            f"header name '{name}' is not permitted: only RFC 7230 token characters are legal in a "
+            "name, so separators, whitespace and control bytes cannot smuggle extra headers onto the wire"
         )
 
 
