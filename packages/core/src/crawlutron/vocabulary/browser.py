@@ -56,6 +56,7 @@ BROWSER_PROFILE_KEYS: Final[frozenset[str]] = frozenset(
         "actions",
         "include_html",
         "include_markdown",
+        "include_text",
         "include_screenshot",
         "screenshot_selectors",
         "auto_accept_cookie_consent",

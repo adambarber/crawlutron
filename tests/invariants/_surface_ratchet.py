@@ -51,9 +51,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # CPU door and undecodable_codings is the header-consumption predicate.
     "packages/core/src/crawlutron/transport/decompression.py": (7, 4),
     "packages/core/src/crawlutron/admission/credentials.py": (3, 3),
-    # #1136: policy_wants_markdown is the markdown opt-in reader, mirroring
-    # policy_wants_html; it raises the declared surface by one symbol.
-    "packages/core/src/crawlutron/admission/render_options.py": (4, 3),
+    # #1136 raised this row for policy_wants_markdown; #1598 adds policy_wants_text.
+    "packages/core/src/crawlutron/admission/render_options.py": (5, 4),
     # RAISED to (2, 2): `payload_policy` was `_payload_policy` until the layout put its only production caller
     # (the engine) in another package.
     "packages/core/src/crawlutron/admission/payload_helpers.py": (2, 2),

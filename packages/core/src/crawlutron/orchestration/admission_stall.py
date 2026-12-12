@@ -47,12 +47,15 @@ def spill_result(
     result: EngineCrawlResult,
     *,
     include_html: bool = True,
+    include_text: bool = True,
 ) -> Awaitable[None]:
     """One page result to the crawl's spill rows; a None spill drops it, and
     conditional body stripping is caller policy applied at this single door."""
     if spill is None:
         return _noop()
     payload = result if include_html else replace(result, html=None, text=None)
+    if not include_text:
+        payload = replace(payload, text=None)
     return spill.aput(request_id, index, payload)
 
 
@@ -125,6 +128,7 @@ async def _spill_admission_stalled(run: CrawlRun, job: CrawlTask, *, reason: Idl
         job.index,
         undispatched_result(job, reason=reason),
         include_html=run.include_html,
+        include_text=run.include_text,
     )
 
 

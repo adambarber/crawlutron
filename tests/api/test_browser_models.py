@@ -146,6 +146,7 @@ class TestBrowserProfileVocabularyIsClosed:
             "include_html": True,
             "include_markdown": False,
             "include_screenshot": True,
+            "include_text": True,
             "lazy_scroll_delay_seconds": 1,
             "lazy_scroll_steps": 3,
             "resource_mode": "reduced",

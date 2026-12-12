@@ -138,6 +138,7 @@ def _crawl_defaults(
         "max_pages": 50,
         "respect_robots": True,
         "include_html": True,
+        "include_text": True,
         "want_document_bodies": False,
         "scope": None,
         "global_concurrency": 4,

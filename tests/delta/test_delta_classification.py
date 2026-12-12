@@ -290,6 +290,22 @@ def test_content_fingerprint_skips_none_markdown():
     )
 
 
+def test_stripped_text_is_not_a_change_between_two_stripped_results():
+    """A text field stripped on both sides hashes the same: the knob changes the
+    shape, never the content, so a stripped-vs-stripped delta is not a change."""
+    stripped = engine_result(URL, "rendered", html="<html>body</html>", text=None)
+    also_stripped = engine_result(URL, "rendered", html="<html>body</html>", text="")
+    assert content_fingerprint(stripped) == content_fingerprint(also_stripped)
+
+
+def test_a_surviving_text_field_still_feeds_the_fingerprint():
+    """The discriminating direction: text the knob kept is hashed, so dropping
+    it from the field set would silently green the pair above."""
+    with_text = engine_result(URL, "rendered", html="<html>body</html>", text="body")
+    without_text = engine_result(URL, "rendered", html="<html>body</html>")
+    assert content_fingerprint(with_text) != content_fingerprint(without_text)
+
+
 def test_baseline_fingerprint_fields_record_what_was_hashed():
     """extract_baseline records which content fields fed the fingerprint, so a
     re-crawl at a different output shape compares over the same field set."""

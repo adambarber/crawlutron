@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 from crawlutron.admission.admission import normalize_sitemap_candidates
 from crawlutron.admission.admission_scope import gather_robots_decisions
 from crawlutron.admission.policy import DiscoveryFlags, discovery_flags
-from crawlutron.admission.render_options import policy_wants_html
+from crawlutron.admission.render_options import policy_wants_html, policy_wants_text
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.models.crawl_policy import POLICY_SCHEMA_VERSION, CrawlPolicy
@@ -95,6 +95,7 @@ class PipelineState:
     max_pages: int = 0
     respect_robots: bool = False
     include_html: bool = True
+    include_text: bool = True
     want_document_bodies: bool = False
     scope: NormalizedUrl | None = None
     discovery: DiscoveryFlags = DiscoveryFlags(False, False, False)
@@ -285,7 +286,14 @@ async def _worker(state: PipelineState, job: CrawlTask) -> EngineCrawlResult:
 
 async def _spill_one(state: PipelineState, index: int, result: EngineCrawlResult) -> None:
     """One page result to the crawl's spill rows through the shared door."""
-    await spill_result(state.spill, state.request_id, index, result, include_html=state.include_html)
+    await spill_result(
+        state.spill,
+        state.request_id,
+        index,
+        result,
+        include_html=state.include_html,
+        include_text=state.include_text,
+    )
 
 
 def _build_admission(state: PipelineState) -> ResourceGovernor:
@@ -427,6 +435,7 @@ async def _run_recursive(state: PipelineState) -> None:
         max_pages=state.max_pages,
         respect_robots=state.respect_robots,
         include_html=state.include_html,
+        include_text=state.include_text,
         want_document_bodies=state.want_document_bodies,
         scope=state.scope,
         global_concurrency=state.settings.global_concurrency,
@@ -464,6 +473,7 @@ async def _run(state: PipelineState) -> ProducerEnvelope:
     state.max_pages = limits.max_pages
     state.respect_robots = limits.respect_robots
     state.include_html = policy_wants_html(state.policy)
+    state.include_text = policy_wants_text(state.policy)
     state.discovery = discovery_flags(state.policy)
     state.scope = NormalizedUrl(state.policy.scope, policy=state.host_policy) if state.policy.scope else None
     state.want_document_bodies = state.policy.extraction is CrawlExtractionMethod.DOCUMENT

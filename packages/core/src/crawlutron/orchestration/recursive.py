@@ -87,6 +87,7 @@ class CrawlRun:
     max_pages: int
     respect_robots: bool
     include_html: bool
+    include_text: bool
     want_document_bodies: bool
     scope: NormalizedUrl | None
     global_concurrency: int
@@ -187,6 +188,7 @@ async def _robots_admitted_batch(
                 job.index,
                 await run.robots_disallowed(job),
                 include_html=run.include_html,
+                include_text=run.include_text,
             )
             state.visited.add(job.normalized_url)
             continue
@@ -352,7 +354,14 @@ async def _commit_recursive_result(
     ):
         state.visited.discard(job.normalized_url)
         return False
-    await spill_result(run.spill, run.request_id, job.index, result, include_html=run.include_html)
+    await spill_result(
+        run.spill,
+        run.request_id,
+        job.index,
+        result,
+        include_html=run.include_html,
+        include_text=run.include_text,
+    )
     state.page_count += 1
     return True
 
@@ -441,6 +450,7 @@ async def run_recursive_crawl(
     max_pages: int,
     respect_robots: bool,
     include_html: bool,
+    include_text: bool,
     want_document_bodies: bool,
     scope: NormalizedUrl | None,
     global_concurrency: int,
@@ -464,6 +474,7 @@ async def run_recursive_crawl(
         max_pages=max_pages,
         respect_robots=respect_robots,
         include_html=include_html,
+        include_text=include_text,
         want_document_bodies=want_document_bodies,
         scope=scope,
         global_concurrency=global_concurrency,
