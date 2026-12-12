@@ -12,7 +12,7 @@ from crawlutron.models.http_fetch_result import HttpFetchResult
 from crawlutron.transport.cache import HttpCache
 from crawlutron.transport.content_cache import ContentCache
 from safe_url.normalized_url import NormalizedUrl
-from tests._fetch_doubles import make_fetch
+from tests._fetch_doubles import FetcherDouble, make_fetch
 from tests._fetcher_factories import run_http_strategy
 
 if TYPE_CHECKING:
@@ -126,6 +126,59 @@ class TestRevalidationFetchesOnce:
         assert fetcher.calls == 2  # one conditional GET per crawl, as designed
 
 
+async def test_a_refresh_that_cannot_be_stored_does_not_advance_the_validator(tmp_path):
+    """A validator must describe the body it answers a 304 for. A fresh 200 the content
+    cache refuses to keep must not replace the stored validator: the next 304 would then
+    replay the OLD body under the NEW validator (the replay family of #1779).
+    """
+    url = "http://example.com/unstorable-refresh"
+    cache = HttpCache()
+    content_cache = ContentCache(cache_dir=str(tmp_path / "cc"), default_ttl=3600)
+    seen: list[dict[str, str]] = []
+    origin: dict[str, str | bytes] = {
+        "etag": '"v1"',
+        "body": b"<html><body>FIRST</body></html>",
+        "cache_control": "max-age=3600",
+    }
+
+    def answer(_request_url, headers, *_args):
+        if headers.get("If-None-Match") == origin["etag"]:
+            return {"status": 304, "headers": {"etag": origin["etag"]}, "body": b""}
+        return {
+            "status": 200,
+            "headers": {
+                "content-type": "text/html; charset=utf-8",
+                "etag": origin["etag"],
+                "cache-control": origin["cache_control"],
+            },
+            "body": origin["body"],
+        }
+
+    fetcher = FetcherDouble(answer, record_headers=seen)
+
+    async def crawl():
+        return await run_http_strategy(
+            url,
+            {"limits": {"timeout_seconds": 10, "max_retries": 0}},
+            fetcher,
+            cache=cache,
+            content_cache=content_cache,
+        )
+
+    await crawl()  # stores FIRST under "v1"
+    origin.update(etag='"v2"', body=b"<html><body>SECOND</body></html>", cache_control="max-age=0")
+    second = await crawl()  # a fresh 200 at max-age=0: the content cache refuses to keep it
+    assert "SECOND" in (second.text or second.markdown or ""), second.classification
+
+    third = await crawl()
+    assert seen[2].get("If-None-Match") == '"v1"', (
+        "the validator advanced past the body it still answers for: the next 304 replays stale"
+    )
+    assert "SECOND" in (third.text or third.markdown or ""), (
+        "the stored body was replayed under a validator that no longer describes it"
+    )
+
+
 async def _cached_content_crawler(
     tmp_path, url, body_text
 ) -> tuple[ContentCache, Callable[[], Awaitable[EngineCrawlResult]]]:
@@ -192,3 +245,56 @@ async def test_an_entry_evicted_before_the_envelope_read_is_never_replayed(tmp_p
     assert "SEED" in body  # the entry is gone, so the page is fetched, never a bodyless 304
     assert second.http_status == 200
     assert second.classification == "rendered"
+
+
+async def test_a_foreign_identitys_validator_never_replays_another_body(tmp_path):
+    """A validator must be read under the SAME identity as the body it answers for.
+
+    Two profiles crawl one URL; pre-fix, A's stored validator is sent for B, the
+    origin's 304 confirms A, and B's stale body is replayed as confirmed.
+    """
+    url = "http://example.com/two-profiles"
+    content_cache = ContentCache(cache_dir=str(tmp_path / "cc"), default_ttl=3600)
+    cache = HttpCache()
+    origin_body = {"value": b"<html><body>B-OLD</body></html>"}
+    sent: list[dict[str, str]] = []
+
+    def fetcher(request_url, headers, *_):
+        sent.append(dict(headers))
+        # Each profile's 200 carries its OWN validator; the origin is the defect's
+        # other half -- it confirms any validator it knows, not only the requested variant's.
+        etag = '"a1"' if headers.get("X-Profile") == "a" else '"b1"'
+        if headers.get("If-None-Match") == '"a1"':
+            return make_fetch(status=304, url=url, final_url=url, headers={"etag": etag}, body=b"")
+        return make_fetch(
+            status=200,
+            url=url,
+            final_url=url,
+            headers={
+                "content-type": "text/html; charset=utf-8",
+                "etag": etag,
+                "cache-control": "no-cache",
+            },
+            body=origin_body["value"] if etag == '"b1"' else b"<html><body>A</body></html>",
+        )
+
+    async def crawl(policy):
+        return await run_http_strategy(
+            url=url,
+            policy=policy,
+            http_fetcher=FetcherDouble(fetcher),
+            cache=cache,
+            content_cache=content_cache,
+        )
+
+    b_policy = {"limits": {"timeout_seconds": 10, "max_retries": 0}}
+    a_policy = {**b_policy, "headers": {"X-Profile": "a"}}
+    await crawl(b_policy)  # caches B's body and B's validator
+    await crawl(a_policy)  # caches A's validator under A's identity
+    assert "If-None-Match" not in sent[1], "A must be a distinct identity, not a revalidation of B"
+    origin_body["value"] = b"<html><body>B-NEW</body></html>"
+    third = await crawl(b_policy)
+
+    body = third.text or third.markdown or ""
+    assert "B-NEW" in body, "a foreign profile's validator replayed B's stale body"
+    assert sent[2].get("If-None-Match") != '"a1"', sent[2]

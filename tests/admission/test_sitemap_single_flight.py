@@ -10,7 +10,7 @@ from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 async def test_concurrent_cold_fetches_share_one_upstream_walk():
     """Two parallel cold fetches of one sitemap must produce one upstream walk."""
     url = canonical("http://x.test/sitemap.xml")
-    SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+    SITEMAP_CACHE.clear()
     body = (
         '<?xml version="1.0"?>'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'

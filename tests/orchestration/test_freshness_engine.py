@@ -4,7 +4,6 @@ import crawlutron.transport.freshness as freshness
 from crawlutron.transport.cache import HttpCache
 from crawlutron.transport.content_cache import ContentCache
 from tests._clocks import Timeline
-from tests._policy_factories import canonical
 
 
 def _spy_on_engine(monkeypatch, mod, *names: str) -> list[str]:
@@ -41,8 +40,8 @@ def test_http_cache_routes_ttl_decisions_through_the_engine(monkeypatch):
     assert cache_mod.expiry_for is freshness.expiry_for
     calls = _spy_on_engine(monkeypatch, cache_mod)
     cache = HttpCache(ttl_seconds=10, clock=Timeline())
-    cache.store(canonical("http://x/1"), {"etag": '"v1"'})
-    cache.get(canonical("http://x/1"))
+    cache.store("http://x/1", {"etag": '"v1"'})
+    cache.get("http://x/1")
     assert "expiry_for" in calls, "HttpCache.store did not route expiry through the engine"
     assert "is_expired" in calls, "HttpCache.get did not route freshness through the engine"
 

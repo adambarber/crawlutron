@@ -89,9 +89,10 @@ def _run_kwargs(fetcher, url: str = "http://x.test/"):
 
 
 class TestHttpStrategy:
-    async def test_fetch_boundary_lowercases_response_headers(self):
+    async def test_fetch_boundary_lowercases_response_headers(self, tmp_path):
         """The fetch boundary lowercases response headers (pins `finish_fetch`
         and `FetchedResponse.of`); unit test pins expires_seconds."""
+        from crawlutron.transport.content_cache import ContentCache
 
         # Serve a response with mixed-case headers including ETag (required for cache store)
         def respond(url, sent_headers):
@@ -108,12 +109,16 @@ class TestHttpStrategy:
         class _CaptureCache(HttpCache):
             captured_headers: dict[str, str] | None = None
 
-            def store(self, url, headers):
+            def store(self, key, headers):
                 self.captured_headers = dict(headers)
-                super().store(url, headers)
+                super().store(key, headers)
 
         cache = _CaptureCache()
-        result = await _run(url="http://x.test/", http_fetcher=fetcher, cache=cache)
+        # A content cache gives the validator store an identity to key on; without
+        # one the store is deliberately skipped (nothing could ever read it).
+        result = await _run(
+            url="http://x.test/", http_fetcher=fetcher, cache=cache, content_cache=ContentCache(tmp_path)
+        )
 
         assert result.status == "success"
         assert cache.captured_headers is not None
@@ -133,7 +138,7 @@ class TestHttpStrategy:
         fetcher = FetcherDouble(lambda url, sent_headers, *_: respond(url, sent_headers))
 
         cache = HttpCache()
-        cache.store(canonical("http://x.test/"), {"etag": '"page-etag-v1"'})
+        cache.store(canonical("http://x.test/").raw, {"etag": '"page-etag-v1"'})
         await _run(
             policy=http_policy(discovery={"robots": True}),
             url="http://x.test/",
@@ -217,7 +222,7 @@ class TestHttpStrategy:
         """A seeded validator store with no cached body must not yield a bodyless 304."""
         url = f"{base_url}/with_etag"
         cache = HttpCache()
-        cache.store(canonical(url), {"etag": "v1"})
+        cache.store(canonical(url).raw, {"etag": "v1"})
         result = await _run(
             url=url,
             cache=cache,

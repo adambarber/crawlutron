@@ -11,7 +11,7 @@ import sqlite3
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import ParseRefused, parse_stored_json
-from safe_url.host_policy import HostPolicy
+from safe_url.host_policy import HostPolicy, allow_private_targets
 
 from .job_store_collections import (
     FrontierEntryDict,
@@ -76,7 +76,7 @@ def _stored_frontier_item(row: sqlite3.Row, host_policy: HostPolicy) -> Frontier
     The URL is re-admitted through the same memoized door the load uses; a
     refusal keeps the raw text so the load still drops and logs it.
     """
-    url = _admit_cached(row["url"], host_policy)
+    url = _admit_cached(row["url"], host_policy, allow_private_targets())
     if url is None:
         return {"url": row["url"], "depth": row["depth"]}
     return _frontier_item(url, row["depth"], _finite_priority(row["priority"]))
