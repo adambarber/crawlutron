@@ -13,8 +13,8 @@ _BUDGET_HISTORY: dict[str, list[int]] = {
     #: the row AND this record are gone (#419's seal; the zero test is the gate).
     "abc size": [1, 0],
     #: 358->357 (#383); 357->355 (#136); 355->348 (#419); 348->345 (#314).
-    #: 345->346 (#1131 page-first, reverted).
-    "largest class": [358, 357, 355, 348, 345],
+    #: 345->346 (#1131 page-first, reverted); 345->343 (#2142 envelope builder split).
+    "largest class": [358, 357, 355, 348, 345, 343],
     #: 8 first declared; 7 (#136-ish pool split); 6 -> 2 by #419's five splits;
     #: SEALED: row and record gone; test_zero_long_blocks_in_app is the gate.
 }

@@ -1089,6 +1089,7 @@ graph LR
     transport_content_cache_internals --> models_json_value
     transport_content_cache_internals --> safety_atomic_write
     transport_content_cache_internals --> transport_freshness
+    transport_content_cache_internals --> url_redaction
     transport_content_cache_key --> config_env
     transport_content_cache_key --> config_settings_cache
     transport_content_cache_key --> models_crawl_policy_limits

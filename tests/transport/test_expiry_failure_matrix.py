@@ -1,7 +1,7 @@
 """The expiry failure matrix: a non-finite timestamp is dropped or loud, never immortal.
 
-One freshness rule serves every consumer, so the matrix is pinned once here:
-NaN reads expired, Infinity never expires, and a non-finite TTL refuses the store.
+One freshness rule serves every consumer: NaN reads expired, Infinity never
+expires to the RULE (a persisted door refuses it), a non-finite TTL never stores.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def test_a_ttl_admits_a_store_only_when_finite_and_positive(ttl: float, stored: 
     ("expires", "served"),
     [
         (math.nan, False),
-        (math.inf, True),  # a never-expiring instant, not corruption to this rule
+        (math.inf, False),  # never-expiring to the RULE, so the persisted door must refuse it
         (-math.inf, False),
         ("NaN", False),  # a string expiry is unparseable, so it reads stale
         (True, False),  # bool is int, but an expiry is a timestamp, never a flag
@@ -131,6 +131,74 @@ def test_an_infinite_http_ttl_stores_no_validator() -> None:
     url = canonical("http://x.example/")
     cache.store(url, {"etag": '"v1"'})
     assert cache.conditional_headers(url) == {}
+
+
+def _plant_envelope(cache, key: str, *, expires: object, cached_at: object) -> None:
+    """One raw envelope on disk: the disk route is JSON text, not the finite write door."""
+    entry_path(cache, key).write_text(json.dumps({"expires": expires, "cached_at": cached_at, "value": "v"}))
+
+
+def test_a_huge_persisted_expiry_reads_stale_and_never_crashes(tmp_path) -> None:
+    """Kills the mutant that removes the OverflowError guard around float(raw)."""
+    cache, _clock = clocked_cache(tmp_path / "huge", default_ttl=60, clock_start=NOW)
+    _plant_envelope(cache, "k", expires=10**400, cached_at=1.0)
+
+    assert cache.get("k") is None
+    assert cache.cached_at_of("k") is None
+    assert cache.refusals.counts["expiry"] == 2
+    assert cache.prune() == 1
+    assert on_disk_bytes(cache) == 0
+
+
+@pytest.mark.parametrize(
+    "cached_at", [math.inf, -math.inf, math.nan, 10**400], ids=["inf", "-inf", "nan", "huge"]
+)
+def test_a_nonfinite_cached_at_is_refused_and_never_reads_as_a_fresh_seed(tmp_path, cached_at) -> None:
+    """Kills the mutant that reduces the cached_at door to a type check: inf is permanently fresh."""
+    cache, _clock = clocked_cache(tmp_path / "cached-at", default_ttl=60, clock_start=NOW)
+    _plant_envelope(cache, "k", expires=NOW + 60, cached_at=cached_at)
+
+    assert cache.cached_at_of("k") is None
+    assert cache.refusals.counts["cached_at"] == 1
+    assert cache.get("k") is None
+
+
+def test_an_infinite_persisted_expiry_is_refused_and_pruned(tmp_path) -> None:
+    """Kills the mutant that serves a non-finite expiry as a never-expiring instant."""
+    cache, _clock = clocked_cache(tmp_path / "infinite", default_ttl=60, clock_start=NOW)
+    _plant_envelope(cache, "k", expires=math.inf, cached_at=1.0)
+
+    assert cache.get("k") is None
+    assert cache.refusals.counts["expiry"] == 1
+    assert cache.prune() == 1
+    assert on_disk_bytes(cache) == 0
+
+
+def test_each_refusal_reason_is_counted_and_logged_once(tmp_path, caplog) -> None:
+    """Kills the mutant that logs every refusal: one line per reason, never the value."""
+    cache, _clock = clocked_cache(tmp_path / "once", default_ttl=60, clock_start=NOW)
+    _plant_envelope(cache, "huge", expires=10**400, cached_at=1.0)
+    _plant_envelope(cache, "cached-at", expires=NOW + 60, cached_at=math.inf)
+    with caplog.at_level(logging.WARNING):
+        for _ in range(2):
+            cache.get("huge")
+            cache.get("cached-at")
+
+    records = [r for r in caplog.records if r.getMessage() == "content_cache_record_refused"]
+    assert sorted(r.__dict__["reason"] for r in records) == ["cached_at", "expiry"]
+    assert cache.refusals.counts == {"expiry": 2, "cached_at": 2}
+    assert all(10**400 not in r.__dict__.values() and math.inf not in r.__dict__.values() for r in records)
+
+
+def test_the_refusal_ledger_is_per_instance(tmp_path) -> None:
+    """Kills the mutant that counts in module state: a sibling cache stays zero."""
+    corrupt, _ = clocked_cache(tmp_path / "corrupt", default_ttl=60, clock_start=NOW)
+    clean, _ = clocked_cache(tmp_path / "clean", default_ttl=60, clock_start=NOW)
+    _plant_envelope(corrupt, "k", expires=math.inf, cached_at=1.0)
+    corrupt.get("k")
+
+    assert corrupt.refusals.counts["expiry"] == 1
+    assert clean.refusals.counts == {"expiry": 0, "cached_at": 0}
 
 
 def _cookie_record(expires: float | None) -> CookieRecord:
@@ -224,7 +292,9 @@ def test_the_refusal_counters_are_per_instance(tmp_path) -> None:
         assert clean.last_rejection is None
 
 
-@pytest.mark.parametrize("expires", [math.inf, math.nan, "not-a-time"], ids=["inf", "nan", "text"])
+@pytest.mark.parametrize(
+    "expires", [math.inf, math.nan, "not-a-time", 10**400], ids=["inf", "nan", "text", "huge"]
+)
 def test_a_hostile_expiry_soft_fails_with_a_named_reason(expires) -> None:
     """Kills the mutant that removes the guard: each shape crashed the stdlib int()."""
     refused: list[str] = []

@@ -20,12 +20,14 @@ from crawlutron.runtime import process_state
 from crawlutron.safety.json_safe import dump_json
 from crawlutron.transport.content_cache_internals import (
     TMP_ORPHAN_MAX_AGE_SECONDS,
+    RefusalLedger,
     atomic_write,
+    build_envelope,
     decode_envelope,
     resolve_expiry,
     scan_cache_dir,
 )
-from crawlutron.transport.freshness import default_clock, expiry_for, is_expired, stores_for_ttl
+from crawlutron.transport.freshness import default_clock, is_expired, stores_for_ttl
 from crawlutron.vocabulary.limits import (
     CONTENT_CACHE_MAX_ENTRY_BYTES,
     CONTENT_CACHE_MAX_TOTAL_BYTES,
@@ -108,6 +110,8 @@ class ContentCache:
         # (expires, cached_at) mirror per live key: freshness checks must not
         # deserialize multi-MB envelopes to read a timestamp. _read_envelope mutates.
         self._index_cached_at: dict[str, tuple[float | None, float | None]] = {}
+        #: Refused stored envelopes by reason: a silent drop is what hid them.
+        self.refusals = RefusalLedger()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         # In-memory LRU index (key -> path) so eviction never globs the cache
@@ -191,7 +195,7 @@ class ContentCache:
             raw = None
         envelope: CacheEnvelope | None = None
         if raw is not None:
-            envelope = decode_envelope(raw)
+            envelope = decode_envelope(raw, on_refused=self.refusals.note)
         doomed: list[tuple[str | None, Path]] = []
         try:
             with self._lock:
@@ -206,7 +210,7 @@ class ContentCache:
                     # accounting nor the freshness mirror may keep it.
                     self._drop_locked(key, doomed)
                     return None
-                expires = resolve_expiry(envelope)
+                expires = resolve_expiry(envelope, on_refused=self.refusals.note)
                 if is_expired(self._clock(), expires):
                     # Free the byte accounting too: phantom bytes would keep
                     # ``_over_limits`` true and evict LIVE entries later.
@@ -287,22 +291,11 @@ class ContentCache:
         envelope = self._read_envelope(key)
         return envelope.get("cached_at") if envelope is not None else None
 
-    def _entry_to_store(self, value: JsonValue, ttl: float | None) -> tuple[CacheEnvelope, float | None]:
-        """The on-disk envelope for one write, and its expiry.
-        One owner keeps the stored contract undivided across sync/async, and
-        one clock read keeps ``cached_at`` aligned with ``expires``."""
-        effective_ttl = self.default_ttl if ttl is None else ttl
-        # cached_at records when this entry was written so callers can compare a
-        # remote "last modified" signal against our local fetch time.
-        now = self._clock()
-        expires = expiry_for(now, float(effective_ttl))
-        return {"expires": expires, "value": value, "cached_at": now}, expires
-
     def set(self, key: str, value: JsonValue, ttl: float | None = None) -> None:
         """Store ``value`` (JSON-serializable) with a TTL in seconds; ``ttl <= 0`` stores nothing."""
         if not stores_for_ttl(self.default_ttl if ttl is None else ttl):
             return  # OFF convention: a non-positive TTL refuses the store.
-        envelope, expires = self._entry_to_store(value, ttl)
+        envelope, expires = build_envelope(value, ttl, self.default_ttl, self._clock())
         # Serialize first: the size feeds the per-entry cap and byte accounting.
         data = dump_json(envelope)
         size = len(data)
@@ -334,7 +327,7 @@ class ContentCache:
         if not stores_for_ttl(self.default_ttl if ttl is None else ttl):
             return  # ttl <= 0 stores nothing, like the sync path.
         # Serialize off the loop: pure, and the sync path's own contract.
-        envelope, expires = await asyncio.to_thread(self._entry_to_store, value, ttl)
+        envelope, expires = build_envelope(value, ttl, self.default_ttl, await asyncio.to_thread(self._clock))
         path = self._path_for(key)
         # Serialize FIRST: the refuse/keep decision is made from the exact bytes.
         data = await asyncio.to_thread(dump_json, envelope)
@@ -369,7 +362,9 @@ class ContentCache:
     def prune(self) -> int:
         """Delete expired entries; return the number removed."""
         now = self._clock()
-        expired, surviving = scan_cache_dir(self.cache_dir, self.namespace, resolve_expiry, now)
+        expired, surviving = scan_cache_dir(
+            self.cache_dir, self.namespace, now, on_refused=self.refusals.note
+        )
 
         doomed: list[tuple[str | None, Path]] = []
         with self._lock:
