@@ -7,11 +7,9 @@ accepts the same-commit justification.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
-from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.routing import APIRoute
 from httpx import AsyncClient
 
@@ -23,9 +21,22 @@ from crawlutron_rest.api.route_layer import (
     HANDLER_REFUSAL_ROUTES,
     LAYER_EXEMPT_RATCHET,
     ExemptRow,
+    guard_admin_request,
+    operator_guard,
 )
-from crawlutron_rest.api.router_registry import ROUTER_MODULES
 from tests._app_factory import fresh_app, serve_fresh_app
+from tests.invariants._anonymous_walk import (
+    _BEHIND_REFUSING_GUARD,
+    _NOT_SERVED,
+    _anonymous_claim_offenders,
+    _anonymous_overlap_offenders,
+    _guarded_keys,
+    _head_folded,
+    _meter_only_keys,
+    _refusing_guarded_keys,
+    _served_routes,
+    _walk_served,
+)
 from tests.invariants._route_layer_helpers import (
     _anonymous_offenders as _anonymous_refusals,
 )
@@ -33,119 +44,8 @@ from tests.invariants._route_layer_helpers import (
     _anonymous_verdict,
     _offender_module,
     _route_carries_refusing_guard,
-    _route_is_governed,
     _route_meter_only,
 )
-
-#: Why an anonymous row's claim can be contradicted by the app it describes.
-_NOT_SERVED = "the app no longer serves this route"
-_BEHIND_REFUSING_GUARD = "a credential-refusing guard protects this route"
-
-
-def _keys_where(holds: Callable[[APIRoute], bool]) -> set[tuple[str, str]]:
-    """The (method, path) pairs among the app's routers whose route satisfies ``holds``."""
-    keys: set[tuple[str, str]] = set()
-    for router in ROUTER_MODULES:
-        for route in router.routes:
-            if isinstance(route, APIRoute) and holds(route):
-                keys.update((method.lower(), route.path) for method in route.methods or ())
-    return keys
-
-
-def _guarded_keys() -> set[tuple[str, str]]:
-    """The (method, path) pairs a layer guard governs, read off the routers."""
-    return _keys_where(_route_is_governed)
-
-
-def _refusing_guarded_keys() -> set[tuple[str, str]]:
-    """The (method, path) pairs a guard that refuses anonymous callers protects."""
-    return _keys_where(_route_carries_refusing_guard)
-
-
-def _meter_only_keys() -> set[tuple[str, str]]:
-    """The (method, path) pairs a meter-only guard sits in front of, read off the routers."""
-    return _keys_where(_route_meter_only)
-
-
-def _head_folded(keys: set[tuple[str, str]]) -> set[tuple[str, str]]:
-    """Starlette derives HEAD from every GET route, so the tables declare only GET."""
-    return keys - {("head", path) for _, path in keys} | {
-        ("get", path) for method, path in keys if method == "head"
-    }
-
-
-def _anonymous_overlap_offenders(rows: Sequence[ExemptRow]) -> set[tuple[str, str]]:
-    """Anonymous rows a credential-refusing guard also protects: one door cannot be both."""
-    return {(row.method, row.path) for row in rows} & _refusing_guarded_keys()
-
-
-def _anonymous_claim_offenders(rows: Sequence[ExemptRow]) -> list[tuple[tuple[str, str], str]]:
-    """Every anonymous row the router contradicts, with the half of its claim it contradicts.
-
-    Subtracting the table from the served set would hide both halves (#1857).
-    """
-    served = _served_routes(include_foreign=True)
-    guarded = _refusing_guarded_keys()
-    offenders: list[tuple[tuple[str, str], str]] = []
-    for row in rows:
-        key = (row.method, row.path)
-        if key not in served:
-            offenders.append((key, _NOT_SERVED))
-        elif key in guarded:
-            offenders.append((key, _BEHIND_REFUSING_GUARD))
-    return offenders
-
-
-def _served_routes(*, include_foreign: bool = False) -> set[tuple[str, str]]:
-    """Every the real app serves, factory routers included. ``include_foreign`` keeps framework-owned routes
-    for EXISTENCE checks -- a declared metered surface must exist as a route even when its code is not
-    ours; the package filter stays on for ownership tests.
-    """
-    keys: set[tuple[str, str]] = set()
-
-    def collect(route: object) -> None:
-        methods = getattr(route, "methods", None) or ()
-        path = getattr(route, "path", None)
-        if path and methods:
-            keys.update((method.lower(), path) for method in methods)
-
-    _walk_served(collect, include_foreign=include_foreign)
-    return keys
-
-
-def _walk_served(visit: Callable[[object], None], *, include_foreign: bool = False) -> None:
-    """Depth-first over the real app's production routes. Test-added routes are pollution, not surface: only
-    endpoints whose code lives inside a crawlutron PACKAGE count -- a Path comparison, not a
-    checkout-path substring; ``include_foreign`` adds framework-owned routes for existence checks only.
-    """
-    import crawlutron
-    import crawlutron_rest
-    from tests._app_factory import service_app
-
-    ours_roots: tuple[Path, ...] = ()
-    for pkg in (crawlutron, crawlutron_rest):
-        this_file = pkg.__file__
-        if this_file is not None:
-            ours_roots = (*ours_roots, Path(this_file).resolve().parent)
-
-    app = service_app()
-    assert app is not None
-
-    def walk(routes: Sequence[object]) -> None:
-        for route in routes:
-            if type(route).__name__ == "_IncludedRouter":
-                inner = getattr(route, "original_router", None)
-                walk(getattr(inner, "routes", ()))
-                continue
-            endpoint = getattr(route, "endpoint", None)
-            code = getattr(endpoint, "__code__", None)
-            if code is None:
-                continue
-            ours = any(root in Path(code.co_filename).resolve().parents for root in ours_roots)
-            if ours or include_foreign:
-                visit(route)
-
-    walk(app.router.routes)
 
 
 async def _refuse_boot(monkeypatch: pytest.MonkeyPatch) -> RuntimeError:
@@ -241,6 +141,11 @@ def test_every_served_route_is_guarded_or_exempt():
     )
 
 
+def test_a_head_key_folds_onto_its_get_sibling():
+    """The fold rewrites a HEAD key to GET; the tables declare GET only."""
+    assert _head_folded({("head", "/x")}) == {("get", "/x")}
+
+
 def test_anonymous_ratchet_never_increases():
     """The pinned literal moves only in the commit that earns it -- a scope-completion move authorized in the
     commit body, not a budget raise.
@@ -270,6 +175,10 @@ async def test_a_live_anonymous_row_stays_quiet_in_both_halves(async_client: Asy
     assert await _anonymous_refusals(async_client, (("get", "/redoc"),)) == []
 
 
+async def _noop() -> None:
+    """A route body with no behavior; the guards are the subject."""
+
+
 async def test_a_meter_only_door_is_anonymous_in_both_halves(async_client: AsyncClient):
     """The meter gate refuses nobody, so it contradicts no anonymous claim and answers 200."""
     metered = ExemptRow("get", "/metrics", "the meter-gated door, planted to prove the refusal half")
@@ -279,6 +188,15 @@ async def test_a_meter_only_door_is_anonymous_in_both_halves(async_client: Async
         "the narrowing is load-bearing only while the meter read still counts as governed"
     )
     assert await _anonymous_refusals(async_client, (("get", "/metrics"),)) == []
+
+
+def test_a_meter_only_guard_beside_a_refusing_guard_is_not_meter_only():
+    """A mixed-plane door is decided by its refusing guard: the meter never makes it anonymous."""
+    router = APIRouter(dependencies=[Depends(operator_guard), Depends(guard_admin_request)])
+    router.add_api_route("/mixed", _noop, methods=["GET"])
+    (route,) = [candidate for candidate in router.routes if isinstance(candidate, APIRoute)]
+    assert _route_carries_refusing_guard(route)
+    assert not _route_meter_only(route)
 
 
 async def test_an_anonymous_row_on_a_refusing_door_reds_the_walk_and_the_live_call(
@@ -353,8 +271,8 @@ async def test_every_declared_anonymous_door_answers_an_anonymous_caller(async_c
     assert await _anonymous_refusals(async_client, columns) == []
 
 
-def test_every_meter_only_guarded_route_is_declared_anonymous():
-    """A meter-only guard refuses nobody, so every door behind one answers anonymous callers.
+def test_every_meter_only_guarded_route_is_declared_anonymous_or_refusing():
+    """A meter-only guard refuses nobody, so every door behind one is declared anonymous or refusing.
 
     An undeclared one is the vocabulary gap a new meter-only guard would reopen.
     """
@@ -362,8 +280,8 @@ def test_every_meter_only_guarded_route_is_declared_anonymous():
     refused = {(row.method, row.path) for row in HANDLER_REFUSAL_ROUTES}
     undeclared = _head_folded(_meter_only_keys()) - declared - refused
     assert not undeclared, (
-        "a meter-only guard never refuses, so its door answers anonymously: declare it in "
-        "ANONYMOUS_METERED (or HANDLER_REFUSAL_ROUTES when the handler refuses): "
+        "a meter-only guard never refuses, so its door must be declared: add it to "
+        "ANONYMOUS_METERED, or to HANDLER_REFUSAL_ROUTES when the handler refuses: "
         + ", ".join(f"{method.upper()} {path}" for method, path in sorted(undeclared))
     )
 

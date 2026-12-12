@@ -131,8 +131,9 @@ def _reads_the_caller(route: APIRoute) -> bool:
 
 
 def _route_meter_only(route: APIRoute) -> bool:
-    """Whether a meter-only guard is mounted: it records a verdict and refuses nobody."""
-    return bool(_guard_names(route) & METER_ONLY_GUARDS)
+    """Whether a meter-only guard is mounted alone: it records a verdict and refuses nobody."""
+    guards = _guard_names(route)
+    return bool(guards & METER_ONLY_GUARDS) and not (guards & CREDENTIAL_REFUSING_GUARDS)
 
 
 def _route_meter_read(route: APIRoute) -> bool:
