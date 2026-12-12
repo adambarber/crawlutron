@@ -108,7 +108,7 @@ def test_fail_on_empty_is_no_longer_a_required_cli_flag(monkeypatch, capsys) -> 
         assert "--fail-on-empty" in command, "a fail-closed gate keeps the flag on the jscpd command"
 
 
-def test_source_floor_fails_on_thin_scan(monkeypatch) -> None:
+def test_source_floor_fails_on_thin_scan(monkeypatch, capsys) -> None:
     """An aggregate below MIN_SOURCES is refused: the gate names the thin scan.
 
     A whole-repo report under the 200-source floor cannot be a real scan of the
@@ -117,6 +117,7 @@ def test_source_floor_fails_on_thin_scan(monkeypatch) -> None:
     _stub_report(monkeypatch, [], sources=30)
 
     assert gate._run(_args()) == 1
+    assert "analyzed only 30 sources" in capsys.readouterr().err, "the thin scan must be named"
 
 
 def test_a_declared_row_that_hides_nothing_is_refused(monkeypatch, capsys) -> None:
@@ -214,6 +215,54 @@ def test_a_hidden_source_no_row_declares_is_refused() -> None:
 def test_every_row_at_its_pin_is_quiet() -> None:
     """QUIET half: the real rows, measured at their own pins, pass without a word."""
     res.require_declared_scope(100, 100 + _pin_total(), _measured(""))
+
+
+def _unpinned_glob() -> str:
+    return next(glob for glob in res.IGNORE_RULES if glob not in _pinned_globs())
+
+
+def _pinned_globs() -> set[str]:
+    return {glob for glob, _reason, _minimum in res.declared_hiding_rules()}
+
+
+def test_an_unpinned_row_that_hides_nothing_is_quiet() -> None:
+    """Kills the deleted-``hides <= 0``-skip mutant: a cache row measured at 0 is the
+    normal case, so the unpinned loop must pass over it instead of refusing it."""
+    swept = {**_measured(""), _unpinned_glob(): 0}
+    res.require_declared_scope(100, 100 + _pin_total(), swept)
+
+
+def test_an_unpinned_row_that_hides_source_is_named() -> None:
+    """Kills the never-swept mutant: attribution can balance while a pin-0 row hides
+    source, and then only this loop can name the row instead of the residue branch."""
+    unpinned = _unpinned_glob()
+    swept = {**_measured(""), unpinned: 3}
+    with pytest.raises(ValueError, match="a cache row that hides source") as exc:
+        res.require_declared_scope(100, 100 + _pin_total() + 3, swept)
+    assert repr(unpinned) in str(exc.value)
+
+
+def test_a_double_counted_row_is_refused() -> None:
+    """Kills the positive-only mutant: overlapping rows make the parts exceed the whole,
+    and a one-sided guard swallows that negative residue as if the rows were honest."""
+    with pytest.raises(ValueError, match="two rows overlap"):
+        res.require_declared_scope(110, 100 + _pin_total(), _measured(""))
+
+
+@pytest.mark.parametrize(
+    ("glob", "pinned"),
+    [
+        ("tests/**", 1100),
+        ("**/packages/core/src/crawlutron/storage/migrations/**", 25),
+    ],
+)
+def test_each_pin_stays_at_or_above_its_literal_floor(glob: str, pinned: int) -> None:
+    """Kills the lowered-pin mutant: the table's own numbers were the only source the
+    other rows read, so lowering a pin redded nothing. These floors are literals."""
+    assert res.IGNORE_RULES[glob][1] >= pinned, (
+        f"{glob!r} pins {res.IGNORE_RULES[glob][1]}, below the {pinned} sources it is known to "
+        f"hide; a lowered pin makes the staleness ratchet unexercised"
+    )
 
 
 def _configure_scan_config(monkeypatch, tmp_path, ignore: list[str]) -> list[list[str]]:
@@ -331,9 +380,9 @@ def test_the_scope_census_runs_one_scan_per_declared_row(monkeypatch) -> None:
     seen: list[set[str]] = []
     _run_against_empty_tree(monkeypatch, seen=seen)
     rows = {glob for glob, _reason, _minimum in res.declared_hiding_rules()}
-    assert len(seen) == len(rows) + 1, (
-        f"one ignore-free census, one scan per row, and no baseline pass (the gate's own "
-        f"verdict count is the baseline): {seen}"
+    assert len(seen) == len(rows) + 2, (
+        f"one ignore-free census, one scan per pinned row, and one scan with every "
+        f"unpinned row dropped at once (no baseline pass: the gate's own verdict count is it): {seen}"
     )
     assert sum(1 for keep in seen if not keep) == 1, "the ignore-free census is one scan"
     assert sorted(sum(1 for keep in seen if keep and glob not in keep) for glob in rows) == [1] * len(rows), (

@@ -16,14 +16,30 @@ def _justification(index: int) -> str:
 
 @pytest.mark.parametrize(
     "pattern",
-    ["**", "*", "*.py", "?", "?.py", "[ab]", "[ab].py", "*/*", ""],
+    ["**", "*", "*.py", "?", "?.py", "[ab]", "[ab].py", "*/*"],
 )
 def test_a_pattern_with_no_literal_segment_is_refused(pattern: str) -> None:
     """Kills the star-only mutant: ``?`` and ``[ab]`` are fnmatch wildcards too, so a
     pattern made of them alone names no literal segment and exempts the whole tree."""
     rows = ((pattern, "anything", _justification(0)),)
-    with pytest.raises(ValueError, match="no literal path segment|names no path"):
+    with pytest.raises(ValueError, match="no literal path segment"):
         is_exempt("tests/one.py", "anything", rows)
+
+
+def test_an_empty_pattern_is_refused_by_its_own_door() -> None:
+    """``PurePosixPath.match('')`` raises, so the empty pattern never matches; the row is
+    refused by the no-path door, a different check from the fnmatch-wildcard one."""
+    rows = (("", "anything", _justification(0)),)
+    with pytest.raises(ValueError, match="names no path"):
+        is_exempt("tests/one.py", "anything", rows)
+
+
+def test_a_padded_whole_file_sentinel_is_refused() -> None:
+    """Kills the silent-no-op mutant: a sentinel with characters around it compares
+    unequal to WHOLE_FILE and matches no value, so the row would exempt nothing."""
+    rows = (("tests/one.py", f" {WHOLE_FILE}", "the whole file"),)
+    with pytest.raises(ValueError, match="spells the whole-file sentinel"):
+        is_exempt("tests/one.py", "any value at all", rows)
 
 
 @pytest.mark.parametrize(

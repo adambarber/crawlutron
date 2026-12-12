@@ -4,7 +4,7 @@ import argparse
 import json
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import cast
 
@@ -49,8 +49,8 @@ TREE_ROOTS = {
 # `.jscpd.json` decides which files this gate never sees; one added glob hides a clone.
 # The gate holds this table, so each suppressed glob carries its reason and a pinned minimum.
 PROFILE_PATHS = {"all": tuple(root for roots in TREE_ROOTS.values() for root in roots)}
-#: glob -> (reason, least sources it must hide). Measured 2026-12-12 at floor 2/30.
-#: 496 sources with the table, 1736 with no ignore list: tests hides 1215, migrations 25.
+#: glob -> (reason, least sources it must hide). Each pin is a floor under a measured
+#: count (2026-12-12, floor 2/30); a pin above the tree's real count reds as stale scope.
 IGNORE_RULES: dict[str, tuple[str, int]] = {
     "**/__pycache__/**": ("build artifacts, not source", 0),
     "**/.pytest_cache/**": ("pytest cache, not source", 0),
@@ -236,7 +236,8 @@ def require_declared_scope(
 ) -> None:
     """Refuse an ignore list that hides more than its declared rows account for.
 
-    Attribution catches an undeclared glob; the pin catches a row gone stale.
+    ``measured`` is a caller contract, checked by name: a row with no measurement
+    would never have its pin read.
     """
     pinned = {glob for glob, _reason, _minimum in declared_hiding_rules()}
     unmeasured = sorted(pinned - set(measured))
@@ -251,6 +252,11 @@ def require_declared_scope(
             f"{unattributed} source(s) are hidden by no declared row: the ignore list "
             f"suppresses more than its rows account for, so this gate's scope is not what it claims"
         )
+    if unattributed < 0:
+        raise ValueError(
+            f"the declared rows account for {-unattributed} more source(s) than the tree hides: "
+            f"two rows overlap, so their counts double-count one region and neither is trustworthy"
+        )
     for glob, reason, minimum in declared_hiding_rules():
         hides = measured[glob]
         if hides >= minimum:
@@ -263,6 +269,10 @@ def require_declared_scope(
     for glob, hides in measured.items():
         if glob in pinned or hides <= 0:
             continue
+        if glob not in IGNORE_RULES:
+            raise ValueError(
+                f"measured exemption {glob!r} has no row in IGNORE_RULES, so its reason is unreadable"
+            )
         reason, minimum = IGNORE_RULES[glob]
         raise ValueError(
             f"declared exemption {glob!r} hides {hides} source(s) while pinning a minimum of "
@@ -285,10 +295,9 @@ def measure_declared_scope(
     }
 
 
-def _unpinned_rows() -> tuple[str, ...]:
+def _unpinned_rows(pinned: Collection[str]) -> tuple[str, ...]:
     """The rows that pin no minimum: they hide caches and vendored trees, never source."""
-    pinned = {glob for glob, _reason, _minimum in declared_hiding_rules()}
-    return tuple(glob for glob in IGNORE_RULES if glob not in pinned)
+    return tuple(glob for glob in IGNORE_RULES if glob not in set(pinned))
 
 
 def scope_census(floor: tuple[int, int], profile: str, baseline: int) -> tuple[int, dict[str, int]]:
@@ -300,8 +309,14 @@ def scope_census(floor: tuple[int, int], profile: str, baseline: int) -> tuple[i
     census = _census_sources(floor, profile, [])
     pinned = tuple(glob for glob, _reason, _minimum in declared_hiding_rules())
     measured = measure_declared_scope(floor, profile, baseline, pinned)
-    if census - baseline - sum(measured.values()) > 0:
-        measured.update(measure_declared_scope(floor, profile, baseline, _unpinned_rows()))
+    unpinned = _unpinned_rows(pinned)
+    #: One scan measures every unpinned row at once: per-row counts overlap, so their
+    #: sum is not the residue and can hide a pin-0 row that does hide source.
+    without_unpinned = _census_sources(
+        floor, profile, [kept for kept in SANCTIONED_IGNORE_GLOBS if kept not in unpinned]
+    )
+    if without_unpinned > baseline:
+        measured.update(measure_declared_scope(floor, profile, baseline, unpinned))
     return census, measured
 
 

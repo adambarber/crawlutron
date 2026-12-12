@@ -40,9 +40,12 @@ def _jsonc_load_source(source: str) -> dict[str, object]:
     return json.loads("".join(out))
 
 
-#: The switches that turn a strictness check off wholesale, wherever they are set. A
-#: waiver set on ``[mypy]`` itself lifts the check over mypy's WHOLE checked scope.
+#: Switches that turn a strictness check off wholesale, wherever they are set; one on
+#: ``[mypy]`` lifts it over the WHOLE scope. Residual: ``disable_error_code`` by code.
 WAIVER_KEYS = ("ignore_missing_imports", "ignore_errors", "follow_imports")
+
+#: The keys whose waiving value is the boolean ``True``.
+_BOOL_WAIVERS = frozenset(("ignore_missing_imports", "ignore_errors"))
 
 
 def _waives(section: configparser.SectionProxy, key: str) -> bool:
@@ -51,13 +54,12 @@ def _waives(section: configparser.SectionProxy, key: str) -> bool:
     ``follow_imports`` waives only at ``skip``: ``normal``, ``silent`` and ``error``
     all still analyze the import.
     """
-    raw = section.get(key, fallback="")
     if key == "follow_imports":
-        return raw.strip().lower() == "skip"
-    return section.getboolean(key, fallback=False)
+        return section.get(key, fallback="").strip().lower() == "skip"
+    return key in _BOOL_WAIVERS and section.getboolean(key, fallback=False)
 
 
-def untyped_import_sections(source: str) -> list[tuple[str, str]]:
+def waiver_sections(source: str) -> list[tuple[str, str]]:
     """Every ``[mypy-<pattern>]`` section that sets one of :data:`WAIVER_KEYS`, as
     (section, pattern) pairs. ``[mypy]`` itself is skipped: it carries no pattern,
     and :func:`global_waivers` reports its keys by name.
@@ -97,17 +99,27 @@ def _top_module(path: pathlib.Path) -> str:
 
 
 def checked_module_tops(terms: Iterable[str], root: pathlib.Path) -> frozenset[str]:
-    """Every top-level module name mypy checks: the tracked ``*.py`` under each
-    ``files`` and ``mypy_path`` term, named by its highest ``__init__`` ancestor."""
+    """Every top-level module name mypy checks or can reach: the tracked ``*.py`` under
+    each ``files`` and ``mypy_path`` term, named by its highest ``__init__`` ancestor.
+    A term that names no tracked file is refused: a vacuous term narrows the guard."""
     tracked = discovered_files(root, "**/*.py")
     tops: set[str] = set()
     for term in terms:
+        if not term or any(char in term for char in "*?[") or term.startswith("/"):
+            raise ValueError(
+                f"mypy scope term {term!r} is not a repo-relative directory or file: a glob or "
+                f"absolute term would contribute no checked module and silently narrow the guard"
+            )
         base = root / term
         if base.is_file():
             tops.add(_top_module(base))
             continue
         prefix = f"{term.rstrip('/')}/"
-        tops.update(
-            _top_module(path) for path in tracked if path.relative_to(root).as_posix().startswith(prefix)
-        )
+        hits = [path for path in tracked if path.relative_to(root).as_posix().startswith(prefix)]
+        if not hits:
+            raise ValueError(
+                f"mypy scope term {term!r} names no tracked python file, so it declares a scope "
+                f"mypy cannot check and the census would read an empty set as agreement"
+            )
+        tops.update(_top_module(path) for path in hits)
     return frozenset(tops)

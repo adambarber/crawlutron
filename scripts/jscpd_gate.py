@@ -113,12 +113,6 @@ def _run(args: argparse.Namespace) -> int:
         print(f"jscpd {args.profile}: analyzed only {sources} sources", file=sys.stderr)
         return 1
 
-    census, measured = resolver.scope_census(floor, args.profile, sources)
-    try:
-        resolver.require_declared_scope(sources, census, measured)
-    except ValueError as refusal:
-        print(f"jscpd {args.profile}: {refusal}", file=sys.stderr)
-        return 1
     for glob, (reason, _minimum) in IGNORE_RULES.items():
         print(f"jscpd {args.profile}: declared exemption {glob} -- {reason}")
 
@@ -143,6 +137,15 @@ def _run(args: argparse.Namespace) -> int:
             f"jscpd {args.profile}: {percentage:.6f}% duplicated exceeds {args.threshold:.6f}%",
             file=sys.stderr,
         )
+        return 1
+
+    # Scope is proved only on a run that could otherwise pass: a red for duplicates
+    # already refuses the clean, and the census costs a scan per declared row.
+    census, measured = resolver.scope_census(floor, args.profile, sources)
+    try:
+        resolver.require_declared_scope(sources, census, measured)
+    except ValueError as refusal:
+        print(f"jscpd {args.profile}: {refusal}", file=sys.stderr)
         return 1
 
     print(

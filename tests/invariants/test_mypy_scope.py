@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import configparser
 import fnmatch
+from functools import cache
+
+import pytest
 
 from tests._walk_primitives import get_test_roots as derived_test_roots
 from tests._walk_primitives import import_roots, read_file_text
@@ -13,7 +16,7 @@ from tests.invariants._mypy_scope_helpers import (
     checked_module_tops,
     global_waivers,
     pattern_module,
-    untyped_import_sections,
+    waiver_sections,
 )
 
 _MYPY_INI = REPO_ROOT / "mypy.ini"
@@ -247,15 +250,36 @@ def test_exhaustiveness_stays_compile_enforced() -> None:
     )
 
 
-def _shipped_scope_offenders(source: str) -> tuple[str, ...]:
-    """Every waiver the shipped config carries: first-party sections by name, then the
-    ``[mypy]`` global keys. Both halves are checked, so one door cannot mask the other."""
-    first_party = sorted(
-        section
-        for section, pattern in untyped_import_sections(source)
-        if pattern_module(pattern) in _FIRST_PARTY
+@cache
+def _scope_tops(source: str) -> frozenset[str]:
+    """The module tops mypy checks for ONE config source: its ``files`` plus
+    ``mypy_path`` terms, resolved against the repo. The planted text is the input."""
+    parser = configparser.ConfigParser()
+    parser.read_string(source)
+    if not parser.has_section("mypy"):
+        return frozenset()
+    terms = (
+        *filter(None, (part.strip() for part in parser["mypy"].get("files", "").split(","))),
+        *filter(None, (part.strip() for part in parser["mypy"].get("mypy_path", "").split(":"))),
     )
-    return (*first_party, *global_waivers(source))
+    return checked_module_tops(terms, REPO_ROOT)
+
+
+def _first_party_sections(source: str) -> tuple[str, ...]:
+    """The ``[mypy-<pattern>]`` sections whose module mypy itself checks or can reach."""
+    return tuple(
+        sorted(
+            section
+            for section, pattern in waiver_sections(source)
+            if pattern_module(pattern) in _scope_tops(source)
+        )
+    )
+
+
+def _shipped_scope_offenders(source: str) -> tuple[str, ...]:
+    """Every waiver one config carries: first-party sections by name, then the
+    ``[mypy]`` global keys. Both halves are checked, so one door cannot mask the other."""
+    return (*_first_party_sections(source), *global_waivers(source))
 
 
 def test_no_untyped_section_names_a_first_party_module() -> None:
@@ -278,7 +302,7 @@ def test_a_global_waiver_is_refused_by_name() -> None:
     planted = "[mypy]\nfiles = tests\nignore_errors = True\n"
     assert _shipped_scope_offenders(planted) == ("ignore_errors",)
     quiet = "[mypy]\nfiles = tests\nfollow_imports = normal\n"
-    assert global_waivers(quiet) == (), "a non-waiving follow_imports must stay quiet"
+    assert _shipped_scope_offenders(quiet) == (), "a non-waiving follow_imports must stay quiet"
 
 
 def test_a_follow_imports_skip_is_a_global_waiver() -> None:
@@ -290,17 +314,25 @@ def test_the_checked_scope_includes_every_config_declared_tree() -> None:
     """The derivation's own inputs are on trial: the flat test home (``files``) and the
     ``mypy_path`` script roots are config-declared first-party trees, and the walk also
     reaches a product member, so the set cannot be the two declared terms alone."""
-    assert {"tests", "scripts", "crawlutron"} <= _FIRST_PARTY, (
-        f"mypy's checked scope lost {sorted({'tests', 'scripts', 'crawlutron'} - _FIRST_PARTY)}"
-    )
+    expected = {"tests", "scripts", "crawlutron"}
+    assert expected <= _FIRST_PARTY, f"mypy's checked scope lost {sorted(expected - _FIRST_PARTY)}"
+
+
+def test_a_scope_term_that_names_no_python_file_is_refused() -> None:
+    """Kills the silent-empty-term mutant: a glob or empty term contributes zero tops, so
+    the guard would read agreement from a scope it never derived."""
+    with pytest.raises(ValueError, match="is not a repo-relative directory or file"):
+        checked_module_tops(("tests/**/*.py",), REPO_ROOT)
+    with pytest.raises(ValueError, match="names no tracked python file"):
+        checked_module_tops(("docs",), REPO_ROOT)
 
 
 def test_planted_test_and_script_sections_are_refused() -> None:
     """Kills the import-roots-only mutant: a waiver on ``[mypy-tests.*]`` or
     ``[mypy-scripts.*]`` hides a broken import in mypy's own checked scope."""
     planted = (
-        "[mypy]\nfiles = tests\nignore_errors = True\n\n[mypy-tests.*]\nignore_missing_imports = True\n\n"
-        "[mypy-scripts.*]\nignore_missing_imports = True\n"
+        "[mypy]\nfiles = tests\nmypy_path = scripts\nignore_errors = True\n\n"
+        "[mypy-tests.*]\nignore_missing_imports = True\n\n[mypy-scripts.*]\nignore_missing_imports = True\n"
     )
     assert _shipped_scope_offenders(planted) == ("mypy-scripts.*", "mypy-tests.*", "ignore_errors")
 
@@ -329,12 +361,9 @@ def test_a_planted_first_party_section_is_the_input_that_reds_the_guard() -> Non
     """Bites: the guard must NAME a first-party section and admit a foreign one, so
     ''no section'' cannot read as ''no offender'': the two verdicts differ."""
     planted = (
-        "[mypy]\nfiles = packages/core/src/crawlutron\n\n[mypy-safe_url.*]\nignore_missing_imports = True\n"
+        "[mypy]\nfiles = packages/core/src/crawlutron, packages/safe-url/src/safe_url\n\n"
+        "[mypy-safe_url.*]\nignore_missing_imports = True\n"
     )
-    rows = untyped_import_sections(planted)
-    assert [section for section, _ in rows] == ["mypy-safe_url.*"], rows
-    assert pattern_module(rows[0][1]) in _FIRST_PARTY, "a planted first-party section must be refused"
+    assert _first_party_sections(planted) == ("mypy-safe_url.*",)
     foreign = "[mypy-yoyo.*]\nignore_missing_imports = True\n"
-    assert pattern_module(untyped_import_sections(foreign)[0][1]) not in _FIRST_PARTY, (
-        "a genuine third-party carve-out must stay admitted"
-    )
+    assert _first_party_sections(foreign) == (), "a genuine third-party carve-out must stay admitted"

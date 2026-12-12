@@ -266,10 +266,15 @@ def _refuse_unmatchable(pattern: str, allowed: str, justification: str) -> None:
             f"exemption row for {pattern!r} has an empty allowed substring, which matches "
             f"every value; spell it WHOLE_FILE to exempt the whole file on purpose"
         )
+    if allowed != WHOLE_FILE and WHOLE_FILE in allowed:
+        raise ValueError(
+            f"exemption row for {pattern!r} spells the whole-file sentinel with extra "
+            f"characters around it, so it exempts nothing; spell it exactly WHOLE_FILE"
+        )
     if not pattern.strip():
         raise ValueError(
-            f"exemption row {pattern!r} names no path, so it exempts nothing; name the "
-            f"directory or file the row is about"
+            f"exemption row {pattern!r} names no path: match() refuses an empty pattern, "
+            f"so the row can never exempt anything; name the path it is about"
         )
     if not any(segment and _WILDCARDS.isdisjoint(segment) for segment in pattern.split("/")):
         raise ValueError(

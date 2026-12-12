@@ -15,25 +15,33 @@ import pytest
 from scripts import gate_fanout
 
 
-def test_a_status_file_that_vanishes_mid_sweep_is_skipped_not_failed(tmp_path, monkeypatch) -> None:
+def _stale(path: Path) -> Path:
+    path.write_text("0", encoding="utf-8")
+    os.utime(path, (0, 0))
+    return path
+
+
+def _race_vanishing(monkeypatch, name: str = "gone.rc") -> None:
     """Kills the crash-on-race mutant: a sibling child removes its own status file
-    between the listing and the stat, which is a skip, never a fan-out failure."""
-    status = tmp_path / "key"
-    status.mkdir()
-    stale = status / "old.rc"
-    gone = status / "gone.rc"
-    stale.write_text("0", encoding="utf-8")
-    gone.write_text("0", encoding="utf-8")
-    os.utime(stale, (0, 0))
-    os.utime(gone, (0, 0))
+    between the listing and the stat, which the sweep must read as a skip."""
     real_stat = Path.stat
 
     def racing_stat(self: Path, *args, **kwargs):
-        if self.name == "gone.rc":
+        if self.name == name:
             raise FileNotFoundError(self)
         return real_stat(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", racing_stat)
+
+
+def test_a_status_file_that_vanishes_mid_sweep_is_skipped_not_failed(tmp_path, monkeypatch) -> None:
+    """A vanished sibling must not fail the sweep, and the stale file beside it must
+    still go: the skip is per file, never a silent abort of the whole purge."""
+    status = tmp_path / "key"
+    status.mkdir()
+    stale = _stale(status / "old.rc")
+    _stale(status / "gone.rc")
+    _race_vanishing(monkeypatch)
 
     gate_fanout._purge(status, time.time())
     assert not stale.exists(), "a stale file beside the vanished one must still be purged"
@@ -45,28 +53,18 @@ def test_the_sweep_is_order_independent_and_keeps_fresh_files(tmp_path, monkeypa
     directory order would purge a file one ordering and keep it the next."""
     status = tmp_path / "key"
     status.mkdir()
-    gone = status / "gone.rc"
-    stale = status / "old.rc"
+    gone = _stale(status / "gone.rc")
+    stale = _stale(status / "old.rc")
     fresh = status / "new.rc"
-    for path in (gone, stale, fresh):
-        path.write_text("0", encoding="utf-8")
-    os.utime(gone, (0, 0))
-    os.utime(stale, (0, 0))
-    real_stat = Path.stat
-
-    def racing_stat(self: Path, *args, **kwargs):
-        if self.name == "gone.rc":
-            raise FileNotFoundError(self)
-        return real_stat(self, *args, **kwargs)
+    fresh.write_text("0", encoding="utf-8")
 
     for order in ((gone, stale, fresh), (fresh, stale, gone)):
         monkeypatch.setattr(Path, "iterdir", lambda self, _o=order: iter(_o))
-        monkeypatch.setattr(Path, "stat", racing_stat)
+        _race_vanishing(monkeypatch)
         gate_fanout._purge(status, time.time())
         assert not stale.exists(), f"the stale file must be purged in order {[p.name for p in order]}"
         assert fresh.exists(), f"the fresh file must survive in order {[p.name for p in order]}"
-        stale.write_text("0", encoding="utf-8")
-        os.utime(stale, (0, 0))
+        _stale(stale)
 
 
 def test_a_real_stat_error_still_fails_the_sweep_loudly(tmp_path, monkeypatch) -> None:
