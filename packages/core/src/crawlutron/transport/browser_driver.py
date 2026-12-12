@@ -87,6 +87,8 @@ class BrowserDriver:
             settings, allow_direct_egress=allow_direct_egress, real_launcher=browser_factory is None
         )
         self._sleep = sleep
+        # Kept for the launch decisions below: headless is the caller's, not the cache's.
+        self._settings = settings
         self._max_browser_renders = (
             max_browser_renders
             if max_browser_renders is not None
@@ -167,7 +169,7 @@ class BrowserDriver:
         return create_camoufox_browser(**kwargs)
 
     def headless_enabled(self) -> bool:
-        return headless_enabled()
+        return headless_enabled(self._settings)
 
     def validate_storage_state_path(self, storage_state: str) -> str | None:
         """A storage_state path under the cache dir, or None."""
@@ -179,7 +181,7 @@ class BrowserDriver:
 
     def browser_kwargs(self, browser_profile: BrowserProfileRecord | None) -> dict[str, object]:
         """Launch kwargs for Camoufox; includes loopback egress proxy when configured."""
-        return browser_kwargs(browser_profile, self._cache_dir, self._egress_proxy_url())
+        return browser_kwargs(browser_profile, self._cache_dir, self._egress_proxy_url(), self._settings)
 
     def page_kwargs(self, browser_profile: BrowserProfileRecord | None) -> PageKwargs:
         """Page/context kwargs, applied at ``browser.new_page`` time."""

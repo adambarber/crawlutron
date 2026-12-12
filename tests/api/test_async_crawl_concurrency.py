@@ -118,7 +118,7 @@ async def test_v1_crawl_async_mode_concurrent_limit(crawl_api, monkeypatch):
     OverlapProbeHandler.reset()
     server = spawn_threaded_server(OverlapProbeHandler)
     slot = RecordingSlot(async_crawl_runner.async_crawl_semaphore())
-    monkeypatch.setattr(async_crawl_runner, "async_crawl_semaphore", lambda: slot)
+    monkeypatch.setattr(async_crawl_runner, "async_crawl_semaphore", lambda _settings=None: slot)
     try:
         payload = make_crawl_payload(f"http://127.0.0.1:{server.server_port}/", async_mode=True)
         submitted = await asyncio.gather(*(accepted_crawl(crawl_api.client, payload) for _ in range(3)))

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from crawlutron.admission.credentials import apply_credentials as apply_credentials
 from crawlutron.config.settings_cache import get_cached_settings
@@ -19,6 +19,9 @@ from crawlutron.transport import cookie_jar
 from crawlutron.transport.cookie_jar import COOKIE_NAMESPACE
 from crawlutron.vocabulary.strategies import HTTP_CFFI_IMPERSONATE
 from safe_url.normalized_url import NormalizedUrl
+
+if TYPE_CHECKING:
+    from crawlutron.config.settings import CrawlerSettings
 
 
 def cookie_namespace_for(profile: RequestProfileRecord) -> str:
@@ -141,6 +144,7 @@ def headers_for_strategy(
     url: NormalizedUrl,
     *,
     profile: RequestProfileRecord | None = None,
+    settings: CrawlerSettings | None = None,
 ) -> dict[str, str]:
     resolved_profile = profile if profile is not None else policy.request_profile
     headers = service_identity_headers()
@@ -161,7 +165,10 @@ def headers_for_strategy(
         )
     if "accept_language" in fp:
         headers["Accept-Language"] = fp["accept_language"]
-    configured_user_agent = get_cached_settings().user_agent
+    # A caller-held settings object is the crawl's own configuration; only a caller
+    # that has none falls back to the process cache.
+    active_settings = settings if settings is not None else get_cached_settings()
+    configured_user_agent = active_settings.user_agent
     if configured_user_agent:
         headers["User-Agent"] = configured_user_agent
     cookie_header = cookie_header_for_url(resolved_profile, url)

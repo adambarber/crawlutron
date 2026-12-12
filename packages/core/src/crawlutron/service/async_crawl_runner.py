@@ -12,7 +12,6 @@ import logging
 import time
 from dataclasses import dataclass
 
-from crawlutron.config.env import get_env_int, in_range
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.delta import DeltaContext
@@ -20,7 +19,7 @@ from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.runtime import process_state
-from crawlutron.runtime.resource_budget import MAX_OPERATOR_CONCURRENCY, derived_webhook_concurrency
+from crawlutron.runtime.resource_budget import webhook_crawl_width
 from crawlutron.service.crawl_executor import execute_crawl
 from crawlutron.service.effects import EffectBounds, EffectContainer
 from crawlutron.service.job_frontier import job_batch_timeout_seconds
@@ -51,53 +50,48 @@ logger = logging.getLogger(__name__)
 # concurrent crawls; loop-bound, rebuilt when the loop changes, width re-read from environ.
 @dataclass(frozen=True)
 class _SemaphoreHolder:
-    """The webhook semaphore and the loop it was built for, as one value."""
+    """The webhook semaphore, the loop it was built for, and the width it bounds."""
 
     semaphore: asyncio.Semaphore
     loop: asyncio.AbstractEventLoop | None
+    width: int
 
 
 _SEMAPHORE_HOLDER: _SemaphoreHolder | None = None
 
 
-def _webhook_crawl_width() -> int:
-    """Background crawl width: the concurrency budget bounded by CPU, or the explicit knob."""
-    explicit = get_env_int(
-        "CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY",
-        0,
-        lo=0,
-        hi=MAX_OPERATOR_CONCURRENCY,
-        validate=in_range(0, MAX_OPERATOR_CONCURRENCY),
-        validate_event="operator_webhook_concurrency_out_of_range",
-    )
-    return explicit or derived_webhook_concurrency(get_cached_settings().global_concurrency)
+def _webhook_crawl_width(crawl_settings: CrawlerSettings | None = None) -> int:
+    """Background crawl width: the knob, else the budget the held settings carry."""
+    held = get_cached_settings() if crawl_settings is None else crawl_settings
+    return webhook_crawl_width(held.global_concurrency)
 
 
-def _build_async_crawl_semaphore() -> asyncio.Semaphore:
+def _build_async_crawl_semaphore(crawl_settings: CrawlerSettings | None = None) -> asyncio.Semaphore:
     """Construct the webhook-crawl semaphore at the configured or derived width.
 
     The width is read on every build (not cached at import) so a reset re-reads
     ``CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY``; mirrors the pooled clients' late-bound ``build``.
     """
-    return asyncio.Semaphore(_webhook_crawl_width())
+    return asyncio.Semaphore(_webhook_crawl_width(crawl_settings))
 
 
-def async_crawl_semaphore() -> asyncio.Semaphore:
+def async_crawl_semaphore(crawl_settings: CrawlerSettings | None = None) -> asyncio.Semaphore:
     """Return the webhook-crawl semaphore bound to the running event loop.
 
     Lazily constructed (no event-loop dependency at import) and rebuilt whenever
-    the running loop is not the one the holder's cached semaphore was built for.
+    the running loop or the caller-held width differs from the holder's.
     """
     global _SEMAPHORE_HOLDER
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
+    width = _webhook_crawl_width(crawl_settings)
     holder = _SEMAPHORE_HOLDER
     # Check-then-set is safe because asyncio is cooperative: one loop per thread
     # runs this to completion between awaits -- nothing can interleave.
-    if holder is None or holder.loop is not loop:
-        holder = _SemaphoreHolder(_build_async_crawl_semaphore(), loop)
+    if holder is None or holder.loop is not loop or holder.width != width:
+        holder = _SemaphoreHolder(_build_async_crawl_semaphore(crawl_settings), loop, width)
         _SEMAPHORE_HOLDER = holder
     return holder.semaphore
 
@@ -172,13 +166,15 @@ class _QueueWaitExceeded(Exception):
     """A queued crawl waited past its bound; the runner records FAILED with this text."""
 
 
-async def _acquire_slot(payload: CrawlRequest) -> asyncio.Semaphore:
+async def acquire_crawl_slot(
+    payload: CrawlRequest, crawl_settings: CrawlerSettings | None = None
+) -> asyncio.Semaphore:
     """Acquire a runner slot, bounded by the crawl's own budget.
 
     A waiter must not wait forever behind another caller's crawl: the bound is what
     this crawl itself may spend, so the queue never owns more time than the work.
     """
-    slot = async_crawl_semaphore()
+    slot = async_crawl_semaphore(crawl_settings)
     wait_bound = job_batch_timeout_seconds(payload)
     try:
         async with asyncio.timeout(wait_bound):
@@ -217,7 +213,7 @@ async def _crawl_under_semaphore(
         _heartbeat_claim(request_id, job_store, claim_token, claim_seconds, stop, abort)
     )
     try:
-        slot = await _acquire_slot(payload)
+        slot = await acquire_crawl_slot(payload, crawl_settings)
         try:
             response_payload = await _crawl_and_build_response(
                 request_id,
@@ -287,7 +283,7 @@ async def _heartbeat_claim(
                 return
 
 
-__all__ = ["run_async_crawl", "async_crawl_semaphore"]
+__all__ = ["run_async_crawl", "async_crawl_semaphore", "acquire_crawl_slot"]
 
 
 async def _crawl_and_build_response(
