@@ -99,6 +99,14 @@ RUN --mount=type=cache,target=/root/.cache/camoufox-mount,sharing=locked \
     test -d /root/.cache/camoufox-mount/camoufox && mkdir -p /camoufox-bundle && \
     cp -a /root/.cache/camoufox-mount/camoufox/. /camoufox-bundle/
 
+# The identity pin: only the font groups a linux identity reads. M/MW/W serve a
+# macOS/Windows fingerprint browser_kwargs never requests, and deleting this RUN
+# restores them. The per-OS fontconfigs stay: camoufox rejects an incomplete tree.
+RUN rm -rf /camoufox-bundle/browsers/official/*/fonts/M \
+           /camoufox-bundle/browsers/official/*/fonts/MW \
+           /camoufox-bundle/browsers/official/*/fonts/W && \
+    du -sh /camoufox-bundle
+
 # ==========================================
 # 3. Shared runtime content (base for both images)
 # ==========================================
