@@ -3,40 +3,134 @@ Copyright (c) 2026 Adam Barber
 
 This project is distributed under the MIT License; see LICENSE.
 
+The workspace's own member distributions (crawlutron, crawlutron-admit,
+crawlutron-api, crawlutron-cli, crawlutron-core, crawlutron-extract,
+crawlutron-mcp, crawlutron-mcp-sdk, crawlutron-rest, crawlutron-safe-url,
+crawlutron-sdk) are first-party: the root project plus the `-e` lines of
+`uv export` (the same set as `[tool.uv.sources]`). Each declares MIT, so all are
+covered by that license.
+
 
 THIRD-PARTY DEPENDENCIES
 ------------------------
 
-crawlutron depends on the packages below, each used unmodified and as a
-declared dependency. None is vendored into this tree. Licenses are taken from
-each distribution's own metadata.
+The packages below are the third-party RUNTIME closure of the workspace -- the
+non-member distributions of `uv export --no-dev --no-hashes --no-emit-project
+--frozen` over uv.lock -- derived, not copied from the dev toolchain. None is
+vendored into this tree; each is installed unmodified from its own
+distribution. Licenses are read from each installed distribution's metadata.
+
+Marker-gated entries are noted where the marker changes what is installed:
+`sys_platform == 'win32'` entries (ansicon, colorama) are lock-only and appear
+in no artifact this project builds; `sys_platform == 'darwin'` entries (cython,
+pyobjc-core, pyobjc-framework-cocoa) are absent from the Linux image. The list
+below is therefore this host's (macOS) install set, 74 third-party
+distributions; the Linux image installs 71.
 
   MIT
-    actionlint-py, basedpyright, brotli, brotli-stubs, camoufox,
-    charset-normalizer, curl_cffi, fastapi, h2, jscpd, mypy, pdfminer.six,
-    pre-commit, pydantic, pytest, pytest-cov, pytest-randomly,
-    pytest-timeout, pytest-xdist, pyyaml, ruff, shellcheck-py, vulture
+    annotated-doc, annotated-types, anyio, blessed, brotli, camoufox,
+    charset-normalizer, curl-cffi, editor, fastapi, h11, h2, hpack, httptools,
+    hyperframe, indexed-zstd, inquirer, language-tags, markdown-it-py, mdurl,
+    pdfminer-six, platformdirs, pydantic, pydantic-core, pyee, pyobjc-core,
+    pyobjc-framework-cocoa, pyyaml, readchar, rich, rich-click, runs,
+    screeninfo, tabulate, typing-inspection, urllib3, uvloop, watchfiles,
+    wcwidth, xmod, zipp
 
   BSD-3-Clause
-    httpx, lxml, mutmut, uvicorn
+    click, httpcore, httpx, idna, lxml, pycparser, python-dotenv, starlette,
+    uvicorn, websockets, zstandard
 
   Apache-2.0
-    coverage, pytest-asyncio, twine, types-lxml, types-PyYAML, types-regex,
-    yoyo-migrations
-
-  Apache-2.0 OR BSD-2-Clause
-    packaging
+    cython, fpgen, importlib-metadata, opentelemetry-api, playwright, requests,
+    ua-parser, ua-parser-builtins, yoyo-migrations
 
   MPL-2.0
-    publicsuffixlist
+    certifi, jinxed, publicsuffixlist
+
+  BSD-2-Clause
+    pygments
+
+  BSD (no clause declared)
+    pysocks, sqlparse
 
   Apache-2.0 AND CNRI-Python
     regex
 
-publicsuffixlist is distributed under the Mozilla Public License 2.0, which is
-weak (file-scope) copyleft: it obliges a party to publish modifications to the
-MPL-covered files under the MPL. crawlutron uses it as an unmodified
-dependency and does not distribute or modify its files, so the obligation does
-not attach to this project. It is recorded here because it is the only direct
-dependency not under a permissive license, and a reader redistributing this
-software should be able to see that without inspecting the dependency tree.
+  Apache-2.0 OR BSD-3-Clause
+    cryptography
+
+  BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+    numpy
+
+  MIT AND PSF-2.0
+    greenlet
+
+  MIT-0
+    cffi
+
+  MPL-2.0 AND (Apache-2.0 OR MIT)
+    orjson
+
+  PSF-2.0
+    typing-extensions
+
+A distribution that prints a full license text instead of an identifier is
+grouped by the identifier that text states. One declaring only "Apache" (or the
+Apache classifier) is grouped under Apache-2.0; one declaring only "BSD" is
+recorded as BSD with no clause asserted. Where a distribution declares neither
+an expression nor a text, its license classifier is the source (here:
+markdown-it-py, mdurl, wcwidth and sqlparse).
+
+ansicon and colorama are win32-only entries of the lock; they appear in no
+artifact this project builds. Neither is installed on this host, so neither
+license can be read from installed metadata here, and neither is guessed.
+
+MPL-2.0 is weak (file-scope) copyleft: a party that distributes modified
+MPL-covered files must publish those modifications under the MPL. The MPL-2.0
+entries above, and orjson (whose expression includes MPL-2.0), are used
+unmodified, as installed dependencies, and this project does not modify or
+relicense their files. They are recorded here because they are the runtime
+dependencies that are not purely permissive, so a reader redistributing this
+software can see that without inspecting the dependency tree.
+
+
+BINARY BUNDLES AND CONTAINER CONTENT
+------------------------------------
+
+The service image ships more than Python packages. Each item below keeps its own
+license; this section records what is bundled and where it comes from.
+
+Camoufox browser binary
+  The image downloads the Camoufox build of Mozilla Firefox, pinned to
+  v158.0.1-beta.41 (sha256 3f2eb1d0451fa58e45e43e55f5e6181565069791ae60c0574f0ceb1f01341c33)
+  by `scripts/camoufox_offline_fetch.py`, fetched in `apps/service/Dockerfile`
+  lines 63-99 and copied into the runtime image at line 176. The browser is
+  distributed under the Mozilla Public License 2.0 (MPL-2.0); the license and
+  notices for its bundled components ship inside the downloaded archive. The
+  camoufox Python wrapper is a separate MIT-licensed package (listed above).
+
+fpgen model data
+  `apps/service/Dockerfile` lines 178-180 bake the pinned fpgen model
+  (model-2/2026, sha256 6530b8322cdaa4ec042921c8d9a0369a0e6e0269ba636c01a7203e4a2f109936)
+  into the venv. It is a release asset of the fpgen project
+  (scrapfly/fingerprint-generator), whose published distribution is
+  Apache-2.0 (listed above). The model archive carries no separate license
+  metadata readable on this host, so none is asserted beyond the project's.
+
+Native code inside wheels
+  Several runtime wheels embed compiled native code and the libraries it links:
+  numpy (BLAS/LAPACK and other bundled code), cryptography (OpenSSL), curl-cffi
+  (libcurl), lxml (libxml2 and libxslt), pyyaml (libyaml), pydantic-core,
+  watchfiles and orjson (Rust), greenlet, httptools, uvloop, brotli, zstandard,
+  indexed-zstd and cffi. Each distribution's own license files cover its code
+  and what it bundles; the compound expressions above are its metadata's own
+  declaration.
+
+Container system packages
+  The runtime stage installs pinned Debian bookworm packages -- the GTK, X11,
+  GLib and ALSA shared libraries, fonts-liberation, fonts-noto-core,
+  ca-certificates, curl, libstdc++ and others -- at `apps/service/Dockerfile`
+  lines 140-156, on the python:3.12-slim-bookworm base pinned by digest at line
+  19. They are unmodified Debian packages and keep their own licenses; the
+  authoritative text for each is its copyright file under /usr/share/doc in
+  the image.
