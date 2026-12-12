@@ -95,6 +95,7 @@ async def test_a_deadline_expiry_releases_the_stream_without_joining_it(stub_bui
     finally:
         gate.set()
         await asyncio.sleep(0)
+    assert session.response.closed, "the release path still closes the stream"
     assert not guard.expired(), "the hang guard fired: the deadline joined the producer"
 
 
