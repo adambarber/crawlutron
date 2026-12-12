@@ -34,6 +34,7 @@ from tests.invariants._route_layer_helpers import (
     _offender_module,
     _route_carries_refusing_guard,
     _route_is_governed,
+    _route_meter_only,
 )
 
 #: Why an anonymous row's claim can be contradicted by the app it describes.
@@ -59,6 +60,23 @@ def _guarded_keys() -> set[tuple[str, str]]:
 def _refusing_guarded_keys() -> set[tuple[str, str]]:
     """The (method, path) pairs a guard that refuses anonymous callers protects."""
     return _keys_where(_route_carries_refusing_guard)
+
+
+def _meter_only_keys() -> set[tuple[str, str]]:
+    """The (method, path) pairs a meter-only guard sits in front of, read off the routers."""
+    return _keys_where(_route_meter_only)
+
+
+def _head_folded(keys: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Starlette derives HEAD from every GET route, so the tables declare only GET."""
+    return keys - {("head", path) for _, path in keys} | {
+        ("get", path) for method, path in keys if method == "head"
+    }
+
+
+def _anonymous_overlap_offenders(rows: Sequence[ExemptRow]) -> set[tuple[str, str]]:
+    """Anonymous rows a credential-refusing guard also protects: one door cannot be both."""
+    return {(row.method, row.path) for row in rows} & _refusing_guarded_keys()
 
 
 def _anonymous_claim_offenders(rows: Sequence[ExemptRow]) -> list[tuple[tuple[str, str], str]]:
@@ -211,10 +229,7 @@ def test_every_served_route_is_guarded_or_exempt():
     anonymous = {(row.method, row.path) for row in ANONYMOUS_METERED}
     refused = {(row.method, row.path) for row in HANDLER_REFUSAL_ROUTES}
     # Starlette derives HEAD from every GET route, so HEAD mirrors GET here.
-    raw = _served_routes()
-    served = raw - {("head", path) for _, path in raw} | {
-        ("get", path) for method, path in raw if method == "head"
-    }
+    served = _head_folded(_served_routes())
     ungoverned = []
     for method, path in sorted(served - guarded - exempt - anonymous - refused):
         for route in _routes_with_key((method, path)):
@@ -230,8 +245,8 @@ def test_anonymous_ratchet_never_increases():
     """The pinned literal moves only in the commit that earns it -- a scope-completion move authorized in the
     commit body, not a budget raise.
     """
-    assert len(ANONYMOUS_METERED) == 24, (
-        "ANONYMOUS_METERED is pinned at 24; adding a row demands the metering "
+    assert len(ANONYMOUS_METERED) == 25, (
+        "ANONYMOUS_METERED is pinned at 25; adding a row demands the metering "
         "landed in the same commit and this literal lowered/raised deliberately"
     )
 
@@ -259,6 +274,10 @@ async def test_a_meter_only_door_is_anonymous_in_both_halves(async_client: Async
     """The meter gate refuses nobody, so it contradicts no anonymous claim and answers 200."""
     metered = ExemptRow("get", "/metrics", "the meter-gated door, planted to prove the refusal half")
     assert _anonymous_claim_offenders((metered,)) == []
+    assert _anonymous_overlap_offenders((metered,)) == set()
+    assert ("get", "/metrics") in _guarded_keys() - _refusing_guarded_keys(), (
+        "the narrowing is load-bearing only while the meter read still counts as governed"
+    )
     assert await _anonymous_refusals(async_client, (("get", "/metrics"),)) == []
 
 
@@ -269,6 +288,7 @@ async def test_an_anonymous_row_on_a_refusing_door_reds_the_walk_and_the_live_ca
     claim = ExemptRow("get", "/v1/keys", "an admin-guarded door planted to prove the claim walk")
     key = ("get", "/v1/keys")
     assert _anonymous_claim_offenders((claim,)) == [(key, _BEHIND_REFUSING_GUARD)]
+    assert _anonymous_overlap_offenders((claim,)) == {key}
     assert await _anonymous_refusals(async_client, (key,)) == [
         (key, "refused the credential-free caller (401)")
     ]
@@ -321,17 +341,31 @@ async def test_a_5xx_door_is_broken_never_anonymous():
 
 async def test_every_declared_anonymous_door_answers_an_anonymous_caller(async_client: AsyncClient):
     """A row is a product promise the router and the wire can both contradict (#1857)."""
+    assert not _anonymous_overlap_offenders(ANONYMOUS_METERED), (
+        "an anonymous row sits behind a credential-refusing guard: a door cannot both "
+        "answer anonymous callers and refuse them"
+    )
     assert _anonymous_claim_offenders(ANONYMOUS_METERED) == [], (
         "an anonymous row names a door the router does not serve or a refusing guard "
         "now protects: the live 404/405 walk below cannot see a renamed route"
     )
-    declared = {(row.method, row.path) for row in ANONYMOUS_METERED}
-    assert not declared & _guarded_keys(), (
-        "an anonymous row sits behind a layer-governed door: a guard that resolves the "
-        "anonymous identity governs nothing, so the row and the walk disagree"
-    )
     columns = tuple((row.method, row.path) for row in ANONYMOUS_METERED)
     assert await _anonymous_refusals(async_client, columns) == []
+
+
+def test_every_meter_only_guarded_route_is_declared_anonymous():
+    """A meter-only guard refuses nobody, so every door behind one answers anonymous callers.
+
+    An undeclared one is the vocabulary gap a new meter-only guard would reopen.
+    """
+    declared = {(row.method, row.path) for row in ANONYMOUS_METERED}
+    refused = {(row.method, row.path) for row in HANDLER_REFUSAL_ROUTES}
+    undeclared = _head_folded(_meter_only_keys()) - declared - refused
+    assert not undeclared, (
+        "a meter-only guard never refuses, so its door answers anonymously: declare it in "
+        "ANONYMOUS_METERED (or HANDLER_REFUSAL_ROUTES when the handler refuses): "
+        + ", ".join(f"{method.upper()} {path}" for method, path in sorted(undeclared))
+    )
 
 
 def _routes_with_key(key: tuple[str, str]) -> list[str]:
@@ -417,8 +451,10 @@ async def test_non_exempt_served_route_refuses_anonymous_callers():
 
 
 async def test_boot_refuses_an_operator_condition_on_the_metrics_door(monkeypatch):
-    """The soft operator gate refuses a credential-free caller, so naming it is
-    no exemption: `/metrics` declares no row and planting one refuses boot."""
+    """The soft operator gate refuses no credential-free caller: it meters a guess.
+
+    Naming it as a condition narrows nothing, so planting the row refuses boot.
+    """
     row = ExemptRow(
         "get",
         "/metrics:operator_guard",

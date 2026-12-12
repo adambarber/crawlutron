@@ -130,9 +130,14 @@ def _reads_the_caller(route: APIRoute) -> bool:
     return False
 
 
+def _route_meter_only(route: APIRoute) -> bool:
+    """Whether a meter-only guard is mounted: it records a verdict and refuses nobody."""
+    return bool(_guard_names(route) & METER_ONLY_GUARDS)
+
+
 def _route_meter_read(route: APIRoute) -> bool:
     """The meter-only gate governs only where the handler acts on the verdict it recorded."""
-    return bool(_guard_names(route) & METER_ONLY_GUARDS) and _reads_the_caller(route)
+    return _route_meter_only(route) and _reads_the_caller(route)
 
 
 def _route_is_governed(route: APIRoute) -> bool:
