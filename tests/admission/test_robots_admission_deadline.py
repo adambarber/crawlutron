@@ -35,7 +35,7 @@ async def test_one_slow_origin_keeps_the_completed_decisions():
     urls = [canonical(f"http://fast{i}.example/") for i in range(49)] + [canonical("http://slow.example/")]
 
     async def allows(url):
-        if url.raw.startswith("http://slow.example"):
+        if url.host == "slow.example":
             # A genuinely-blocking check (not asyncio.sleep, which the suite
             # zeroes out by default): it is still pending when the deadline fires.
             await asyncio.Event().wait()
