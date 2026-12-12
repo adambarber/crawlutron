@@ -7,6 +7,7 @@ from pathlib import Path
 from tests._walk_primitives import import_roots, package_roots, trees_under
 from tests._walk_trees import app_trees
 from tests.invariants._cache_walk_probe import assert_repeat_call_skips_the_walk
+from tests.invariants._doc_symbols import _app_symbol_definitions
 from tests.trees import test_tree_module_names as _test_tree_module_names
 
 
@@ -35,3 +36,10 @@ def test_trees_under_walks_a_fresh_directory_once(tmp_path: Path) -> None:
 def test_tree_module_names_is_memoized_without_clearing_the_cache():
     """The test-tree name set is one object for the whole process."""
     assert _test_tree_module_names() is _test_tree_module_names()
+
+
+def test_app_symbol_definitions_is_memoized():
+    """The ~200-module symbol walk runs once: a repeat ask is the same full mapping."""
+    definitions = _app_symbol_definitions()
+    assert _app_symbol_definitions() is definitions
+    assert definitions["CrawlerSettings"] == frozenset({"packages/core/src/crawlutron/config/settings.py"})

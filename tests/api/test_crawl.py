@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from lxml import html as lxml_html
 
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.json_value import JsonValue
@@ -310,10 +311,12 @@ class TestShadowDomApi(_AsgiEndpointTests):
             # The verdict, not a blind index: a launch that died names its
             # classification here instead of leaving an empty list to explode.
             assert status_for_classification(str(result["classification"])) == "success", result
-            # After flattening, the shadow-root anchor is in the HTML and extracted.
-            rendered = str(result.get("html") or "")
-            assert "Shadow Link" in rendered
-            assert "/shadow-link" in rendered
+            # The fixture also carries both strings inside a <script>, so only the
+            # parsed structure can tell flattening from no flattening.
+            tree = lxml_html.fromstring(str(result.get("html") or ""))
+            anchors = tree.xpath('//*[@id="host"]//a[@href="/shadow-link"]')
+            assert anchors, "the shadow anchor was not flattened into its host's light DOM"
+            assert anchors[0].text_content() == "Shadow Link"
         finally:
             await close_browser_pool()
 
