@@ -5,12 +5,44 @@ hand-rolled copy and ContentCache's bare ``path.write_text``.
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import os
+import tempfile
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
-from crawlutron.safety.atomic_write import atomic_write_text
+from crawlutron.safety.atomic_write import AtomicWriteContended, atomic_write_text
+
+
+class _TempFdWatch:
+    """Record every mkstemp descriptor; optionally refuse the first temp-lock attempt."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, contend: bool) -> None:
+        self.fds: list[int] = []
+        self.paths: list[str] = []
+        self._refuse_next = contend
+        real_mkstemp = tempfile.mkstemp
+        real_flock = fcntl.flock
+
+        def _recording_mkstemp(
+            suffix: str = "", prefix: str = "", dir: str | None = None, text: bool = False
+        ) -> tuple[int, str]:
+            fd, path = real_mkstemp(suffix=suffix, prefix=prefix, dir=dir, text=text)
+            self.fds.append(fd)
+            self.paths.append(path)
+            return fd, path
+
+        def _flock_or_refuse(fd: int, operation: int) -> None:
+            if self._refuse_next:
+                self._refuse_next = False
+                raise BlockingIOError(errno.EWOULDBLOCK, "planted contention")
+            real_flock(fd, operation)
+
+        monkeypatch.setattr(tempfile, "mkstemp", _recording_mkstemp)
+        monkeypatch.setattr(fcntl, "flock", _flock_or_refuse)
 
 
 def _counting_fsync(real_fsync, calls: list[int]):
@@ -78,3 +110,43 @@ class TestAtomicWrite:
         atomic_write_text(tmp_path / "a.json", "x", durable=False)
         assert (tmp_path / "a.json").read_text() == "x"
         assert calls == [], f"a best-effort write must not fsync, got {len(calls)}"
+
+
+def test_a_contended_temp_lock_refuses_typed_and_closes_the_fd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the raw-fd mutant: contention is a typed refusal and the temp fd is closed."""
+    watch = _TempFdWatch(monkeypatch, contend=True)
+    with pytest.raises(AtomicWriteContended) as raised:
+        atomic_write_text(tmp_path / "a.json", "x")
+    assert len(watch.fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(watch.fds[0])
+    assert not os.path.exists(watch.paths[0]), "the contended write left its temp file"
+    assert str(tmp_path / "a.json") in str(raised.value)
+
+
+def test_an_uncontended_write_closes_the_temp_fd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The quiet row: a normal write closes its temp fd and lands the content."""
+    watch = _TempFdWatch(monkeypatch, contend=False)
+    atomic_write_text(tmp_path / "a.json", "x")
+    with pytest.raises(OSError):
+        os.fstat(watch.fds[0])
+
+
+def test_a_failed_file_object_handover_still_closes_the_temp_fd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the fdopen-window mutant: the raw descriptor closes even when the file object never exists."""
+    watch = _TempFdWatch(monkeypatch, contend=False)
+
+    def _raising_fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        raise OSError("denied")
+
+    monkeypatch.setattr(os, "fdopen", _raising_fdopen)
+    with pytest.raises(OSError):
+        atomic_write_text(tmp_path / "a.json", "x")
+    assert len(watch.fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(watch.fds[0])
+    assert not os.path.exists(watch.paths[0])

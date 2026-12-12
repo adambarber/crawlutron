@@ -12,6 +12,10 @@ import tempfile
 from pathlib import Path
 
 
+class AtomicWriteContended(OSError):
+    """The temp file's advisory lock is held: another writer owns this path right now."""
+
+
 def atomic_write_text(path: str | Path, data: str, *, encoding: str = "utf-8", durable: bool = True) -> None:
     """Write ``data`` to ``path`` atomically (temp + fsync + replace); ``durable=False``
     skips the fsyncs for best-effort stores (caches, exports): the replace can be lost
@@ -24,10 +28,15 @@ def atomic_write_text(path: str | Path, data: str, *, encoding: str = "utf-8", d
     directory = str(parent) or "."
     fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=f".{target.name}.", suffix=".tmp")
     try:
-        # Hold an advisory lock on the temp file so a concurrent sweep can tell
-        # a live write from a SIGKILL orphan (age alone is not ownership).
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with os.fdopen(fd, "w", encoding=encoding) as fh:
+        fh = os.fdopen(fd, "w", encoding=encoding)
+        fd = -1  # the file object owns the descriptor from here on
+        with fh:
+            # Hold an advisory lock on the temp file so a concurrent sweep can tell
+            # a live write from a SIGKILL orphan (age alone is not ownership).
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise AtomicWriteContended(f"atomic write contended for {target}") from exc
             fh.write(data)
             fh.flush()
             if durable:
@@ -41,6 +50,9 @@ def atomic_write_text(path: str | Path, data: str, *, encoding: str = "utf-8", d
         except OSError:
             pass
         raise
+    finally:
+        if fd != -1:
+            os.close(fd)
 
 
 def _fsync_parent(parent: Path) -> None:
