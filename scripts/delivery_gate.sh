@@ -210,9 +210,35 @@ def local_heads() -> dict[str, str]:
 
 
 def checked_out_branches() -> set[str]:
-    """Branches a worktree holds: a live writer's workspace always holds its branch."""
-    rows = sh("git", "worktree", "list", "--porcelain").splitlines()
-    return {row.removeprefix("branch refs/heads/") for row in rows if row.startswith("branch refs/heads/")}
+    """Branches a worktree holds: attached ones, plus the branch a detached rebase rewrites."""
+    held: set[str] = set()
+    detached: list[str] = []
+    path = ""
+    for row in sh("git", "worktree", "list", "--porcelain").splitlines():
+        if row.startswith("worktree "):
+            path = row.removeprefix("worktree ")
+        elif row.startswith("branch refs/heads/"):
+            held.add(row.removeprefix("branch refs/heads/"))
+        elif row == "detached":
+            detached.append(path)
+    for worktree in detached:
+        held |= rebase_head(worktree)
+    return held
+
+
+def rebase_head(worktree: str) -> set[str]:
+    """The branch a rebasing worktree is rewriting: a rebase detaches HEAD from it."""
+    names: set[str] = set()
+    for state in ("rebase-merge", "rebase-apply"):
+        recorded = sh("git", "-C", worktree, "rev-parse", "--git-path", f"{state}/head-name")
+        candidate = recorded if os.path.isabs(recorded) else os.path.join(worktree, recorded)
+        if not os.path.isfile(candidate):
+            continue
+        with open(candidate, encoding="utf-8") as handle:
+            name = handle.read().strip()
+        if name.startswith("refs/heads/"):
+            names.add(name.removeprefix("refs/heads/"))
+    return names
 
 
 def local_cap() -> int:

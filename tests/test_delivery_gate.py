@@ -162,6 +162,24 @@ def _projecting_gh(root: Path, rows: list[dict[str, object]]) -> str:
     return str(bindir)
 
 
+def _diagnostic_git_shim(root: Path, payload: list[dict[str, object]]) -> str:
+    """A PATH whose gh answers the sweep and whose git fails merge-base with a diagnostic."""
+    bindir = Path(two_sweep_shim(root, payload, [row for row in payload if row["state"] == "OPEN"]))
+    git = bindir / "git"
+    git.unlink()
+    git.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "merge-base" ]; then\n'
+        "  printf '%s\\n' 'fatal: planted merge-base diagnostic' >&2\n"
+        "  exit 1\n"
+        "fi\n"
+        f'exec {require_executable("git")} "$@"\n',
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    return str(bindir)
+
+
 def test_the_history_sweep_requests_the_merge_commit(tmp_path: Path) -> None:
     """Mutant: a history sweep that never asks for mergeCommit cannot verify a landing."""
     repo = pushed_repo(tmp_path, [], seed=OWNER)
@@ -213,8 +231,8 @@ def test_a_diverged_tip_matched_to_a_landed_pr_is_squash_diverged(tmp_path: Path
 
 
 def test_a_merged_pr_at_the_exact_tip_is_squash_landed(tmp_path: Path) -> None:
-    """Mutant: dropping tip equality calls a branch whose exact head merged lost work."""
-    repo, anchor = _anchored(tmp_path)
+    """Mutant: dropping tip equality or the headRefOid field calls an exact-head merge lost."""
+    repo = pushed_repo(tmp_path, [], seed=OWNER)
     _local_branch(repo, "work/exact")
     squash = _land(repo, "work/exact")
     _git(repo, "checkout", "-q", "work/exact")
@@ -223,8 +241,8 @@ def test_a_merged_pr_at_the_exact_tip_is_squash_landed(tmp_path: Path) -> None:
     _git(repo, *OWNER, "commit", "-q", "-m", "tip after the merge commit")
     tip = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "main")
-    landed = {**_merged(61, "work/exact", squash), "headRefOid": tip}
-    completed = delivery_gate(repo, [anchor, landed])
+    shim = _projecting_gh(tmp_path, [{**_merged(61, "work/exact", squash), "headRefOid": tip}])
+    completed = run_gate(DELIVERY_GATE, cwd=repo, PATH=shim)
     assert completed.returncode == 0, completed.stdout
     assert "SQUASH-LANDED work/exact" in completed.stdout, completed.stdout
     assert "SQUASH-DIVERGED" not in completed.stdout, completed.stdout
@@ -249,6 +267,17 @@ def test_a_merge_tree_object_error_is_a_door_error_not_a_verdict(tmp_path: Path)
     tree = _git(repo, "rev-parse", "work/corrupt^{tree}")
     (repo / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
     completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 2, completed.stdout
+    assert "gh-unavailable" in completed.stdout, completed.stdout
+    assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
+
+
+def test_a_git_disagreement_with_a_diagnostic_is_a_door_error(tmp_path: Path) -> None:
+    """Mutant: exit 1 carrying stderr read as 'not an ancestor' hides a broken git door."""
+    repo, anchor = _anchored(tmp_path)
+    _local_branch(repo, "work/unreadable")
+    shim = _diagnostic_git_shim(tmp_path, [anchor])
+    completed = run_gate(DELIVERY_GATE, cwd=repo, PATH=shim)
     assert completed.returncode == 2, completed.stdout
     assert "gh-unavailable" in completed.stdout, completed.stdout
     assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
@@ -296,6 +325,21 @@ def test_a_live_writer_branch_is_in_flight_not_orphaned(tmp_path: Path) -> None:
     assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
 
 
+def test_a_rebasing_worktree_branch_is_in_flight_not_orphaned(tmp_path: Path) -> None:
+    """Mutant: a detached rebase HEAD hides the branch its writer is rewriting."""
+    repo, anchor = _anchored(tmp_path)
+    _local_branch(repo, "work/rebasing", commits=2)
+    _held(repo, "work/rebasing")
+    _git(repo, "checkout", "-q", "--detach")
+    state = repo / ".git" / "rebase-merge"
+    state.mkdir()
+    (state / "head-name").write_text("refs/heads/work/rebasing\n", encoding="utf-8")
+    completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 0, completed.stdout
+    assert "IN-FLIGHT-LOCAL work/rebasing" in completed.stdout, completed.stdout
+    assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
+
+
 def test_local_only_branches_at_the_cap_stay_quiet(tmp_path: Path) -> None:
     """Mutant: a cap compared with >= reds the allowed steady state of two branches."""
     repo, anchor = _anchored(tmp_path)
@@ -306,12 +350,12 @@ def test_local_only_branches_at_the_cap_stay_quiet(tmp_path: Path) -> None:
 
 
 def test_local_only_branches_over_the_cap_warn_and_name_the_branches(tmp_path: Path) -> None:
-    """Mutant: a cap default of 999, or a dropped warning line, hides the pile-up."""
+    """Mutant: a cap default of 999, a dropped warning line, or a lost prefix hides the pile-up."""
     repo, anchor = _anchored(tmp_path)
     landed = [_landed_local(repo, f"work/pile{index}", 20 + index) for index in range(3)]
     completed = delivery_gate(repo, [anchor, *landed])
     assert completed.returncode == 0, completed.stdout
-    assert "LOCAL-ONLY 3" in completed.stdout, completed.stdout
+    assert "delivery-gate: WARNING LOCAL-ONLY 3 local work branches exceed the cap 2:" in completed.stdout
     for name in ("work/pile0", "work/pile1", "work/pile2"):
         assert name in completed.stdout, completed.stdout
 
