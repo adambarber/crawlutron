@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import tracemalloc
 import zlib
+
+import pytest
 
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.limits import RICH_TEXT_FLOOR
+from crawlutron_extract.pdf_inflate import PdfInflatedRefused, inflate_bounded
 
 
 def _stream(body: str) -> bytes:
@@ -139,6 +143,68 @@ def test_pdf_cumulative_inflated_cap_refuses():
     assert result.quality == Quality.FAILED
     assert result.text == ""
     assert "pdf_inflated_exceeds_cumulative_cap" in result.flags
+
+
+def test_pdf_inflate_peak_stays_within_the_cap():
+    """The refusal's allocation is bounded by the cap, not by the whole expansion.
+
+    tracemalloc perturbs what it measures, but here the strict reading is the intent:
+    the defect IS the peak, so the row asserts peak <= cap + one fixed overhead.
+    """
+    cap = 4 * 1024 * 1024
+    limits = ExtractLimits(max_pdf_inflated_bytes=cap)
+    budget = {"used": 0}
+    bomb = zlib.compress(b"\x00" * 20_000_000, 9)
+    tracemalloc.start()
+    try:
+        with pytest.raises(PdfInflatedRefused):
+            inflate_bounded(bomb, limits, budget)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak <= cap + 512 * 1024, peak
+    assert budget["used"] == 0
+
+
+def test_pdf_inflate_at_the_exact_cap_is_kept():
+    """Quiet boundary: output exactly at the budget returns and consumes it all."""
+    budget = {"used": 0}
+    limits = ExtractLimits(max_pdf_inflated_bytes=100)
+    assert inflate_bounded(zlib.compress(b"x" * 100), limits, budget) == "x" * 100
+    assert budget["used"] == 100
+
+
+def test_pdf_inflate_one_byte_over_the_cap_refuses_with_no_partial_charge():
+    """The refusal boundary is exact and leaves the budget untouched."""
+    budget = {"used": 0}
+    limits = ExtractLimits(max_pdf_inflated_bytes=100)
+    with pytest.raises(PdfInflatedRefused):
+        inflate_bounded(zlib.compress(b"x" * 101), limits, budget)
+    assert budget["used"] == 0
+
+
+def test_pdf_inflate_counts_the_cumulative_budget():
+    """A second stream sees only what the first left of the cap."""
+    budget = {"used": 90}
+    limits = ExtractLimits(max_pdf_inflated_bytes=100)
+    assert inflate_bounded(zlib.compress(b"y" * 10), limits, budget) == "y" * 10
+    with pytest.raises(PdfInflatedRefused):
+        inflate_bounded(zlib.compress(b"z"), limits, budget)
+    assert budget["used"] == 100
+
+
+def test_pdf_inflate_of_a_truncated_stream_keeps_what_was_produced():
+    """A truncated zlib stream is not an error: the produced prefix survives."""
+    budget = {"used": 0}
+    assert inflate_bounded(zlib.compress(b"hello world")[:-2], ExtractLimits(), budget) == "hello world"
+    assert budget["used"] == len(b"hello world")
+
+
+def test_pdf_inflate_of_a_non_zlib_body_falls_back_to_raw_text():
+    """A body zlib refuses decodes as raw text and charges no budget."""
+    budget = {"used": 0}
+    assert inflate_bounded(b"plain text", ExtractLimits(), budget) == "plain text"
+    assert budget["used"] == 0
 
 
 def test_oversized_pdf_text_is_capped_and_flagged():

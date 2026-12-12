@@ -6,6 +6,14 @@ from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import mask_urls_for_display
 
+#: URL-named attributes the package reads as carriers: href (links, meta, schema
+#: LINK), src (markdown images, frames), action (forms).
+URL_ATTRIBUTES = frozenset({"href", "src", "action"})
+
+#: Document-valued attributes: srcdoc carries a sub-document, not a URL, so it is
+#: masked like frame src (URL spans only) and never URL-encoded.
+DOCUMENT_ATTRIBUTES = frozenset({"srcdoc"})
+
 
 def _encode_controls(text: str) -> str:
     """Percent-encode C0/DEL so an attribute value cannot break a markdown line."""

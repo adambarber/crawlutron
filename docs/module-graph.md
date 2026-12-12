@@ -1440,6 +1440,7 @@ graph LR
     html_links --> _html_common
     html_links --> limits
     html_links --> url_carrier
+    html_meta --> _html_common
     html_meta --> json_door
     html_meta --> secret_name_opinion
     html_meta --> url_redaction
@@ -1461,15 +1462,20 @@ graph LR
     office --> limits
     office --> safe_regex
     pagination --> _html_common
+    pdf_inflate --> limits
     pdf_pass --> limits
+    pdf_pass --> pdf_inflate
     pdf_pass --> pdfminer
     pdf_pass --> safe_regex
+    schema --> _html_common
     schema --> css_match
     schema --> css_select
     schema --> html_dom
     schema --> html_text
     schema --> limits
     schema --> crawlutron_extract_models
+    schema --> url_carrier
+    schema --> url_redaction
     sitemap --> _html_common
     sitemap --> limits
     sitemap --> text_format

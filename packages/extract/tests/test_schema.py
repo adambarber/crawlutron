@@ -5,6 +5,10 @@ CSS-selector based fields over a bounded DOM, with record containers.
 
 from __future__ import annotations
 
+from html import escape
+
+import pytest
+
 from crawlutron_extract import ExtractLimits, Quality, extract_records
 from crawlutron_extract.models import Extraction
 from crawlutron_extract.schema import FieldKind, FieldSpec, Schema
@@ -103,11 +107,76 @@ def test_schema_link_refused():
     assert result.records == ()
 
 
+def test_schema_link_absolute_href_needs_no_base():
+    """The door admits an absolute href even when the document has no base URL."""
+    html = b'<div class="record"><a class="link" href="https://e.test/page">Link</a></div>'
+    result = _extract_schema(html, ".record", _f("link", ".link", kind=FieldKind.LINK))
+    assert result.records == ({"link": "https://e.test/page"},)
+
+
 def test_schema_attr_extraction():
     """ATTR kind extracts an attribute value."""
     html = b'<div class="record"><img class="img" src="image.png" alt="Image"></div>'
     result = _extract_schema(html, ".record", _f("src", ".img", kind=FieldKind.ATTR, attribute="src"))
     assert result.records == ({"src": "image.png"},)
+
+
+def test_schema_attr_of_a_url_named_attribute_is_masked():
+    """ATTR is a caller-visible sink: a credential-bearing href arrives masked (#920)."""
+    html = b'<div class="record"><a class="a" href="https://e.test/x?token=TOK#frag">l</a></div>'
+    result = _extract_schema(html, ".record", _f("h", ".a", kind=FieldKind.ATTR, attribute="href"))
+    assert result.records == ({"h": "https://e.test/x?token=[REDACTED]#frag"},)
+
+
+@pytest.mark.parametrize(("tag", "attribute"), [("a", "href"), ("div", "srcdoc")])
+def test_schema_attr_of_an_absent_carrier_attribute_is_omitted(tag: str, attribute: str):
+    """The None return precedes every vocabulary door: an absent carrier is omitted (#920)."""
+    html = f'<div class="record"><{tag} class="a">l</{tag}></div>'
+    result = _extract_schema(html, ".record", _f("h", ".a", kind=FieldKind.ATTR, attribute=attribute))
+    assert result.records == ()
+
+
+@pytest.mark.parametrize(
+    ("tag", "attribute"),
+    [("a", "href"), ("img", "src"), ("form", "action")],
+)
+def test_schema_attr_of_every_url_carrier_attribute_is_masked(tag: str, attribute: str):
+    """The vocabulary is the carriers' own: each URL-named attribute takes the mask door."""
+    html = f'<div class="record"><{tag} class="t" {attribute}="https://e.test/x?token=TOK"></{tag}></div>'
+    result = _extract_schema(html, ".record", _f("v", ".t", kind=FieldKind.ATTR, attribute=attribute))
+    assert result.records == ({"v": "https://e.test/x?token=[REDACTED]"},)
+
+
+@pytest.mark.parametrize("tag", ["div", "iframe"])
+def test_schema_attr_of_a_document_valued_attribute_keeps_its_bytes(tag: str):
+    """srcdoc is a document, not a URL: its spans mask, its bytes never URL-encode (#920)."""
+    document = "<p>line one</p>\n<a href='https://e.test/x?token=TOK'>l</a>"
+    html = f'<div class="record"><{tag} class="f" srcdoc="{escape(document, quote=True)}"></{tag}></div>'
+    result = _extract_schema(html, ".record", _f("d", ".f", kind=FieldKind.ATTR, attribute="srcdoc"))
+    assert result.records == ({"d": "<p>line one</p>\n<a href='https://e.test/x?token=[REDACTED]'>l</a>"},)
+
+
+def test_schema_attr_of_a_non_url_attribute_stays_raw():
+    """Quiet row: the URL vocabulary is exact, so a plain attribute keeps its bytes."""
+    html = b'<div class="record"><span class="s" data-id="node-7">x</span></div>'
+    result = _extract_schema(html, ".record", _f("d", ".s", kind=FieldKind.ATTR, attribute="data-id"))
+    assert result.records == ({"d": "node-7"},)
+
+
+def test_schema_attr_of_a_benign_url_keeps_its_value():
+    """Quiet row: masking rewrites only secret pairs, so a benign URL is unchanged."""
+    html = b'<div class="record"><a class="a" href="https://e.test/x?zipcode=90210#top">l</a></div>'
+    result = _extract_schema(html, ".record", _f("h", ".a", kind=FieldKind.ATTR, attribute="href"))
+    assert result.records == ({"h": "https://e.test/x?zipcode=90210#top"},)
+
+
+def test_schema_link_carries_a_masked_url():
+    """The LINK carrier is caller-visible too: a credential-bearing href is masked (#920)."""
+    html = b'<div class="record"><a class="link" href="https://e.test/x?token=TOK">l</a></div>'
+    result = _extract_schema(
+        html, ".record", _f("link", ".link", kind=FieldKind.LINK, attribute="href"), url="https://e.test/"
+    )
+    assert result.records == ({"link": "https://e.test/x?token=[REDACTED]"},)
 
 
 def test_schema_invalid_selector():

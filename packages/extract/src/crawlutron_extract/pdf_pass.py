@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import io
 import math
-import zlib
 from itertools import islice
 
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar
 
 from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
+from crawlutron_extract.pdf_inflate import PdfInflatedRefused, inflate_bounded
 from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
@@ -51,12 +51,6 @@ _PAGE_CAP_FLAG = "pdf_pages_capped"
 _PAGE_CHARS_CAP_FLAG = "pdf_page_chars_capped"
 
 
-#: Raised internally when a PDF stream breaches the cumulative inflated cap;
-#: extract_pdf converts it to a refused result with a named flag.
-class _PdfInflatedRefused(Exception):
-    """Internal signal: a PDF stream exceeded its inflated-byte cap."""
-
-
 #: Vertical proximity tolerance (in points) for grouping chars into one row.
 _ROW_Y_TOLERANCE = 3.0
 
@@ -82,7 +76,7 @@ def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str],
         flags.append(_PAGE_CAP_FLAG)
     for m in streams[: limits.max_pdf_pages]:
         body = m.group(1)
-        decompressed = _inflate(body, limits, budget)
+        decompressed = inflate_bounded(body, limits, budget)
         if decompressed is None:
             continue
         pages.append(_text_from_stream(decompressed))
@@ -90,7 +84,7 @@ def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str],
 
 
 def _tier1_extract(content: bytes, limits, flags: list[str]) -> tuple[list[str], bool]:
-    """Tier-1 PDF text sweep; returns (pages, truncated). May raise _PdfInflatedRefused."""
+    """Tier-1 PDF text sweep; returns (pages, truncated). May raise PdfInflatedRefused."""
     return _sweep_streams(content, limits, flags)
 
 
@@ -130,7 +124,7 @@ def extract_pdf(content: bytes, limits) -> dict:
     flags: list[str] = []
     try:
         text, quality, flags, truncated = _pdf_tier1(content, limits)
-    except _PdfInflatedRefused as refusal:
+    except PdfInflatedRefused as refusal:
         return base_result() | {
             "text": "",
             "markdown": "",
@@ -165,29 +159,6 @@ def _pdf_tier1(content: bytes, limits) -> tuple[str, str, list[str], bool]:
     pages, truncated = _sweep_streams(content, limits, flags)
     text, quality, capped = _assemble(pages, limits, flags, truncated=truncated)
     return text, quality, flags, truncated or capped
-
-
-def _inflate(body: bytes, limits, budget: dict[str, int]) -> str | None:
-    """zlib-decompress a stream body, bounded by max_length and the cumulative cap.
-
-    Falls back to raw text for non-zlib bodies. Raises _PdfInflatedRefused when
-    decompressed output would exceed the remaining cumulative budget.
-    """
-    try:
-        decompressor = zlib.decompressobj()
-        remaining = limits.max_pdf_inflated_bytes - budget["used"]
-        decompressed = decompressor.decompress(body, remaining + 1)
-        if len(decompressed) > remaining:
-            raise _PdfInflatedRefused("pdf_inflated_exceeds_cumulative_cap")
-        decompressed += decompressor.flush()
-        if len(decompressed) > remaining:
-            raise _PdfInflatedRefused("pdf_inflated_exceeds_cumulative_cap")
-        budget["used"] += len(decompressed)
-        return decompressed.decode("utf-8", errors="replace")
-    except _PdfInflatedRefused:
-        raise
-    except Exception:
-        return body.decode("utf-8", errors="replace")
 
 
 def _strip_controls(text: str) -> str:

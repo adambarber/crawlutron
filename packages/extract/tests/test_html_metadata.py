@@ -168,3 +168,10 @@ def test_a_benign_metadata_url_survives_verbatim():
     html = b'<html><head><link rel="canonical" href="/x?zipcode=90210"></head><body>hi</body></html>'
     result = extract(html, "text/html", url="https://e.test/page")
     assert result.metadata["canonical_url"] == "https://e.test/x?zipcode=90210"
+
+
+def test_a_canonical_without_a_document_url_is_dropped():
+    """No base URL means no resolution: the canonical is refused, not admitted raw."""
+    html = b'<link rel="canonical" href="https://e.test/page">'
+    result = extract(html, "text/html")
+    assert "canonical_url" not in result.metadata

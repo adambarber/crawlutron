@@ -47,7 +47,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `extraction-text-normalization` | `discovery.py` | excludes (basename-keyed) | reason at call site |
 | `local-html-input-cap` | `bounded_io.py` | excludes (basename-keyed) | reason at call site |
 | `decompress-bypass` | `decompression.py` | excludes (basename-keyed) | reason at call site |
-| `decompress-bypass` | `pdf_pass.py` | excludes (basename-keyed) | reason at call site |
+| `decompress-bypass` | `pdf_inflate.py` | excludes (basename-keyed) | reason at call site |
 | `fetch-fakes-come-from-the-sanctioned-builder` | `_fetch_doubles.py` | excludes (basename-keyed) | reason at call site |
 | `js-endpoints-filter-is-not-reinlined` | `validation.py` | excludes (basename-keyed) | reason at call site |
 | `url-returning-helpers-require-host-policy` | `dispatch.py` | excludes (basename-keyed) | reason at call site |
@@ -122,8 +122,8 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | Rule | walked / claimed | kind | reason |
 | --- | --- | --- | --- |
 | `fetch-fakes-come-from-the-sanctioned-builder` | 1131 walked of 1132 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
-| `no-hand-rolled-error-envelopes` | 471 walked of 473 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
-| `storage-reads-funnel-through-the-read-door` | 432 walked of 464 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
-| `storage-writes-funnel-through-the-write-door` | 432 walked of 464 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
+| `no-hand-rolled-error-envelopes` | 472 walked of 474 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
+| `storage-reads-funnel-through-the-read-door` | 433 walked of 465 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
+| `storage-writes-funnel-through-the-write-door` | 433 walked of 465 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
 
 Detector-internal filename gates are not declarative on :class:`Rule` (they live inside detector call bodies), so they are not enumerated here.

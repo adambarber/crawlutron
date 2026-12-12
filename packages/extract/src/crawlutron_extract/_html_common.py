@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from html import parser as html_parser
+from urllib.parse import urljoin
 
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
@@ -17,11 +18,23 @@ class HtmlParser(html_parser.HTMLParser):
         super().__init__(convert_charrefs=True)
 
 
-def resolve_or_admit(href: str, target: NormalizedUrl | None, policy: HostPolicy) -> NormalizedUrl | None:
-    """Resolve href against target, or admit it outright when there is no base URL."""
-    if target is not None:
+def resolve_or_admit(
+    href: str,
+    target: NormalizedUrl | str | None,
+    policy: HostPolicy,
+    *,
+    refuse_without_target: bool = False,
+) -> NormalizedUrl | None:
+    """Resolve href against target, or admit it outright when there is no base URL.
+
+    A NormalizedUrl base resolves under its own admission; a str base is joined
+    RFC 3986 first. refuse_without_target turns a missing base into a refusal.
+    """
+    if target is None:
+        return None if refuse_without_target else admit_or_none(href, policy=policy)
+    if isinstance(target, NormalizedUrl):
         return target.resolve(href)
-    return admit_or_none(href, policy=policy)
+    return admit_or_none(urljoin(target, href), policy=policy)
 
 
 def prepare(

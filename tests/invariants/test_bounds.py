@@ -123,7 +123,7 @@ _DECOMPRESS_FUNCS = frozenset({"decompress_body", "_decompress_body"})
 
 
 _DECOMPRESS_SANCTIONED = frozenset(
-    {"decompression.py", "pdf_pass.py"}  # owner: codec chokepoint and PDF tier-1 decoder
+    {"decompression.py", "pdf_inflate.py"}  # owner: codec chokepoint and the bounded PDF inflate door
 )
 
 

@@ -9,8 +9,8 @@ import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import assert_never
-from urllib.parse import urljoin
 
+from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.css_match import find_all_any
 from crawlutron_extract.css_select import (
     SelectorChain,
@@ -21,7 +21,13 @@ from crawlutron_extract.html_dom import DOMNode, build_dom
 from crawlutron_extract.html_text import render_markdown
 from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.models import Extraction, Quality
+from crawlutron_extract.url_carrier import (
+    DOCUMENT_ATTRIBUTES,
+    URL_ATTRIBUTES,
+    caller_visible_url,
+)
 from safe_url import HostPolicy, admit_or_none
+from safe_url.url_redaction import mask_urls_for_display
 
 #: One parsed selector chain, taken from the parser so the two cannot drift.
 _Chain = SelectorChain
@@ -75,12 +81,11 @@ def _resolve_url(base_url: str | None, href: str, policy: HostPolicy) -> str | N
     if not href:
         return None
     if href.startswith(("http://", "https://")):
-        admitted = admit_or_none(href, policy=policy)
-        return admitted._raw if admitted is not None else None
-    if base_url is None:
+        admitted = resolve_or_admit(href, None, policy)
+    elif base_url is None:
         return None
-    resolved = urljoin(base_url, href)
-    admitted = admit_or_none(resolved, policy=policy)
+    else:
+        admitted = resolve_or_admit(href, base_url, policy)
     return admitted._raw if admitted is not None else None
 
 
@@ -122,7 +127,14 @@ def _extract_field_value(
     elif field.kind == FieldKind.MARKDOWN:
         return render_markdown(node)
     elif field.kind == FieldKind.ATTR:
-        return node.get_attribute(field.attribute)
+        value = node.get_attribute(field.attribute)
+        if value is None:
+            return None
+        if field.attribute in URL_ATTRIBUTES:
+            return caller_visible_url(value)
+        if field.attribute in DOCUMENT_ATTRIBUTES:
+            return mask_urls_for_display(value, keep_fragment=True)
+        return value
     elif field.kind == FieldKind.LINK:
         href = node.get_attribute(field.attribute or "href")
         if href is None:
@@ -131,7 +143,7 @@ def _extract_field_value(
         if resolved is None:
             return None
         admitted = admit_or_none(resolved, policy=policy)
-        return str(admitted) if admitted is not None else None
+        return caller_visible_url(str(admitted)) if admitted is not None else None
     elif field.kind == FieldKind.NUMBER:
         return _coerce_number(node.get_text())
     elif field.kind == FieldKind.INTEGER:
