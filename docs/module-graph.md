@@ -862,6 +862,8 @@ graph LR
     storage_job_store_accumulators --> storage_safe_db
     storage_job_store_accumulators --> storage_sqlite_store
     storage_job_store_accumulators --> host_policy
+    storage_job_store_append --> safety_json_safe
+    storage_job_store_append --> storage_safe_db
     storage_job_store_collections --> admission_policy
     storage_job_store_collections --> models_crawl_policy
     storage_job_store_collections --> models_json_value
@@ -879,6 +881,9 @@ graph LR
     storage_job_store_read --> safety_json_safe
     storage_job_store_read --> normalized_url
     storage_job_store_read --> url_redaction
+    storage_job_store_reap --> storage_job_store_accumulators
+    storage_job_store_reap --> storage_job_store_collections
+    storage_job_store_reap --> storage_safe_db
     storage_job_store_state --> admission_policy
     storage_job_store_state --> models_crawl_policy
     storage_job_store_state --> safety_json_safe

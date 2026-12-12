@@ -247,11 +247,9 @@ def set_status(
             "AND status IN (SELECT value FROM json_each(?))"
         )
         params = (bump, new.value, now, error, job_id, wanted_json)
-    if (
-        require_owner
-        and claimed_by is not None
-        and (clear_claim or not (claimed_by is not None and claim_now is not None))
-    ):
+    if require_owner and claimed_by is not None:
+        # Every branch, including the claim-taking one: a caller that names an
+        # owner must not move the row for a token that is not that owner.
         stmt += " AND claimed_by=?"
         params = (*params, claimed_by)
     return _execute(conn, lock, stmt, params).rowcount == 1

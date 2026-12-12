@@ -49,6 +49,27 @@ def clear_discovery_cache() -> None:
     _discovered_files.cache_clear()
 
 
+def files_on_disk(root: pathlib.Path, pattern: str) -> tuple[pathlib.Path, ...]:
+    """Every file under ``root`` matching ``pattern`` on disk, tracked or not.
+
+    ``discovered_files`` answers what git tracks; an artifact directory is
+    untracked, so only the filesystem itself can list its reports.
+    """
+    return tuple(sorted(_matching_files_on_disk(root, pattern)))
+
+
+def _matching_files_on_disk(root: pathlib.Path, pattern: str) -> list[pathlib.Path]:
+    """Every file under ``root`` the pattern names, walked once with skip dirs pruned."""
+    keep: list[pathlib.Path] = []
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRECTORIES]
+        for name in filenames:
+            path = pathlib.Path(dirpath) / name
+            if _pattern_matches(path.relative_to(root).as_posix(), pattern):
+                keep.append(path)
+    return keep
+
+
 def _pattern_matches(relative: str, pattern: str) -> bool:
     """Whether one tracked path matches ``pattern``: a bare name at any depth, ``**`` crossing
     directories, and a single ``*`` staying inside one segment."""
@@ -81,13 +102,7 @@ def _discovered_files(
     root: pathlib.Path, pattern: str, *, content: bool
 ) -> tuple[pathlib.Path, ...] | dict[pathlib.Path, str]:
     """Cached body behind the overloads; only ``clear_discovery_cache`` reaches it."""
-    keep: list[pathlib.Path] = []
-    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
-        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRECTORIES]
-        for name in filenames:
-            path = pathlib.Path(dirpath) / name
-            if _pattern_matches(path.relative_to(root).as_posix(), pattern):
-                keep.append(path)
+    keep = _matching_files_on_disk(root, pattern)
     if not (root / ".git").exists():
         selected = tuple(sorted(keep))
     else:

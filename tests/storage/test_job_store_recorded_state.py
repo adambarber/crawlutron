@@ -1,0 +1,206 @@
+"""The store's recorded state is written by the transaction that decided it.
+
+A tombstone that resurrects, a rejected save that looks accepted, an accumulator
+that outlives its transaction: the in-memory view and the table disagree.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from contextlib import closing
+
+from crawlutron.models.crawl_policy import CrawlPolicy
+from crawlutron.storage.job_store import JobStatus
+from tests._job_harnesses import make_job_store, seed_frontier
+from tests._job_store_doubles import frontier
+
+
+def _now_past() -> float:
+    """A sweep clock one second past a tombstone written now."""
+    return time.time() + 1.0
+
+
+def test_a_reaped_job_is_not_resurrected_by_a_stale_save(tmp_path):
+    """A delete that silently un-deletes is worse than a delete that fails.
+
+    The reap removes the row; the stale save's INSERT branch had no fence, so
+    the next save brought the job back as a fresh PENDING row.
+    """
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        stale = store.load(job.job_id)
+        assert stale is not None
+        assert store.delete(job.job_id) is True
+        assert store.reap_tombstones(grace_seconds=0.0, now=_now_past()) == 1
+
+        assert store.save(stale) is False
+
+        assert store.load(job.job_id) is None
+        assert store.count_jobs() == 0
+    finally:
+        store.close()
+
+
+def test_a_tombstoned_row_refuses_a_stale_save_visibly(tmp_path):
+    """Before the reap the fence holds; the caller still learns the save was refused."""
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        stale = store.load(job.job_id)
+        assert stale is not None
+        stale.results = [{"url": "http://example.com/a", "status": "success"}]
+        assert store.delete(job.job_id) is True
+
+        assert store.save(stale) is False
+
+        assert store.load(job.job_id) is None
+        with closing(sqlite3.connect(store.db_path)) as conn:
+            assert (
+                conn.execute(
+                    'SELECT count(*) FROM "crawl_job_results" WHERE job_id = ?', (job.job_id,)
+                ).fetchone()[0]
+                == 0
+            ), "a tombstoned row must not collect accumulator writes"
+    finally:
+        store.close()
+
+
+def test_the_statement_itself_refuses_a_tombstoned_row(tmp_path, monkeypatch):
+    """The fence lives in the SQL as well as the pre-check, or it lives in one caller.
+
+    ``_may_write`` is the pre-check; a save path that skipped it would resurrect
+    the row if the statement did not refuse a tombstone on its own.
+    """
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        stale = store.load(job.job_id)
+        assert stale is not None
+        assert store.delete(job.job_id) is True
+        monkeypatch.setattr(type(store), "_may_write", lambda _self, _job: True)
+
+        assert store.save(stale) is False, "the statement must refuse the tombstoned row"
+
+        assert store.load(job.job_id) is None
+    finally:
+        store.close()
+
+
+def test_a_rejected_save_reports_that_it_did_not_land(tmp_path):
+    """The CAS verdict was computed and thrown away: a lost write looked accepted."""
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        winner = store.load(job.job_id)
+        loser = store.load(job.job_id)
+        assert winner is not None and loser is not None
+        winner.stats["total_crawled"] = 1
+        assert store.save(winner) is True
+
+        loser.stats["total_crawled"] = 99
+        assert store.save(loser) is False, "a stale generation must report its loss"
+
+        loaded = store.load(job.job_id)
+        assert loaded is not None
+        assert loaded.stats["total_crawled"] == 1
+    finally:
+        store.close()
+
+
+def test_an_accepted_save_reports_that_it_landed(tmp_path):
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        assert store.save(job) is True
+    finally:
+        store.close()
+
+
+def test_a_reused_job_id_does_not_inherit_the_reaped_jobs_memory(tmp_path):
+    """The reap drops the rows; the accumulator's no-op proof must drop with them.
+
+    A caller-chosen id can be reused after its row was reaped: a surviving proof
+    would make the new job's first save skip the history the table lost.
+    """
+    store = make_job_store(tmp_path)
+    try:
+        job_id = "reused-single-shot"
+        first = store.create_single_shot(job_id, "http://example.com/a", CrawlPolicy())
+        first.results = [{"url": "http://example.com/a", "status": "success"}]
+        assert store.save(first) is True
+        assert store.delete(job_id) is True
+        assert store.reap_tombstones(grace_seconds=0.0, now=_now_past()) == 1
+
+        reborn = store.create_single_shot(job_id, "http://example.com/a", CrawlPolicy())
+        reborn.results = [{"url": "http://example.com/a", "status": "success"}]
+        assert store.save(reborn) is True
+
+        loaded = store.load(job_id)
+        assert loaded is not None
+        assert [entry["url"] for entry in loaded.results] == ["http://example.com/a"]
+    finally:
+        store.close()
+
+
+def test_set_status_with_claim_now_still_requires_the_owner(tmp_path):
+    """``require_owner`` was silently dropped whenever ``claim_now`` was supplied."""
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        assert store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
+        assert store.claim_running(job.job_id, "owner", now=1000.0)
+
+        moved = store.set_status(
+            job.job_id,
+            JobStatus.PAUSED,
+            expected=JobStatus.RUNNING,
+            claimed_by="intruder",
+            claim_now=1001.0,
+            require_owner=True,
+        )
+
+        assert moved is False, "a non-owner token must not move the status"
+        loaded = store.load(job.job_id)
+        assert loaded is not None
+        assert loaded.status == JobStatus.RUNNING
+    finally:
+        store.close()
+
+
+def test_a_refused_save_does_not_advance_the_in_memory_generation(tmp_path):
+    """The generation is the in-memory half of a write the row fence refused.
+
+    The child tables reconcile on a refused row (healing a sibling's change); the
+    row does not, so the loser must stay refused rather than look like a landing.
+    """
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        winner = store.load(job.job_id)
+        loser = store.load(job.job_id)
+        assert winner is not None and loser is not None
+        winner.stats["total_crawled"] = 1
+        assert store.save(winner) is True
+        before = loser.generation
+
+        assert store.save(loser) is False
+
+        assert loser.generation == before, "a refused save claimed the generation it never wrote"
+    finally:
+        store.close()
+
+
+def test_a_save_keeps_the_frontier_after_a_peer_appended(tmp_path):
+    """A control: the ordinary save path still lands its frontier delta."""
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create("http://example.com/", CrawlPolicy())
+        seed_frontier(job, frontier(["http://example.com/page2"]))
+        assert store.save(job) is True
+        loaded = store.load(job.job_id)
+        assert loaded is not None
+        assert [entry.url.raw for entry in loaded.frontier] == ["http://example.com/page2"]
+    finally:
+        store.close()
