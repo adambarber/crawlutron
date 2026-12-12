@@ -29,13 +29,16 @@ SHARED_FAMILIES = frozenset({"Inter", "Metropolis"})
 #: Groups only a macOS or Windows identity can read; the pin removes these.
 OTHER_OS_GROUPS = frozenset({"M", "MW", "W"})
 
-#: Families the probe asks about: the shipped set plus a negative control that no
-#: font source provides, so a probe that reported everything reachable fails here.
-SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic", "Wingdings (control)"})
+#: A family no font source provides: its measured width IS the fallback width, so
+#: a family whose width differs from it is one the renderer can actually use.
+FALLBACK_FAMILY = "__crawlutron_absent_family__"
 
-#: The exact system families the image ships fonts for. Measured on amd64: the
-#: bundled fonts.conf keeps a system directory, so these are the fallback faces.
+#: The exact system families the image ships fonts for; dropping a package makes
+#: one of these stop changing the fallback width below.
 SHIPPED_SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic"})
+
+#: Families the probe measures: the shipped set plus the fallback baseline.
+SYSTEM_FAMILIES = SHIPPED_SYSTEM_FAMILIES | {FALLBACK_FAMILY}
 
 
 def _entries(directory: Path) -> list[str]:
@@ -78,26 +81,32 @@ def _check_fonts() -> str:
     return f"{len(LINUX_GROUPS)} linux font group(s), runtime fontconfig present"
 
 
-async def _render() -> tuple[str, dict[str, bool]]:
-    """Open one page on the bundled browser and report its title and font reach."""
+async def _render() -> tuple[str, dict[str, float]]:
+    """Open one page and report its title plus a measured width per font family."""
     from camoufox.async_api import AsyncCamoufox
 
     async with AsyncCamoufox(headless=True, humanize=True, i_know_what_im_doing=True) as browser:
         page = await browser.new_page()
         await page.goto("data:text/html,<title>smoke</title><p>rendered</p>")
-        reach = await page.evaluate(
-            """(families) => Object.fromEntries(
-                families.map((family) => [family, document.fonts.check(`16px "${family}"`)])
-            )""",
+        widths = await page.evaluate(
+            """(families) => {
+                const ctx = document.createElement("canvas").getContext("2d");
+                const sample = "Wqfi mmm WWW 123 Go";
+                const width = (family) => {
+                    ctx.font = `16px "${family}", monospace`;
+                    return ctx.measureText(sample).width;
+                };
+                return Object.fromEntries(families.map((f) => [f, width(f)]));
+            }""",
             sorted(SYSTEM_FAMILIES),
         )
-        return await page.title(), reach
+        return await page.title(), widths
 
 
 def main() -> int:
     """Render one page and print the marker, or report why it failed."""
     try:
-        title, reach = asyncio.run(asyncio.wait_for(_render(), timeout=RENDER_TIMEOUT_SECONDS))
+        title, widths = asyncio.run(asyncio.wait_for(_render(), timeout=RENDER_TIMEOUT_SECONDS))
         fonts = _check_fonts()
     except Exception as error:
         print(f"browser render smoke failed: {type(error).__name__}: {error}", file=sys.stderr)
@@ -105,15 +114,18 @@ def main() -> int:
     if title != "smoke":
         print(f"browser render smoke failed: unexpected page title {title!r}", file=sys.stderr)
         return 1
-    reachable = frozenset(family for family, seen in reach.items() if seen)
+    reachable = frozenset(
+        family for family in SHIPPED_SYSTEM_FAMILIES if widths[family] != widths[FALLBACK_FAMILY]
+    )
     if reachable != SHIPPED_SYSTEM_FAMILIES:
+        missing = sorted(SHIPPED_SYSTEM_FAMILIES - reachable)
         print(
-            "browser render smoke failed: system font families "
-            f"{sorted(reachable)} are not the shipped set {sorted(SHIPPED_SYSTEM_FAMILIES)}",
+            f"browser render smoke failed: system font families {missing} measure at the "
+            "fallback width, so the renderer cannot use them",
             file=sys.stderr,
         )
         return 1
-    print(f"{MARKER} ({fonts}, {len(reachable)} system font family(ies) reachable)")
+    print(f"{MARKER} ({fonts}, {len(reachable)} system font family(ies) usable)")
     return 0
 
 
