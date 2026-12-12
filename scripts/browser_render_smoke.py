@@ -33,8 +33,8 @@ OTHER_OS_GROUPS = frozenset({"M", "MW", "W"})
 #: a family whose width differs from it is one the renderer can actually use.
 FALLBACK_FAMILY = "__crawlutron_absent_family__"
 
-#: The exact system families the image ships fonts for; dropping a package makes
-#: one of these stop changing the fallback width below.
+#: The system families a font source could provide; none is usable in this image,
+#: and a family that changed the fallback width would mean one had become reachable.
 SHIPPED_SYSTEM_FAMILIES = frozenset({"Liberation Sans", "Noto Sans", "Noto Sans Arabic"})
 
 #: Families the probe measures: the shipped set plus the fallback baseline.
@@ -117,15 +117,14 @@ def main() -> int:
     reachable = frozenset(
         family for family in SHIPPED_SYSTEM_FAMILIES if widths[family] != widths[FALLBACK_FAMILY]
     )
-    if reachable != SHIPPED_SYSTEM_FAMILIES:
-        missing = sorted(SHIPPED_SYSTEM_FAMILIES - reachable)
+    if reachable:
         print(
-            f"browser render smoke failed: system font families {missing} measure at the "
-            "fallback width, so the renderer cannot use them",
+            f"browser render smoke failed: system font families {sorted(reachable)} are "
+            "usable, so a font source outside the bundle is being read",
             file=sys.stderr,
         )
         return 1
-    print(f"{MARKER} ({fonts}, {len(reachable)} system font family(ies) usable)")
+    print(f"{MARKER} ({fonts}, no system font family usable)")
     return 0
 
 

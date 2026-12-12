@@ -283,6 +283,20 @@ def test_the_browser_bundle_is_owned_by_the_runtime_user() -> None:
     ], "a recursive chown of the bundle re-copies 1.3 GB into a second layer"
 
 
+def test_the_runtime_apt_layer_installs_no_font_package() -> None:
+    """Kills the font-package mutant: measured, fontconfig reads only the bundle.
+
+    The render smoke asserts no system family is usable, so a package here is
+    payload that cannot render -- and adding one back needs this row changed.
+    """
+    stage = _stage("runtime-base")
+    install = [line for line in stage.splitlines() if "apt-get install" in line]
+    assert len(install) == 1, f"expected one apt install line in runtime-base, got {install!r}"
+    assert "fonts-" not in install[0], (
+        f"the runtime apt layer installs a font package fontconfig cannot read: {install[0]!r}"
+    )
+
+
 def _cmd_of(stage: str) -> str:
     """The stage's final CMD line, found by its directive."""
     lines = [line for line in stage.splitlines() if line.startswith("CMD ")]
