@@ -43,8 +43,8 @@ async def test_watch_sweep_reuses_shared_spill_store(watch_store, monkeypatch):
         settings=CrawlerSettings.from_mapping(),
         spill_store=shared,
     )
-    register_watch(watch_store, canonical("https://one.example.test/"))
-    register_watch(watch_store, canonical("https://two.example.test/"))
+    register_watch(watch_store, canonical("https://one.example.test/"), owner="key_a")
+    register_watch(watch_store, canonical("https://two.example.test/"), owner="key_a")
     await sweeper.sweep_once(now=NOW)
     await sweeper.sweep_once(now=NOW + INTERVAL)
     assert all(store is shared for store in seen_stores), f"stores: {seen_stores}"

@@ -142,6 +142,9 @@ _BASE_TABLE_SQL: dict[str, str] = {
 _UNPINNED: dict[str, str] = {
     "0002_crawl_jobs_drop_canonicalized": "hand-written drop, executed by test_migrations.py",
     "0006_crawl_jobs_split_frontier": "queue carry, executed by test_frontier_table.py",
+    "0004_watches_null_ownerless_webhooks": (
+        "one-shot data purge, executed by tests/orchestration/test_watch_store.py"
+    ),
 }
 
 #: A carry migration's pin: (legacy column, companion table, value column, the

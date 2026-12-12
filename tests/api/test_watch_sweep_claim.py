@@ -90,6 +90,7 @@ def _slow_then_live(watch_store, etag_server, monkeypatch):
     watched = watch_store.create(
         canonical(loopback_url(etag_server) + "live"),
         webhook_url=_webhook(),
+        owner="key_a",
         interval_seconds=INTERVAL,
         now=100.0,
     )
@@ -141,6 +142,7 @@ def _registered_webhook_watch(watch_store, etag_server):
     return watch_store.create(
         canonical(loopback_url(etag_server)),
         webhook_url=_webhook(),
+        owner="key_a",
         interval_seconds=INTERVAL,
         now=0.0,
     )
@@ -465,6 +467,7 @@ async def test_a_hanging_webhook_does_not_stall_the_sweep_pass(watch_store, etag
     watch = watch_store.create(
         canonical(loopback_url(etag_server)),
         webhook_url=_webhook(),
+        owner="key_a",
         interval_seconds=INTERVAL,
         now=0.0,
     )

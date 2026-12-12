@@ -412,3 +412,50 @@ def test_sweep_batch_size_is_independent_of_max_batch_size(watch_store, monkeypa
     monkeypatch.setattr(settings_cache, "get_cached_settings", lambda: resized)
     assert settings_cache.get_cached_settings().max_batch_size == 999
     assert watch_store.sweep_batch_size() == 50
+
+
+def test_the_ownerless_webhook_purge_nulls_only_the_anonymous_targets(tmp_path, monkeypatch):
+    """#1151: a webhook watch with owner '' is the anonymous relay. The one-shot
+    migration clears its target (the row stays an active poll watch), while a
+    keyed caller's target and a poll-only row are untouched."""
+    from crawlutron.storage.migrations.manifest import MIGRATION_SEQUENCES, StoreSchema
+    from crawlutron.storage.watch_store import WatchStore
+
+    db_path = tmp_path / "watches.db"
+    target = WebhookTarget.admit("https://example.com/hook", host_policy=HostPolicy.unrestricted())
+    pre_purge = tuple(
+        migration
+        for migration in MIGRATION_SEQUENCES[StoreSchema.WATCHES]
+        if migration != "0004_watches_null_ownerless_webhooks"
+    )
+    with monkeypatch.context() as patch:
+        patch.setitem(MIGRATION_SEQUENCES, StoreSchema.WATCHES, pre_purge)
+        before = WatchStore(db_path)
+        anonymous = before.create(
+            canonical("https://example.com/relay"), webhook_url=target, interval_seconds=INTERVAL, now=NOW
+        )
+        owned = before.create(
+            canonical("https://example.com/owned"),
+            webhook_url=target,
+            interval_seconds=INTERVAL,
+            now=NOW,
+            owner="key_a",
+        )
+        poll_only = before.create(canonical("https://example.com/poll"), interval_seconds=INTERVAL, now=NOW)
+        before.close()
+
+    reopened = WatchStore(db_path)
+    try:
+        purged = reopened.get(anonymous.watch_id)
+        assert purged is not None
+        assert purged.webhook_url is None
+        # A purge, not a deletion: the anonymous watch survives as a poll watch.
+        assert purged.status is WatchStatus.ACTIVE
+        owned_after = reopened.get(owned.watch_id)
+        assert owned_after is not None
+        assert owned_after.webhook_url == "https://example.com/hook"
+        poll_after = reopened.get(poll_only.watch_id)
+        assert poll_after is not None
+        assert poll_after.webhook_url is None
+    finally:
+        reopened.close()
