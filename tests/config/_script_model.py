@@ -1,4 +1,4 @@
-"""AST-derived facts for the two scripts whose structure is a CI contract."""
+"""AST-derived facts for the scripts whose structure is a CI contract."""
 
 from __future__ import annotations
 
@@ -94,3 +94,4 @@ def _operator(node: ast.cmpop) -> str:
 
 CONFTEST = parse_script(SERVICE_ROOT / "tests" / "conftest.py")
 IMAGE_SCRIPT = parse_script(SERVICE_ROOT / "scripts" / "release" / "image.py")
+SMOKE_SCRIPT = parse_script(SERVICE_ROOT / "scripts" / "release" / "image_smoke.py")

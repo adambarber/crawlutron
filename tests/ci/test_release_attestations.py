@@ -6,11 +6,14 @@ PEP 740 attestations through Trusted Publishing, never a repository token.
 
 from __future__ import annotations
 
+import inspect
+
 import yaml
 
 import scripts.pin_verify as pv
 from tests._ci_contract import ENV_CREDENTIAL_INPUTS, RELEASE_WORKFLOW_PATH, WORKFLOW_PATH
 from tests.chokepoint_paths import REPO_ROOT
+from tests.release._script_loader import load_script
 
 SERVICE_ROOT = REPO_ROOT
 IMAGE_SCRIPT = SERVICE_ROOT / "scripts" / "release" / "image.py"
@@ -235,14 +238,15 @@ class TestImageSbomSurface:
 
     def test_image_script_generates_sbom_before_push(self) -> None:
         """syft runs in the image job's script before the registry sees the image."""
-        script = IMAGE_SCRIPT.read_text(encoding="utf-8")
-        syft_idx = script.find("syft")
-        assert syft_idx != -1, "the image script must generate a syft SBOM"
-        smoke_idx = script.find("_smoke_image(")
-        push_idx = script.find("_push_image(")
-        assert smoke_idx != -1 and push_idx != -1, "the smoke/push order pins vanished"
-        syft_idx = script.find("_generate_sbom(")
-        assert smoke_idx < syft_idx < push_idx, "the SBOM must be generated between smoke and push"
+        assert "syft" in IMAGE_SCRIPT.read_text(encoding="utf-8"), (
+            "the image script must generate a syft SBOM"
+        )
+        # The sequencing lives in main() now that the smoke family is its own module.
+        main_source = inspect.getsource(load_script("image").main)
+        smoke = main_source.index("_smoke_image(")
+        sbom = main_source.index("_generate_sbom(")
+        publish = main_source.index("_publish(")
+        assert smoke < sbom < publish, "the SBOM must be generated between smoke and push"
 
     def test_image_script_exports_sbom_for_the_workflow(self) -> None:
         """The SBOM lands on disk where the attest-sbom step reads it."""

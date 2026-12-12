@@ -172,8 +172,9 @@ def test_a_manual_retry_can_publish_an_existing_tag_from_the_fixed_workflow() ->
         if "with" in step and "ref" in step["with"]
     }
     assert refs == {"${{ inputs.tag || github.sha }}", "${{ github.sha }}"}, refs
-    # The image job now calls the script; verify the script contains the smoke logic
-    image_script = (SERVICE_ROOT / "scripts" / "release" / "image.py").read_text()
+    # The image job now calls the script; verify the smoke logic travels with it
+    # (the smoke family lives in image_smoke.py, split out of image.py).
+    image_script = (SERVICE_ROOT / "scripts" / "release" / "image_smoke.py").read_text()
     assert "range(60)" in image_script
     assert '"curl"' in image_script
     assert '"--noproxy"' in image_script

@@ -37,7 +37,7 @@ def _coverage_offenders(text: str, document: str) -> list[str]:
 
 
 def _release_offenders(text: str) -> list[str]:
-    probe = _SMOKE_VERSION.search(read_doc("scripts/release/image.py"))
+    probe = _SMOKE_VERSION.search(read_doc("scripts/release/image_smoke.py"))
     assert probe, "release smoke probe changed; re-derive this gate"
     offenders: list[str] = []
     if probe.group(0) not in text:

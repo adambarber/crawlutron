@@ -21,43 +21,43 @@ def conftest_bytecode_enabled(bundle: Bundle) -> Iterator[Finding]:
 
 
 def image_release_script(bundle: Bundle) -> Iterator[Finding]:
-    """The image script binds the smoke to a reachable host, its baked version, and its baked proxy."""
+    """The publish script keeps its registry contract, the smoke its runtime contract."""
     image = bundle.image
-    for value in (
-        "CRAWLUTRON_HOST=0.0.0.0",
-        "ghcr.io",
-        "docker",
-        "push",
-        "CRAWLUTRON_EGRESS_PROXY_URL=",
-    ):
+    for value in ("ghcr.io", "docker", "push"):
         if not image.has_string(value):
             yield _finding(
                 RuleId.IMAGE_RELEASE_SCRIPT, image.path.name, 1, f"image script lost the {value!r} contract"
             )
-    functions = {fact.name for fact in image.of_kind("function")}
+    if not any(fact.name == "lower" for fact in image.of_kind("call")):
+        yield _finding(RuleId.IMAGE_RELEASE_SCRIPT, image.path.name, 1, "a tag must be lowercased before use")
+    smoke = bundle.smoke
+    for value in ("CRAWLUTRON_HOST=0.0.0.0", "CRAWLUTRON_EGRESS_PROXY_URL="):
+        if not smoke.has_string(value):
+            yield _finding(
+                RuleId.IMAGE_RELEASE_SCRIPT, smoke.path.name, 1, f"smoke script lost the {value!r} contract"
+            )
+    functions = {fact.name for fact in smoke.of_kind("function")}
     if "_check_baked_version" not in functions:
         yield _finding(
-            RuleId.IMAGE_RELEASE_SCRIPT, image.path.name, 1, "image script must check the baked version"
+            RuleId.IMAGE_RELEASE_SCRIPT, smoke.path.name, 1, "smoke script must check the baked version"
         )
     if "_check_baked_proxy" not in functions:
         yield _finding(
-            RuleId.IMAGE_RELEASE_SCRIPT, image.path.name, 1, "image script must check the baked proxy"
+            RuleId.IMAGE_RELEASE_SCRIPT, smoke.path.name, 1, "smoke script must check the baked proxy"
         )
-    if not image.has_compare("baked_version", "!=", "native_version"):
+    if not smoke.has_compare("baked_version", "!=", "native_version"):
         yield _finding(
             RuleId.IMAGE_RELEASE_SCRIPT,
-            image.path.name,
+            smoke.path.name,
             1,
             "baked version must be compared with the tag version",
         )
-    if not any(fact.name == "lower" for fact in image.of_kind("call")):
-        yield _finding(RuleId.IMAGE_RELEASE_SCRIPT, image.path.name, 1, "a tag must be lowercased before use")
     # Verify _smoke_image calls _check_baked_proxy
-    calls = {fact.name for fact in image.of_kind("call")}
+    calls = {fact.name for fact in smoke.of_kind("call")}
     if "_check_baked_proxy" not in calls:
         yield _finding(
             RuleId.IMAGE_RELEASE_SCRIPT,
-            image.path.name,
+            smoke.path.name,
             1,
             "_smoke_image must call _check_baked_proxy",
         )

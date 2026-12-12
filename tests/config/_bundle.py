@@ -27,6 +27,7 @@ class Bundle(BaseModel):
     prepare: CompositeAction
     conftest: ScriptFacts
     image: ScriptFacts
+    smoke: ScriptFacts
     workflows: tuple[Workflow, ...]
     reporting_jobs: frozenset[str]
 

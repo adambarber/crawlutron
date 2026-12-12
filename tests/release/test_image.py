@@ -116,7 +116,7 @@ class TestImage:
         """
         from tests.release._script_loader import load_script
 
-        image = load_script("image")
+        image = load_script("image_smoke")
 
         # Extract the probe by importing the module and getting the function's source
         import inspect

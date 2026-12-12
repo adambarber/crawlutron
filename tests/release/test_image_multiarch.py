@@ -9,6 +9,8 @@ from types import ModuleType
 
 import pytest
 
+from scripts.browser_render_smoke import MARKER as _RENDER_MARKER
+from scripts.release import image_smoke
 from tests.release._script_loader import load_script
 
 PLATFORMS = ("linux/amd64", "linux/arm64")
@@ -37,6 +39,11 @@ class _Docker:
         if command[:3] == ["docker", "buildx", "imagetools"]:
             return self._index(command)
         if command[1] == "exec":
+            # Two probes run through exec: the baked-version read and the render.
+            # Each answers with the marker only its own working path can produce.
+            joined = " ".join(command)
+            if "browser_render_smoke" in joined:
+                return subprocess.CompletedProcess(command, 0, _RENDER_MARKER, "")
             return subprocess.CompletedProcess(command, 0, self.version, "")
         if command[1] in self.fail:
             return subprocess.CompletedProcess(command, 1, "", f"{command[1]} refused by registry")
@@ -71,6 +78,9 @@ def _arrange(
     monkeypatch.setattr(image, "_validate_env", lambda: (_VERSION, "owner"))
     monkeypatch.setattr(image, "_docker_login", lambda *args, **kwargs: None)
     monkeypatch.setattr(image, "_run", docker)
+    # image.py imports the smoke functions from the real module, so the double
+    # must answer on that module's ``_run`` too or the smoke would run for real.
+    monkeypatch.setattr(image_smoke, "_run", docker)
 
     def _export(digest: str, sbom: Path) -> None:
         recorded.append(f"{digest} {sbom.name}")

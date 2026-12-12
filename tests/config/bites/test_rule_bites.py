@@ -277,22 +277,27 @@ MUTATIONS = (
     ),
     (
         RuleId.IMAGE_RELEASE_SCRIPT,
-        lambda b: _drop_string(b, "CRAWLUTRON_HOST=0.0.0.0", "image"),
+        lambda b: _drop_string(b, "ghcr.io", "image"),
+        "ghcr.io",
+    ),
+    (
+        RuleId.IMAGE_RELEASE_SCRIPT,
+        lambda b: _drop_string(b, "CRAWLUTRON_HOST=0.0.0.0", "smoke"),
         "CRAWLUTRON_HOST",
     ),
     (
         RuleId.IMAGE_RELEASE_SCRIPT,
-        lambda b: _drop_string(b, "CRAWLUTRON_EGRESS_PROXY_URL=", "image"),
+        lambda b: _drop_string(b, "CRAWLUTRON_EGRESS_PROXY_URL=", "smoke"),
         "CRAWLUTRON_EGRESS_PROXY_URL",
     ),
     (
         RuleId.IMAGE_RELEASE_SCRIPT,
-        lambda b: _drop_function(b, "_check_baked_proxy", "image"),
+        lambda b: _drop_function(b, "_check_baked_proxy", "smoke"),
         "baked proxy",
     ),
     (
         RuleId.IMAGE_RELEASE_SCRIPT,
-        lambda b: _drop_call(b, "_check_baked_proxy", "image"),
+        lambda b: _drop_call(b, "_check_baked_proxy", "smoke"),
         "_smoke_image must call _check_baked_proxy",
     ),
     (RuleId.CI_SUPPLY_CHAIN_JOBS, lambda b: _drop_job(b, "ci", "audit"), "audit"),
