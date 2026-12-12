@@ -354,6 +354,7 @@ graph LR
     orchestration_engine --> sensing_pressure_gates
     orchestration_engine --> host_policy
     orchestration_engine --> normalized_url
+    orchestration_engine --> url_redaction
     orchestration_recursive --> admission_admission_links
     orchestration_recursive --> admission_admission_scope
     orchestration_recursive --> focus
@@ -457,6 +458,7 @@ graph LR
     runtime_readiness_state --> config_env
     runtime_readiness_state --> runtime_metrics
     runtime_resource_budget --> config_env
+    runtime_resource_budget --> runtime_process_state
     runtime_resource_budget --> sensing_pressure_memory
     runtime_resource_budget --> sensing_pressure_probes
     runtime_resource_lifecycle --> runtime_process_state

@@ -120,7 +120,7 @@ def test_seed_freshness_uses_real_default_strategies():
         def cached_at_of(self, key):
             return cached_at if key == expected_key else None
 
-    assert seed_is_fresh(url, "2024-01-01", _StubCache(), read_policy(policy)) is True
+    assert seed_is_fresh(url, "2024-01-01", _StubCache(), read_policy(policy), settings=None) is True
 
 
 class TestCrawlRequestWebhook:

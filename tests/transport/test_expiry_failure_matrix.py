@@ -102,7 +102,10 @@ class _SeedCache:
 def test_seed_freshness_compares_whatever_the_cache_door_returns(cached_at: float, fresh: bool) -> None:
     """The comparison is monotone (inf is permanently fresh), so finiteness is the door's job."""
     url = canonical("http://seed.test/page")
-    assert seed_is_fresh(url, "2024-01-01", _SeedCache(cached_at), http_strategy_policy()) is fresh
+    assert (
+        seed_is_fresh(url, "2024-01-01", _SeedCache(cached_at), http_strategy_policy(), settings=None)
+        is fresh
+    )
 
 
 @pytest.mark.parametrize("ttl", [math.inf, math.nan])

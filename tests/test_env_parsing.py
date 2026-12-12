@@ -10,7 +10,7 @@ import logging
 import pytest
 
 from crawlutron.admission.policy import PolicyTier, read_policy, validate_wire_policy
-from crawlutron.config.env import get_env_float, get_env_int, parse_bool_env
+from crawlutron.config.env import get_env_float, get_env_int, get_env_text, parse_bool_env
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.vocabulary.limits import (
     DEFAULT_HTTP_TIMEOUT_SECONDS,
@@ -37,6 +37,19 @@ class TestGetEnvInt:
         assert parse_bool_env("CRAWLUTRON_TEST_BOOL", True) is False
         assert get_env_int("CRAWLUTRON_TEST_INT", 42) == 7
         assert get_env_float("CRAWLUTRON_TEST_FLOAT", 0.5) == 0.25
+
+
+class TestGetEnvText:
+    def test_unset_is_none_and_set_is_verbatim(self, monkeypatch):
+        """The home hands back the operator's own text, untrimmed.
+
+        Killer mutant: strip or parse here -- the width memo's key would change
+        under an operator's spacing and its warn-once decision would fire twice.
+        """
+        monkeypatch.delenv("CRAWLUTRON_TEST_TEXT", raising=False)
+        assert get_env_text("CRAWLUTRON_TEST_TEXT") is None
+        monkeypatch.setenv("CRAWLUTRON_TEST_TEXT", " 7 ")
+        assert get_env_text("CRAWLUTRON_TEST_TEXT") == " 7 "
 
 
 class TestEnvDecisionMemo:

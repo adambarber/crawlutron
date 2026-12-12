@@ -122,7 +122,7 @@ class BrowserRenderer:
         *,
         sleep: Callable[[float], None] = time.sleep,
         challenge_wait_seconds: float | None = None,
-        pdf_text_extractor: Callable[..., Awaitable[str]] | None = None,
+        pdf_text_extractor: Callable[[NormalizedUrl, float | None], Awaitable[str]] | None = None,
         extract: Callable[
             [RenderPage, RenderOptions], Awaitable[tuple[str | None, str | None, Classification, bool]]
         ]
@@ -148,7 +148,6 @@ class BrowserRenderer:
                 lo=_cw_lo,
                 hi=_cw_hi,
             )
-        self._settings = settings
         # The default extractor is the document door bound to this render's own
         # settings, so a render honors the held deadline and admission ceiling.
         self._pdf_text_extractor = pdf_text_extractor or partial(extract_document_text, settings=settings)
@@ -182,7 +181,7 @@ class BrowserRenderer:
         await async_sleep(self._sleep, seconds)
 
     @property
-    def pdf_text_extractor(self) -> Callable[..., Awaitable[str]]:
+    def pdf_text_extractor(self) -> Callable[[NormalizedUrl, float | None], Awaitable[str]]:
         """The collaborator that turns a PDF URL into text; public as an injection
         point so a test or caller does not read a private attribute to name the
         extractor in play. Called with the URL and the render phase's own budget.

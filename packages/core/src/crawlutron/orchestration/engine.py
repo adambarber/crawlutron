@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import Token
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
@@ -44,6 +44,7 @@ from crawlutron.transport.robots import FetchAndDecode
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
+from safe_url.url_redaction import redact_urls_in_text
 
 if TYPE_CHECKING:
     from crawlutron.models.crawl_policy import CrawlPolicy
@@ -104,17 +105,23 @@ class SeedCache(Protocol):
     def cached_at_of(self, key: str) -> float | None: ...
 
 
+#: The freshness batch the pipeline injects; this module's ``fresh_seeds`` is the one
+#: implementation, so the door's arity is pinned by its own signature and the tests.
+FreshSeedFilter = Callable[..., set[NormalizedUrl]]
+
+
 def seed_is_fresh(
     url: NormalizedUrl,
     lastmod: str | None,
     content_cache: SeedCache | None,
     policy: CrawlPolicy,
-    settings: CrawlerSettings | None = None,
+    *,
+    settings: CrawlerSettings | None,
 ) -> bool:
     """True if the cached copy is fresh, so the sitemap crawl can skip re-fetching.
 
-    ``settings`` is the crawl's held configuration; the key is built exactly as
-    the fetch path builds it.
+    ``settings`` is the crawl's held configuration, required so no caller silently
+    reads the home; a cache that cannot answer is a re-crawl, never an aborted phase.
     """
     if content_cache is None or not lastmod:
         return False
@@ -136,24 +143,40 @@ def seed_is_fresh(
             xp,
             cookie_namespace=cookie_namespace_for(policy.request_profile),
         )
-        cached_at = content_cache.cached_at_of(key)
+        cached_at = _cached_at_or_none(content_cache, key)
         if cached_at is not None and lastmod_ts <= cached_at:
             return True
     return False
+
+
+def _cached_at_or_none(content_cache: SeedCache, key: str) -> float | None:
+    """The entry's cache time, or None when the cache cannot answer.
+
+    The freshness filter is an optimisation: a read failure re-crawls the seed
+    (fail-open) instead of aborting the phase that is already walking the sitemap.
+    """
+    try:
+        return content_cache.cached_at_of(key)
+    except Exception as exc:
+        logger.warning("seed_freshness_read_failed", extra={"error": redact_urls_in_text(str(exc))})
+        return None
 
 
 def fresh_seeds(
     candidates: Iterable[tuple[NormalizedUrl, str | None]],
     content_cache: SeedCache | None,
     policy: CrawlPolicy,
-    settings: CrawlerSettings | None = None,
+    *,
+    settings: CrawlerSettings | None,
 ) -> set[NormalizedUrl]:
     """Batch the sitemap freshness filter (call from a worker thread), returning
     the cached-fresh seeds the caller excludes; ``seed_is_fresh`` stays fail-open
     to re-crawl.
     """
     return {
-        url for url, lastmod in candidates if seed_is_fresh(url, lastmod, content_cache, policy, settings)
+        url
+        for url, lastmod in candidates
+        if seed_is_fresh(url, lastmod, content_cache, policy, settings=settings)
     }
 
 

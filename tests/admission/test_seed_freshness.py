@@ -59,18 +59,23 @@ def test_seed_is_fresh(tmp_path):
     cache = _cache_with_fresh(tmp_path, url.raw, "2020-01-01T00:00:00Z", _policy())
 
     # Sitemap older than our cache -> cached copy is fresh -> skip
-    assert seed_is_fresh(url, "2020-01-01T00:00:00Z", cache, _policy()) is True
+    assert seed_is_fresh(url, "2020-01-01T00:00:00Z", cache, _policy(), settings=None) is True
     # Sitemap newer than our cache -> stale -> fetch
-    assert seed_is_fresh(url, "2025-01-01T00:00:00Z", cache, _policy()) is False
+    assert seed_is_fresh(url, "2025-01-01T00:00:00Z", cache, _policy(), settings=None) is False
     # No lastmod -> fetch
-    assert seed_is_fresh(url, None, cache, _policy()) is False
+    assert seed_is_fresh(url, None, cache, _policy(), settings=None) is False
     # Not cached at all -> fetch
     not_cached = canonical("http://example.com/other")
-    assert seed_is_fresh(not_cached, "2020-01-01T00:00:00Z", cache, _policy()) is False
+    assert seed_is_fresh(not_cached, "2020-01-01T00:00:00Z", cache, _policy(), settings=None) is False
 
 
 def test_seed_is_fresh_requires_cache():
-    assert seed_is_fresh(canonical("http://example.com/x"), "2020-01-01T00:00:00Z", None, _policy()) is False
+    assert (
+        seed_is_fresh(
+            canonical("http://example.com/x"), "2020-01-01T00:00:00Z", None, _policy(), settings=None
+        )
+        is False
+    )
 
 
 _CRAWL_URL = "http://seed-batch.test/"
@@ -104,7 +109,7 @@ def test_seed_is_fresh_namespaced_policy_hits_freshness(tmp_path):
         policy,
         namespace=cookie_namespace_for(policy.request_profile),
     )
-    assert seed_is_fresh(url, "2020-01-01T00:00:00Z", cache, policy) is True
+    assert seed_is_fresh(url, "2020-01-01T00:00:00Z", cache, policy, settings=None) is True
 
 
 def test_seed_freshness_key_matches_fetch_path_key():
@@ -123,7 +128,7 @@ def test_seed_freshness_key_matches_fetch_path_key():
         cookie_namespace=cookie_namespace_for(policy.request_profile),
     )
     cache = _RecordingCache()
-    seed_is_fresh(target, "2020-01-01T00:00:00Z", cache, policy)
+    seed_is_fresh(target, "2020-01-01T00:00:00Z", cache, policy, settings=None)
     assert cache.queries == [fetch_key]
 
 
@@ -154,8 +159,8 @@ def test_seed_freshness_key_holds_the_crawl_settings_user_agent(monkeypatch):
         def cached_at_of(self, key: str) -> float | None:
             return 2_000_000_000.0 if key == held_key else None
 
-    assert seed_is_fresh(target, "2020-01-01T00:00:00Z", _HeldKeyCache(), policy, held) is True
-    assert seed_is_fresh(target, "2020-01-01T00:00:00Z", _HeldKeyCache(), policy) is False
+    assert seed_is_fresh(target, "2020-01-01T00:00:00Z", _HeldKeyCache(), policy, settings=held) is True
+    assert seed_is_fresh(target, "2020-01-01T00:00:00Z", _HeldKeyCache(), policy, settings=None) is False
 
 
 class TestFreshSeedBatch:
@@ -171,13 +176,16 @@ class TestFreshSeedBatch:
             [(canonical(fresh), "2020-01-01T00:00:00Z"), (canonical(stale), "2025-01-01T00:00:00Z")],
             cache,
             read_policy(policy),
+            settings=None,
         )
         assert {u.raw for u in fresh_set} == {fresh}
 
-    def test_unreadable_or_missing_entries_fail_open(self, tmp_path):
-        """A cache read error must never cause a seed to be skipped: an
-        unreadable/expired entry is treated as NOT fresh so the URL is still
-        crawled."""
+    def test_unreadable_or_missing_entries_fail_open(self, tmp_path, caplog):
+        """An unreadable, missing, or expired entry is NOT fresh, so the seed is still crawled.
+
+        Killer mutant: let ``cached_at_of`` raise through -- the batch aborts and the
+        whole sitemap phase fails instead of re-crawling its seeds.
+        """
         cache = _cache_with_fresh(tmp_path, "http://seed-batch.test/ok", "2020-01-01", _POLICY_SEED_BATCH())
         policy = _POLICY_SEED_BATCH()
 
@@ -187,8 +195,34 @@ class TestFreshSeedBatch:
             [(canonical("http://seed-batch.test/never-cached"), "2020-01-01")],
             cache,
             read_policy(policy),
+            settings=None,
         )
         assert fresh_set == set()
+
+        # An expired entry: cached BEFORE the page's last modification, so it must be re-crawled.
+        expired = fresh_seeds(
+            [(canonical("http://seed-batch.test/ok"), "2030-01-01")],
+            cache,
+            read_policy(policy),
+            settings=None,
+        )
+        assert expired == set(), "a stale cached copy was reported as fresh"
+
+        class _UnreadableCache:
+            """A cache whose read fails outright; freshness must re-crawl, not abort."""
+
+            def cached_at_of(self, key: str) -> float | None:
+                raise OSError("the cache file vanished")
+
+        with caplog.at_level("WARNING", logger="crawlutron.orchestration.engine"):
+            unreadable = fresh_seeds(
+                [(canonical("http://seed-batch.test/ok"), "2020-01-01")],
+                _UnreadableCache(),
+                read_policy(policy),
+                settings=None,
+            )
+        assert unreadable == set(), "a cache read error dropped the seed instead of re-crawling it"
+        assert "seed_freshness_read_failed" in caplog.text, "the fail-open path was silent"
 
 
 class TestSeedingIsOffLoop:

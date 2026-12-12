@@ -206,7 +206,7 @@ async def extract_with_pdf_fallback(
     classification: Classification,
     options: RenderOptions,
     looks_like: Callable[[str], bool],
-    pdf_extractor: Callable[..., Awaitable[str]],
+    pdf_extractor: Callable[[NormalizedUrl, float | None], Awaitable[str]],
     policy: HostPolicy,
 ) -> PdfOutcome:
     """DOM extraction, or PDF text when the page turned out to be a PDF.
@@ -290,7 +290,7 @@ class RenderCollaborators(NamedTuple):
     run_actions: Callable[..., Awaitable[None]]
     extract: Callable[..., Awaitable[tuple[str | None, str | None, Classification, bool]]]
     looks_like: Callable[[str], bool]
-    pdf_extractor: Callable[..., Awaitable[str]]
+    pdf_extractor: Callable[[NormalizedUrl, float | None], Awaitable[str]]
     status_for: Callable[[str], ResultStatus]
 
 

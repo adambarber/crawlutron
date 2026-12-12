@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from crawlutron.safety.bounded_io import read_capped_async
 from crawlutron.transport import http_client_pool, pinned_transport
@@ -23,9 +22,6 @@ from crawlutron.transport.transport import (
     terminal_from_response,
 )
 
-if TYPE_CHECKING:
-    from crawlutron.config.settings import CrawlerSettings
-
 
 class HttpxTransport:
     """httpx backend: one SSRF-pinned hop per ``fetch()`` call.
@@ -34,10 +30,7 @@ class HttpxTransport:
     transport reads and caps the body, decompresses, and persists cookies.
     """
 
-    def __init__(
-        self, settings: CrawlerSettings | None = None, *, clock: Callable[[], float] = time.monotonic
-    ) -> None:
-        self._settings = settings
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
 
     async def fetch(self, request: FetchRequest, *, max_bytes: int) -> FetchResult:

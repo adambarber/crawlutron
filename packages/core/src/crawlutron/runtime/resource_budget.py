@@ -9,7 +9,8 @@ from __future__ import annotations
 import logging
 import os
 
-from crawlutron.config.env import get_env_float, get_env_int, in_range
+from crawlutron.config.env import get_env_float, get_env_int, get_env_text, in_range
+from crawlutron.runtime import process_state
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from crawlutron_admit.sensing.pressure_probes import read_cpu_quota
 
@@ -164,11 +165,35 @@ def derived_webhook_concurrency(global_concurrency: int, *, cpus: float | None =
     return min(budget, drivable)
 
 
+#: ``(raw knob, held budget) -> width``: the derivation's own memo, keyed on everything
+#: it reads, so an unchanged environment re-derives nothing (and warns once per value).
+_WIDTH_MEMO: dict[tuple[str | None, int], int] = {}
+
+
+def _reset_width_memo() -> None:
+    """Drop the memoized crawl widths (the reset family isolates tests)."""
+    _WIDTH_MEMO.clear()
+
+
+def _has_width_memo() -> bool:
+    """Whether any crawl width is memoized right now."""
+    return bool(_WIDTH_MEMO)
+
+
+process_state.register(__name__, _reset_width_memo, _has_width_memo)
+
+
 def webhook_crawl_width(global_concurrency: int) -> int:
     """Background crawl width: the explicit knob, else the budget bounded by CPU.
 
     The caller resolves which settings object holds the budget; no cache is read here.
+    Memoized (its key space is operator-set, so no eviction) because a sysfs read per admission is loop I/O.
     """
+    raw = get_env_text("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY")
+    key = (raw, global_concurrency)
+    cached = _WIDTH_MEMO.get(key)
+    if cached is not None:
+        return cached
     explicit = get_env_int(
         "CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY",
         0,
@@ -177,4 +202,6 @@ def webhook_crawl_width(global_concurrency: int) -> int:
         validate=in_range(0, MAX_OPERATOR_CONCURRENCY),
         validate_event="operator_webhook_concurrency_out_of_range",
     )
-    return explicit or derived_webhook_concurrency(global_concurrency)
+    width = explicit or derived_webhook_concurrency(global_concurrency)
+    _WIDTH_MEMO[key] = width
+    return width

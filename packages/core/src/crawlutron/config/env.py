@@ -308,11 +308,20 @@ def set_env_int(name: str, value: int) -> None:
     os.environ[name] = str(value)
 
 
+def get_env_text(name: str) -> str | None:
+    """Read a knob exactly as the operator wrote it, for a decision keyed on that text.
+
+    The settings home owns the env read, so a caller memoizing on the raw value asks here.
+    """
+    return os.environ.get(name)
+
+
 __all__ = [
     "EnvDecisionMemo",
     "get_env_count",
     "get_env_float",
     "get_env_int",
+    "get_env_text",
     "get_mapping_float",
     "get_mapping_int",
     "in_range",

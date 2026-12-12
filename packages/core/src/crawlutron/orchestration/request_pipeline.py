@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
     from crawlutron.models.http_fetcher import HttpFetcher
     from crawlutron.models.result_record import ProducerEnvelope
     from crawlutron.models.webhook_target import WebhookTarget
-    from crawlutron.orchestration.engine import SeedCache
+    from crawlutron.orchestration.engine import FreshSeedFilter
 
 _logger = logging.getLogger(__name__)
 
@@ -62,10 +62,7 @@ _logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class PipelineDependencies:
     get_content_cache: Callable[[], ContentCache]
-    fresh_seeds: Callable[
-        [Iterable[tuple[NormalizedUrl, str | None]], SeedCache | None, CrawlPolicy, CrawlerSettings | None],
-        set[NormalizedUrl],
-    ]
+    fresh_seeds: FreshSeedFilter
     fetch_and_decode: FetchAndDecode | None
     shared_http_cache: HttpCache
     resource_gate: ResourceGate
@@ -267,7 +264,7 @@ async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[Normalize
             candidates,
             state.content_cache,
             state.policy,
-            state.settings,
+            settings=state.settings,
         )
         if candidates
         else set()

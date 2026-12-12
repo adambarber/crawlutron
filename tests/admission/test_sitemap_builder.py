@@ -161,6 +161,8 @@ def test_far_future_lastmod_never_skips_a_cached_seed():
             raise AssertionError("far-future lastmod must short-circuit before any disk read")
 
     assert (
-        seed_is_fresh(canonical("http://x.test/p"), _iso_offset(86400 * 30), _Cache(), read_policy({}))
+        seed_is_fresh(
+            canonical("http://x.test/p"), _iso_offset(86400 * 30), _Cache(), read_policy({}), settings=None
+        )
         is False
     )

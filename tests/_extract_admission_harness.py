@@ -19,6 +19,7 @@ from tests._policy_factories import canonical
 __all__ = [
     "BREACHED_DEADLINE",
     "NO_BUDGET_SECONDS",
+    "SHORT_CEILING",
     "URL",
     "await_extraction_quiescence",
     "batch",
@@ -38,6 +39,8 @@ URL = "http://example.com/sample.pdf"
 BREACHED_DEADLINE = 0.05
 #: A probe reserves with no budget: it asks whether a slot is free now, so nothing waits.
 NO_BUDGET_SECONDS = 0.0
+#: An acquire ceiling a parked wait crosses: the ceiling rows hold every slot in the gate.
+SHORT_CEILING = "0.05"
 
 
 def refuse_app_dns(monkeypatch) -> None:

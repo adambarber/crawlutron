@@ -254,7 +254,7 @@ async def _drained_width(semaphore: asyncio.Semaphore) -> int:
     return taken
 
 
-def _semaphore_width(runner: types.ModuleType, settings=None) -> int:
+def _semaphore_width(runner: types.ModuleType, settings: CrawlerSettings | None = None) -> int:
     """The width the live semaphore was built at, read through public acquire/locked."""
 
     async def _read() -> int:
@@ -302,6 +302,38 @@ def test_a_held_settings_object_decides_the_semaphore_width(monkeypatch: pytest.
     assert held_width == rb.derived_webhook_concurrency(8) == 8
 
 
+def test_two_widths_on_one_loop_never_over_admit_or_strand_a_waiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each width owns its semaphore: the other width's arrival rebuilds nothing.
+
+    Killer mutant: one holder rebuilt on a width change -- the second width abandons
+    the first semaphore, a held permit is lost from the count and the waiter strands.
+    """
+    from crawlutron.service import async_crawl_runner as runner
+
+    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+    narrow = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1"})
+    wide = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "4"})
+
+    async def _two_widths() -> None:
+        narrow_slot = runner.async_crawl_semaphore(narrow)
+        await narrow_slot.acquire()
+        waiter = asyncio.gather(narrow_slot.acquire())
+        await asyncio.sleep(0)
+        assert not waiter.done(), "the narrowed width admitted two before any release"
+        assert await _drained_width(runner.async_crawl_semaphore(wide)) == 4
+        same = runner.async_crawl_semaphore(narrow)
+        assert same is narrow_slot, "a width change abandoned the semaphore its waiter queued on"
+        in_flight = 1 + await _drained_width(same)
+        assert in_flight == 1, f"two widths on one loop admitted {in_flight} at width 1"
+        narrow_slot.release()
+        assert await waiter == [True], "the width's own release did not wake the waiter on its semaphore"
+
+    asyncio.run(_two_widths())
+
+
 def test_the_crawl_slot_hands_the_crawl_settings_to_the_semaphore(monkeypatch: pytest.MonkeyPatch) -> None:
     """The runner's slot door forwards the crawl's own settings, so a DI-injected
     width reaches admission instead of the process cache's stale one."""
@@ -317,12 +349,15 @@ def test_the_crawl_slot_hands_the_crawl_settings_to_the_semaphore(monkeypatch: p
     monkeypatch.setattr(runner, "async_crawl_semaphore", _spy)
     held = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"})
 
-    async def _take() -> None:
-        slot = await runner.acquire_crawl_slot(CrawlRequest(url="http://probe.example/"), held)
-        slot.release()
+    async def _take() -> int:
+        async with runner.acquire_crawl_slot(CrawlRequest(url="http://probe.example/"), held) as slot:
+            assert await _drained_width(slot) == 0, "the door did not hold the one permit for its body"
+        return await _drained_width(slot)
 
-    asyncio.run(_take())
+    available = asyncio.run(_take())
     assert seen == [held], "the slot door ignored the crawl's held settings"
+    assert seen[0] is held, f"a look-alike settings object reached the semaphore: {seen[0]!r}"
+    assert available == 1, f"the slot door leaked the permit it acquired: {available} of 1 left"
 
 
 def test_the_default_concurrency_budget_is_derived(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -353,9 +388,49 @@ def test_an_out_of_range_webhook_width_falls_back_to_the_derivation(
     monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=8))
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1000000")
     with caplog.at_level("WARNING"):
-        width = _semaphore_width(runner)
+        width = _semaphore_width(runner, CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"}))
     assert width == rb.derived_webhook_concurrency(8)
     assert "operator_webhook_concurrency_out_of_range" in caplog.text
+
+
+def test_the_width_derivation_reads_the_host_once_per_unchanged_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two admissions under one environment pay for the CPU sense once, not twice.
+
+    Killer mutant: drop the memo -- every crawl admission does a sysfs read on the loop.
+    """
+    _host(monkeypatch, cpus=4.0, ram=8 * _GIB)
+    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+    reads: list[float] = []
+
+    def _sense() -> float:
+        reads.append(4.0)
+        return 4.0
+
+    monkeypatch.setattr(rb, "read_cpu_quota", _sense)
+    assert (rb.webhook_crawl_width(8), rb.webhook_crawl_width(8)) == (4, 4)
+    assert len(reads) == 1, f"the width derivation read the CPU allowance {len(reads)} times"
+    # A changed knob is a new decision: the memo must not mask the environment.
+    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "2")
+    assert rb.webhook_crawl_width(8) == 2, "the memoized width ignored a changed knob"
+
+
+def test_an_out_of_range_knob_warns_once_per_distinct_value(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The refusal is logged for the value that earned it, not once per admission.
+
+    Killer mutant: drop the memo -- the second admission re-validates a million and
+    warns again, and the single-warning assertion below reds.
+    """
+    _host(monkeypatch, cpus=4.0, ram=8 * _GIB)
+    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1000000")
+    with caplog.at_level("WARNING"):
+        widths = (rb.webhook_crawl_width(8), rb.webhook_crawl_width(8))
+    assert widths == (4, 4), f"the out-of-range knob produced widths {widths}"
+    warnings = [r for r in caplog.records if "operator_webhook_concurrency_out_of_range" in r.getMessage()]
+    assert len(warnings) == 1, f"one out-of-range value warned {len(warnings)} times"
 
 
 @pytest.mark.parametrize(

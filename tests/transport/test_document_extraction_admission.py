@@ -30,6 +30,7 @@ from tests._clocks import await_until
 from tests._extract_admission_harness import (
     BREACHED_DEADLINE,
     NO_BUDGET_SECONDS,
+    SHORT_CEILING,
     URL,
     await_extraction_quiescence,
     batch,
@@ -48,9 +49,6 @@ from tests._fetcher_factories import MockResponse, scripted_transport_client
 from tests._policy_factories import canonical
 
 _SPIN = 100
-
-#: An acquire ceiling a parked wait crosses: the ceiling tests hold every slot in the gate.
-_SHORT_CEILING = "0.05"
 
 
 def _assert_extraction_gate_is_clean() -> None:
@@ -403,7 +401,7 @@ async def test_a_healthy_parse_leaves_no_in_flight_parse(monkeypatch):
 async def test_a_parked_submission_gives_up_at_the_configured_acquire_ceiling(monkeypatch, caplog):
     """A saturated gate refuses while every slot is still held, instead of parking forever."""
     refuse_app_dns(monkeypatch)
-    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", _SHORT_CEILING)
+    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", SHORT_CEILING)
     capacity = document_extraction_concurrency()
     entered: list[int] = []
     release = asyncio.Event()
@@ -420,7 +418,7 @@ async def test_a_parked_submission_gives_up_at_the_configured_acquire_ceiling(mo
 async def test_the_sync_door_refuses_at_the_ceiling_instead_of_blocking(monkeypatch):
     """The blocking door gives up at the same ceiling instead of pinning its thread."""
     refuse_app_dns(monkeypatch)
-    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", _SHORT_CEILING)
+    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", SHORT_CEILING)
     capacity = document_extraction_concurrency()
     entered: list[int] = []
     release = asyncio.Event()
@@ -458,41 +456,3 @@ async def test_html_extraction_never_queues_behind_a_saturated_document_gate(mon
         release.set()
         await finish(admitted, "the admitted documents")
     assert extracted.text, "the HTML body yielded no text through the hot path"
-
-
-async def test_an_explicit_ceiling_overrides_the_configured_one(monkeypatch, caplog):
-    """The held ceiling governs: the refusal names it, never the process default.
-
-    A mutant dropping the kwarg logs the configured 8 s wait instead of 0.05 s.
-    """
-    refuse_app_dns(monkeypatch)
-    capacity = document_extraction_concurrency()
-    entered: list[int] = []
-    release = asyncio.Event()
-    with saturate(entered, release, capacity):
-        admitted = batch(capacity)
-        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
-        refused = await extract_off_loop(
-            b"%PDF-1.4 held", "application/pdf", deadline_seconds=5.0, admission_ceiling_seconds=0.05
-        )
-        release.set()
-        await finish(admitted, "the admitted extractions")
-    assert refused.flags == [EXTRACTION_ADMISSION_FLAG], "a saturated gate admitted the held document"
-    assert "within 0.05 s" in caplog.text, "the refusal named the configured ceiling, not the held one"
-
-
-@pytest.mark.parametrize("ceiling", ["0", "-1"])
-async def test_a_non_positive_ceiling_refuses_without_queueing(monkeypatch, ceiling):
-    """Zero and negative never queue; a positive ceiling is the only one that waits."""
-    refuse_app_dns(monkeypatch)
-    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT", ceiling)
-    capacity = document_extraction_concurrency()
-    entered: list[int] = []
-    release = asyncio.Event()
-    with saturate(entered, release, capacity):
-        admitted = batch(capacity)
-        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
-        refused = await finish(doc_mod.extract_document_text(canonical(URL)), "the bounded submission")
-        release.set()
-        await finish(admitted, "the admitted extractions")
-    assert refused == "", f"a {ceiling}s ceiling still admitted a document"

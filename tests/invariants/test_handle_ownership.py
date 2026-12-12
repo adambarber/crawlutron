@@ -188,18 +188,18 @@ AGE_BASED_DELETION_CONSULTS_OWNERSHIP = Rule(
 
 # --- 4c: the webhook semaphore lives in one loop-bound holder ---------------
 
-#: The one holder name: it pairs the semaphore with the loop that built it.
-_SEMAPHORE_HOLDER_GLOBAL = "_SEMAPHORE_HOLDER"
+#: The holder map's name: it pairs each width's semaphore with the loop that built it.
+_SEMAPHORE_HOLDERS_GLOBAL = "_SEMAPHORE_HOLDERS"
 
-# The accessor rebinds the holder to the running loop; the registered reset empties
+# The accessor fills the map for the running loop; the registered reset empties
 # it so a test swapping the builder observes its patch immediately.
 _SEMAPHORE_WRITERS = frozenset({"async_crawl_semaphore", "_reset", "_has"})
 
 
 def _semaphore_holder_touch_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:
-    """The holder's name is touched only by its two writers.
+    """The holder map's name is touched only by its two writers.
 
-    The holder pairs the semaphore with the loop that built it; reaching around
+    The map pairs each width's semaphore with the loop that built it; reaching around
     the accessor is how a Semaphore gets awaited off its own loop.
     """
     return [
@@ -207,44 +207,43 @@ def _semaphore_holder_touch_offenders(tree: ast.AST, path: pathlib.Path) -> list
             path,
             node,
             f"{node.id} touched outside {'/'.join(sorted(_SEMAPHORE_WRITERS))}; "
-            f"use the accessor so the semaphore stays bound to its loop",
+            f"use the accessor so each width's semaphore stays bound to its loop",
         )
         for node in name_reads(tree)
-        if node.id == _SEMAPHORE_HOLDER_GLOBAL
+        if node.id == _SEMAPHORE_HOLDERS_GLOBAL
         and (scopes := _enclosing_defs(node, tree))
         and not set(scopes).intersection(_SEMAPHORE_WRITERS)
     ]
 
 
-SEMAPHORE_HOLDER_IS_SINGLE_AND_LOOP_BOUND = Rule(
-    name="semaphore-holder-is-single-and-loop-bound",
+SEMAPHORE_HOLDERS_ARE_ONE_PER_WIDTH_AND_LOOP_BOUND = Rule(
+    name="semaphore-holders-are-one-per-width-and-loop-bound",
     find=_semaphore_holder_touch_offenders,
     summary=(
-        "The webhook semaphore and its loop live in one holder, and only the "
-        "accessor and the reset may touch it; reaching around the accessor is "
-        "how a Semaphore gets awaited off its own loop"
+        "The webhook semaphores live in one map keyed by width, each with its loop; only "
+        "the accessor and the reset may touch it, since reaching around it strands waiters"
     ),
     bite=lambda: (
         Bites(
-            "async def f():\n    return _SEMAPHORE_HOLDER.semaphore.acquire()\n",
-            "use the accessor so the semaphore stays bound to its loop",
+            "async def f():\n    return _SEMAPHORE_HOLDERS[4].semaphore.acquire()\n",
+            "use the accessor so each width's semaphore stays bound to its loop",
         ),
-        # A direct rebind is the same bypass.
+        # Rebuilding the map by hand is the same bypass.
         Bites(
-            "def f():\n    global _SEMAPHORE_HOLDER\n    _SEMAPHORE_HOLDER = None\n",
-            "use the accessor so the semaphore stays bound to its loop",
+            "def f():\n    global _SEMAPHORE_HOLDERS\n    _SEMAPHORE_HOLDERS = {}\n",
+            "use the accessor so each width's semaphore stays bound to its loop",
         ),
     ),
     clean=lambda: (
-        # The module-level construction is the definition, not a touch.
-        "_SEMAPHORE_HOLDER = _SemaphoreHolder()\n",
-        # The accessor itself is the sanctioned rebinding writer.
+        # The module-level map is the definition, not a touch.
+        "_SEMAPHORE_HOLDERS: dict[int, _SemaphoreHolder] = {}\n",
+        # The accessor itself is the sanctioned writer.
         "def async_crawl_semaphore():\n"
-        "    global _SEMAPHORE_HOLDER\n"
-        "    _SEMAPHORE_HOLDER = _SemaphoreHolder(_build(), None)\n"
-        "    return _SEMAPHORE_HOLDER.semaphore\n",
-        # The private registration reset is the other sanctioned writer: it empties the holder.
-        "def _reset():\n    global _SEMAPHORE_HOLDER\n    _SEMAPHORE_HOLDER = _SemaphoreHolder()\n",
+        "    holder = _SEMAPHORE_HOLDERS.get(4)\n"
+        "    _SEMAPHORE_HOLDERS[4] = _SemaphoreHolder(_build(), None, 4)\n"
+        "    return holder.semaphore\n",
+        # The private registration reset is the other sanctioned writer: it empties the map.
+        "def _reset():\n    _SEMAPHORE_HOLDERS.clear()\n",
     ),
 )
 
@@ -254,7 +253,7 @@ RULES = Registry(
         HANDLE_MINTING_IS_SINGLE_SOURCED,
         DOMAIN_POLITENESS_FLOOR_ONLY_VIA_THE_SETTER,
         AGE_BASED_DELETION_CONSULTS_OWNERSHIP,
-        SEMAPHORE_HOLDER_IS_SINGLE_AND_LOOP_BOUND,
+        SEMAPHORE_HOLDERS_ARE_ONE_PER_WIDTH_AND_LOOP_BOUND,
     )
 )
 

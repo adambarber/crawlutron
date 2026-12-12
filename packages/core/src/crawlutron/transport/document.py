@@ -35,7 +35,7 @@ async def _afetch_document_bytes(
     timeout_seconds: float | None = None,
 ) -> bytes:
     """Fetch document bytes over the single redirect walk: every hop re-pinned,
-    body capped per hop. The budget is the caller's request budget; none falls
+    body capped per hop. The budget is the resolved document deadline; none falls
     to the posture. Extraction plants no hop cookies."""
     from crawlutron.transport import pooled_clients
 
@@ -111,7 +111,9 @@ async def extract_document_text(
         return ""
     handed_off = False
     try:
-        pdf_bytes = await _afetch_document_bytes(url, timeout_seconds=timeout_seconds)
+        # The resolved deadline, not the raw request budget: an absent one would
+        # let the configured document deadline bound the slot and parse but not the fetch.
+        pdf_bytes = await _afetch_document_bytes(url, timeout_seconds=deadline)
         if not pdf_bytes:
             return ""
         content_type = "application/pdf" if pdf_bytes.startswith(b"%PDF") else ""

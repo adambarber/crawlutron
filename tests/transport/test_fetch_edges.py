@@ -317,7 +317,6 @@ class TestFingerprintInjectionRotation:
         build; the cache must not stomp them."""
         from crawlutron.transport.http_cache import resolve_http_limits
         from crawlutron.transport.http_response import HttpStrategyContext
-        from tests._fetch_doubles import FetcherDouble
 
         monkeypatch.setenv("CRAWLUTRON_USER_AGENT", "global-agent")
         held = CrawlerSettings.from_mapping({"CRAWLUTRON_USER_AGENT": "caller-agent"})
