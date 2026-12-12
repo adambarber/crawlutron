@@ -63,7 +63,7 @@ _logger = logging.getLogger(__name__)
 class PipelineDependencies:
     get_content_cache: Callable[[], ContentCache]
     fresh_seeds: Callable[
-        [Iterable[tuple[NormalizedUrl, str | None]], SeedCache | None, CrawlPolicy],
+        [Iterable[tuple[NormalizedUrl, str | None]], SeedCache | None, CrawlPolicy, CrawlerSettings | None],
         set[NormalizedUrl],
     ]
     fetch_and_decode: FetchAndDecode | None
@@ -267,6 +267,7 @@ async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[Normalize
             candidates,
             state.content_cache,
             state.policy,
+            state.settings,
         )
         if candidates
         else set()

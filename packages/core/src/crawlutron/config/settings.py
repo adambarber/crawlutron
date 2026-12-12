@@ -31,7 +31,6 @@ from crawlutron.vocabulary.limits import (
     DEFAULT_EXTRACTION_DOC_TIMEOUT,
     DEFAULT_EXTRACTION_MAX_MARKDOWN,
     DEFAULT_EXTRACTION_PDF_PAGE_CHARS,
-    DEFAULT_EXTRACTION_SELECTOR_TIMEOUT,
     DEFAULT_LAZY_SCROLL_DELAY_SECONDS,
     DEFAULT_LAZY_SCROLL_STEPS,
     DEFAULT_MAX_BROWSER_RENDERS,
@@ -134,7 +133,6 @@ class CrawlerSettings:
     # Extraction deadlines, centralized like the browser ones so a caller can
     # construct one instead of an operator moving a module constant before start.
     extraction_doc_timeout: float = DEFAULT_EXTRACTION_DOC_TIMEOUT
-    extraction_selector_timeout: float = DEFAULT_EXTRACTION_SELECTOR_TIMEOUT
     extraction_doc_acquire_timeout: float = DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT
     extraction_max_markdown: int = DEFAULT_EXTRACTION_MAX_MARKDOWN
     extraction_pdf_page_chars: int = DEFAULT_EXTRACTION_PDF_PAGE_CHARS
@@ -396,12 +394,6 @@ def _extraction_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) ->
     return {
         "extraction_doc_timeout": get_mapping_float(
             source, "CRAWLUTRON_EXTRACTION_DOC_TIMEOUT", cls.extraction_doc_timeout, lo=0.0
-        ),
-        "extraction_selector_timeout": get_mapping_float(
-            source,
-            "CRAWLUTRON_EXTRACTION_SELECTOR_TIMEOUT",
-            cls.extraction_selector_timeout,
-            lo=0.0,
         ),
         "extraction_doc_acquire_timeout": get_mapping_float(
             source,
