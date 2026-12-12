@@ -1778,6 +1778,7 @@ graph LR
     api_watch_router --> models_watch_list_response
     api_watch_router --> models_watch_state
     api_watch_router --> models_webhook_target
+    api_watch_router --> service_errors
     api_watch_router --> service_watch_cores
     api_watch_router --> service_watch_sweep
     api_watch_router --> service_webhooks

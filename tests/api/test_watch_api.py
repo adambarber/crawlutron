@@ -86,6 +86,28 @@ async def test_the_webhook_refusal_is_authentication_not_the_anonymous_cap(watch
     assert poll_only.json()["code"] == "watch_limit_exceeded"
 
 
+async def test_an_anonymous_webhook_registration_spends_no_admission_work(watch_store, monkeypatch):
+    """#1151: the door refuses the relay caller BEFORE webhook admission runs, so a
+    refused anonymous request never validates an attacker-chosen target."""
+    from crawlutron_rest.api import watch_router
+
+    admitted: list[str] = []
+    real_admit = watch_router.admit_webhook_target
+
+    async def _spy(url, *, host_policy):
+        admitted.append(url)
+        return await real_admit(url, host_policy=host_policy)
+
+    monkeypatch.setattr(watch_router, "admit_webhook_target", _spy)
+
+    response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK)
+
+    assert response.status_code == 401, response.text
+    assert response.json()["code"] == "invalid_api_key"
+    assert admitted == [], f"admission ran for a refused caller: {admitted}"
+    assert await watch_store.alist_watches() == []
+
+
 async def test_an_empty_webhook_url_is_refused_not_silently_polled(watch_store):
     """The boundary of "carries a webhook target": a present-but-empty string is not
     a target, and admission refuses it instead of registering a silent poll-only watch."""
