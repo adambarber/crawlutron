@@ -6,6 +6,7 @@ crash class is closed in exactly one place.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 import tempfile
@@ -52,7 +53,21 @@ def atomic_write_text(path: str | Path, data: str, *, encoding: str = "utf-8", d
         raise
     finally:
         if fd != -1:
-            os.close(fd)
+            _close_unless_taken(fd)
+
+
+def _close_unless_taken(fd: int) -> None:
+    """Close the raw temp fd unless a failed ``fdopen`` already did.
+
+    ``os.fdopen`` validates the text encoding last, after owning the fd.
+    """
+    try:
+        os.fstat(fd)
+    except OSError as exc:
+        if exc.errno != errno.EBADF:
+            raise
+        return
+    os.close(fd)
 
 
 def _fsync_parent(parent: Path) -> None:

@@ -17,7 +17,7 @@ from typing import NoReturn
 
 from fastapi.responses import JSONResponse
 
-from crawlutron.service.errors import DomainError, KeyVerifyThrottled
+from crawlutron.service.errors import KeyVerifyThrottled
 from crawlutron.service.meter_ledger import MeterLedger, register_shared_meter
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.coordination_throttle_store import CoordinationThrottleStore
@@ -84,10 +84,6 @@ class _Reservation:
     remaining: int
 
 
-def _throttled() -> DomainError:
-    return KeyVerifyThrottled()
-
-
 def _finite_wall(read: Callable[[], float]) -> Callable[[], float]:
     """Wrap a wall clock so no non-finite stamp can reach a persisted comparison."""
 
@@ -148,7 +144,11 @@ class Throttle(MeterLedger):
         with self._lock:
             prior = self._store
             if prior is not None:
-                prior.close()
+                try:
+                    prior.close()
+                except BaseException:
+                    replacement.close()
+                    raise
             self._store = replacement
             self._shared_db_path = target
             self._clear_maps()
@@ -291,7 +291,7 @@ class Throttle(MeterLedger):
         from crawlutron.runtime.metrics import get_metrics
 
         get_metrics().record_key_verify_throttle_trip()
-        raise _throttled()
+        raise KeyVerifyThrottled()
 
     def _kv_record_fail(self, key: str, max_failures: int) -> None:
         if self._store is not None:

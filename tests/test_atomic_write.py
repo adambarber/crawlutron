@@ -150,3 +150,21 @@ def test_a_failed_file_object_handover_still_closes_the_temp_fd(
     with pytest.raises(OSError):
         os.fstat(watch.fds[0])
     assert not os.path.exists(watch.paths[0])
+
+
+def test_a_failed_fdopen_that_closed_the_fd_surfaces_the_original_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the blind-close mutant: a close-then-raise fdopen reports its own error, never EBADF."""
+    watch = _TempFdWatch(monkeypatch, contend=False)
+
+    def _closing_fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        os.close(fd)
+        raise LookupError("unknown encoding")
+
+    monkeypatch.setattr(os, "fdopen", _closing_fdopen)
+    with pytest.raises(LookupError):
+        atomic_write_text(tmp_path / "a.json", "x")
+    assert len(watch.fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(watch.fds[0])

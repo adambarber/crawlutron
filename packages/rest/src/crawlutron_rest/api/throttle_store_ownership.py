@@ -41,8 +41,8 @@ def _close_bound_stores() -> None:
             if first_error is None:
                 first_error = exc
     with _BOUND_LOCK:
-        # The emptying door never runs over held state: a failed close (or an
-        # admit mid-sweep) stays owned and retryable.
+        # Emptying door over an empty set only: a failed close (or an admit
+        # mid-sweep) stays owned. The reset-family invariant requires this call.
         if not _BOUND:
             _BOUND.clear()
     if first_error is not None:

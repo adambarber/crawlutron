@@ -116,21 +116,23 @@ def test_the_first_failure_is_the_one_reported(tmp_path: Path) -> None:
         _leave_none_bound(first, second)
 
 
-def test_a_base_exception_close_still_leaves_it_owned(tmp_path: Path) -> None:
-    """A KeyboardInterrupt close is reported, not swallowed, and the store stays owned."""
+def test_a_base_exception_close_cannot_strand_the_rest(tmp_path: Path) -> None:
+    """A non-Exception close is reported, yet every store is attempted and stays owned."""
     attempts: list[str] = []
-    interrupted = _RecordingThrottle(
-        tmp_path / "interrupted.db", "interrupted", attempts, KeyboardInterrupt()
-    )
+    interrupted = [
+        _RecordingThrottle(tmp_path / f"{label}.db", label, attempts, KeyboardInterrupt())
+        for label in ("first", "second", "third")
+    ]
     try:
         with pytest.raises(KeyboardInterrupt):
             process_state.reset_all_process_state()
-        assert interrupted.shared, "the interrupted store was detached before its close succeeded"
+        assert sorted(attempts) == ["first", "second", "third"], "the interrupt abandoned a later store"
+        assert all(throttle.shared for throttle in interrupted), "a failed close was detached"
         assert process_state.owner_has_state(_OWNER)
         process_state.reset_all_process_state()
-        assert not interrupted.shared
+        assert not any(throttle.shared for throttle in interrupted)
     finally:
-        _leave_none_bound(interrupted)
+        _leave_none_bound(*interrupted)
 
 
 def test_a_single_bound_store_closes_on_the_sweep(tmp_path: Path) -> None:
@@ -146,10 +148,10 @@ def test_a_single_bound_store_closes_on_the_sweep(tmp_path: Path) -> None:
         _leave_none_bound(only)
 
 
-def test_a_failed_rebind_leaves_the_original_store_bound(
+def test_a_failed_rebind_keeps_the_original_store_and_closes_the_replacement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Kills the swap-before-close mutant: a failed close keeps the original store attached."""
+    """Kills the swap-before-close and abandon-the-replacement mutants."""
     original = tmp_path / "original.db"
     other = tmp_path / "other.db"
     throttle = Throttle(shared_db_path=original)
@@ -166,8 +168,9 @@ def test_a_failed_rebind_leaves_the_original_store_bound(
     try:
         with pytest.raises(RuntimeError):
             throttle.bind_shared_db(other)
+        assert len(closes) == 2, "the aborted replacement store was abandoned unclosed"
         throttle.bind_shared_db(original)  # already attached: must be a no-op
-        assert len(closes) == 1, "the failed rebind had already swapped the store"
+        assert len(closes) == 2, "the failed rebind had already swapped the store"
         assert throttle.shared
     finally:
         monkeypatch.undo()
