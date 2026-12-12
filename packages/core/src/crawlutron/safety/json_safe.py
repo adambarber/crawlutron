@@ -162,8 +162,10 @@ def json_default(obj: object) -> object:
         return obj.decode("utf-8", "replace")
     if isinstance(obj, (set, frozenset)):
         return list(obj)
-    if isinstance(obj, Exception):
-        return f"{type(obj).__name__}: {obj}"
+    if isinstance(obj, BaseException):
+        # An exception's message is free-form state: a URL, a token, or a body snippet
+        # rides it, and no spelling-based test can tell which. Only the type is published.
+        return {"exception_type": _qualified_type_name(obj)}
     # Neither a dumped attribute nor a printed field may reach a sink: an object
     # with state to hide is named, and its type is what a reader greps for.
     if hasattr(obj, "__dict__"):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Annotated, cast
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from pydantic.json_schema import JsonDict
@@ -24,6 +25,10 @@ from crawlutron.safety.header_values import reject_injectable_header_name, rejec
 from crawlutron.vocabulary.limits import MAX_CRAWL_STRATEGIES, MAX_HEADER_VALUE_BYTES
 
 POLICY_SCHEMA_VERSION = "2026-06-23"
+
+#: The only schemes a crawl scope may carry: a scope is parsed into a
+#: ``NormalizedUrl`` at the admission door, which admits http(s) alone.
+_SCOPE_SCHEMES = frozenset({"http", "https"})
 
 
 __all__ = ["CrawlPolicy", "POLICY_SCHEMA_VERSION"]
@@ -121,7 +126,8 @@ class CrawlPolicy(BaseModel):
             "into a ``NormalizedUrl`` at the admission door, the same way every "
             "fetch target is admitted. Out-of-scope links are still reported in "
             "``discovered_links`` but are not followed by /v1/crawl or /v1/jobs. "
-            "Omit or null for an unrestricted crawl.",
+            "Omit or null for an unrestricted crawl; an empty or non-http(s) "
+            "scope is refused as invalid_policy.",
         ),
     ] = None
     css_selector: Annotated[
@@ -138,6 +144,36 @@ class CrawlPolicy(BaseModel):
             "nodes and returns them as Markdown, bypassing the full-page main-text and document paths.",
         ),
     ] = None
+
+    @field_validator("scope")
+    @classmethod
+    def _admit_only_a_parseable_scope(cls, value: str | None) -> str | None:
+        """Refuse a scope nothing downstream can parse. An empty scope reads as
+        unrestricted at every consumer, so an unparsed scope is a policy the door
+        would accept and the crawl would silently ignore.
+        """
+        if value is None:
+            return None
+        scope = value.strip()
+        if not scope:
+            raise ValueError("scope must not be empty: omit it (or send null) for an unrestricted crawl")
+        if any(character.isspace() or not character.isprintable() for character in scope):
+            raise ValueError(
+                "scope must be one absolute http(s) URL, with no whitespace or control characters"
+            )
+        parts = urlsplit(scope)
+        if parts.scheme.lower() not in _SCOPE_SCHEMES:
+            raise ValueError("scope must be an absolute http(s) URL")
+        if parts.username is not None or parts.password is not None:
+            raise ValueError("scope must not carry credentials; policy.credentials holds those")
+        try:
+            _ = parts.port
+        except ValueError as exc:
+            # The property is the only port check urlsplit offers, so reading it is the check.
+            raise ValueError(f"scope carries an invalid port: {exc}") from exc
+        if not parts.hostname:
+            raise ValueError("scope must name a host")
+        return scope
 
     @field_validator("css_selector", "xpath")
     @classmethod

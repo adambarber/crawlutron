@@ -55,6 +55,16 @@ class TestAsyncCrawlApi:
         assert resp.status_code == 422, resp.text
         assert "batch_size_exceeded" in resp.text
 
+    async def test_v1_crawl_refuses_a_scope_the_crawl_cannot_parse(self, crawl_api):
+        """An empty scope used to mean unrestricted, so the 202 door accepted a
+        policy whose restriction was silently dropped. A policy the crawl cannot
+        honor is refused before acceptance, never 202'd and then ignored."""
+        payload = make_crawl_payload(f"{crawl_api.base}/", async_mode=True, policy={"scope": "   "})
+        resp = await crawl_api.client.post("/v1/crawl", json=payload)
+        assert resp.status_code == 422, resp.text
+        assert "scope" in resp.text
+        assert "request_id" not in resp.text
+
     async def test_v1_crawl_rejects_policy_blocked_async_target_before_acceptance(
         self, crawl_api, override_settings
     ):

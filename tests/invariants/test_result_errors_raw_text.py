@@ -11,7 +11,11 @@ from tests.rules import Bites, Registry, Rule
 
 _ERROR_DOOR_SURFACE_PATHS = tuple(path for path, _ in error_door_trees())
 
-_RESULT_ERROR_SINKS = frozenset({"CrawlResult", "terminal_crawl_result"})
+#: Every boundary that carries an ``error`` field onto the wire, not only the two
+#: named envelopes: a spelling mutant inside the per-attempt construct was invisible.
+_RESULT_ERROR_SINKS = frozenset(
+    {"CrawlResult", "EngineCrawlResult", "TerminalResult", "terminal_crawl_result", "terminal_attempt"}
+)
 _TOOL_ERROR_SINKS = frozenset({"ToolResult"})
 
 _EXCEPTION_NAMES = frozenset({"error", "exc", "exception", "err"})
@@ -58,8 +62,8 @@ def _is_raw_exception_text(value: ast.expr, tree: ast.AST, *, named_arg: bool = 
             and part.value.id in _EXCEPTION_NAMES
             for part in value.values
         )
-    # A bare name is the same leak with the call stripped: the field carries the
-    # exception object, whose text reaches the wire through the serializer.
+    # A bare name is the same leak with the call stripped: the object lands in a
+    # field declared as the classified error, and any serializer that prints it prints its message.
     return (
         isinstance(value, ast.Name)
         and value.id in _EXCEPTION_NAMES
@@ -102,6 +106,9 @@ NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
         Bites("def f(error):\n    return CrawlResult(error=error)\n", "raw exception text"),
         # An ``Exception``-typed parameter is still raw text; only CrawlError is quiet.
         Bites("def f(error: Exception):\n    return CrawlResult(error=error)\n", "raw exception text"),
+        # The same leak through a boundary construct rather than a named envelope.
+        Bites("def f(exc):\n    return EngineCrawlResult(error=str(exc))\n", "raw exception text"),
+        Bites("def f(exc):\n    return TerminalResult(error=str(exc))\n", "raw exception text"),
     ),
     clean=lambda: (
         # The classified shape: an already-classified error reaches the wire.
