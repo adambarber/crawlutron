@@ -66,6 +66,11 @@ def _landed_local(repo: Path, name: str, number: int) -> dict[str, object]:
     return _merged(number, name, _land(repo, name))
 
 
+def _held(repo: Path, name: str) -> None:
+    """Leave ``name`` checked out: the shape of a live writer's worktree."""
+    _git(repo, "checkout", "-q", name)
+
+
 def test_the_delivery_door_is_an_executable_script() -> None:
     """Mutant: invoking the door through /bin/sh hides the dash/bash split behind its shebang."""
     assert DELIVERY_GATE.name == "delivery_gate.sh"
@@ -157,6 +162,24 @@ def _projecting_gh(root: Path, rows: list[dict[str, object]]) -> str:
     return str(bindir)
 
 
+def _diagnostic_git_shim(root: Path, payload: list[dict[str, object]]) -> str:
+    """A PATH whose gh answers the sweep and whose git fails merge-base with a diagnostic."""
+    bindir = Path(two_sweep_shim(root, payload, [row for row in payload if row["state"] == "OPEN"]))
+    git = bindir / "git"
+    git.unlink()
+    git.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "merge-base" ]; then\n'
+        "  printf '%s\\n' 'fatal: planted merge-base diagnostic' >&2\n"
+        "  exit 1\n"
+        "fi\n"
+        f'exec {require_executable("git")} "$@"\n',
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    return str(bindir)
+
+
 def test_the_history_sweep_requests_the_merge_commit(tmp_path: Path) -> None:
     """Mutant: a history sweep that never asks for mergeCommit cannot verify a landing."""
     repo = pushed_repo(tmp_path, [], seed=OWNER)
@@ -190,6 +213,76 @@ def test_a_merged_pr_without_a_merge_commit_is_unverified(tmp_path: Path) -> Non
     assert "no mergeCommit" in completed.stdout, completed.stdout
 
 
+def test_a_diverged_tip_matched_to_a_landed_pr_is_squash_diverged(tmp_path: Path) -> None:
+    """Mutant: matching a merged PR by branch name alone calls an unlanded tip landed."""
+    repo, anchor = _anchored(tmp_path)
+    tip = _local_branch(repo, "work/diverged")
+    squash = _land(repo, "work/diverged")
+    _git(repo, "checkout", "-q", "work/diverged")
+    (repo / "after_merge.txt").write_text("unlanded\n", encoding="utf-8")
+    _git(repo, "add", "after_merge.txt")
+    _git(repo, *OWNER, "commit", "-q", "-m", "work after the merge")
+    _git(repo, "checkout", "-q", "main")
+    landed = {**_merged(60, "work/diverged", squash), "headRefOid": tip}
+    completed = delivery_gate(repo, [anchor, landed])
+    assert completed.returncode == 1, completed.stdout
+    assert "SQUASH-DIVERGED work/diverged" in completed.stdout, completed.stdout
+    assert "SQUASH-LANDED" not in completed.stdout, completed.stdout
+
+
+def test_a_merged_pr_at_the_exact_tip_is_squash_landed(tmp_path: Path) -> None:
+    """Mutant: dropping tip equality or the headRefOid field calls an exact-head merge lost."""
+    repo = pushed_repo(tmp_path, [], seed=OWNER)
+    _local_branch(repo, "work/exact")
+    squash = _land(repo, "work/exact")
+    _git(repo, "checkout", "-q", "work/exact")
+    (repo / "tip_only.txt").write_text("tip moved\n", encoding="utf-8")
+    _git(repo, "add", "tip_only.txt")
+    _git(repo, *OWNER, "commit", "-q", "-m", "tip after the merge commit")
+    tip = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    shim = _projecting_gh(tmp_path, [{**_merged(61, "work/exact", squash), "headRefOid": tip}])
+    completed = run_gate(DELIVERY_GATE, cwd=repo, PATH=shim)
+    assert completed.returncode == 0, completed.stdout
+    assert "SQUASH-LANDED work/exact" in completed.stdout, completed.stdout
+    assert "SQUASH-DIVERGED" not in completed.stdout, completed.stdout
+
+
+def test_a_merge_commit_object_missing_locally_is_a_door_error(tmp_path: Path) -> None:
+    """Mutant: exit 128 read as 'not an ancestor' claims a stale ref it never verified."""
+    repo, anchor = _anchored(tmp_path)
+    _local_branch(repo, "work/unknown")
+    merged = _merged(62, "work/unknown", "0" * 40)
+    completed = delivery_gate(repo, [anchor, merged])
+    assert completed.returncode == 2, completed.stdout
+    assert "gh-unavailable" in completed.stdout, completed.stdout
+    assert "SQUASH-UNVERIFIED" not in completed.stdout, completed.stdout
+    assert "not on origin/main" not in completed.stdout, completed.stdout
+
+
+def test_a_merge_tree_object_error_is_a_door_error_not_a_verdict(tmp_path: Path) -> None:
+    """Mutant: merge-tree's exit 128 read as 'not on main' calls a corrupt tip an orphan."""
+    repo, anchor = _anchored(tmp_path)
+    _local_branch(repo, "work/corrupt")
+    tree = _git(repo, "rev-parse", "work/corrupt^{tree}")
+    (repo / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
+    completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 2, completed.stdout
+    assert "gh-unavailable" in completed.stdout, completed.stdout
+    assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
+
+
+def test_a_git_disagreement_with_a_diagnostic_is_a_door_error(tmp_path: Path) -> None:
+    """Mutant: exit 1 carrying stderr read as 'not an ancestor' hides a broken git door."""
+    repo, anchor = _anchored(tmp_path)
+    _local_branch(repo, "work/unreadable")
+    shim = _diagnostic_git_shim(tmp_path, [anchor])
+    completed = run_gate(DELIVERY_GATE, cwd=repo, PATH=shim)
+    assert completed.returncode == 2, completed.stdout
+    assert "gh-unavailable" in completed.stdout, completed.stdout
+    assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
+
+
 def test_a_local_branch_with_only_a_closed_pr_is_abandoned(tmp_path: Path) -> None:
     """Mutant: treating a closed PR as open reds an abandoned branch as in flight."""
     repo, anchor = _anchored(tmp_path)
@@ -210,6 +303,44 @@ def test_a_local_branch_with_an_open_pr_is_in_flight_not_orphaned(tmp_path: Path
     assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
 
 
+def test_a_zero_commit_worktree_branch_is_in_flight_not_landed(tmp_path: Path) -> None:
+    """Mutant: content comparison alone calls a fresh writer worktree landed-diverged."""
+    repo, anchor = _anchored(tmp_path)
+    _local_branch(repo, "work/fresh", commits=0)
+    _held(repo, "work/fresh")
+    completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 0, completed.stdout
+    assert "IN-FLIGHT-LOCAL work/fresh" in completed.stdout, completed.stdout
+    assert "LANDED-DIVERGED" not in completed.stdout, completed.stdout
+
+
+def test_a_live_writer_branch_is_in_flight_not_orphaned(tmp_path: Path) -> None:
+    """Mutant: a branch a worktree holds is a live lane, not lost work."""
+    repo, anchor = _anchored(tmp_path)
+    _local_branch(repo, "work/writing", commits=2)
+    _held(repo, "work/writing")
+    completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 0, completed.stdout
+    assert "IN-FLIGHT-LOCAL work/writing" in completed.stdout, completed.stdout
+    assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
+
+
+@pytest.mark.parametrize("state_dir", ["rebase-merge", "rebase-apply"])
+def test_a_rebasing_worktree_branch_is_in_flight_not_orphaned(tmp_path: Path, state_dir: str) -> None:
+    """Mutant: a detached rebase HEAD hides the branch its writer is rewriting."""
+    repo, anchor = _anchored(tmp_path)
+    _local_branch(repo, "work/rebasing", commits=2)
+    _held(repo, "work/rebasing")
+    _git(repo, "checkout", "-q", "--detach")
+    state = repo / ".git" / state_dir
+    state.mkdir()
+    (state / "head-name").write_text("refs/heads/work/rebasing\n", encoding="utf-8")
+    completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 0, completed.stdout
+    assert "IN-FLIGHT-LOCAL work/rebasing" in completed.stdout, completed.stdout
+    assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
+
+
 def test_local_only_branches_at_the_cap_stay_quiet(tmp_path: Path) -> None:
     """Mutant: a cap compared with >= reds the allowed steady state of two branches."""
     repo, anchor = _anchored(tmp_path)
@@ -219,15 +350,26 @@ def test_local_only_branches_at_the_cap_stay_quiet(tmp_path: Path) -> None:
     assert "local-only 2/2" in completed.stdout, completed.stdout
 
 
-def test_local_only_branches_over_the_cap_red_and_name_the_branches(tmp_path: Path) -> None:
-    """Mutant: a cap default of 999, or a dropped breach line, hides the pile-up."""
+def test_local_only_branches_over_the_cap_warn_and_name_the_branches(tmp_path: Path) -> None:
+    """Mutant: a cap default of 999, a dropped warning line, or a lost prefix hides the pile-up."""
     repo, anchor = _anchored(tmp_path)
     landed = [_landed_local(repo, f"work/pile{index}", 20 + index) for index in range(3)]
     completed = delivery_gate(repo, [anchor, *landed])
-    assert completed.returncode == 1, completed.stdout
-    assert "LOCAL-ONLY 3" in completed.stdout, completed.stdout
+    assert completed.returncode == 0, completed.stdout
+    assert "delivery-gate: WARNING LOCAL-ONLY 3 local work branches exceed the cap 2:" in completed.stdout
     for name in ("work/pile0", "work/pile1", "work/pile2"):
         assert name in completed.stdout, completed.stdout
+
+
+def test_thirteen_local_branches_warn_but_never_fail_the_gate(tmp_path: Path) -> None:
+    """Mutant: a cap below the six-lane dispatch capacity reds a normal working state."""
+    repo, anchor = _anchored(tmp_path)
+    for index in range(13):
+        _local_branch(repo, f"work/lane{index}", commits=0)
+    completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 0, completed.stdout
+    assert "LOCAL-ONLY 13" in completed.stdout, completed.stdout
+    assert "exceed the cap" in completed.stdout, completed.stdout
 
 
 def test_the_local_only_cap_override_admits_three(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,13 +382,15 @@ def test_the_local_only_cap_override_admits_three(tmp_path: Path, monkeypatch: p
     assert "local-only 3/3" in completed.stdout, completed.stdout
 
 
-def test_a_zero_cap_admits_no_local_only_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Mutant: a cap parsed but never compared leaves the zero boundary open."""
+def test_a_zero_cap_warns_about_the_only_local_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutant: a cap parsed but never compared leaves the zero boundary unreported."""
     monkeypatch.setenv("DELIVERY_GATE_LOCAL_ONLY_ALLOWED", "0")
     repo, anchor = _anchored(tmp_path)
     landed = [_landed_local(repo, "work/only", 50)]
     completed = delivery_gate(repo, [anchor, *landed])
-    assert completed.returncode == 1, completed.stdout
+    assert completed.returncode == 0, completed.stdout
     assert "LOCAL-ONLY 1" in completed.stdout, completed.stdout
 
 
@@ -258,7 +402,19 @@ def test_an_unreadable_cap_override_is_refused(
     monkeypatch.setenv("DELIVERY_GATE_LOCAL_ONLY_ALLOWED", value)
     repo, anchor = _anchored(tmp_path)
     completed = delivery_gate(repo, [anchor])
-    assert completed.returncode == 2, completed.stdout
+    assert completed.returncode == 1, completed.stdout
+    assert "DELIVERY_GATE_LOCAL_ONLY_ALLOWED" in completed.stdout, completed.stdout
+
+
+@pytest.mark.parametrize("value", ["3_0", "+3", "３"], ids=["underscore", "plus", "fullwidth"])
+def test_a_lenient_cap_spelling_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """Mutant: int() accepts underscore, sign and non-ASCII digit spellings as a cap."""
+    monkeypatch.setenv("DELIVERY_GATE_LOCAL_ONLY_ALLOWED", value)
+    repo, anchor = _anchored(tmp_path)
+    completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 1, completed.stdout
     assert "DELIVERY_GATE_LOCAL_ONLY_ALLOWED" in completed.stdout, completed.stdout
 
 
