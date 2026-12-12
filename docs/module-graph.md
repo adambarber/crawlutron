@@ -1475,6 +1475,7 @@ graph LR
     schema --> limits
     schema --> crawlutron_extract_models
     schema --> url_carrier
+    schema --> url_redaction
     sitemap --> _html_common
     sitemap --> limits
     sitemap --> text_format

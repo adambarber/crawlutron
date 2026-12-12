@@ -5,6 +5,8 @@ CSS-selector based fields over a bounded DOM, with record containers.
 
 from __future__ import annotations
 
+from html import escape
+
 import pytest
 
 from crawlutron_extract import ExtractLimits, Quality, extract_records
@@ -128,13 +130,22 @@ def test_schema_attr_of_a_url_named_attribute_is_masked():
 
 @pytest.mark.parametrize(
     ("tag", "attribute"),
-    [("a", "href"), ("img", "src"), ("form", "action"), ("div", "srcdoc")],
+    [("a", "href"), ("img", "src"), ("form", "action")],
 )
 def test_schema_attr_of_every_url_carrier_attribute_is_masked(tag: str, attribute: str):
     """The vocabulary is the carriers' own: each URL-named attribute takes the mask door."""
     html = f'<div class="record"><{tag} class="t" {attribute}="https://e.test/x?token=TOK"></{tag}></div>'
     result = _extract_schema(html, ".record", _f("v", ".t", kind=FieldKind.ATTR, attribute=attribute))
     assert result.records == ({"v": "https://e.test/x?token=[REDACTED]"},)
+
+
+@pytest.mark.parametrize("tag", ["div", "iframe"])
+def test_schema_attr_of_a_document_valued_attribute_keeps_its_bytes(tag: str):
+    """srcdoc is a document, not a URL: its spans mask, its bytes never URL-encode (#920)."""
+    document = "<p>line one</p>\n<a href='https://e.test/x?token=TOK'>l</a>"
+    html = f'<div class="record"><{tag} class="f" srcdoc="{escape(document, quote=True)}"></{tag}></div>'
+    result = _extract_schema(html, ".record", _f("d", ".f", kind=FieldKind.ATTR, attribute="srcdoc"))
+    assert result.records == ({"d": "<p>line one</p>\n<a href='https://e.test/x?token=[REDACTED]'>l</a>"},)
 
 
 def test_schema_attr_of_a_non_url_attribute_stays_raw():

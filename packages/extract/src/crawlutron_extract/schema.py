@@ -21,8 +21,13 @@ from crawlutron_extract.html_dom import DOMNode, build_dom
 from crawlutron_extract.html_text import render_markdown
 from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.models import Extraction, Quality
-from crawlutron_extract.url_carrier import URL_ATTRIBUTES, caller_visible_url
+from crawlutron_extract.url_carrier import (
+    DOCUMENT_ATTRIBUTES,
+    URL_ATTRIBUTES,
+    caller_visible_url,
+)
 from safe_url import HostPolicy, admit_or_none
+from safe_url.url_redaction import mask_urls_for_display
 
 #: One parsed selector chain, taken from the parser so the two cannot drift.
 _Chain = SelectorChain
@@ -123,8 +128,12 @@ def _extract_field_value(
         return render_markdown(node)
     elif field.kind == FieldKind.ATTR:
         value = node.get_attribute(field.attribute)
-        if value is not None and field.attribute in URL_ATTRIBUTES:
+        if value is None:
+            return None
+        if field.attribute in URL_ATTRIBUTES:
             return caller_visible_url(value)
+        if field.attribute in DOCUMENT_ATTRIBUTES:
+            return mask_urls_for_display(value, keep_fragment=True)
         return value
     elif field.kind == FieldKind.LINK:
         href = node.get_attribute(field.attribute or "href")

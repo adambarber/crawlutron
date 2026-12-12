@@ -84,7 +84,7 @@ def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str],
 
 
 def _tier1_extract(content: bytes, limits, flags: list[str]) -> tuple[list[str], bool]:
-    """Tier-1 PDF text sweep; returns (pages, truncated). May raise _PdfInflatedRefused."""
+    """Tier-1 PDF text sweep; returns (pages, truncated). May raise PdfInflatedRefused."""
     return _sweep_streams(content, limits, flags)
 
 
