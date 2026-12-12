@@ -225,10 +225,6 @@ async def _recurse_sitemap(
         # reference (or pass) retries it instead of skipping it for the walk's life.
         walk.visited.discard(current_url)
         raise
-    if text is None and not not_modified:
-        # No body and no cached set (transport failure, 5xx, ...): same retry rule.
-        walk.visited.discard(current_url)
-        return etag, last_modified
     if not_modified:
         # 304: reuse the previously resolved URLs. get_stale, not get: the
         # entry must be PRESENT, not fresh -- the origin confirmed the set.
@@ -237,6 +233,8 @@ async def _recurse_sitemap(
             walk.page_urls.update(prev[0])
         return etag, last_modified
     if text is None:
+        # No body and no cached set (transport failure, 5xx, ...): same retry rule.
+        walk.visited.discard(current_url)
         return etag, last_modified
     if len(text) >= _COLLECT_OFFLOAD_MIN_BYTES:
         # Large bodies run their whole scan in a worker thread -- findall on a

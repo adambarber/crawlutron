@@ -166,7 +166,11 @@ async def test_a_degraded_robots_decision_is_requeued_not_marked_visited():
         robots_timeout_seconds=0.05,
         robots_deadline_slack_seconds=0.05,
     )
-    first = await admit_recursive_batch(run, state, get_metrics())
+    # The wrapper hang is a defect this row must name, not spend 120s on.
+    first = await asyncio.wait_for(
+        admit_recursive_batch(run, state, get_metrics()),
+        timeout=HANG_GUARD_SECONDS,
+    )
 
     assert first == []
     assert task.normalized_url not in state.visited, "a timeout was marked visited for the crawl"
@@ -197,7 +201,10 @@ async def test_an_exhausted_degraded_retry_is_reported_as_a_stall_not_a_denial()
     )
     state.transient_requeues[task.normalized_url] = MAX_TRANSIENT_REQUEUES
 
-    batch = await admit_recursive_batch(run, state, get_metrics())
+    batch = await asyncio.wait_for(
+        admit_recursive_batch(run, state, get_metrics()),
+        timeout=HANG_GUARD_SECONDS,
+    )
 
     assert batch == []
     assert not state.frontier
