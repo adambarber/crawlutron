@@ -234,11 +234,21 @@ def _recorded_pid(path: Path) -> int | None:
     return pid if pid > 0 else None
 
 
-def _purge(status_dir: Path, entry_start: float) -> None:
+def _purge(status_dir: Path, entry_start: float) -> int:
+    """Delete status files older than the stale ceiling; return how many vanished mid-sweep.
+
+    A sibling child removes its own status files as it settles, so a file listed here can
+    be gone by the time it is stat'ed or unlinked: that is a skip. Any other error raises.
+    """
     ceiling = min(entry_start - 2.0, time.time() - STALE_SECONDS)
+    vanished = 0
     for path in status_dir.iterdir():
-        if path.stat().st_mtime < ceiling:
-            path.unlink()
+        try:
+            if path.stat().st_mtime < ceiling:
+                path.unlink()
+        except FileNotFoundError:
+            vanished += 1
+    return vanished
 
 
 def _publish(path: Path, text: str) -> None:

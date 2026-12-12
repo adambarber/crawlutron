@@ -450,3 +450,46 @@ def test_a_child_that_cannot_report_fails_without_burning_the_wall(
     assert gate_fanout._wait_own("battery", status) == 1
     assert gate_fanout.FAIL_DIED in capsys.readouterr().err
     assert sleeps == [], "the wait polled toward the wall with nothing to wait for"
+
+
+def test_a_status_file_that_vanishes_mid_sweep_is_skipped_and_counted(tmp_path, monkeypatch) -> None:
+    """Kills the crash-on-race mutant: a sibling child removes its own status file
+    between the listing and the stat, which is a skip, never a fan-out failure."""
+    status = tmp_path / "key"
+    status.mkdir()
+    stale = status / "old.rc"
+    gone = status / "gone.rc"
+    stale.write_text("0", encoding="utf-8")
+    gone.write_text("0", encoding="utf-8")
+    os.utime(stale, (0, 0))
+    os.utime(gone, (0, 0))
+    real_stat = Path.stat
+
+    def racing_stat(self: Path, *args, **kwargs):
+        if self.name == "gone.rc":
+            raise FileNotFoundError(self)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", racing_stat)
+
+    assert gate_fanout._purge(status, time.time()) == 1, "the vanished file was not counted"
+    assert not stale.exists(), "a stale file beside the vanished one must still be purged"
+
+
+def test_a_real_stat_error_still_fails_the_sweep_loudly(tmp_path, monkeypatch) -> None:
+    """The other half: only the vanished-file race is tolerated -- any other stat error
+    must raise, so 'skipped' cannot swallow a permission fault."""
+    status = tmp_path / "key"
+    status.mkdir()
+    (status / "old.rc").write_text("0", encoding="utf-8")
+    real_stat = Path.stat
+
+    def refusing_stat(self: Path, *args, **kwargs):
+        if self.name == "old.rc":
+            raise PermissionError(self)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", refusing_stat)
+
+    with pytest.raises(PermissionError):
+        gate_fanout._purge(status, time.time())
