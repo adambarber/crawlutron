@@ -177,6 +177,47 @@ async def test_stopping_the_ingress_with_a_live_client_settles() -> None:
             assert not server.is_serving()
 
 
+async def test_the_scope_drains_a_relay_admitted_before_the_serving_task() -> None:
+    """A relay registered first is stopped by the serving task's own scope exit."""
+    from scripts.api_ingress_sidecar import parse_ingress_config, serve_forever, start
+
+    sink: list[bytes] = []
+    upstream, upstream_port = await _echo_server(sink)
+    async with upstream:
+        with reserved_loopback_socket() as bind_sock:
+            config = parse_ingress_config(
+                {
+                    "API_INGRESS_BIND_HOST": "0.0.0.0",
+                    "API_INGRESS_BIND_PORT": str(int(bind_sock.getsockname()[1])),
+                    "API_INGRESS_UPSTREAM_HOST": "127.0.0.1",
+                    "API_INGRESS_UPSTREAM_PORT": str(upstream_port),
+                }
+            )
+            server, port, scope = await start(config, sock=bind_sock)
+            # Accept before the serving task joins the scope, so the relay's handle comes
+            # first: the exit has to claim the relay, not self-cancel before reaching it.
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                await await_until(lambda: scope.registry.active.value >= 1, "the relay was admitted")
+                serving = scope.spawn_now(lambda: serve_forever(server, scope))
+                # One scheduling pass: the task is queued at spawn, so it reaches its own
+                # exit-guarded listener wait before the stop below cancels it.
+                await asyncio.sleep(0)
+                refused: ScopeRefused | None = None
+                try:
+                    await scope.stop(serving, Grace(2))
+                except ScopeRefused as exc:
+                    refused = exc
+                assert refused is None, "the ingress refused to stop while a client connection was live"
+                assert serving.task.done()
+                assert scope.registry.active.value == 0, "the stop left the relay's slot registered"
+                assert await asyncio.wait_for(reader.read(1), timeout=HANG_GUARD_SECONDS) == b""
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            assert not server.is_serving()
+
+
 async def _assert_failed_dial_did_not_leak(
     caplog: pytest.LogCaptureFixture,
     scope: TaskScope,
