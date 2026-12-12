@@ -53,7 +53,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `url-returning-helpers-require-host-policy` | `dispatch.py` | excludes (basename-keyed) | reason at call site |
 | `no-hand-rolled-error-envelopes` | `error_rendering.py` | excludes (basename-keyed) | reason at call site |
 | `no-hand-rolled-error-envelopes` | `exceptions.py` | excludes (basename-keyed) | reason at call site |
-| `cache-envelope-is-built-by-one-owner` | `content_cache.py` | excludes (basename-keyed) | reason at call site |
+| `cache-envelope-is-built-by-one-owner` | `content_cache_internals.py` | excludes (basename-keyed) | reason at call site |
 | `pool-exhaustion-catch-sites-are-sanctioned` | `render_endpoint.py` | excludes (basename-keyed) | reason at call site |
 
 ### scope declarations

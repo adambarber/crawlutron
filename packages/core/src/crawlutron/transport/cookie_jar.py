@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import math
 import os
 import threading
 import time
@@ -409,11 +410,15 @@ def _stdlib_expiry(expires: float | None, *, on_refused: Callable[[str], None] |
     if expires is None:
         return None
     try:
-        return int(expires)
+        # The stdlib Cookie re-converts the int through float, so the FLOAT
+        # conversion is the test: int(10**400) succeeds and crashes one line later.
+        if math.isfinite(float(expires)):
+            return int(expires)
     except (TypeError, ValueError, OverflowError):
-        if on_refused is not None:
-            on_refused(_REASON_EXPIRY)
-        return None
+        pass
+    if on_refused is not None:
+        on_refused(_REASON_EXPIRY)
+    return None
 
 
 def cookie_from(

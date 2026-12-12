@@ -46,7 +46,7 @@ CACHE_ENVELOPE_IS_BUILT_BY_ONE_OWNER = Rule(
     name="cache-envelope-is-built-by-one-owner",
     find=_cache_envelope_literals,
     summary="the content-cache envelope is built outside its owner",
-    excludes=frozenset({"content_cache.py"}),  # owner: builds the envelope it stores
+    excludes=frozenset({"content_cache_internals.py"}),  # owner: builds the envelope it stores
     bite=lambda: (
         Bites(
             "def write(self, key, value, expires):\n"

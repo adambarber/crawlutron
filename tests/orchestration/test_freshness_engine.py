@@ -7,22 +7,17 @@ from tests._clocks import Timeline
 from tests._policy_factories import canonical
 
 
-def _spy_on_engine(monkeypatch, mod) -> list[str]:
-    """Route mod's freshness calls through a recorder, keeping the real engine."""
+def _spy_on_engine(monkeypatch, mod, *names: str) -> list[str]:
+    """Route mod's named freshness calls through a recorder, keeping the real engine."""
     calls: list[str] = []
-    real_expiry = mod.expiry_for
-    real_expired = mod.is_expired
+    for name in names or ("expiry_for", "is_expired"):
+        real = getattr(mod, name)
 
-    def spy_expiry(url, ttl):
-        calls.append("expiry")
-        return real_expiry(url, ttl)
+        def spy(*args, _real=real, _name=name):
+            calls.append(_name)
+            return _real(*args)
 
-    def spy_expired(expires_at, now):
-        calls.append("expired")
-        return real_expired(expires_at, now)
-
-    monkeypatch.setattr(mod, "expiry_for", spy_expiry)
-    monkeypatch.setattr(mod, "is_expired", spy_expired)
+        monkeypatch.setattr(mod, name, spy)
     return calls
 
 
@@ -48,21 +43,24 @@ def test_http_cache_routes_ttl_decisions_through_the_engine(monkeypatch):
     cache = HttpCache(ttl_seconds=10, clock=Timeline())
     cache.store(canonical("http://x/1"), {"etag": '"v1"'})
     cache.get(canonical("http://x/1"))
-    assert "expiry" in calls, "HttpCache.store did not route expiry through the engine"
-    assert "expired" in calls, "HttpCache.get did not route freshness through the engine"
+    assert "expiry_for" in calls, "HttpCache.store did not route expiry through the engine"
+    assert "is_expired" in calls, "HttpCache.get did not route freshness through the engine"
 
 
 def test_content_cache_routes_ttl_decisions_through_the_engine(tmp_path, monkeypatch):
     import crawlutron.transport.content_cache as content_mod
+    import crawlutron.transport.content_cache_internals as internals_mod
 
     assert content_mod.is_expired is freshness.is_expired
-    assert content_mod.expiry_for is freshness.expiry_for
-    calls = _spy_on_engine(monkeypatch, content_mod)
+    # The write-side owner is the envelope builder, which binds the same rule.
+    assert internals_mod.expiry_for is freshness.expiry_for
+    calls = _spy_on_engine(monkeypatch, internals_mod, "expiry_for")
+    expired = _spy_on_engine(monkeypatch, content_mod, "is_expired")
     cache = ContentCache(tmp_path / "c", clock=Timeline())
     cache.set("k", {"etag": '"v1"'}, ttl=10)
     cache.get("k")
-    assert "expiry" in calls, "ContentCache.set did not route expiry through the engine"
-    assert "expired" in calls, "ContentCache.get did not route freshness through the engine"
+    assert "expiry_for" in calls, "ContentCache.set did not route expiry through the engine"
+    assert "is_expired" in expired, "ContentCache.get did not route freshness through the engine"
 
 
 def test_the_two_cache_classes_remain_distinct():
