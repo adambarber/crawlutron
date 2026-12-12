@@ -52,6 +52,7 @@ from .job_store_read import (
     row_to_state,
     status_row,
 )
+from .job_store_reap import JobReap
 from .job_store_state import (
     _UPSERT_JOB_ROW_SQL,
     CrawlJobState,
@@ -129,7 +130,7 @@ __all__ = [
 ]
 
 
-class JobStore(JobLease):
+class JobStore(JobReap, JobLease):
     def __init__(
         self,
         db_path: str | Path,
@@ -203,22 +204,48 @@ class JobStore(JobLease):
             owner=owner,
         )
 
-    def save(self, job: CrawlJobState) -> None:
+    def save(self, job: CrawlJobState) -> bool:
+        """Persist one job; False means the row's generation fence refused this write."""
         with self._lock:
-            self._persist(job)
+            return self._persist(job)
 
-    def _persist(self, job: CrawlJobState) -> None:
-        with txn_write(self._conn, owner="job_store.save"):
-            if self._is_tombstoned(job.job_id):
-                return
-            self._accumulators._seed_table_truth(job.job_id)
-            version = connection_data_version(self._conn)
-            job.updated_at = time.time()
-            applied = self._conn.execute(_UPSERT_JOB_ROW_SQL, _job_row_params(job)).rowcount == 1
-            self._accumulators.append(job)
-        self._accumulators._seed_version(job.job_id, version)
-        if applied:
-            job.generation += 1
+    def _persist(self, job: CrawlJobState) -> bool:
+        """Write the row and the child tables; False means the fence refused the row.
+
+        The child tables reconcile even on a refused row (a sibling's change is
+        healed there); the row, the generation and the advanced marks do not.
+        """
+        with self._accumulators.transaction(job):
+            with txn_write(self._conn, owner="job_store.save"):
+                if not self._may_write(job):
+                    return False
+                self._accumulators._seed_table_truth(job.job_id)
+                version = connection_data_version(self._conn)
+                job.updated_at = time.time()
+                applied = self._conn.execute(_UPSERT_JOB_ROW_SQL, _job_row_params(job)).rowcount == 1
+                self._accumulators.append(job)
+                # Seeded inside the commit: a refused commit drops it with the rest
+                # of the attempt, so a retry cannot read it as a landed write.
+                self._accumulators._seed_version(job.job_id, version)
+            # Reached only once the transaction committed: the generation is the
+            # in-memory half of the row write, so a rollback leaves it untouched.
+            if applied:
+                job.generation += 1
+            return applied
+
+    def _may_write(self, job: CrawlJobState) -> bool:
+        """Whether this save may touch the row: a live row, or the job's first write.
+
+        An absent row is either a job never written or one already reaped; the
+        job's generation tells them apart, so a stale save cannot resurrect a reap.
+        """
+        with in_txn(self._conn):
+            row = self._conn.execute(
+                "SELECT deleted_at FROM crawl_jobs WHERE job_id = ?", (job.job_id,)
+            ).fetchone()
+        if row is None:
+            return job.generation == 0
+        return row["deleted_at"] is None
 
     def set_status(
         self,
@@ -275,82 +302,6 @@ class JobStore(JobLease):
             "WHERE job_id = ? AND owner = ? AND deleted_at IS NULL",
             (job_id, caller_id),
         )
-
-    def _tombstone_row(self, job_id: str, statement: str, params: tuple[object, ...]) -> bool:
-        with self._lock:
-            with txn_write(self._conn, owner="job_store.tombstone"):
-                if self._is_tombstoned(job_id):
-                    return False
-                cur = self._conn.execute(statement, (time.time(), time.time(), *params))
-                if cur.rowcount != 1:
-                    return False
-                self._accumulators.delete(job_id)
-        return True
-
-    def _is_tombstoned(self, job_id: str) -> bool:
-        with self._lock:
-            with in_txn(self._conn):
-                row = self._conn.execute(
-                    "SELECT 1 FROM crawl_jobs WHERE job_id = ? AND deleted_at IS NOT NULL", (job_id,)
-                ).fetchone()
-        return row is not None
-
-    def reap_tombstones(self, *, grace_seconds: float, now: float) -> int:
-        """Reclaim tombstones past grace, cascading their accumulators.
-
-        Younger than grace: left untouched; idempotent deletes stay safe.
-        """
-        cutoff = now - max(0.0, float(grace_seconds))
-        return self._reap_rows(
-            "SELECT job_id FROM crawl_jobs WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-            (cutoff,),
-            owner="job_store.reap_tombstones",
-        )
-
-    def reap_terminal_jobs(self, *, retention_seconds: float, now: float) -> int:
-        """Delete terminal rows past retention, cascading their accumulators.
-
-        Live rows survive at any age, and an unknown ``updated_at`` is never
-        read as age; tombstones stay with `reap_tombstones` and its own grace.
-        """
-        # One equality predicate per declared status, read from the declaration
-        # at call time: a status that cannot be rendered cannot be misbound either.
-        cutoff = now - max(0.0, float(retention_seconds))
-        reclaimed = 0
-        for status in TERMINAL_STATUSES:
-            reclaimed += self._reap_rows(
-                "SELECT job_id FROM crawl_jobs"
-                " WHERE status = ? AND updated_at IS NOT NULL"
-                " AND updated_at < ? AND deleted_at IS NULL",
-                (status.value, cutoff),
-                owner="job_store.reap_terminal_jobs",
-            )
-        return reclaimed
-
-    def _reap_rows(self, statement: str, params: tuple, *, owner: str) -> int:
-        """Delete every row the select names, plus accumulators; return the count."""
-        with self._lock:
-            with txn_write(self._conn, owner=owner):
-                rows = self._conn.execute(statement, params).fetchall()
-                for row in rows:
-                    job_id = row["job_id"]
-                    self._conn.execute("DELETE FROM crawl_jobs WHERE job_id = ?", (job_id,))
-                    self._accumulators.delete(job_id)
-                return len(rows)
-
-    def reap_orphan_accumulators(self) -> int:
-        """Delete accumulator rows whose job_id is absent from crawl_jobs."""
-        total = 0
-        with self._lock:
-            with txn_write(self._conn, owner="job_store.reap_orphan_accumulators"):
-                for sql in (
-                    'DELETE FROM "crawl_job_results" WHERE job_id NOT IN (SELECT job_id FROM crawl_jobs)',
-                    'DELETE FROM "crawl_job_visited" WHERE job_id NOT IN (SELECT job_id FROM crawl_jobs)',
-                    'DELETE FROM "crawl_job_frontier" WHERE job_id NOT IN (SELECT job_id FROM crawl_jobs)',
-                ):
-                    cur = self._conn.execute(sql)
-                    total += cur.rowcount
-        return total
 
     def list_jobs(
         self, statuses: tuple[str, ...] = (), *, limit: int | None = None, offset: int = 0
@@ -435,8 +386,8 @@ class JobStore(JobLease):
         with self._lock:
             wal_checkpoint(self._conn)
 
-    async def asave(self, job: CrawlJobState) -> None:
-        await self._container.db_write(lambda: self.save(job), owner="job_store.save")
+    async def asave(self, job: CrawlJobState) -> bool:
+        return await self._container.db_write(lambda: self.save(job), owner="job_store.save")
 
     async def adelete(self, job_id: str) -> bool:
         return await self._container.db_write(lambda: self.delete(job_id), owner="job_store.delete")

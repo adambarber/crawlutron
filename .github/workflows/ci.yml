@@ -333,6 +333,11 @@ jobs:
     timeout-minutes: 15
     if: ${{ always() }}
     needs: [changes, battery, real-pbkdf2, test-browser]
+    outputs:
+      # What the junit artifacts say behind a cancelled conclusion, read here
+      # because this job already holds the artifacts and the interpreter. The
+      # required aggregate prints it and has neither.
+      verdicts: ${{ steps.verdict.outputs.verdicts }}
     permissions:
       contents: read
       pull-requests: read
@@ -395,6 +400,21 @@ jobs:
         with:
           name: junit-test-browser
           path: junit/test-browser
+      # A cancelled conclusion is all `needs` carries, and an incident can record
+      # a passed job as cancelled. The junit artifact uploaded before that is the
+      # evidence the conclusion cannot carry: record it for the aggregate gate.
+      - name: Name the evidence behind a cancelled job
+        id: verdict
+        if: ${{ always() && contains(needs.*.result, 'cancelled') }}
+        run: >-
+          .venv/bin/python -m scripts.job_verdicts --record
+          --evidence battery=junit/battery
+          --evidence real-pbkdf2=junit/real-pbkdf2
+          --evidence test-browser=junit/test-browser
+          --job battery="${{ needs.battery.result }}"
+          --job real-pbkdf2="${{ needs.real-pbkdf2.result }}"
+          --job test-browser="${{ needs.test-browser.result }}"
+          >> "$GITHUB_OUTPUT"
       - name: Split battery JUnit by test family
         run: .venv/bin/python -m scripts.split_junit junit/battery junit/split
       # The floors measure whatever files combine sees: a lost shard shrinks the
@@ -735,13 +755,16 @@ jobs:
         shell: bash -e {0}
         run: |
           # cancelled/skipped means a job was killed or never ran; failure
-          # means it ran and failed. Both redden the gate (#1720).
+          # means it ran and failed. All redden the gate (#1720).
           gate_check() {
             local job="$1" result="$2"
             case "$result" in
               success) return 0 ;;
-              cancelled|skipped)
-                echo "##[error]gate job $job did not complete: concluded $result (killed or never executed)"
+              cancelled)
+                echo "##[error]gate job $job did not complete: concluded cancelled (killed; it may have passed first - read the evidence line before re-running)"
+                return 1 ;;
+              skipped)
+                echo "##[error]gate job $job did not complete: concluded skipped (never executed)"
                 return 1 ;;
               *)
                 echo "##[error]gate job $job failed: concluded $result"
@@ -771,6 +794,18 @@ jobs:
           gate_check packaging "${{ needs.packaging.result }}"
           # Filtered surfaces are no-op steps inside jobs that still report
           # success; a skipped job would fail this aggregate by design.
+      # The evidence is read where the junit artifacts and the interpreter already
+      # are (the Coverage job publishes it as an output); this aggregate has no
+      # environment of its own, and it sits on the publish ancestry so it may not
+      # restore a cache to get one.
+      - name: Name the evidence behind a cancelled job
+        if: ${{ always() && contains(needs.*.result, 'cancelled') }}
+        env:
+          VERDICTS: ${{ needs.coverage.outputs.verdicts }}
+        run: |
+          if [ -n "$VERDICTS" ]; then
+            echo "##[error]required-gate evidence: $VERDICTS"
+          fi
 
   # Dev builds go to TestPyPI on green main pushes only. Publishing
   # authenticates with the repository's TestPyPI API token, so neither job

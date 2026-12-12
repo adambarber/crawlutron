@@ -13,8 +13,10 @@ import pytest
 
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.storage.job_store_accumulators import JobAccumulators
+from crawlutron.storage.job_store_append import append_results, append_visited
 from crawlutron.storage.job_store_state import CrawlJobState
-from crawlutron.storage.safe_db import WriteRejected
+from crawlutron.storage.safe_db import WriteRejected, txn_write
+from tests._job_store_doubles import frontier, seed_frontier
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
 
@@ -28,7 +30,7 @@ def _make_conn() -> sqlite3.Connection:
     conn.execute('CREATE TABLE "crawl_jobs" (job_id TEXT PRIMARY KEY, url TEXT, policy TEXT)')
     conn.execute(
         'CREATE TABLE "crawl_job_frontier" '
-        "(job_id TEXT, url TEXT, pos INTEGER, depth INTEGER, "
+        "(job_id TEXT, url TEXT, pos INTEGER, depth INTEGER, priority REAL, "
         "PRIMARY KEY (job_id, url))"
     )
     return conn
@@ -68,14 +70,16 @@ def test_append_results_raises_outside_txn() -> None:
         )
         job = _empty_job()
         job.results.append({"url": "http://a.test/1"})
-        _refuses(acc, "_append_results", job)
+        with pytest.raises(WriteRejected, match="outside"):
+            append_results(acc, job)
 
 
 def test_append_visited_raises_outside_txn() -> None:
     with _accumulators() as (acc, _conn):
         job = _empty_job()
         job.visited.add(canonical("http://a.test/"))
-        _refuses(acc, "_append_visited", job)
+        with pytest.raises(WriteRejected, match="outside"):
+            append_visited(acc, job)
 
 
 def test_frontier_resync_raises_outside_txn() -> None:
@@ -93,3 +97,70 @@ def test_reconcile_frontier_raises_outside_txn() -> None:
         job = _empty_job()
         job.frontier_removed.append(canonical("http://a.test/"))
         _refuses(acc, "_reconcile_frontier", job)
+
+
+def test_a_rolled_back_save_forgets_its_noop_proof() -> None:
+    """The no-op proof is a cache of the TABLE, so a rollback must invalidate it.
+
+    Without that, the retry believes the failed transaction's write landed and
+    skips it: the table never accepted the rows the live job carries.
+    """
+    with _accumulators() as (acc, conn):
+        job = _empty_job()
+        with txn_write(conn, owner="test"):
+            acc.append(job)
+        acc.remember_loaded_frontier(job)
+        job.results.append({"url": "http://a.test/1"})
+
+        with pytest.raises(sqlite3.OperationalError):
+            with txn_write(conn, owner="test"):
+                with acc.transaction(job):
+                    acc.append(job)
+                    raise sqlite3.OperationalError("mid-save failure")
+
+        assert conn.execute('SELECT count(*) FROM "crawl_job_results"').fetchone()[0] == 0
+        with txn_write(conn, owner="test"):
+            with acc.transaction(job):
+                acc.append(job)
+        assert conn.execute('SELECT count(*) FROM "crawl_job_results"').fetchone()[0] == 1, (
+            "the retry must write what the rolled-back attempt never accepted"
+        )
+
+
+def test_a_rolled_back_save_restores_the_marks_it_advanced() -> None:
+    """A failed attempt's marks and removal log describe rows it never wrote.
+
+    ``append`` clears the removal log once it lands those deletes, so a rollback
+    that kept the clear would drop them silently and the retry would dupe rows.
+    """
+    with _accumulators() as (acc, conn):
+        job = _empty_job()
+        seed_frontier(job, frontier(["http://a.test/old"]))
+        with txn_write(conn, owner="test"):
+            acc.append(job)
+
+        seed_frontier(job, frontier(["http://a.test/new"]))
+        assert [entry.raw for entry in job.frontier_removed] == ["http://a.test/old"]
+        job.visited.add(canonical("http://a.test/seen"))
+
+        with pytest.raises(sqlite3.OperationalError):
+            with txn_write(conn, owner="test"):
+                with acc.transaction(job):
+                    acc.append(job)
+                    assert job.visited_mark == 1 and not job.frontier_removed, (
+                        "the attempt must advance the marks it persists"
+                    )
+                    raise sqlite3.OperationalError("mid-save failure")
+
+        assert job.visited_mark == 0, "a rolled-back attempt's mark claims rows it never wrote"
+        assert [entry.raw for entry in job.frontier_removed] == ["http://a.test/old"], (
+            "the removal log must survive: the table still holds the row it names"
+        )
+
+        with txn_write(conn, owner="test"):
+            with acc.transaction(job):
+                acc.append(job)
+        rows = conn.execute('SELECT url FROM "crawl_job_frontier"').fetchall()
+        assert [row["url"] for row in rows] == ["http://a.test/new"], (
+            "the retry must delete the row the rolled-back attempt already logged"
+        )
