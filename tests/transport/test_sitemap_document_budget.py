@@ -187,3 +187,32 @@ class TestTheBudgetBoundaryIsExact:
         assert len(fetcher.calls) == 2, fetcher.calls
         (record,) = _truncation_records(caplog)
         assert "budget 2" in record.getMessage()
+
+
+class TestAFailedNodeIsRetried:
+    async def test_a_failed_node_is_retried_by_a_later_reference(self) -> None:
+        """A node that failed is not visited forever: the next reference retries it.
+
+        The index fans 17 children in two batches (``SITEMAP_INDEX_FANOUT`` = 16):
+        the flaky child is first in batch one (500) and last in batch two (resolves).
+        """
+        root = canonical("http://budget-retry.test/sitemap.xml")
+        flaky = f"{root.origin}/flaky.xml"
+        found = f"{root.origin}/found-after-retry"
+        answers = {"flaky": 0}
+
+        def answer(url, *_args):
+            if url.raw == flaky:
+                answers["flaky"] += 1
+                if answers["flaky"] == 1:
+                    return (500, "", "application/xml")
+                return (200, _urlset(found), "application/xml")
+            if url.raw == root.raw:
+                fillers = [f"{root.origin}/f{index}.xml" for index in range(15)]
+                return (200, _index(flaky, *fillers, flaky), "application/xml")
+            return (200, _urlset(), "application/xml")
+
+        out = await fetch_sitemap_urls(FetcherDouble(answer), root, 10, host_policy=UNRESTRICTED_HOST_POLICY)
+
+        assert answers["flaky"] == 2, "the failed node was never retried"
+        assert (canonical(found), None) in out

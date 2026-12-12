@@ -23,6 +23,7 @@ graph LR
     admission_admission_scope --> models_discovered_link
     admission_admission_scope --> models_json_value
     admission_admission_scope --> storage_job_store
+    admission_admission_scope --> vocabulary_limits
     admission_admission_scope --> host_policy
     admission_admission_scope --> normalized_url
     admission_admission_scope --> url_redaction

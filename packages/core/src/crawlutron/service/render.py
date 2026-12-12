@@ -82,6 +82,9 @@ async def _robots_allow_set(
     # An unresolved origin fails closed as refused: the law is never to continue
     # past an unresolved denial, and refused names that posture to the caller.
     _DENYING = RobotsRules([(False, "/")], [], None, RobotsSource.refused)
+    # A chunk deadline is not a policy answer: it is reported unreachable (the
+    # origin never answered), never as a denial the origin never made.
+    _UNREACHABLE = RobotsRules([(False, "/")], [], None, RobotsSource.unreachable)
 
     async def one(url: NormalizedUrl) -> tuple[bool, RobotsRules]:
         try:
@@ -97,14 +100,13 @@ async def _robots_allow_set(
             return False, _DENYING
         return (_robots_policy.robots_allows(url, loaded.rules), loaded)
 
-    return list(
-        await gather_deadline_bounded(
-            urls,
-            one,
-            (False, _DENYING),
-            timeout_seconds=float(options.timeout_seconds),
-        )
+    values, _ = await gather_deadline_bounded(
+        urls,
+        one,
+        (False, _UNREACHABLE),
+        timeout_seconds=float(options.timeout_seconds),
     )
+    return values
 
 
 def _failed_render_result(job: CrawlJob, exc: Exception, *, submitted_url: str) -> CrawlResult:

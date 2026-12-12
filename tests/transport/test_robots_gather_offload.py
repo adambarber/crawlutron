@@ -183,6 +183,48 @@ async def test_nonrecursive_robots_checks_run_concurrently(monkeypatch):
     assert state["max_in_flight"] == 5
 
 
+async def test_a_robots_deadline_artifact_is_reported_retryable_not_a_denial():
+    """A robots check that never answers is a retryable stall, never a denial (#1161).
+
+    The wire-minimum policy timeout puts the chunk bound at 6s; the spilled verdict is the evidence.
+    """
+    from crawlutron.orchestration.engine import crawl_request
+
+    attempts = {"robots": 0}
+
+    async def hanging_fetcher(url, headers, timeout_seconds, max_content_length=0):
+        if url.raw.endswith("/robots.txt"):
+            attempts["robots"] += 1
+            if attempts["robots"] == 1:
+                await asyncio.Event().wait()
+            # A second read after the deadline would be the defect re-fetching
+            # robots for a verdict nobody observed; fail it instead of hanging.
+            raise TimeoutError("robots fetch timed out after the deadline")
+
+        class _PageResp:
+            status_code = 200
+            headers = {"content-type": "text/html"}
+            body = b"<html><body>hello world, enough text to render</body></html>"
+            final_url = url
+            elapsed_ms = 1
+
+        return _PageResp()
+
+    result = await crawl_request(
+        {
+            "urls": ["http://nc-deadline.example/page"],
+            "policy": {"limits": {"timeout_seconds": 1}},
+        },
+        http_fetcher=hanging_fetcher,
+        cffi_fetcher=hanging_fetcher,
+        browser_worker=None,
+    )
+
+    (row,) = result["results"]
+    assert row.classification == "admission_stalled"
+    assert row.status == "failed"
+
+
 async def test_gather_preserves_order_and_skips_delay_when_disallowed():
     """Order is input order; disallowed URLs never pay for a crawl-delay fetch."""
     from crawlutron.admission.admission_links import gather_robots_decisions
@@ -200,8 +242,9 @@ async def test_gather_preserves_order_and_skips_delay_when_disallowed():
         [canonical(text) for text in ("http://a.example/", "http://b.example/", "http://c.example/")],
         allows,
         crawl_delay,
+        timeout_seconds=30.0,
     )
-    assert out == [(True, 1.5), (False, None), (True, 1.5)]
+    assert out == [(True, 1.5, False), (False, None, False), (True, 1.5, False)]
     assert delay_calls == ["http://a.example/", "http://c.example/"]
 
 

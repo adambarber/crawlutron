@@ -143,6 +143,7 @@ def _minimum_admission_state(frontier, *, batch_pages: int):
             # builds; ``_take_and_bucket`` subscriptable-addresses ``item[1]``.
             "frontier": deque((0, item) for item in frontier),
             "visited": set(),
+            "transient_requeues": {},
             "ramp": 4.0,
             "page_count": 0,
             "priority": None,

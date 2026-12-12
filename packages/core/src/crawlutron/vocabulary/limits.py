@@ -56,6 +56,11 @@ DEFAULT_MAX_CONTENT_LENGTH_BYTES: int = 10 * 1024 * 1024
 MAX_CONTENT_LENGTH_BYTES: int = 1 * 1024 * 1024 * 1024
 DISCOVERY_BODY_MAX_BYTES: int = 8 * 1024 * 1024
 
+# The sync crawl effect's timeout band: max(caller + floor, min). Robots
+# admission derives its chunk deadline from the same band so it finishes first.
+SYNC_CRAWL_EFFECT_FLOOR_SECONDS: Final[float] = 5.0
+SYNC_CRAWL_EFFECT_MIN_SECONDS: Final[float] = 10.0
+
 # Per-strategy timeout / retry budgets.
 DEFAULT_HTTP_TIMEOUT_SECONDS: int = 30
 # The caller's per-strategy timeout ceiling: the model's `le` and the

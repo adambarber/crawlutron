@@ -108,11 +108,13 @@ def undispatched_result(job: CrawlTask, *, reason: IdleReason | None = None) -> 
 async def fail_remaining_frontier(run: CrawlRun, frontier: deque[tuple[int, CrawlTask]]) -> None:
     """Report every frontier URL as an admission-stalled failure.
 
-    The URLs were never dispatched, so dropping them would mask the stall.
+    The URLs were never dispatched, so dropping them would mask the stall; an
+    entry leaves the frontier only after its verdict is written.
     """
     while frontier:
-        _depth, job = frontier.popleft()
+        _depth, job = frontier[0]
         await _spill_admission_stalled(run, job, reason=None)
+        frontier.popleft()
 
 
 async def _spill_admission_stalled(run: CrawlRun, job: CrawlTask, *, reason: IdleReason | None) -> None:
