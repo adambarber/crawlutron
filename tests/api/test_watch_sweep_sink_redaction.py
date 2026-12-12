@@ -76,6 +76,7 @@ async def test_the_webhook_admission_failure_sink_emits_the_redacted_url(
     watch_store.create(
         canonical(loopback_url(etag_server)),
         webhook_url=target,
+        owner="key_a",
         interval_seconds=INTERVAL,
         now=NOW,
     )

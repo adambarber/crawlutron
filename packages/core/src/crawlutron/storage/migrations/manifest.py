@@ -328,7 +328,12 @@ MIGRATION_SEQUENCES = {
     StoreSchema.COORDINATION_COOKIES: ("0001_coordination_cookies_initial",),
     StoreSchema.COORDINATION_THROTTLE_BUCKETS: ("0001_coordination_throttle_buckets_initial",),
     StoreSchema.COORDINATION_SYNC_SLOTS: ("0001_coordination_sync_slots_initial",),
-    StoreSchema.WATCHES: ("0001_watches_initial", "0002_watches_add_owner", "0003_watches_add_claimed_at"),
+    StoreSchema.WATCHES: (
+        "0001_watches_initial",
+        "0002_watches_add_owner",
+        "0003_watches_add_claimed_at",
+        "0004_watches_null_ownerless_webhooks",
+    ),
     StoreSchema.CALLER_KEYS: ("0001_caller_keys_initial", "0002_caller_keys_add_previous"),
     StoreSchema.CRAWL_SPILLS: (
         "0001_crawl_spills_initial",

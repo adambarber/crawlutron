@@ -135,11 +135,14 @@ class WatchSweeper:
         revoked = (
             self._key_store is not None and watch.owner and not await self._key_store.aexists_key(watch.owner)
         )
-        if revoked:
-            # A revoked owner's watch must not issue checks under a dead
-            # identity: deactivate it, terminal, and move on.
+        # A webhook watch with no owner is the anonymous relay: same terminal path
+        # as a revoked owner, one mechanism with two triggers (#1151).
+        anonymous_relay = watch.webhook_url is not None and not watch.owner
+        if revoked or anonymous_relay:
+            # Neither a dead identity nor no identity may issue checks or deliver:
+            # deactivate it, terminal, and move on.
             logger.warning(
-                "watch_owner_revoked_deactivated",
+                "watch_owner_revoked_deactivated" if revoked else "watch_anonymous_relay_deactivated",
                 extra={"watch_id": watch.watch_id, "owner": watch.owner},
             )
             await self._store.adeactivate(

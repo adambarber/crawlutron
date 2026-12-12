@@ -34,7 +34,7 @@ async def test_a_watch_the_live_policy_no_longer_admits_is_deactivated(
 ):
     """The row holds text identity, so the check re-admits against the policy now in
     force; a host the deployment now refuses is terminal, not a transient failure."""
-    watch = register_watch(watch_store, canonical(loopback_url(etag_server)))
+    watch = register_watch(watch_store, canonical(loopback_url(etag_server)), owner="key_a")
 
     block_private_targets(monkeypatch)
     outcomes = await default_sweeper(watch_store).sweep_once(now=NOW)
@@ -55,7 +55,7 @@ async def test_a_host_denied_watch_is_deactivated_and_the_pass_survives(
     co-scheduled watch -- the enum-cast defect raised out of the except arm and starved them all.
     """
     denied_watch = register_watch(watch_store, canonical(loopback_url(etag_server)), owner="key_d")
-    healthy = register_watch(watch_store, canonical(DEAD_ORIGIN))
+    healthy = register_watch(watch_store, canonical(DEAD_ORIGIN), owner="key_a")
 
     async def _refuse(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         if payload.url == denied_watch.url:
@@ -82,7 +82,7 @@ async def test_a_foreign_refusal_reason_deactivates_with_the_named_fallback(
     """A refusal reason outside the taxonomy must not crash the sweep's except
     arm (the enum-cast defect) nor be silently dropped: the row deactivates with
     unknown_error recorded -- the NAMED fallback, never a cast of foreign text."""
-    watch = register_watch(watch_store, canonical(DEAD_ORIGIN))
+    watch = register_watch(watch_store, canonical(DEAD_ORIGIN), owner="key_a")
 
     async def _foreign_refusal(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         raise CrawlRefusalError("host_forbidden_by_new_rule")
@@ -104,7 +104,7 @@ async def test_a_foreign_refusal_reason_deactivates_with_the_named_fallback(
 async def test_a_transient_check_failure_is_not_a_deactivation(watch_store, announced, monkeypatch):
     """A transport-level failure keeps the watch active: only an admission refusal
     is terminal, so a dead origin stays scheduled for its next interval."""
-    watch = register_watch(watch_store, canonical(DEAD_ORIGIN))
+    watch = register_watch(watch_store, canonical(DEAD_ORIGIN), owner="key_a")
     stub_transient_failure(monkeypatch)
 
     outcomes = await default_sweeper(watch_store).sweep_once(now=NOW)
@@ -119,7 +119,7 @@ async def test_a_transient_check_failure_is_not_a_deactivation(watch_store, anno
 async def test_a_robots_disallowed_watch_is_deactivated(watch_store, announced):
     """A target robots txt now refuses is a terminal watch outcome: the sweep
     deactivates the watch instead of growing its failure streak forever (#335)."""
-    watch = register_watch(watch_store, canonical(DEAD_ORIGIN))
+    watch = register_watch(watch_store, canonical(DEAD_ORIGIN), owner="key_a")
 
     outcomes = await default_sweeper(watch_store).sweep_once(now=NOW)
 
@@ -134,7 +134,7 @@ async def test_deactivation_passes_the_sweepers_claim_token(watch_store, etag_se
     """Every sweep deactivation carries this sweeper's claim token: the
     adeactivate call sites pass ``claimed_by=self._claim_token``, so a stale
     sweeper's deactivate is refused by the store's predicate (#956)."""
-    watch = register_watch(watch_store, canonical(loopback_url(etag_server)))
+    watch = register_watch(watch_store, canonical(loopback_url(etag_server)), owner="key_a")
     block_private_targets(monkeypatch)
     sweeper = default_sweeper(watch_store)
     captured: dict[str, str | None] = {}

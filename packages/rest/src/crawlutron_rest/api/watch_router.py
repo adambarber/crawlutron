@@ -14,6 +14,7 @@ from crawlutron.models.watch_id_request import WatchIdRequest
 from crawlutron.models.watch_list_response import WatchListResponse
 from crawlutron.models.watch_state import WatchState
 from crawlutron.models.webhook_target import WebhookTarget
+from crawlutron.service.errors import AuthRefusal
 from crawlutron.service.watch_cores import (
     delete_watch_core,
     get_watch_core,
@@ -59,6 +60,13 @@ async def create_watch(
 ) -> WatchState:
     webhook_url: WebhookTarget | None
     if payload.webhook_url is not None:
+        if payload.webhook_url and not caller.authenticated:
+            # Refuse the relay caller BEFORE admission: a refused request must not
+            # spend webhook admission work on an attacker-chosen target (#1151).
+            raise AuthRefusal(
+                "invalid_api_key",
+                "Unauthenticated: an API key is required before a webhook_url is admitted",
+            )
         host_policy = HostPolicy.from_settings(settings)
         try:
             # One chokepoint: validate (https, SSRF) then admit, before

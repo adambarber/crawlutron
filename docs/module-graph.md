@@ -924,6 +924,7 @@ graph LR
     storage_migrations_0003_crawl_jobs_split_accumulators --> storage_sqlite_store
     storage_migrations_0003_watches_add_claimed_at --> storage_migrations_ddl
     storage_migrations_0004_crawl_jobs_add_owner --> storage_migrations_ddl
+    storage_migrations_0004_watches_null_ownerless_webhooks --> storage_migrations_runner
     storage_migrations_0005_crawl_jobs_add_deleted_at --> storage_migrations_ddl
     storage_migrations_0006_crawl_jobs_split_frontier --> models_json_value
     storage_migrations_0006_crawl_jobs_split_frontier --> storage_migrations_manifest
@@ -1777,6 +1778,7 @@ graph LR
     api_watch_router --> models_watch_list_response
     api_watch_router --> models_watch_state
     api_watch_router --> models_webhook_target
+    api_watch_router --> service_errors
     api_watch_router --> service_watch_cores
     api_watch_router --> service_watch_sweep
     api_watch_router --> service_webhooks

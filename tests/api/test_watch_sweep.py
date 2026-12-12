@@ -90,10 +90,11 @@ def register(
     *,
     at: float = 0.0,
     target=_UNSET,
-    owner: str = "",
+    owner: str = "key_a",
 ):
     """The suite's register; omit ``target`` for the standard webhook target,
-    pass None for a poll-only watch."""
+    pass None for a poll-only watch. Webhook watches are owned by default now that
+    an ownerless target is the anonymous relay (#1151); pass owner="" for it."""
     resolved = DEFAULT_TARGET if target is _UNSET else target
     return register_watch(watch_store, url, at=at, target=resolved, owner=owner)
 
@@ -206,6 +207,25 @@ async def test_a_delivery_time_validation_failure_leaves_the_recorded_outcome_in
         reloaded.next_check_at,
         reloaded.status,
     ) == (EtagHandler.etag, 0, NOW + INTERVAL, WatchStatus.ACTIVE)
+
+
+async def test_an_ownerless_webhook_watch_is_deactivated_and_never_announced(
+    sweeper, watch_store, etag_server, announced
+):
+    """#1151: a webhook watch with no owner is the anonymous relay. The sweep
+    deactivates it exactly like a revoked owner's watch, and delivers nothing."""
+    watch = register(watch_store, canonical(origin_url(etag_server)), owner="")
+
+    outcomes = await sweeper.sweep_once(now=NOW)
+    # A delivery would be a spawned task; yield once so it would land before reading.
+    await asyncio.sleep(0)
+
+    assert outcomes == [CrawlClassification.site_error], outcomes
+    reloaded = await watch_store.aget(watch.watch_id)
+    assert reloaded.status is WatchStatus.DEACTIVATED
+    # The check never ran: no verdict was recorded and no target was delivered to.
+    assert reloaded.last_checked_at is None
+    assert announced == []
 
 
 async def test_a_poll_only_watch_is_checked_and_announces_to_nobody(
@@ -351,7 +371,7 @@ async def test_a_revoked_owner_watch_is_deactivated_by_the_sweep(watch_store, tm
     assert record is not None
     owned = register(watch_store, canonical(DEAD_ORIGIN), owner=record.key_id)
     # The anonymous watch, by contrast, has no key to revoke and keeps checking.
-    anonymous = register(watch_store, canonical(DEAD_ORIGIN))
+    anonymous = register(watch_store, canonical(DEAD_ORIGIN), target=None, owner="")
     await keys.arevoke_key(record.key_id)
     _stub_transient_failure(monkeypatch)
     sweeper = WatchSweeper(
