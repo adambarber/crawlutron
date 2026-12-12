@@ -50,12 +50,9 @@ class MetricsStore:
     # Writes happen in observe/record; reads build one CountersSnapshot from one source dict.
 
     def _add(self, key: str, delta: float) -> None:
-        store = self._counters
-        if store is not None:
-            store.add_pending(key, delta)
-            return
+        # The binding publish holds this lock, so an add can never land in a store
+        # a rebind already flushed: it commits before the swap or goes to the new one.
         with self._write_lock:
-            # A bind can attach the store while we wait: re-check under the lock.
             store = self._counters
             if store is not None:
                 store.add_pending(key, delta)
@@ -147,6 +144,13 @@ class MetricsStore:
             parked.set()
             released.wait(timeout=5)
             self._local[key] = old + 1.0
+
+    def write_lock_held(self) -> bool:
+        """Test seam: whether another thread holds the write lock right now."""
+        acquired = self._write_lock.acquire(blocking=False)
+        if acquired:
+            self._write_lock.release()
+        return not acquired
 
     async def observe_crawl(
         self,
@@ -297,7 +301,8 @@ class MetricsStore:
                 with allow_on_loop():
                     self._counters.reset()
         else:
-            self._local.clear()
+            with self._write_lock:
+                self._local.clear()
         self.resource_memory_utilization = 0.0
         self.resource_cpu_utilization = 0.0
         self.cookie_writes_refused = 0.0
