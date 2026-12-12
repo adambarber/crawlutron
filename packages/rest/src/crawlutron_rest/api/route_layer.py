@@ -140,8 +140,8 @@ LAYER_EXEMPT_RATCHET: tuple[ExemptRow, ...] = (
 )
 
 
-#: The surfaces that answer an anonymous caller: outside the layer, or behind the
-#: anonymous-resolving guard. Each is metered per remote IP; the list moves DOWN only.
+#: The surfaces that answer an anonymous caller: outside the layer, behind the
+#: resolving guard, or behind a meter-only guard; each is metered per remote IP.
 ANONYMOUS_METERED: tuple[ExemptRow, ...] = (
     ExemptRow(
         "post",
@@ -176,6 +176,12 @@ ANONYMOUS_METERED: tuple[ExemptRow, ...] = (
         "/ready",
         "Readiness, metered per remote IP on the same 120/60s anonymous budget "
         "as every other anonymous surface.",
+    ),
+    ExemptRow(
+        "get",
+        "/metrics",
+        "Prometheus exposition: the anonymous base families answer without a credential "
+        "and meter per remote IP; the per-caller detail families need the operator token.",
     ),
     ExemptRow(
         "get",
