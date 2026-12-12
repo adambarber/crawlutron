@@ -21,6 +21,7 @@ from crawlutron_extract.html_dom import DOMNode, build_dom
 from crawlutron_extract.html_text import render_markdown
 from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.models import Extraction, Quality
+from crawlutron_extract.url_carrier import URL_ATTRIBUTES, caller_visible_url
 from safe_url import HostPolicy, admit_or_none
 
 #: One parsed selector chain, taken from the parser so the two cannot drift.
@@ -122,7 +123,10 @@ def _extract_field_value(
     elif field.kind == FieldKind.MARKDOWN:
         return render_markdown(node)
     elif field.kind == FieldKind.ATTR:
-        return node.get_attribute(field.attribute)
+        value = node.get_attribute(field.attribute)
+        if value is not None and field.attribute in URL_ATTRIBUTES:
+            return caller_visible_url(value)
+        return value
     elif field.kind == FieldKind.LINK:
         href = node.get_attribute(field.attribute or "href")
         if href is None:
@@ -131,7 +135,7 @@ def _extract_field_value(
         if resolved is None:
             return None
         admitted = admit_or_none(resolved, policy=policy)
-        return str(admitted) if admitted is not None else None
+        return caller_visible_url(str(admitted)) if admitted is not None else None
     elif field.kind == FieldKind.NUMBER:
         return _coerce_number(node.get_text())
     elif field.kind == FieldKind.INTEGER:
