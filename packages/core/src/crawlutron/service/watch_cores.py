@@ -62,9 +62,14 @@ async def register_watch_core(
 ) -> WatchState:
     """Register one poll-only or REST-webhooked watch for ``caller``.
 
-    ``webhook_url`` is an admitted WebhookTarget; the REST door builds it and
-    the MCP door passes None (poll-only). Admission precedes the quota spend.
+    ``webhook_url`` is an admitted WebhookTarget (REST builds it, MCP passes None);
+    a webhook target requires an authenticated caller. Admission precedes the spend.
     """
+    if webhook_url is not None and not caller.authenticated:
+        raise AuthRefusal(
+            "invalid_api_key",
+            "Unauthenticated: an API key is required to register a watch with a webhook_url",
+        )
     if payload.interval_seconds < interval_floor:
         raise ValidationRefusal(
             "validation_error",

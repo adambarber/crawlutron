@@ -20,14 +20,19 @@ WEBHOOK = "https://127.0.0.1:9/hook"
 PATH_SECRET_WEBHOOK = "https://api.telegram.org/bot123456:AAHsecretTOKEN/sendMessage"
 
 
-async def _register(watch_store, **payload) -> Response:
+async def _register(
+    watch_store, *, keyed: bool = False, settings: dict[str, str] | None = None, **payload
+) -> Response:
     """One registration POST against the watch door, answered by the response."""
-    async with watch_client(watch_store) as client:
+    client_cm = keyed_watches_client(watch_store) if keyed else watch_client(watch_store, settings=settings)
+    async with client_cm as client:
         return await client.post("/v1/watches", json=payload)
 
 
 async def test_registration_admits_the_url_and_schedules_the_first_check(watch_store):
-    response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK)
+    response = await _register(
+        watch_store, keyed=True, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK
+    )
 
     assert response.status_code == 201, response.text
     body = response.json()
@@ -47,6 +52,48 @@ async def test_a_poll_only_watch_registers_with_no_webhook(watch_store):
 
     assert response.status_code == 201, response.text
     assert response.json()["webhook_url"] is None
+
+
+async def test_an_anonymous_caller_cannot_register_a_webhook_watch(watch_store):
+    """#1151: a webhook target turns the watch into a relay; the relay needs identity."""
+    response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK)
+
+    assert response.status_code == 401, response.text
+    body = response.json()
+    assert body["code"] == "invalid_api_key"
+    assert "API key" in body["message"]
+    assert "watch limit" not in body["message"].lower()
+    assert await watch_store.alist_watches() == []
+
+
+async def test_the_webhook_refusal_is_authentication_not_the_anonymous_cap(watch_store):
+    """With the shared anonymous bucket full a webhook registration still answers the
+    auth refusal, while a poll-only one answers the cap: the reasons stay separable."""
+    async with watch_client(watch_store, settings={"CRAWLUTRON_MAX_WATCHES_PER_CALLER": "1"}) as client:
+        first = await client.post("/v1/watches", json={"url": TARGET, "interval_seconds": INTERVAL})
+        webhook = await client.post(
+            "/v1/watches",
+            json={"url": "http://example.com/hook", "interval_seconds": INTERVAL, "webhook_url": WEBHOOK},
+        )
+        poll_only = await client.post(
+            "/v1/watches", json={"url": "http://example.com/poll", "interval_seconds": INTERVAL}
+        )
+
+    assert first.status_code == 201, first.text
+    assert webhook.status_code == 401, webhook.text
+    assert webhook.json()["code"] == "invalid_api_key"
+    assert poll_only.status_code == 429, poll_only.text
+    assert poll_only.json()["code"] == "watch_limit_exceeded"
+
+
+async def test_an_empty_webhook_url_is_refused_not_silently_polled(watch_store):
+    """The boundary of "carries a webhook target": a present-but-empty string is not
+    a target, and admission refuses it instead of registering a silent poll-only watch."""
+    response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url="")
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "validation_error"
+    assert await watch_store.alist_watches() == []
 
 
 async def test_a_stored_path_secret_is_masked_on_every_read_door(watch_store):
@@ -85,7 +132,9 @@ async def test_a_webhook_this_deployment_cannot_deliver_to_is_refused(watch_stor
     """Refused at registration, not on the first change: the caller can fix it now."""
     block_private_targets(monkeypatch)
 
-    response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK)
+    response = await _register(
+        watch_store, keyed=True, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK
+    )
 
     assert response.status_code == 422, response.text
     assert await watch_store.alist_watches() == []
@@ -96,6 +145,7 @@ async def test_an_http_webhook_is_refused(watch_store):
     TLS-less; registration requires https:// (#651)."""
     response = await _register(
         watch_store,
+        keyed=True,
         url=TARGET,
         interval_seconds=INTERVAL,
         webhook_url="http://receiver.example/hook",
@@ -110,6 +160,7 @@ async def test_a_webhook_with_a_secret_query_param_is_refused(watch_store):
     credentials, never URL params)."""
     response = await _register(
         watch_store,
+        keyed=True,
         url=TARGET,
         interval_seconds=INTERVAL,
         webhook_url="https://receiver.example/hook?token=secret123",
