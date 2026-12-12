@@ -118,30 +118,41 @@ def test_an_accepted_save_reports_that_it_landed(tmp_path):
         store.close()
 
 
-def test_a_reused_job_id_does_not_inherit_the_reaped_jobs_memory(tmp_path):
-    """The reap drops the rows; the accumulator's no-op proof must drop with them.
+def test_a_reused_job_id_does_not_inherit_the_reaped_jobs_table_view(tmp_path):
+    """The reap drops the rows; the table view a store seeded must drop with them.
 
-    A caller-chosen id can be reused after its row was reaped: a surviving proof
-    would make the new job's first save skip the history the table lost.
+    The reborn job's one page matches the stale head the surviving view names, so
+    the append path reads it as persisted and a save that returns True drops it.
     """
+    writer = make_job_store(tmp_path)
     store = make_job_store(tmp_path)
     try:
-        job_id = "reused-single-shot"
-        first = store.create_single_shot(job_id, "http://example.com/a", CrawlPolicy())
-        first.results = [{"url": "http://example.com/a", "status": "success"}]
-        assert store.save(first) is True
+        job_id = "reused-table-view"
+        original = writer.create_single_shot(job_id, "http://example.com/a", CrawlPolicy())
+        original.results = [
+            {"url": "http://example.com/a", "status": "success"},
+            {"url": "http://example.com/b", "status": "success"},
+            {"url": "http://example.com/c", "status": "success"},
+        ]
+        assert writer.save(original) is True
+
+        seeded = store.load(job_id)
+        assert seeded is not None
+        assert store.save(seeded) is True
+
         assert store.delete(job_id) is True
         assert store.reap_tombstones(grace_seconds=0.0, now=_now_past()) == 1
 
         reborn = store.create_single_shot(job_id, "http://example.com/a", CrawlPolicy())
         reborn.results = [{"url": "http://example.com/a", "status": "success"}]
-        assert store.save(reborn) is True
+        assert store.save(reborn) is True, "the reborn row is a first write, not a refusal"
 
         loaded = store.load(job_id)
         assert loaded is not None
         assert [entry["url"] for entry in loaded.results] == ["http://example.com/a"]
     finally:
         store.close()
+        writer.close()
 
 
 def test_set_status_with_claim_now_still_requires_the_owner(tmp_path):
