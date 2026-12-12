@@ -23,7 +23,7 @@ from tests._store_leak_ledger import (
     open_at_teardown,
     still_executing,
 )
-from tests._store_leak_session import _isolated_session_ledger, _seed_ledger
+from tests._store_leak_session import _forget_connection, _isolated_session_ledger, _seed_ledger
 
 
 def _connector_of(site: str) -> str:
@@ -69,8 +69,7 @@ def test_sites_still_alive_excludes_a_connection_closed_under_a_live_track(tmp_p
         conn.close()
         assert _sites_still_alive({id(conn)}) == set()
     finally:
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER.pop(id(conn), None)
+        _forget_connection(conn)
 
 
 def test_the_ledger_records_its_owner_as_module_and_function() -> None:
@@ -125,9 +124,7 @@ def test_the_sweep_leaves_another_openers_connection_alone() -> None:
         conn.execute("SELECT 1")
     finally:
         conn.close()
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER.pop(id(conn), None)
-            _SITES.pop(id(conn), None)
+        _forget_connection(conn)
 
 
 def test_the_sweep_tolerates_an_owned_connection_closed_first() -> None:
@@ -207,9 +204,8 @@ def test_the_live_scan_never_reports_a_closed_entry() -> None:
             assert live_ledgered_sites() == ["planted leftover"]
     finally:
         open_conn.close()
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER.pop(id(open_conn), None)
-            _SESSION_LEDGER.pop(id(closed_conn), None)
+        _forget_connection(open_conn)
+        _forget_connection(closed_conn)
 
 
 def test_the_per_test_check_names_the_test_that_left_its_connection_open(request, tmp_path) -> None:
@@ -249,8 +245,7 @@ def test_a_raising_probe_is_a_crash_not_a_leak() -> None:
                 assert_no_live_test_connections({}, "tests.crash::test_raising", __name__)
     finally:
         conn.close()
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER.pop(id(conn), None)
+        _forget_connection(conn)
 
 
 def test_one_gate_never_masks_the_other() -> None:
@@ -424,9 +419,7 @@ def test_the_ledger_catches_a_leaked_connection(tmp_path):
             assert_no_live_session_connections()
     finally:
         conn.close()
-        with _LEDGER_LOCK:
-            _SESSION_LEDGER.pop(id(conn), None)
-            _SITES.pop(id(conn), None)
+        _forget_connection(conn)
 
 
 def test_the_ledger_attributes_an_opener_by_frame_identity_not_a_path(tmp_path):

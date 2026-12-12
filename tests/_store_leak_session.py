@@ -175,9 +175,13 @@ def _isolated_session_ledger() -> Generator[None, None, None]:
         yield
     finally:
         with _LEDGER_LOCK:
+            _SESSION_LEDGER.clear()
             _SESSION_LEDGER.update(saved_connections)
+            _SITES.clear()
             _SITES.update(saved_sites)
+            _OWNERS.clear()
             _OWNERS.update(saved_owners)
+            _STORE_REFS.clear()
             _STORE_REFS.update(saved_store_refs)
 
 

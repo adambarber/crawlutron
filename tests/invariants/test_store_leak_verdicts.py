@@ -127,6 +127,23 @@ def test_the_buckets_partition_zero_one_and_many_connections() -> None:
         ) == (1, 1, 1), verdict
 
 
+def test_the_isolated_window_restores_every_table_exactly() -> None:
+    """The window isolates: a seed inside it never outlives the exit."""
+    from tests._store_leak_ledger import _LEDGER_LOCK, _OWNERS, _SESSION_LEDGER, _SITES, _STORE_REFS
+
+    conn = _REAL_CONNECT(":memory:")
+    try:
+        with _LEDGER_LOCK:
+            before = (dict(_SESSION_LEDGER), dict(_SITES), dict(_OWNERS), dict(_STORE_REFS))
+        with _isolated_session_ledger():
+            _seed_ledger(conn, _NO_OWNER)
+        with _LEDGER_LOCK:
+            after = (dict(_SESSION_LEDGER), dict(_SITES), dict(_OWNERS), dict(_STORE_REFS))
+        assert after == before
+    finally:
+        conn.close()
+
+
 def test_the_record_of_a_ran_sweep_carries_its_buckets() -> None:
     verdict = TeardownVerdict(("owned site",), ("unclosed site",), finalized=2, closed=3)
     record = leak_record(verdict, tests_run=7)
