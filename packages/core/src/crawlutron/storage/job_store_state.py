@@ -329,13 +329,3 @@ def _create_job(
 __all__ = [
     "CrawlJobState",
 ]
-
-
-_CAS_STATUS_SQL = """
-      -- json_each keeps the expected set a BOUND parameter; COALESCE keeps the
-      -- stored error on an error-less CAS (the stamp rides the CAS).
-      UPDATE crawl_jobs SET status = ?, updated_at = ?,
-                             error = COALESCE(?, error)
-      WHERE job_id = ? AND deleted_at IS NULL
-        AND status IN (SELECT value FROM json_each(?))
-"""

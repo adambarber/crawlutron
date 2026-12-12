@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
 from itertools import islice
 from typing import TYPE_CHECKING
 
@@ -17,6 +19,7 @@ from crawlutron.storage.safe_db import in_txn, txn_read
 from crawlutron.storage.sqlite_store import connection_data_version
 from safe_url.host_policy import HostPolicy
 
+from .job_store_append import append_results, append_visited
 from .job_store_collections import FrontierEntryDict, FrontierQueue, _entry_priority
 from .job_store_table_truth import _stored_frontier_item, _stored_object, _table_row_items
 
@@ -65,33 +68,11 @@ def _digest_total(value: object) -> object:
     return f"s{value!r}"
 
 
-def _last_item_digest(accumulators: JobAccumulators, items: list) -> str:
-    """Content identity of the final row: a whole-list replacement is seen."""
-    return accumulators._digest(items[-1]) if items else ""
-
-
 def _frontier_identity(job: CrawlJobState) -> tuple[int, int | None, int | None]:
     """The queue's saved identity: length, content version, prefix order."""
     if not isinstance(job.frontier, FrontierQueue):
         return len(job.frontier), None, None
     return len(job.frontier), job.frontier.version, job.frontier.order
-
-
-def _unchanged_since_save(accumulators: JobAccumulators, job_id: str, collection: str, items: list) -> bool:
-    """True when our own last save is still the table's truth and nothing grew."""
-    if accumulators._own_version.get(job_id) != accumulators._data_version():
-        return False
-    shape = accumulators._saved_shape.get((job_id, collection))
-    if shape is None or shape[0] != len(items):
-        return False
-    return shape[1] == _last_item_digest(accumulators, items)
-
-
-def _remember_shape(accumulators: JobAccumulators, job_id: str, collection: str, items: list) -> None:
-    accumulators._saved_shape[(job_id, collection)] = (
-        len(items),
-        _last_item_digest(accumulators, items),
-    )
 
 
 def _remember_frontier(
@@ -133,18 +114,18 @@ class JobAccumulators:
     def _seed_table_truth(self, job_id: str) -> None:
         """Re-read table content after a foreign commit; reads join the write txn.
 
-        Rows project through ``_table_row_items`` so :340 digests one domain.
+        Only the results table has a consumer (the append's prefix check), so
+        only it is read: three full table scans per save served one of them.
         """
         version = self._data_version()
         if self._seeded_version.get(job_id) == version:
             return
         with in_txn(self._conn):
             self._table_rows = {
-                collection: [
-                    _table_row_items(collection, row, self._host_policy)
-                    for row in self._conn.execute(sql, (job_id,)).fetchall()
+                "results": [
+                    _table_row_items("results", row, self._host_policy)
+                    for row in self._conn.execute(_FULL_TABLE_SQL["results"], (job_id,)).fetchall()
                 ]
-                for collection, sql in _FULL_TABLE_SQL.items()
             }
         self._table_rows_job = job_id
         self._seeded_version[job_id] = version
@@ -227,19 +208,45 @@ class JobAccumulators:
         return frontier
 
     def append(self, job: CrawlJobState) -> None:
-        self._append_results(job)
-        self._append_visited(job)
+        append_results(self, job)
+        append_visited(self, job)
         self._reconcile_frontier(job)
 
     def delete(self, job_id: str) -> None:
-        """Drop a job's history."""
+        """Drop a job's history and every in-memory claim about it."""
         with in_txn(self._conn):
             self._conn.execute('DELETE FROM "crawl_job_results" WHERE job_id = ?', (job_id,))
             self._conn.execute('DELETE FROM "crawl_job_visited" WHERE job_id = ?', (job_id,))
             self._conn.execute('DELETE FROM "crawl_job_frontier" WHERE job_id = ?', (job_id,))
+        self._forget(job_id)
+
+    def _forget(self, job_id: str) -> None:
+        """Drop every in-memory claim about one job: a cache miss is always correct."""
         self._content_digest.pop(job_id, None)
         self._seeded_version.pop(job_id, None)
         self._saved_frontier.pop(job_id, None)
+        self._own_version.pop(job_id, None)
+        for key in [key for key in self._saved_shape if key[0] == job_id]:
+            del self._saved_shape[key]
+        if self._table_rows_job == job_id:
+            self._table_rows = {}
+            self._table_rows_job = None
+
+    @contextmanager
+    def transaction(self, job: CrawlJobState) -> Generator[None, None, None]:
+        """Bind this save's in-memory proof to the caller's transaction's fate.
+
+        A rolled-back attempt drops the no-op proof and restores the marks and the
+        removal log it cleared, so a retry cannot read them as already sent.
+        """
+        marks = (job.visited_mark, job.frontier_mark, list(job.frontier_removed), job.updated_at)
+        try:
+            yield
+        except BaseException:
+            self._forget(job.job_id)
+            job.visited_mark, job.frontier_mark, job.updated_at = marks[0], marks[1], marks[3]
+            job.frontier_removed[:] = marks[2]
+            raise
 
     def counts_for(self, job_id: str) -> tuple[int, int]:
         """``(visited, results)`` for one job without reading either list."""
@@ -250,14 +257,6 @@ class JobAccumulators:
                 (job_id, job_id),
             ).fetchone()
         return row["visited"], row["results"]
-
-    def _max_seq_plus_one(self, job_id: str) -> int:
-        """The results high-water mark: one past the highest persisted ``seq``."""
-        with in_txn(self._conn):
-            row = self._conn.execute(
-                'SELECT max(seq) FROM "crawl_job_results" WHERE job_id = ?', (job_id,)
-            ).fetchone()
-        return 0 if row["max(seq)"] is None else row["max(seq)"] + 1
 
     def _frontier_tail(self, job: CrawlJobState, mark: int) -> list[FrontierEntryDict]:
         """The queue tail beyond the persisted mark, as items for digesting."""
@@ -345,106 +344,3 @@ class JobAccumulators:
         _remember_frontier(self, job.job_id, identity)
         if identity[1] is not None:
             self._own_version[job.job_id] = self._data_version()
-
-    def _append_results(self, job: CrawlJobState) -> None:
-        """Insert only pages this batch added, keyed off the table's high-water mark."""
-        job_id = job.job_id
-        results = job.results
-        if _unchanged_since_save(self, job_id, "results", results):
-            return
-        table = self._table_rows.get("results", []) if self._table_rows_job == job_id else []
-        persisted = self._max_seq_plus_one(job_id)
-        tail = results[persisted:]
-        tail_digest = self._digest(tail)
-
-        if persisted < len(results):
-            # Growth: digest only the new tail (O(new rows)).
-            if self._content_matches(job_id, "results", persisted, tail_digest):
-                # No-op: the tail is already persisted. Keep the stored full digest.
-                _remember_shape(self, job_id, "results", results)
-                return
-        else:
-            # Ambiguous: tail empty -- no-op and same-length replacement look
-            # identical to mark + tail; whole-collection digest tie-breaks.
-            full_digest = self._digest(results)
-            if self._content_full_matches(job_id, "results", full_digest):
-                # No-op: the table already holds the live history.
-                self._record_content(job_id, "results", len(results), self._digest([]), full_digest)
-                _remember_shape(self, job_id, "results", results)
-                return
-            # Same-length replacement or shrink: fall through to resync below.
-        if table:
-            if len(table) > len(results):
-                # Peer appended rows: an unchanged save no-ops only when our
-                # history is an exact prefix of the table, so peer rows survive.
-                if self._digest(results) == self._digest(table[: len(results)]):
-                    _remember_shape(self, job_id, "results", results)
-                    return
-            elif self._digest(results[: len(table)]) != self._digest(table):
-                # Table head differs from live head (out-of-band change): resync whole.
-                with in_txn(self._conn):
-                    self._conn.execute('DELETE FROM "crawl_job_results" WHERE job_id = ?', (job_id,))
-                table = []
-                persisted = 0
-        if persisted >= len(results):
-            # Shrank or same-length replacement: resync so the table matches exactly.
-            with in_txn(self._conn):
-                self._conn.execute('DELETE FROM "crawl_job_results" WHERE job_id = ?', (job_id,))
-            persisted = 0
-        with in_txn(self._conn):
-            self._conn.executemany(
-                'INSERT OR IGNORE INTO "crawl_job_results" (job_id, seq, payload) VALUES (?, ?, ?)',
-                (
-                    (job_id, seq, _json(result))
-                    for seq, result in enumerate(results[persisted:], start=persisted)
-                ),
-            )
-        self._record_content(job_id, "results", len(results), self._digest([]), None)
-        _remember_shape(self, job_id, "results", results)
-
-    def _append_visited(self, job: CrawlJobState) -> None:
-        """Insert only the visited tail not yet sent, keyed off the visited_mark."""
-        job_id = job.job_id
-        if _unchanged_since_save(self, job_id, "visited", list(job.visited)):
-            return
-        mark = job.visited_mark
-        tail_urls = [url.raw for url in islice(job.visited, mark, None)]
-        tail_digest = self._digest(tail_urls)
-
-        skip_write = False
-        if mark > len(job.visited):
-            # The set shrank below the mark (retry-requeue discard) resyncs,
-            # and INSERT OR IGNORE stays: the ignore is the cross-process guard.
-            with in_txn(self._conn):
-                self._conn.execute('DELETE FROM "crawl_job_visited" WHERE job_id = ?', (job_id,))
-            job.visited_mark = 0
-            mark = 0
-        elif mark == len(job.visited):
-            # Tail empty: no-op or same-length replacement → full-digest tie-break.
-            full_digest = self._digest([url.raw for url in job.visited])
-            if self._content_full_matches(job_id, "visited", full_digest):
-                # Content identical to the persisted table: nothing to write.
-                job.visited_mark = len(job.visited)
-                self._record_content(job_id, "visited", len(job.visited), self._digest([]), full_digest)
-                _remember_shape(self, job_id, "visited", list(job.visited))
-                return
-            # Same-length replacement: resync.
-            with in_txn(self._conn):
-                self._conn.execute('DELETE FROM "crawl_job_visited" WHERE job_id = ?', (job_id,))
-            mark = 0
-        elif self._content_matches(job_id, "visited", mark, tail_digest):
-            # Growth tail already persisted: nothing to write.
-            skip_write = True
-        if not skip_write:
-            with in_txn(self._conn):
-                self._conn.executemany(
-                    'INSERT OR IGNORE INTO "crawl_job_visited" (job_id, url) VALUES (?, ?)',
-                    ((job_id, url.raw) for url in islice(job.visited, mark, None)),
-                )
-        job.visited_mark = len(job.visited)
-        self._record_content(job_id, "visited", len(job.visited), self._digest([]), None)
-        _remember_shape(self, job_id, "visited", list(job.visited))
-
-
-def _json(value) -> str:
-    return dump_json(value, separators=(",", ":"))

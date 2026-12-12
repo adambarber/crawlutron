@@ -107,13 +107,14 @@ class InstrumentedJobStore(JobStore):
         # Bound off the CLASS, not off ``self``: by this point ``self.set_status`` already resolves to the
         # override below, and capturing that would make every publish an infinite recursion.
         self._real_set_status: Callable[..., bool] = JobStore.set_status.__get__(self)
-        self._real_save: Callable[[CrawlJobState], None] = JobStore.save.__get__(self)
+        self._real_save: Callable[[CrawlJobState], bool] = JobStore.save.__get__(self)
 
     set_status = _publishing_set_status
 
-    def save(self, job: CrawlJobState) -> None:
-        self._real_save(job)
+    def save(self, job: CrawlJobState) -> bool:
+        applied = self._real_save(job)
         self.status_bus.publish(job.job_id)
+        return applied
 
 
 def make_job_store(tmpdir: str) -> JobStore:

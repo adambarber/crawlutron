@@ -9,7 +9,7 @@ import pytest
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.retention_sweep import retention_maintenance_once
-from crawlutron.storage import job_store as job_store_module
+from crawlutron.storage import job_store_reap as reap_module
 from crawlutron.storage.job_store import TERMINAL_STATUSES, JobStatus
 from crawlutron.vocabulary.limits import DEFAULT_RETENTION_SECONDS
 from tests._retention_sweep_support import NOW, stores
@@ -89,7 +89,7 @@ def test_the_terminal_set_is_read_from_the_declaration(tmp_path, monkeypatch):
     try:
         job = _job(job_store, JobStatus.PAUSED)
         _backdate(job_store, job.job_id, NOW - RETENTION - 1.0)
-        monkeypatch.setattr(job_store_module, "TERMINAL_STATUSES", [*TERMINAL_STATUSES, JobStatus.PAUSED])
+        monkeypatch.setattr(reap_module, "TERMINAL_STATUSES", [*TERMINAL_STATUSES, JobStatus.PAUSED])
 
         assert _sweep(job_store, result_store, terminal_retention_seconds=RETENTION) == 1
         assert job_store.load(job.job_id) is None
