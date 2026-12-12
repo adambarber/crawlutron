@@ -3,6 +3,7 @@ not re-install a stale fast sleep over the suite's sleep for later tests.
 """
 
 import asyncio
+import json
 import time
 
 import pytest
@@ -55,9 +56,9 @@ def test_time_sleep_is_real_after_a_sibling_monkeypatch(monkeypatch):
 
 
 @pytest.mark.real_sleeps
-async def test_deadline_refusal_survives_a_sibling_sleep_monkeypatch(monkeypatch):
+async def test_stall_refusal_survives_a_sibling_sleep_monkeypatch(monkeypatch):
     """The real victim shape, run AFTER a sibling patched asyncio.sleep: the
-    dribble must really sleep, so the 0.05s deadline fires and refuses."""
+    dribble must really sleep, then the stall must really meet the idle window."""
     import crawlutron_rest.api.middleware as mw
 
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
@@ -70,12 +71,19 @@ async def test_deadline_refusal_survives_a_sibling_sleep_monkeypatch(monkeypatch
         await genuine(delay if delay is not None else 0)
 
     monkeypatch.setattr(cf, "_ORIGINAL_ASYNCIO_SLEEP", recording)
+    delivered = 0
+    stalled = asyncio.Event()
 
-    async def dribble() -> Message:
-        await asyncio.sleep(0.01)
-        return {"type": "http.request", "body": b"X", "more_body": True}
+    async def dribble_then_stall() -> Message:
+        nonlocal delivered
+        if delivered < 3:
+            delivered += 1
+            await asyncio.sleep(0.01)
+            return {"type": "http.request", "body": b"X", "more_body": True}
+        await stalled.wait()
+        raise AssertionError("unreachable: the window must fire first")
 
-    request = make_request([], headers=[(b"content-length", b"100")], receive=dribble)
+    request = make_request([], headers=[(b"content-length", b"100")], receive=dribble_then_stall)
 
     async def probe():
         return await limit_request_body(
@@ -83,7 +91,8 @@ async def test_deadline_refusal_survives_a_sibling_sleep_monkeypatch(monkeypatch
         )
 
     response = await asyncio.wait_for(probe(), timeout=5.0)
-    assert response.status_code == 413
+    assert response.status_code == 408
     assert response.headers["Connection"] == "close"
+    assert json.loads(bytes(response.body))["code"] == "request_timeout"
     # The dribble's own sleep reached the real primitive; it was not zeroed.
     assert 0.01 in requests, f"the real asyncio.sleep never took a dribble: {requests}"

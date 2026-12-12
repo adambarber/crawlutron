@@ -246,7 +246,8 @@ DECLARED_SURFACE_RATCHET = {
     ),  # raised 3,3 -> 6,6 (#873 reset door + snapshot pair)
     "packages/core/src/crawlutron/service/map_endpoint.py": (2, 1),
     "packages/rest/src/crawlutron_rest/api/metrics_router.py": (2, 1),
-    "packages/rest/src/crawlutron_rest/api/middleware.py": (5, 3),
+    # (6, 3): BODY_TOTAL_DEADLINE_SECONDS joins the declared body budget surface.
+    "packages/rest/src/crawlutron_rest/api/middleware.py": (6, 3),
     # #653: the key-verify meter (one class + the shared instance accessor).
     "packages/rest/src/crawlutron_rest/api/admit_router.py": (2, 1),
     # #677: known_reasons is the public door the producer->table loop gate reads.

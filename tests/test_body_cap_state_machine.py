@@ -3,11 +3,14 @@ a truncating chunk never charged ``bytes_delivered``, so a later ``receive()``
 admitted more bytes -- ``truncated`` is now sticky and short-circuits each.
 """
 
+import json
+
 import pytest
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import Message
 
+import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import MAX_REQUEST_BODY_BYTES, limit_request_body
 from tests._asgi_request import (
     body_reader_call_next,
@@ -155,8 +158,6 @@ async def test_declared_body_within_the_cap_is_admitted(declared):
 
 async def test_refusal_reports_the_cap_it_enforced():
     """The 413 tells the client the limit it breached, or it is not actionable."""
-    import json
-
     request = _one_chunk(headers=[(b"content-length", b"4096")])
     response = await limit_request_body(request, pass_through, max_bytes=CAP)
     assert json.loads(bytes(response.body)) == {
@@ -245,9 +246,35 @@ async def test_post_replay_pass_through_is_capped(small_cap):
         declared=2,
     )
     seen: dict[str, bytes] = {}
-    await limit_request_body(request, body_reader_call_next(seen), max_bytes=small_cap)
+    response = await limit_request_body(request, body_reader_call_next(seen), max_bytes=small_cap)
     delivered = seen["body"]
     assert delivered == b"AB" + b"C" * (small_cap - 2) and len(delivered) == small_cap, delivered
+    assert response.headers["Connection"] == "close", "a post-replay truncation is still a close"
+
+
+async def test_the_aggregate_stops_a_drain_that_outlives_the_total(monkeypatch):
+    """The abandoned body's drain is bounded by the total too: it stops early.
+
+    Kills mutant: catch only the stall in the drain -- the aggregate then escapes.
+    """
+    from tests._clocks import Timeline
+
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    timeline = Timeline()
+    messages = [{"type": "http.request", "body": b"X", "more_body": True} for _ in range(100)]
+
+    async def receive():
+        timeline.advance(300.0)
+        return messages.pop(0)
+
+    request = make_request([], headers=[(b"content-length", b"4096")], receive=receive)
+    response = await limit_request_body(
+        request, refuse_never("refused bodies never reach the app"), max_bytes=CAP, clock=timeline
+    )
+
+    assert response.status_code == 413
+    # One delivered read, then the aggregate stopped the drain: 99 of the 100 remain.
+    assert len(messages) == 99, len(messages)
 
 
 async def test_drain_stops_at_the_cap_not_one_chunk_past(small_cap):
@@ -268,8 +295,8 @@ async def test_drain_stops_at_the_cap_not_one_chunk_past(small_cap):
 
 async def _refused_within_deadline(request: Request, *, max_bytes: int) -> Response:
     """Drive the middleware against a refused body under a 5s outer bound:
-    the deadline must answer 413 + close long before the probe could time
-    out, so the outer bound can never be the measured quantity."""
+    the window must answer long before the probe could time out, so the
+    outer bound can never be the measured quantity."""
     import asyncio
 
     async def probe():
@@ -277,37 +304,32 @@ async def _refused_within_deadline(request: Request, *, max_bytes: int) -> Respo
         return await limit_request_body(request, refuse_never(msg), max_bytes=max_bytes)
 
     response = await asyncio.wait_for(probe(), timeout=5.0)
-    assert response.status_code == 413
     assert response.headers["Connection"] == "close"
     return response
 
 
 @pytest.mark.real_sleeps
-async def test_slow_drain_client_is_refused_within_the_deadline(monkeypatch):
+async def test_slow_drain_client_is_refused_within_the_window(monkeypatch):
     """A slow-post client that stalls inside an over-cap declared body must be
-    refused with the 413 within the body deadline -- byte caps alone pin the
+    refused with the 413 within the idle window -- byte caps alone pin the
     middleware task forever when receive() never returns."""
     _mw, stalled = _stalled_body_under_test(monkeypatch, 0.05)
 
     async def stalled_receive() -> Message:
         await stalled.wait()
-        raise AssertionError("unreachable: the deadline must fire first")
+        raise AssertionError("unreachable: the window must fire first")
 
     request = make_request([], headers=[(b"content-length", b"4096")], receive=stalled_receive)
-    await _refused_within_deadline(request, max_bytes=CAP)
+    response = await _refused_within_deadline(request, max_bytes=CAP)
+    assert response.status_code == 413
 
 
-@pytest.mark.real_sleeps
-async def test_dribbling_drain_client_is_refused_within_the_deadline(monkeypatch):
-    """The named attack shape on the drain path: a dribble interval SHORTER
-    than the per-receive bound (so it never fires) with more bytes than the
-    outer probe can wait for -- only the OVERALL wall-clock deadline refuses."""
-    import crawlutron_rest.api.middleware as mw
-
-    monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.1)
-
+async def test_dribbling_drain_client_is_bounded_by_the_byte_cap():
+    """A client that keeps delivering is progress, not a stall: the drain ends at
+    the byte cap and answers the 413 -- only a stalled client meets the clock."""
     request = make_request([], headers=[(b"content-length", b"4096")], receive=_dribble_receive(0.05))
-    await _refused_within_deadline(request, max_bytes=1024)
+    response = await _refused_within_deadline(request, max_bytes=1024)
+    assert response.status_code == 413
 
 
 def _dribble_receive(interval: float):
@@ -327,16 +349,14 @@ def _stalled_body_under_test(monkeypatch, deadline: float):
     setup the two stall shapes share (imports, deadline patch, the Event)."""
     import asyncio
 
-    import crawlutron_rest.api.middleware as mw
-
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", deadline)
     return mw, asyncio.Event()
 
 
-async def test_slow_collect_client_is_refused_within_the_deadline(monkeypatch):
-    """A dribbling client that never delivers the declared length holds _collect open; the deadline refuses
-    the truncated body instead of pinning the task. The dribble holds on an Event, not sleeps: fast_sleeps
-    would deliver the bytes instantly and flip the assertion (#769 flake class).
+async def test_slow_collect_client_is_refused_within_the_window(monkeypatch):
+    """A dribbling client that never delivers the declared length holds _collect open; the idle window refuses
+    the stalled read as a named stall instead of pinning the task. The dribble holds on an Event, not sleeps:
+    fast_sleeps would deliver the bytes instantly and flip the assertion (#769 flake class).
     """
     _mw, stalled = _stalled_body_under_test(monkeypatch, 0.05)
     delivered = 0
@@ -347,7 +367,9 @@ async def test_slow_collect_client_is_refused_within_the_deadline(monkeypatch):
             delivered += 1
             return {"type": "http.request", "body": b"X", "more_body": True}
         await stalled.wait()
-        raise AssertionError("unreachable: the deadline must fire first")
+        raise AssertionError("unreachable: the window must fire first")
 
     request = make_request([], headers=[(b"content-length", b"100")], receive=dribble_then_stall)
-    await _refused_within_deadline(request, max_bytes=1024)
+    response = await _refused_within_deadline(request, max_bytes=1024)
+    assert response.status_code == 408
+    assert json.loads(bytes(response.body))["code"] == "request_timeout"

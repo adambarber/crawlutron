@@ -73,13 +73,17 @@ def test_blank_label_and_negative_quota_are_refused(tmp_path):
 
 async def test_async_twins_round_trip_off_the_loop(tmp_path):
     store = CallerKeyStore(tmp_path / "keys.db")
+    try:
+        issued = await store.aissue_key("agent-a")
 
-    issued = await store.aissue_key("agent-a")
-
-    assert await store.averify_key(issued.secret) is not None
-    assert [record.key_id for record in await store.alist_keys()] == [issued.key_id]
-    assert await store.arevoke_key(issued.key_id) is True
-    assert await store.averify_key(issued.secret) is None
+        assert await store.averify_key(issued.secret) is not None
+        assert [record.key_id for record in await store.alist_keys()] == [issued.key_id]
+        assert await store.arevoke_key(issued.key_id) is True
+        assert await store.averify_key(issued.secret) is None
+    finally:
+        # The twins run in a thread-pool worker that can outlive the test frame:
+        # an unclosed store then reads as a leak at teardown (intermittent).
+        store.close()
 
 
 def test_two_mints_carry_different_hashes(tmp_path):
@@ -279,11 +283,15 @@ def test_verify_cost_one_pbkdf2_on_current_hit_two_on_previous_hit(tmp_path):
 
 async def test_async_rotate_twin_moves_current_to_previous(tmp_path):
     store = CallerKeyStore(tmp_path / "keys.db")
-    issued = await store.aissue_key("agent-a")
-    new_secret = await store.arotate_key(issued.key_id)
-    assert new_secret is not None
-    assert await store.averify_key(issued.secret) is not None
-    assert await store.averify_key(new_secret) is not None
+    try:
+        issued = await store.aissue_key("agent-a")
+        new_secret = await store.arotate_key(issued.key_id)
+        assert new_secret is not None
+        assert await store.averify_key(issued.secret) is not None
+        assert await store.averify_key(new_secret) is not None
+    finally:
+        # Same thread-pool race as the round-trip twin: close before teardown.
+        store.close()
 
 
 def _stalled_derivation(monkeypatch) -> tuple[threading.Event, threading.Event]:
