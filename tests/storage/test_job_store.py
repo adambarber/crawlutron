@@ -147,6 +147,18 @@ class TestJobStoreLifecycle:
         deleted = store.delete(job.job_id)
         assert not (deleted)
 
+    def test_checkpoint_truncates_the_wal_through_the_public_door(self, tmp_path):
+        """The store owns the WAL truncation: its door takes the lock and the connection."""
+        store = make_job_store(tmp_path)
+        wal = tmp_path / "jobs.db-wal"
+        try:
+            store.create("http://example.com/", CrawlPolicy())
+            assert wal.exists() and wal.stat().st_size > 0, "a write must leave frames in the WAL"
+            store.checkpoint()
+            assert wal.stat().st_size == 0, "the checkpoint must truncate the WAL"
+        finally:
+            store.close()
+
 
 def _store(tmp_path=None):
     # Use in-memory SQLite to avoid disk I/O and lock contention (speed).
@@ -384,6 +396,18 @@ def test_read_row_normalizes_outside_the_store_lock():
     assert offenders == [], (
         "_read_row/_row_to_job deserializes/normalizes inside the store lock: "
         "one slow load blocks every writer behind a reader's CPU work"
+    )
+
+
+def test_checkpoint_truncates_the_wal_under_the_store_lock():
+    """The checkpoint's lock discipline lives in the door, not at a peer call site."""
+    offenders = calls_inside_self_lock(
+        "packages/core/src/crawlutron/storage/job_store.py",
+        ("checkpoint",),
+        ("wal_checkpoint",),
+    )
+    assert len(offenders) == 1 and "wal_checkpoint() runs under self._lock" in offenders[0], (
+        f"checkpoint must truncate the WAL under its own lock: {offenders}"
     )
 
 

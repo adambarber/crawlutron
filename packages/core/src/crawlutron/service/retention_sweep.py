@@ -13,7 +13,6 @@ from crawlutron.service.job_recovery import recover_and_start_pending_jobs
 from crawlutron.service.sweep_loop import sweep_forever
 from crawlutron.storage.job_store import JobStore
 from crawlutron.storage.result_store import CrawlResultStore
-from crawlutron.storage.safe_db import wal_checkpoint
 from crawlutron.transport.freshness import default_clock
 from crawlutron.vocabulary.limits import DEFAULT_RETENTION_SECONDS
 
@@ -50,8 +49,7 @@ def retention_maintenance_once(
     reclaimed += job_store.reap_terminal_jobs(retention_seconds=terminal_retention_seconds, now=now)
     reclaimed += job_store.reap_orphan_accumulators()
     reclaimed += result_store.prune_expired(now=now)
-    with job_store._lock:
-        wal_checkpoint(job_store._conn)
+    job_store.checkpoint()
     return reclaimed
 
 

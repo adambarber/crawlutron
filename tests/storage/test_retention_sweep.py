@@ -22,6 +22,19 @@ from tests._retention_sweep_support import (
 )
 
 
+def test_the_sweep_checkpoints_through_the_store_door(tmp_path, monkeypatch):
+    """The sweep asks the store to truncate its WAL: the reach is the store's own."""
+    job_store, result_store = stores(tmp_path)
+    calls = []
+    try:
+        monkeypatch.setattr(type(job_store), "checkpoint", lambda self: calls.append(self))
+        retention_maintenance_once(job_store, result_store, grace_seconds=GRACE, now=NOW)
+    finally:
+        job_store.close()
+        result_store.close()
+    assert calls == [job_store]
+
+
 class TestRetentionSweepTick:
     def test_tombstone_past_grace_is_reclaimed_with_its_accumulators(self, tmp_path):
         job_store, result_store = stores(tmp_path)

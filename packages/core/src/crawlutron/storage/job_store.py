@@ -18,6 +18,7 @@ from crawlutron.storage.safe_db import (
     in_txn,
     txn_read,
     txn_write,
+    wal_checkpoint,
 )
 from crawlutron.storage.sqlite_store import (
     bind_conn_lifecycle,
@@ -422,6 +423,11 @@ class JobStore(JobLease):
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def checkpoint(self) -> None:
+        """Truncate the WAL under the store's own lock and connection."""
+        with self._lock:
+            wal_checkpoint(self._conn)
 
     async def asave(self, job: CrawlJobState) -> None:
         await self._container.db_write(lambda: self.save(job), owner="job_store.save")
