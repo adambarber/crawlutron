@@ -11,7 +11,19 @@ from tests.rules import Bites, Registry, Rule
 
 _ERROR_DOOR_SURFACE_PATHS = tuple(path for path, _ in error_door_trees())
 
-_RESULT_ERROR_SINKS = frozenset({"CrawlResult", "terminal_crawl_result"})
+#: Every boundary construct that carries an ``error`` field onto the wire, not only the
+#: envelopes a strategy builds: both REST wire models sat outside it.
+_RESULT_ERROR_SINKS = frozenset(
+    {
+        "CrawlResult",
+        "EngineCrawlResult",
+        "TerminalResult",
+        "terminal_crawl_result",
+        "terminal_attempt",
+        "UnifiedCrawlResult",
+        "JobStatusResponse",
+    }
+)
 _TOOL_ERROR_SINKS = frozenset({"ToolResult"})
 
 _EXCEPTION_NAMES = frozenset({"error", "exc", "exception", "err"})
@@ -58,8 +70,8 @@ def _is_raw_exception_text(value: ast.expr, tree: ast.AST, *, named_arg: bool = 
             and part.value.id in _EXCEPTION_NAMES
             for part in value.values
         )
-    # A bare name is the same leak with the call stripped: the field carries the
-    # exception object, whose text reaches the wire through the serializer.
+    # A bare name is the same leak with the call stripped: the object lands in a
+    # field declared as the classified error, and any serializer that prints it prints its message.
     return (
         isinstance(value, ast.Name)
         and value.id in _EXCEPTION_NAMES
@@ -102,6 +114,12 @@ NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
         Bites("def f(error):\n    return CrawlResult(error=error)\n", "raw exception text"),
         # An ``Exception``-typed parameter is still raw text; only CrawlError is quiet.
         Bites("def f(error: Exception):\n    return CrawlResult(error=error)\n", "raw exception text"),
+        # The same leak through a boundary construct rather than a named envelope.
+        Bites("def f(exc):\n    return EngineCrawlResult(error=str(exc))\n", "raw exception text"),
+        Bites("def f(exc):\n    return TerminalResult(error=str(exc))\n", "raw exception text"),
+        # Both REST wire models carry ``error: str | None`` and accept a plain string.
+        Bites("def f(exc):\n    return UnifiedCrawlResult(error=str(exc))\n", "raw exception text"),
+        Bites("def f(exc):\n    return JobStatusResponse(error=str(exc))\n", "raw exception text"),
     ),
     clean=lambda: (
         # The classified shape: an already-classified error reaches the wire.
@@ -111,6 +129,8 @@ NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
         "def g(error: CrawlError | None):\n    return terminal_crawl_result(error=error)\n",
         # A string variable is not an exception name, whatever it is called.
         "def h(some_str_var):\n    return CrawlResult(error=some_str_var)\n",
+        # A stored row's own classified text, re-served by the status model.
+        "def i(job):\n    return JobStatusResponse(error=job.error)\n",
     ),
 )
 

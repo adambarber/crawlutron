@@ -53,9 +53,9 @@ class TestReadPolicyRepairsOnlyWhatFailed:
         assert resolved.browser_profile == {"include_html": False, "viewport": "mobile"}
 
     def test_a_rejected_top_level_field_does_not_take_the_limits_with_it(self):
-        resolved = read_policy({"scope_regex": "a" * 257, "limits": {"max_depth": 3, "max_pages": 500}})
+        resolved = read_policy({"headers": {"Cookie": "x=1"}, "limits": {"max_depth": 3, "max_pages": 500}})
 
-        assert resolved.scope is None
+        assert resolved.headers == {}
         assert (resolved.limits.max_depth, resolved.limits.max_pages) == (3, 500)
 
     def test_a_legacy_row_with_a_zero_bound_keeps_its_other_limits(self):
@@ -140,6 +140,8 @@ class TestValidateWirePolicyRejects:
             ("limits", {"max_depth": 99}, "invalid_policy_limits"),
             ("limits", {"max_retries": _OVER_MAX_RETRIES}, "invalid_policy_limits"),
             ("scope_regex", "a" * 257, "invalid_policy"),
+            ("scope", "   ", "invalid_policy"),
+            ("scope", "ftp://example.com/", "invalid_policy"),
             ("headers", {"Cookie": "x=1"}, "invalid_policy_headers"),
             ("credentials", {"https://H.test": {"bearer_token": "t"}}, "invalid_policy_credentials"),
             ("strategies", ["NOT_A_STRATEGY"], "invalid_policy_strategy"),
@@ -192,11 +194,78 @@ class TestErrorCodeTable:
         wrong without being told which part; four fields were in that state."""
         assert set(CrawlPolicy.model_fields) - set(ERROR_CODE_BY_FIELD) == set()
 
+    def test_every_code_names_a_model_field(self):
+        """The other half: a row for a field that no longer exists is a code the
+        table promises for one shape and cannot decide for another."""
+        assert set(ERROR_CODE_BY_FIELD) - set(CrawlPolicy.model_fields) == set()
+
     def test_a_deeper_failure_reports_its_own_block_not_the_outer_one(self):
         """A bad ``limits.max_depth`` is a limits problem, even when a
         top-level field failed too -- the caller needs the specific answer."""
         with pytest.raises(ValueError, match="invalid_policy_limits"):
-            validate_wire_policy({"scope_regex": 5, "limits": {"max_depth": 99}})
+            validate_wire_policy({"headers": {"Cookie": "x=1"}, "limits": {"max_depth": 99}})
+
+
+class TestScopeIsValidatedAtTheBoundary:
+    """An empty scope used to read as unrestricted, so the wire admitted a policy
+    whose restriction the crawl silently dropped: fail-open at the boundary."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "",
+            "   ",
+            "\t\n",
+            "javascript:alert(1)",
+            "ftp://example.com/",
+            "https://",
+            "https://exa mple.com",
+            "example.com",
+            # A credential belongs in policy.credentials, and a port must be one urlsplit accepts.
+            "https://user:pw@example.com/",
+            "https://example.com:99999/",
+        ],
+    )
+    def test_the_model_refuses_a_scope_it_cannot_parse(self, value):
+        with pytest.raises(ValidationError):
+            CrawlPolicy.model_validate({"scope": value})
+
+    def test_a_padded_scope_is_normalized_rather_than_refused(self):
+        """Surrounding whitespace is not the caller's intent, so the boundary strips
+        it; only a scope with nothing left is refused."""
+        assert (
+            CrawlPolicy.model_validate({"scope": "  https://example.com/a  "}).scope
+            == "https://example.com/a"
+        )
+
+    @pytest.mark.parametrize(
+        "scope",
+        ["https://example.com", "https://example.com/path/", "http://127.0.0.1:8000/"],
+    )
+    def test_a_parseable_scope_is_admitted_unchanged(self, scope):
+        """Shape is the model's business; whether the host is reachable is the
+        deployment's, decided at the admission door with its own policy."""
+        assert CrawlPolicy.model_validate({"scope": scope}).scope == scope
+
+    def test_an_absent_scope_stays_the_unrestricted_answer(self):
+        assert CrawlPolicy.model_validate({}).scope is None
+        assert CrawlPolicy.model_validate({"scope": None}).scope is None
+
+    def test_the_read_edge_repairs_an_empty_stored_scope_to_unrestricted(self):
+        """Rows persisted before the boundary existed carry the empty string; the
+        read edge drops the field, which is the same unrestricted answer."""
+        assert read_policy({"scope": ""}).scope is None
+
+    def test_the_read_edge_never_widens_a_stored_scope_it_cannot_parse(self):
+        """Deleting a restriction widens a crawl, unlike deleting a bound: a non-empty
+        scope the model refuses is carried as stated, so the door refuses the job."""
+        assert read_policy({"scope": "ftp://example.com/"}).scope == "ftp://example.com/"
+        assert read_policy({"scope": "example.com"}).scope == "example.com"
+
+    def test_a_stored_scope_that_is_not_text_is_carried_as_its_declared_text(self):
+        """A row written outside the wire can hold any JSON value; its text is what the
+        door refuses, and dropping it would widen the crawl exactly as a bad string does."""
+        assert read_policy({"scope": 5}).scope == "5"
 
 
 class TestOperatorTier:

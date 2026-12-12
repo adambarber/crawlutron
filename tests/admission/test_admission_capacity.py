@@ -5,7 +5,7 @@ from collections import deque
 import pytest
 
 from crawlutron.admission.admission import JobAdmissionContext
-from crawlutron.admission.policy import PolicyTier
+from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
@@ -24,19 +24,24 @@ class TestADeniedHostScopeRefusesTheJob:
         with pytest.raises(ValueError, match="host_denied"):
             JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
 
-    def test_a_malformed_scope_raises_unsupported_scheme(self):
-        policy = CrawlPolicy(scope="://not-a-url/")
+    @pytest.mark.parametrize("scope", ["://not-a-url/", "ftp://example.com/"])
+    def test_a_scope_the_model_cannot_admit_is_still_refused_at_the_door(self, scope):
+        """The model refuses these at the boundary, so a policy carrying one reaches the
+        door through the read edge on every job load (or a ``model_construct`` bypass);
+        the door still refuses it, never degrading to unscoped."""
+        policy = CrawlPolicy.model_construct(scope=scope)
         settings = CrawlerSettings.from_mapping({})
         with pytest.raises(ValueError, match="unsupported_scheme"):
             JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
 
-    def test_a_well_formed_disallowed_scheme_scope_raises_unsupported_scheme(self):
-        # A well-formed URL whose scheme is not http/https is still refused,
-        # and its reason is distinguishable from host_denied.
-        policy = CrawlPolicy(scope="ftp://example.com/")
-        settings = CrawlerSettings.from_mapping({})
+    @pytest.mark.parametrize("scope", ["ftp://example.com/", "example.com", "://not-a-url/"])
+    def test_a_stored_scope_the_model_refuses_is_refused_at_the_door(self, scope):
+        """The load path builds the policy with the read edge, so this is the shape a
+        stored row actually reaches the door in. Repairing the scope to ``None`` here
+        measured as an unrestricted crawl: the door accepted it and crawled the world."""
+        stored = read_policy({"scope": scope})
         with pytest.raises(ValueError, match="unsupported_scheme"):
-            JobAdmissionContext.create(policy, PolicyTier.model_defaults(), settings)
+            JobAdmissionContext.create(stored, PolicyTier.model_defaults(), CrawlerSettings.from_mapping({}))
 
     def test_a_valid_allowed_host_scope_still_scopes(self):
         policy = CrawlPolicy(scope="https://example.test/")
