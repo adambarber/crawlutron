@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 
 from scripts import _jscpd_pair_resolution as res
 from scripts import jscpd_gate as gate
+from scripts.walk_primitives import read_file_text
 from tests._jscpd_gate_helpers import (
     _CONFIGURED_MIN_LINES,
     _CONFIGURED_MIN_TOKENS,
@@ -117,6 +119,74 @@ def test_source_floor_fails_on_thin_scan(monkeypatch) -> None:
     assert gate._run(_args()) == 1
 
 
+def test_a_declared_row_that_hides_nothing_is_refused(monkeypatch) -> None:
+    """Bites: a row whose glob no longer hides a declared root reds the gate by name.
+
+    ``tests/**`` hiding nothing is exactly the shape a stale exemption wears: the
+    gate would still claim its scope while the row excluded nothing at all.
+    """
+    _stub_report(monkeypatch, [], sources=200, hidden={"tests/**": 0})
+
+    assert gate._run(_args()) == 1
+
+
+def test_a_source_no_row_declares_is_refused_by_the_gate(monkeypatch, capsys) -> None:
+    """Bites: hiding the ignore list does not declare reds the gate, naming the count."""
+    _stub_report(monkeypatch, [], sources=200, extra=7)
+
+    assert gate._run(_args()) == 1
+    assert "7 source(s) are hidden by no declared row" in capsys.readouterr().err
+
+
+def test_a_green_run_prints_every_declared_exemption(monkeypatch, capsys) -> None:
+    """The exemption surface is countable and printed, never a docstring's silence."""
+    _run_against_empty_tree(monkeypatch)
+    printed = capsys.readouterr().out
+    for glob, _reason, _minimum in res.declared_hiding_rules():
+        assert glob in printed, f"the run hid {glob!r} without saying so"
+
+
+def test_every_sanctioned_glob_is_one_declared_row() -> None:
+    """The ignore list and the declared rows are one table, so a glob cannot be orphaned."""
+    declared = tuple(res.IGNORE_RULES)
+    assert gate.SANCTIONED_IGNORE_GLOBS == declared
+    config = json.loads(read_file_text(gate.CONFIG_PATH))["ignore"]
+    assert tuple(config) == declared, "a .jscpd.json glob with no declared row hides without a reason"
+    assert all(reason for reason, _minimum in res.IGNORE_RULES.values()), "every row needs a reason"
+
+
+def _measured(rule_minus: str) -> dict[str, int]:
+    return {
+        glob: minimum - (1 if glob == rule_minus else 0)
+        for glob, _reason, minimum in res.declared_hiding_rules()
+    }
+
+
+def _pin_total() -> int:
+    return sum(minimum for _glob, _reason, minimum in res.declared_hiding_rules())
+
+
+def test_a_leaning_row_is_named_with_its_own_counts() -> None:
+    """The refusal names the row, what it hid, and what it promised."""
+    short_glob, _reason, short_minimum = res.declared_hiding_rules()[0]
+    with pytest.raises(ValueError, match=re.escape(short_glob)) as exc:
+        res.require_declared_scope(100, 100 + _pin_total() - 1, _measured(short_glob))
+    message = str(exc.value)
+    assert f"hides {short_minimum - 1} source(s)" in message
+    assert f"pinned minimum {short_minimum}" in message
+
+
+def test_a_hidden_source_no_row_declares_is_refused() -> None:
+    """Unattributed hiding is the same lie as an undeclared row: name the count."""
+    with pytest.raises(ValueError, match="7 source\\(s\\) are hidden by no declared row"):
+        res.require_declared_scope(100, 100 + _pin_total() + 7, _measured(""))
+
+
+def test_every_row_at_its_pin_is_quiet() -> None:
+    """QUIET half: the real rows, measured at their own pins, pass without a word."""
+    res.require_declared_scope(100, 100 + _pin_total(), _measured(""))
+
+
 def _configure_scan_config(monkeypatch, tmp_path, ignore: list[str]) -> list[list[str]]:
     """Point the gate at a tampered .jscpd.json and record whether jscpd was ever run."""
     config = tmp_path / "jscpd.json"
@@ -212,20 +282,40 @@ def test_every_root_is_scanned_by_one_whole_repo_invocation() -> None:
 
 
 def test_the_whole_repo_is_scanned_exactly_once(monkeypatch) -> None:
-    """ONE invocation for the entire repo, not one per root plus a cross pass."""
+    """ONE verdict invocation for the entire repo, plus one census scan per declared row.
+
+    The census scans drop one declared glob each, so they answer "what does this row
+    hide?" -- a second verdict scan would be no such thing.
+    """
     commands = _run_against_empty_tree(monkeypatch)
-    assert len(commands) == 1, f"expected one invocation, got {len(commands)}"
-    assert _roots_of(commands[0]) == list(gate.PROFILE_PATHS["all"])
+    verdicts = [command for command in commands if _config_of(command) == res.CONFIG_PATH]
+    assert len(verdicts) == 1, f"expected one verdict invocation, got {len(verdicts)}"
+    assert _roots_of(verdicts[0]) == list(gate.PROFILE_PATHS["all"])
+
+
+def _config_of(command: list[str]) -> Path:
+    return Path(command[command.index("--config") + 1])
+
+
+def test_the_scope_census_runs_one_scan_per_declared_row(monkeypatch) -> None:
+    """A row is proved by a scan that drops exactly that glob and keeps the rest."""
+    seen: list[set[str]] = []
+    _run_against_empty_tree(monkeypatch, seen=seen)
+    rows = {glob for glob, _reason, _minimum in res.declared_hiding_rules()}
+    assert len(seen) == len(rows) + 2, f"one ignore-free census, one baseline, one scan per row: {seen}"
+    assert sum(1 for keep in seen if not keep) == 1, "the ignore-free census is one scan"
+    assert sorted(sum(1 for keep in seen if keep and glob not in keep) for glob in rows) == [1] * len(rows), (
+        "every row is dropped by exactly one per-row scan, so its count is its own"
+    )
 
 
 def test_one_floor_is_applied_to_the_whole_repo(monkeypatch) -> None:
     """The single invocation carries the configured floor; no root is scored looser."""
     commands = _run_against_empty_tree(monkeypatch)
-    assert len(commands) == 1
-    command = commands[0]
+    verdict = next(command for command in commands if _config_of(command) == res.CONFIG_PATH)
     assert (
-        command[command.index("--min-lines") + 1],
-        command[command.index("--min-tokens") + 1],
+        verdict[verdict.index("--min-lines") + 1],
+        verdict[verdict.index("--min-tokens") + 1],
     ) == (str(_CONFIGURED_MIN_LINES), str(_CONFIGURED_MIN_TOKENS))
 
 

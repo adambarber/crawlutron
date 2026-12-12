@@ -9,6 +9,7 @@ from pathlib import Path
 from scripts import _jscpd_pair_resolution as res
 from scripts import executables as ex
 from scripts import jscpd_gate as gate
+from scripts.walk_primitives import read_file_text
 from tests._support._jscpd_report_types import JscpdDuplicate, JscpdLocation
 
 
@@ -141,24 +142,46 @@ def _stub_report(
     duplicates: list[JscpdDuplicate],
     percentage: float = 0,
     sources: int | dict[str, int] = 200,
+    hidden: dict[str, int] | None = None,
+    extra: int = 0,
+    seen: list[set[str]] | None = None,
 ) -> list[list[str]]:
+    """Model jscpd over the declared scope: ``sources`` verdicts, pins as their hiding.
+
+    ``hidden`` overrides what one row really suppresses and ``extra`` adds sources no
+    row accounts for; ``seen`` records the ignore list each scan was handed.
+    """
+    actual = {glob: minimum for glob, _reason, minimum in res.declared_hiding_rules()}
+    actual.update(hidden or {})
     commands: list[list[str]] = []
     _intercept_declared_files(monkeypatch, duplicates)
     stub_resolver_probe(monkeypatch)
+
+    def seen_sources(command, roots) -> int | None:
+        """The verdict count for the verdict scan; otherwise what its own config reveals."""
+        config = Path(command[command.index("--config") + 1])
+        if config == res.CONFIG_PATH:
+            return None
+        kept = set(json.loads(read_file_text(config))["ignore"])
+        if seen is not None:
+            seen.append(kept)
+        verdict = _sources_found(sources, roots)
+        return verdict + sum(count for glob, count in actual.items() if glob not in kept) + extra
 
     def scan(command) -> object:
         positionals = command[command.index("--fail-on-empty") + 1 :]
         roots = [argument for argument in positionals if argument in _KNOWN_ROOTS]
         scoped = _scoped_duplicates(duplicates, roots)
+        seen = seen_sources(command, roots)
         report = {
             "statistics": {
                 "total": {
-                    "sources": _sources_found(sources, roots),
+                    "sources": _sources_found(sources, roots) if seen is None else seen,
                     "percentage": percentage,
                     "duplicatedLines": 5 * len(scoped),
                 }
             },
-            "duplicates": scoped,
+            "duplicates": scoped if seen is None else [],
         }
         output = Path(command[command.index("--output") + 1])
         output.mkdir(exist_ok=True)

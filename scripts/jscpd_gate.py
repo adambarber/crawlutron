@@ -1,7 +1,7 @@
 """A duplication gate that reports every duplicate at the floor and fails on any.
 
-There is no exemption surface: no content baseline, no import-skip. A duplicate is a
-finding; eliminating it is the only way through. The floor is the one knob.
+Every glob that keeps a file out of the scan is a declared row: it carries its reason
+and the least source count it must hide, and the gate prints the rows it applied.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from tests._support._jscpd_report_types import JscpdDuplicate
 CONFIG_PATH = resolver.CONFIG_PATH
 PRECOMMIT_CONFIG_PATH = resolver.PRECOMMIT_CONFIG_PATH
 PROFILE_PATHS = resolver.PROFILE_PATHS
+IGNORE_RULES = resolver.IGNORE_RULES
 SANCTIONED_IGNORE_GLOBS = resolver.SANCTIONED_IGNORE_GLOBS
 SERVICE_ROOT = resolver.SERVICE_ROOT
 TREE_ROOTS = resolver.TREE_ROOTS
@@ -111,6 +112,15 @@ def _run(args: argparse.Namespace) -> int:
     if sources < MIN_SOURCES[args.profile]:
         print(f"jscpd {args.profile}: analyzed only {sources} sources", file=sys.stderr)
         return 1
+
+    census, measured = resolver.scope_census(floor, args.profile)
+    try:
+        resolver.require_declared_scope(sources, census, measured)
+    except ValueError as refusal:
+        print(f"jscpd {args.profile}: {refusal}", file=sys.stderr)
+        return 1
+    for glob, (reason, _minimum) in IGNORE_RULES.items():
+        print(f"jscpd {args.profile}: declared exemption {glob} -- {reason}")
 
     duplicated_lines = int(statistics["duplicatedLines"])
     total_lines = int(statistics.get("lines", 0))
