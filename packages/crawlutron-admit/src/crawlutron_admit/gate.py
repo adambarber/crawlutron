@@ -41,8 +41,9 @@ __all__ = ["AdmissionGate", "Decision", "DecisionKind", "StallGuard"]
 class AdmissionGate(CapacityMixin, RampMixin):
     """The single decision point for paced, resource-adaptive admission.
 
-    Thread-safe for concurrent admit/release (trace-invariant under any
-    interleaving, 4.3); the ramp is privately owned and never exposed."""
+    Thread-safe for concurrent admit/release (4.3): gauges are read OUTSIDE the
+    lock and MUST satisfy ResourceGauge's thread-safety contract; the ramp stays private.
+    """
 
     def __init__(
         self,

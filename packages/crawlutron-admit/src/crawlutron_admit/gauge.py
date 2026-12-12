@@ -15,10 +15,10 @@ __all__ = ["ResourceGauge"]
 
 @runtime_checkable
 class ResourceGauge(Protocol):
-    """A sensor whose usage gates a resource.
+    """A sensor whose usage gates a resource; it is read OUTSIDE the gate lock.
 
-    ``is_warm`` feeds the cold/stale classification; ``read_usage`` delivers a
-    measured fraction or raises (fail-closed); ``last_sample_age`` parks a stale box.
+    Implementations MUST be thread-safe: ``is_warm``, ``last_sample_age`` and
+    ``read_usage`` run concurrently with admits, never under the gate's lock.
     """
 
     def is_warm(self) -> bool:
