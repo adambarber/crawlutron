@@ -106,7 +106,8 @@ def decode_envelope(raw: bytes, *, on_refused: _Refusal | None = None) -> CacheE
     """
     try:
         parsed: JsonValue = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A hostile stored value is a miss: RecursionError is the nest-depth crash.
         return None
     if not isinstance(parsed, dict):
         return None

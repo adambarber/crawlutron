@@ -47,7 +47,8 @@ def load_record(payload: str) -> CookieRecord | None:
     """Decode one stored record; None when the value is not a record shape."""
     try:
         decoded: object = json.loads(payload)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A hostile stored value reads as no record: RecursionError is the nest-depth crash.
         return None
     if not isinstance(decoded, dict) or not _RECORD_KEYS <= decoded.keys():
         return None
