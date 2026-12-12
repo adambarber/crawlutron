@@ -56,6 +56,17 @@ def test_a_failure_names_that_it_ran_and_failed() -> None:
     assert "ran and failed" in line
 
 
+def test_a_conclusion_outside_the_vocabulary_is_never_green() -> None:
+    """An unknown conclusion verb must red, never read as merely unsettled.
+
+    ``timed_out`` and ``startup_failure`` are real GitHub values; a classifier
+    mapping them to a non-red verdict reports a dead job as noise.
+    """
+    for conclusion in ("startup_failure", "timed_out", "stale", "CANCELLED"):
+        verdict = classify(conclusion, None)
+        assert verdict == FAILED, f"{conclusion} must red the gate, not read as unsettled"
+
+
 def test_a_cancelled_job_with_no_artifact_is_never_ran(tmp_path: Path) -> None:
     assert read_evidence(tmp_path / "absent") is None
     verdict = classify("cancelled", None)
