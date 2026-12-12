@@ -10,15 +10,12 @@ import ast
 import pathlib
 from collections.abc import Iterator
 
-import pytest
-
-from tests._walk_primitives import canonical_tree
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at
 from tests.invariants._clock_family import from_imports, marker_spelled, module_roots
-from tests.invariants._timing_surface import HARNESS, Clocks, assignments, scope
+from tests.invariants._timing_surface import Clocks, assignments, scope
 from tests.invariants._timing_surface import test_trees as _test_trees
-from tests.rules import Bites, Registry, Rule, Silent, Trips
+from tests.rules import Bites, Registry, Rule, Trips
 
 _SLEEP = " waits out a fixed sleep: await a real signal or yield with sleep(0) (#1608)"
 _DEAD = " marks real_sleeps but contains no sleep: a marker with no referent is a dead exemption (#1608)"
@@ -161,30 +158,12 @@ def _sanctioned_ids(tree: ast.Module) -> set[int]:
     return {id(child) for node in _sanctioned_defs(tree).values() for child in ast.walk(node)}
 
 
-def harness_still_sleeps() -> None:
-    """The harness exclusion is live only while the harness it names still sleeps.
-
-    A path-keyed exemption that outlives its referent silently becomes a hole, so
-    this premise fails both when the file vanishes and when it stops sleeping.
-    """
-    path = REPO_ROOT / "tests" / HARNESS
-    if not path.is_file():
-        raise AssertionError(f"tests/{HARNESS}: the exclusion names a file that no longer exists (#1608)")
-    if not _positive_sleeps(canonical_tree(path)):
-        raise AssertionError(
-            f"tests/{HARNESS}: the exclusion outlived its referent -- the harness no longer sleeps, "
-            "so delete the exclusion (#1608)"
-        )
-
-
 def sleep_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """A fixed sleep in a test home, outside a loop and outside the marker's sanction.
 
     ``fast_sleeps`` turns an unmarked sleep into a no-op, so it cannot be the hold it
-    looks like. The harness is excluded because dispatching sleeps is its job.
+    looks like.
     """
-    if path == REPO_ROOT / "tests" / HARNESS:
-        return []
     loops, marked = _loop_ids(tree), _sanctioned_ids(tree)
     found = {
         id(call): offender_at(path, call, _SLEEP)
@@ -218,7 +197,6 @@ RULES = Registry(
             scope=scope,
             surface=_TIMING_SURFACE_PATHS,
             proof_path=REPO_ROOT / "tests" / "_synthetic.py",
-            premise=harness_still_sleeps,
             bite=lambda: (
                 Bites(
                     "import asyncio\nasync def test_x():\n    asyncio.create_task(work())\n"
@@ -256,10 +234,6 @@ RULES = Registry(
                 ),
             ),
             clean=lambda: (
-                Silent(
-                    "import time\ndef pytest_sessionfinish(session):\n    time.sleep(0.05)\n",
-                    at=REPO_ROOT / "tests" / HARNESS,
-                ),
                 "import asyncio\nasync def test_x():\n    await asyncio.sleep(0)\n    assert state\n",
                 # A poll with an interval is bounded by its loop, not by the delay.
                 "import asyncio\nasync def test_x():\n    while not done():\n"
@@ -299,20 +273,6 @@ RULES = Registry(
 def test_no_poll_interval_or_marker_outlives_its_sleep() -> None:
     """No unmarked fixed sleep survives, and no marker is left with nothing to make real."""
     RULES.check_all_clean()
-
-
-def test_the_harness_exclusion_flags_its_own_death(tmp_path: pathlib.Path, monkeypatch) -> None:
-    """The one path-keyed exemption reddens when its file vanishes or stops sleeping (#1608)."""
-    import sys
-
-    gate = sys.modules[__name__]
-    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
-    with pytest.raises(AssertionError, match="no longer exists"):
-        harness_still_sleeps()
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / HARNESS).write_text("def session() -> None:\n    return None\n", encoding="utf-8")
-    with pytest.raises(AssertionError, match="outlived its referent"):
-        harness_still_sleeps()
 
 
 def test_every_clause_has_a_working_bite() -> None:

@@ -7,9 +7,11 @@ Python 3.14 finalization, redding a different invariant test each run (#838).
 from __future__ import annotations
 
 import gc
+import pathlib
 import sqlite3
 import sys
 import threading
+import weakref
 from types import FrameType
 from typing import NamedTuple
 
@@ -18,6 +20,7 @@ _LEDGER: dict[int, sqlite3.Connection] = {}  # per-test: strong refs, anti-final
 _SESSION_LEDGER: dict[int, sqlite3.Connection] = {}  # whole session: the sweep's input
 _SITES: dict[int, str] = {}  # connection id -> open site (attribution)
 _OWNERS: dict[int, _Owner] = {}  # connection id -> structured owner (identity sweeps)
+_STORE_REFS: dict[int, weakref.ref[object]] = {}  # connection id -> owning store, weakly
 _CURRENT_TEST: str = "?"  # the running test's nodeid, set by the conftest fixture
 _REAL_CONNECT = sqlite3.connect
 
@@ -35,19 +38,67 @@ _APP_FACTORY_OWNER = _Owner("tests._app_factory", "service_app")
 
 
 def _open_site() -> str:
-    """The opening site as display text: innermost production frame <- innermost tests frame."""
+    """The opening site as display text: production frame <- innermost tests frame.
+
+    The running nodeid is named only when it agrees with the opener's frames, so a
+    leaked thread's late open never charges the innocent test that is running (#584).
+    """
     frame: FrameType | None = sys._getframe()
     caller = connector = "?"
+    caller_module = ""
     while frame is not None:
         module = str(frame.f_globals.get("__name__", ""))
         if module != __name__:
             if module.split(".")[0] == "tests":
                 if caller == "?":
                     caller = f"{module}:{frame.f_code.co_name}"
-            elif connector == "?" and "/crawlutron/" in frame.f_code.co_filename:
-                connector = f"{frame.f_code.co_filename.split('/crawlutron/')[-1]}:{frame.f_lineno}"
+                    caller_module = module
+            elif connector == "?":
+                relative = _package_relative(frame.f_code.co_filename)
+                if relative is not None:
+                    connector = f"{relative}:{frame.f_lineno}"
         frame = frame.f_back
+    if not _names_the_opener(caller_module):
+        return f"{connector} <- {caller}"
     return f"{connector} <- {caller} [{_CURRENT_TEST}]"
+
+
+_PACKAGE_ROOT: pathlib.Path | None = None
+
+
+def _package_relative(filename: str) -> str | None:
+    """``filename`` relative to the live package root, when it is under it.
+
+    Derived from the imported package's own location, never a checkout-path
+    substring: a venv or sibling tree containing the name must not match.
+    """
+    global _PACKAGE_ROOT
+    if _PACKAGE_ROOT is None:
+        import crawlutron
+
+        _PACKAGE_ROOT = pathlib.Path(crawlutron.__file__).resolve().parent
+    try:
+        return str(pathlib.Path(filename).resolve().relative_to(_PACKAGE_ROOT))
+    except ValueError:
+        return None
+
+
+def _names_the_opener(caller_module: str) -> bool:
+    """Whether the running test may be named beside this opener.
+
+    Only the opener's own thread is reliable: a foreign thread (a leaked one)
+    has its own frames, and the process-global running nodeid is another test's.
+    """
+    if _CURRENT_TEST == "?":
+        return False
+    if threading.current_thread() is not threading.main_thread():
+        return False
+    if not caller_module:
+        return True
+    if caller_module.rsplit(".", 1)[-1].startswith("_"):
+        return True  # support machinery: the running test is the best attribution
+    running_module = _CURRENT_TEST.split("::")[0].removesuffix(".py").replace("/", ".")
+    return caller_module == running_module
 
 
 def _open_owner() -> _Owner:
@@ -61,24 +112,81 @@ def _open_owner() -> _Owner:
     return _NO_OWNER
 
 
+def _owning_store() -> weakref.ref[object] | None:
+    """The nearest storage ``self`` above the connect call, held weakly.
+
+    Only storage frames are read: reading f_locals materializes a snapshot on the
+    frame, and doing that to a long-lived caller frame would keep the store alive.
+    """
+    frame: FrameType | None = sys._getframe()
+    while frame is not None:
+        if str(frame.f_globals.get("__name__", "")).startswith("crawlutron.storage"):
+            candidate = frame.f_locals.get("self")
+            if candidate is not None:
+                try:
+                    return weakref.ref(candidate)
+                except TypeError:
+                    return None
+        frame = frame.f_back
+    return None
+
+
+class _RecordedConnection(sqlite3.Connection):
+    """A tracked connection carrying its own record: opener thread and close state.
+
+    The record lives on the object, so it dies with it: no id-keyed table whose
+    cleanup every pop site must remember (a recycled id can never inherit it).
+    """
+
+    opener_thread: int = -1
+    recorded_closed: bool = False
+
+    def close(self) -> None:
+        super().close()
+        self.recorded_closed = True
+
+
 def _tracking_connect(*args, **kwargs):
+    if len(args) < 6:
+        kwargs.setdefault("factory", _RecordedConnection)
     conn = _REAL_CONNECT(*args, **kwargs)
+    if not isinstance(conn, _RecordedConnection):
+        conn.close()
+        raise AssertionError(
+            f"connection factory {type(conn).__qualname__} bypasses the leak ledger: "
+            "the tracked door must produce a _RecordedConnection"
+        )
+    conn.opener_thread = threading.get_ident()
     site = _open_site()
     owner = _open_owner()
+    store_ref = _owning_store()
     with _LEDGER_LOCK:
         _LEDGER[id(conn)] = conn
         _SESSION_LEDGER[id(conn)] = conn
         _SITES[id(conn)] = site
         _OWNERS[id(conn)] = owner
+        if store_ref is None:
+            _STORE_REFS.pop(id(conn), None)
+        else:
+            _STORE_REFS[id(conn)] = store_ref
     return conn
 
 
 def still_executing(conn: sqlite3.Connection) -> bool:
-    """True while ``conn`` can still run a statement, i.e. it was never closed."""
+    """True while ``conn`` can still run a statement, i.e. it was never closed.
+
+    The object's record answers first; a probe from a thread that is not the
+    opener reads live without SQL, which could block on the opener's mutex.
+    """
+    if getattr(conn, "recorded_closed", False):
+        return False
+    opener = getattr(conn, "opener_thread", -1)
+    if opener != -1 and opener != threading.get_ident():
+        return True
     try:
         conn.execute("SELECT 1")
-    except sqlite3.ProgrammingError:
-        return False
+    except sqlite3.ProgrammingError as exc:
+        return "closed" not in str(exc)
     return True
 
 
@@ -112,6 +220,76 @@ def live_ledgered_sites() -> list[str]:
     return list(live_sites_among(tracked).values())
 
 
+class TeardownVerdict(NamedTuple):
+    """The session sweep's buckets: what could still close each connection it saw."""
+
+    owned_open: tuple[str, ...]
+    unclosed_after_finalize: tuple[str, ...]
+    finalized: int
+    closed: int
+
+    @property
+    def red(self) -> tuple[str, ...]:
+        """Every connection that stayed open: with an owner, or without a working finalizer."""
+        return self.owned_open + self.unclosed_after_finalize
+
+    def message(self) -> str:
+        """The failure text: one line per red bucket, each naming its mechanism."""
+        details = []
+        if self.owned_open:
+            details.append(f"OWNED_OPEN (owning store alive, connection open): {list(self.owned_open)}")
+        if self.unclosed_after_finalize:
+            details.append(
+                f"UNCLOSED_AFTER_FINALIZE (owner gone, no finalizer closed it): "
+                f"{list(self.unclosed_after_finalize)}"
+            )
+        return (
+            f"{len(self.red)} sqlite3.Connection object(s) opened by this session were never "
+            f"closed at: {'; '.join(details)}"
+        )
+
+
+def open_at_teardown() -> TeardownVerdict:
+    """Bucket every session-tracked connection by who could still close it.
+
+    One collect finalizes cycle-held stores (FINALIZED, quiet); what survives is
+    red: OWNED_OPEN for a live owner, UNCLOSED_AFTER_FINALIZE without one.
+    """
+    with _LEDGER_LOCK:
+        tracked = dict(_SESSION_LEDGER)
+        refs = {cid: _STORE_REFS.get(cid) for cid in tracked}
+        sites = {cid: _SITES.get(cid) or "?" for cid in tracked}
+    open_before = {cid: conn for cid, conn in tracked.items() if still_executing(conn)}
+    closed = len(tracked) - len(open_before)
+    gc.collect()
+    owned_open: list[str] = []
+    unclosed_after_finalize: list[str] = []
+    finalized = 0
+    for cid, conn in open_before.items():
+        if not still_executing(conn):
+            finalized += 1
+            continue
+        ref = refs[cid]
+        owner = ref() if ref is not None else None
+        if owner is not None:
+            owned_open.append(
+                f"{sites[cid]} [owner {type(owner).__module__}.{type(owner).__qualname__} alive]"
+            )
+        else:
+            unclosed_after_finalize.append(f"{sites[cid]} [owner gone, finalizer did not close]")
+    return TeardownVerdict(tuple(owned_open), tuple(unclosed_after_finalize), finalized, closed)
+
+
+def _forget_connection(conn: sqlite3.Connection) -> None:
+    """Drop every session record of ``conn``: one door, so no table keeps a stale id."""
+    cid = id(conn)
+    with _LEDGER_LOCK:
+        _SESSION_LEDGER.pop(cid, None)
+        _SITES.pop(cid, None)
+        _OWNERS.pop(cid, None)
+        _STORE_REFS.pop(cid, None)
+
+
 def close_app_factory_connections() -> None:
     """Close every open connection the app factory left, forgetting each entry.
 
@@ -119,14 +297,20 @@ def close_app_factory_connections() -> None:
     outlives its object and would keep the sweep's input dishonest.
     """
     with _LEDGER_LOCK:
-        for cid, conn in list(_SESSION_LEDGER.items()):
-            if _OWNERS.get(cid, _NO_OWNER) != _APP_FACTORY_OWNER:
-                continue
-            if still_executing(conn):
+        entries = [
+            (cid, conn)
+            for cid, conn in _SESSION_LEDGER.items()
+            if _OWNERS.get(cid, _NO_OWNER) == _APP_FACTORY_OWNER
+        ]
+    for _, conn in entries:
+        if still_executing(conn):
+            try:
                 conn.close()
-            _SESSION_LEDGER.pop(cid, None)
-            _SITES.pop(cid, None)
-            _OWNERS.pop(cid, None)
+            except sqlite3.ProgrammingError:
+                # A cross-thread refusal: the connection is still a leak. Keep it
+                # tracked so the verdict buckets it RED, and never abort the hook.
+                continue
+        _forget_connection(conn)
 
 
 __all__ = ["close_app_factory_connections", "live_ledgered_sites", "live_sites_among"]

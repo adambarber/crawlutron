@@ -211,29 +211,22 @@ except (AttributeError, ValueError):
     logging.getLogger(__name__).debug("stream reconfigure unavailable")
 
 
-def pytest_sessionfinish(session, exitstatus):  # args unused; hook signature
+@pytest.hookimpl(wrapper=True, trylast=True)
+def pytest_sessionfinish(session, exitstatus):
     """#435: the abort fires under the interpreter's exit-time flush.
 
-    Re-flushing synchronously here moves the summary's pending output to the
-    OS before teardown begins, so the race window starts already drained."""
-    import time
-
-    time.sleep(0.05)
+    Wrapping the hook runs this flush AFTER session teardown (the core runner's
+    own impl tears fixtures down), so the race window starts drained, not bet on.
+    """
+    del session, exitstatus
     try:
-        del session, exitstatus
-        sys.stdout.flush()
-        sys.stderr.flush()
-    except (ValueError, OSError):
-        logging.getLogger(__name__).debug("final flush unavailable")
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _per_worker_leak_sweep():
-    """Per-worker leak sweep: xdist asserts only on the master whose per-process
-    ledger is empty, so each worker verifies its own ledger at teardown (#1110)."""
-    yield
-    close_module_app_stores()
-    assert_no_live_session_connections()
+        return (yield)
+    finally:
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except (ValueError, OSError):
+                logging.getLogger(__name__).debug("final flush unavailable")
 
 
 @pytest.fixture(autouse=True)
@@ -474,10 +467,7 @@ def close_module_app_stores() -> None:
 
 def assert_no_live_session_connections() -> None:
     """The session's own gate (#838): every connection the suite opened is closed."""
-    from tests._store_leak_ledger import live_ledgered_sites
+    from tests._store_leak_ledger import open_at_teardown
 
-    leaked = live_ledgered_sites()
-    assert not leaked, (
-        f"{len(leaked)} sqlite3.Connection object(s) opened by this session were never "
-        f"closed at: {leaked} — close the owning store in fixture teardown (or at app shutdown)"
-    )
+    verdict = open_at_teardown()
+    assert not verdict.red, verdict.message()

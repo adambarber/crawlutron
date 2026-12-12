@@ -23,7 +23,7 @@ from crawlutron.transport import extraction_offload as offload_mod
 from crawlutron.transport.extraction_offload import EXTRACTION_DEADLINE_FLAG, extract_off_loop
 from crawlutron_extract import Extraction, Quality
 from tests._assertions import install_to_thread_spy
-from tests._clocks import HANG_GUARD_SECONDS, await_until
+from tests._clocks import await_until
 from tests._extract_stubs import STUB_CEILING_SECONDS
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result
@@ -247,13 +247,8 @@ def _held_document_pool(gate: threading.Event, html_threads: list[str]):
 
 
 async def _metadata_off_the_loop(html: str):
-    """Parse metadata off the loop under the hang guard: a queued parse reds by name."""
-    try:
-        return await asyncio.wait_for(asyncio.to_thread(extract_llm_metadata, html, None), HANG_GUARD_SECONDS)
-    except TimeoutError as exc:
-        raise AssertionError(
-            "the HTML metadata parse never finished while every document slot was held"
-        ) from exc
+    """Parse metadata off the loop: the await is the thread's own completion."""
+    return await asyncio.to_thread(extract_llm_metadata, html, None)
 
 
 async def test_a_saturated_document_pool_never_queues_html_metadata(monkeypatch):

@@ -57,13 +57,18 @@ from tests._transport_doubles import (
     _PinnedClient,
     allow_scripted_egress,
     dispatching_transport_client,
+    dns_resolutions,
     isolated_process,
     isolated_queue,
     join_or_kill,
     outcome_worker,
     patch_http_fetcher_transport,
     real_cffi_fetch_outcome,
+    record_resolution,
+    resolution_finished,
     scripted_transport_client,
+    wait_resolutions_settled,
+    wait_until,
 )
 from tests._transport_doubles import (
     _void_store_cookies as _void_store_cookies,
@@ -99,8 +104,8 @@ def _tcp_side_is_free(port: int) -> bool:
 def reserved_refusal_socket(candidates: Iterable[int] = ()) -> socket.socket:
     """A UDP loopback guard on a TCP-free port: the dial is refused, never answered.
 
-    ``candidates`` are tried before fresh ports, so a test can hand in a
-    TCP-occupied one and prove the retry skips it; that port is never returned.
+    Fast-refusal door: TCP is checked then released (a rival can still bind in the
+    window); candidates are tried first and a taken port is never returned.
     """
     for port in itertools.chain(candidates, itertools.repeat(0, 100)):
         try:
@@ -111,6 +116,23 @@ def reserved_refusal_socket(candidates: Iterable[int] = ()) -> socket.socket:
             return sock
         sock.close()
     raise OSError("no TCP-free loopback port for a refusal guard")
+
+
+def owned_refusal_socket(candidates: Iterable[int] = ()) -> socket.socket:
+    """A TCP loopback guard bound (never listening) and held for the whole dial.
+
+    Owning the port closes the check-to-dial window a rival listener slips
+    through; a non-listening port drops the dial on macOS and RSTs it on Linux.
+    """
+    for port in itertools.chain(candidates, itertools.repeat(0, 100)):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            sock.close()
+            continue
+        return sock
+    raise OSError("no loopback TCP port for an owned refusal guard")
 
 
 async def invoke_http_strategy(
@@ -203,6 +225,7 @@ __all__ = [
     "clocked_cache",
     "diagnostics_for_failed_probes",
     "dispatching_transport_client",
+    "dns_resolutions",
     "fake_fetcher",
     "invoke_browser_strategy",
     "invoke_http_strategy",
@@ -216,6 +239,8 @@ __all__ = [
     "outcome_worker",
     "patch_http_fetcher_transport",
     "real_cffi_fetch_outcome",
+    "record_resolution",
+    "resolution_finished",
     "run_cached_twice",
     "run_chain",
     "run_crawl_async",
@@ -224,5 +249,7 @@ __all__ = [
     "run_http_strategy",
     "scripted_transport_client",
     "site_linking_to",
+    "wait_resolutions_settled",
+    "wait_until",
     "xml_page",
 ]

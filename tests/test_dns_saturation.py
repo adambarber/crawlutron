@@ -9,21 +9,32 @@ import time
 import pytest
 
 import crawlutron.transport.pinned_dns as pt
+from tests._clocks import HANG_GUARD_SECONDS
 from tests._fetcher_factories import ParkedResolver
 from tests._timing_harnesses import await_until
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_registry():
-    """The saturation verdicts must not read pool state other tests left
-    behind: drain the shared registry first, and name the contamination
-    instead of letting a leaked future decide a later assertion."""
-    deadline = time.monotonic() + 15.0
-    while pt.dns_in_flight_resolves() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert pt.dns_in_flight_resolves() == 0, "a prior test leaked registered DNS futures"
+def _hermetic_registry(monkeypatch, request):
+    """No resolver future may outlive the test that opened it.
+
+    The double observes submissions and attributes them to their opener, so a
+    leftover is reported with the opener's name, never as the running test's.
+    """
+    from tests._fetcher_factories import dns_resolutions, wait_resolutions_settled, wait_until
+
+    dns_resolutions(monkeypatch)
+    wait_resolutions_settled("a prior test leaked registered DNS futures", timeout=15.0)
+    wait_until(
+        lambda: pt.dns_in_flight_resolves() == 0,
+        "a prior test leaked registered DNS futures",
+        timeout=15.0,
+    )
     yield
-    assert pt.dns_in_flight_resolves() == 0, "this test leaked registered DNS futures"
+    wait_until(
+        lambda: pt.dns_in_flight_resolves() == 0,
+        f"{request.node.nodeid} leaked registered DNS futures",
+    )
 
 
 def test_a_saturated_resolver_fails_fast(monkeypatch):
@@ -39,25 +50,114 @@ def test_a_saturated_resolver_fails_fast(monkeypatch):
     parked.release(pt)
 
 
-def await_guarded(work, ceiling_seconds=1.0):
-    """Run a synchronous call on a thread under a tight purpose-bound ceiling:
-    the saturated refusal must return well inside it; a queued call fails the
-    is_alive check as a hang, never as merely slow."""
+def await_guarded(work):
+    """Run a synchronous call on a thread and wait for its own completion signal.
+
+    No deadline to bet against: a not-yet-scheduled thread is indistinguishable
+    from a queued one, so the verdict is the Event set after ``work()`` returns.
+    """
     outcome = {}
+    finished = threading.Event()
 
     def runner():
         try:
             outcome["value"] = work()
         except BaseException as exc:  # re-raised in the caller below
             outcome["error"] = exc
+        finally:
+            finished.set()
 
     worker = threading.Thread(target=runner, daemon=True)
     worker.start()
-    worker.join(timeout=ceiling_seconds)
-    assert not worker.is_alive(), "the saturated refusal did not return fast -- it queued"
+    assert finished.wait(HANG_GUARD_SECONDS), (
+        "the guarded call did not finish: it queued behind an uncancellable thread"
+    )
+    worker.join()
     if "error" in outcome:
         raise outcome["error"]
     return outcome.get("value")
+
+
+def test_await_guarded_waits_out_work_that_outlives_the_retired_ceiling():
+    """Progressing work is waited for, never declared a hang.
+
+    Mutant killer: restoring ``join(timeout=1.0)`` plus the is_alive assert reds
+    this row, because the release lands at 1.1s.
+    """
+    release = threading.Event()
+
+    def slow_but_finishing():
+        release.wait()
+        return "done"
+
+    def releaser():
+        threading.Event().wait(1.1)  # a real wait, untouched by fast_sleeps
+        release.set()
+
+    threading.Thread(target=releaser, daemon=True).start()
+    assert await_guarded(slow_but_finishing) == "done"
+
+
+def test_await_guarded_fails_by_name_instead_of_hanging(monkeypatch):
+    """A call that never returns reds with the named verdict, not a session hang.
+
+    Mutant killer: dropping the wait (join alone) leaves this row hanging to
+    the global timeout instead of naming the queued call.
+    """
+    import tests.test_dns_saturation as this_module
+
+    monkeypatch.setattr(this_module, "HANG_GUARD_SECONDS", 0.05)
+    release = threading.Event()
+    try:
+        with pytest.raises(AssertionError, match="did not finish"):
+            await_guarded(release.wait)
+    finally:
+        release.set()
+
+
+def test_the_submit_observer_installs_once(monkeypatch):
+    """Two installs in one test never stack wrappers: the second is a no-op.
+
+    Mutant killer: dropping the identity guard wraps the observer in itself.
+    """
+    import concurrent.futures
+
+    from tests._fetcher_factories import dns_resolutions
+
+    dns_resolutions(monkeypatch)
+    first = concurrent.futures.ThreadPoolExecutor.submit
+    dns_resolutions(monkeypatch)
+    assert concurrent.futures.ThreadPoolExecutor.submit is first
+
+
+def test_a_leftover_registration_is_charged_to_its_opener(monkeypatch):
+    """A leftover names the thread that registered it, never the running test.
+
+    Mutant killer: dropping the opener capture leaves '?' in the message.
+    """
+    import concurrent.futures
+
+    from tests._fetcher_factories import (
+        dns_resolutions,
+        record_resolution,
+        resolution_finished,
+        wait_resolutions_settled,
+    )
+
+    dns_resolutions(monkeypatch)
+    leaked: concurrent.futures.Future[None] = concurrent.futures.Future()
+
+    def leaking_worker():
+        record_resolution(leaked)
+
+    worker = threading.Thread(target=leaking_worker)
+    worker.start()
+    worker.join()
+    try:
+        with pytest.raises(AssertionError, match="leaking_worker"):
+            wait_resolutions_settled("a prior test leaked registered DNS futures", timeout=0.05)
+    finally:
+        resolution_finished(leaked)
 
 
 def test_the_accounting_door_reports_live_resolves():
