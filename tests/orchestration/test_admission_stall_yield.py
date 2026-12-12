@@ -6,9 +6,17 @@ floor, so the empty-pass is a robots-filtered batch, and it must still yield."""
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from dataclasses import replace
 
-from crawlutron.orchestration.admission_stall import AdmissionStallGuard, BatchStages, crawl_batches
+import pytest
+
+from crawlutron.orchestration.admission_stall import (
+    AdmissionStallGuard,
+    BatchStages,
+    crawl_batches,
+    fail_remaining_frontier,
+)
 from crawlutron.orchestration.recursive import (
     admit_recursive_batch,
     commit_recursive_results,
@@ -207,6 +215,30 @@ async def test_zero_take_pass_without_frontier_shrink_still_stalls(monkeypatch):
     # the bound, and the terminal rows prove the genuine stall still fires.
     assert sorted(spill.writes) == [0, 1]
     assert {result.classification for result in spill.writes.values()} == {"admission_stalled"}
+
+
+class _FailingSpill(Spill):
+    """A spill whose write raises: the frontier entry must survive it."""
+
+    async def aput(self, request_id, index, result):
+        raise ConnectionError("spill write failed")
+
+
+async def test_a_failed_stall_verdict_keeps_its_frontier_entry():
+    """The entry leaves the frontier only after its verdict lands.
+
+    A write that raises (or is cancelled mid-write) must not lose the job the
+    verdict was reporting: pop-after-await, never pop-before.
+    """
+    job = make_crawl_task(0, "stalled")
+    frontier = deque([(0, job)])
+    run, _state, _ = minimum_admission_run([job], http_quota=1, browser_quota=0)
+    run = replace(run, spill=_FailingSpill())
+
+    with pytest.raises(ConnectionError):
+        await fail_remaining_frontier(run, frontier)
+
+    assert list(frontier) == [(0, job)], "a failed verdict pop lost the job"
 
 
 async def test_saturated_admission_makes_floor_progress_and_terminates() -> None:

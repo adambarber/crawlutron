@@ -98,6 +98,7 @@ async def test_scale_probe_delta_path_never_materializes_the_whole_set(monkeypat
                 robots_crawl_delay=None,
                 commit_crawl_delay=_commit_nothing,
                 host_policy=UNRESTRICTED_HOST_POLICY,
+                robots_timeout_seconds=30.0,
             )
             probe["known"] |= outcome.known_delta
     finally:

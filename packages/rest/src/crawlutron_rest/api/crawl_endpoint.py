@@ -38,7 +38,11 @@ from crawlutron.service.webhooks import admit_webhook_target
 from crawlutron.storage.ids import new_request_id
 from crawlutron.storage.job_store import FrontierEntry, JobStore
 from crawlutron.storage.result_store import CrawlResultStore, CrawlSpillStore
-from crawlutron.vocabulary.limits import MAX_HTTP_TIMEOUT_SECONDS
+from crawlutron.vocabulary.limits import (
+    MAX_HTTP_TIMEOUT_SECONDS,
+    SYNC_CRAWL_EFFECT_FLOOR_SECONDS,
+    SYNC_CRAWL_EFFECT_MIN_SECONDS,
+)
 from crawlutron_rest.api.exceptions import http_error
 from safe_url.host_policy import HostPolicy
 
@@ -321,8 +325,8 @@ async def _fetch_sync_crawl(
         bounds=EffectBounds(
             timeout_seconds=0.0,
             caller_timeout_seconds=timeout_seconds,
-            floor_seconds=5.0,
-            min_seconds=10.0,
+            floor_seconds=SYNC_CRAWL_EFFECT_FLOOR_SECONDS,
+            min_seconds=SYNC_CRAWL_EFFECT_MIN_SECONDS,
         ),
     )
     if result.outcome is EffectOutcome.TIMED_OUT:

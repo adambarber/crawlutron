@@ -390,10 +390,15 @@ async def _run_nonrecursive(state: PipelineState) -> None:
             timeout_seconds=state.policy.limits.timeout_seconds,
         )
         if state.respect_robots
-        else [(True, None)] * len(state.jobs)
+        else [(True, None, False)] * len(state.jobs)
     )
     allowed_jobs: list[CrawlTask] = []
-    for job, (allowed, crawl_delay) in zip(state.jobs, decisions, strict=True):
+    for job, (allowed, crawl_delay, degraded) in zip(state.jobs, decisions, strict=True):
+        if state.respect_robots and degraded:
+            # A deadline artifact, never a robots denial: report it retryable and
+            # do not re-fetch robots for a verdict nobody observed.
+            await _spill_one(state, job.index, undispatched_result(job))
+            continue
         if state.respect_robots and not allowed:
             await _spill_one(state, job.index, await _robots_disallowed(state, job))
             continue

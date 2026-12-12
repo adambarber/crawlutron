@@ -27,6 +27,7 @@ def _run(links: list[DiscoveredLink | dict[str, JsonValue] | str]) -> AdmissionO
             robots_crawl_delay=None,
             commit_crawl_delay=lambda url, delay: None,
             host_policy=HostPolicy.unrestricted(),
+            robots_timeout_seconds=30.0,
         )
 
     return asyncio.run(_go())

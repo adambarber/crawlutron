@@ -151,7 +151,7 @@ async def admit(
     robots_allows=None,
     robots_crawl_delay=None,
     commit_crawl_delay=None,
-    robots_timeout_seconds: float | None = None,
+    robots_timeout_seconds: float = 30.0,
     robots_deadline_slack_seconds: float = 5.0,
     host_policy: HostPolicy = UNRESTRICTED_HOST_POLICY,
 ):

@@ -15,7 +15,10 @@ from crawlutron.admission.admission_links import (
     admit_discovered_links,
     remaining_page_capacity,
 )
-from crawlutron.admission.admission_scope import gather_robots_decisions
+from crawlutron.admission.admission_scope import (
+    ROBOTS_CHUNK_DEADLINE_SLACK_SECONDS,
+    gather_robots_decisions,
+)
 from crawlutron.focus import select_priority_batch
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
@@ -24,6 +27,7 @@ from crawlutron.orchestration.admission_stall import (
     BatchStages,
     crawl_batches,
     spill_result,
+    undispatched_result,
 )
 from crawlutron.orchestration.resource_governor import (
     ResourceGovernor,
@@ -91,6 +95,9 @@ class CrawlRun:
     admission: ResourceGovernor
     host_policy: HostPolicy
     robots_timeout_seconds: float = 30.0
+    # Slack past that timeout before the chunk deadline fires; the recursive
+    # path tunes it exactly as link admission does.
+    robots_deadline_slack_seconds: float = ROBOTS_CHUNK_DEADLINE_SLACK_SECONDS
 
 
 class _PinProvider(Protocol):
@@ -144,16 +151,35 @@ async def _robots_admitted_batch(
         seen_in_batch.add(job.normalized_url)
         pending.append((depth, job))
     urls: list[NormalizedUrl] = [job.normalized_url for _, job in pending]
-    decisions: list[tuple[bool, float | None]] = [(True, None)] * len(pending)
+    decisions: list[tuple[bool, float | None, bool]] = [(True, None, False)] * len(pending)
     if run.respect_robots:
         decisions = await gather_robots_decisions(
             urls,
             run.robots_allows,
             run.robots_crawl_delay,
             timeout_seconds=run.robots_timeout_seconds,
+            deadline_slack_seconds=run.robots_deadline_slack_seconds,
         )
     allowed_jobs: list[_Admitted] = []
-    for (depth, job), (allowed, delay) in zip(pending, decisions, strict=True):
+    for (depth, job), (allowed, delay, degraded) in zip(pending, decisions, strict=True):
+        if run.respect_robots and degraded:
+            # A deadline artifact is retryable, never a denial: requeue it and
+            # leave it unvisited so a later pass re-checks it; the cap is the bound.
+            if requeue_transient(
+                job,
+                depth=depth,
+                frontier=state.frontier,
+                attempts=state.transient_requeues,
+            ):
+                continue
+            await spill_result(
+                run.spill,
+                run.request_id,
+                job.index,
+                undispatched_result(job),
+                include_html=run.include_html,
+            )
+            continue
         if run.respect_robots and not allowed:
             await spill_result(
                 run.spill,

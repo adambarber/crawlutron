@@ -215,10 +215,16 @@ async def _recurse_sitemap(
         return etag, last_modified
     walk.visited.add(current_url)
     walk.documents += 1
-    text, etag, last_modified, not_modified = await asyncio.wait_for(
-        fetch_text(walk.fetcher, current_url, cond_headers, walk.timeout_seconds),
-        timeout=walk.timeout_seconds,
-    )
+    try:
+        text, etag, last_modified, not_modified = await asyncio.wait_for(
+            fetch_text(walk.fetcher, current_url, cond_headers, walk.timeout_seconds),
+            timeout=walk.timeout_seconds,
+        )
+    except BaseException:
+        # A node that failed was never resolved: drop the claim so a later
+        # reference (or pass) retries it instead of skipping it for the walk's life.
+        walk.visited.discard(current_url)
+        raise
     if not_modified:
         # 304: reuse the previously resolved URLs. get_stale, not get: the
         # entry must be PRESENT, not fresh -- the origin confirmed the set.
@@ -227,6 +233,8 @@ async def _recurse_sitemap(
             walk.page_urls.update(prev[0])
         return etag, last_modified
     if text is None:
+        # No body and no cached set (transport failure, 5xx, ...): same retry rule.
+        walk.visited.discard(current_url)
         return etag, last_modified
     if len(text) >= _COLLECT_OFFLOAD_MIN_BYTES:
         # Large bodies run their whole scan in a worker thread -- findall on a

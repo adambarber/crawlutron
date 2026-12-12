@@ -23,6 +23,6 @@ async def test_a_full_batch_resolves_in_one_gather():
         in_flight -= 1
         return True
 
-    decisions = await gather_robots_decisions(urls, allows)
+    decisions = await gather_robots_decisions(urls, allows, timeout_seconds=30.0)
     assert peak == 50
-    assert decisions == [(True, None)] * 50
+    assert decisions == [(True, None, False)] * 50

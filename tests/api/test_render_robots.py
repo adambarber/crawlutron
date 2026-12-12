@@ -6,6 +6,7 @@ browser worker touches it. #620 pins the WHY: refused vs unreachable.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 import crawlutron.service.render as render_mod
@@ -121,3 +122,34 @@ async def test_render_robots_5xx_says_unreachable(monkeypatch):
     assert result.classification == "robots_disallowed"
     assert result.error == "robots_txt_unreachable"
     assert _robots_evaluation(result) == "unreachable"
+
+
+async def test_a_chunk_deadline_origin_is_unreachable_and_its_sibling_renders(monkeypatch):
+    """A chunk-deadline URL is named unreachable per URL; the sibling still renders.
+
+    Kills the mutant: a policy refusal as the fail-closed value names robots_txt_refused.
+    """
+    from crawlutron.transport.robots import robots_cache
+
+    robots_cache.clear()
+
+    async def answer(url, _sent_headers, *_args):
+        if "/robots.txt" in url.raw:
+            if url.host == "render-hang.test":
+                await asyncio.Event().wait()
+            return (200, "User-agent: *\n", "text/plain")
+        return (200, "<html></html>", "text/html")
+
+    monkeypatch.setattr(render_mod, "default_http_fetcher", FetcherDouble(answer))
+    envelope = await render_stub_request(
+        {
+            "urls": ["http://render-hang.test/page", "http://render-ok.test/page"],
+            "options": {"respect_robots": True, "timeout_seconds": 1},
+        }
+    )
+    by_url = {row.url.raw: row for row in envelope["results"]}
+
+    hung = by_url["http://render-hang.test/page"]
+    assert hung.error == "robots_txt_unreachable"
+    assert _robots_evaluation(hung) == "unreachable"
+    assert by_url["http://render-ok.test/page"].classification == "rendered"
