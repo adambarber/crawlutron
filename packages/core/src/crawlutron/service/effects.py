@@ -90,7 +90,7 @@ class EffectContainer:
         if concurrency_per_kind is not None:
             concurrency.update(concurrency_per_kind)
         self._widths: dict[EffectKind, int] = {kind: max(1, width) for kind, width in concurrency.items()}
-        self._semaphores: dict[EffectKind, tuple[asyncio.Semaphore, asyncio.AbstractEventLoop | None]] = {}
+        self._semaphores: dict[EffectKind, tuple[asyncio.Semaphore, asyncio.AbstractEventLoop]] = {}
 
     @staticmethod
     def derive_timeout(*, caller_timeout_seconds: float, floor_seconds: float, min_seconds: float) -> float:
@@ -102,10 +102,7 @@ class EffectContainer:
         A semaphore binds on its first CONTENDED acquire, so a module-level
         container would otherwise hand a later loop one bound to a dead loop.
         """
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
+        loop = asyncio.get_running_loop()
         holder = self._semaphores.get(kind)
         if holder is None or holder[1] is not loop:
             holder = (asyncio.Semaphore(self._widths[kind]), loop)
