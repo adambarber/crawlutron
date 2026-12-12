@@ -364,6 +364,9 @@ DECLARED_SURFACE_RATCHET = {
     # the persist compares a mutation identity instead of a suffix digest.
     "packages/core/src/crawlutron/storage/job_store_collections.py": (12, 7),
     "packages/core/src/crawlutron/storage/job_store_read.py": (7, 4),
+    # The URL-admission memo split out of job_store_collections so its bound and its
+    # size are readable doors; the three names are the bound, the size, the admission.
+    "packages/core/src/crawlutron/storage/url_admission_memo.py": (3, 2),
     "packages/core/src/crawlutron/storage/job_store_state.py": (2, 1),
     "packages/core/src/crawlutron/runtime/resource_lifecycle.py": (5, 5),
     "packages/core/src/crawlutron/storage/migrations/runner.py": (5, 4),

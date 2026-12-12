@@ -15,11 +15,11 @@ from safe_url.host_policy import HostPolicy, allow_private_targets
 
 from .job_store_collections import (
     FrontierEntryDict,
-    _admit_cached,
     _finite_priority,
     _frontier_item,
     _FrontierPriorityRefused,
 )
+from .url_admission_memo import admit_url
 
 _logger = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ def _stored_frontier_item(row: sqlite3.Row, host_policy: HostPolicy) -> Frontier
     The URL is re-admitted through the same memoized door the load uses; a
     refusal keeps the raw text so the load still drops and logs it.
     """
-    url = _admit_cached(row["url"], host_policy, allow_private_targets())
+    url = admit_url(row["url"], host_policy, allow_private_targets())
     if url is None:
         return {"url": row["url"], "depth": row["depth"]}
     return _frontier_item(url, row["depth"], _finite_priority(row["priority"]))

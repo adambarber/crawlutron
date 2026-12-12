@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import crawlutron.storage.job_store_collections as collections
+import crawlutron.storage.url_admission_memo as memo
 from crawlutron.storage.job_store import JobStore
 from crawlutron.storage.job_store_collections import FrontierEntry, read_transient_retries
 from crawlutron.storage.job_store_state import CrawlJobState
+from crawlutron.storage.url_admission_memo import ADMISSION_MEMO_BOUND, admission_memo_size
 from safe_url.host_policy import HostPolicy
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 from tests._policy_factories import job_store as store_on
@@ -53,14 +54,14 @@ def test_two_loads_admit_each_distinct_url_once(monkeypatch, tmp_path):
     job = _job_with_frontier(store, urls)
 
     calls: list[str] = []
-    real = collections.admit_or_none
+    real = memo.admit_or_none
 
     def counting(candidate, *, policy):
         if isinstance(candidate, str):
             calls.append(candidate)
         return real(candidate, policy=policy)
 
-    monkeypatch.setattr(collections, "admit_or_none", counting)
+    monkeypatch.setattr(memo, "admit_or_none", counting)
 
     first = store.load(job.job_id)
     first_count = len(calls)
@@ -100,10 +101,13 @@ def test_a_hostile_url_admitted_under_permissive_first_is_still_dropped(tmp_path
 
 
 def test_the_admission_memo_never_grows_past_its_bound():
-    """Admissions past the memo's bound stay correct: an identity evicted from the
-    memo is simply re-admitted, so the cap bounds memory and never correctness."""
-    urls = {f"http://example.com/{index}": 1 for index in range(4200)}
+    """Admissions past the memo's bound stay correct: an evicted identity is simply
+    re-admitted, so the cap bounds memory and never correctness. Killer mutant:
+    ``@lru_cache(maxsize=None)`` on ``admit_url`` -- the size row reds at 4196.
+    """
+    urls = {f"http://example.com/{index}": 1 for index in range(ADMISSION_MEMO_BOUND + 100)}
     first = read_transient_retries(urls, host_policy=UNRESTRICTED_HOST_POLICY)
+    assert admission_memo_size() == ADMISSION_MEMO_BOUND, "the memo held one entry per URL"
     assert len(first) == len(urls), "an admission was lost, not just evicted from the memo"
     assert read_transient_retries(urls, host_policy=UNRESTRICTED_HOST_POLICY) == first
 

@@ -9,8 +9,9 @@ from pydantic import ValidationError
 
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.orchestration.engine import crawl_request
+from crawlutron.transport.content_cache import ContentCache
 from tests._fetch_doubles import FetcherDouble
-from tests._fetcher_factories import run_http_strategy
+from tests._fetcher_factories import RecordingHttpCache, run_http_strategy
 from tests._policy_factories import http_strategy_policy
 
 
@@ -219,40 +220,60 @@ async def test_malformed_gzip_is_rejected_by_strategy():
         decompress_body(gzip.compress(b"x" * 4096), "gzip", max_output_bytes=8)
 
 
-class TestStoredValidatorWithoutAReplayableBody:
-    async def test_a_stored_validator_is_not_replayed_without_a_cached_body(self):
-        """Body cache off: the second crawl returns a page, not a bodyless 304.
-
-        A 304 only means "the body you already hold is current"; with no cached
-        body the caller holds nothing, so the stored validator is not sent.
+class TestTheValidatorStoreIsAddressedByIdentity:
+    async def test_a_store_seeded_under_url_text_never_answers_a_crawl(self, tmp_path):
+        """A validator row from the old URL-text store is inert: the body entry is read
+        under the response identity, so the URL-text seed is never consulted. Killer
+        mutant: key the store read by ``normalized_url.raw`` -- the seed answers.
         """
         from crawlutron.transport.cache import HttpCache
 
-        seen: list[dict[str, str]] = []
-        fetcher = FetcherDouble(
-            lambda url, headers, *_: {
-                "status": 200,
-                "headers": {"etag": "v1", "content-type": "text/html"},
-                "body": _html("page").encode(),
-            },
-            record_headers=seen,
-        )
-        cache = HttpCache()
-        # The store's key is a derived response identity, never the URL text: a seed written
-        # under the URL cannot answer this crawl, so the conditional GET is a clean miss.
-        cache.store("http://example.com/", {"etag": "v1"})
-        result = await run_http_strategy(
-            url="http://example.com/",
-            policy=http_strategy_policy(),
-            http_fetcher=fetcher,
-            cache=cache,
-        )
-        assert "If-None-Match" not in seen[0]
-        assert result.classification == "rendered", result.classification
-        assert "page" in (result.text or "")
+        fetches = {"n": 0}
 
-    async def test_a_caller_validator_still_wins_over_a_seeded_store(self):
-        """The caller's own conditional headers are sent even when a store exists."""
+        def respond(_url, _headers, *_):
+            fetches["n"] += 1
+            return {
+                "status": 200,
+                "headers": {"etag": "v1", "content-type": "text/html", "cache-control": "max-age=600"},
+                "body": _html("page").encode(),
+            }
+
+        content = ContentCache(tmp_path)
+        url = "http://example.com/page"
+        # Crawl once through a recording store to learn the identity the strategy chose.
+        recorder = RecordingHttpCache()
+        await run_http_strategy(
+            url=url,
+            policy=http_strategy_policy(),
+            http_fetcher=FetcherDouble(respond),
+            cache=recorder,
+            content_cache=content,
+        )
+        assert recorder.stored, "the pair guard never stored a body, so nothing is replayed"
+        identity = recorder.stored[0]
+        assert identity != url, "the store is keyed by the URL text: the identity is not derived"
+
+        # An upgraded install's leftover row: a validator under the URL text, no identity row.
+        leftover = HttpCache()
+        leftover.store(url, {"etag": '"leftover"'})
+        fetches["n"] = 0
+        seen: list[dict[str, str]] = []
+        bodyless = await run_http_strategy(
+            url=url,
+            policy=http_strategy_policy(),
+            http_fetcher=FetcherDouble(respond, record_headers=seen),
+            cache=leftover,
+            content_cache=content,
+        )
+        assert fetches["n"] == 0, "the fresh body entry was re-fetched instead of replayed"
+        assert "If-None-Match" not in (seen[0] if seen else {}), "the URL-text seed answered the crawl"
+        assert "page" in (bodyless.text or "")
+
+    async def test_a_caller_validator_is_sent_beside_a_seeded_store(self):
+        """The caller's own conditional headers reach the request verbatim. Killer
+        mutant: delete ``ctx.request_headers.update(ctx.caller_conditional)`` -- the
+        caller's ``If-None-Match`` then never reaches the fetcher.
+        """
         from crawlutron.transport.cache import HttpCache
 
         seen: list[dict[str, str]] = []

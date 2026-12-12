@@ -30,8 +30,6 @@ def build_content_cache_key(
     helper reconstructing a future fetch's exact key (the cookie
     namespace partitions callers whose header sets collide).
     """
-    # pre-flip key was built from, so every entry already on disk stays addressable after
-    # the object flip.
     return ContentCache.make_key(
         "http",
         normalized_url.raw,

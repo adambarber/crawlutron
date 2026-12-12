@@ -226,16 +226,6 @@ def site_linking_to(*paths: str, bodies: dict[str, str] | None = None) -> PageMa
     }
 
 
-def cache_with_etag(url: str, etag: str = "v1") -> HttpCache:
-    """An HTTP cache that already holds a validator for ``url``.
-
-    Keyed by the URL text on purpose: no content-cache body entry shares that
-    identity, so the seeded validator is one a crawl must NOT replay."""
-    cache = HttpCache()
-    cache.store(url, {"etag": etag})
-    return cache
-
-
 class RecordingHttpCache(HttpCache):
     """An ``HttpCache`` that records the keys it stores, so a test reads back the
     identity the strategy chose instead of guessing it."""

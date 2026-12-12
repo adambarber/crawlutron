@@ -22,7 +22,6 @@ from crawlutron.vocabulary.taxonomy import CrawlClassification
 from tests._browser_doubles import _fake_browser
 from tests._fetch_doubles import FetcherDouble
 from tests._fetcher_factories import (
-    cache_with_etag,
     crawled_result,
     run_chain,
 )
@@ -58,13 +57,6 @@ class TestEngineCrawlRequest:
             },
         )
         assert "Example Org" in (result.markdown or "")
-
-    async def test_crawl_request_stored_validator_without_a_body_is_not_replayed(self, base_url):
-        url = f"{base_url}/with_etag"
-        result = await crawled_result(url, max_discovered_links=10, cache=cache_with_etag(url))
-        assert result.http_status == 200
-        assert result.classification == "rendered"
-        assert result.text
 
     async def test_crawl_request_browser_strategy_without_worker_is_browser_crash(self, base_url):
         result = await crawled_result(f"{base_url}/", strategies=[BROWSER_HEADLESS], max_discovered_links=10)

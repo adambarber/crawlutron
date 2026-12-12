@@ -11,14 +11,13 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from functools import lru_cache
 from itertools import count
 from typing import Any, NotRequired, Self, SupportsIndex, TypedDict, overload
 
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.json_value import JsonValue as JsonValue
-from crawlutron.runtime import process_state
+from crawlutron.storage.url_admission_memo import admit_url
 from safe_url.host_policy import HostPolicy, allow_private_targets
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 from safe_url.url_redaction import redact_urls_in_text
@@ -277,27 +276,6 @@ def job_max_pages(policy: CrawlPolicy | dict[str, JsonValue] | None, tier: Polic
     return read_policy(policy, tier).limits.max_pages
 
 
-#: The private-target decision is a key input: it flips at runtime and a refusal is
-#: memoized too, so a newer decision reaches a new entry, never the stale answer.
-@lru_cache(maxsize=4096)
-def _admit_cached(raw: str, policy: HostPolicy, _private_targets: bool) -> NormalizedUrl | None:
-    """Admit ``raw`` once per (raw, policy, private-target decision); repeats read the memo."""
-    return admit_or_none(raw, policy=policy)
-
-
-def _reset() -> None:
-    """Drop the memoized URL admissions (test isolation)."""
-    _admit_cached.cache_clear()
-
-
-def _has() -> bool:
-    """Whether the URL-admission memo holds any entry right now."""
-    return _admit_cached.cache_info().currsize > 0
-
-
-process_state.register(__name__, _reset, _has)
-
-
 class _PersistedNumericRefused(ValueError):
     """A persisted value that is not a count: a bool, infinity or NaN -- not a bad spelling."""
 
@@ -326,7 +304,7 @@ def read_transient_retries(retries: dict[str, int], *, host_policy: HostPolicy) 
     admitted_retries: dict[NormalizedUrl, int] = {}
     for url, attempts in retries.items():
         try:
-            key = _admit_cached(url, host_policy, allow_private_targets())
+            key = admit_url(url, host_policy, allow_private_targets())
             if key is not None:
                 admitted_retries[key] = _finite_int(attempts)
         except _PersistedNumericRefused:
@@ -397,7 +375,7 @@ def normalize_frontier(
         depth = value.get("depth", legacy_depth)
         if not isinstance(raw_url, str) or not raw_url:
             continue
-        url = _admit_cached(raw_url, host_policy, allow_private_targets())
+        url = admit_url(raw_url, host_policy, allow_private_targets())
         if url is None:
             continue
         try:
@@ -421,7 +399,7 @@ def normalize_visited(visited: list[str], *, host_policy: HostPolicy) -> Ordered
     normalized = OrderedUrlSet()
     for url in visited:
         if isinstance(url, str) and url:
-            admitted = _admit_cached(url, host_policy, allow_private_targets())
+            admitted = admit_url(url, host_policy, allow_private_targets())
             if admitted is not None:
                 normalized.add(admitted)
     return normalized

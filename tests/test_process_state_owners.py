@@ -29,7 +29,7 @@ KNOWN = (
     "crawlutron.transport.pooled_cffi",
     "crawlutron.service.webhooks",
     "crawlutron.storage.sqlite_store",
-    "crawlutron.storage.job_store_collections",
+    "crawlutron.storage.url_admission_memo",
     "crawlutron.service.async_crawl_runner",
     "crawlutron.service.job_lifecycle",
     "crawlutron.runtime.metrics",
@@ -94,7 +94,7 @@ def test_the_admitted_url_memo_is_emptied_by_the_reset_seam() -> None:
     from crawlutron.storage import job_store_collections
     from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
-    owner = "crawlutron.storage.job_store_collections"
+    owner = "crawlutron.storage.url_admission_memo"
     job_store_collections.read_transient_retries(
         {"http://example.com/": 1}, host_policy=UNRESTRICTED_HOST_POLICY
     )

@@ -218,19 +218,6 @@ class TestHttpStrategy:
             (Classification.access_denied, "access denied")
         ]
 
-    async def test_http_stored_validator_without_a_body_is_not_replayed(self, base_url):
-        """A seeded validator store with no cached body must not yield a bodyless 304."""
-        url = f"{base_url}/with_etag"
-        cache = HttpCache()
-        cache.store(canonical(url).raw, {"etag": "v1"})
-        result = await _run(
-            url=url,
-            cache=cache,
-        )
-        assert result.http_status == 200
-        assert result.classification == "rendered"
-        assert result.text
-
     async def test_http_csv_document_via_http(self, base_url):
         result = await _run(
             url=f"{base_url}/sample.csv",

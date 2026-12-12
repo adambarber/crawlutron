@@ -341,6 +341,43 @@ async def test_cold_aget_still_mirrors_small_envelope(tmp_path, monkeypatch):
         assert reads == [0]
 
 
+async def test_a_cookie_namespace_partitions_the_content_cache(tmp_path):
+    """Two callers whose policy names different cookie namespaces never share a body.
+    Killer mutant: drop ``cookie_namespace`` from ``build_content_cache_key`` --
+    tenant B replays A's stored body, so the fetch count stays 1.
+    """
+    fetches = {"n": 0}
+
+    def respond(_url, _sent):
+        fetches["n"] += 1
+        return {
+            "status": 200,
+            "headers": {"cache-control": "max-age=600", "etag": '"v1"'},
+            "body": f"<html>fetch {fetches['n']}</html>".encode(),
+        }
+
+    def tenanted(tenant: str):
+        return {
+            "strategies": [HTTP_DECLARED_CRAWLER],
+            "extraction": "full",
+            "headers": {},
+            "request_profile": {"cookie_namespace": tenant},
+        }
+
+    cache = ContentCache(tmp_path)
+    texts: list[str | None] = []
+    for tenant in ("tenant-a", "tenant-b"):
+        runner = cached_strategy_runner(
+            "http://example.com/shared",
+            tenanted(tenant),
+            FetcherDouble(lambda url, sent_headers, *_: respond(url, sent_headers)),
+            content_cache=cache,
+        )
+        texts.append((await runner()).text)
+    assert fetches["n"] == 2, "tenant B was served tenant A's cached body"
+    assert texts[0] != texts[1], "B's page is A's page: the namespace left the key"
+
+
 async def _directive_runner(url: str, headers: dict[str, str], tmp_path):
     """A cached strategy runner over a response carrying ``headers``, counting fetches."""
     fetches: dict[str, int] = {"n": 0}
