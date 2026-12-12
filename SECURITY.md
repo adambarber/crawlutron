@@ -178,7 +178,8 @@ https-only (#651): both webhook doors refuse `http://` callback targets.
 
 - One-shot crawl webhook delivery requires an authenticated caller: an
   anonymous request carrying `webhook_url` is refused with a 401 naming
-  authentication, the same posture as watch webhooks (#1151).
+  authentication, the same posture as watch webhooks, which require an
+  authenticated caller (#1151).
 
 ## Audit Trail
 
