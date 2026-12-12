@@ -143,8 +143,7 @@ async def test_a_sync_parse_runs_through_the_worker_that_owns_its_slot(monkeypat
         assert reached.wait(HANG_GUARD_SECONDS), "the sync parse never reached the worker that owns its slot"
     finally:
         release.set()
-        caller.join(HANG_GUARD_SECONDS)
-    assert not caller.is_alive(), "the sync parse never returned after its worker was released"
+        caller.join()
     assert len(parsed) == 1 and offload_mod.document_extraction_in_flight() == 0
     assert len(slot_owners) == 1, "the sync door ran its body more than once"
     worker_thread, in_flight = slot_owners[0]

@@ -42,6 +42,16 @@ async def _wait_for(flag: threading.Event, *, reason: str) -> None:
         pytest.fail(f"{reason} (no signal within {HANG_GUARD_SECONDS}s)")
 
 
+def test_the_liveness_wait_is_a_verdict_not_a_short_count() -> None:
+    """A loop that never ticks fails by name; a short count would read as progress.
+
+    Mutant killer: returning the short count on timeout instead of raising.
+    """
+    liveness = _LoopLiveness(needed=1)
+    with pytest.raises(AssertionError, match="ran ON the loop"):
+        liveness.wait_for_progress(timeout=0.01)
+
+
 def _serve_stale_envelope(monkeypatch, cache: ContentCache, stale: bytes) -> list[bool]:
     """Serve ``stale`` bytes for key "k"'s envelope file until the toggle clears.
 
@@ -78,7 +88,7 @@ class TestContentCacheDiskIOOffTheLock:
         is parked: disk I/O never holds the commit lock."""
         with parked_entry_unlink(monkeypatch, cache) as (started, release):
             task = asyncio.ensure_future(asyncio.to_thread(op))
-            await asyncio.to_thread(started.wait, 10)  # the op reached its unlink
+            await _wait_for(started, reason="the op never reached its unlink")
             # The loop stays responsive while the op's unlink is parked.
             await asyncio.wait_for(cache.aset("live", {"body": "v"}), timeout=2)
             assert await cache.aget("live") == {"body": "v"}
@@ -107,7 +117,7 @@ class TestContentCacheDiskIOOffTheLock:
             def read(self, *args, **kwargs):
                 if self.parent == cache.cache_dir and not self.name.startswith("."):
                     read_started.set()
-                    release.wait(timeout=10)
+                    release.wait()
                 return real(self, *args, **kwargs)
 
             return read

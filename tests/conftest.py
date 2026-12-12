@@ -211,20 +211,22 @@ except (AttributeError, ValueError):
     logging.getLogger(__name__).debug("stream reconfigure unavailable")
 
 
-def pytest_sessionfinish(session, exitstatus):  # args unused; hook signature
+@pytest.hookimpl(wrapper=True, trylast=True)
+def pytest_sessionfinish(session, exitstatus):
     """#435: the abort fires under the interpreter's exit-time flush.
 
-    Re-flushing synchronously here moves the summary's pending output to the
-    OS before teardown begins, so the race window starts already drained."""
-    import time
-
-    time.sleep(0.05)
+    Wrapping the hook runs this flush AFTER session teardown (the core runner's
+    own impl tears fixtures down), so the race window starts drained, not bet on.
+    """
+    del session, exitstatus
     try:
-        del session, exitstatus
-        sys.stdout.flush()
-        sys.stderr.flush()
-    except (ValueError, OSError):
-        logging.getLogger(__name__).debug("final flush unavailable")
+        return (yield)
+    finally:
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except (ValueError, OSError):
+                logging.getLogger(__name__).debug("final flush unavailable")
 
 
 @pytest.fixture(autouse=True)

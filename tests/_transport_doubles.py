@@ -2,15 +2,18 @@
 curl_cffi fetcher in an isolated spawned interpreter (in-process curl_cffi
 busy-spins the GIL). Why and how: ``docs/testing.md`` -> Transport doubles."""
 
+import concurrent.futures
 import functools
 import multiprocessing
 import socket
+import sys
 import threading
 import time
 import typing
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from multiprocessing.process import BaseProcess
 from multiprocessing.queues import Queue
+from types import FrameType
 
 import httpx
 import pytest
@@ -160,6 +163,86 @@ def allow_scripted_egress(monkeypatch, ip: str = "1.2.3.4") -> None:
     monkeypatch.setattr(pinned_mod, "resolve_and_pin_host", lambda url: (url.host, ip))
 
 
+_RESOLUTION_CHANGED = threading.Condition()
+_RESOLUTIONS: dict[object, str] = {}
+
+
+def _submitting_test_site() -> str:
+    """The innermost ``tests`` frame that submitted a resolve, for attribution."""
+    frame: FrameType | None = sys._getframe()
+    while frame is not None:
+        module = str(frame.f_globals.get("__name__", ""))
+        if module != __name__ and module.split(".")[0] == "tests":
+            return f"{module}:{frame.f_code.co_name}"
+        frame = frame.f_back
+    return "?"
+
+
+def _inside_pinned_dns() -> bool:
+    """Whether the submitting stack runs inside the DNS chokepoint."""
+    frame: FrameType | None = sys._getframe()
+    while frame is not None:
+        if frame.f_globals.get("__name__") == "crawlutron.transport.pinned_dns":
+            return True
+        frame = frame.f_back
+    return False
+
+
+def record_resolution(future) -> None:
+    """Track ``future`` under its opener, and drop it on completion."""
+    with _RESOLUTION_CHANGED:
+        _RESOLUTIONS[future] = _submitting_test_site()
+        _RESOLUTION_CHANGED.notify_all()
+    future.add_done_callback(resolution_finished)
+
+
+def resolution_finished(future) -> None:
+    """Drop a completed resolution from the tracked set and wake the waiters."""
+    with _RESOLUTION_CHANGED:
+        _RESOLUTIONS.pop(future, None)
+        _RESOLUTION_CHANGED.notify_all()
+
+
+def wait_resolutions_settled(what: str, timeout: float = 5.0) -> None:
+    """Wait for every tracked resolution to finish, naming the openers."""
+    with _RESOLUTION_CHANGED:
+        if not _RESOLUTION_CHANGED.wait_for(lambda: not _RESOLUTIONS, timeout=timeout):
+            raise AssertionError(f"{what}: in flight from {sorted(set(_RESOLUTIONS.values()))}")
+
+
+def dns_resolutions(monkeypatch) -> None:
+    """Observe DNS submissions for this test, attributing each to its opener.
+
+    The registry is public read-only state with no change signal, so the
+    submission itself is observed: the future's done callback is the discard.
+    """
+    real_submit = concurrent.futures.ThreadPoolExecutor.submit
+
+    def observed_submit(self, fn, /, *args, **kwargs):
+        future = real_submit(self, fn, *args, **kwargs)
+        if _inside_pinned_dns():
+            record_resolution(future)
+        return future
+
+    monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", observed_submit)
+
+
+_SETTLE = threading.Event()
+
+
+def wait_until(predicate, what: str, timeout: float = 5.0) -> None:
+    """Block until ``predicate()`` holds, failing with ``what`` at the bound.
+
+    ``time.sleep`` is a no-op under the suite's fast_sleeps, so a poll written
+    with it spins holding the GIL; the Event wait below is a real yield.
+    """
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(what)
+        _SETTLE.wait(0.001)
+
+
 class ParkedResolver:
     """Parked DNS workers: the saturation registry is seeded through the real resolve door, so the module
     needs no production test-door symbols. Each ``occupy``d slot parks on an event -- the future registers
@@ -172,6 +255,7 @@ class ParkedResolver:
         self._entered_lock = threading.Lock()
         self._all_entered = threading.Event()
         self._expected = 0
+        dns_resolutions(monkeypatch)
 
         def parked_getaddrinfo(hostname, *args, **kwargs):
             with self._entered_lock:
@@ -204,12 +288,12 @@ class ParkedResolver:
         # Event-signalled state, never a sleep-poll: every worker reached the
         # resolver, strictly after its caller thread submitted the resolve.
         assert self._all_entered.wait(timeout=5.0), "parked workers never reached the resolver"
-        # Registration lands on the caller thread just after submit, so it can
-        # lag resolver entry by a scheduling slice: yield-spin to the state.
-        deadline = time.monotonic() + 5.0
-        while pinned_dns.dns_in_flight_resolves() < count and time.monotonic() < deadline:
-            time.sleep(0)
-        assert pinned_dns.dns_in_flight_resolves() >= count, "parked workers never registered"
+        # Registration lands on the caller thread just after submit: yield to the
+        # state with a real wait (fast_sleeps turns time.sleep into a no-op).
+        wait_until(
+            lambda: pinned_dns.dns_in_flight_resolves() >= count,
+            "parked workers never registered",
+        )
 
     def release(self, pinned_dns) -> None:
         """Let every parked worker return, and wait until the registry drains."""
@@ -219,12 +303,12 @@ class ParkedResolver:
             # A join that times out returns silently, so a worker still running
             # must not be reported as a worker that leaked its registration.
             assert not worker.is_alive(), "a parked worker did not finish inside the hang guard"
-        # The joins prove OUR workers landed; the registry is shared, so poll
-        # the drain to a bound before claiming it exactly -- never race it.
-        deadline = time.monotonic() + 5.0
-        while pinned_dns.dns_in_flight_resolves() and time.monotonic() < deadline:
-            time.sleep(0)
-        assert pinned_dns.dns_in_flight_resolves() == 0, "parked workers never left the registry"
+        # The joins prove OUR workers landed; the registry is shared, so wait
+        # the drain to the exact zero with a real yield, never a GIL-holding poll.
+        wait_until(
+            lambda: pinned_dns.dns_in_flight_resolves() == 0,
+            "parked workers never left the registry",
+        )
 
 
 def patch_http_fetcher_transport(

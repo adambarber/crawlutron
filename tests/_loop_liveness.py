@@ -35,12 +35,17 @@ class LoopLiveness:
     def wait_for_progress(self, timeout: float = HANG_GUARD_SECONDS) -> int:
         """Blocking worker: return how far the loop advanced while we waited.
 
-        The baseline is snapshotted on entry, so only ticks landing WHILE the
-        blocking work is in flight can satisfy the count."""
+        A timeout is a verdict, never a short count a caller could read as progress.
+        """
         with self._condition:
             baseline = self.ticks
-            self._condition.wait_for(lambda: self.ticks - baseline >= self.needed, timeout=timeout)
-            return self.ticks - baseline
+            advanced = self._condition.wait_for(lambda: self.ticks - baseline >= self.needed, timeout=timeout)
+            progress = self.ticks - baseline
+        assert advanced, (
+            f"the event loop advanced {progress} tick(s) while blocking work ran: needed "
+            f"{self.needed} within {timeout}s -- the work ran ON the loop"
+        )
+        return progress
 
     async def run_with_heartbeat(self, work, *, timeout: float):
         """Await ``work()`` with the heartbeat ticking; cancel the tick task.
