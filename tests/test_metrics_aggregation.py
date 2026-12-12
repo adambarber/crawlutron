@@ -163,6 +163,7 @@ async def test_a_late_bind_carries_counters_recorded_before_it(tmp_path):
     await peer.observe_crawl(results=[engine_result("http://example.com/peer", "rendered")])
 
     await metrics.bind_counters(shared)
+    assert metrics.local_counters == {}
 
     total = (await shared.asnapshot())["crawl_results_total"]
     assert total == 2.0, f"the pre-bind counter was dropped: {total} instead of 2"

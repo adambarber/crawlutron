@@ -33,6 +33,8 @@ class MetricsStore:
 
     def __init__(self, counters: CoordinationCounters | None = None) -> None:
         self._counters = counters
+        #: Bumped on every binding publish; a restore compares the value it captured.
+        self._binding_generation = 0
         #: One dict for every counter and label; a counter is added in one place, store-attached or not.
         self._local: dict[str, float] = {}
         #: One write lock serializes the local RMW and caller check-then-insert across threads.
@@ -237,20 +239,50 @@ class MetricsStore:
         """The shared storage backing these counters, or None before binding."""
         return self._counters
 
-    async def bind_counters(self, counters: CoordinationCounters) -> None:
-        """Attach shared storage mid-life, carrying over any local counters unconditionally."""
-        if self._counters is not None:
-            self._counters = counters
-            with self._write_lock:
-                self._known_series.clear()
-            return
+    @property
+    def local_counters(self) -> dict[str, float]:
+        """Increments held locally, not yet carried into a bound store."""
         with self._write_lock:
-            carried = self._local
-            self._counters = counters
+            return dict(self._local)
+
+    def _publish_binding(self, counters: CoordinationCounters | None) -> int:
+        """Set the binding and return its generation; the caller holds the write lock."""
+        self._counters = counters
+        self._binding_generation += 1
+        return self._binding_generation
+
+    async def bind_counters(self, counters: CoordinationCounters) -> None:
+        """Attach shared storage mid-life: carry local counters over, flush the displaced store.
+
+        The swap is not a teardown: the displaced store's close belongs to its owner.
+        """
+        with self._write_lock:
+            previous = self._counters
+            if previous is None:
+                carried = self._local
+                self._local = {}
+            else:
+                carried = {}
+            generation = self._publish_binding(counters)
             self._known_series.clear()
-            self._local = {}
-        if carried:
-            await counters.a_add_many(carried)
+        if previous is not None:
+            try:
+                await previous.aflush()
+            except BaseException:
+                with self._write_lock:
+                    if self._binding_generation == generation:
+                        self._publish_binding(previous)
+                raise
+        elif carried:
+            try:
+                await counters.a_add_many(carried)
+            except BaseException:
+                with self._write_lock:
+                    if self._binding_generation == generation:
+                        self._publish_binding(previous)
+                    for name, value in carried.items():
+                        self._local[name] = self._local.get(name, 0.0) + value
+                raise
 
     def reset(self) -> None:
         """Zero every counter and gauge; clear the admitted-series cache."""
@@ -301,14 +333,14 @@ def get_metrics() -> MetricsStore:
 
 
 def unbind_metric_counters() -> None:
-    """Close, flushing the batch, then detach even when the flush raises.
+    """Detach the bound counters under the write lock, then close them.
 
-    A failed close already released the connection, so a bound store could never
-    commit the retry the binding was kept for.
+    The check, detach and close are one critical section, so a concurrent
+    rebind is serialized behind it; a raise still leaves the binding detached.
     """
-    counters = metrics.counters
-    if counters is not None:
-        try:
-            counters.close()
-        finally:
-            metrics._counters = None
+    with metrics._write_lock:
+        counters = metrics._counters
+        if counters is None:
+            return
+        metrics._publish_binding(None)
+        counters.close()
