@@ -37,6 +37,23 @@ from safe_url.normalized_url import NormalizedUrl
 
 logger = logging.getLogger(__name__)
 
+#: One sitemap walk's complete identity: the URL and policy plus every bound that
+#: shapes the resolved set, so a truncated walk can never answer a wider caller.
+type SitemapCacheKey = tuple[str, HostPolicy, int, int, int, float]
+
+
+def sitemap_cache_key(
+    sitemap_url: NormalizedUrl,
+    host_policy: HostPolicy,
+    timeout_seconds: float,
+    *,
+    max_depth: int = SITEMAP_MAX_DEPTH,
+    max_urls: int = SITEMAP_MAX_URLS,
+    max_documents: int = SITEMAP_MAX_DOCUMENTS,
+) -> SitemapCacheKey:
+    """The one spelling of a sitemap cache key: every input that shapes the walk."""
+    return (sitemap_url.raw, host_policy, max_depth, max_urls, max_documents, timeout_seconds)
+
 
 @dataclass
 class _SitemapWalk:
@@ -55,6 +72,17 @@ class _SitemapWalk:
     page_urls: set[tuple[NormalizedUrl, str | None]] = field(default_factory=set)
     documents: int = 0
     truncated: bool = False
+
+    def cache_key(self, url: NormalizedUrl) -> SitemapCacheKey:
+        """This walk's complete cache identity for ``url`` -- bounds included."""
+        return sitemap_cache_key(
+            url,
+            self.host_policy,
+            self.timeout_seconds,
+            max_depth=self.max_depth,
+            max_urls=self.max_urls,
+            max_documents=self.max_documents,
+        )
 
 
 async def single_flight[K, T](
@@ -81,7 +109,7 @@ async def single_flight[K, T](
 
 # Sitemap cache: one locked, bounded, TTL'd store (crawlutron.safety.bounded_ttl).
 # The lock lives inside the chokepoint, so no call site can forget it.
-SITEMAP_CACHE: BoundedTTLCache[tuple[str, HostPolicy], tuple[list, str | None, str | None]] = BoundedTTLCache(
+SITEMAP_CACHE: BoundedTTLCache[SitemapCacheKey, tuple[list, str | None, str | None]] = BoundedTTLCache(
     max_entries=SITEMAP_CACHE_MAX_ENTRIES, ttl=SITEMAP_CACHE_TTL_SECONDS
 )
 
@@ -228,7 +256,7 @@ async def _recurse_sitemap(
     if not_modified:
         # 304: reuse the previously resolved URLs. get_stale, not get: the
         # entry must be PRESENT, not fresh -- the origin confirmed the set.
-        prev = SITEMAP_CACHE.get_stale((current_url.raw, walk.host_policy))
+        prev = SITEMAP_CACHE.get_stale(walk.cache_key(current_url))
         if prev:
             walk.page_urls.update(prev[0])
         return etag, last_modified
@@ -255,7 +283,7 @@ async def _recurse_sitemap(
 
 # In-flight cold walks, keyed like the cache: parallel callers of one
 # cold sitemap share one upstream walk instead of each walking it.
-_INFLIGHT_SITEMAP: dict[tuple[str, HostPolicy], asyncio.Task[set]] = {}
+_INFLIGHT_SITEMAP: dict[SitemapCacheKey, asyncio.Task[set]] = {}
 
 
 def _scan_sitemap_text(text: str) -> tuple[list[str], str]:
@@ -265,7 +293,7 @@ def _scan_sitemap_text(text: str) -> tuple[list[str], str]:
 
 
 def _cache_walk_result(
-    cache_key: tuple[str, HostPolicy],
+    cache_key: SitemapCacheKey,
     page_urls: set[tuple[NormalizedUrl, str | None]],
     root_etag: str | None,
     root_lm: str | None,
@@ -286,7 +314,7 @@ def _cache_walk_result(
 async def _complete_walk(
     walk: _SitemapWalk,
     sitemap_url: NormalizedUrl,
-    cache_key: tuple[str, HostPolicy],
+    cache_key: SitemapCacheKey,
     conditional: dict[str, str] | None,
 ) -> set[tuple[NormalizedUrl, str | None]]:
     """Run one walk to its budget, report a truncation, and cache what it found."""
@@ -330,7 +358,7 @@ async def fetch_sitemap_urls(
         visited=visited,
         page_urls=page_urls,
     )
-    cache_key = (sitemap_url.raw, host_policy)
+    cache_key = walk.cache_key(sitemap_url)
     fresh = SITEMAP_CACHE.get(cache_key)
     if fresh is not None:
         return set(fresh[0])

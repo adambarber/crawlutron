@@ -66,7 +66,7 @@ async def _walk(body: str, max_urls: int) -> set[tuple[str, str | None]]:
         )
         return {(loc.raw, lastmod) for loc, lastmod in resolved}
     finally:
-        SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+        SITEMAP_CACHE.clear()
 
 
 async def test_loc_xml_entity_decodes_and_dedupes_against_href_twin():
@@ -84,7 +84,7 @@ async def test_index_child_loc_xml_entity_decodes():
     try:
         await fetch_sitemap_urls(fetcher, url, 30_000, max_urls=10, host_policy=UNRESTRICTED_HOST_POLICY)
     finally:
-        SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+        SITEMAP_CACHE.clear()
     assert "http://x.test/child?a=1&b=2" in fetcher.calls, fetcher.calls
 
 
@@ -184,7 +184,7 @@ async def test_hostile_lastmod_whitespace_run_does_not_exhaust_match_budget():
             fetcher, url, 30_000, max_urls=10, host_policy=UNRESTRICTED_HOST_POLICY
         )
     finally:
-        SITEMAP_CACHE.discard((url.raw, UNRESTRICTED_HOST_POLICY))
+        SITEMAP_CACHE.clear()
     assert pairs == set()
 
 

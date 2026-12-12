@@ -22,6 +22,7 @@ from tests._clocks import clocked_cache, make_seeded_cache
 from tests._crawl_runners import (
     LINKED_PAIR_LIMITS,
     LLM_FORMAT_TEST_HTML,
+    RecordingHttpCache,
     _CrawlHttpKwargs,
     _spawn_fetch,
     build_payload,
@@ -211,6 +212,7 @@ __all__ = [
     "LINKED_PAIR_LIMITS",
     "MockResponse",
     "ParkedResolver",
+    "RecordingHttpCache",
     "ScriptedClient",
     "ScriptedTransport",
     "FEED_ADVERTISING_PAGE",

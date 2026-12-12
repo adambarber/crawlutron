@@ -111,7 +111,8 @@ def test_leading_memory_signal_anticipates_climb(tmp_path, monkeypatch):
     values = [0.70, 0.74, 0.78, 0.82]
     idx = [0]
 
-    def _fake_stats(*, cgroup_root):
+    def _fake_stats(**_kwargs):
+        """The production seam's scripted figures; its arguments do not shape them."""
         from crawlutron_admit.sensing.pressure_memory import MemoryStats
 
         v = values[idx[0] % len(values)]

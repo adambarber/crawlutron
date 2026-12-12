@@ -11,7 +11,7 @@ from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.orchestration.engine import crawl_request
 from tests._fetch_doubles import FetcherDouble
 from tests._fetcher_factories import run_http_strategy
-from tests._policy_factories import canonical, http_strategy_policy
+from tests._policy_factories import http_strategy_policy
 
 
 def _html(body: str) -> str:
@@ -238,9 +238,9 @@ class TestStoredValidatorWithoutAReplayableBody:
             record_headers=seen,
         )
         cache = HttpCache()
-        # The cache is value-keyed: seed it with the admitted value the strategy will read under, or the
-        # conditional GET silently misses.
-        cache.store(canonical("http://example.com/"), {"etag": "v1"})
+        # The store's key is a derived response identity, never the URL text: a seed written
+        # under the URL cannot answer this crawl, so the conditional GET is a clean miss.
+        cache.store("http://example.com/", {"etag": "v1"})
         result = await run_http_strategy(
             url="http://example.com/",
             policy=http_strategy_policy(),
@@ -265,7 +265,7 @@ class TestStoredValidatorWithoutAReplayableBody:
             record_headers=seen,
         )
         cache = HttpCache()
-        cache.store(canonical("http://example.com/"), {"etag": "stored"})
+        cache.store("http://example.com/", {"etag": "stored"})
         await run_http_strategy(
             url="http://example.com/",
             policy=http_strategy_policy(),

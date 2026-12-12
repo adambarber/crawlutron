@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import crawlutron.storage.job_store_collections as collections
 from crawlutron.storage.job_store import JobStore
-from crawlutron.storage.job_store_collections import FrontierEntry
+from crawlutron.storage.job_store_collections import FrontierEntry, read_transient_retries
 from crawlutron.storage.job_store_state import CrawlJobState
 from safe_url.host_policy import HostPolicy
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
@@ -97,3 +97,26 @@ def test_a_hostile_url_admitted_under_permissive_first_is_still_dropped(tmp_path
     assert any(entry.url.raw == "http://localhost:9/x" for entry in permissive_read.frontier)
 
     assert _restricted_load_frontier(db, job.job_id) == _OK_FRONTIER
+
+
+def test_the_admission_memo_never_grows_past_its_bound():
+    """Admissions past the memo's bound stay correct: an identity evicted from the
+    memo is simply re-admitted, so the cap bounds memory and never correctness."""
+    urls = {f"http://example.com/{index}": 1 for index in range(4200)}
+    first = read_transient_retries(urls, host_policy=UNRESTRICTED_HOST_POLICY)
+    assert len(first) == len(urls), "an admission was lost, not just evicted from the memo"
+    assert read_transient_retries(urls, host_policy=UNRESTRICTED_HOST_POLICY) == first
+
+
+def test_the_admission_memo_follows_a_runtime_private_target_flip(monkeypatch):
+    """The private-target decision is a key input: an admission memoized under one
+    value must not answer after the env flips (the decision re-reads per call)."""
+    from crawlutron.safety.egress_context import APP_PRIVATE_TARGET_ENV
+
+    url = "http://127.0.0.1:8080/x"
+    monkeypatch.setenv(APP_PRIVATE_TARGET_ENV, "0")
+    refused = read_transient_retries({url: 1}, host_policy=UNRESTRICTED_HOST_POLICY)
+    monkeypatch.setenv(APP_PRIVATE_TARGET_ENV, "1")
+    admitted = read_transient_retries({url: 1}, host_policy=UNRESTRICTED_HOST_POLICY)
+    assert refused == {}
+    assert admitted != {}, "the memo served an admission from before the decision flipped"

@@ -4,22 +4,27 @@ import pytest
 
 from crawlutron.orchestration.engine import crawl_request
 from crawlutron.transport.cache import HttpCache
+from crawlutron.transport.content_cache import ContentCache
 from tests._extraction_helpers import default_http_fetcher
-from tests._fetcher_factories import run_http_strategy
-from tests._policy_factories import _policy, canonical
+from tests._fetcher_factories import RecordingHttpCache, run_http_strategy
+from tests._policy_factories import _policy
 
 
 class TestHttpBodyHandling:
-    async def test_cache_last_modified_store(self, base_url):
-        cache = HttpCache()
+    async def test_cache_last_modified_store(self, base_url, tmp_path):
+        """A response's Last-Modified is stored beside its body, never URL-only: a
+        validator under a key no body entry shares could never answer for a body."""
+        cache = RecordingHttpCache()
         out = await run_http_strategy(
             url=base_url + "/with_lastmod",
             policy=_policy(),
             http_fetcher=default_http_fetcher,
             cache=cache,
+            content_cache=ContentCache(str(tmp_path / "cc")),
         )
         assert out.status == "success"
-        etag, last_modified = cache.get(canonical(base_url + "/with_lastmod"))
+        assert len(cache.stored) == 1, "no validator was stored beside the body entry"
+        _etag, last_modified = cache.get(cache.stored[0])
         assert (last_modified) is not None
 
     async def test_rate_limit_cooldown(self, base_url):

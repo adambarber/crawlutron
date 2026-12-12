@@ -229,13 +229,24 @@ def site_linking_to(*paths: str, bodies: dict[str, str] | None = None) -> PageMa
 def cache_with_etag(url: str, etag: str = "v1") -> HttpCache:
     """An HTTP cache that already holds a validator for ``url``.
 
-    The 304 path is unreachable until something is stored -- one decision
-    keeps the validator, its URL and the cache object together."""
+    Keyed by the URL text on purpose: no content-cache body entry shares that
+    identity, so the seeded validator is one a crawl must NOT replay."""
     cache = HttpCache()
-    # Value-keyed cache: admit under the same policy the harness admits request URLs with, or the conditional
-    # GET silently misses.
-    cache.store(canonical(url), {"etag": etag})
+    cache.store(url, {"etag": etag})
     return cache
+
+
+class RecordingHttpCache(HttpCache):
+    """An ``HttpCache`` that records the keys it stores, so a test reads back the
+    identity the strategy chose instead of guessing it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stored: list[str] = []
+
+    def store(self, key: str, headers: dict[str, str]) -> None:
+        self.stored.append(key)
+        super().store(key, headers)
 
 
 async def crawled_result(
@@ -376,7 +387,7 @@ def strategy_request(
 class _CrawlHttpKwargs(TypedDict, total=False):
     """The ``http_strategy_result`` keywords a scripted run varies."""
 
-    cache: HttpCache
+    cache: HttpCache | None
     content_cache: ContentCache
     caller_validators: dict[str, str] | None
     robots_sitemaps: list[str]

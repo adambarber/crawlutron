@@ -83,9 +83,7 @@ def test_direct_reads_do_not_perturb_slope(monkeypatch):
     monkeypatch.setattr(
         mp,
         "read_memory_stats",
-        lambda cgroup_root="/sys/fs/cgroup": mp.MemoryStats(
-            total_bytes=1000, used_bytes=int(next(ratios) * 1000)
-        ),
+        lambda **_kwargs: mp.MemoryStats(total_bytes=1000, used_bytes=int(next(ratios) * 1000)),
     )
     monkeypatch.setattr(time, "monotonic", sampling_clock)
     gate = mp.MemoryGate(target=0.9, hard=1.0)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from crawlutron.transport.fetch_helpers import SITEMAP_CACHE, fetch_sitemap_urls
+from crawlutron.transport.fetch_helpers import SITEMAP_CACHE, fetch_sitemap_urls, sitemap_cache_key
 from tests._fetch_doubles import FetcherDouble
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
@@ -14,7 +14,7 @@ def _failing_fetcher(status: int):
 def _seed_expired_good_entry(url, *, urls=("http://x.test/p1",)):
     """An expired cached sitemap entry carrying a good URL set (stale-readable)."""
     SITEMAP_CACHE.put(
-        (url.raw, UNRESTRICTED_HOST_POLICY),
+        sitemap_cache_key(url, UNRESTRICTED_HOST_POLICY, 10),
         (list(urls), "good-etag", None),
         ttl=-1.0,
     )
@@ -32,7 +32,7 @@ async def test_red_failed_walk_keeps_the_last_good_cached_entry():
     survive stale-readable (304-reusable), never displaced by an empty
     failure-TTL result that outlives the good set."""
     url = canonical("http://x.test/sitemap.xml")
-    key = (url.raw, UNRESTRICTED_HOST_POLICY)
+    key = sitemap_cache_key(url, UNRESTRICTED_HOST_POLICY, 10)
     SITEMAP_CACHE.discard(key)
     try:
         _seed_expired_good_entry(url)
