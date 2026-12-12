@@ -128,10 +128,11 @@ def test_schema_attr_of_a_url_named_attribute_is_masked():
     assert result.records == ({"h": "https://e.test/x?token=[REDACTED]#frag"},)
 
 
-def test_schema_attr_of_an_absent_url_named_attribute_is_omitted():
-    """The None return precedes the vocabulary doors: an absent href is omitted (#920)."""
-    html = b'<div class="record"><a class="a">l</a></div>'
-    result = _extract_schema(html, ".record", _f("h", ".a", kind=FieldKind.ATTR, attribute="href"))
+@pytest.mark.parametrize(("tag", "attribute"), [("a", "href"), ("div", "srcdoc")])
+def test_schema_attr_of_an_absent_carrier_attribute_is_omitted(tag: str, attribute: str):
+    """The None return precedes every vocabulary door: an absent carrier is omitted (#920)."""
+    html = f'<div class="record"><{tag} class="a">l</{tag}></div>'
+    result = _extract_schema(html, ".record", _f("h", ".a", kind=FieldKind.ATTR, attribute=attribute))
     assert result.records == ()
 
 
