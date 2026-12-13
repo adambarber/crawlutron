@@ -218,7 +218,9 @@ async def _run_claimed_loop(
     while True:
         if await renew_claim(job_store, job_id, token) is False:
             return
-        state = await job_store.areload_state(job_id, frontier_limit=BATCH_SIZE)
+        # A ranker needs the whole queue; the window is the FIFO fast path only.
+        frontier_limit = None if priority is not None else BATCH_SIZE
+        state = await job_store.areload_state(job_id, frontier_limit=frontier_limit)
         if state is None:
             return
         job = replace(state, results=job.results, visited=job.visited, visited_mark=job.visited_mark)

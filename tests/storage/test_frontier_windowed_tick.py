@@ -274,9 +274,13 @@ def test_a_truncating_tick_clears_the_whole_queue_in_one_delete(tmp_path):
         assert not _tail_inserts(statements), "a cleared queue rewrote rows"
 
 
-def _truncating_windowed_tick(store: JobStore, job_id: str, statements: list[str]) -> CrawlJobState:
-    """A windowed reload whose pop hits the cap with a focus ordering active."""
-    reloaded = store.reload_state(job_id, frontier_limit=BATCH_SIZE)
+def _truncating_ranked_tick(store: JobStore, job_id: str, statements: list[str]) -> CrawlJobState:
+    """A whole reload whose pop hits the cap with a focus ordering active.
+
+    A ranker is never handed a window, so this is the shape the runner uses: the
+    whole queue in memory, ranked, then cut by the page capacity.
+    """
+    reloaded = store.reload_state(job_id)
     assert reloaded is not None
     state = _reattach(reloaded)
     assert len(pop_frontier(state, priority=lambda entry: -float(entry.depth))) == 5
@@ -285,17 +289,17 @@ def _truncating_windowed_tick(store: JobStore, job_id: str, statements: list[str
     return state
 
 
-def test_a_priority_truncating_tick_clears_the_queue_beyond_the_window(tmp_path):
-    """A focus-ordered cap drop empties the table too, including rows never loaded.
+def test_a_priority_truncating_tick_clears_the_queue_past_the_batch(tmp_path):
+    """A focus-ordered cap drop empties the table too, including rows past the batch.
 
     That path resets the mark to zero, so only the whole-queue DELETE clears the
-    292 rows past the window; the killer mutant drops it and they survive.
+    292 rows the batch never selected; the killer mutant drops it and they survive.
     """
     statements: list[str] = []
     with _traced_store(tmp_path, statements) as store:
         job = _queued_job(store, 300, max_pages=5)
 
-        state = _truncating_windowed_tick(store, job.job_id, statements)
+        state = _truncating_ranked_tick(store, job.job_id, statements)
 
         assert state.stats["cap_truncated"] == 1
         assert stored_frontier(store, job.job_id) == [], "the truncation left the queue's unseen tail"

@@ -218,8 +218,8 @@ async def _drain(store: JobStore, job: CrawlJobState, *, frontier_limit: int | N
 async def test_the_truncation_drop_lags_one_tick_on_a_window_and_self_heals(tmp_path):
     """A capped queue drains identically; the window drops the residue one call later.
 
-    ``truncating`` compares the capacity against ``len(frontier)``, which on a
-    window is the head; the page count is unchanged, so nothing is over-admitted.
+    ``truncating`` reads ``len(frontier)``, the head on a window; the page count is
+    unchanged, so nothing is over-admitted and a cancel loses only the counter.
     """
     capped = CrawlPolicy(limits=CrawlPolicyLimits(max_depth=2, max_pages=BATCH_SIZE, respect_robots=False))
     store = make_job_store(tmp_path)

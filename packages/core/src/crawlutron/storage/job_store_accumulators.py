@@ -310,6 +310,12 @@ class JobAccumulators:
         if self._frontier_proof_stands(job, identity, saved):
             return
         mark = self._apply_frontier_delta(job_id, job)
+        if mark is None:
+            # The clear already emptied the table; the prefix check would delete it
+            # a second time, and the empty queue's tail has nothing to append.
+            self._record_content(job_id, "frontier", 0, self._digest([]), self._digest([]))
+            _remember_frontier(self, job_id, identity)
+            return
         if job.frontier_windowed:
             # A windowed prefix is authoritative up to its read: logged pops and tail
             # appends need no digest tie-break or resync, which would cost O(queue).
@@ -329,7 +335,7 @@ class JobAccumulators:
             and saved == identity
         )
 
-    def _apply_frontier_delta(self, job_id: str, job: CrawlJobState) -> int:
+    def _apply_frontier_delta(self, job_id: str, job: CrawlJobState) -> int | None:
         """Push the queued reform to the table: one DELETE for a clear, else the log."""
         if job.frontier_clear:
             # A whole-queue drop (the page cap) is one DELETE, not a row log: the
@@ -337,7 +343,7 @@ class JobAccumulators:
             job.frontier_removed.clear()
             job.frontier_clear = False
             self._frontier_resync(job_id)
-            return 0
+            return None
         with in_txn(self._conn):
             for url in job.frontier_removed:
                 self._conn.execute(

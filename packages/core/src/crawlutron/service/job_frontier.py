@@ -11,7 +11,12 @@ from crawlutron.focus import select_priority_batch
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, job_max_pages, normalize_job_state
 
-__all__ = ["BATCH_SIZE", "job_batch_timeout_seconds", "job_engine_payload", "pop_frontier"]
+__all__ = [
+    "BATCH_SIZE",
+    "job_batch_timeout_seconds",
+    "job_engine_payload",
+    "pop_frontier",
+]
 
 #: One job tick holds a small page batch so pause and cancel stay responsive.
 BATCH_SIZE = 8
@@ -24,8 +29,8 @@ def pop_frontier(
 ) -> list[FrontierEntry]:
     """Take the next batch off the job's frontier.
 
-    ``priority`` ranks the queue when focus is active; without it the queue drains
-    in order. A windowed load holds the head, so the batch math reads that list.
+    ``priority`` ranks the whole queue; a windowed load holds the head only, so a
+    ranker there is a ``ValueError`` rather than a silent ranking of eight rows.
     """
     normalize_job_state(job)
     max_pages = job_max_pages(job.policy, job.tier)
@@ -50,6 +55,8 @@ def pop_frontier(
     # Capacity is a whole-queue fact: a batch cut below the queue is a truncation.
     truncating = capacity is not None and count == capacity and count < available
     if priority is not None:
+        if job.frontier_windowed:
+            raise ValueError("a ranker needs the whole queue; this state holds a head window")
         selected, remaining = select_priority_batch(job.frontier, count, priority=priority)
         if truncating:
             record_cap_truncated(job)
