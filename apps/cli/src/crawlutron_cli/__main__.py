@@ -284,49 +284,54 @@ def _report_bufferless_sink() -> int:
     return _EXIT_NO_BYTE_SINK
 
 
-def _exit_code_from_body(body: bytes, exit_on: str) -> int:
+def _parsed_body(body: bytes) -> object | None:
+    """The body's parsed JSON, or None when it does not parse; one parse per body."""
+    try:
+        return json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+def _exit_code_from_body(data: object | None, exit_on: str) -> int:
     """Decide whether a completed crawl is partial per --exit-on semantics."""
     if exit_on == "none":
         return EXIT_SUCCESS
-    try:
-        data = json.loads(body)
-    except (json.JSONDecodeError, ValueError):
-        # A body that cannot be parsed is an unknown outcome under strict
-        # modes; refusing is correct even though the service said 200.
-        return EXIT_PROTOCOL
     if not isinstance(data, dict):
         # A parsed non-dict body is an unknown outcome under strict modes.
         return EXIT_PROTOCOL
     if exit_on == "partial":
         return EXIT_SUCCESS if bool(data.get("success", True)) else EXIT_PARTIAL
+    results = data.get("results")
+    if results is None:
+        return EXIT_SUCCESS
+    if not isinstance(results, list):
+        # A results field that is not a list is an unknown outcome, not a crash.
+        return EXIT_PROTOCOL
     # exit_on == "any": any individual result carrying an error makes it partial.
-    for result in data.get("results") or []:
+    for result in results:
         if isinstance(result, dict) and result.get("error"):
             return EXIT_PARTIAL
     return EXIT_SUCCESS
 
 
-def _accepted_request_id(body: bytes) -> str | None:
-    """The accepted request's id, or None when the 202 body carries no usable one."""
-    try:
-        envelope = json.loads(body)
-    except (json.JSONDecodeError, ValueError):
+def _request_id(data: object | None) -> str | None:
+    """The request id a parsed body names, or None when it carries no usable one."""
+    if not isinstance(data, dict):
         return None
-    if not isinstance(envelope, dict):
-        return None
-    request_id = envelope.get("request_id")
+    request_id = data.get("request_id")
     if not isinstance(request_id, (str, int)) or isinstance(request_id, bool):
         return None
     return str(request_id) or None
 
 
-def _render_200(response: ServiceBody, args: argparse.Namespace) -> tuple[int, bytes] | None:
-    """Render a 200 service body (write it, compute its exit code) or None."""
+def _render_200(response: ServiceBody, args: argparse.Namespace) -> tuple[int, object | None] | None:
+    """Render a 200 service body (write it, parse it once, decide its exit code) or None."""
     if response.status_code != 200:
         return None
     body = response.body
     write_bytes(sys.stdout, body, output=args.output, pretty=args.pretty)
-    return _exit_code_from_body(body, args.exit_on), body
+    data = _parsed_body(body)
+    return _exit_code_from_body(data, args.exit_on), data
 
 
 def _wait_and_print(client: CrawlClient, request_id: str, args: argparse.Namespace) -> int:
@@ -346,13 +351,9 @@ def _handle_sync(client: CrawlClient, response: ServiceBody, args: argparse.Name
     rendered = _render_200(response, args)
     if rendered is None:
         return _handle_status(response.status_code, response)
-    exit_code, body = rendered
+    exit_code, data = rendered
     if args.trace:
-        try:
-            data = json.loads(body)
-            request_id = str(data.get("request_id", ""))
-        except (json.JSONDecodeError, ValueError):
-            request_id = ""
+        request_id = _request_id(data)
         if request_id:
             trace_response = client.trace(request_id)
             if trace_response.status_code == 200:
@@ -398,7 +399,7 @@ def run_crawl(
             write_bytes(sys.stdout, body)
             if not args.wait:
                 return EXIT_SUCCESS
-            request_id = _accepted_request_id(body)
+            request_id = _request_id(_parsed_body(body))
             if request_id is None:
                 sys.stderr.write(body.decode("utf-8", errors="replace") + "\n")
                 return EXIT_PROTOCOL

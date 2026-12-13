@@ -71,6 +71,85 @@ def _exit_on_raw(raw_body: bytes, exit_on: str) -> int:
     return _run([DEFAULT_URL, "--exit-on", exit_on], transport)
 
 
+def _traced_run(raw_body: bytes) -> tuple[int, list[str]]:
+    """Submit a raw 200 body with ``--trace``; return the exit code and every trace URL asked for."""
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, content=raw_body, headers={"content-type": "application/json"})
+
+    code = _run([DEFAULT_URL, "--trace"], _transport(handle))
+    return code, [url for url in seen if "/trace" in url]
+
+
+TRACE_BODIES_WITHOUT_A_USABLE_ID = (
+    b'[{"a": 1}, 2]',
+    b"42",
+    b"null",
+    b'"text"',
+    b"true",
+    b'{"request_id": null}',
+    b'{"request_id": true}',
+    b'{"request_id": []}',
+    b'{"request_id": ""}',
+)
+
+
+@pytest.mark.parametrize("raw_body", TRACE_BODIES_WITHOUT_A_USABLE_ID)
+def test_trace_on_a_completed_body_without_a_usable_id_never_crashes(raw_body, capsys):
+    """A 200 body that is no envelope, or names no usable id, is a success with no trace.
+
+    Killer mutant: ``_request_id`` taking the id off whatever parsed, so a list body
+    raises AttributeError inside the trace door and the boundary reports exit 70.
+    """
+    code, traces = _traced_run(raw_body)
+    stderr = capsys.readouterr().err
+    assert (code, traces) == (EXIT_SUCCESS, [])
+    assert "internal error" not in stderr
+    assert "AttributeError" not in stderr
+
+
+def test_trace_on_a_completed_body_with_an_id_prints_the_trace(capsys):
+    """A usable request_id still fetches and prints the trace, so the guard is not a skip.
+
+    Killer mutant: dropping the trace call, or releasing the parsed body before it is
+    read, leaves the trace unfetched while the exit code still looks green.
+    """
+    crawl_body = b'{"request_id": "r7", "success": true, "results": []}'
+    trace_body = b'{"strategies": []}'
+    requested: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        body = trace_body if "/trace" in request.url.path else crawl_body
+        return httpx.Response(200, content=body, headers={"content-type": "application/json"})
+
+    code = _run([DEFAULT_URL, "--trace"], _transport(handle))
+    assert code == EXIT_SUCCESS
+    assert requested[1] == "http://service.example/v1/crawl/r7/trace"
+    assert trace_body.decode() in capsys.readouterr().out
+
+
+def test_a_failed_trace_fetch_reports_its_own_exit_code(capsys):
+    """A trace that refuses is reported as that refusal, not as the completed crawl's.
+
+    Killer mutant: swallowing a non-200 trace response (returning the crawl's exit code)
+    hides a service failure behind a success.
+    """
+    crawl_body = b'{"request_id": "r7", "success": true, "results": []}'
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if "/trace" in request.url.path:
+            return httpx.Response(500, content=b'{"success": false}')
+        return httpx.Response(200, content=crawl_body, headers={"content-type": "application/json"})
+
+    code = _run([DEFAULT_URL, "--trace"], _transport(handle))
+    captured = capsys.readouterr()
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert '"success": false' in captured.err
+
+
 def test_exit_on_partial_success_false_returns_one():
     _exit_on_result({"request_id": "r1", "success": False, "results": []}, "partial", EXIT_PARTIAL)
 
@@ -116,6 +195,22 @@ def test_exit_on_none_unparseable_body_stays_success():
     """--exit-on none opts out of result inspection; unparseable body still succeeds."""
     code = _exit_on_raw(b"<html><body>not json</body></html>", "none")
     assert code == EXIT_SUCCESS
+
+
+def test_exit_on_any_scalar_results_field_refuses_with_protocol():
+    """A results field that is not a list is an unknown outcome, never a reported crash.
+
+    Killer mutant: iterating ``results`` with no list guard raises TypeError on 42.
+    """
+    assert _exit_on_raw(b'{"success": true, "results": 42}', "any") == EXIT_PROTOCOL
+
+
+def test_exit_on_any_absent_results_field_is_success():
+    """An envelope with no results field has no failing result, so any-mode succeeds.
+
+    Killer mutant: treating an absent results field as a protocol mismatch.
+    """
+    _exit_on_result({"request_id": "r1", "success": True}, "any", EXIT_SUCCESS)
 
 
 def test_exit_protocol_is_next_free_code():
