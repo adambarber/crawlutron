@@ -214,11 +214,24 @@ def _concatenating(node: ast.AST) -> bool:
     return isinstance(func, ast.Attribute) and func.attr in {"join", "format"}
 
 
+def _assembles_string(node: ast.AST) -> bool:
+    """Whether an augmented value assembles a string: a literal, a slice, or a joined form.
+
+    ``out += piece`` hands in a name and an item target writes no name, so both stay declared
+    quiet residuals rather than derivations.
+    """
+    return any(
+        isinstance(part, ast.Subscript | ast.JoinedStr)
+        or (isinstance(part, ast.Constant) and isinstance(part.value, str))
+        for part in local_nodes(node)
+    )
+
+
 def _write_reads(statement: ast.AST) -> Iterator[tuple[str, set[str]]]:
     """Each name ``statement`` writes, paired with the names its concatenation consumes.
 
-    Only a concatenating form consumes the carried string — a call or dict rebind copies
-    nothing — and an expression is accepted too, so a loop condition's walrus is read.
+    A concatenating form consumes the carried string — an augmented string assembly also
+    reads its own ``Store`` target — while a call or dict rebind copies nothing.
     """
     rebuilt = {
         name
@@ -226,6 +239,9 @@ def _write_reads(statement: ast.AST) -> Iterator[tuple[str, set[str]]]:
         if _concatenating(node)
         for name in _context_names(node, ast.Load)
     }
+    if isinstance(statement, ast.AugAssign) and isinstance(statement.op, ast.Add):
+        if _assembles_string(statement.value):
+            rebuilt |= set(_context_names(statement.target, ast.Store))
     for child in ast.iter_child_nodes(statement):
         if isinstance(child, ast.expr):
             for name in _context_names(child, ast.Store):
@@ -328,8 +344,9 @@ NO_PER_MATCH_REBUILD = Rule(
     summary=(
         "A masking loop that rebuilds the string once per credential is quadratic in a hostile "
         "line's length. Follow each bind through every store/load pair the AST shows, header "
-        "targets, loop conditions and comprehension elements included; a value passed through a "
-        "call is out of reach, and an arithmetic `+` on a counter reds in the loud direction."
+        "targets, loop conditions and augmented string assemblies included; a value passed "
+        "through a call is out of reach, and an arithmetic `+` on a counter reds in the loud "
+        "direction."
     ),
     premise=None,
     bite=_bites,

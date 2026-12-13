@@ -17,6 +17,10 @@ _FIRST_BIND_LINE = 4
 _CONDITION_HEAD = "def emit(text):\n    out = text\n"
 _FIRST_CONDITION_LINE = 3
 
+#: An accumulator seeded with a literal shares no name with its source, so only a self-read
+#: of the target itself can red the row it drives.
+_SEEDED_HEAD = 'def emit(text, ops):\n    out = ""\n    for start, at in ops:\n'
+
 
 @dataclass(frozen=True)
 class ShapeRow:
@@ -39,6 +43,14 @@ _REBUILDS = {
     "rebuild-join": '        out = "".join([out[:start], MARK, "@", out[at + 1:]])\n',
     "rebuild-augmented": "        out += out[at + 1:]\n",
     "rebuild-plain-plus": '        piece = MARK + "@"\n        out = out + piece\n',
+}
+
+#: Rows whose recopy is an augmented string assembly the target's own name never appears in.
+_SEEDED_REBUILDS = {
+    "rebuild-augmented-literal": '        out += "@"\n',
+    "rebuild-augmented-slice": "        out += text[at + 1:]\n",
+    "rebuild-augmented-f-string": '        out += f"{MARK}"\n',
+    "rebuild-augmented-quadratic": '        out += text[cursor:start] + "@" + text[at + 1:]\n',
 }
 
 #: Rows that rename the accumulator first: the bind is a pure move, the line below recopies.
@@ -100,6 +112,8 @@ _QUIET = {
     "quiet-dict-missing-key": '        prev = {"b": out}["a"]\n        out = prev + MARK\n',
     "quiet-call-rebind": "        out = probe(out)\n",
     "quiet-dict-rebind": "        out = {**out, at: MARK}\n",
+    "quiet-augmented-name": "        out += piece\n",
+    "quiet-augmented-item": '        box["prev"] += "@"\n',
 }
 
 
@@ -117,6 +131,11 @@ def _recopy_row(shape: str, bind: str) -> ShapeRow:
 def _header_row(shape: str, bind: str) -> ShapeRow:
     """A row whose header bind carries the recopy in its own block."""
     return ShapeRow(shape, _HEAD + bind + _TAIL, (_FIRST_BIND_LINE + _lines(bind) - 1,))
+
+
+def _seeded_row(shape: str, bind: str) -> ShapeRow:
+    """A row whose accumulator starts empty, so its recopy is visible through no alias."""
+    return ShapeRow(shape, _SEEDED_HEAD + bind + _TAIL, (_FIRST_BIND_LINE + _lines(bind) - 1,))
 
 
 def _condition_row(shape: str, bind: str) -> ShapeRow:
@@ -140,6 +159,7 @@ def shape_rows() -> tuple[ShapeRow, ...]:
     """Every row, in a fixed order so the shapes a report lists are stable."""
     return (
         *(_rebuild_row(shape, bind) for shape, bind in _REBUILDS.items()),
+        *(_seeded_row(shape, bind) for shape, bind in _SEEDED_REBUILDS.items()),
         *(_recopy_row(shape, bind) for shape, bind in _RENAMES.items()),
         *(_header_row(shape, bind) for shape, bind in _HEADER_BINDS.items()),
         *(_condition_row(shape, bind) for shape, bind in _CONDITIONS.items()),
