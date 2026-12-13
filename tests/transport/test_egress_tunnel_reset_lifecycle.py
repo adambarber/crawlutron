@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
+import struct
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -11,6 +13,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from crawlutron.runtime import process_state
+from crawlutron.transport import egress_proxy as egress_mod
 from crawlutron.transport import egress_proxy_runtime
 from crawlutron.transport.egress_proxy import ProxyServer, serve_proxy
 from tests._assertions import resolves_in_sequence
@@ -60,6 +63,39 @@ async def _proxy(dial: Dial) -> AsyncGenerator[ProxyServer]:
         yield server
     finally:
         await server.aclose()
+
+
+_CAPTURED_LOGGERS = ("crawlutron.transport.egress_proxy", "asyncio")
+
+
+@asynccontextmanager
+async def _proxy_logs() -> AsyncGenerator[list[logging.LogRecord]]:
+    """The proxy's and asyncio's own records; a sibling test may stop propagation."""
+    loggers = [logging.getLogger(name) for name in _CAPTURED_LOGGERS]
+    records: list[logging.LogRecord] = []
+
+    class _Sink(logging.Handler):
+        """Collect what the proxy logs, whatever the root handlers are."""
+
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    sink = _Sink(logging.DEBUG)
+    previous = [(logger, logger.level) for logger in loggers]
+    for logger in loggers:
+        logger.addHandler(sink)
+        logger.setLevel(logging.DEBUG)
+    try:
+        yield records
+    finally:
+        for logger, level in previous:
+            logger.removeHandler(sink)
+            logger.setLevel(level)
+
+
+def _logged(records: list[logging.LogRecord], text: str) -> bool:
+    """Whether any captured record's message carries ``text``."""
+    return any(text in record.getMessage() for record in records)
 
 
 @pytest.mark.parametrize("phase", _PHASES)
@@ -227,3 +263,61 @@ async def test_the_guard_sees_the_process_sidecar() -> None:
     finally:
         egress_proxy_runtime.reset_egress_proxy()
     assert not process_state.owner_has_state(_RUNTIME), "a dropped sidecar stayed visible to the guard"
+
+
+async def test_a_tunnel_that_outlives_the_lifetime_ends_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutants: an expiry re-raised as an unhandled traceback, and a lifetime
+    bound that does not bind (an idle tunnel then never ends)."""
+    monkeypatch.setattr(egress_mod, "TUNNEL_LIFETIME", 0.25)
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    async with _proxy_logs() as records:
+        async with _stalled_origin([]) as origin_port:
+            async with _proxy(_dial_to(origin_port)) as server:
+                reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
+                try:
+                    writer.write(CONNECT)
+                    await writer.drain()
+                    assert (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)).startswith(
+                        b"HTTP/1.1 200"
+                    )
+                    await await_until(lambda: server.active_handlers == 1, "the relay to be tracked")
+                    await await_until(
+                        lambda: server.active_handlers == 0, "the lifetime to release both halves"
+                    )
+                    try:
+                        tail = await asyncio.wait_for(reader.read(), 5.0)
+                    except OSError:
+                        tail = b""
+                    assert tail == b"", "the client socket outlived the lifetime"
+                finally:
+                    writer.close()
+    assert not _logged(records, "Unhandled exception"), "an expiry must not surface as a handler crash"
+    assert not _logged(records, "egress tunnel half ended"), "an expiry is not a tunnel fault"
+
+
+async def _reset(writer: asyncio.StreamWriter) -> None:
+    """Close with SO_LINGER 0 so the peer reads a reset rather than a clean EOF."""
+    sock = writer.get_extra_info("socket")
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    writer.transport.abort()
+
+
+async def test_a_client_reset_before_the_header_block_is_not_a_fault() -> None:
+    """Kills mutant: ConnectionResetError from the header read escapes the handler."""
+
+    async def no_dial(_host: str, _port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        raise AssertionError("a silent client must never dial")
+
+    server = await serve_proxy(policy=UNRESTRICTED_HOST_POLICY, dial=no_dial, register=False)
+    _reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
+    try:
+        async with _proxy_logs() as records:
+            writer.write(b"CONNECT example.com:443 HTTP/1.1\r\nHost: exam")
+            await writer.drain()
+            await await_until(lambda: server.active_handlers == 1, "the header read to be parked")
+            await _reset(writer)
+            await await_until(lambda: server.active_handlers == 0, "the reset connection to be reaped")
+        assert _logged(records, "a vanished egress client is a closed connection")
+        assert not _logged(records, "Unhandled exception")
+    finally:
+        await server.aclose()

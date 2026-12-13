@@ -375,3 +375,43 @@ async def test_server_close_reset_still_owns_listener() -> None:
     assert server.is_live
     await server.aclose()
     assert not server.is_live
+
+
+async def test_a_non_ascii_request_line_is_refused() -> None:
+    """Kills mutant: a non-ASCII request line escapes decode and closes with no answer."""
+    dial_seen: list[tuple[str, int]] = []
+    async with _proxy(_dial_to(1, dial_seen)) as proxy_port:
+        answer = await _connect(proxy_port, b"GET /\xff HTTP/1.1\r\nHost: example.com\r\n\r\n")
+    assert answer.startswith(b"HTTP/1.1 400"), answer
+    assert dial_seen == []
+
+
+async def test_a_request_line_without_three_parts_is_refused() -> None:
+    """Kills mutant: a two-token request line is treated as a forward with no version."""
+    dial_seen: list[tuple[str, int]] = []
+    async with _proxy(_dial_to(1, dial_seen)) as proxy_port:
+        answer = await _connect(proxy_port, b"GET /\r\nHost: example.com\r\n\r\n")
+    assert answer.startswith(b"HTTP/1.1 400"), answer
+    assert dial_seen == []
+
+
+async def test_a_relative_form_target_is_refused() -> None:
+    """Kills mutant: origin-form is forwarded with no admitted authority."""
+    dial_seen: list[tuple[str, int]] = []
+    async with _proxy(_dial_to(1, dial_seen)) as proxy_port:
+        answer = await _connect(proxy_port, b"GET /local HTTP/1.1\r\nHost: example.com\r\n\r\n")
+    assert answer.startswith(b"HTTP/1.1 400"), answer
+    assert dial_seen == []
+
+
+async def test_a_missing_host_header_is_filled_from_the_admitted_url(monkeypatch) -> None:
+    """Kills mutant: a caller that sent no Host reaches the origin with none."""
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    origin_capture: list[bytes] = []
+    async with _origin(
+        b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n", origin_capture
+    ) as origin_port:
+        async with _proxy(_dial_to(origin_port, [])) as proxy_port:
+            answer = await _connect(proxy_port, b"GET http://example.com/x HTTP/1.1\r\nAccept: */*\r\n\r\n")
+    assert answer.startswith(b"HTTP/1.1 204")
+    assert origin_capture[0].startswith(b"GET /x HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\n")
