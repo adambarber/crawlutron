@@ -6,12 +6,14 @@ through :func:`redact_url`. Names are decoded ONCE (#659): double-encoded pass.
 
 from __future__ import annotations
 
-from urllib.parse import parse_qsl, quote, unquote, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 from safe_url.secret_name_opinion import NameSink
 from safe_url.secret_name_opinion import is_secret_name as _opinion_is_secret_name
 
 _REDACTED = "[REDACTED]"
+
+_SEPARATORS = frozenset("&;")
 
 
 def redacted_marker() -> str:
@@ -30,23 +32,43 @@ def is_secret_name(name: str, *, sink: NameSink = NameSink.LOG) -> bool:
 def _redact_query(query: str, *, sink: NameSink) -> str:
     """The query string with every secret-named parameter's value masked.
 
-    Splits on both ``&`` and ``;``, decodes each name before the secret test,
-    and re-encodes the survivors (a decoded value carrying a secret pair too).
+    Only a secret value is rewritten: a caller's encoding, separators and valueless
+    flags survive byte for byte, and a decoded value carrying a secret pair masks it.
     """
-    pairs: list[str] = []
-    for chunk in query.replace(";", "&").split("&"):
-        for raw_name, value in parse_qsl(chunk, keep_blank_values=True):
-            if is_secret_name(raw_name, sink=sink):
-                pairs.append(f"{raw_name}={_REDACTED}")
-            else:
-                # Re-encode: decoding must never resurrect separators or
-                # delimiters that canonicalization encoded away.
-                if ";" in value or "&" in value:
-                    encoded_value = _redact_query(value, sink=sink)
-                else:
-                    encoded_value = quote(value, safe="")
-                pairs.append(f"{quote(raw_name, safe='')}={encoded_value}")
-    return "&".join(pairs)
+    pieces: list[str] = []
+    start = 0
+    for index, char in enumerate(query):
+        if char not in _SEPARATORS:
+            continue
+        pieces.append(_redacted_pair(query[start:index], sink=sink))
+        pieces.append(char)
+        start = index + 1
+    pieces.append(_redacted_pair(query[start:], sink=sink))
+    return "".join(pieces)
+
+
+def _redacted_pair(chunk: str, *, sink: NameSink) -> str:
+    """One raw ``name=value`` chunk: the value masked when its decoded name is secret.
+
+    A name-less chunk is a flag with nothing to mask, so it stays as written.
+    """
+    raw_name, equals, raw_value = chunk.partition("=")
+    if not equals:
+        return chunk
+    if is_secret_name(unquote_plus(raw_name), sink=sink):
+        return f"{raw_name}={_REDACTED}"
+    if _carries_a_nested_secret_pair(raw_value, sink=sink):
+        return f"{raw_name}={_redact_query(unquote_plus(raw_value), sink=sink)}"
+    return chunk
+
+
+def _carries_a_nested_secret_pair(value: str, *, sink: NameSink) -> bool:
+    """Whether a decoded value splits into pairs and one of their names is secret."""
+    decoded = unquote_plus(value)
+    if not any(separator in decoded for separator in _SEPARATORS):
+        return False
+    chunks = decoded.replace(";", "&").split("&")
+    return any(is_secret_name(unquote_plus(chunk.partition("=")[0]), sink=sink) for chunk in chunks)
 
 
 def _masked_netloc(netloc: str) -> str:

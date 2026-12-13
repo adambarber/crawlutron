@@ -33,11 +33,16 @@ def register(owner: str, reset: Callable[[], None], probe: Callable[[], bool]) -
 
 
 def reset_all_process_state() -> None:
-    """Run every registered reset, in registration order, then re-raise the first failure.
+    """Run every registered reset, then re-raise the first failure, attributed to its owner.
 
-    A failing reset does not strand the later owners: every reset runs, and the
-    first failure surfaces afterward, attributed to its owner (#643).
+    Every reset runs even when one fails, so a failure never strands its siblings (#643);
+    an empty registry refuses outright, since a sweep of nothing certifies nothing (#1989).
     """
+    if not _Pairs:
+        raise RuntimeError(
+            "process-state reset: no owner is registered, so the sweep would certify "
+            "state it never touched (import the stateful owners before resetting)"
+        )
     failing: tuple[str, BaseException] | None = None
     for owner, (drop, _) in list(_Pairs.items()):
         try:

@@ -211,3 +211,39 @@ def test_no_straggler_defines_the_pair() -> None:
 
     offenders = _hand_copied_pair_offenders()
     assert not offenders, f"modules still defining the hand-copied pair: {offenders}"
+
+
+def test_an_empty_registry_refuses_to_certify_an_all_clear_sweep() -> None:
+    """Kills mutant: a zero-registration sweep returning quietly (nothing registered reads as all-clear).
+
+    The registry is emptied in place and restored in ``finally``: one sync test body, no
+    interleaving fixture, and the alias rebinding hazard (both doors read this dict) is avoided.
+    """
+    from safe_url import process_state as leaf
+
+    saved = dict(leaf._Pairs)  # the test constructs the empty registry it guards
+    try:
+        leaf._Pairs.clear()
+        with pytest.raises(RuntimeError) as caught:
+            process_state.reset_all_process_state()
+    finally:
+        leaf._Pairs.update(saved)
+    message = str(caught.value)
+    assert "no owner is registered" in message, f"the refusal named no cause: {message}"
+    assert "reset failed for" not in message, f"emptiness was reported as an owner failure: {message}"
+
+
+def test_one_registration_is_enough_to_let_the_sweep_run() -> None:
+    """Kills mutant: refusing whenever the sweep is small instead of refusing only when it is empty."""
+    from safe_url import process_state as leaf
+
+    calls: list[str] = []
+    saved = dict(leaf._Pairs)  # the boundary is exactly one registration
+    try:
+        leaf._Pairs.clear()
+        leaf.register("only-owner", lambda: calls.append("only"), lambda: False)
+        process_state.reset_all_process_state()
+    finally:
+        leaf._Pairs.clear()
+        leaf._Pairs.update(saved)
+    assert calls == ["only"], f"the sweep ran {calls}, not the single registration"
