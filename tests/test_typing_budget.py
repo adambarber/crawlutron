@@ -1,6 +1,6 @@
-"""The annotation ratchet: every declared record and bare ``Any`` is counted, and zero means the tree's
-annotations are true -- nothing about an absent one, since ``JobStatusView`` was ``dict[str, Any]`` with
-twelve keys declared nowhere, so a dropped key reached no response until one TypedDict fixed it.
+"""The annotation ratchet: every declared record and every ``Any`` in an annotation -- bare or spine --
+is counted, down-only to zero, because an ``Any`` is a claim nobody checks and a record is a key set
+nobody declares.
 """
 
 from __future__ import annotations
@@ -27,14 +27,14 @@ from tests._ratchet import (
     report as ratchet_report,
 )
 from tests._walk_primitives import discovered_files, read_file_text
-from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
+from tests.chokepoint_paths import ADMISSION_ROOT, APP_ROOT, APP_ROOTS, MCP_ROOT, REPO_ROOT
 from tests.chokepoint_walks import nodes_of, trees_under
 
 _METRIC = "undeclared record"
-_ANY = "bare Any"
+_ANY = "annotated Any"
 
-# ALL batches landed (1-4): ZERO undeclared records, ZERO bare Any, no budget table left: the
-# unconditional zero-assertions are the terminus.
+# The record metric sealed at zero across tests/ and scripts/; the Any metric is the running
+# program (#2222), its budgets are the measured live counts and move down only.
 _RECORD_ROOTS = frozenset(
     {"dict", "Dict", "list", "List", "tuple", "Tuple", "Mapping", "MutableMapping", "Sequence"}
 )
@@ -50,7 +50,12 @@ class Offender:
 
 
 def _mentions_any(node: ast.AST) -> bool:
-    return any(isinstance(item, ast.Name) and item.id == "Any" for item in nodes_of(node))
+    """Any ``Any`` inside this annotation, bare or spine, spelled plain or ``typing.Any``."""
+    return any(
+        (isinstance(item, ast.Name) and item.id == "Any")
+        or (isinstance(item, ast.Attribute) and item.attr == "Any")
+        for item in nodes_of(node)
+    )
 
 
 def _is_record(node: ast.expr) -> bool:
@@ -79,7 +84,32 @@ def candidates(tree: ast.AST) -> list[tuple[str, int, str]]:
     return list(_candidates(tree))
 
 
+def _aliases(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """Type aliases that mention ``Any``: a PEP 695 ``type X = ...`` and a single-name
+    ``X = <type expression>``; both are declarations a caller is checked against.
+    """
+    for node in nodes_of(tree):
+        if isinstance(node, ast.TypeAlias) and _alias_value_mentions_any(node.value):
+            yield node.lineno, ast.unparse(node)
+        elif (
+            isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+        ):
+            if _alias_value_mentions_any(node.value):
+                yield node.lineno, ast.unparse(node)
+
+
+def _alias_value_mentions_any(value: ast.expr) -> bool:
+    """An alias value's Any mention; a value carrying a call is computed, not a type, so
+    a ``cast(Any, ...)`` never lands in this metric.
+    """
+    if any(isinstance(item, ast.Call) for item in nodes_of(value)):
+        return False
+    return _mentions_any(value)
+
+
 def _candidates(tree: ast.AST) -> Iterator[tuple[str, int, str]]:
+    for line, source in _aliases(tree):
+        yield (_ANY, line, source)
     for node in nodes_of(tree):
         lineno = getattr(node, "lineno", None)
         if lineno is None:
@@ -95,9 +125,9 @@ def _candidates(tree: ast.AST) -> Iterator[tuple[str, int, str]]:
             annotations.append(node.returns)
         for annotation in annotations:
             source = ast.unparse(annotation)
-            # The annotation itself, never its spine: a Callable's parameter Any
-            # is not an exit (the record test below pins that distinction).
-            if isinstance(annotation, ast.Name) and annotation.id == "Any":
+            # Every Any in the annotation counts: a spine Any is the same
+            # unverified claim as a bare one, one layer in (#2222).
+            if _mentions_any(annotation):
                 yield (_ANY, lineno, source)
             if _is_record(annotation) and (not _has_subscript(annotation) or _mentions_any(annotation)):
                 yield (_METRIC, lineno, source)
@@ -126,12 +156,13 @@ def scripts_candidates(tree: ast.AST) -> list[tuple[str, int, str]]:
     return candidates(tree)
 
 
-def _walk(root: Path) -> Iterator[tuple[str, str, str]]:
-    """A whole root through the shared record classifier, labeled by module."""
-    for path, tree in trees_under(root):
-        relative = path.relative_to(REPO_ROOT).as_posix()
-        for candidate, line, source in candidates(tree):
-            yield candidate, f"{relative}:{line}", source
+def _walk(roots: tuple[Path, ...]) -> Iterator[tuple[str, str, str]]:
+    """Every root through the shared record classifier, labeled by module."""
+    for root in roots:
+        for path, tree in trees_under(root):
+            relative = path.relative_to(REPO_ROOT).as_posix()
+            for candidate, line, source in candidates(tree):
+                yield candidate, f"{relative}:{line}", source
 
 
 def _offenders(walk, metric: str) -> list[Offender]:
@@ -139,11 +170,11 @@ def _offenders(walk, metric: str) -> list[Offender]:
     return [Offender(where, detail) for candidate, where, detail in walk if candidate == metric]
 
 
-def _gate(root: Path) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
-    """The (offenders, measurement) pair a root's typing gate reads."""
+def _gate(*roots: Path) -> tuple[Callable[[str], list[Offender]], Callable[[str], int]]:
+    """The (offenders, measurement) pair a typing gate over ``roots`` reads."""
 
     def work(metric: str) -> list[Offender]:
-        return _offenders(_walk(root), metric)
+        return _offenders(_walk(roots), metric)
 
     def measure(metric: str) -> int:
         return len(work(metric))
@@ -171,7 +202,7 @@ _SCRIPTS_SEALED = (
 def test_zero_undeclared_records_in_scripts() -> None:
     """scripts/ is sealed at zero: no budget row survives (#389).
 
-    The classifier is the chokepoint -- an undeclared record or a bare Any is a
+    The classifier is the chokepoint -- an undeclared record or an ``Any`` is a
     hard failure that names its file and line; no sanction surface survives.
     """
     found = scripts_offenders(_METRIC) + scripts_offenders(_ANY)
@@ -182,7 +213,7 @@ def test_zero_undeclared_records_in_scripts() -> None:
 def _assert_undeclared_record_fires() -> None:
     """The classifier fires on an undeclared record and not on a declared one."""
     defective = ast.parse("def load() -> dict[str, Any]: ...")
-    assert list(candidates(defective))[:1] and list(candidates(defective))[0][0] == _METRIC
+    assert _METRIC in {metric for metric, _line, _source in candidates(defective)}
     clean = ast.parse("def load() -> dict[str, str]: ...")
     assert not list(candidates(clean))
 
@@ -195,19 +226,29 @@ def test_the_scripts_typing_budget_reaches_scripts() -> None:
     _assert_undeclared_record_fires()
 
 
-#: Tests/ sealed at zero (#389): the last 3 were browser_blocking handler's
-#: list[dict[str, Any]], now typed against the production InterceptedXhrRecord.
-_TEST_BUDGETS = {_METRIC: 0, _ANY: 0}
+#: The record metric is sealed at zero (#389); the 9 annotated Any rows are the open
+#: program (#2222), and every removal lowers this literal in its own commit.
+_TEST_BUDGETS = {_METRIC: 0, _ANY: 9}
 
 suite_offenders, suite_measurement = _gate(REPO_ROOT / "tests")
 
-crawlutron_offenders, _crawlutron_measurement = _gate(APP_ROOT)
+#: Production, over EVERY member root: APP_ROOT alone hid admit's and mcp's rows (#2222).
+#: Records stay out: their 70 unwidened rows (54 extract's) are that metric's own program.
+_PRODUCTION_BUDGETS = {_ANY: 14}
+
+production_offenders, production_measurement = _gate(*APP_ROOTS)
 
 
 _TESTS_REMEDY = (
-    "tests/ records: declare the key set (a test-local TypedDict or the production "
-    "model it mirrors), or name the system type it honestly is. Each declaration "
-    "lowers the budget in `_TESTS_BUDGETS` in the same commit."
+    "tests/ annotations: declare the record's key set (a test-local TypedDict or the "
+    "production model it mirrors), or replace `Any` with the type the value actually has. "
+    "Each declaration lowers the matching budget in `_TEST_BUDGETS` in the same commit."
+)
+
+_PRODUCTION_REMEDY = (
+    "production Any: name the type the value actually has -- the model it mirrors, a "
+    "TypedDict for the closed key set, or `object` where the value is genuinely opaque. "
+    "Each removal lowers `_PRODUCTION_BUDGETS` in the same commit."
 )
 
 
@@ -221,6 +262,21 @@ test_tests_budget_is_tight = budget_is_tight(
     _TEST_BUDGETS, _read((suite_measurement, suite_offenders)), subject="tests typing"
 )
 test_tests_collection_is_declared = collection_is_declared(_TEST_BUDGETS, subject="tests typing")
+
+test_production_budget_is_not_exceeded = budget_not_exceeded(
+    _PRODUCTION_BUDGETS,
+    _read((production_measurement, production_offenders)),
+    subject="production typing",
+    remedy=_PRODUCTION_REMEDY,
+)
+test_production_budget_is_tight = budget_is_tight(
+    _PRODUCTION_BUDGETS,
+    _read((production_measurement, production_offenders)),
+    subject="production typing",
+)
+test_production_collection_is_declared = collection_is_declared(
+    _PRODUCTION_BUDGETS, subject="production typing"
+)
 
 
 def _fresh_walk(root: Path) -> Iterator[tuple[str, str, str]]:
@@ -280,29 +336,29 @@ def test_a_measurement_over_its_budget_reds_naming_the_metric() -> None:
 
 
 def test_the_tests_typing_budget_reaches_tests() -> None:
-    """The H1 reach: the typing budget now sweeps tests/, which had none. The real
-    tree shows it, and the shared classifier fires on a synthetic undeclared
-    record, so one in tests/ fires.
+    """The H1 reach: the walk names real Any rows under tests/, which a walk of
+    nothing would not name. Mutant: the gate pointed at a root that holds no code.
     """
-    assert suite_measurement(_METRIC) == 0, "the tests typing budget stopped reaching the real tree"
-    assert suite_measurement(_ANY) == 0, "the bare-Any budget stopped reaching the real tree"
+    found = suite_offenders(_ANY)
+    assert found, "a gate that walks nothing also measures zero"
+    assert all(offender.where.startswith("tests/") for offender in found)
+    assert suite_measurement(_METRIC) == 0, "the tests record budget stopped reaching the real tree"
     _assert_undeclared_record_fires()
 
 
-#: crawlutron/ production sealed at zero (#701): commits 2 and 3 typed the nine
-#: bare-Any offenders down to this unconditional [].
-_CRAWLUTRON_OFFENDERS: list[str] = []
-
-
-def test_the_crawlutron_typing_budget_reaches_crawlutron() -> None:
-    """Reach proof: the bare-Any gate sweeps crawlutron/ production (#701).
-    Commits 2 (_ToolDoor -> DoorEnv) and 3 (router/dispatch) typed the nine
-    pre-#701 offenders down to this unconditional [].
+def test_the_production_gate_sees_the_roots_app_root_alone_hides() -> None:
+    """The gate-scope defect (#2222): APP_ROOT alone cannot see admit's or mcp's Any
+    rows. Mutant: `_gate(APP_ROOT)` reds the differential and both root-naming asserts.
     """
-    found = crawlutron_offenders(_ANY)
-    assert [o.where for o in found] == _CRAWLUTRON_OFFENDERS, (
-        "the gate must reach crawlutron/ and name each offender at file:line: "
-        + "; ".join(str(o) for o in found)
+    named = {offender.where.split(":", 1)[0] for offender in production_offenders(_ANY)}
+    for root in (ADMISSION_ROOT, MCP_ROOT):
+        prefix = root.relative_to(REPO_ROOT).as_posix() + "/"
+        assert any(item.startswith(prefix) for item in named), (
+            f"no Any row under {prefix}: the walk is not reading that member root"
+        )
+    _core_offenders, core_measure = _gate(APP_ROOT)
+    assert production_measurement(_ANY) > core_measure(_ANY), (
+        "the member-root walk must exceed APP_ROOT alone, or the widening did nothing"
     )
 
 
@@ -319,19 +375,31 @@ test_collector_sees_the_whole_tree = collector_sees_the_whole_tree(
 )
 
 
-def test_the_collector_counts_a_bare_any_and_not_a_callables_spine() -> None:
-    """#193's second metric bites on the position the record detector misses: a
-    parameter annotated bare ``Any``; and does not count the ``Any`` inside a
-    ``Callable``'s spine, which the record test above pins as honest.
+def test_the_collector_counts_any_including_a_callables_spine() -> None:
+    """#2222: a spine Any is the same unverified claim as a bare one, so both count.
+    Mutant: the bare-only check (`annotation.id == "Any"`) misses the spine row.
     """
     bare = ast.parse("def f(profile: Any) -> Any: ...")
     counted = {metric for metric, _line, _source in candidates(bare)}
     assert counted == {_ANY}, f"a bare Any must be its own counted defect: {counted}"
 
     spine = ast.parse("def g(fn: Callable[[Any, set[int]], Any]) -> None: ...")
-    assert list(candidates(spine)) == [], "a Callable's spine is not an exit"
+    assert {metric for metric, _line, _source in candidates(spine)} == {_ANY}, (
+        "the Any inside a Callable's spine counts too"
+    )
 
-    declared = ast.parse("def h(profile: dict[str, str]) -> None: ...")
+    qualified = ast.parse("def g(v: typing.Any) -> None: ...")
+    assert {metric for metric, _line, _source in candidates(qualified)} == {_ANY}, "typing.Any counts"
+
+    aliases = ast.parse("type Body = dict[str, Any]\nRoute = Any\n")
+    assert {metric for metric, _line, _source in candidates(aliases)} == {_ANY}, (
+        "an Any in a type alias is the same claim as one in an annotation"
+    )
+
+    computed = ast.parse("this = cast(Any, self).value")
+    assert list(candidates(computed)) == [], "a computed value is not a type alias"
+
+    declared = ast.parse("def h(profile: dict[str, str]) -> None: ...\ntype Clean = dict[str, str]")
     assert list(candidates(declared)) == [], "a declared position is not an exit"
 
 
@@ -371,10 +439,12 @@ def test_the_collector_classifies_records_the_way_the_remedy_assumes() -> None:
     # A bare container declares nothing at all, and needs no `Any` to admit it.
     assert list(candidates(ast.parse("def a(v: dict) -> None: ..."))), "a bare dict is the purest case"
 
-    # A callable's own arguments are not a record. `Callable[[Any, set[int]], Any]` mentions a set and is
-    # still a callable.
+    # A callable's own arguments are not a RECORD -- but an Any in its spine is still
+    # an Any (#2222), so the metric is the Any and never a record.
     callable_only = ast.parse("def a(fn: Callable[[Any, set[int]], Any]) -> None: ...")
-    assert list(candidates(callable_only)) == [], "spine, not every name inside the annotation"
+    assert {metric for metric, _line, _source in candidates(callable_only)} == {_ANY}, (
+        "every name inside the annotation is not a record, but its Any still counts"
+    )
 
 
 def test_the_status_view_is_a_declared_record() -> None:

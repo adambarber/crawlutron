@@ -6,7 +6,7 @@ import contextlib
 import tempfile
 import threading
 from collections.abc import Generator
-from typing import Any
+from pathlib import Path
 
 import crawlutron.transport.content_cache as cc
 from crawlutron.transport.content_cache import ContentCache
@@ -43,7 +43,7 @@ def parked_entry_unlink(monkeypatch, cache) -> Generator[tuple[threading.Event, 
 
 
 @contextlib.contextmanager
-def entry_replaced_by_directory(cache, key) -> Generator[Any]:
+def entry_replaced_by_directory(cache, key) -> Generator[Path]:
     """Swap an entry's file for a directory so reading it raises OSError.
     Undone on exit; a RAM-resident value serves while a disk-hit is None.
     """
