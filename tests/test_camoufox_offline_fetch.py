@@ -58,6 +58,31 @@ def test_pinned_versions_carry_the_digest_without_an_api_call() -> None:
     assert version.version.full_string == "158.0.1-beta.41"
 
 
+def test_a_pin_without_a_channel_is_refused_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills the deleted-arm mutant: a dash-less pin dies in camoufox's Version."""
+    monkeypatch.setattr(camoufox_offline_fetch, "PIN_VERSION", "160.0.0")
+    with pytest.raises(SystemExit, match="no pre-release channel"):
+        camoufox_offline_fetch.pinned_version()
+
+
+def test_a_different_pin_tag_is_refused_by_name() -> None:
+    """Kills the deleted-arm mutant: a moved tag must refuse, not stub another asset."""
+    with pytest.raises(SystemExit, match="unexpected camoufox pin"):
+        pinned_versions(RepoConfig.get_default(), "v158.0.2-beta.41", arch="amd64")
+
+
+def test_a_changed_pin_refuses_before_the_download(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills the deleted-arm mutant: a moved pin must not fetch an unverified asset."""
+
+    def refuse(*_args: object) -> None:
+        raise AssertionError("the installer fetched an asset the pin does not name")
+
+    monkeypatch.setattr(cli, "effective_pin", lambda config: SimpleNamespace(tag="v158.0.2-beta.41"))
+    monkeypatch.setattr(cli, "fetch", refuse)
+    with pytest.raises(SystemExit, match="changed its browser pin"):
+        camoufox_offline_fetch.main()
+
+
 def test_the_stubbed_version_is_the_pinned_tag() -> None:
     """Kills the hand-spelled version mutant: a tag bump would leave a stale literal."""
     versions = pinned_versions(RepoConfig.get_default(), PIN_TAG, arch="amd64")

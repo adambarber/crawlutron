@@ -116,9 +116,19 @@ groups are faces that `browser_kwargs` never asks for; they are the bulk of the
 bundle.
 
 Compressed size is the sum of the image manifest's layer sizes, read back from a
-registry after `docker buildx build --platform linux/arm64 --target runtime -t
-<tag> -f apps/service/Dockerfile --push .`: `docker images` reports the
-uncompressed size instead, so it cannot confirm these figures.
+registry after a single-platform push: `docker images` reports the uncompressed
+size instead, so it cannot confirm these figures.
+
+    docker buildx build --platform linux/arm64 --target runtime -t \
+      localhost:5000/imagerc:arm64 -f apps/service/Dockerfile --push .
+    digest=$(docker buildx imagetools inspect localhost:5000/imagerc:arm64 \
+      --format '{{json .Manifest}}' \
+      | jq -r '.manifests[] | select(.platform.architecture=="arm64") | .digest')
+    curl -s -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+      http://localhost:5000/v2/imagerc/manifests/$digest | jq '[.layers[].size] | add'
+
+`imagetools inspect` reports a digest's descriptor, not its layers, so the
+registry's own manifest endpoint is what the sum is read from.
 
 | Bundle | Compressed |
 |---|---|
