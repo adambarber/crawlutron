@@ -9,8 +9,10 @@ from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["decode_content"]
 
-# BOM -> charset, longest BOM first so UTF-8 (3 bytes) wins over UTF-16 (2 bytes).
+# BOM -> charset, longest BOM first so UTF-32 (4 bytes) wins over UTF-16 (2 bytes).
 _BOM_CHARS = (
+    (b"\x00\x00\xfe\xff", "utf-32-be"),
+    (b"\xff\xfe\x00\x00", "utf-32-le"),
     (b"\xef\xbb\xbf", "utf-8"),
     (b"\xff\xfe", "utf-16-le"),
     (b"\xfe\xff", "utf-16-be"),
@@ -77,7 +79,8 @@ def _detect_charset(content: bytes, content_type: str) -> str:
 def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[str]]:
     """Decode content, never raising: returns (text, charset, flags).
 
-    Decode failure is reported only through the charset_lossy flag.
+    Decode failure is reported only through the charset_lossy flag, and the
+    returned charset is always the one the text was decoded with.
     """
     flags: list[str] = []
     body, _bom_charset = _strip_bom(content)
@@ -86,8 +89,14 @@ def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[st
 
     try:
         text = body.decode(charset)
-    except (UnicodeDecodeError, LookupError):
+    except UnicodeDecodeError:
+        # One bad byte must not discard the declared decode: replace in place.
         flags.append("charset_lossy")
-        text = body.decode("utf-8", errors="replace")
+        text = body.decode(charset, errors="replace")
+    except LookupError:
+        # A name the registry refuses never decoded anything, so say what did.
+        charset = "utf-8"
+        flags.append("charset_lossy")
+        text = body.decode(charset, errors="replace")
 
     return text, charset, flags
