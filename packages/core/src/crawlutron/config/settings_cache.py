@@ -1,16 +1,47 @@
-"""The process-wide settings cache: one parse of os.environ per process.
+"""The process-wide settings store: one environment parse per process.
 
-Tests reset it through ``get_cached_settings.cache_clear()``; production never does.
+Production composition installs the real store; a test installs its article.
 """
 
 from __future__ import annotations
 
-from functools import cache
+from typing import Protocol
 
 from crawlutron.config.settings import CrawlerSettings
 
 
-@cache
+class SettingsProvider(Protocol):
+    """What ``get_cached_settings`` reads: a store that parses the environment on demand."""
+
+    def get(self) -> CrawlerSettings:
+        """Return settings for this process."""
+        ...
+
+
+class SettingsStore:
+    """The production article: one parse of the environment, memoized for the process."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self) -> None:
+        self._value: CrawlerSettings | None = None
+
+    def get(self) -> CrawlerSettings:
+        """Parse once; every later read returns the same settings object."""
+        if self._value is None:
+            self._value = CrawlerSettings.from_mapping()
+        return self._value
+
+
+_STORE: SettingsProvider = SettingsStore()
+
+
+def install_settings_store(store: SettingsProvider) -> None:
+    """Composition door: production installs ``SettingsStore``, a test its article."""
+    global _STORE
+    _STORE = store
+
+
 def get_cached_settings() -> CrawlerSettings:
-    """Return the settings for this process, parsing os.environ once."""
-    return CrawlerSettings.from_mapping()
+    """Return the settings for this process, as the installed store provides them."""
+    return _STORE.get()

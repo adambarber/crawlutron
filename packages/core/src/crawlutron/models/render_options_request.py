@@ -7,7 +7,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from crawlutron.models.numeric_knob import NumericInt
-from crawlutron.vocabulary.limits import MAX_HTTP_TIMEOUT_SECONDS, MAX_RETRIES
+from crawlutron.vocabulary import limits
 
 
 class RenderOptionsRequest(BaseModel):
@@ -21,7 +21,7 @@ class RenderOptionsRequest(BaseModel):
             ge=1,
             description=(
                 "Per-render navigation timeout in seconds; below 1 is refused and values "
-                f"above {MAX_HTTP_TIMEOUT_SECONDS} are clamped to it."
+                f"above {limits.MAX_HTTP_TIMEOUT_SECONDS} are clamped to it."
             ),
         ),
     ] = None
@@ -31,7 +31,7 @@ class RenderOptionsRequest(BaseModel):
             ge=0,
             description=(
                 "Maximum retries for a transient render failure; negative counts are "
-                f"refused and values above {MAX_RETRIES} are clamped to it."
+                f"refused and values above {limits.MAX_RETRIES} are clamped to it."
             ),
         ),
     ] = None

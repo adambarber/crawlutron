@@ -8,7 +8,6 @@ from __future__ import annotations
 import threading
 
 import crawlutron_extract
-from crawlutron.config.settings import CrawlerSettings
 from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync
 from crawlutron_extract import Extraction
 from crawlutron_extract.limits import ExtractLimits
@@ -19,7 +18,7 @@ _CAPPED_MARKDOWN = 4_321
 _CAPPED_PDF_CHARS = 987
 
 
-def _job(content: bytes, settings: CrawlerSettings | None = None) -> ExtractionJob:
+def _job(content: bytes) -> ExtractionJob:
     """One DOCX through the shared pipeline, in the shape both strategies build."""
     return ExtractionJob(
         content=content,
@@ -28,7 +27,6 @@ def _job(content: bytes, settings: CrawlerSettings | None = None) -> ExtractionJ
         final_url=None,
         default_method="office",
         markdown=True,
-        settings=settings,
     )
 
 

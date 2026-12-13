@@ -14,7 +14,6 @@ from collections.abc import (
     Awaitable,
     Callable,
 )
-from functools import partial
 from typing import TYPE_CHECKING
 
 from crawlutron.config.settings import CrawlerSettings
@@ -142,7 +141,7 @@ class BrowserRenderer:
         self._settings = settings
         # The default extractor is the document door bound to this render's own
         # settings, so a render honors the held deadline and admission ceiling.
-        self._pdf_text_extractor = pdf_text_extractor or partial(extract_document_text, settings=settings)
+        self._pdf_text_extractor = pdf_text_extractor or extract_document_text
         # The two renderer-owned predicates a test steers (page yield, PDF);
         # overridable collaborators, so a test substitutes behaviour, not internals.
         self._extract = extract or self.extract_with_challenge_wait

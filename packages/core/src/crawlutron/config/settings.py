@@ -33,6 +33,11 @@ from crawlutron.vocabulary.limits import (
 )
 
 
+def recognized_setting_keys() -> set[str]:
+    """The one conventional environment name each declared field reads."""
+    return {f"CRAWLUTRON_{item.name.upper()}" for item in fields(CrawlerSettings)}
+
+
 @dataclass(frozen=True)
 class CrawlerSettings:
     # Loopback by default: the service has no caller authentication, and a
@@ -105,8 +110,7 @@ class CrawlerSettings:
         if values is not None:
             # One conventional environment name per field: no alias table stands
             # between a field and the key an operator sets for it.
-            recognized = {f"CRAWLUTRON_{item.name.upper()}" for item in fields(cls)}
-            unknown = sorted(set(values) - recognized)
+            unknown = sorted(set(values) - recognized_setting_keys())
             if unknown:
                 raise ValueError("unknown setting keys: " + ", ".join(unknown))
         return cls(
@@ -279,7 +283,7 @@ def _parse_egress_proxy_url(raw: str) -> str:
 
 
 def _ops_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> OpsFields:
-    """The webhook cap, user agent, headless switch, and warmup URL list."""
+    """The user agent, headless switch, and warmup URL list."""
     raw_warmup = source.get("CRAWLUTRON_WARMUP_URLS", "")
     return {
         "user_agent": source.get("CRAWLUTRON_USER_AGENT", cls.user_agent).strip(),

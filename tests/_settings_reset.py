@@ -1,14 +1,27 @@
-"""The suite's seam onto the process-wide settings cache.
+"""The test article for the settings seam: a store that re-reads the environment.
 
-Production never resets the cache; a test that patches the environment calls
-``reset_settings_cache`` so the next read re-parses.
+The suite installs it per test and restores the production store afterwards.
 """
 
 from __future__ import annotations
 
-from crawlutron.config.settings_cache import get_cached_settings
+from crawlutron.config.settings import CrawlerSettings
+from crawlutron.config.settings_cache import SettingsStore, install_settings_store
+
+
+class EnvSettingsStore:
+    """Test article: parse the environment on every read, so nothing is carried over."""
+
+    def get(self) -> CrawlerSettings:
+        """Return settings parsed from the environment as it stands right now."""
+        return CrawlerSettings.from_mapping()
 
 
 def reset_settings_cache() -> None:
-    """Drop the cached instance so the next read re-parses the patched environment."""
-    get_cached_settings.cache_clear()
+    """Install a fresh environment-reading store for the current test."""
+    install_settings_store(EnvSettingsStore())
+
+
+def restore_production_store() -> None:
+    """Put the production article back, so a later import-time read sees the real store."""
+    install_settings_store(SettingsStore())

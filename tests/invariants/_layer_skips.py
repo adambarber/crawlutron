@@ -53,7 +53,6 @@ SKIP_SETTINGS = frozenset(
         "packages/core/src/crawlutron/search/providers_api.py",
         "packages/core/src/crawlutron/transport/browser.py",
         "packages/core/src/crawlutron/transport/browser_pool.py",
-        "packages/core/src/crawlutron/transport/content_pipeline.py",
         "packages/core/src/crawlutron/config/settings_cache.py",
         "packages/core/src/crawlutron/transport/http.py",
         "packages/core/src/crawlutron/transport/http_response.py",

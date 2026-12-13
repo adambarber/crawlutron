@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypedDict
 
 from crawlutron.admission.policy import discovery_flags
-from crawlutron.config.settings import CrawlerSettings
 from crawlutron.extraction.discovery import (
     PostFetchDiscovery,
     extract_post_fetch_discovery,
@@ -27,10 +26,10 @@ from crawlutron.transport.extraction_offload import (
     extract_off_loop_sync,
 )
 from crawlutron.vocabulary.limits import (
-    DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION,
     DEFAULT_EXTRACTION_DOC_TIMEOUT,
     DEFAULT_EXTRACTION_MAX_MARKDOWN,
     DEFAULT_EXTRACTION_PDF_PAGE_CHARS,
+    document_admission_ceiling,
 )
 from crawlutron_extract import Extraction
 from crawlutron_extract.limits import ExtractLimits
@@ -70,7 +69,7 @@ def _deadline() -> float:
 
 def _admission_ceiling() -> float:
     """The document slot-wait ceiling: a fixed fraction of the deadline."""
-    return DEFAULT_EXTRACTION_DOC_TIMEOUT * DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION
+    return document_admission_ceiling(DEFAULT_EXTRACTION_DOC_TIMEOUT)
 
 
 #: The content-type prefixes whose parse is the expensive document class.
@@ -100,7 +99,6 @@ class ExtractionJob:
     final_url: NormalizedUrl | None
     default_method: str
     markdown: bool
-    settings: CrawlerSettings | None = None
 
 
 async def run_extraction(
@@ -111,7 +109,6 @@ async def run_extraction(
     final_url: NormalizedUrl | None,
     default_method: str,
     markdown: bool,
-    settings: CrawlerSettings | None = None,
 ) -> ExtractedContent:
     """Run extraction once off the loop: a document awaits its slot, a body takes a thread."""
     job = ExtractionJob(
@@ -121,7 +118,6 @@ async def run_extraction(
         final_url=final_url,
         default_method=default_method,
         markdown=markdown,
-        settings=settings,
     )
     return await run_job(job)
 

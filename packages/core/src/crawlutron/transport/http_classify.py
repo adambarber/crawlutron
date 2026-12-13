@@ -64,7 +64,6 @@ def _extraction_job(
             else EXTRACTION_METHOD_HTTP_BODY
         ),
         markdown=policy_wants_markdown(ctx.policy),
-        settings=ctx.settings,
     )
 
 

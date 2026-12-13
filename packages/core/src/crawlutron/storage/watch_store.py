@@ -154,8 +154,8 @@ class WatchStore(CoordinationStore):
         return int(row[0])
 
     def sweep_batch_size(self) -> int:
-        """How many due watches one sweep pass may claim at most. Independent
-        operator knob, default 50, bounded >= 1; never derived from max_batch_size."""
+        """How many due watches one sweep pass may claim at most: an engine
+        constant, never derived from the operator's crawl batch size."""
         return WATCH_SWEEP_BATCH_SIZE
 
     def delete(self, watch_id: str) -> bool:

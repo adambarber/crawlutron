@@ -124,7 +124,7 @@ async def test_the_held_ceiling_reaches_the_async_admission_door(monkeypatch):
         return Extraction(text="ok", quality=Quality.MEDIUM)
 
     monkeypatch.setattr(content_pipeline, "extract_off_loop", _spy)
-    monkeypatch.setattr(content_pipeline, "DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION", 0.5)
+    monkeypatch.setattr(content_pipeline, "document_admission_ceiling", lambda d, _f=0.5: d * _f)
     await content_pipeline.run_extraction(
         content=b"%PDF-1.4 x",
         decoded="",
@@ -147,7 +147,7 @@ def test_the_held_ceiling_reaches_the_sync_admission_door(monkeypatch):
         return Extraction(text="ok", quality=Quality.MEDIUM)
 
     monkeypatch.setattr(content_pipeline, "extract_off_loop_sync", _spy)
-    monkeypatch.setattr(content_pipeline, "DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION", 0.5)
+    monkeypatch.setattr(content_pipeline, "document_admission_ceiling", lambda d, _f=0.5: d * _f)
     job = content_pipeline.ExtractionJob(
         content=b"%PDF-1.4 x",
         content_type="application/pdf",

@@ -65,7 +65,6 @@ def _deliver(payload: dict[str, object]) -> int | None:
 )
 def test_payload_peak_stays_bounded(monkeypatch, n_results, cap):
     """The payload is written in bounded chunks: no single write carries it whole."""
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", str(cap))
     payload = _payload(n_results)
     rendered = len(json.dumps(payload))
     sizes = _record_chunks(monkeypatch, payload)
@@ -81,8 +80,6 @@ def test_payload_peak_stays_bounded(monkeypatch, n_results, cap):
 
 def test_a_near_cap_payload_is_serialized_one_chunk_at_a_time(monkeypatch):
     """Kills the historical mutant: ``json.dumps`` materialising str and bytes at once."""
-    cap = 10_485_760
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", str(cap))
     payload = _payload(6000)
     sizes = _record_chunks(monkeypatch, payload)
     delivered = _deliver(payload)
@@ -94,9 +91,8 @@ def test_a_near_cap_payload_is_serialized_one_chunk_at_a_time(monkeypatch):
 
 def test_an_oversized_payload_stops_within_one_chunk_of_the_cap(monkeypatch):
     """Kills the mutant that builds the whole 53 MB str before comparing it to the cap."""
-    cap = 10_485_760
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", str(cap))
     payload = _payload(200_000)
+    cap = 10_485_760
     sizes = _record_chunks(monkeypatch, payload)
     assert _deliver(payload) is None, "an oversized payload must be refused"
     assert sum(sizes) > cap, "the serialiser never reached the cap"
@@ -105,7 +101,6 @@ def test_an_oversized_payload_stops_within_one_chunk_of_the_cap(monkeypatch):
 
 def test_the_payload_is_rendered_exactly_once(monkeypatch):
     """Kills the historical 3x mutant: one rendering of the caller's own object."""
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "10485760")
     payload = _payload(6000)
     rendered: list[object] = []
     real = webhooks.encode_json_bounded

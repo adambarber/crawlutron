@@ -71,7 +71,6 @@ async def _extract_browser_content(
     content: str | None,
     result: CrawlResult,
     policy: CrawlPolicy,
-    settings: CrawlerSettings | None = None,
 ) -> ExtractedContent:
     if not content:
         return ExtractedContent(
@@ -86,7 +85,6 @@ async def _extract_browser_content(
         final_url=result.final_url,
         default_method=_render_extraction_method(result),
         markdown=policy_wants_markdown(policy),
-        settings=settings,
     )
 
 
@@ -192,7 +190,7 @@ async def browser_strategy_result(
         _browser_job(request.normalized_url, _browser_options(request.policy), request.host_policy),
     )
     content = result.html if result.html else result.text
-    extracted = await _extract_browser_content(content, result, request.policy, settings)
+    extracted = await _extract_browser_content(content, result, request.policy)
     post_fetch = await _discover_browser_content(result, request.policy, request.host_policy)
     diagnostics = _browser_diagnostics(result, extracted, request.policy, request.host_policy, post_fetch)
     return _build_browser_result(

@@ -92,7 +92,7 @@ async def test_a_parked_submission_gives_up_at_the_callers_own_budget(monkeypatc
 
 async def test_the_acquire_ceiling_still_bounds_a_generous_deadline(monkeypatch, caplog):
     """A short ceiling binds even under a long caller budget, and names itself in the log."""
-    monkeypatch.setattr(offload_mod, "DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION", 0.02)
+    monkeypatch.setattr(offload_mod, "document_admission_ceiling", lambda d, _f=0.02: d * _f)
     refused = await _refused_at_the_callers_budget(monkeypatch, 5.0)
 
     assert refused.flags == [EXTRACTION_ADMISSION_FLAG]
@@ -127,7 +127,7 @@ async def test_a_parse_breach_and_an_admission_refusal_are_distinguishable(monke
 async def test_a_parked_submission_never_blocks_ambient_thread_work(monkeypatch):
     """A caller waiting for a slot occupies no thread: ambient work finishes first."""
     refuse_app_dns(monkeypatch)
-    monkeypatch.setattr(offload_mod, "DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION", 0.4)
+    monkeypatch.setattr(offload_mod, "document_admission_ceiling", lambda d, _f=0.4: d * _f)
     capacity = document_extraction_concurrency()
     order: list[str] = []
     entered: list[int] = []

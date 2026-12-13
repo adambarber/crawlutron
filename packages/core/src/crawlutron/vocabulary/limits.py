@@ -188,9 +188,16 @@ DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS: float = 5.0
 DEFAULT_EXTRACTION_DOC_TIMEOUT: float = 10.0
 DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION: Final[float] = 0.8
 
+
+def document_admission_ceiling(deadline: float) -> float:
+    """The document slot-wait ceiling: a fixed fraction of that document's deadline."""
+    return deadline * DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION
+
+
 # Largest markdown one document may contribute: a pathological file otherwise
 # sizes every link, content-hash and SQLite row downstream.
 DEFAULT_EXTRACTION_MAX_MARKDOWN: int = 5 * 1024 * 1024
+
 
 # Characters walked per PDF page on the tier-2 layout pass; the sibling of
 # DEFAULT_EXTRACTION_MAX_MARKDOWN for a format whose page count is already capped.

@@ -70,8 +70,8 @@ def purge_robots_cache() -> int:
 
 def parse_lastmod(lastmod: str | None) -> float | None:
     """Parse a sitemap <lastmod> (ISO-8601 or RFC-822) into epoch seconds.
-    A stamp beyond CRAWLUTRON_SITEMAP_LASTMOD_FUTURE_SKEW_SECONDS ahead is an
-    untrustworthy claim, parsing to None (never "fresher than now"); the seed fails open to re-fetch.
+    A stamp beyond the engine skew constant ahead is an untrustworthy claim,
+    parsing to None (never "fresher than now"); the seed fails open to re-fetch.
     """
     if not lastmod:
         return None

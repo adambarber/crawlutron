@@ -78,7 +78,7 @@ def _build_async_client(settings: CrawlerSettings | None = None) -> PooledClient
         timeout=Timeouts.defaults().as_httpx(),
         limits=httpx.Limits(
             max_connections=default_http_max_connections(),
-            max_keepalive_connections=default_http_keepalive(),
+            max_keepalive_connections=default_http_keepalive(default_http_max_connections()),
             keepalive_expiry=HTTP_KEEPALIVE_EXPIRY_SECONDS,
         ),
         headers={"User-Agent": DEFAULT_USER_AGENT},

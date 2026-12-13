@@ -400,3 +400,11 @@ async def test_provider_http_sends_the_logical_endpoint(monkeypatch):
     monkeypatch.setattr(providers_module, "get_async_http_client", lambda: client)
     await providers_module.provider_http("GET", "https://provider.test/search", timeout_seconds=5.0)
     assert seen == ["https://provider.test/search"], "provider fetch must stay logical"
+
+
+def test_the_shipped_search_limits_are_the_documented_values() -> None:
+    """Pins the clamp source: the clamp test monkeypatches it, so a silent retune
+    of the shipped surface would otherwise move every consumer together."""
+    from crawlutron.vocabulary.limits import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT
+
+    assert (DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT) == (5, 20)

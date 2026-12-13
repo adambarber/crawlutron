@@ -150,12 +150,10 @@ class TestWebhookDeliveryStaysLogical:
 def test_webhook_size_cap_is_an_engine_constant_not_a_knob(monkeypatch):
     """The 10 MiB body cap is engine sizing: no env value can move it."""
     from crawlutron.service import webhooks
-    from crawlutron.vocabulary.limits import MAX_WEBHOOK_BODY_BYTES
 
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "1")
-    assert webhooks.max_webhook_size() == MAX_WEBHOOK_BODY_BYTES, (
-        "an env value moved an engine-sizing constant"
-    )
+    # The literal the docstring states, so retuning the constant is visible here.
+    assert webhooks.max_webhook_size() == 10 * 1024 * 1024, "a webhook body cap moved"
     with pytest.raises(ValueError, match="unknown setting"):
         CrawlerSettings.from_mapping({"CRAWLUTRON_MAX_WEBHOOK_SIZE": "1"})
 

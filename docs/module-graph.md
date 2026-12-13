@@ -49,7 +49,6 @@ graph LR
     admission_render_options --> vocabulary_limits
     config_env --> runtime_process_state
     config_pool_sizing --> runtime_pressure_sizing
-    config_pool_sizing --> runtime_resource_budget
     config_pool_sizing --> sensing_pressure_memory
     config_settings --> config_env
     config_settings --> config_settings_retention
@@ -276,6 +275,7 @@ graph LR
     models_rotated_key --> pydantic
     models_search_capabilities --> pydantic
     models_search_request --> models_numeric_knob
+    models_search_request --> vocabulary_limits
     models_search_request --> pydantic
     models_search_response --> models_search_result_item
     models_search_response --> pydantic
@@ -1122,7 +1122,6 @@ graph LR
     transport_content_cache_key --> vocabulary_limits
     transport_content_cache_key --> normalized_url
     transport_content_pipeline --> admission_policy
-    transport_content_pipeline --> config_settings
     transport_content_pipeline --> extraction_discovery
     transport_content_pipeline --> models_classification_evidence
     transport_content_pipeline --> models_discovered_link

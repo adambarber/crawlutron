@@ -263,7 +263,7 @@ class SearchRequest(BaseModel):
             ge=1,
             le=100,
             description="Maximum results to return; the server clamps this to its "
-            "engine ceiling of twenty (drift-guarded against the server model).",
+            "own engine ceiling (the server constant governs the number).",
         ),
     ] = None
 

@@ -18,8 +18,8 @@ from crawlutron.runtime import process_state
 from crawlutron.runtime.pool import ThreadPool, bounded_executor
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.vocabulary.limits import (
-    DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION,
     DEFAULT_EXTRACTION_DOC_TIMEOUT,
+    document_admission_ceiling,
 )
 from crawlutron_extract import DEFAULT_LIMITS, Extraction, Quality
 from crawlutron_extract.limits import ExtractLimits
@@ -212,7 +212,7 @@ def _admission_ceiling(explicit: float | None = None) -> float:
     """The bound on waiting for a document slot; non-positive never queues."""
     if explicit is not None:
         return float(explicit)
-    return DEFAULT_EXTRACTION_DOC_TIMEOUT * DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION
+    return document_admission_ceiling(DEFAULT_EXTRACTION_DOC_TIMEOUT)
 
 
 def _admission_allowance(expires: float, ceiling: float | None = None) -> float:

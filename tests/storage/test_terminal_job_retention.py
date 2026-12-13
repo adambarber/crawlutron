@@ -134,7 +134,7 @@ def test_the_operator_knob_sets_the_retention_window() -> None:
 
 def test_the_derived_default_applies_when_no_retention_is_given(tmp_path):
     """Unset retention is the declared default -- one window with the tombstone grace."""
-    assert CrawlerSettings.from_mapping({}).retention_seconds == DEFAULT_RETENTION_SECONDS
+    assert CrawlerSettings.from_mapping({}).retention_seconds == 86_400, "the 24h default moved"
     job_store, result_store = stores(tmp_path)
     try:
         job = _job(job_store, JobStatus.COMPLETED)
