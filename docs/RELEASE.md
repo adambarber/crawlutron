@@ -99,6 +99,43 @@ renders one page inside it, which is the amd64 proof a pull request can run. A p
 The same probe is runnable locally: `uv build --all-packages --out-dir dist` then
 `.venv/bin/python scripts/check_packaging.py`.
 
+## What the runtime image carries
+
+The image ships exactly one browser build, for the platform the image runs: the
+browser stage exports BuildKit's `TARGETARCH` as `CRAWLUTRON_BROWSER_ARCH`, each
+published platform has its own hashed asset, and the installer refuses an
+architecture it holds no asset for. It also refuses to ship a browser it
+installed for the other platform: a build that shares one cache mount with a
+sibling platform downloads over it, so the installer removes every cached build
+that is not the target's before it fetches.
+
+The bundle keeps only the font groups a linux identity reads (`L`, `LM`, `LMW`,
+`LW`, and the shared `Inter` and `Metropolis` families). The macOS and Windows
+groups are faces that `browser_kwargs` never asks for; they are the bulk of the
+bundle.
+
+Compressed size is the sum of the image manifest's layer sizes, read back from a
+registry after `docker buildx build --target runtime -t <tag> -f
+apps/service/Dockerfile .` and a push to a local registry:
+
+| Bundle | Compressed |
+|---|---|
+| every font group the release asset carries | 1.589 GB |
+| linux groups only, one build for the image's platform | 0.789 GB |
+
+Both figures are arm64 builds of this tree; the only difference between them is
+the group removal above.
+
+The render proof runs at pull-request time (`packaging.yml` renders one page in
+the built image) and again before a release pushes it (`scripts/release/image.py`).
+The probe reports what the bundle actually carries, and refuses a bundle whose
+groups are not exactly linux's:
+
+    browser-render-ok (792 linux font face(s) in groups and shared families, runtime fontconfig present)
+
+The marker prints only after a page renders, so a browser that cannot launch
+never reads as a pass.
+
 ## One-time PyPI setup (owner)
 
 Publishing authenticates with **Trusted Publishing**: no PyPI API token is
