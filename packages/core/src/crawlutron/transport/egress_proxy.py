@@ -127,11 +127,10 @@ async def _client_to_origin(reader: _Reader, upstream_writer: _Writer) -> None:
             upstream_writer.write(data)
             await asyncio.wait_for(upstream_writer.drain(), _DRAIN_TIMEOUT)
     except TimeoutError:
-        # The lifetime elapsed: this half is finished, quietly (no traceback).
         return
     finally:
-        # Client write-EOF means no more request bytes: half-close the origin's
-        # write side. The client-facing writer stays open -- it may still read.
+        # Client write-EOF means no more request bytes: half-close the origin's write side.
+        # The client-facing writer stays open -- it may still read.
         if upstream_writer.can_write_eof():
             upstream_writer.write_eof()
         else:
@@ -146,11 +145,7 @@ async def _origin_to_client(
     deadline = time.monotonic() + TUNNEL_LIFETIME
     try:
         while time.monotonic() < deadline:
-            try:
-                data = await asyncio.wait_for(upstream_reader.read(65536), deadline - time.monotonic())
-            except TimeoutError:
-                # The lifetime elapsed: this half is finished, quietly (no traceback).
-                return
+            data = await asyncio.wait_for(upstream_reader.read(65536), deadline - time.monotonic())
             if not data:
                 break
             if pending is not None:
@@ -187,20 +182,28 @@ async def _relay(
     upstream_writer: _Writer,
     *,
     strip_refusal: bool = False,
-    writers: list[_Writer] | None = None,
+    writers: list[_Writer],
 ) -> None:
-    """Copy bytes both ways under a finite lifetime; no tunnel outlives its owner."""
-    if writers is not None:
-        writers.extend((writer, upstream_writer))
-    outcomes = await asyncio.gather(
-        _client_to_origin(reader, upstream_writer),
-        _origin_to_client(upstream_reader, writer, upstream_writer, strip_refusal=strip_refusal),
-        return_exceptions=True,
-    )
+    """Copy bytes both ways under one finite lifetime; an overrun aborts both sockets."""
+    writers.extend((writer, upstream_writer))
+    try:
+        outcomes = await asyncio.wait_for(
+            asyncio.gather(
+                _client_to_origin(reader, upstream_writer),
+                _origin_to_client(upstream_reader, writer, upstream_writer, strip_refusal=strip_refusal),
+                return_exceptions=True,
+            ),
+            TUNNEL_LIFETIME,
+        )
+    except TimeoutError:
+        # The relay ceiling: a half stalled in a write or drain ends here, quietly.
+        for owned in writers:
+            if owned.transport is not None:
+                owned.transport.abort()
+        return
     for outcome in outcomes:
         if isinstance(outcome, BaseException):
-            # A tunnel half that died is a fault worth a log line, not a silent
-            # gather(return_exceptions=True) result thrown away (#1777).
+            # A dead half is a fault worth a log line, never a discarded result (#1777).
             _LOGGER.warning("egress tunnel half ended with %r", outcome)
 
 

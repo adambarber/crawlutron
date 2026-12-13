@@ -56,6 +56,53 @@ def _dial_to(port: int, writers: list[asyncio.StreamWriter] | None = None) -> Di
 
 
 @asynccontextmanager
+async def _silent_origin(seen: list[asyncio.StreamWriter]) -> AsyncGenerator[int]:
+    """An origin that reads the request to EOF, then neither answers nor closes."""
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        seen.append(writer)
+        try:
+            await reader.read()
+            await asyncio.Event().wait()
+        except (TimeoutError, OSError):
+            return
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        server.close()
+        for writer in seen:
+            if writer.transport is not None:
+                writer.transport.abort()
+        await asyncio.wait_for(server.wait_closed(), 5.0)
+
+
+@asynccontextmanager
+async def _nonstop_origin(accepted: list[asyncio.StreamWriter]) -> AsyncGenerator[int]:
+    """An origin that never stops pushing, so a client that stops reading blocks the relay."""
+
+    async def handle(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        accepted.append(writer)
+        try:
+            while True:
+                writer.write(b"y" * 65_536)
+                await writer.drain()
+        except (TimeoutError, OSError):
+            return
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        server.close()
+        for writer in accepted:
+            if writer.transport is not None:
+                writer.transport.abort()
+        await asyncio.wait_for(server.wait_closed(), 5.0)
+
+
+@asynccontextmanager
 async def _proxy(dial: Dial) -> AsyncGenerator[ProxyServer]:
     """A loopback proxy whose close is the test's sole ownership door."""
     server = await serve_proxy(policy=UNRESTRICTED_HOST_POLICY, dial=dial, register=False)
@@ -96,6 +143,14 @@ async def _proxy_logs() -> AsyncGenerator[list[logging.LogRecord]]:
 def _logged(records: list[logging.LogRecord], text: str) -> bool:
     """Whether any captured record's message carries ``text``."""
     return any(text in record.getMessage() for record in records)
+
+
+async def _client_tail(reader: asyncio.StreamReader) -> bytes:
+    """What a client can still read once the proxy is done; a reset is an empty tail."""
+    try:
+        return await asyncio.wait_for(reader.read(), 5.0)
+    except OSError:
+        return b""
 
 
 @pytest.mark.parametrize("phase", _PHASES)
@@ -284,11 +339,7 @@ async def test_a_tunnel_that_outlives_the_lifetime_ends_quietly(monkeypatch: pyt
                     await await_until(
                         lambda: server.active_handlers == 0, "the lifetime to release both halves"
                     )
-                    try:
-                        tail = await asyncio.wait_for(reader.read(), 5.0)
-                    except OSError:
-                        tail = b""
-                    assert tail == b"", "the client socket outlived the lifetime"
+                    assert await _client_tail(reader) == b"", "the client socket outlived the lifetime"
                 finally:
                     writer.close()
     assert not _logged(records, "Unhandled exception"), "an expiry must not surface as a handler crash"
@@ -300,6 +351,69 @@ async def _reset(writer: asyncio.StreamWriter) -> None:
     sock = writer.get_extra_info("socket")
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
     writer.transport.abort()
+
+
+# Past the 0.25 s lifetime, far below the 30 s drain the ceiling-less mutant waits out.
+_RELEASE_GUARD = 10.0
+
+
+async def test_a_client_that_never_reads_cannot_pin_the_tunnel_past_its_lifetime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills mutants: the relay ceiling deleted (the client drain pins the tunnel past
+    the guard) and the ceiling re-raising (an unhandled handler traceback)."""
+    monkeypatch.setattr(egress_mod, "TUNNEL_LIFETIME", 0.25)
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    accepted: list[asyncio.StreamWriter] = []
+    proxied: list[asyncio.StreamWriter] = []
+    async with _proxy_logs() as records:
+        async with _nonstop_origin(accepted) as origin_port:
+            async with _proxy(_dial_to(origin_port, proxied)) as server:
+                reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
+                try:
+                    writer.write(CONNECT)
+                    await writer.drain()
+                    assert (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)).startswith(
+                        b"HTTP/1.1 200"
+                    )
+                    # The client stops reading here: only the lifetime can release the relay.
+                    await await_until(lambda: bool(accepted), "the origin to accept the tunnel")
+                    await await_until(
+                        lambda: server.active_handlers == 0,
+                        "the lifetime to release the relay",
+                        guard=_RELEASE_GUARD,
+                    )
+                    assert proxied[0].is_closing(), "the origin socket survived the lifetime"
+                finally:
+                    writer.close()
+    assert not _logged(records, "Unhandled exception"), "an expiry must not surface as a handler crash"
+
+
+async def test_a_silent_origin_after_the_request_eof_still_expires_quietly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills mutants: the relay ceiling deleted (the idle half's own expiry logs as a
+    tunnel fault) and the ceiling re-raising (an unhandled handler traceback)."""
+    monkeypatch.setattr(egress_mod, "TUNNEL_LIFETIME", 0.25)
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    seen: list[asyncio.StreamWriter] = []
+    async with _proxy_logs() as records:
+        async with _silent_origin(seen) as origin_port:
+            async with _proxy(_dial_to(origin_port)) as server:
+                reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
+                try:
+                    writer.write(CONNECT)
+                    await writer.drain()
+                    assert (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)).startswith(
+                        b"HTTP/1.1 200"
+                    )
+                    await await_until(
+                        lambda: server.active_handlers == 0, "the lifetime to release both halves"
+                    )
+                finally:
+                    writer.close()
+    assert not _logged(records, "egress tunnel half ended"), "an expiry is not a tunnel fault"
+    assert not _logged(records, "Unhandled exception"), "an expiry must not surface as a handler crash"
 
 
 async def test_a_client_reset_before_the_header_block_is_not_a_fault() -> None:
