@@ -20,7 +20,7 @@ from tests._labels_fixtures import ALIASES, derive, manifest, plan, refuse
 
 
 def test_the_shipped_manifest_is_the_whole_live_vocabulary() -> None:
-    """Kills a mutant shipping a manifest narrower than the labels the repo carries."""
+    """Every label the repo carries is in the allow-list, and every label other tools own is protected."""
     config = load_config()
     must_exist = {
         "autorelease: pending",
@@ -43,7 +43,7 @@ def test_the_shipped_manifest_is_the_whole_live_vocabulary() -> None:
 
 @pytest.mark.parametrize("field", sorted(families(load_config())))
 def test_the_shipped_manifest_tags_every_structured_heading(field: str) -> None:
-    """Kills a mutant keying a family on a heading the issue body never emits."""
+    """Kills a mutant whose inline pattern omits a declared family, so no heading for it can tag."""
     config = load_config()
     prefix, values, _synonyms, _single = families(config)[field]
     value = sorted(values)[0]
@@ -142,10 +142,10 @@ def test_a_sync_refuses_while_an_alias_still_has_carriers(tmp_path: Path) -> Non
 
 
 def test_a_sync_never_deletes_a_protected_label(tmp_path: Path) -> None:
-    """Kills a mutant deleting `autorelease: pending`, `milestone:*` or `dependencies`."""
+    """Kills a mutant deleting `autorelease:*` (a duplicate release PR) or an unused `milestone:*`."""
     repo = {
-        "autorelease: pending": ("ededed", ""),
-        "milestone:M1 Security & isolation": ("1D76DB", ""),
+        "autorelease: blocked": ("ededed", ""),
+        "milestone:M9 Unlisted": ("1D76DB", ""),
         "dependencies": ("0366d6", ""),
         "stray-label": ("ffffff", ""),
     }
@@ -209,6 +209,21 @@ REFUSALS: list[tuple[str, dict[str, object], str]] = [
     ("an alias of a canonical label", {"aliases": {"severity:low": "kind:defect"}}, "is canonical too"),
     ("a marker outside the allow-list", {"marker": "managed:nobody"}, "so a sync would delete it"),
     (
+        "an inline pattern with a hand-typed alternation",
+        {"inline": r"(?P<field>kind|area|severity)\s*:\s*(?P<value>[a-z-]+)"},
+        "does not name {fields}",
+    ),
+    (
+        "an inline pattern the engine rejects",
+        {"inline": r"(?P<field>{fields}"},
+        "inline is not a valid regex",
+    ),
+    (
+        "a title scope mapping to an unowned label",
+        {"title": {"pattern": "^x", "types": {}, "scopes": {"admit": "area:nope"}}},
+        "which the allow-list does not name",
+    ),
+    (
         "a protected name that is not a list",
         {"protect": {"names": "dependencies", "prefixes": []}},
         "is not a list",
@@ -223,7 +238,20 @@ def test_a_manifest_that_could_not_be_applied_safely_is_refused(
     """Kills a mutant that drops one validation, letting an unsafe manifest load."""
     with pytest.raises(Refusal, match=re.escape(message)):
         refuse(tmp_path, **overrides)
-    assert case, "the parameter id names the offending document"
+
+
+def test_a_manifest_that_cannot_be_parsed_is_refused(tmp_path: Path) -> None:
+    """Kills a mutant letting a YAML error escape as a traceback instead of `refused:`."""
+    path = tmp_path / "labels.yml"
+    path.write_text("labels: [unclosed", encoding="utf-8")
+    with pytest.raises(Refusal, match="could not be read"):
+        load_config(path)
+
+
+def test_a_missing_manifest_is_refused(tmp_path: Path) -> None:
+    """Kills a mutant letting an unreadable path escape as an OSError traceback."""
+    with pytest.raises(Refusal, match="could not be read"):
+        load_config(tmp_path / "absent.yml")
 
 
 def test_a_label_quoted_in_backticks_is_a_mention_not_a_declaration(tmp_path: Path) -> None:

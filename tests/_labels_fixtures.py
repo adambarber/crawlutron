@@ -38,13 +38,14 @@ def document(**overrides: object) -> dict[str, object]:
         "protect": {"names": ["dependencies"], "prefixes": ["autorelease:", "milestone:"]},
         "fields": {
             "kind": {"prefix": "kind:", "synonyms": {}},
+            "area": {"prefix": "area:", "synonyms": {}},
             "severity": {"prefix": "severity:", "single": True, "synonyms": {"moderate": "medium"}},
         },
-        "inline": r"(?<![a-z])(?P<field>kind|area|severity)\s*:\s*(?P<value>[a-z][a-z-]*)(?![a-z0-9])",
+        "inline": r"(?<![a-z])(?P<field>{fields})\s*:\s*(?P<value>[a-z][a-z-]*)(?![a-z0-9])",
         "title": {
             "pattern": r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?!?:",
             "types": {"fix": "kind:defect"},
-            "scopes": {"transport": "transport"},
+            "scopes": {"transport": "area:transport"},
         },
         "aliases": {},
         "labels": LABELS,
@@ -104,11 +105,23 @@ class Stub:
         verbs = {"edit", "create", "delete"}
         return [argv for argv in self.calls if len(argv) > 1 and argv[1] in verbs]
 
+    def _every_issue(self) -> list[object]:
+        """Every issue entry the stub holds, whether through `pages` or `issues`."""
+        if self.pages is None:
+            return list(self.issues)
+        if not isinstance(self.pages, list):
+            return []
+        return [entry for page in self.pages if isinstance(page, list) for entry in page]
+
     def __call__(self, argv: Sequence[str]) -> str:
         self.calls.append(list(argv))
         if self.failures:
             raise GhError(self.failures.pop(0))
-        if argv[0] == "issue":
+        if argv[0] == "issue" and argv[1] == "view":
+            wanted = int(argv[2])
+            for payload in self._every_issue():
+                if isinstance(payload, dict) and payload.get("number") == wanted:
+                    return json.dumps(payload)
             return json.dumps(self.issues[0])
         if argv[0] == "api":
             if self.pages is not None:

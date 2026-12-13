@@ -11,6 +11,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 
@@ -18,6 +19,7 @@ from scripts.labels_manifest import (
     Manifest,
     Refusal,
     alias_carriers,
+    aliases,
     load_config,
     plan_issue,
     specs,
@@ -26,7 +28,17 @@ from scripts.labels_manifest import (
 
 Runner = Callable[[Sequence[str]], str]
 _RETRIES = 3
-_TRANSIENT = ("rate limit", "502", "503", "504", "timed out", "connection reset")
+_BACKOFF_SECONDS = 0.2
+_TRANSIENT = (
+    "rate limit",
+    "timed out",
+    "connection reset",
+    "HTTP 50",
+    "status 50",
+    "502 Bad Gateway",
+    "503 Service",
+    "504 Gateway",
+)
 
 #: A `gh` call that failed in a way the tool must report rather than retry.
 GhError = RuntimeError
@@ -36,7 +48,12 @@ def _label_names(raw: object) -> frozenset[str]:
     """The names of the label objects in a `--json labels` payload."""
     if not isinstance(raw, list):
         raise Refusal("the issue's label payload is not a list; a removal decision cannot be trusted")
-    return frozenset(str(entry["name"]) for entry in raw if isinstance(entry, dict) and "name" in entry)
+    names: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            raise Refusal("an issue label entry is not an object with a name")
+        names.add(entry["name"])
+    return frozenset(names)
 
 
 def _issue(payload: object) -> tuple[int, str, str, frozenset[str]]:
@@ -56,7 +73,12 @@ def _gh(argv: Sequence[str]) -> str:
     executable = shutil.which("gh")
     if executable is None:
         raise Refusal("gh is not installed; the tagger reads and writes through it")
-    completed = subprocess.run([executable, *argv], capture_output=True, text=True, check=False, timeout=120)
+    try:
+        completed = subprocess.run(
+            [executable, *argv], capture_output=True, text=True, check=False, timeout=120
+        )
+    except subprocess.TimeoutExpired as error:
+        raise GhError(f"gh timed out after 120s: {error}") from error
     if completed.returncode != 0:
         raise GhError((completed.stderr or completed.stdout or "gh failed").strip())
     return completed.stdout
@@ -65,13 +87,15 @@ def _gh(argv: Sequence[str]) -> str:
 def _call(runner: Runner, argv: Sequence[str]) -> str:
     """Run a call, retrying only a transient failure and never a refusal."""
     last = ""
-    for _attempt in range(_RETRIES):
+    for attempt in range(_RETRIES):
         try:
             return runner(argv)
         except GhError as error:
             last = str(error)
             if not any(marker in last for marker in _TRANSIENT):
                 raise
+            if attempt + 1 < _RETRIES:
+                time.sleep(_BACKOFF_SECONDS * (attempt + 1))
     raise GhError(f"gave up after {_RETRIES} attempts: {last}")
 
 
@@ -167,11 +191,13 @@ def _sync_step(dry_run: bool, runner: Runner, argv: Sequence[str]) -> None:
         _call(runner, argv)
 
 
-def _sync_repo(manifest: Manifest, dry_run: bool, runner: Runner) -> int:
+def _sync_repo(manifest: Manifest, dry_run: bool, runner: Runner, confirmed: bool) -> int:
     """Reconcile the repository's label objects with the allow-list."""
     repo = _repo_labels(runner)
-    carriers = alias_carriers(manifest, [labels for *_rest, labels in _fetch_issues(runner)])
-    create, update, delete = sync_plan(repo, manifest, carriers)
+    carried = [labels for *_rest, labels in _fetch_issues(runner)] if aliases(manifest) else []
+    create, update, delete = sync_plan(repo, manifest, alias_carriers(manifest, carried))
+    if delete and not (dry_run or confirmed):
+        raise Refusal(f"{len(delete)} labels would be deleted: {sorted(delete)}; rerun with --yes")
     for verb, names in (("create", create), ("edit", update)):
         for name in sorted(names):
             color, description = specs(manifest)[name]
@@ -183,12 +209,14 @@ def _sync_repo(manifest: Manifest, dry_run: bool, runner: Runner) -> int:
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    """The three modes, each with a dry run that writes nothing."""
+    """Exactly one mode, each with a dry run that writes nothing."""
     parser = argparse.ArgumentParser(prog="labels", description="Tag crawlutron issues from one manifest.")
-    parser.add_argument("--issue", type=int, metavar="N", help="tag one issue by number")
-    parser.add_argument("--all", action="store_true", help="diff every issue against the vocabulary")
-    parser.add_argument("--sync-repo", action="store_true", help="reconcile the repo's label objects")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--issue", type=int, metavar="N", help="tag one issue by number")
+    mode.add_argument("--all", action="store_true", help="diff every issue against the vocabulary")
+    mode.add_argument("--sync-repo", action="store_true", help="reconcile the repo's label objects")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and write nothing")
+    parser.add_argument("--yes", action="store_true", help="confirm the label deletions a sync would make")
     return parser.parse_args(argv)
 
 
@@ -196,7 +224,7 @@ def _dispatch(args: argparse.Namespace, runner: Runner) -> int:
     """Route one parsed invocation to its mode."""
     manifest = load_config()
     if args.sync_repo:
-        return _sync_repo(manifest, args.dry_run, runner)
+        return _sync_repo(manifest, args.dry_run, runner, args.yes)
     if args.issue is not None:
         argv = ["issue", "view", str(args.issue), "--json", "number,title,body,labels"]
         number, title, body, labels = _issue(json.loads(_call(runner, argv)))

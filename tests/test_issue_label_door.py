@@ -34,18 +34,25 @@ def test_a_census_writes_the_plan_it_printed() -> None:
 
 def test_the_census_excludes_pull_requests() -> None:
     """Kills a mutant that tags a pull request, which the issue listing also returns."""
-    issues = [{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}]
-    stub = Stub(issues=issues)
+    issue = {"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}
+    pull = {
+        "number": 99,
+        "title": "fix(admit): a chunk",
+        "body": "",
+        "labels": [],
+        "pull_request": {"url": "x"},
+    }
+    stub = Stub(pages=[[issue, pull]])
     assert main(["--all"], runner=stub) == 0
-    assert all(argv[2] != "99" for argv in stub.writes), "the PR entry never reaches an edit"
+    assert [argv[2] for argv in stub.writes] == ["7"], "the PR entry never reaches an edit"
 
 
 def test_one_issue_is_tagged_by_number() -> None:
     """Kills a mutant that ignores `--issue` and runs the whole census instead."""
-    stub = Stub(issues=[{"number": 7, "title": "fix(transport): a chunk", "body": "", "labels": []}])
+    stub = Stub(issues=[{"number": 7, "title": "fix(admit): a chunk", "body": "", "labels": []}])
     assert main(["--issue", "7"], runner=stub) == 0
     assert ["issue", "view", "7", "--json", "number,title,body,labels"] in stub.calls
-    assert ["issue", "edit", "7", "--add-label", "area:transport,kind:defect,managed:tagger"] in stub.calls
+    assert ["issue", "edit", "7", "--add-label", "area:admission,kind:defect,managed:tagger"] in stub.calls
 
 
 def test_a_canonical_issue_writes_nothing() -> None:
@@ -86,7 +93,7 @@ def test_the_sync_creates_updates_and_deletes() -> None:
             {"name": "stray-label", "color": "ffffff", "description": ""},
         ]
     )
-    assert main(["--sync-repo"], runner=stub) == 1
+    assert main(["--sync-repo", "--yes"], runner=stub) == 1
     assert any(argv[:3] == ["label", "create", "managed:tagger"] for argv in stub.calls)
     assert ["label", "delete", "stray-label", "--yes"] in stub.calls
     assert any(argv[:2] == ["label", "edit"] and argv[2] == "kind:defect" for argv in stub.calls)
@@ -116,6 +123,34 @@ def test_a_census_gives_up_after_the_retries() -> None:
     assert len(stub.calls) == 3, "three attempts, then the failure is reported"
 
 
+def test_a_status_code_inside_a_sentence_is_not_transient() -> None:
+    """Kills a mutant matching a bare `503` in prose, retrying a refusal three times."""
+    stub = Stub(failures=["could not find issue 503"])
+    assert main(["--issue", "7"], runner=stub) == 2
+    assert len(stub.calls) == 1, "only a status token or a known phrase is retried"
+
+
+def test_no_mode_is_a_usage_error() -> None:
+    """Kills a mutant whose bare invocation falls through to a repository-wide write."""
+    with pytest.raises(SystemExit) as caught:
+        main([], runner=Stub())
+    assert caught.value.code == 2
+
+
+def test_two_modes_are_a_usage_error() -> None:
+    """Kills a mutant that silently prefers the sync when `--issue` is also given."""
+    with pytest.raises(SystemExit) as caught:
+        main(["--issue", "7", "--sync-repo"], runner=Stub())
+    assert caught.value.code == 2
+
+
+def test_a_sync_that_would_delete_refuses_without_confirmation() -> None:
+    """Kills a mutant that deletes a repo label on a run nobody confirmed."""
+    stub = Stub(labels=[{"name": "stray-label", "color": "ffffff", "description": ""}])
+    assert main(["--sync-repo"], runner=stub) == 2
+    assert stub.writes == [], "an unconfirmed sync writes nothing"
+
+
 def test_an_issue_payload_that_is_not_an_object_is_refused() -> None:
     """Kills a mutant that reads a list as an issue and tags a number it invented."""
     stub = Stub(issues=[["not", "an", "object"]])
@@ -140,8 +175,8 @@ def test_a_label_listing_that_is_not_a_list_is_refused() -> None:
 
 
 def test_a_label_payload_that_is_not_a_list_is_refused() -> None:
-    """Kills a mutant that reads a malformed label payload as 'carries nothing'."""
-    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": "oops"}])
+    """Kills a mutant that iterates a scalar payload, crashing instead of refusing."""
+    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": 5}])
     assert main(["--issue", "7"], runner=stub) == 2
     assert stub.writes == []
 
@@ -236,3 +271,22 @@ def test_the_module_entry_point_runs_main(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(SystemExit) as caught:
         runpy.run_path(module, run_name="__main__")
     assert caught.value.code == 0
+
+
+def test_the_gh_door_reports_a_timeout_as_a_retryable_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills a mutant letting `TimeoutExpired` escape as a traceback the workflow cannot retry."""
+    monkeypatch.setattr("scripts.labels.shutil.which", lambda name: "/usr/bin/gh")
+
+    def hang(argv: list[str], **kwargs: object) -> object:
+        raise subprocess.TimeoutExpired(argv[0], 120)
+
+    monkeypatch.setattr("scripts.labels.subprocess.run", hang)
+    with pytest.raises(GhError, match="timed out"):
+        _gh(["api", "x"])
+
+
+def test_a_label_entry_that_is_not_named_is_refused() -> None:
+    """Kills a mutant that reads a nameless label entry as a label the issue carries."""
+    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "labels": [{"color": "ededed"}]}])
+    assert main(["--issue", "7"], runner=stub) == 2
+    assert stub.writes == []

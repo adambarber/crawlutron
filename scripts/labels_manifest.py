@@ -18,7 +18,7 @@ from scripts.walk_primitives import read_file_text
 from utils.paths import REPO_ROOT
 
 MANIFEST = REPO_ROOT / ".github" / "labels.yml"
-_TAIL = re.compile(r"\s*,\s*(?P<value>[a-z][a-z-]*)")
+_TAIL = re.compile(r"\s*,\s*(?P<value>[a-z][a-z-]*)", re.IGNORECASE)
 _FENCED = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE = re.compile(r"`[^`\n]*`")
 
@@ -93,11 +93,21 @@ def _load_aliases(raw: object, allow: frozenset[str]) -> dict[str, str]:
 
 def _compile_inline(template: str, families: Mapping[str, Family]) -> re.Pattern[str]:
     """The field regex, its field alternation derived from the family names."""
-    return re.compile(template.replace("{fields}", "|".join(sorted(families))), re.IGNORECASE)
+    if "{fields}" not in template:
+        raise Refusal("inline does not name {fields}: a hand-typed alternation cannot match the families")
+    return _compiled(template.replace("{fields}", "|".join(sorted(families))), "inline")
+
+
+def _compiled(pattern: str, where: str) -> re.Pattern[str]:
+    """Compile a manifest-supplied pattern, refusing one the engine rejects."""
+    try:
+        return re.compile(pattern, re.IGNORECASE)
+    except re.error as error:
+        raise Refusal(f"{where} is not a valid regex: {error}") from error
 
 
 def _load_title(raw: object, allow: frozenset[str]) -> TitleRule:
-    """The title door, refusing a type that maps to a label nobody owns."""
+    """The title door, refusing a type or scope that maps to a label nobody owns."""
     item = _mapping(raw, "title")
     types = {key: _text(value, "type") for key, value in _mapping(item.get("types"), "title.types").items()}
     for token, label in types.items():
@@ -106,12 +116,19 @@ def _load_title(raw: object, allow: frozenset[str]) -> TitleRule:
     scopes = {
         key: _text(value, "scope") for key, value in _mapping(item.get("scopes"), "title.scopes").items()
     }
-    return (re.compile(_text(item.get("pattern"), "title.pattern")), types, scopes)
+    for token, label in scopes.items():
+        if label not in allow:
+            raise Refusal(f"title.scopes.{token} maps to {label!r}, which the allow-list does not name")
+    return (_compiled(_text(item.get("pattern"), "title.pattern"), "title.pattern"), types, scopes)
 
 
 def load_config(path: Path = MANIFEST) -> Manifest:
     """Load the manifest, refusing a source that could not be applied safely."""
-    raw = _mapping(yaml.safe_load(read_file_text(path)), str(path))
+    try:
+        document = yaml.safe_load(read_file_text(path))
+    except (OSError, yaml.YAMLError) as error:
+        raise Refusal(f"{path} could not be read: {error}") from error
+    raw = _mapping(document, str(path))
     labels = _mapping(raw.get("labels"), "labels")
     allow = frozenset(labels)
     specs: dict[str, tuple[str, str]] = {}
@@ -227,8 +244,8 @@ def _scope_labels(raw: str, manifest: Manifest, unknown: list[str]) -> set[str]:
     for token in (part.strip() for part in raw.split(",")):
         if not token:
             continue
-        label = f"area:{scopes.get(token, token)}"
-        if label not in allow(manifest):
+        label = scopes.get(token)
+        if label is None:
             unknown.append(f"scope {token}")
             continue
         found.add(label)

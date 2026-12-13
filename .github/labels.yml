@@ -20,11 +20,11 @@ fields:
   kind: {prefix: "kind:", synonyms: {}}
   area: {prefix: "area:", synonyms: {}}
   severity: {prefix: "severity:", single: true, synonyms: {minor: low, moderate: medium}}
-inline: '(?<![a-z])(?P<field>kind|area|severity)\s*:\s*(?P<value>[a-z][a-z-]*)(?![a-z0-9])'
+inline: '(?<![a-z])(?P<field>{fields})\s*:\s*(?P<value>[a-z][a-z-]*)(?![a-z0-9])'
 title:
   pattern: '^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?!?:'
   types: {fix: "kind:defect", feat: "kind:enhancement", perf: "kind:perf", test: "area:tests", docs: "area:docs"}
-  scopes: {admit: "admission", extract: "extraction", invariants: "invariants-gates", gates: "invariants-gates"}
+  scopes: {admit: "area:admission", extract: "area:extraction", invariants: "area:invariants-gates", gates: "area:invariants-gates"}
 # No live label is a rename of another today; the section is the door a later
 # rename goes through, and the sync refuses while any carrier is left.
 aliases: {}

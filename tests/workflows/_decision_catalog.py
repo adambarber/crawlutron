@@ -95,18 +95,23 @@ def test_scorecard_runs_on_a_schedule_and_writes_findings() -> None:
 
 @decision("labels", Decision.ISSUE_TAGGING, jobs=("tag",))
 def test_issue_edits_tag_with_the_narrow_write_scope() -> None:
-    """An issue event or a manual dispatch tags one issue; nothing else can write labels."""
+    """An issue event or a manual dispatch tags one issue; no other scope may write.
+
+    Kills a mutant that adds `pull-requests: write`: a tagger that can edit PRs reaches beyond its job.
+    """
     item = workflow("labels")
     issues = item.on_["issues"]
     assert isinstance(issues, dict)
     assert set(issues["types"]) == {"opened", "edited", "reopened"}
-    assert "workflow_dispatch" in item.on_
-    assert item.permissions.get(PermissionScope.ISSUES) == PermissionLevel.WRITE
+    dispatch = item.on_["workflow_dispatch"]
+    assert isinstance(dispatch, dict)
+    assert list(dispatch["inputs"]) == ["issue-number"]
+    assert set(item.permissions) == {PermissionScope.ISSUES, PermissionScope.CONTENTS}
     assert item.permissions.get(PermissionScope.CONTENTS) == PermissionLevel.READ
     job = item.jobs["tag"]
     assert len(job.steps) == 2, "the tag job is a checkout and one tagger run"
     tagger = job.step_named("Tag the issue")
-    assert "scripts/labels.py" in (tagger.run or "")
+    assert (tagger.run or "").strip() == 'python3 -m scripts.labels --issue "$ISSUE_NUMBER"'
 
 
 @decision("weekly", Decision.MUTATION_RETIRED, jobs=())
