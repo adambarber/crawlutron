@@ -18,6 +18,9 @@ from crawlutron_mcp.server import call_tool, handle_mcp_request
 from crawlutron_mcp_app.server import serve
 from tests._mcp_wire_helpers import _META, _PROTOCOL_VERSION, _body
 
+#: The five JSON-RPC standard members (-32700..-32600); -32604 and its neighbours are not members.
+_STANDARD_MEMBERS = frozenset({-32700, -32600, -32601, -32602, -32603})
+
 #: The MCP spec's reserved sub-range, both ends inclusive (-32099..-32020).
 _MCP_BAND = range(-32099, -32019)
 
@@ -32,12 +35,14 @@ def _error_code(payload: dict[str, JsonValue]) -> int:
     """The numeric code of an error envelope, checked so the read stays honest."""
     error = payload["error"]
     assert isinstance(error, dict), payload
-    return cast("int", error["code"])
+    code = error["code"]
+    assert isinstance(code, int) and not isinstance(code, bool), payload
+    return code
 
 
 def _undefined_code(value: int) -> bool:
     """True when a numeric constant sits in no defined band or invents an MCP member."""
-    if -32700 <= value <= -32600:
+    if value in _STANDARD_MEMBERS:
         return False
     if value in _MCP_BAND:
         return value not in _MCP_MEMBERS
@@ -213,7 +218,7 @@ def test_no_protocol_constant_invents_a_code_in_the_spec_reserved_range() -> Non
     assert _MCP_MEMBERS <= set(numeric.values()), (
         "the census must see the spec's own codes, or it measures nothing"
     )
-    assert all(_undefined_code(code) for code in (-32029, -31001, -32500)), (
+    assert all(_undefined_code(code) for code in (-32029, -31001, -32500, -32604)), (
         "the census must know the offending shapes, or it measures nothing"
     )
 
@@ -276,13 +281,14 @@ async def test_the_library_emits_only_spec_defined_error_codes() -> None:
         {"jsonrpc": "1.0", "id": 1, "method": "ping"},
         {"jsonrpc": "2.0", "id": True, "method": "ping"},
         _body("resources/list", request_id=3),
-        _body("tools/call", params={"name": "no_such_tool", "arguments": {}}, request_id=4),
+        _body("tools/call", params=_params(name="no_such_tool", arguments={}), request_id=4),
     ]
     codes: set[int] = set()
     for body in script:
         status, payload = await _library_body(body)
-        assert status >= 400, payload
+        assert status >= 200, payload
         assert isinstance(payload, dict), payload
+        assert "error" in payload, f"the request was answered: {payload}"
         codes.add(_error_code(payload))
     assert codes == {-32600, -32601, -32602}, f"the refusals are not per-class: {sorted(codes)}"
 
@@ -409,9 +415,9 @@ async def test_the_library_refuses_a_non_object_arguments_member() -> None:
 async def test_the_library_refuses_a_non_string_tool_name_at_the_tool_door() -> None:
     """Kills a fallthrough to a registry lookup with a non-string name.
 
-    Mutant: passing ``7`` on to ``TOOLS_BY_NAME.get`` answers "unknown tool" for a
-    type the spec says can never reach the registry at all.
+    Mutant: an unhashable name reaches ``TOOLS_BY_NAME.get`` and raises TypeError
+    out of the tool door, where the isinstance gate answers a typed refusal.
     """
-    payload = await call_tool(1, {"name": 7}, None, None)
+    payload = await call_tool(1, {"name": ["x"]}, None, None)
     assert isinstance(payload, dict), payload
     assert _error_code(payload) == -32602, payload

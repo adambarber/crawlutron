@@ -22,8 +22,6 @@ from crawlutron_mcp.constants import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
     INVALID_REQUEST,
-    MCP_SERVER_NAME,
-    MCP_SERVER_VERSION,
     META_PROTOCOL_VERSION,
     METHOD_NOT_FOUND,
     SUPPORTED_PROTOCOL_VERSIONS,
@@ -36,6 +34,7 @@ from crawlutron_mcp.protocol import (
     object_params,
     ping_response,
     result_response,
+    server_info,
     tool_arguments,
     validate_meta,
 )
@@ -86,7 +85,7 @@ def initialize_result(params: dict[str, JsonValue]) -> dict[str, JsonValue]:
     return {
         "protocolVersion": _negotiated_version(params),
         "capabilities": _capabilities(),
-        "serverInfo": {"name": MCP_SERVER_NAME, "version": MCP_SERVER_VERSION},
+        "serverInfo": server_info(),
         "instructions": _instructions(),
     }
 

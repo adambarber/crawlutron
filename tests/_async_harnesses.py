@@ -49,13 +49,12 @@ class CrawlApi:
 
 @pytest.fixture
 async def crawl_api(async_client, base_url) -> AsyncGenerator[CrawlApi]:
-    """An ASGI client, the helper server's origin, and a cleared webhook sink.
-
-    Teardown drains the crawls this test started -- a straggler losing its
-    terminal CAS leaves later tests waiting forever."""
+    """An ASGI client, the origin, and a cleared webhook sink; the register is
+    drained on entry too, so a sibling's retiring crawl cannot poison it."""
     from tests.helpers.server import WEBHOOK_RECEIVED
 
     WEBHOOK_RECEIVED.clear()
+    await _drain_running_crawls()
     api = CrawlApi(client=async_client, base=base_url)
     try:
         yield api
