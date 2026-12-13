@@ -321,8 +321,10 @@ class TestEngineChainEdges:
         assert any(d == "example.com" and abs(s - 2.0) < 1e-6 for d, s in calls), calls
 
     def test_effective_max_content_length_scales(self, monkeypatch):
-        """Per-page cap shrinks as concurrency rises, floor
-        respected, explicit policy value wins."""
+        """Per-page cap shrinks as concurrency rises, floor respected, explicit value wins.
+
+        Concurrency and the RAM budget are pinned so the worker factor is the only
+        variable: derived concurrency is itself worker-scaled under the re-reading article."""
         from crawlutron.transport.content_cache_key import effective_max_content_length
         from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES
 
@@ -333,12 +335,16 @@ class TestEngineChainEdges:
             effective_max_content_length(CrawlPolicyLimits(), global_concurrency=1)
             == DEFAULT_MAX_CONTENT_LENGTH_BYTES
         )
+        # Pin both inputs so `conc * worker_count()` is stable across the worker mutation.
+        monkeypatch.setenv("CRAWLUTRON_GLOBAL_CONCURRENCY", "400")
+        monkeypatch.setenv("CRAWLUTRON_CONTENT_RAM_BUDGET_BYTES", str(1024**3))
         # The default cap is the exact derived value, not a range: RAM budget
-        # divided by (derived concurrency x workers), floored and ceilinged.
+        # divided by (pinned concurrency x workers), floored and ceilinged.
         from crawlutron.config.settings_cache import get_cached_settings
         from crawlutron.transport.content_cache_key import content_ram_budget_bytes, worker_count
 
         conc = max(1, int(get_cached_settings().global_concurrency))
+        assert conc == 400, "the pinned operator concurrency did not reach settings"
         expected = min(
             DEFAULT_MAX_CONTENT_LENGTH_BYTES,
             max(
@@ -347,14 +353,13 @@ class TestEngineChainEdges:
             ),
         )
         assert effective_max_content_length(CrawlPolicyLimits()) == expected
-        # The worker factor is load-bearing: with 2 workers the cap is smaller,
-        # so a mutant deleting * worker_count() cannot survive on the default 1.
+        # The worker factor is load-bearing: concurrency holds at 400, so 2 workers
+        # halve the cap; a mutant deleting * worker_count() cannot survive.
         monkeypatch.setenv("CRAWLUTRON_WORKERS", "2")
         two_workers = effective_max_content_length(CrawlPolicyLimits())
         monkeypatch.setenv("CRAWLUTRON_WORKERS", "1")
-        assert two_workers < effective_max_content_length(CrawlPolicyLimits()), (
-            "deleting * worker_count() survives when workers=1"
-        )
+        one_worker = effective_max_content_length(CrawlPolicyLimits())
+        assert two_workers < one_worker, "deleting * worker_count() survives when workers=1"
         # High concurrency shrinks the cap.
         small = effective_max_content_length(CrawlPolicyLimits(), global_concurrency=400)
         assert small < DEFAULT_MAX_CONTENT_LENGTH_BYTES

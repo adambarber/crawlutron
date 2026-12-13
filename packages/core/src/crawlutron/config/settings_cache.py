@@ -33,11 +33,12 @@ class SettingsStore:
         return self._value
 
 
-_STORE: SettingsProvider = SettingsStore()
+_STORE: SettingsProvider
 
 
 def install_settings_store(store: SettingsProvider) -> None:
-    """Composition door: production installs ``SettingsStore``, a test its article."""
+    """The seam's composition door: production injects ``SettingsStore`` below, a test
+    its article.  The only writer of ``_STORE``, so the reset stays out of production."""
     global _STORE
     _STORE = store
 
@@ -45,3 +46,7 @@ def install_settings_store(store: SettingsProvider) -> None:
 def get_cached_settings() -> CrawlerSettings:
     """Return the settings for this process, as the installed store provides them."""
     return _STORE.get()
+
+
+# Production composition: the process-wide store is injected here, not assigned inline.
+install_settings_store(SettingsStore())
