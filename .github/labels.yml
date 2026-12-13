@@ -8,11 +8,14 @@
 #
 # `milestone:*` stays protected until each carrier's milestone FIELD is set: all
 # 48 such labels have an empty GitHub milestone today, so a sync deleting them
-# would lose the only record. The migration is a separate, dry-run-first step.
+# would lose the only record. `scripts/labels_milestones` migrates and deletes
+# them, dry-run first; `milestone:` names the prefix it migrates.
 # `autorelease:*` is release-please's state; deleting it opens a duplicate
 # release PR. `dependencies`/`github_actions`/`python:uv` are Dependabot's.
 version: 1
 marker: "managed:tagger"
+milestone:
+  prefix: "milestone:"
 protect:
   names: ["dependencies", "github_actions", "python:uv"]
   prefixes: ["autorelease:", "milestone:"]

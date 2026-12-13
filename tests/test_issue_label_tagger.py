@@ -13,6 +13,8 @@ from scripts.labels_manifest import (
     allow,
     families,
     load_config,
+    milestone_prefix,
+    missing_fields,
     protects,
     sync_plan,
 )
@@ -44,9 +46,50 @@ def test_the_shipped_manifest_is_the_whole_live_vocabulary() -> None:
     assert not protects(config, "kind:defect")
 
 
+def test_the_shipped_manifest_names_the_milestone_prefix_it_protects() -> None:
+    """Kills a mutant whose prefix is unprotected, so a sync deletes the only milestone record."""
+    config = load_config()
+    prefix = milestone_prefix(config)
+    assert prefix == "milestone:", "the migration reads this prefix, so its value is pinned"
+    assert protects(config, f"{prefix}M5 Tests"), "every carrier name starts with the prefix"
+
+
+def test_a_sync_never_creates_a_label_the_protect_list_owns(tmp_path: Path) -> None:
+    """Kills a mutant that recreates a protected label a finished migration deleted."""
+    create, _update, _delete = sync_plan({}, manifest(tmp_path), {})
+    assert "milestone:M1 Security & isolation" not in create, "a protected name is never created"
+    assert "managed:tagger" in create, "the marker is ours, so a sync does create it"
+
+
+TEMPLATE_BODY = "kind: defect\nseverity: medium\narea: transport\n"
+
+
+def test_the_three_lines_a_template_ships_reach_their_labels(tmp_path: Path) -> None:
+    """Kills a mutant that knows a rendered form section but not the body's own field lines."""
+    labelled, unknown = derive(manifest(tmp_path), body=TEMPLATE_BODY)
+    assert labelled == {"kind:defect", "severity:medium", "area:transport"}
+    assert unknown == [], "every template choice is a label the vocabulary owns"
+    assert missing_fields(title="", body=TEMPLATE_BODY, manifest=manifest(tmp_path)) == ()
+
+
+def test_a_template_body_left_part_blank_is_tagged_and_told_what_is_missing(tmp_path: Path) -> None:
+    """Kills a mutant that abandons the whole body, or stays silent, when one field is blank."""
+    blank_area = "kind: defect\nseverity: medium\narea: \n"
+    config = manifest(tmp_path)
+    labelled, unknown = derive(config, body=blank_area)
+    assert labelled == {"kind:defect", "severity:medium"}, "a blank field tags nothing, the rest still tags"
+    assert unknown == [], "a blank value is not a typo to report"
+    remedies = missing_fields(title="", body=blank_area, manifest=config)
+    assert len(remedies) == 1, "exactly the blank field gets a remedy"
+    assert "no area: field" in remedies[0]
+    assert "area: <" in remedies[0], "the remedy names the choices, so it is actionable as written"
+
+
 def test_a_sync_keeps_a_label_only_the_protect_list_owns(tmp_path: Path) -> None:
     """Kills a mutant whose `protects` returns False, deleting a label kept for a future migration."""
-    config = manifest(tmp_path, protect={"names": ["kept-for-later"], "prefixes": ["autorelease:"]})
+    config = manifest(
+        tmp_path, protect={"names": ["kept-for-later"], "prefixes": ["autorelease:", "milestone:"]}
+    )
     repo = {"kept-for-later": ("ededed", ""), "autorelease: tagged": ("ededed", "")}
     assert not allow(config) & frozenset(repo), "neither label may be in the allow-list for this row"
     _create, _update, delete = sync_plan(repo, config, {})
@@ -239,6 +282,20 @@ REFUSALS: list[tuple[str, dict[str, object], str]] = [
         "a protected name that is not a list",
         {"protect": {"names": "dependencies", "prefixes": []}},
         "is not a list",
+    ),
+    ("no milestone section", {"milestone": None}, "milestone is not a mapping"),
+    (
+        "a milestone prefix naming no allow-list label",
+        {"milestone": {"prefix": "mood:"}},
+        "names no label in the allow-list",
+    ),
+    (
+        "a milestone prefix a sync could delete",
+        {
+            "milestone": {"prefix": "milestone:"},
+            "protect": {"names": ["dependencies"], "prefixes": ["autorelease:"]},
+        },
+        "is not protected",
     ),
 ]
 

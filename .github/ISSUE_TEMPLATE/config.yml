@@ -1,0 +1,3 @@
+# An incomplete report is still a report: blank issues stay allowed, and the tagger
+# applies best-effort labels plus the remedy for whatever field the report leaves out.
+blank_issues_enabled: true

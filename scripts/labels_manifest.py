@@ -143,7 +143,15 @@ def load_config(path: Path = MANIFEST) -> Manifest:
     if marker not in allow:
         raise Refusal(f"marker {marker!r} is not in the allow-list, so a sync would delete it")
     protect = _mapping(raw.get("protect"), "protect")
+    protected_names = frozenset(_strings(protect.get("names"), "protect.names"))
+    protected_prefixes = _strings(protect.get("prefixes"), "protect.prefixes")
     families = _load_families(raw.get("fields"), allow)
+    preamble = _mapping(raw.get("milestone"), "milestone")
+    retired = _text(preamble.get("prefix"), "milestone.prefix")
+    if not any(label.startswith(retired) for label in allow):
+        raise Refusal(f"milestone.prefix {retired!r} names no label in the allow-list")
+    if retired not in protected_prefixes:
+        raise Refusal(f"milestone.prefix {retired!r} is not protected, so a sync could delete it")
     return {
         "marker": marker,
         "allow": allow,
@@ -152,8 +160,9 @@ def load_config(path: Path = MANIFEST) -> Manifest:
         "inline": _compile_inline(_text(raw.get("inline"), "inline"), families),
         "title": _load_title(raw.get("title"), allow),
         "aliases": _load_aliases(raw.get("aliases"), allow),
-        "protected_names": frozenset(_strings(protect.get("names"), "protect.names")),
-        "protected_prefixes": _strings(protect.get("prefixes"), "protect.prefixes"),
+        "protected_names": protected_names,
+        "protected_prefixes": protected_prefixes,
+        "milestone_prefix": retired,
     }
 
 
@@ -190,6 +199,11 @@ def aliases(manifest: Manifest) -> Mapping[str, str]:
 def marker(manifest: Manifest) -> str:
     """The label that records the tagger, not the human, set the label."""
     return cast("str", manifest["marker"])
+
+
+def milestone_prefix(manifest: Manifest) -> str:
+    """The label prefix the milestone migration moves onto the field."""
+    return cast("str", manifest["milestone_prefix"])
 
 
 def protects(manifest: Manifest, name: str) -> bool:
@@ -259,19 +273,43 @@ def _prose(body: str) -> str:
     return _INLINE_CODE.sub("", without_fences)
 
 
-def derive_labels(*, title: str, body: str, manifest: Manifest, unknown: list[str]) -> set[str]:
-    """Every label the issue's own content calls for, before history is considered."""
-    found = _resolve(_field_values(_prose(body), manifest, unknown), manifest, unknown)
+def _triage(
+    title: str, body: str, manifest: Manifest, unknown: list[str]
+) -> tuple[dict[str, set[str]], str | None, str | None]:
+    """The families the body names, the kind a title type declares, and the title's scope."""
+    named = _field_values(_prose(body), manifest, unknown)
     pattern, types, _scopes = title_rule(manifest)
     match = pattern.match(title.strip().lower())
     if match is None:
-        return found
-    mapped = types.get(match.group("type"))
+        return named, None, None
+    return named, types.get(match.group("type")), match.group("scope")
+
+
+def derive_labels(*, title: str, body: str, manifest: Manifest, unknown: list[str]) -> set[str]:
+    """Every label the issue's own content calls for, before history is considered."""
+    named, mapped, scope = _triage(title, body, manifest, unknown)
+    found = _resolve(named, manifest, unknown)
     if mapped is not None:
         found.add(mapped)
-    if match.group("scope"):
-        found |= _scope_labels(match.group("scope").lower(), manifest, unknown)
+    if scope:
+        found |= _scope_labels(scope.lower(), manifest, unknown)
     return found
+
+
+def missing_fields(*, title: str, body: str, manifest: Manifest) -> tuple[str, ...]:
+    """One remedy per family neither the body nor the title names, its choices derived."""
+    named, mapped, _scope = _triage(title, body, manifest, [])
+    if mapped is not None:
+        named.setdefault("kind", set()).add(mapped)
+    remedies: list[str] = []
+    for name, (_prefix, values, _synonyms, _single) in sorted(families(manifest).items()):
+        if name in named:
+            continue
+        choices = "|".join(sorted(values))
+        remedies.append(
+            f"no {name}: field; add `{name}: <{choices}>` to the body (see .github/ISSUE_TEMPLATE/)"
+        )
+    return tuple(remedies)
 
 
 def plan_issue(*, number: int, title: str, body: str, labels: frozenset[str], manifest: Manifest) -> Plan:
@@ -299,13 +337,16 @@ def alias_carriers(manifest: Manifest, labelled: Iterable[frozenset[str]]) -> di
 def sync_plan(
     repo: Mapping[str, tuple[str, str]], manifest: Manifest, carriers: Mapping[str, int]
 ) -> RepoSync:
-    """The label-object diff, refusing while an alias still has carriers."""
+    """The label-object diff, refusing while an alias still has carriers.
+
+    A protected name is never created or deleted: another tool owns whether it exists.
+    """
     blocked = {name: count for name, count in sorted(carriers.items()) if count}
     if blocked:
         raise Refusal(f"alias migration is incomplete, carriers remain: {blocked}")
     allowed = allow(manifest)
     expected = specs(manifest)
-    create = allowed - frozenset(repo)
+    create = frozenset(name for name in allowed - frozenset(repo) if not protects(manifest, name))
     delete = frozenset(name for name in repo if name not in allowed and not protects(manifest, name))
     update = frozenset(
         name

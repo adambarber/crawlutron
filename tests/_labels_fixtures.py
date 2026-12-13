@@ -35,6 +35,7 @@ def document(**overrides: object) -> dict[str, object]:
     base: dict[str, object] = {
         "version": 1,
         "marker": "managed:tagger",
+        "milestone": {"prefix": "milestone:"},
         "protect": {
             "names": ["dependencies", "github_actions", "python:uv"],
             "prefixes": ["autorelease:", "milestone:"],
@@ -101,12 +102,18 @@ class Stub:
     failures: list[str] = field(default_factory=list)
     pages: object = None
     label_payload: object = None
+    milestones: object = None
 
     @property
     def writes(self) -> list[list[str]]:
         """Every call that would change the repository, by verb rather than by program."""
         verbs = {"edit", "create", "delete"}
         return [argv for argv in self.calls if len(argv) > 1 and argv[1] in verbs]
+
+    @property
+    def patches(self) -> list[list[str]]:
+        """Every REST write the stub was asked to make."""
+        return [argv for argv in self.calls if "PATCH" in argv]
 
     def _every_issue(self) -> list[object]:
         """Every issue entry the stub holds, whether through `pages` or `issues`."""
@@ -123,17 +130,25 @@ class Stub:
                 return payload
         return self.issues[0] if self.issues else {}
 
+    def _answer_api(self, argv: Sequence[str]) -> str:
+        """The REST payload for one `api` call, by the resource it names."""
+        if any("milestones" in part for part in argv):
+            return json.dumps(self.milestones if self.milestones is not None else [])
+        tail = argv[1].rsplit("/", 1)[-1]
+        if tail.isdigit():
+            return json.dumps(self._single(int(tail)))
+        if self.pages is not None:
+            return json.dumps(self.pages)
+        return json.dumps([[*self.issues, {"number": 99, "pull_request": {"url": "x"}}]])
+
     def __call__(self, argv: Sequence[str]) -> str:
         self.calls.append(list(argv))
         if self.failures:
             raise GhError(self.failures.pop(0))
         if argv[0] == "api":
-            tail = argv[1].rsplit("/", 1)[-1]
-            if tail.isdigit():
-                return json.dumps(self._single(int(tail)))
-            if self.pages is not None:
-                return json.dumps(self.pages)
-            return json.dumps([[*self.issues, {"number": 99, "pull_request": {"url": "x"}}]])
+            if "PATCH" in argv:
+                return "{}"
+            return self._answer_api(argv)
         if self.label_payload is not None:
             return json.dumps(self.label_payload)
         return json.dumps(self.labels)

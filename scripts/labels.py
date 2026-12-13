@@ -21,6 +21,7 @@ from scripts.labels_manifest import (
     alias_carriers,
     aliases,
     load_config,
+    missing_fields,
     plan_issue,
     specs,
     sync_plan,
@@ -44,7 +45,7 @@ _TRANSIENT = (
 GhError = RuntimeError
 
 
-def _label_names(raw: object) -> frozenset[str]:
+def label_names(raw: object) -> frozenset[str]:
     """The names of the label objects in a `--json labels` payload."""
     if not isinstance(raw, list):
         raise Refusal("the issue's label payload is not a list; a removal decision cannot be trusted")
@@ -77,11 +78,11 @@ def _issue_or_none(payload: object) -> tuple[int, str, str, frozenset[str]] | No
         number,
         str(payload.get("title") or ""),
         str(payload.get("body") or ""),
-        _label_names(payload.get("labels")),
+        label_names(payload.get("labels")),
     )
 
 
-def _gh(argv: Sequence[str]) -> str:
+def run_gh(argv: Sequence[str]) -> str:
     """Run one `gh` invocation with a token in the environment, never in argv."""
     executable = shutil.which("gh")
     if executable is None:
@@ -97,7 +98,7 @@ def _gh(argv: Sequence[str]) -> str:
     return completed.stdout
 
 
-def _call(runner: Runner, argv: Sequence[str]) -> str:
+def gh_call(runner: Runner, argv: Sequence[str]) -> str:
     """Run a call, retrying only a transient failure and never a refusal."""
     last = ""
     for attempt in range(_RETRIES):
@@ -112,22 +113,27 @@ def _call(runner: Runner, argv: Sequence[str]) -> str:
     raise GhError(f"gave up after {_RETRIES} attempts: {last}")
 
 
-def _payload(runner: Runner, argv: Sequence[str]) -> object:
+def gh_payload(runner: Runner, argv: Sequence[str]) -> object:
     """A call's stdout as parsed JSON, refusing a response that is not JSON."""
     try:
-        return json.loads(_call(runner, argv))
+        return json.loads(gh_call(runner, argv))
     except json.JSONDecodeError as error:
         raise Refusal(f"gh returned a response that is not JSON: {error}") from error
 
 
-def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str]]]:
-    """Every issue in the repository, pull requests excluded at the source."""
+def issue_pages(runner: Runner) -> list[object]:
+    """Every page of the issue listing, refusing a payload that is not a page list."""
     argv = ["api", "--paginate", "--slurp", "repos/{owner}/{repo}/issues?state=all&per_page=100"]
-    pages = _payload(runner, argv)
+    pages = gh_payload(runner, argv)
     if not isinstance(pages, list):
         raise Refusal("the issue listing is not a page list; no census can be trusted")
+    return pages
+
+
+def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str]]]:
+    """Every issue in the repository, pull requests excluded at the source."""
     issues: list[tuple[int, str, str, frozenset[str]]] = []
-    for page in pages:
+    for page in issue_pages(runner):
         if not isinstance(page, list):
             raise Refusal("an issue page is not a list")
         for payload in page:
@@ -137,10 +143,19 @@ def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str]]]:
     return issues
 
 
-def _repo_labels(runner: Runner) -> dict[str, tuple[str, str]]:
+def guarded(run: Callable[[], int]) -> int:
+    """Run one dispatch, turning a refusal or a `gh` failure into exit 2 with its text."""
+    try:
+        return run()
+    except (Refusal, GhError) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 2
+
+
+def repo_labels(runner: Runner) -> dict[str, tuple[str, str]]:
     """The repository's label objects, keyed by name."""
     argv = ["label", "list", "--limit", "500", "--json", "name,color,description"]
-    payload = _payload(runner, argv)
+    payload = gh_payload(runner, argv)
     if not isinstance(payload, list):
         raise Refusal("the label listing is not a list")
     labels: dict[str, tuple[str, str]] = {}
@@ -172,7 +187,7 @@ def _apply(dry_run: bool, runner: Runner, number: int, add: frozenset[str], remo
         argv += ["--add-label", ",".join(sorted(add))]
     if remove:
         argv += ["--remove-label", ",".join(sorted(remove))]
-    _call(runner, argv)
+    gh_call(runner, argv)
     return True
 
 
@@ -182,6 +197,12 @@ def _report_unknown(unknown: list[str]) -> None:
     if counts:
         rendered = ", ".join(f"{token} x{count}" for token, count in sorted(counts.items()))
         print(f"unknown tokens: {len(counts)} distinct ({rendered})")
+
+
+def _report_remedies(remedies: Sequence[str]) -> None:
+    """Print the concrete step for each field the issue's own text never names."""
+    for remedy in remedies:
+        print(f"remedy: {remedy}")
 
 
 def _census(manifest: Manifest, dry_run: bool, runner: Runner) -> int:
@@ -197,6 +218,13 @@ def _census(manifest: Manifest, dry_run: bool, runner: Runner) -> int:
     changed = [plan for plan in plans if plan[1] or plan[2]]
     written = sum(1 for plan in changed if _apply(dry_run, runner, *plan[:3]))
     _report_unknown(unknown)
+    gaps = sum(
+        1
+        for number, title, body, labels in issues
+        if missing_fields(title=title, body=body, manifest=manifest)
+    )
+    if gaps:
+        print(f"gaps: {gaps} issues name no value for a field; labels --issue N prints the remedy")
     verb = "would change" if dry_run else "written"
     aliased = sum(1 for plan in changed if plan[2])
     print(
@@ -210,12 +238,12 @@ def _sync_step(dry_run: bool, runner: Runner, argv: Sequence[str]) -> None:
     """One label-object change: printed on a dry run, executed otherwise."""
     print(" ".join(argv))
     if not dry_run:
-        _call(runner, argv)
+        gh_call(runner, argv)
 
 
 def _sync_repo(manifest: Manifest, dry_run: bool, runner: Runner, confirmed: bool) -> int:
     """Reconcile the repository's label objects with the allow-list."""
-    repo = _repo_labels(runner)
+    repo = repo_labels(runner)
     carried = [labels for *_rest, labels in _fetch_issues(runner)] if aliases(manifest) else []
     create, update, delete = sync_plan(repo, manifest, alias_carriers(manifest, carried))
     if delete and not (dry_run or confirmed):
@@ -249,9 +277,10 @@ def _dispatch(args: argparse.Namespace, runner: Runner) -> int:
         return _sync_repo(manifest, args.dry_run, runner, args.yes)
     if args.issue is not None:
         argv = ["api", f"repos/{{owner}}/{{repo}}/issues/{args.issue}"]
-        number, title, body, labels = _issue(_payload(runner, argv))
+        number, title, body, labels = _issue(gh_payload(runner, argv))
         plan = plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest)
         _report_unknown(list(plan[3]))
+        _report_remedies(missing_fields(title=title, body=body, manifest=manifest))
         written = _apply(args.dry_run, runner, *plan[:3])
         return 1 if args.dry_run and written else 0
     return _census(manifest, args.dry_run, runner)
@@ -260,11 +289,7 @@ def _dispatch(args: argparse.Namespace, runner: Runner) -> int:
 def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int:
     """Run one invocation; a refusal or a `gh` failure is reported, never swallowed."""
     args = _parse_args(argv)
-    try:
-        return _dispatch(args, runner or _gh)
-    except (Refusal, GhError) as error:
-        print(f"refused: {error}", file=sys.stderr)
-        return 2
+    return guarded(lambda: _dispatch(args, runner or run_gh))
 
 
 if __name__ == "__main__":
