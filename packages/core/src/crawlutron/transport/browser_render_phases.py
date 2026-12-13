@@ -35,6 +35,7 @@ from crawlutron.transport.timeouts import (
     render_phase_seconds,
 )
 from crawlutron.vocabulary.browser import BrowserAction
+from crawlutron.vocabulary.extraction import EXTRACTION_METHOD_DOM_TEXT, EXTRACTION_METHOD_PDF_TEXT
 from safe_url.normalized_url import NormalizedUrl
 
 if TYPE_CHECKING:
@@ -214,7 +215,7 @@ async def extract_with_pdf_fallback(
     The post-navigation URL is re-validated; a blocking file read stays off
     the event loop like every other document-extraction path.
     """
-    method = "dom_text"
+    method = EXTRACTION_METHOD_DOM_TEXT
     final_url = NormalizedUrl(page.url, policy=policy)
     if looks_like(final_url.raw) and not (text or "").strip():
         # The service loop runs the extraction door itself: a private loop here
@@ -224,7 +225,7 @@ async def extract_with_pdf_fallback(
         title = await bounded_evaluate(page, "() => document.title")
         classification = await classify_page(html, pdf_text, title=str(title))
         text = pdf_text
-        method = "pdf_text"
+        method = EXTRACTION_METHOD_PDF_TEXT
     return PdfOutcome(html, text, classification, method)
 
 

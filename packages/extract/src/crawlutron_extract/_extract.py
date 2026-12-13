@@ -21,7 +21,7 @@ from crawlutron_extract.formats import (
 )
 from crawlutron_extract.limits import ExtractLimits, apply_caps
 from crawlutron_extract.models import Extraction, Quality
-from crawlutron_extract.selection import SELECTION_IGNORED, Selectors, extract_selected
+from crawlutron_extract.selection import SELECTION_IGNORED_FLAG, Selectors, extract_selected
 from safe_url.safe_regex import RegexTimeout
 
 __all__ = ["DEFAULT_LIMITS", "extract"]
@@ -112,7 +112,7 @@ def _selected_body(body: _Body, selectors: Selectors) -> Extraction:
     """The extraction scoped to the caller's selection; a non-markup body is named."""
     if "text/html" not in body.content_type.lower():
         unscoped = _dispatched_body(body)
-        return replace(unscoped, flags=[*unscoped.flags, SELECTION_IGNORED])
+        return replace(unscoped, flags=[*unscoped.flags, SELECTION_IGNORED_FLAG])
     text, charset, decode_flags = decode_content(body.content, body.content_type)
     if charset:
         body.metadata["charset"] = charset

@@ -268,6 +268,7 @@ graph LR
     models_result_factory --> models_json_value
     models_result_factory --> models_page_metadata
     models_result_factory --> models_taxonomy
+    models_result_factory --> vocabulary_extraction
     models_result_factory --> vocabulary_taxonomy
     models_result_factory --> normalized_url
     models_result_record --> models_crawl_result
@@ -1070,6 +1071,7 @@ graph LR
     transport_browser_render_phases --> transport_render_page
     transport_browser_render_phases --> transport_timeouts
     transport_browser_render_phases --> vocabulary_browser
+    transport_browser_render_phases --> vocabulary_extraction
     transport_browser_render_phases --> normalized_url
     transport_browser_result --> admission_render_options
     transport_browser_result --> models_crawl_diagnostics
@@ -1477,6 +1479,7 @@ graph LR
     html_meta --> json_door
     html_meta --> secret_name_opinion
     html_meta --> url_redaction
+    html_pass --> html_dom
     html_pass --> html_forms_frames
     html_pass --> html_links
     html_pass --> html_meta

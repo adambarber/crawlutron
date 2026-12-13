@@ -272,9 +272,19 @@ chain is exhausted.
   `policy.browser_profile.include_markdown`.
 - `document` — document path for PDF/office/text bodies via `crawlutron-extract`.
 
-The optional `policy.css_selector` / `policy.xpath` narrow either method to the
-matched markup. A selection that matches nothing is a failed extraction carrying
-the `selector_no_match` flag, never a silent widening back to the whole page.
+The optional `policy.css_selector` / `policy.xpath` narrow the HTML path to the
+matched markup. A body with no markup to scope (a PDF, an office document, JSON, CSV)
+cannot be narrowed, so its whole extracted text comes back. Sending both selectors is
+not refused at admission: the extractor reports the conflict, so neither is honoured
+and `text` stays empty. A selection that matches nothing is never widened back to the
+page, but no crawl response field carries the extractor's flag, so on the wire it
+arrives as `status: "success"` with empty `text`, no `error`, and a `quality_score`
+from the transport's own heuristic over the HTTP status, the delivered text and the
+retained markup (measured: `0.7` for a no-match over a 164-byte DOM) rather than the
+extractor's grade. The extractor's refusal vocabulary (`selector_no_match`,
+`selector_invalid`, `selector_conflict`, `selector_ignored`, `dom_cap`) is documented
+in `packages/extract/README.md` and reachable only through the `crawlutron-extract`
+package.
 
 ## Classifications
 

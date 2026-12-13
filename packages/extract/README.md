@@ -24,21 +24,53 @@ result == extract(html, "text/html")  # True — same bytes, same result
 ```
 
 The door is
-`extract(content: bytes, content_type: str, *, url: str | None = None, limits: ExtractLimits = DEFAULT_LIMITS) -> Extraction`:
-the two inputs are positional, the page URL and the limits are keyword-only, and
-`url` is used only to resolve relative links. `extract` is the single entry point for
-every format. It:
+`extract(content: bytes, content_type: str, *, url: str | None = None, limits: ExtractLimits = DEFAULT_LIMITS, selectors: Selectors | None = None) -> Extraction`:
+the two inputs are positional, the page URL, the limits and the selection are
+keyword-only, and `url` is used only to resolve relative links. `extract` is the single
+entry point for every format. It:
 
 * never raises — hostile or malformed input yields a graded result plus a flag,
 * refuses input above `limits.max_input_bytes` (`input_refused`),
 * dispatches by content type to the HTML, office, PDF, or text-format path,
 * returns a fresh, deterministic `Extraction` on every call (two calls on the same bytes
   are byte-identical),
+* narrows to what `selectors` matched when one is supplied, and names every way a
+  selection cannot be honoured instead of returning the page unselected,
 * admits every link through `crawlutron-safe-url` (`NormalizedUrl`) and counts refusals in
   `links_refused`; DNS pinning stays the caller's job.
 
 Install the workspace rather than the wheel; `crawlutron-extract` declares no extras, and
 its version is owned by release-please.
+
+## Selection
+
+A caller narrows the extraction to the markup it names with one vocabulary per request:
+
+```python
+from crawlutron_extract import Selectors, extract
+
+result = extract(html, "text/html", selectors=Selectors(css_selector="main article"))
+```
+
+`selectors` carries `css_selector` or `xpath`, never both (a request with both is refused
+as `selector_conflict` rather than silently preferring one). The expression is validated
+before any DOM work, resolved against the bounded tree (`max_dom_nodes`,
+`max_dom_depth`), and the matched subtrees are the whole input: text, markdown, links,
+frames, tables and schema records come from the match, and the shared chrome predicate
+and secret-control withholding run exactly as they do for the whole page. A narrowed
+result names its vocabulary in `metadata["selection"]` (`"css"` or `"xpath"`).
+
+Every way a selection can fail to apply is a named flag, never the page returned as if it
+had been narrowed: `selector_no_match`, `selector_invalid` and `selector_conflict` are
+`FAILED` extractions with empty text, `dom_cap` is the truncated-extraction report,
+`selection_suppressed` marks a match that was all page chrome, and
+`selector_ignored` marks a body with no markup to scope (PDF, office container, CSV,
+JSON, plain text), where the dispatched extraction comes back unchanged. The flag table
+below is the complete roster, so a zero-text success is never mistaken for a narrowed
+one: the package says which refusal it made.
+
+`extract_selected(html, selectors, *, limits=None, metadata=None) -> Extraction` is the
+same path as a door, for a caller that already holds decoded HTML.
 
 ## Where it sits
 
@@ -73,6 +105,11 @@ All public symbols live in `crawlutron_extract` (see `__all__`).
 
 **`Quality`** (`StrEnum`) — closed ladder: `HIGH`, `MEDIUM`, `LOW`, `FAILED`.
 
+**`Selectors`** — the caller's selection, carried as one value:
+* `css_selector: str | None` / `xpath: str | None` — one vocabulary per request
+* `active` — whether the caller asked for a narrowed extraction at all
+* `kind` — which vocabulary the selection is expressed in (see "Selection")
+
 **`ExtractLimits`** (frozen dataclass) — every cap applied to an extraction; see
 "Limits and defaults" below. `DEFAULT_LIMITS` is the module-level instance.
 
@@ -82,7 +119,7 @@ All public symbols live in `crawlutron_extract` (see `__all__`).
 * `Schema(record: str | None, fields: tuple[FieldSpec, ...])`
 * `extract_records(html, schema, *, url=None, limits=None) -> Extraction`
 
-**Selectors**: `validate_css(selector)`, `validate_xpath(expr)`, both raise
+**Selector syntax**: `validate_css(selector)`, `validate_xpath(expr)`, both raise
 `SelectorError` when an expression is outside the supported subset. `SelectorChain` is
 the exported alias for a parsed selector — a list of steps, each a list of token tuples
 plus an optional combinator — which is what the matcher accepts.
@@ -214,6 +251,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `corrupt_container` | the container could not be opened as a zip package |
 | `csv_input_capped` | CSV text exceeded `max_input_bytes` before parsing |
 | `csv_parse_error` | the CSV dialect could not be parsed |
+| `dom_cap` | a selected extraction's DOM hit the caps; the match and the report are cut |
 | `dom_depth_refused` | an HTML start tag past `max_dom_depth` was refused; its suppression still applies |
 | `fields_capped` | a form hit `max_fields_per_record` |
 | `fields_truncated` | a schema record hit `max_fields_per_record` |
@@ -245,7 +283,11 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `schema_required_missing` | a required schema field was absent |
 | `secret_text_unclosed` | a secret control never closed; its body (and the rest of the page it swallowed as RCDATA) is withheld |
 | `secret_value_withheld` | a schema field read a value that was withheld, so the field is omitted |
-| `selector_invalid` | a schema selector was outside the supported subset |
+| `selection_suppressed` | every matched node was page chrome, so the selection rendered empty rather than matching nothing |
+| `selector_conflict` | a request supplied both a css selector and an xpath; neither was honoured |
+| `selector_ignored` | the body has no markup to scope, so the dispatched extraction is returned unselected |
+| `selector_invalid` | a selector was outside the supported CSS/XPath subset |
+| `selector_no_match` | a valid selector resolved against the DOM and matched nothing |
 | `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
 | `table_grid_degraded` | rows were kept as text instead of a rectangular grid |
 | `table_rows_capped` | rows past `max_table_rows` were dropped |

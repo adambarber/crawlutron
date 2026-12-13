@@ -253,7 +253,7 @@ def blank_extraction(
     links_refused: int = 0,
     truncated: bool = False,
 ) -> Extraction:
-    """Build an Extraction with all list outputs empty and no truncation."""
+    """Build an Extraction: list outputs default empty, arguments forward unchanged."""
     if links is None:
         links = []
     if frames is None:

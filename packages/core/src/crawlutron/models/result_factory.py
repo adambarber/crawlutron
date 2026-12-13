@@ -17,6 +17,7 @@ from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.page_metadata import PageMetadata
 from crawlutron.models.taxonomy import Classification, CrawlError, CrawlStrategyName
+from crawlutron.vocabulary.extraction import EXTRACTION_METHOD_BINARY_NO_TEXT
 from crawlutron.vocabulary.taxonomy import ResultStatus
 from safe_url.normalized_url import NormalizedUrl
 
@@ -174,6 +175,6 @@ def binary_no_text_result(
         http_status=http_status,
         headers=headers,
         content_type=content_type,
-        extraction_method="binary_no_text",
+        extraction_method=EXTRACTION_METHOD_BINARY_NO_TEXT,
         diagnostics=CrawlDiagnostics(),
     )

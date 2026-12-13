@@ -8,6 +8,7 @@ from __future__ import annotations
 from html import parser as html_parser
 from typing import TypedDict
 
+from crawlutron_extract.html_dom import FORM_VALUE_WITHHELD_FLAG
 from crawlutron_extract.html_forms_frames import FormFrameCollector
 from crawlutron_extract.html_links import LinkCollector
 from crawlutron_extract.html_meta import MetadataCollector
@@ -354,7 +355,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         if fields_capped:
             flags.append("fields_capped")
         if self._forms_frames.value_withheld:
-            flags.append("form_value_withheld")
+            flags.append(FORM_VALUE_WITHHELD_FLAG)
         if frames_capped:
             flags.append("frames_capped")
         if self._secret_text_unclosed:

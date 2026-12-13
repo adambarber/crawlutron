@@ -435,6 +435,26 @@ def test_schema_value_attribute_over_a_secret_input_is_omitted():
     assert "secret_value_withheld" in result.flags
 
 
+def test_schema_value_attribute_over_a_secret_select_is_omitted():
+    """An ATTR sink cannot read a secret select's own ``value`` either (#1948).
+
+    The select branch may only withhold options, never skip the attribute cleanup
+    the generic secret-control branch performs.
+    """
+    html = (
+        b'<div class="record"><select class="t" name="password" value="S3CRET">'
+        b'<option>amber</option></select><span class="n">note</span></div>'
+    )
+    result = _extract_schema(
+        html,
+        ".record",
+        _f("t", ".t", kind=FieldKind.ATTR, attribute="value"),
+        _f("n", ".n"),
+    )
+    assert result.records == ({"n": "note"},)
+    assert "secret_value_withheld" in result.flags
+
+
 def test_schema_markdown_field_over_a_secret_textarea_renders_no_body():
     """render_markdown re-walks the subtree, so the omission must live in the DOM (#1948)."""
     html = b'<div class="record"><textarea class="m" name="token">hunter2</textarea></div>'

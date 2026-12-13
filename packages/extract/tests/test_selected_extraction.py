@@ -29,6 +29,11 @@ _SECRET_SELECT_PAGE = (
     "<html><body><form><select name='password'><option>hunter2</option></select>"
     "<select name='colour'><option>amber</option></select></form></body></html>"
 )
+#: A secret select whose OWN text is the value, beside the options a walk already clears.
+_SECRET_SELECT_TEXT_PAGE = (
+    "<html><body><form><select name='password'>hunter2<option>amber</option></select>"
+    "<select name='colour'><option>teal</option></select></form></body></html>"
+)
 
 
 def _extract(selectors: Selectors, page: str = _PAGE, limits: ExtractLimits | None = None) -> Extraction:
@@ -66,7 +71,6 @@ def test_an_xpath_returns_only_the_matched_nodes():
 def test_the_selection_is_rendered_as_markdown_too():
     """Kills: a selected extraction whose markdown still renders the whole page."""
     result = _extract(Selectors(css_selector="#a"))
-    assert result.markdown is not None
     assert "First block" in result.markdown
     assert "Second block" not in result.markdown
 
@@ -125,6 +129,87 @@ def test_a_selection_withholds_a_secret_selects_option_text():
     result = _extract(Selectors(css_selector="form"), _SECRET_SELECT_PAGE)
     assert "hunter2" not in (result.text or "")
     assert "amber" in (result.text or ""), "an ordinary select lost its option text"
+
+
+def test_a_narrowed_selection_reports_the_withholding_the_whole_page_reports():
+    """Kills: ``extract_selected`` discarding ``build_dom``'s withheld return."""
+    whole = extract(_SECRET_SELECT_PAGE.encode(), _HTML)
+    assert "form_value_withheld" in whole.flags, "the whole-page pass stopped reporting it"
+    narrowed = _extract(Selectors(css_selector="form"), _SECRET_SELECT_PAGE)
+    assert "form_value_withheld" in narrowed.flags, "the narrowed report looks cleaner than the page"
+    assert "hunter2" not in (narrowed.text or "")
+
+
+def test_an_ordinary_form_reports_no_withholding():
+    """Kills: the narrowed walk reporting withholding whatever the tree held."""
+    page = "<html><body><form><select name='colour'><option>amber</option></select></form></body></html>"
+    narrowed = _extract(Selectors(css_selector="form"), page)
+    assert "form_value_withheld" not in narrowed.flags
+    assert "amber" in (narrowed.text or ""), "an ordinary control lost its value"
+
+
+def test_a_secret_selects_own_text_is_withheld_not_only_its_options():
+    """Kills: ``_redact_secret_subtrees`` clearing a select's options but not its text.
+
+    The streaming pass (``suppresses_text``) and the DOM walk are separate sinks, so a
+    fix in one alone leaves the other leaking the value.
+    """
+    whole = extract(_SECRET_SELECT_TEXT_PAGE.encode(), _HTML)
+    assert "hunter2" not in (whole.text or ""), "a secret select's own text reached the page text"
+    assert "hunter2" not in (whole.markdown or ""), "a secret select's own text reached the markdown"
+    assert "teal" in (whole.text or ""), "an ordinary select lost its option text"
+    narrowed = _extract(Selectors(css_selector="form"), _SECRET_SELECT_TEXT_PAGE)
+    assert "hunter2" not in (narrowed.text or ""), "the narrowed text re-supplied the value"
+    assert "hunter2" not in (narrowed.markdown or ""), "the narrowed markdown re-supplied the value"
+    assert "teal" in (narrowed.text or ""), "an ordinary select lost its option text"
+
+
+def test_a_degenerate_selector_slot_is_a_named_refusal_not_a_crash():
+    """Kills: ``_check`` accepting a chain with no simple selector, so ``_match`` raises."""
+    for selector in (",", "   ", ",#a"):
+        result = _extract(Selectors(css_selector=selector))
+        assert result.quality == Quality.FAILED, selector
+        assert result.flags == ["selector_invalid"], selector
+
+
+def test_nested_matches_are_rendered_once_and_do_not_inflate_quality():
+    """Kills: rendering a node and its matched ancestor, duplicating text past the floor."""
+    body_text = "z" * (RICH_TEXT_FLOOR - 1)
+    page = f"<html><body><div id='a'><div id='b'><p>{body_text}</p></div></div></body></html>"
+    result = _extract(Selectors(css_selector="div"), page)
+    assert result.text.count("z") == RICH_TEXT_FLOOR - 1, "a nested match rendered twice"
+    assert result.quality == Quality.MEDIUM, "duplication pushed a short page over the floor"
+
+
+def test_a_match_that_is_all_chrome_is_reported_as_suppressed():
+    """Kills: an all-chrome match reading as a successful empty extraction."""
+    result = _extract(Selectors(css_selector="footer"))
+    assert result.text == ""
+    assert "selection_suppressed" in result.flags
+    no_match = _extract(Selectors(css_selector="#missing"))
+    assert "selection_suppressed" not in no_match.flags, "a non-match claimed suppression"
+
+
+def test_an_option_secret_by_its_own_name_is_withheld_inside_an_ordinary_select():
+    """Kills: the DOM walk withholding only options of a secret select (streaming parity)."""
+    page = "<html><body><form><select><option name='password'>hunter2</option></select></form></body></html>"
+    whole = extract(page.encode(), _HTML)
+    assert "hunter2" not in (whole.text or ""), "the whole-page pass re-supplied the value"
+    narrowed = _extract(Selectors(css_selector="form"), page)
+    assert "hunter2" not in (narrowed.text or ""), "the narrowed read re-supplied the value"
+    assert "hunter2" not in (narrowed.markdown or ""), "the narrowed markdown re-supplied it"
+
+
+def test_a_selection_over_a_lossy_body_downgrades_instead_of_refusing():
+    """Kills: never applying the lossy downgrade to a selection that matched."""
+    result = extract(
+        b"<html><body><div id='a'>caf\xff</div></body></html>",
+        _HTML,
+        selectors=Selectors(css_selector="#a"),
+    )
+    assert "charset_lossy" in result.flags
+    assert result.quality == Quality.LOW, "a lossy match scored richer than its text"
+    assert result.text, "the lossy downgrade emptied a match that resolved"
 
 
 def test_a_refusal_survives_a_lossy_charset():

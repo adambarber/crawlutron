@@ -49,10 +49,14 @@ class TestSelectionAdmission(_AsgiEndpointTests):
             },
         )
         assert response.status_code == 422, response.text
-        assert "extraction" in response.text.lower(), response.text
+        errors = response.json()["details"]["errors"]
+        # An unknown-field refusal shares the same ``loc``, so require the value's own message.
+        assert any(
+            list(error["loc"])[-1] == "extraction" and "document" in error["msg"] for error in errors
+        ), response.text
 
     async def test_the_retired_dom_refusal_is_the_value_not_the_field(self):
-        """Kills: a 422 that names anything else, so the row would pass for the wrong reason."""
+        """Kills: a refusal keyed on the field's presence rather than its retired value."""
         response = await self.client.post(
             "/v1/crawl",
             json={

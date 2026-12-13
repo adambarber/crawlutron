@@ -63,10 +63,12 @@ class FormFrameCollector:
     def suppresses_text(self, tag: str, attrs: dict[str, str]) -> bool:
         """True when the element's body IS the value, so no text/markdown sink may take it.
 
-        A value-less option submits its text as its value, so a secret select's
-        option text is withheld exactly like a secret textarea's body (#1951).
+        A secret select's own text and its option text are values, withheld like a
+        secret textarea's body (#1951).
         """
         if tag == "textarea":
+            return is_secret_control(attrs)
+        if tag == "select":
             return is_secret_control(attrs)
         return tag == "option" and self._in_select and (self._select_secret or is_secret_control(attrs))
 

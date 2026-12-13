@@ -225,8 +225,3 @@ def render_markdown(node: DOMNode) -> str:
     being flattened to plain text.
     """
     return render_both(node)[1]
-
-
-def render_text(node: DOMNode) -> str:
-    """The visible text of one subtree, emitted by the same sink as markdown."""
-    return render_both(node)[0]

@@ -61,7 +61,14 @@ def assert_no_leaked_extraction_in_flight_at_entry():
 def _package_extractor_spy(calls: list[bytes]):
     """A package-extractor stand-in that records a breach instead of parsing."""
 
-    def spy(body: bytes, content_type: str, *, url: str | None = None, limits: object = None) -> object:
+    def spy(
+        body: bytes,
+        content_type: str,
+        *,
+        url: str | None = None,
+        limits: object = None,
+        selectors: object | None = None,
+    ) -> object:
         calls.append(body)
         raise AssertionError("the package extractor must not see an oversized document")
 

@@ -17,6 +17,9 @@ _SECRET_CONTROL_TYPES = frozenset({"hidden", "password"})
 #: Set on a node whose value was withheld, so a caller reads a marker, never a guess.
 WITHHELD_ATTRIBUTE = "data-crawlutron-withheld"
 
+#: Flag a walk sets when it saw ``build_dom`` withhold a value, so no two walks disagree.
+FORM_VALUE_WITHHELD_FLAG = "form_value_withheld"
+
 
 def is_secret_by_name(attrs: dict[str, str]) -> bool:
     """True when the control's NAME is a secret marker, matched segment-exactly."""
@@ -172,7 +175,17 @@ def _redact_secret_subtrees(root: DOMNode) -> bool:
             _mark_withheld(node)
             withheld = True
         elif node.tag == "select" and is_secret_control(node.attrs):
+            # A secret select's own text and value are values like any option's: a page
+            # can put the secret beside the options, where no option subtree catches it.
+            node._text = ""
+            node.attrs.pop("value", None)
+            _mark_withheld(node)
             _withhold_options(node)
+            withheld = True
+        elif node.tag == "option" and is_secret_control(node.attrs):
+            # The streaming pass withholds a secret option inside any select; the DOM
+            # walk has to reach the same verdict or the narrowed read leaks it (#1951).
+            _withhold_option(node)
             withheld = True
         elif is_secret_control(node.attrs) and node.attrs.pop("value", None) is not None:
             _mark_withheld(node)
@@ -201,6 +214,14 @@ def _clear_subtree_text(node: DOMNode) -> None:
         pending.extend(child.children)
 
 
+def _withhold_option(option: DOMNode) -> None:
+    """Withhold one option: a value-less option submits its text as its value."""
+    option._text = ""
+    _clear_subtree_text(option)
+    option.attrs.pop("value", None)
+    _mark_withheld(option)
+
+
 def _withhold_options(select: DOMNode) -> None:
     """Withhold a secret select's option values, text included.
 
@@ -211,12 +232,8 @@ def _withhold_options(select: DOMNode) -> None:
     while pending:
         child = pending.pop()
         pending.extend(child.children)
-        if child.tag != "option":
-            continue
-        child._text = ""
-        _clear_subtree_text(child)
-        child.attrs.pop("value", None)
-        _mark_withheld(child)
+        if child.tag == "option":
+            _withhold_option(child)
 
 
 def _is_full_document(content: str) -> bool:

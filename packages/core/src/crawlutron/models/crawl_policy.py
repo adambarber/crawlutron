@@ -133,15 +133,23 @@ class CrawlPolicy(BaseModel):
     css_selector: Annotated[
         str | None,
         Field(
-            description="Optional CSS selector. When provided, extraction targets only the matched DOM "
-            "subtree and returns it as Markdown, bypassing the full-page main-text and document paths.",
+            description="Optional CSS selector. When provided and the body is markup, "
+            "extraction targets only the matched DOM subtree and returns its text and "
+            "markdown instead of the full-page main text; a body with no markup (a PDF, "
+            "a JSON payload) is extracted whole. A selection is never widened back to "
+            "the page: one that matches nothing yields an empty ``text``. Sending this "
+            "and ``xpath`` together is a conflict, and neither is honoured.",
         ),
     ] = None
     xpath: Annotated[
         str | None,
         Field(
-            description="Optional XPath expression. When provided, extraction targets only the matched DOM "
-            "nodes and returns them as Markdown, bypassing the full-page main-text and document paths.",
+            description="Optional XPath expression. When provided and the body is markup, "
+            "extraction targets only the matched DOM nodes and returns their text and "
+            "markdown instead of the full-page main text; a body with no markup (a PDF, "
+            "a JSON payload) is extracted whole. A selection is never widened back to "
+            "the page: one that matches nothing yields an empty ``text``. Sending this "
+            "and ``css_selector`` together is a conflict, and neither is honoured.",
         ),
     ] = None
 

@@ -143,8 +143,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #2223: one `Selectors` carrier, both selection doors, the flag names and the
     # ``;`` conflict marker; the pair is one contract, so callers hand it over as a value.
     "packages/extract/src/crawlutron_extract/selection.py": (9, 2),
-    # #2223: the per-format builders moved back to private after the selection split, so
-    # only ``Selected``/``apply_caps``/``html_extraction`` leave this module.
+    # #2223: the per-format builders stayed private; ``html_extraction`` is the name the
+    # selection door shares, so it is the only public surface here.
     "packages/extract/src/crawlutron_extract/formats.py": (7, 7),
     # #1697: css_select.py and xpath_select.py consume these tokenizer helpers
     # across a module boundary, so they are public doors named in __all__.

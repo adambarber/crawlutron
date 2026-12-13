@@ -213,7 +213,8 @@ def test_the_retired_dom_method_is_absent_from_live_surfaces():
 
 
 def test_the_retired_dom_gate_bites_a_restored_member():
-    assert _dom_offenders(["full", "dom"], {}), "a restored enum member went unnamed"
+    offenders = _dom_offenders(["full", "dom"], {})
+    assert "CrawlExtractionMethod: revived deleted value 'dom'" in offenders, offenders
 
 
 def test_the_retired_dom_gate_bites_a_documented_value():
