@@ -146,6 +146,30 @@ async def test_a_sniffed_html_body_is_still_scoped_by_the_selection(recorded):
     assert "Unselected block" not in (result.text or ""), "an undeclared type lost the selection"
 
 
+async def test_a_sniffed_markup_body_without_a_selector_keeps_the_declared_wire_text(recorded):
+    """Kills: reverting ``_markup_content_type`` at the job, so a sniffed body's
+    ``text`` stays raw decoded markup where a declared one is prose.
+
+    Ground truth: ``_PAGE`` run twice, declared and undeclared, both real pipeline runs.
+    """
+    sniffed = FetcherDouble(
+        lambda url, *_: (404, "", "text/plain") if "/robots.txt" in url.raw else (200, _PAGE, "text/plain")
+    )
+    declared = await crawled_result(
+        "http://example.com/",
+        policy={"browser_profile": {"include_markdown": True}},
+        http_fetcher=_fetcher(),
+    )
+    undeclared = await crawled_result(
+        "http://example.com/",
+        policy={"browser_profile": {"include_markdown": True}},
+        http_fetcher=sniffed,
+    )
+    assert "<" not in (declared.text or ""), "the declared control is already raw markup"
+    assert undeclared.text == declared.text, "an undeclared type changed the no-selector wire text"
+    assert undeclared.markdown == declared.markdown, "an undeclared type changed the wire markdown"
+
+
 async def test_the_browser_path_threads_the_selection_too(recorded, base_url):
     """Kills: wiring only the http job (the browser job keeps a whole-page extraction)."""
     robots = (200, "User-agent: *\nAllow: /\n", "text/plain")
