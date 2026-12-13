@@ -16,12 +16,6 @@ from pathlib import Path
 from scripts.release._common import _require_env
 from utils.paths import file_bytes, files_matching
 
-#: The predicate type dereferences to the schema this repository keeps for it.
-PREDICATE_TYPE = (
-    "https://raw.githubusercontent.com/adambarber/crawlutron/main"
-    "/.github/attestation/release-publication-v1.schema.json"
-)
-
 #: One sentence stating the whole claim; the field exists so a verifier need not infer it.
 CLAIM = "these asset digests were read from the named release by the named run; nothing was rebuilt"
 
@@ -71,10 +65,13 @@ def main() -> int:
     directory = Path(_require_env("ASSETS"))
     destination = Path(_require_env("OUT"))
     repository = os.environ.get("GITHUB_REPOSITORY", "adambarber/crawlutron")
-    run = os.environ.get("RUN_URL", "")
-    if not run:
-        print("RUN_URL is required so the predicate can name the attesting run", file=sys.stderr)
-        return 2
+    named = {}
+    for name in ("RUN_URL", "GITHUB_SHA", "GITHUB_WORKFLOW"):
+        value = os.environ.get(name, "")
+        if not value:
+            print(f"{name} is required so the predicate can name its attester", file=sys.stderr)
+            return 2
+        named[name] = value
 
     assets = assets_in(directory)
     (destination / "subjects.sha256").write_text(checksum_text(assets), encoding="utf-8")
@@ -82,9 +79,9 @@ def main() -> int:
         tag=tag,
         repository=repository,
         assets=assets,
-        run=run,
-        commit=os.environ.get("GITHUB_SHA", ""),
-        workflow=os.environ.get("GITHUB_WORKFLOW", ""),
+        run=named["RUN_URL"],
+        commit=named["GITHUB_SHA"],
+        workflow=named["GITHUB_WORKFLOW"],
     )
     (destination / "predicate.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     print(f"{len(assets)} asset(s) described for {tag}")

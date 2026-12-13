@@ -258,8 +258,7 @@ jobs:
         # cosign for one reads nothing until this runs.
         if: github.event_name != 'pull_request'
         env:
-          GHCR_USERNAME: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The image step logged in on this runner, so cosign reads that config.
           IMAGE: ghcr.io/${{ github.repository_owner }}/crawlutron:${{ needs.released.outputs.root_version }}
         run: python3 -m scripts.release.sign_image_digests
 

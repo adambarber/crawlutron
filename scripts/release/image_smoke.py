@@ -5,11 +5,9 @@ from __future__ import annotations
 import sys
 
 from scripts.browser_render_smoke import MARKER as _RENDER_MARKER
+from scripts.release._common import IMAGE_NAME as _IMAGE_NAME
 from scripts.release._common import _run
 from utils.paths import REPO_ROOT
-
-#: The image name the release publishes under; the smoke names its container from it.
-_IMAGE_NAME = "crawlutron"
 
 #: Where the render probe lands inside the container: the runtime user's own
 #: home, so ``docker cp`` produces a file that user can read and execute.

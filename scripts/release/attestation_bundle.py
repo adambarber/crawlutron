@@ -20,7 +20,7 @@ def bundle_name(tag: str) -> str:
     return f"{tag}.intoto.jsonl"
 
 
-def stage_bundle(tag: str, source: Path, destination: Path) -> Path:
+def stage_bundle(source: Path, destination: Path) -> Path:
     """Copy the generated bundle to its release asset name, refusing an empty one."""
     if not source.is_file():
         print(f"no attestation bundle at {source}", file=sys.stderr)
@@ -28,7 +28,7 @@ def stage_bundle(tag: str, source: Path, destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination)
     if destination.stat().st_size == 0:
-        print(f"the attestation bundle at {source} is empty", file=sys.stderr)
+        print(f"the staged attestation bundle at {destination} is empty", file=sys.stderr)
         sys.exit(3)
     return destination
 
@@ -36,7 +36,7 @@ def stage_bundle(tag: str, source: Path, destination: Path) -> Path:
 def main() -> int:
     tag, gh_token = _release_credentials()
     source = Path(_require_env("BUNDLE"))
-    staged = stage_bundle(tag, source, REPO_ROOT / "dist" / bundle_name(tag))
+    staged = stage_bundle(source, REPO_ROOT / "dist" / bundle_name(tag))
     _gh_release_upload(tag, gh_token, [str(staged)], "Attestation upload failed")
     print(f"Attestation attached to release tag: {tag} ({os.path.basename(staged)})")
     return 0

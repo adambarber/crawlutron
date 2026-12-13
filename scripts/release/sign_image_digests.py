@@ -38,7 +38,12 @@ def _platform_digests(raw_index: str) -> tuple[str, ...]:
     entries = document.get("manifests", [])
     if not isinstance(entries, list):
         raise TypeError("manifests must be a list")
-    return tuple(str(entry["digest"]) for entry in entries if isinstance(entry, dict) and "digest" in entry)
+    named: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or "digest" not in entry:
+            raise ValueError("every index entry must name a digest")
+        named.append(str(entry["digest"]))
+    return tuple(named)
 
 
 def _index_digest(reference: str) -> str:
@@ -62,16 +67,12 @@ def _raw_index(reference: str) -> str:
 
 
 def _cosign_command(reference: str, digest: str) -> list[str]:
-    """One keyless sign, authenticated to the registry when a token is in scope.
+    """One keyless sign; registry authorization comes from the docker config.
 
-    The keyless identity is the run's OIDC token; registry credentials only
-    authorize the signature push, so cosign reads them rather than a login.
+    The image step logged in on this runner, so cosign reads that config and no
+    token is ever placed on argv, where any process on the machine can read it.
     """
-    command = ["cosign", "sign", "--yes"]
-    username, password = os.environ.get("GHCR_USERNAME", ""), os.environ.get("GHCR_TOKEN", "")
-    if username and password:
-        command += ["--registry-username", username, "--registry-password", password]
-    return [*command, f"{reference}@{digest}"]
+    return ["cosign", "sign", "--yes", f"{reference}@{digest}"]
 
 
 def digests(reference: str) -> tuple[str, ...]:
@@ -86,7 +87,11 @@ def main() -> int:
     if reference is None:
         print("this release tag publishes no image; nothing to sign")
         return 0
-    targets = digests(reference)
+    try:
+        targets = digests(reference)
+    except (ValueError, TypeError) as error:
+        print(f"cannot read the digest list of {reference}: {error}", file=sys.stderr)
+        return 3
     for digest in targets:
         if not digest.startswith(_DIGEST_PREFIX):
             print(f"refusing to sign {digest!r}: not a {_DIGEST_PREFIX} digest", file=sys.stderr)

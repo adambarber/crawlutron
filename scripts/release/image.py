@@ -27,6 +27,7 @@ def _setup_paths() -> pathlib.Path:
 
 _setup_paths()
 
+from scripts.release._common import IMAGE_NAME as _IMAGE_NAME
 from scripts.release._common import _require_env, _run
 from scripts.release.image_manifest import (
     Document,
@@ -36,9 +37,6 @@ from scripts.release.image_manifest import (
 )
 from scripts.release.image_smoke import _smoke_image, _smoke_name
 from tests._support._image_types import _HasCookies
-
-#: The image name every registry publishes under.
-_IMAGE_NAME = "crawlutron"
 
 #: Every platform the release publishes; the index must list exactly these.
 PLATFORMS = ("linux/amd64", "linux/arm64")

@@ -13,6 +13,9 @@ from utils.paths import REPO_ROOT
 
 UV = "uv"
 
+#: The published image name every release surface names; one literal, one owner.
+IMAGE_NAME = "crawlutron"
+
 # Pinned twine door: dev extra pins twine; version locked in uv.lock.
 # Routes every release-time twine check through this door instead of uvx.
 TWINE = [UV, "run", "--extra", "dev", "twine"]

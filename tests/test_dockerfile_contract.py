@@ -381,6 +381,16 @@ def test_the_packaging_job_renders_a_page_in_the_image_it_built() -> None:
     ]
     smoke = [step for step in steps if "browser_render_smoke.py" in str(step.get("run", ""))]
     assert smoke, "packaging.yml never renders a page in the image it builds"
+    build_tags = {
+        str(declared["tags"])
+        for step in image_build_steps("packaging.yml")
+        for declared in [step.get("with")]
+        if isinstance(declared, dict)
+    }
+    render_tags = {str(step.get("env", {}).get("IMAGE")) for step in smoke}
+    assert render_tags <= build_tags, (
+        f"the render smoke must name a tag the build loaded: {render_tags} vs {build_tags}"
+    )
     build_conditions = {str(step.get("if")) for step in image_build_steps("packaging.yml")}
     smoke_conditions = {str(step.get("if")) for step in smoke}
     assert smoke_conditions == build_conditions, (

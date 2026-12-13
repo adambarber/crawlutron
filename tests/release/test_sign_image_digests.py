@@ -152,8 +152,8 @@ def test_main_signs_the_index_and_each_platform(monkeypatch: pytest.MonkeyPatch)
     ]
 
 
-def test_registry_credentials_ride_the_sign_when_present(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pushing a signature needs registry auth; cosign reads it directly, no docker login."""
+def test_the_signature_command_carries_no_registry_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills the argv-credential mutant: cosign reads the docker config, not a token."""
     module, fake = _module_with_registry(monkeypatch)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
     monkeypatch.setenv("GHCR_USERNAME", "octocat")
@@ -161,9 +161,34 @@ def test_registry_credentials_ride_the_sign_when_present(monkeypatch: pytest.Mon
 
     assert module.main() == 0
 
-    assert "--registry-username" in fake.commands[0]
-    assert fake.commands[0][fake.commands[0].index("--registry-username") + 1] == "octocat"
+    joined = " ".join(fake.commands[0])
+    assert "secret" not in joined
+    assert "--registry-password" not in joined
     assert fake.environments[0] is None
+
+
+@pytest.mark.parametrize(
+    "document",
+    ['{"manifests": [{"platform": {}}]}', '{"manifests": ["sha256:x"]}'],
+)
+def test_an_unreadable_index_entry_refuses_rather_than_skipping_it(document: str) -> None:
+    """Kills the filter mutant: a reduced signature set is not a successful one."""
+    module = load_script("sign_image_digests")
+    with pytest.raises(ValueError, match="must name a digest"):
+        module._platform_digests(document)
+
+
+def test_a_malformed_index_reaches_the_typed_exit_not_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills the unguarded-boundary mutant: a bad index exits 3, never escapes."""
+    module = load_script("sign_image_digests")
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: "not json")
+    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+
+    assert module.main() == 3
+    assert "cannot read the digest list" in capsys.readouterr().err
 
 
 def test_one_platform_repeated_in_the_index_is_signed_once(monkeypatch: pytest.MonkeyPatch) -> None:

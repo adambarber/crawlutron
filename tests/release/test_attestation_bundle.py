@@ -27,7 +27,7 @@ def test_staging_copies_the_bundle_bytes_unchanged(tmp_path: Path) -> None:
     module = load_script("attestation_bundle")
     source = _bundle(tmp_path)
 
-    staged = module.stage_bundle("crawlutron-v0.6.2", source, tmp_path / "dist" / "bundle.intoto.jsonl")
+    staged = module.stage_bundle(source, tmp_path / "dist" / "bundle.intoto.jsonl")
 
     assert file_bytes(staged) == file_bytes(source)
     assert staged.parent.is_dir()
@@ -37,7 +37,7 @@ def test_a_missing_bundle_refuses_with_exit_3(tmp_path: Path, capsys: pytest.Cap
     """A run whose attest step produced nothing must not upload an empty name."""
     module = load_script("attestation_bundle")
     with pytest.raises(SystemExit) as exc:
-        module.stage_bundle("crawlutron-v0.6.2", tmp_path / "absent.jsonl", tmp_path / "out.jsonl")
+        module.stage_bundle(tmp_path / "absent.jsonl", tmp_path / "out.jsonl")
     assert exc.value.code == 3
     assert "no attestation bundle" in capsys.readouterr().err
 
@@ -46,9 +46,9 @@ def test_an_empty_bundle_refuses_with_exit_3(tmp_path: Path, capsys: pytest.Capt
     """A zero-byte statement attests nothing and must not be uploaded as if it did."""
     module = load_script("attestation_bundle")
     with pytest.raises(SystemExit) as exc:
-        module.stage_bundle("crawlutron-v0.6.2", _bundle(tmp_path, b""), tmp_path / "out.jsonl")
+        module.stage_bundle(_bundle(tmp_path, b""), tmp_path / "out.jsonl")
     assert exc.value.code == 3
-    assert "is empty" in capsys.readouterr().err
+    assert "staged attestation bundle" in capsys.readouterr().err
 
 
 def test_main_stages_then_uploads_the_named_asset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
