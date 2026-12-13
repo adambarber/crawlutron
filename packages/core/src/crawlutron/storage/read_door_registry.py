@@ -65,6 +65,14 @@ def live_holders(conn: sqlite3.Connection) -> list[int]:
         return sorted(holders & _live_idents())
 
 
+def lock_held_elsewhere() -> bool:
+    """Whether another thread holds the registry lock right now, without waiting for it."""
+    acquired = _READ_DOORS_LOCK.acquire(blocking=False)
+    if acquired:
+        _READ_DOORS_LOCK.release()
+    return not acquired
+
+
 def _reset() -> None:
     """Drop door rows for test isolation; a live holder's row survives with its flag."""
     with _READ_DOORS_LOCK:

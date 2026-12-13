@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
 import pytest
@@ -268,6 +268,40 @@ def test_a_second_door_never_reissues_the_shared_flag(tmp_path) -> None:
     finally:
         conn.set_trace_callback(None)
         conn.close()
+
+
+def _flip_watching_the_lock(seen: list[tuple[int, bool]]) -> Callable[[int], None]:
+    """A flag flip that records, per call, whether another thread could take the registry lock."""
+
+    def flip(value: int) -> None:
+        observed: list[bool] = []
+
+        def look() -> None:
+            observed.append(read_door_registry.lock_held_elsewhere())
+
+        watcher = threading.Thread(target=look, daemon=True)
+        watcher.start()
+        watcher.join()
+        seen.append((value, observed[0]))
+
+    return flip
+
+
+def test_both_flag_flips_run_inside_the_registry_lock(tmp_path) -> None:
+    """Both flips run inside the registry lock, so no second door can interleave.
+
+    Kills ``enter`` or ``leave`` calling ``flip`` after its critical section: a
+    waiter then takes the lock between the holder change and the flag it implies.
+    """
+    conn = _shared_seeded(tmp_path)
+    seen: list[tuple[int, bool]] = []
+    flip = _flip_watching_the_lock(seen)
+    try:
+        read_door_registry.enter(conn, threading.get_ident(), flip)
+        read_door_registry.leave(conn, threading.get_ident(), flip)
+    finally:
+        conn.close()
+    assert seen == [(1, True), (0, True)], seen
 
 
 def test_a_door_finalized_on_another_thread_leaves_no_holder_row(tmp_path) -> None:
