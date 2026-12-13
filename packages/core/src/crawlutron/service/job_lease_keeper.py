@@ -143,19 +143,28 @@ class LeaseKeeper:
             )
 
     async def _renew_until_lost(self) -> None:
-        """Renew on the cadence; a refusal, or a lease unconfirmed for a whole bound, is lost."""
-        while True:
-            owned = await self._renew_once()
-            if owned is False:
-                self._mark_lost()
-                return
-            if owned is None:
-                await self._note_unconfirmed()
-                if self.lost:
+        """Renew on the cadence; a refusal or a whole bound of silence is lost, a crash fails closed."""
+        try:
+            while True:
+                owned = await self._renew_once()
+                if owned is False:
+                    self._mark_lost()
                     return
-            else:
-                self._last_renewed_at = self._clock()
-            await asyncio.sleep(self._interval)
+                if owned is None:
+                    await self._note_unconfirmed()
+                    if self.lost:
+                        return
+                else:
+                    self._last_renewed_at = self._clock()
+                await asyncio.sleep(self._interval)
+        except Exception as crashed:
+            # Report here, not via the scope: a keeper that cannot renew must stop the work
+            # now, and a self-finished task's observer would only run at the job's close.
+            logger.error(
+                "lease_keeper_crashed",
+                extra={"job_id": redact_urls_in_text(self._job_id), "reason": type(crashed).__name__},
+            )
+            self._mark_lost()
 
     def _mark_lost(self) -> None:
         """Record the loss, and stop in-flight work whose results nobody may keep."""

@@ -7,6 +7,7 @@ reaped: a batch may outlive it twentyfold, and a storage hiccup is not a lost cl
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 
 import pytest
@@ -30,11 +31,18 @@ class _RenewalStore(JobStore):
     """A real store whose renewals fail or refuse on a scripted schedule."""
 
     def __init__(
-        self, store: JobStore, *, busy_calls: int = 0, terminal_calls: int = 0, refuse: bool = False
+        self,
+        store: JobStore,
+        *,
+        busy_calls: int = 0,
+        terminal_calls: int = 0,
+        crash_calls: int = 0,
+        refuse: bool = False,
     ) -> None:
         self._real = store
         self._busy = busy_calls
         self._terminal = terminal_calls
+        self._crash = crash_calls
         self._refuse = refuse
         self.attempts = 0
         self.renewals = 0
@@ -54,6 +62,9 @@ class _RenewalStore(JobStore):
         if self._terminal > 0:
             self._terminal -= 1
             raise StoreClosed("the store is closed")
+        if self._crash > 0:
+            self._crash -= 1
+            raise RuntimeError("a keeper crashed")
         if self._refuse:
             return False
         self.renewals += 1
@@ -196,6 +207,25 @@ async def test_closing_a_keeper_keeps_the_claim_and_reports_no_loss(tmp_path):
         assert not await _sweep_reaps(store, clock), "closing the keeper dropped the claim it owned"
         assert keeper.aborted() is False
     finally:
+        store.close()
+
+
+async def test_a_keeper_that_crashes_fails_closed(tmp_path, caplog):
+    """Kills a silent keeper crash: a claim that cannot be renewed must stop its work."""
+    state, clock = arrange_clock(1_000.0)
+    store = _claimed(tmp_path, now=clock())
+    crashing = _RenewalStore(store, crash_calls=1)
+    abort = asyncio.Event()
+    keeper = LeaseKeeper(crashing, JOB_ID, TOKEN, claim_seconds=CLAIM_SECONDS, abort=abort, clock=clock)
+    try:
+        advance_clock(state, CLAIM_SECONDS)
+        with caplog.at_level(logging.ERROR, logger="crawlutron.service.job_lease_keeper"):
+            await await_until(lambda: keeper.lost, "a crashed keeper to fail closed")
+        traces = [r.message for r in caplog.records]
+        assert "lease_keeper_crashed" in traces, "a keeper crash must leave a trace"
+        assert abort.is_set(), "a crashed keeper must stop work whose results nobody may keep"
+    finally:
+        await keeper.aclose()
         store.close()
 
 
