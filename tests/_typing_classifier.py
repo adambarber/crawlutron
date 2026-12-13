@@ -83,7 +83,7 @@ def _record_node(node: ast.expr) -> ast.expr | None:
     if isinstance(node, ast.BinOp):  # `X | Y`
         return _record_node(node.left) or _record_node(node.right)
     if isinstance(node, ast.Subscript):
-        if isinstance(node.value, ast.Name) and node.value.id == "Annotated":
+        if _generic_name(node.value) == "Annotated":
             inner = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
             return _record_node(inner[0]) if inner else None
         return node if _is_record_name(node.value) else None
@@ -98,16 +98,64 @@ def _is_undeclared_record(node: ast.expr) -> bool:
     return root is not None and (not isinstance(root, ast.Subscript) or _mentions_any(node))
 
 
-def _materialized(annotation: ast.expr) -> ast.expr:
-    """A quoted annotation (`x: "dict[str, Any]"`) is a type too: parse its text, and
-    leave an unparseable one to the predicates rather than guessing.
+_QUALIFIERS = frozenset({"typing", "typing_extensions"})
+
+
+def _generic_name(node: ast.expr) -> str | None:
+    """A generic root's bare or `typing.`-qualified name, so the spelling never decides."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in _QUALIFIERS:
+        return node.attr
+    return None
+
+
+def _materialize_tree(node: ast.expr) -> ast.expr:
+    """A quoted type is its text at any depth: parse every string constant in a type
+    position, and leave values and metadata (`Literal` arguments, an `Annotated` tail) as
+    written. An unparseable string is left to the predicates, never a crash.
     """
-    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
         try:
-            return ast.parse(annotation.value, mode="eval").body
+            return _materialize_tree(ast.parse(node.value, mode="eval").body)
         except SyntaxError:
-            return annotation
-    return annotation
+            return node
+    if isinstance(node, ast.Subscript):
+        return _materialized_subscript(node)
+    if isinstance(node, ast.BinOp):
+        left, right = _materialize_tree(node.left), _materialize_tree(node.right)
+        if left is node.left and right is node.right:
+            return node
+        return ast.BinOp(left=left, op=node.op, right=right)
+    if isinstance(node, ast.List):
+        # A callable's parameter list: `Callable[["dict[str, Any]"], None]`.
+        elements = [_materialize_tree(item) for item in node.elts]
+        if all(new is old for new, old in zip(elements, node.elts, strict=True)):
+            return node
+        return ast.List(elts=elements, ctx=ast.Load())
+    return node
+
+
+def _materialized_subscript(node: ast.Subscript) -> ast.Subscript:
+    """A subscript's type arguments are types, except a `Literal`'s values and the
+    metadata tail `Annotated` carries; a quoted spelling inside them is parsed.
+    """
+    value = _materialize_tree(node.value)
+    generic = _generic_name(node.value)
+    elements = list(node.slice.elts) if isinstance(node.slice, ast.Tuple) else [node.slice]
+    typed = 1 if generic == "Annotated" else len(elements)
+    rebuilt = [
+        element if generic == "Literal" or index >= typed else _materialize_tree(element)
+        for index, element in enumerate(elements)
+    ]
+    if value is node.value and all(new is old for new, old in zip(rebuilt, elements, strict=True)):
+        return node
+    slice_: ast.expr
+    if isinstance(node.slice, ast.Tuple):
+        slice_ = ast.Tuple(elts=rebuilt, ctx=ast.Load())
+    else:
+        slice_ = rebuilt[0]
+    return ast.Subscript(value=value, slice=slice_, ctx=ast.Load())
 
 
 def _is_type_expression(value: ast.expr) -> bool:
@@ -130,14 +178,14 @@ def candidates(tree: ast.AST) -> list[tuple[str, int, str]]:
 def _aliases(tree: ast.AST) -> Iterator[tuple[int, ast.expr]]:
     """Every declared type alias's value: PEP 695 ``type X = ...``, ``X = <type expression>``,
     ``A = B = ...``, and the pre-695 ``X: TypeAlias = ...``; each declares a type a caller is
-    checked against, and each is classified for both metrics.
+    checked against, and every value is read by its text before both metrics classify it.
     """
     for node in nodes_of(tree):
         if isinstance(node, ast.TypeAlias):
             yield node.lineno, node.value
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             if _is_type_alias_annotation(node.annotation):
-                yield node.lineno, _materialized(node.value)
+                yield node.lineno, node.value
         elif isinstance(node, ast.Assign):
             named = all(isinstance(target, ast.Name) for target in node.targets)
             if named and _is_type_expression(node.value):
@@ -166,6 +214,7 @@ def _alias_value_mentions_any(value: ast.expr) -> bool:
 
 def _candidates(tree: ast.AST) -> Iterator[tuple[str, int, str]]:
     for line, alias in _aliases(tree):
+        alias = _materialize_tree(alias)
         source = ast.unparse(alias)
         if _alias_value_mentions_any(alias):
             yield (ANY, line, source)
@@ -187,7 +236,7 @@ def _candidates(tree: ast.AST) -> Iterator[tuple[str, int, str]]:
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
             annotations.append(node.returns)
         for raw in annotations:
-            annotation = _materialized(raw)
+            annotation = _materialize_tree(raw)
             # Every Any in the annotation counts: a spine Any is the same
             # unverified claim as a bare one, one layer in (#2222).
             any_here = _mentions_any(annotation)

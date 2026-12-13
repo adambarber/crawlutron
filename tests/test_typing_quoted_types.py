@@ -1,8 +1,10 @@
-"""The quoted-type reading: quoting an annotation can neither retire nor crash the ban."""
+"""The quoted-type reading at any depth: quoting a type can neither retire nor crash the ban."""
 
 from __future__ import annotations
 
 import ast
+
+import pytest
 
 from tests._typing_classifier import ANY as _ANY
 from tests._typing_classifier import METRIC as _METRIC
@@ -35,6 +37,57 @@ def test_an_unparseable_quoted_type_is_left_to_the_predicates() -> None:
     alias = 'Rows: TypeAlias = "not a type"'
     parsed = ast.parse("\n".join([imported, annotated, alias]))
     assert list(candidates(parsed)) == [], "an unparseable quoted type is not an offender"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ('def f(v: Annotated["dict[str, Any]", "m"]) -> None: ...', {_ANY, _METRIC}),
+        ('def f(v: list["dict[str, Any]"]) -> None: ...', {_ANY, _METRIC}),
+        ('type R = "dict[str, Any]"', {_ANY, _METRIC}),
+        ('def f(v: dict[str, "Any"]) -> None: ...', {_ANY, _METRIC}),
+        ('def f(v: "dict[str, Any]" | None) -> None: ...', {_ANY, _METRIC}),
+        ('def f(v: Callable[["dict[str, Any]"], None]) -> None: ...', {_ANY}),
+    ],
+    ids=[
+        "annotated-argument",
+        "list-element",
+        "pep695-alias",
+        "tuple-element",
+        "union-side",
+        "callable-spine",
+    ],
+)
+def test_a_quoted_type_is_read_at_any_nesting_depth(source: str, expected: set[str]) -> None:
+    """#2222: quoting a type inside a subscript, a union or a tuple cannot retire it.
+    Mutant: top-level-only materialization quietens four rows; dropping the alias-boundary
+    call quietens the PEP-695 one, and dropping the container recursion the callable one.
+    """
+    found = {metric for metric, _line, _source in candidates(ast.parse(source))}
+    assert found == expected, f"a quoted type nested in {source!r} was not read by its text"
+
+
+def test_a_literal_value_or_metadata_stays_a_value() -> None:
+    """#2222: ``Literal`` arguments and ``Annotated`` metadata are values, not types.
+    Mutants: dropping the `Literal` skip counts its value, and dropping the
+    first-argument rule counts the metadata; each reds its own row.
+    """
+    literal = ast.parse('def f(v: Literal["Any"]) -> None: ...')
+    assert list(candidates(literal)) == [], "a Literal argument spelled Any is a value"
+    metadata = ast.parse('def f(v: Annotated[int, "Any"]) -> None: ...')
+    assert list(candidates(metadata)) == [], "Annotated metadata is not the checked type"
+
+
+def test_a_qualified_generic_is_the_same_generic() -> None:
+    """#2222: `typing.Annotated` and `typing.Literal` are the spellings they name.
+    Mutant: dropping `_generic_name`'s attribute arm counts `typing.Literal`'s value.
+    """
+    annotated = ast.parse('def f(v: typing.Annotated["dict[str, Any]", "m"]) -> None: ...')
+    assert {metric for metric, _line, _source in candidates(annotated)} == {_ANY, _METRIC}, (
+        "a qualified Annotated is still metadata around the type a caller is checked against"
+    )
+    literal = ast.parse('def f(v: typing.Literal["Any"]) -> None: ...')
+    assert list(candidates(literal)) == [], "a qualified Literal argument is still a value"
 
 
 def test_an_offender_reads_as_its_position_and_annotation() -> None:
