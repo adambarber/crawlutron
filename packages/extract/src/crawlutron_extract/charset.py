@@ -5,6 +5,8 @@ BOM -> Content-Type -> <meta charset> -> strict UTF-8 -> lossy. Never raises.
 
 from __future__ import annotations
 
+import codecs
+
 from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["decode_content"]
@@ -29,6 +31,14 @@ _META_SCAN_BYTES = 8192
 
 #: Wide encodings read ASCII as NUL-interleaved, so a strict UTF-8 retry would "succeed".
 _WIDE_CHARSETS = frozenset({"utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be"})
+
+
+def _canonical_charset(name: str) -> str:
+    """The codec registry's name for a declared charset, or the name itself when unknown."""
+    try:
+        return codecs.lookup(name).name
+    except (LookupError, ValueError):
+        return name
 
 
 def _strip_bom(content: bytes) -> tuple[bytes, str | None]:
@@ -98,23 +108,36 @@ def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[st
         misdeclared = _misdeclared_utf8(body, charset, bom_charset)
         if misdeclared is not None:
             return misdeclared, "utf-8", flags
-        flags.append("charset_lossy")
-        text = body.decode(charset, errors="replace")
-    except LookupError:
-        # A name the registry refuses never decoded anything, so say what did.
+        text = _lossy(body, charset, flags)
+    except (LookupError, ValueError):
+        # A name the registry cannot decode is not a charset (unknown, or a binary codec).
         charset = "utf-8"
-        try:
-            text = body.decode("utf-8")
-        except UnicodeDecodeError:
-            flags.append("charset_lossy")
-            text = body.decode("utf-8", errors="replace")
+        text = _lossy(body, charset, flags)
+    else:
+        text, charset = _text_reading(body.decode(charset), body, charset, flags)
 
     return text, charset, flags
 
 
+def _text_reading(decoded: object, body: bytes, charset: str, flags: list[str]) -> tuple[str, str]:
+    """The codec's reading of ``body``: bytes from a binary codec (`hex`) is not text."""
+    if isinstance(decoded, str):
+        return decoded, charset
+    return _lossy(body, "utf-8", flags), "utf-8"
+
+
+def _lossy(body: bytes, charset: str, flags: list[str]) -> str:
+    """Decode with replacement, flagging only when a replacement character was written."""
+    text = body.decode(charset, errors="replace")
+    if "\ufffd" in text:
+        flags.append("charset_lossy")
+    return text
+
+
 def _misdeclared_utf8(body: bytes, charset: str, bom_charset: str | None) -> str | None:
     """The strict UTF-8 reading of a body whose declared narrow charset failed, if any."""
-    if bom_charset is not None or charset == "utf-8" or charset in _WIDE_CHARSETS:
+    canonical = _canonical_charset(charset)
+    if bom_charset is not None or canonical == "utf-8" or canonical in _WIDE_CHARSETS:
         return None
     try:
         return body.decode("utf-8")

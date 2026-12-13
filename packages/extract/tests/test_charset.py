@@ -173,6 +173,42 @@ def test_a_truncated_utf_16_bom_body_is_not_re_read_as_utf_8():
     assert flags == ["charset_lossy"]
 
 
+def test_a_wide_charset_alias_is_not_re_read_as_utf_8():
+    """Mutation: comparing the declared name without canonicalizing reds this.
+
+    `UTF-16LE` is not the spelling `_WIDE_CHARSETS` holds, and ASCII UTF-16 is valid UTF-8,
+    so an exact-name guard relabels NUL-interleaved text `utf-8` with no flag.
+    """
+    text, charset, flags = decode_content(b"h\x00e\x00l", "text/plain; charset=UTF-16LE")
+    assert charset == "utf-16le"
+    assert text.startswith("he")
+    assert flags == ["charset_lossy"]
+
+
+def test_a_declared_wide_charset_that_fails_is_not_re_read_as_utf_8():
+    """Mutation: deleting ``or canonical in _WIDE_CHARSETS`` reds this.
+
+    No BOM names the encoding here, so only the wide-set guard keeps the declared decode;
+    its quiet side is the same declaration over a body that decodes cleanly.
+    """
+    text, charset, flags = decode_content("hello".encode("utf-16-le") + b"\x00", "text/plain; charset=utf-16")
+    assert charset == "utf-16"
+    assert text.startswith("hello")
+    assert flags == ["charset_lossy"]
+    quiet = decode_content("hello".encode("utf-16-le"), "text/plain; charset=utf-16")
+    assert quiet == ("hello", "utf-16", [])
+
+
+def test_a_binary_codec_name_is_not_a_charset():
+    """Mutation: dropping the ``ValueError``/``bytes`` guards raises out of here.
+
+    ``hex`` and ``base64`` are registered codecs but not text ones: one returns bytes and
+    the other raises ``binascii.Error``, so either escapes a ladder that assumes text.
+    """
+    assert decode_content(b"616263", "text/plain; charset=hex") == ("616263", "utf-8", [])
+    assert decode_content(b"hello", "text/plain; charset=base64") == ("hello", "utf-8", [])
+
+
 def test_lying_charset_header_does_not_raise():
     # Declares iso-8859-1 but content is valid UTF-8 with multi-byte chars.
     content = "ol\u00e1".encode("utf-8")
