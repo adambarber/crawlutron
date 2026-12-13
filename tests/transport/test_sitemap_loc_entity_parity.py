@@ -44,6 +44,19 @@ async def _walked_pages(body: str, root_raw: str, routes: dict[str, str]) -> set
     return {url.raw for url, _ in fetched}
 
 
+def test_entity_encoded_whitespace_normalises_like_literal_whitespace():
+    """Mutation: unescaping AFTER the collapse reds this; the two locs diverge.
+
+    The decode precedes the collapse so an entity-spelled newline folds exactly
+    like a literal one, keeping one page to one identity.
+    """
+    literal = _urlset("http://scope-ws.test/p?a=1\nb=2")
+    spelled = _urlset("http://scope-ws.test/p?a=1&#10;b=2")
+    assert [loc.raw for loc in extract_sitemap_locs(literal)[0]] == [
+        loc.raw for loc in extract_sitemap_locs(spelled)[0]
+    ]
+
+
 async def test_an_entity_spelled_page_loc_keeps_the_identity_the_walk_fetches():
     """Mutation: deleting the extract door's unescape reds this, not the walk.
 
