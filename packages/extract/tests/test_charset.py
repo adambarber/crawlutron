@@ -90,21 +90,21 @@ def test_lone_surrogate_bytes_fall_back_lossy():
 
 
 def test_unknown_charset_falls_back_lossy():
-    text, charset, flags = decode_content(b"hello", "text/plain; charset=xyzzy")
-    assert "charset_lossy" in flags
-    assert isinstance(text, str)
+    text, charset, flags = decode_content(b"caf\xe9", "text/plain; charset=xyzzy")
+    assert flags == ["charset_lossy"]
+    assert (text, charset) == ("caf\ufffd", "utf-8")
 
 
 def test_a_mis_declared_utf8_body_is_recovered_as_utf8():
     """Mutation: retrying only the declared charset reds this; text turns mojibake.
 
-    `Ё` is U+0401, whose UTF-8 bytes (`D0 81`) are not valid windows-1252: the
-    declared decode fails, the strict UTF-8 read succeeds, and that reading wins.
+    `Ё` is U+0401, whose UTF-8 bytes (`D0 81`) are not valid windows-1252, so the declared
+    decode fails, the strict UTF-8 read wins losslessly, and no flag is set.
     """
     text, charset, flags = decode_content("café Ё ok".encode(), "text/html; charset=windows-1252")
     assert text == "café Ё ok"
     assert charset == "utf-8"
-    assert "charset_lossy" in flags
+    assert flags == []
 
 
 def test_a_declared_charset_keeps_its_decode_when_one_byte_is_invalid():
@@ -155,10 +155,22 @@ def test_an_unknown_declared_charset_reports_the_charset_it_used():
     """Mutation: returning the declared name reds this; the body is decoded UTF-8.
 
     A name the codec registry refuses never decoded anything, so reporting it hands
-    the caller a charset it cannot reproduce.
+    the caller a charset it cannot reproduce; `caf\xe9\xff` proves what came out.
     """
-    text, charset, flags = decode_content(b"hello", "text/plain; charset=xyzzy")
-    assert (text, charset, flags) == ("hello", "utf-8", ["charset_lossy"])
+    text, charset, flags = decode_content(b"caf\xe9\xff", "text/plain; charset=xyzzy")
+    assert (text, charset, flags) == ("caf\ufffd\ufffd", "utf-8", ["charset_lossy"])
+
+
+def test_a_truncated_utf_16_bom_body_is_not_re_read_as_utf_8():
+    """Mutation: retrying strict UTF-8 for a BOM-derived charset reds this.
+
+    An odd-length UTF-16 body fails its declared decode, and ASCII UTF-16 is valid UTF-8
+    (every high byte is 0x00), so a blind retry would label NUL-interleaved text `utf-8`.
+    """
+    text, charset, flags = decode_content(b"\xff\xfe" + b"h\x00e\x00l\x00l", "text/plain")
+    assert charset == "utf-16-le"
+    assert text.startswith("hel")
+    assert flags == ["charset_lossy"]
 
 
 def test_lying_charset_header_does_not_raise():

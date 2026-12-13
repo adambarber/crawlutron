@@ -27,6 +27,9 @@ _META_CONTENT_TYPE_RE = compile_bounded(
 
 _META_SCAN_BYTES = 8192
 
+#: Wide encodings read ASCII as NUL-interleaved, so a strict UTF-8 retry would "succeed".
+_WIDE_CHARSETS = frozenset({"utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be"})
+
 
 def _strip_bom(content: bytes) -> tuple[bytes, str | None]:
     """Strip a leading BOM, returning (body, charset) or (content, None)."""
@@ -79,30 +82,41 @@ def _detect_charset(content: bytes, content_type: str) -> str:
 def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[str]]:
     """Decode content, never raising: returns (text, charset, flags).
 
-    Decode failure is reported only through the charset_lossy flag, and the
-    returned charset is always the one the text was decoded with.
+    Decode failure is reported only through `charset_lossy`, which is set exactly when
+    replacement characters were substituted, and the charset names the decoder used.
     """
     flags: list[str] = []
-    body, _bom_charset = _strip_bom(content)
+    body, bom_charset = _strip_bom(content)
 
     charset = _detect_charset(content, content_type)
 
     try:
         text = body.decode(charset)
     except UnicodeDecodeError:
-        # One bad byte must not discard the declared decode: replace in place, but a
-        # body that decodes strictly as UTF-8 was mis-declared, and that reading wins.
+        # One bad byte must not discard the declared decode, but a narrow body that
+        # decodes strictly as UTF-8 was mis-declared, and that reading wins.
+        misdeclared = _misdeclared_utf8(body, charset, bom_charset)
+        if misdeclared is not None:
+            return misdeclared, "utf-8", flags
         flags.append("charset_lossy")
-        try:
-            text = body.decode("utf-8")
-        except UnicodeDecodeError:
-            text = body.decode(charset, errors="replace")
-        else:
-            charset = "utf-8"
+        text = body.decode(charset, errors="replace")
     except LookupError:
         # A name the registry refuses never decoded anything, so say what did.
         charset = "utf-8"
-        flags.append("charset_lossy")
-        text = body.decode(charset, errors="replace")
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            flags.append("charset_lossy")
+            text = body.decode("utf-8", errors="replace")
 
     return text, charset, flags
+
+
+def _misdeclared_utf8(body: bytes, charset: str, bom_charset: str | None) -> str | None:
+    """The strict UTF-8 reading of a body whose declared narrow charset failed, if any."""
+    if bom_charset is not None or charset == "utf-8" or charset in _WIDE_CHARSETS:
+        return None
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
