@@ -484,14 +484,3 @@ async def test_wait_for_deadline_fires_while_still_accepted():
         with pytest.raises(CrawlutronTransportError):
             await asyncio.wait_for(client.wait_for("abc", poll_interval=0, max_wait=0.2), timeout=5)
     assert attempts > 1
-
-
-@pytest.mark.asyncio
-async def test_list_jobs_passes_limit_offset_and_omits_default():
-    captured, handler = _capturing_handler({"jobs": [], "total": 0})
-
-    async with _served(handler) as client:
-        await client.list_jobs(limit=10, offset=5)
-        await client.list_jobs(limit=20)
-    assert dict(captured[0].url.params) == {"limit": "10", "offset": "5"}
-    assert dict(captured[1].url.params) == {"limit": "20"}

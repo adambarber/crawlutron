@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from crawlutron.vocabulary.limits import MAX_JOB_LIST_LIMIT
+from crawlutron.models.numeric_knob import JobPageLimit, refuse_boolean_numeric
 
 
 class JobListRequest(BaseModel):
@@ -12,8 +12,9 @@ class JobListRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    limit: Annotated[
-        int | None,
-        Field(ge=1, le=MAX_JOB_LIST_LIMIT, description="Page size; the caller's default when omitted."),
-    ] = None
-    offset: Annotated[int, Field(ge=0, description="Rows to skip before this page.")] = 0
+    limit: JobPageLimit = None
+    offset: Annotated[
+        int,
+        Field(ge=0, description="Rows to skip before this page."),
+        BeforeValidator(refuse_boolean_numeric),
+    ] = 0

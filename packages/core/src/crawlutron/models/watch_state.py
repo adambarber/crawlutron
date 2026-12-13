@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, BeforeValidator, Field, field_serializer
 
 from crawlutron.models.content_validators import ContentValidators
+from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.models.watch_status import WatchStatus
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from safe_url.url_redaction import redact_url
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 IntervalSeconds = Annotated[
     int,
     Field(gt=0, description="Seconds between revalidation checks of this watch."),
+    BeforeValidator(refuse_boolean_numeric),
 ]
 
 

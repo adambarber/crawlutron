@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import ConfigDict, Field
+from pydantic import BeforeValidator, ConfigDict, Field
 
 from crawlutron.extraction.output_formats import OutputFormat
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.fetch_validators import FetchValidators
+from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.models.single_url_source_request import SingleUrlSourceRequest
 from crawlutron.vocabulary.limits import MAX_WEBHOOK_URL_LENGTH
 
@@ -63,11 +64,12 @@ class CrawlRequest(SingleUrlSourceRequest):
         Field(
             ge=0,
             allow_inf_nan=False,
-            description="Epoch seconds; when set, the caller requests delta classification of this crawl "
-            "relative to that time: results whose Last-Modified predates it classify unchanged (fail open "
-            "toward change when undeterminable). Combine with baseline_request_id for fingerprint/validator "
-            "classification.",
+            description="Epoch seconds; when set, the caller requests delta classification of "
+            "this crawl relative to that time: results whose Last-Modified predates it classify "
+            "unchanged (fail open toward change when undeterminable). Combine with "
+            "baseline_request_id for fingerprint/validator classification.",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = None
     baseline_request_id: Annotated[
         str | None,

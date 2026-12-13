@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from crawlutron_sdk.generated_taxonomies import WatchOutcome
+from crawlutron_sdk.numeric import _refuse_boolean_numeric
 
 #: Wire bounds mirrored from the service models. The SDK must not import the service,
 #: so the numbers are restated here and held in lockstep by the constraint-parity gate.
@@ -70,6 +71,7 @@ class CrawlRequest(_UrlSource):
             description="Epoch seconds; when set, the caller requests delta classification relative to "
             "that time.",
         ),
+        BeforeValidator(_refuse_boolean_numeric),
     ] = None
     baseline_request_id: Annotated[
         str | None,
@@ -259,12 +261,12 @@ class SearchRequest(BaseModel):
     limit: Annotated[
         int | None,
         Field(
-            default=None,
             ge=1,
             le=100,
             description="Maximum results to return; the server clamps this to its "
             "own engine ceiling (the server constant governs the number).",
         ),
+        BeforeValidator(_refuse_boolean_numeric),
     ] = None
 
 
@@ -296,7 +298,11 @@ class WatchCreateRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     url: str = Field(..., description="Public HTTP(S) URL to revalidate.")
-    interval_seconds: int = Field(..., gt=0, description="Seconds between revalidation checks.")
+    interval_seconds: Annotated[
+        int,
+        Field(gt=0, description="Seconds between revalidation checks."),
+        BeforeValidator(_refuse_boolean_numeric),
+    ]
     webhook_url: Annotated[
         str | None,
         Field(default=None, max_length=_MAX_WEBHOOK_URL_CHARS),

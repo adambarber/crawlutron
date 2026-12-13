@@ -6,6 +6,8 @@ import math
 
 import httpx
 
+from crawlutron_sdk.numeric import _refuse_boolean_numeric
+
 
 def str_key_dict(data: object) -> dict[str, object]:
     """Coerce a JSON object to string keys without changing its values."""
@@ -58,7 +60,13 @@ def payload_dict(payload: object) -> dict[str, object]:
 
 
 def job_list_query(limit: int | None, offset: int) -> str:
-    """Build the optional limit/offset query for a job listing."""
+    """Build the optional limit/offset query for a job listing.
+
+    A boolean is refused here rather than forwarded as ``?limit=True`` for the
+    service to reject: ``bool`` is an ``int`` subclass, so nothing else stops it.
+    """
+    _refuse_boolean_numeric(limit)
+    _refuse_boolean_numeric(offset)
     parts = [f"limit={limit}"] if limit is not None else []
     parts += [f"offset={offset}"] if offset else []
     return f"?{'&'.join(parts)}" if parts else ""

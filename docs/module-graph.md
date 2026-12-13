@@ -164,6 +164,7 @@ graph LR
     models_crawl_request --> extraction_output_formats
     models_crawl_request --> models_crawl_policy
     models_crawl_request --> models_fetch_validators
+    models_crawl_request --> models_numeric_knob
     models_crawl_request --> models_single_url_source_request
     models_crawl_request --> vocabulary_limits
     models_crawl_request --> pydantic
@@ -219,7 +220,7 @@ graph LR
     models_job_create_response --> pydantic
     models_job_deleted_response --> pydantic
     models_job_id_request --> pydantic
-    models_job_list_request --> vocabulary_limits
+    models_job_list_request --> models_numeric_knob
     models_job_list_request --> pydantic
     models_job_list_response --> models_job_status_response
     models_job_list_response --> pydantic
@@ -236,6 +237,7 @@ graph LR
     models_map_request --> models_crawl_policy
     models_map_request --> pydantic
     models_mcp_capabilities --> pydantic
+    models_numeric_knob --> vocabulary_limits
     models_numeric_knob --> pydantic
     models_page_metadata --> models_json_value
     models_page_metadata_response --> models_json_value
@@ -253,7 +255,6 @@ graph LR
     models_readiness_response --> pydantic
     models_render_options --> models_browser_profile_record
     models_render_options_request --> models_numeric_knob
-    models_render_options_request --> vocabulary_limits
     models_render_options_request --> pydantic
     models_render_request --> models_render_options_request
     models_render_request --> models_single_url_source_request
@@ -275,7 +276,6 @@ graph LR
     models_rotated_key --> pydantic
     models_search_capabilities --> pydantic
     models_search_request --> models_numeric_knob
-    models_search_request --> vocabulary_limits
     models_search_request --> pydantic
     models_search_response --> models_search_result_item
     models_search_response --> pydantic
@@ -319,6 +319,7 @@ graph LR
     models_watch_list_response --> models_watch_state
     models_watch_list_response --> pydantic
     models_watch_state --> models_content_validators
+    models_watch_state --> models_numeric_knob
     models_watch_state --> models_watch_status
     models_watch_state --> models_webhook_target
     models_watch_state --> vocabulary_taxonomy
@@ -1897,12 +1898,15 @@ graph LR
     sweep_lifecycle --> storage_result_store
     sweep_lifecycle --> task_scope
     sweep_lifecycle --> host_policy
+    _client_support --> numeric
     _client_support --> httpx
     crawlutron_sdk_client --> httpx
     client_base --> httpx
     client_base --> pydantic
     crawlutron_sdk_models --> generated_taxonomies
+    crawlutron_sdk_models --> numeric
     crawlutron_sdk_models --> pydantic
+    numeric --> pydantic
     wire --> httpx
     crawlutron_service___main__ --> config_env
     crawlutron_service___main__ --> config_settings_cache

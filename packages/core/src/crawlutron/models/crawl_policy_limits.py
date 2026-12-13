@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from crawlutron.models.numeric_knob import NumericFloat, NumericInt
+from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.vocabulary.limits import (
     DEFAULT_CHALLENGE_WAIT_SECONDS,
     DEFAULT_HTTP_TIMEOUT_SECONDS,
@@ -24,16 +24,17 @@ from crawlutron.vocabulary.limits import (
 class CrawlPolicyLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
     timeout_seconds: Annotated[
-        NumericInt,
+        int,
         Field(
             ge=1,
             le=MAX_HTTP_TIMEOUT_SECONDS,
             description="Per-strategy timeout budget in seconds. Default: 30. Applies separately to each "
             "attempted HTTP, document, or browser strategy.",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = DEFAULT_HTTP_TIMEOUT_SECONDS
     max_retries: Annotated[
-        NumericInt,
+        int,
         Field(
             ge=0,
             le=MAX_JOB_MAX_RETRIES,
@@ -45,9 +46,10 @@ class CrawlPolicyLimits(BaseModel):
                 "login, or paywall classifications."
             ),
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = DEFAULT_MAX_RETRIES
     challenge_wait_seconds: Annotated[
-        NumericInt,
+        int,
         Field(
             ge=0,
             le=120,
@@ -55,6 +57,7 @@ class CrawlPolicyLimits(BaseModel):
             "15. The service waits for public content to settle but does not click, solve, outsource, evade, "
             "rotate identities, or inject credentials.",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = DEFAULT_CHALLENGE_WAIT_SECONDS
 
     @classmethod
@@ -69,7 +72,7 @@ class CrawlPolicyLimits(BaseModel):
         return ge, le
 
     max_discovered_links: Annotated[
-        NumericInt,
+        int,
         Field(
             ge=0,
             le=MAX_DISCOVERED_LINKS,
@@ -79,6 +82,7 @@ class CrawlPolicyLimits(BaseModel):
             "persistence, and recursion (the service collapses URLs that normalize to the same page within a "
             "request).",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = DEFAULT_MAX_DISCOVERED_LINKS
     respect_robots: Annotated[
         bool,
@@ -89,7 +93,7 @@ class CrawlPolicyLimits(BaseModel):
         ),
     ] = True
     max_depth: Annotated[
-        NumericInt,
+        int,
         Field(
             ge=0,
             le=20,
@@ -97,9 +101,10 @@ class CrawlPolicyLimits(BaseModel):
             "/v1/jobs. Positive values admit in-scope, robots-allowed links through that depth; durable jobs "
             "persist each frontier entry's depth.",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = 0
     max_pages: Annotated[
-        NumericInt,
+        int,
         Field(
             ge=0,
             le=2000,
@@ -109,9 +114,10 @@ class CrawlPolicyLimits(BaseModel):
             "or discovered work sets cap_truncated; already-admitted in-flight work is preserved and "
             "recorded as cap_overcommitted.",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = 0
     max_rps: Annotated[
-        NumericFloat,
+        float,
         Field(
             ge=0.0,
             le=MAX_RATE_LIMIT_RPS,
@@ -120,9 +126,10 @@ class CrawlPolicyLimits(BaseModel):
             "limiting (default). When > 0, allows short bursts up to 5 tokens while sustaining the "
             "configured RPS.",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = 0.0
     max_content_length_bytes: Annotated[
-        NumericInt | None,
+        int | None,
         Field(
             ge=0,
             le=MAX_CONTENT_LENGTH_BYTES,
@@ -130,9 +137,10 @@ class CrawlPolicyLimits(BaseModel):
             "scale the per-page cap against its RAM budget and concurrency; set an explicit value only when "
             "a host needs a hard cap regardless of parallelism. Capped at MAX_CONTENT_LENGTH_BYTES.",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = None
     total_url_budget_seconds: Annotated[
-        NumericFloat,
+        float,
         Field(
             ge=0.1,
             le=MAX_TOTAL_URL_BUDGET_SECONDS,
@@ -142,4 +150,5 @@ class CrawlPolicyLimits(BaseModel):
             "Default: 180 (the floor of 0.1 only prevents accidental near-zero values; production configs "
             "should keep this generous).",
         ),
+        BeforeValidator(refuse_boolean_numeric),
     ] = DEFAULT_TOTAL_URL_BUDGET_SECONDS
