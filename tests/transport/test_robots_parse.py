@@ -106,13 +106,10 @@ class TestSelection:
         assert parse_robots_rules(text, token=TOKEN) == [(False, "/a"), (False, "/b")]
 
     def test_a_group_naming_both_the_wildcard_and_the_token_governs_the_token(self):
-        # Measured by the ocr sweep: the star branch won and `/secret` became crawlable.
-        # Killer mutant: an `elif` that classifies a mixed group as star only.
-        text = (
-            "User-agent: crawlutron\nCrawl-delay: 5\n"
-            "User-agent: *\nUser-agent: crawlutron\nDisallow: /secret\n"
-        )
-        assert parse_robots_rules(text, token=TOKEN) == [(False, "/secret")]
+        # Measured by the ocr sweep: the star-only branch dropped this group's rule once another
+        # group matched. Killer mutant: an `elif` classifying a mixed group as star only.
+        text = "User-agent: crawlutron\nDisallow: /a\nUser-agent: *\nUser-agent: crawlutron\nDisallow: /b\n"
+        assert parse_robots_rules(text, token=TOKEN) == [(False, "/a"), (False, "/b")]
 
     def test_every_wildcard_group_is_combined(self):
         # RFC 9309 2.2.1: wildcard groups are matching groups too, so they combine.

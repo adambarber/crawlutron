@@ -268,15 +268,20 @@ class TestDetailRedactionAndFalsyPayloads:
         assert type(rendered.details) is type(payload), rendered.details
         assert rendered.details == payload
 
-    def test_two_keys_that_mask_alike_both_survive(self):
-        # A redacted key can collide; the later entry keeps a suffix instead of overwriting.
-        # Killer mutant: a dict comprehension over the masked key (last write wins).
+    def test_three_keys_that_mask_alike_all_survive(self):
+        # A redacted key can collide more than once, and the caller may already own `#2`.
+        # Killer mutant: a single fixed suffix (`f"{base}#2"`) instead of the ordinal loop.
         rendered = self._rendered(
-            {"https://a.test/x?token=one": "first", "https://a.test/x?token=two": "second"}
+            {
+                "https://a.test/x?token=one": "first",
+                "https://a.test/x?token=two": "second",
+                "https://a.test/x?token=three": "third",
+            }
         )
         assert rendered.details == {
             "https://a.test/x?token=[REDACTED]": "first",
             "https://a.test/x?token=[REDACTED]#2": "second",
+            "https://a.test/x?token=[REDACTED]#3": "third",
         }
 
     def test_a_secret_free_payload_is_returned_byte_identical(self):

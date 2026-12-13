@@ -71,7 +71,7 @@ def select_robots_values(
     """Return ``(matched, star)``, both merged across every matching group.
 
     A group matches on case-insensitive equality, never a substring (#2094); a group naming
-    both the token and ``*`` feeds both sides, and star overrides a matched group.
+    both the token and ``*`` feeds both sides, and the caller gives ``matched`` precedence.
     """
     token = token.lower()
     matched: _Directives | None = None
