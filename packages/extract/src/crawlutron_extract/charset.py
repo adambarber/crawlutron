@@ -34,11 +34,8 @@ _WIDE_CHARSETS = frozenset({"utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-3
 
 
 def _canonical_charset(name: str) -> str:
-    """The codec registry's name for a declared charset, or the name itself when unknown."""
-    try:
-        return codecs.lookup(name).name
-    except (LookupError, ValueError):
-        return name
+    """The codec registry's name for a charset that has already decoded a body once."""
+    return codecs.lookup(name).name
 
 
 def _strip_bom(content: bytes) -> tuple[bytes, str | None]:
@@ -54,8 +51,6 @@ _CHARSET_CT_RE = compile_bounded(r'(?i);\s*charset\s*=\s*["\']?([^\s";]+)')
 
 def _parse_content_type_charset(content_type: str) -> str | None:
     """Extract charset= from Content-Type, with or without quotes."""
-    if not content_type:
-        return None
     match = match_bounded(_CHARSET_CT_RE, content_type)
     return match.group(1).strip().lower() if match else None
 

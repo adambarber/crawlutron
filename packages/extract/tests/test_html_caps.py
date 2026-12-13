@@ -5,6 +5,7 @@ from __future__ import annotations
 from crawlutron_extract import ExtractLimits, extract
 from crawlutron_extract.html_dom import build_dom
 from crawlutron_extract.html_pass import _HTMLExtractor
+from crawlutron_extract.html_refused import RefusedFrames
 
 
 def _iframes(count: int) -> bytes:
@@ -333,3 +334,59 @@ def test_a_distinct_tag_flood_cannot_swallow_a_secret_control():
         assert "after" in result.text, filler
         assert "secret_text_unclosed" not in result.flags, filler
         assert result.truncated is True
+
+
+def _refused_frame(seq: int, *, secret: bool = False) -> dict:
+    """One refused frame as the streaming pass builds it, with just the fold's dimensions."""
+    return {"seq": seq, "boilerplate": not secret, "main": False, "secret_text": secret, "raw_text": False}
+
+
+def _folded(fold: RefusedFrames) -> int:
+    """Every recorded frame, whether it kept its own bucket or folded into the shared one."""
+    return sum(entry["count"] for entries in fold.by_tag.values() for entry in entries.values())
+
+
+def test_a_hostile_tag_flood_stays_inside_the_tag_ceiling():
+    """Mutation: deleting ``_free_slot``'s eviction reds this; every tag would keep a bucket.
+
+    A page can open unlimited distinct boilerplate tags past the ceiling, and each is
+    released by position, so the fold may evict its bucket and still release every frame.
+    """
+    fold = RefusedFrames()
+    peak = 0
+    for seq in range(200):
+        fold.record(f"t{seq}", _refused_frame(seq))
+        peak = max(peak, len(fold.by_tag))
+    assert peak <= fold.limit
+    assert _folded(fold) == 200
+
+
+def test_a_hostile_tag_flood_leaves_a_secret_control_releasable():
+    """Mutation: the pre-fix fold reds both arms; the refused secret body never closed.
+
+    Taking the shared bucket whenever the map is full swallowed the open ``<textarea>``, so
+    its own end tag could not release it: ``text=''`` and a false ``secret_text_unclosed``.
+    """
+    hostile = "".join(f'<t{index} role="navigation">x' for index in range(200))
+    for closers in (1, 0):
+        document = "<div>" * _MAX_DEPTH + hostile
+        document += '<textarea name="password">hunter2</textarea><p>after</p>'
+        document += "</div>" * closers + "<p>tail</p>"
+        result = extract(document.encode(), "text/html")
+        assert "hunter2" not in result.text, closers
+        assert "secret_text_unclosed" not in result.flags, closers
+        assert ("tail" in result.text) is bool(closers), closers
+
+
+def test_the_shared_bucket_absorbs_a_ceiling_of_secret_buckets():
+    """Mutation: answering ``True`` where no slot is free, or evicting a secret bucket.
+
+    Every bucket here is released only by its own end tag, so a full fold must refuse the
+    slot and route the rest into the shared bucket instead of exceeding the ceiling.
+    """
+    fold = RefusedFrames(limit=2)
+    for seq, tag in enumerate(("textarea", "option", "select", "input")):
+        fold.record(tag, _refused_frame(seq, secret=True))
+    assert len(fold.by_tag) <= fold.limit
+    assert "textarea" in fold.by_tag
+    assert _folded(fold) == 4

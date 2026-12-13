@@ -1,6 +1,7 @@
 """Frames the HTML depth ceiling refused, folded so memory cannot follow the input.
 
-A refused frame keeps its suppression and releases its depth by its own end tag (#1671).
+A refusal keeps its suppression until its own end tag or its enclosing frame releases it,
+so a bucket released by position may fold away while a secret one keeps its slot (#1671).
 """
 
 from __future__ import annotations
@@ -17,9 +18,9 @@ def _frame_signature(frame: dict) -> tuple[bool, bool, bool, bool]:
     return (frame["boilerplate"], frame["main"], frame["secret_text"], frame["raw_text"])
 
 
-def _carries_suppression(entries: dict) -> bool:
-    """True when a bucket holds a frame whose end tag must still release it."""
-    return any(any(_frame_signature(entry["frame"])) for entry in entries.values())
+def _holds_secret(entries: dict) -> bool:
+    """True when a bucket's frames are released only by their own end tag, not by position."""
+    return any(signature[2] for signature in entries)
 
 
 class RefusedFrames:
@@ -43,10 +44,10 @@ class RefusedFrames:
         self._fold(self.by_tag.setdefault(tag, {}), frame)
 
     def _free_slot(self, tag: str) -> bool:
-        """Reserve a distinct-tag slot for ``tag`` by folding depth-free buckets away.
+        """Reserve a distinct-tag slot for ``tag`` by folding an evictable bucket away.
 
-        A suppression frame must keep its own tag since only its end tag releases it; a
-        depth-free one is released by position, so its bucket yields the slot.
+        A secret bucket must keep its own tag since only its end tag releases it; every
+        other bucket is released by position, so it yields the slot.
         """
         while True:
             sink = self.by_tag.get(_OVERFLOW_TAG)
@@ -56,7 +57,7 @@ class RefusedFrames:
                 (
                     other
                     for other, entries in self.by_tag.items()
-                    if other not in (tag, _OVERFLOW_TAG) and not _carries_suppression(entries)
+                    if other not in (tag, _OVERFLOW_TAG) and not _holds_secret(entries)
                 ),
                 None,
             )

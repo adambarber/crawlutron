@@ -209,6 +209,15 @@ def test_a_binary_codec_name_is_not_a_charset():
     assert decode_content(b"hello", "text/plain; charset=base64") == ("hello", "utf-8", [])
 
 
+def test_a_codec_that_refuses_to_decode_falls_back_to_utf8():
+    """Mutation: dropping ``ValueError`` from the decode guard raises out of here.
+
+    ``undefined`` is a registered codec that raises a bare ``UnicodeError`` (a
+    ``ValueError``) instead of decoding, so the name is replaced rather than escaping.
+    """
+    assert decode_content(b"\xff", "text/html; charset=undefined") == ("\ufffd", "utf-8", ["charset_lossy"])
+
+
 def test_lying_charset_header_does_not_raise():
     # Declares iso-8859-1 but content is valid UTF-8 with multi-byte chars.
     content = "ol\u00e1".encode("utf-8")
