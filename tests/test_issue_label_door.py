@@ -116,7 +116,7 @@ def test_the_sync_creates_updates_and_deletes() -> None:
     assert any(argv[:2] == ["label", "edit"] and argv[2] == "kind:defect" for argv in stub.calls)
 
 
-def test_a_transientrun_gh_failure_is_retried() -> None:
+def test_a_transient_gh_failure_is_retried() -> None:
     """Kills a mutant that raises on the first secondary-rate-limit response."""
     stub = Stub(
         issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}],
@@ -238,14 +238,14 @@ def test_a_dry_run_census_prints_the_removal_it_would_make(
     assert stub.writes == []
 
 
-def test_therun_gh_door_refuses_whenrun_gh_is_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_gh_door_refuses_when_gh_is_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kills a mutant that calls a missing `gh` and reports the OS error as a verdict."""
     monkeypatch.setattr("scripts.labels.shutil.which", lambda name: None)
     with pytest.raises(Refusal, match="gh is not installed"):
         run_gh(["api", "x"])
 
 
-def test_therun_gh_door_reports_a_failed_call(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_gh_door_reports_a_failed_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kills a mutant that ignores `gh`'s exit code and parses an empty stdout."""
     monkeypatch.setattr("scripts.labels.shutil.which", lambda name: "/usr/bin/gh")
     monkeypatch.setattr(
@@ -256,7 +256,7 @@ def test_therun_gh_door_reports_a_failed_call(monkeypatch: pytest.MonkeyPatch) -
         run_gh(["api", "x"])
 
 
-def test_therun_gh_door_returns_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_gh_door_returns_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kills a mutant that drops `gh`'s output after a successful call."""
     monkeypatch.setattr("scripts.labels.shutil.which", lambda name: "/usr/bin/gh")
     monkeypatch.setattr(
@@ -290,7 +290,7 @@ def test_the_module_entry_point_runs_main(monkeypatch: pytest.MonkeyPatch) -> No
     assert caught.value.code == 0
 
 
-def test_therun_gh_door_reports_a_timeout_as_a_retryable_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_gh_door_reports_a_timeout_as_a_retryable_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kills a mutant letting `TimeoutExpired` escape as a traceback the workflow cannot retry."""
     monkeypatch.setattr("scripts.labels.shutil.which", lambda name: "/usr/bin/gh")
 
