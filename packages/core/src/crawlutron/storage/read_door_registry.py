@@ -15,7 +15,8 @@ from crawlutron.runtime import process_state
 # A connection's row holds the idents of the doors open on it. Idents are read at
 # entry and dropped at exit, so a generator finalized by another thread still frees it.
 _READ_DOORS: dict[sqlite3.Connection, set[int]] = {}
-# Reentrant: a reset probes the holders (which prunes) inside one critical section.
+# A plain lock would do; kept reentrant so a probe may ask from inside a critical
+# section without deadlocking if it ever runs on the thread that owns the lock.
 _READ_DOORS_LOCK = threading.RLock()
 
 
@@ -24,32 +25,52 @@ def _live_idents() -> set[int]:
     return {thread.ident for thread in threading.enumerate() if thread.ident is not None}
 
 
+def _live_rows(conn: sqlite3.Connection) -> set[int]:
+    """This connection's holders with vanished threads dropped; the row with them."""
+    holders = _READ_DOORS.get(conn) or set()
+    alive = holders & _live_idents()
+    if alive:
+        _READ_DOORS[conn] = alive
+    else:
+        _READ_DOORS.pop(conn, None)
+    return alive
+
+
 def enter(conn: sqlite3.Connection, ident: int, flip: Callable[[int], None]) -> None:
-    """Record a holder; only the first turns the shared flag on, inside the same lock."""
+    """Record a holder; only the first turns the shared flag on, inside the same lock.
+
+    A holder whose thread is gone no longer counts: counting it would leave the next
+    exit seeing a holder that cannot exist and never clear the flag.
+    """
     with _READ_DOORS_LOCK:
-        holders = _READ_DOORS.setdefault(conn, set())
+        holders = _live_rows(conn)
         holders.add(ident)
+        _READ_DOORS[conn] = holders
         if len(holders) > 1:
             return
         try:
             flip(1)
         except BaseException:
             holders.discard(ident)
-            del _READ_DOORS[conn]
+            _READ_DOORS.pop(conn, None)
             raise
 
 
 def leave(conn: sqlite3.Connection, ident: int, flip: Callable[[int], None]) -> None:
     """Drop one holder's hold; only the last turns the shared flag off, inside the lock."""
     with _READ_DOORS_LOCK:
-        holders = _READ_DOORS.get(conn)
-        if holders is None:
+        if conn not in _READ_DOORS:
             return
+        holders = _live_rows(conn)
         holders.discard(ident)
         if holders:
+            _READ_DOORS[conn] = holders
             return
-        del _READ_DOORS[conn]
+        # The row is the record that authorizes this clear, so it goes only after it:
+        # a flip that raises must leave something standing that still owns the flag.
         flip(0)
+        _READ_DOORS.pop(conn, None)
+        return
 
 
 def live_holders(conn: sqlite3.Connection) -> list[int]:
@@ -66,7 +87,11 @@ def live_holders(conn: sqlite3.Connection) -> list[int]:
 
 
 def lock_held_elsewhere() -> bool:
-    """Whether another thread holds the registry lock right now, without waiting for it."""
+    """Test seam: whether some other thread holds the registry lock right now.
+
+    Never waits, and never touches the rows. Reentrancy makes the answer the same
+    from any thread, so a flag flip can ask it about the critical section it is in.
+    """
     acquired = _READ_DOORS_LOCK.acquire(blocking=False)
     if acquired:
         _READ_DOORS_LOCK.release()

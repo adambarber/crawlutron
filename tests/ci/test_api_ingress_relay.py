@@ -162,7 +162,6 @@ async def test_stopping_the_ingress_with_a_live_client_settles() -> None:
             serving = scope.spawn_now(lambda: serve_forever(server, scope))
             _reader, writer = await asyncio.open_connection("127.0.0.1", port)
             refused: ScopeRefused | None = None
-            settled = False
             try:
                 await await_until(lambda: scope.registry.active.value >= 2, "the relay was admitted")
             finally:

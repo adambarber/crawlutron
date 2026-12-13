@@ -265,6 +265,7 @@ def test_a_second_door_never_reissues_the_shared_flag(tmp_path) -> None:
                     pass
             assert trace.count("PRAGMA query_only=ON") == 1, trace
             assert trace.count("PRAGMA query_only=OFF") == 0, trace
+        assert trace.count("PRAGMA query_only=OFF") == 1, trace
     finally:
         conn.set_trace_callback(None)
         conn.close()
@@ -302,6 +303,53 @@ def test_both_flag_flips_run_inside_the_registry_lock(tmp_path) -> None:
     finally:
         conn.close()
     assert seen == [(1, True), (0, True)], seen
+
+
+def test_a_vanished_holder_does_not_keep_the_flag_on(tmp_path) -> None:
+    """A holder whose thread is gone stops counting, so the last live exit clears.
+
+    Kills ``enter``/``leave`` counting a vanished ident as a holder: the live exit
+    sees a holder that cannot exist, never flips ``OFF``, and wedges the connection.
+    """
+    conn = _shared_seeded(tmp_path)
+    seen: list[tuple[int, bool]] = []
+    flip = _flip_watching_the_lock(seen)
+    vanished = -1  # never a live thread's ident, so the row holds a holder that is gone
+    try:
+        read_door_registry.enter(conn, threading.get_ident(), flip)
+        read_door_registry.enter(conn, vanished, flip)
+        read_door_registry.leave(conn, threading.get_ident(), flip)
+    finally:
+        conn.close()
+    assert seen == [(1, True), (0, True)], seen
+    assert not read_door_registry.live_holders(conn)
+
+
+def test_a_failed_flag_flip_keeps_the_row_that_authorizes_it(tmp_path) -> None:
+    """The row outlives the flip it authorizes, so a clear that raised is retryable.
+
+    Kills dropping the row before its flip: a raising clear then strands the flag with
+    no record that anything owns it, and the next exit finds nothing to clear.
+    """
+    conn = _shared_seeded(tmp_path)
+    doors = read_door_registry.__name__
+    seen: list[int] = []
+
+    def failing_flip(value: int) -> None:
+        seen.append(value)
+        if value == 0:
+            raise RuntimeError("the connection went away mid-clear")
+
+    try:
+        read_door_registry.enter(conn, threading.get_ident(), failing_flip)
+        with pytest.raises(RuntimeError, match="went away"):
+            read_door_registry.leave(conn, threading.get_ident(), failing_flip)
+        assert process_state.owner_has_state(doors), "the failed clear dropped its own record"
+        read_door_registry.leave(conn, threading.get_ident(), lambda value: seen.append(value))
+        assert not process_state.owner_has_state(doors), "the retried clear kept its row"
+    finally:
+        conn.close()
+    assert seen == [1, 0, 0], seen
 
 
 def test_a_door_finalized_on_another_thread_leaves_no_holder_row(tmp_path) -> None:
