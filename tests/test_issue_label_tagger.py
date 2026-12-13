@@ -30,7 +30,6 @@ def test_the_shipped_manifest_is_the_whole_live_vocabulary() -> None:
         "github_actions",
         "python:uv",
         "Picked Up By Opencode Agent",
-        "milestone:M1 Security & isolation",
         "kind:defect",
         "area:transport",
         "severity:high",
@@ -39,19 +38,21 @@ def test_the_shipped_manifest_is_the_whole_live_vocabulary() -> None:
     assert must_exist <= allow(config), "every label the repository carries is in the allow-list"
     assert protects(config, "autorelease: pending")
     assert protects(config, "autorelease: tagged")
-    assert protects(config, "milestone:M1 Security & isolation")
     assert protects(config, "dependencies")
     assert protects(config, "github_actions")
     assert protects(config, "python:uv")
     assert not protects(config, "kind:defect")
 
 
-def test_the_shipped_manifest_names_the_milestone_prefix_it_protects() -> None:
-    """Kills a mutant whose prefix is unprotected, so a sync deletes the only milestone record."""
+def test_the_shipped_manifest_retires_the_milestone_family() -> None:
+    """Kills a mutant that re-allow-lists a retired label, so a sync recreates the dead family."""
     config = load_config()
     prefix = milestone_prefix(config)
     assert prefix == "milestone:", "the migration reads this prefix, so its value is pinned"
-    assert protects(config, f"{prefix}M5 Tests"), "every carrier name starts with the prefix"
+    assert not any(label.startswith(prefix) for label in allow(config)), (
+        "the field owns the record now; a label in the allow-list would come back on sync"
+    )
+    assert not protects(config, f"{prefix}M5 Tests"), "nothing is left to protect"
 
 
 def test_a_sync_never_creates_a_label_the_protect_list_owns(tmp_path: Path) -> None:
@@ -283,7 +284,7 @@ REFUSALS: list[tuple[str, dict[str, object], str]] = [
         {"protect": {"names": "dependencies", "prefixes": []}},
         "is not a list",
     ),
-    ("no milestone section", {"milestone": None}, "milestone is not a mapping"),
+    ("a milestone section that is not a mapping", {"milestone": []}, "milestone is not a mapping"),
     (
         "a milestone prefix naming no allow-list label",
         {"milestone": {"prefix": "mood:"}},

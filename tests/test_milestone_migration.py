@@ -30,7 +30,7 @@ LIVE_TITLES = [
     (9, "M8 Collapse: one declaration per concept"),
 ]
 
-#: The labels live on the repository today, and the milestone each must land on.
+#: The labels the migration retired: kept so a stale label still settles.
 LIVE_LABELS = {
     "milestone:M1 Security & isolation": 1,
     "milestone:M2 Correctness & reliability": 2,
@@ -44,14 +44,16 @@ TITLE = "M1 Security & isolation"
 CARRIER = [{"number": 7, "labels": [{"name": f"{PREFIX}{TITLE}"}], "milestone": None}]
 
 
-def test_every_shipped_milestone_label_maps_onto_a_live_milestone_title() -> None:
+def test_every_retired_milestone_label_maps_onto_a_live_milestone_title() -> None:
     """Kills a resolver that drops the prefix branch, leaving `M5 Tests` without a milestone."""
     config = load_config()
     prefix = milestone_prefix(config)
-    live = sorted(label for label in allow(config) if label.startswith(prefix))
-    matches, problems = mapping(live, prefix, LIVE_TITLES)
-    assert problems == (), f"every shipped milestone label must settle: {problems}"
+    matches, problems = mapping(sorted(LIVE_LABELS), prefix, LIVE_TITLES)
+    assert problems == (), f"every retired milestone label must settle: {problems}"
     assert {label: number for label, number, _how in matches} == LIVE_LABELS
+    assert not any(label.startswith(prefix) for label in allow(config)), (
+        "the family is retired: the allow-list must not carry it, or a sync would recreate it"
+    )
 
 
 def test_a_label_that_names_a_title_prefix_maps_to_that_one_milestone() -> None:

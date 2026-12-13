@@ -37,6 +37,10 @@ RepoSync = tuple[frozenset[str], frozenset[str], frozenset[str]]
 #: The refusal type: a ValueError, aliased because `scripts/` holds no class budget.
 Refusal = ValueError
 
+#: The retired milestone label prefix: the migration is complete, but a stale
+#: label must still migrate rather than read as a new family.
+_MILESTONE_PREFIX = "milestone:"
+
 
 def _mapping(raw: object, where: str) -> Mapping[str, object]:
     """The mapping at ``where``, refusing any other shape."""
@@ -146,12 +150,15 @@ def load_config(path: Path = MANIFEST) -> Manifest:
     protected_names = frozenset(_strings(protect.get("names"), "protect.names"))
     protected_prefixes = _strings(protect.get("prefixes"), "protect.prefixes")
     families = _load_families(raw.get("fields"), allow)
-    preamble = _mapping(raw.get("milestone"), "milestone")
-    retired = _text(preamble.get("prefix"), "milestone.prefix")
-    if not any(label.startswith(retired) for label in allow):
-        raise Refusal(f"milestone.prefix {retired!r} names no label in the allow-list")
-    if retired not in protected_prefixes:
-        raise Refusal(f"milestone.prefix {retired!r} is not protected, so a sync could delete it")
+    preamble = raw.get("milestone")
+    retired = _MILESTONE_PREFIX
+    if preamble is not None:
+        declared = _mapping(preamble, "milestone")
+        retired = _text(declared.get("prefix"), "milestone.prefix")
+        if not any(label.startswith(retired) for label in allow):
+            raise Refusal(f"milestone.prefix {retired!r} names no label in the allow-list")
+        if retired not in protected_prefixes:
+            raise Refusal(f"milestone.prefix {retired!r} is not protected, so a sync could delete it")
     return {
         "marker": marker,
         "allow": allow,

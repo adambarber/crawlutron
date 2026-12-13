@@ -6,19 +6,17 @@
 # `protect` names labels another tool owns the meaning of, and `aliases` moves
 # an old name onto its canonical one without losing the carriers.
 #
-# `milestone:*` stays protected until each carrier's milestone FIELD is set: all
-# 48 such labels have an empty GitHub milestone today, so a sync deleting them
-# would lose the only record. `scripts/labels_milestones` migrates and deletes
-# them, dry-run first; `milestone:` names the prefix it migrates.
+# The `milestone:*` family is RETIRED (2026-12-13): every carrier's milestone
+# FIELD is set and the labels are deleted from the repo. The migration reads
+# its prefix from `scripts.labels_manifest`, so a stale label would still be
+# migrated rather than resurrected as a new family.
 # `autorelease:*` is release-please's state; deleting it opens a duplicate
 # release PR. `dependencies`/`github_actions`/`python:uv` are Dependabot's.
 version: 1
 marker: "managed:tagger"
-milestone:
-  prefix: "milestone:"
 protect:
   names: ["dependencies", "github_actions", "python:uv"]
-  prefixes: ["autorelease:", "milestone:"]
+  prefixes: ["autorelease:"]
 fields:
   kind: {prefix: "kind:", synonyms: {}}
   area: {prefix: "area:", synonyms: {}}
@@ -88,7 +86,3 @@ labels:
   "python:uv": {color: "2b67c6", description: "Pull requests that update python:uv code"}
   "autorelease: pending": {color: "ededed", description: ""}
   "autorelease: tagged": {color: "ededed", description: ""}
-  "milestone:M1 Security & isolation": {color: "1D76DB", description: "Milestone M1: Security & isolation"}
-  "milestone:M2 Correctness & reliability": {color: "1D76DB", description: "Milestone M2: Correctness & reliability"}
-  "milestone:M5 Tests": {color: "1D76DB", description: "Milestone M5: Tests"}
-  "milestone:M7 Release engineering": {color: "1D76DB", description: "Milestone M7: Release engineering"}
