@@ -149,11 +149,11 @@ async def test_a_held_lock_costs_one_attempt_per_tick(tmp_path, monkeypatch):
 
     async def hold_the_cadence(delay: float) -> None:
         """Park the tick at its interval sleep: the attempt count is then final."""
-        if delay >= 1.0:
-            parked.set()
-            await asyncio.Event().wait()
+        if delay < 1.0:
+            await real_sleep(0)
             return
-        await real_sleep(0)
+        parked.set()
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(asyncio, "sleep", hold_the_cadence)
     keeper = LeaseKeeper(blocked, JOB_ID, TOKEN, claim_seconds=CLAIM_SECONDS, clock=clock)
