@@ -25,6 +25,7 @@ class Decision(StrEnum):
     SCHEDULED_ANALYSIS = "scheduled-analysis"
     MUTATION_RETIRED = "mutation-retired"
     ATTEST_EXISTING_ASSETS = "attest-existing-assets"
+    ISSUE_TAGGING = "issue-tagging"
 
 
 def _known_workflow(value: str) -> str:

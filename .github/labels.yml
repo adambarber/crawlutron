@@ -1,0 +1,91 @@
+# Issue-label vocabulary: the one source the tagger and the repo sync both read.
+#
+# `labels` is the frozen allow-list: every label the repository may carry, with
+# the colour and description the sync enforces. `fields` derives each family's
+# value vocabulary from those names, so a family member is added once, here.
+# `protect` names labels another tool owns the meaning of, and `aliases` moves
+# an old name onto its canonical one without losing the carriers.
+#
+# `milestone:*` stays protected until each carrier's milestone FIELD is set: all
+# 48 such labels have an empty GitHub milestone today, so a sync deleting them
+# would lose the only record. The migration is a separate, dry-run-first step.
+# `autorelease:*` is release-please's state; deleting it opens a duplicate
+# release PR. `dependencies`/`github_actions`/`python:uv` are Dependabot's.
+version: 1
+marker: "managed:tagger"
+protect:
+  names: ["dependencies", "github_actions", "python:uv"]
+  prefixes: ["autorelease:", "milestone:"]
+fields:
+  kind: {prefix: "kind:", synonyms: {}}
+  area: {prefix: "area:", synonyms: {}}
+  severity: {prefix: "severity:", single: true, synonyms: {minor: low, moderate: medium}}
+inline: '(?<![a-z])(?P<field>kind|area|severity)\s*:\s*(?P<value>[a-z][a-z-]*)(?![a-z0-9])'
+title:
+  pattern: '^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?!?:'
+  types: {fix: "kind:defect", feat: "kind:enhancement", perf: "kind:perf", test: "area:tests", docs: "area:docs"}
+  scopes: {admit: "admission", extract: "extraction", invariants: "invariants-gates", gates: "invariants-gates"}
+# No live label is a rename of another today; the section is the door a later
+# rename goes through, and the sync refuses while any carrier is left.
+aliases: {}
+labels:
+  "managed:tagger": {color: "ededed", description: "Set by the label tagger; a rerun rewrites nothing"}
+  "kind:defect": {color: "6c757d", description: "Kind: defect"}
+  "kind:doc-lie": {color: "6c757d", description: "Kind: doc-lie"}
+  "kind:hygiene": {color: "6c757d", description: "Kind: hygiene"}
+  "kind:gate-hole": {color: "6c757d", description: "Kind: gate-hole"}
+  "kind:test-gap": {color: "6c757d", description: "Kind: test-gap"}
+  "kind:test-pin": {color: "6c757d", description: "Kind: test-pin"}
+  "kind:lean": {color: "6c757d", description: "Kind: lean"}
+  "kind:concurrency": {color: "6c757d", description: "Kind: concurrency"}
+  "kind:security": {color: "6c757d", description: "Kind: security"}
+  "kind:perf": {color: "6c757d", description: "Kind: perf"}
+  "kind:architecture": {color: "6c757d", description: "Kind: architecture"}
+  "kind:process": {color: "6c757d", description: "Kind: process"}
+  "kind:roadmap": {color: "6c757d", description: "Kind: roadmap"}
+  "kind:hardening": {color: "ededed", description: ""}
+  "kind:enhancement": {color: "0E8A16", description: "Kind: enhancement"}
+  "area:admission": {color: "0075ca", description: "Area: admission"}
+  "area:auth-keys": {color: "0075ca", description: "Area: auth-keys"}
+  "area:extraction": {color: "0075ca", description: "Area: extraction"}
+  "area:transport": {color: "0075ca", description: "Area: transport"}
+  "area:orchestration": {color: "0075ca", description: "Area: orchestration"}
+  "area:storage": {color: "0075ca", description: "Area: storage"}
+  "area:api": {color: "0075ca", description: "Area: api"}
+  "area:mcp": {color: "0075ca", description: "Area: mcp"}
+  "area:search": {color: "0075ca", description: "Area: search"}
+  "area:watches": {color: "0075ca", description: "Area: watches"}
+  "area:webhooks": {color: "0075ca", description: "Area: webhooks"}
+  "area:scripts": {color: "0075ca", description: "Area: scripts"}
+  "area:invariants-gates": {color: "0075ca", description: "Area: invariants-gates"}
+  "area:tests": {color: "0075ca", description: "Area: tests"}
+  "area:docs": {color: "0075ca", description: "Area: docs"}
+  "area:config": {color: "0075ca", description: "Area: config"}
+  "area:infra": {color: "0075ca", description: "Area: infra"}
+  "area:packaging": {color: "0075ca", description: "Area: packaging"}
+  "area:correctness": {color: "0075ca", description: "Area: correctness"}
+  "area:performance": {color: "0075ca", description: "Area: performance"}
+  "area:release": {color: "0075ca", description: "Area: release"}
+  "area:security": {color: "0075ca", description: "Area: security"}
+  "area:roadmap": {color: "1D76DB", description: "Roadmap / milestone planning"}
+  "severity:critical": {color: "d73a4a", description: "Blocks release; security/correctness failure"}
+  "severity:high": {color: "e99695", description: "Serious defect or gate hole; fix before release"}
+  "severity:medium": {color: "fbca04", description: "Should fix; not release-blocking"}
+  "severity:low": {color: "c2e0c6", description: "Minor / polish / latent"}
+  accessibility: {color: "f143ab", description: "Barrier affecting people with disabilities"}
+  duplicate: {color: "cfd3d7", description: "This issue or pull request already exists"}
+  "good first issue": {color: "7057ff", description: "Good for newcomers"}
+  "help wanted": {color: "008672", description: "Extra attention is needed"}
+  invalid: {color: "e4e669", description: "This doesn't seem right"}
+  question: {color: "d876e3", description: "Further information is requested"}
+  wontfix: {color: "ffffff", description: "This will not be worked on"}
+  "Picked Up By Opencode Agent": {color: "5319E7", description: "Set by the opencode-issues-list plugin while an agent is working on this issue"}
+  dependencies: {color: "0366d6", description: "Pull requests that update a dependency file"}
+  github_actions: {color: "000000", description: "Pull requests that update GitHub Actions code"}
+  "python:uv": {color: "2b67c6", description: "Pull requests that update python:uv code"}
+  "autorelease: pending": {color: "ededed", description: ""}
+  "autorelease: tagged": {color: "ededed", description: ""}
+  "milestone:M1 Security & isolation": {color: "1D76DB", description: "Milestone M1: Security & isolation"}
+  "milestone:M2 Correctness & reliability": {color: "1D76DB", description: "Milestone M2: Correctness & reliability"}
+  "milestone:M5 Tests": {color: "1D76DB", description: "Milestone M5: Tests"}
+  "milestone:M7 Release engineering": {color: "1D76DB", description: "Milestone M7: Release engineering"}

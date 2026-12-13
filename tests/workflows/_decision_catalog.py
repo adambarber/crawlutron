@@ -93,6 +93,22 @@ def test_scorecard_runs_on_a_schedule_and_writes_findings() -> None:
     assert item.jobs["analysis"].permissions.get(PermissionScope.SECURITY_EVENTS) == PermissionLevel.WRITE
 
 
+@decision("labels", Decision.ISSUE_TAGGING, jobs=("tag",))
+def test_issue_edits_tag_with_the_narrow_write_scope() -> None:
+    """An issue event or a manual dispatch tags one issue; nothing else can write labels."""
+    item = workflow("labels")
+    issues = item.on_["issues"]
+    assert isinstance(issues, dict)
+    assert set(issues["types"]) == {"opened", "edited", "reopened"}
+    assert "workflow_dispatch" in item.on_
+    assert item.permissions.get(PermissionScope.ISSUES) == PermissionLevel.WRITE
+    assert item.permissions.get(PermissionScope.CONTENTS) == PermissionLevel.READ
+    job = item.jobs["tag"]
+    assert len(job.steps) == 2, "the tag job is a checkout and one tagger run"
+    tagger = job.step_named("Tag the issue")
+    assert "scripts/labels.py" in (tagger.run or "")
+
+
 @decision("weekly", Decision.MUTATION_RETIRED, jobs=())
 def test_weekly_has_no_mutation_testing_job() -> None:
     assert "mutation-testing" not in workflow("weekly").jobs

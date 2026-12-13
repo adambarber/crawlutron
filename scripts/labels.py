@@ -1,0 +1,221 @@
+"""Tag issues through `gh`: the door the workflow and a human run both call.
+
+Everything is decided by :mod:`scripts.labels_manifest`; this module reads the
+repository and writes only what a decision allows.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from collections import Counter
+from collections.abc import Callable, Sequence
+
+from scripts.labels_manifest import (
+    Manifest,
+    Refusal,
+    alias_carriers,
+    load_config,
+    plan_issue,
+    specs,
+    sync_plan,
+)
+
+Runner = Callable[[Sequence[str]], str]
+_RETRIES = 3
+_TRANSIENT = ("rate limit", "502", "503", "504", "timed out", "connection reset")
+
+#: A `gh` call that failed in a way the tool must report rather than retry.
+GhError = RuntimeError
+
+
+def _label_names(raw: object) -> frozenset[str]:
+    """The names of the label objects in a `--json labels` payload."""
+    if not isinstance(raw, list):
+        raise Refusal("the issue's label payload is not a list; a removal decision cannot be trusted")
+    return frozenset(str(entry["name"]) for entry in raw if isinstance(entry, dict) and "name" in entry)
+
+
+def _issue(payload: object) -> tuple[int, str, str, frozenset[str]]:
+    """(number, title, body, labels) from a `gh --json` payload."""
+    if not isinstance(payload, dict):
+        raise Refusal("issue payload is not an object")
+    return (
+        int(str(payload.get("number"))),
+        str(payload.get("title") or ""),
+        str(payload.get("body") or ""),
+        _label_names(payload.get("labels")),
+    )
+
+
+def _gh(argv: Sequence[str]) -> str:
+    """Run one `gh` invocation with a token in the environment, never in argv."""
+    executable = shutil.which("gh")
+    if executable is None:
+        raise Refusal("gh is not installed; the tagger reads and writes through it")
+    completed = subprocess.run([executable, *argv], capture_output=True, text=True, check=False, timeout=120)
+    if completed.returncode != 0:
+        raise GhError((completed.stderr or completed.stdout or "gh failed").strip())
+    return completed.stdout
+
+
+def _call(runner: Runner, argv: Sequence[str]) -> str:
+    """Run a call, retrying only a transient failure and never a refusal."""
+    last = ""
+    for _attempt in range(_RETRIES):
+        try:
+            return runner(argv)
+        except GhError as error:
+            last = str(error)
+            if not any(marker in last for marker in _TRANSIENT):
+                raise
+    raise GhError(f"gave up after {_RETRIES} attempts: {last}")
+
+
+def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str]]]:
+    """Every issue in the repository, pull requests excluded at the source."""
+    argv = ["api", "--paginate", "--slurp", "repos/{owner}/{repo}/issues?state=all&per_page=100"]
+    pages = json.loads(_call(runner, argv))
+    if not isinstance(pages, list):
+        raise Refusal("the issue listing is not a page list; no census can be trusted")
+    issues: list[tuple[int, str, str, frozenset[str]]] = []
+    for page in pages:
+        if not isinstance(page, list):
+            raise Refusal("an issue page is not a list")
+        for payload in page:
+            if isinstance(payload, dict) and "pull_request" not in payload:
+                issues.append(_issue(payload))
+    return issues
+
+
+def _repo_labels(runner: Runner) -> dict[str, tuple[str, str]]:
+    """The repository's label objects, keyed by name."""
+    argv = ["label", "list", "--limit", "500", "--json", "name,color,description"]
+    payload = json.loads(_call(runner, argv))
+    if not isinstance(payload, list):
+        raise Refusal("the label listing is not a list")
+    labels: dict[str, tuple[str, str]] = {}
+    for entry in payload:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            raise Refusal("a label entry is not an object with a name")
+        labels[entry["name"]] = (str(entry.get("color") or ""), str(entry.get("description") or ""))
+    return labels
+
+
+def _line(number: int, add: frozenset[str], remove: frozenset[str]) -> str:
+    """The one printed line a plan renders as, for the reviewed dry-run diff."""
+    added = ",".join(sorted(add))
+    removed = ",".join(sorted(remove))
+    if removed:
+        return f"#{number} +{added} -{removed}"
+    return f"#{number} +{added}"
+
+
+def _apply(dry_run: bool, runner: Runner, number: int, add: frozenset[str], remove: frozenset[str]) -> bool:
+    """Write one plan's additions and removals; a dry run prints and writes nothing."""
+    if not add and not remove:
+        return False
+    print(_line(number, add, remove))
+    if dry_run:
+        return True
+    argv = ["issue", "edit", str(number)]
+    if add:
+        argv += ["--add-label", ",".join(sorted(add))]
+    if remove:
+        argv += ["--remove-label", ",".join(sorted(remove))]
+    _call(runner, argv)
+    return True
+
+
+def _report_unknown(unknown: list[str]) -> None:
+    """Print the distinct tokens no vocabulary owns, with how often they occur."""
+    counts = Counter(unknown)
+    if counts:
+        rendered = ", ".join(f"{token} x{count}" for token, count in sorted(counts.items()))
+        print(f"unknown tokens: {len(counts)} distinct ({rendered})")
+
+
+def _census(manifest: Manifest, dry_run: bool, runner: Runner) -> int:
+    """Diff every issue against the vocabulary, then write each plan or only print it."""
+    issues = _fetch_issues(runner)
+    plans = [
+        plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest)
+        for number, title, body, labels in issues
+    ]
+    unknown: list[str] = []
+    for plan in plans:
+        unknown.extend(plan[3])
+    changed = [plan for plan in plans if plan[1] or plan[2]]
+    written = sum(1 for plan in changed if _apply(dry_run, runner, *plan[:3]))
+    _report_unknown(unknown)
+    verb = "would change" if dry_run else "written"
+    aliased = sum(1 for plan in changed if plan[2])
+    print(
+        f"census: {len(issues)} issues read; {written} {verb}; {aliased} with aliases; "
+        f"{len(issues) - len(changed)} already canonical"
+    )
+    return 1 if dry_run and written else 0
+
+
+def _sync_step(dry_run: bool, runner: Runner, argv: Sequence[str]) -> None:
+    """One label-object change: printed on a dry run, executed otherwise."""
+    print(" ".join(argv))
+    if not dry_run:
+        _call(runner, argv)
+
+
+def _sync_repo(manifest: Manifest, dry_run: bool, runner: Runner) -> int:
+    """Reconcile the repository's label objects with the allow-list."""
+    repo = _repo_labels(runner)
+    carriers = alias_carriers(manifest, [labels for *_rest, labels in _fetch_issues(runner)])
+    create, update, delete = sync_plan(repo, manifest, carriers)
+    for verb, names in (("create", create), ("edit", update)):
+        for name in sorted(names):
+            color, description = specs(manifest)[name]
+            _sync_step(dry_run, runner, ["label", verb, name, "--color", color, "-d", description])
+    for name in sorted(delete):
+        _sync_step(dry_run, runner, ["label", "delete", name, "--yes"])
+    print(f"sync: {len(repo)} labels read; {len(create)} create; {len(update)} update; {len(delete)} delete")
+    return 1 if create or update or delete else 0
+
+
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    """The three modes, each with a dry run that writes nothing."""
+    parser = argparse.ArgumentParser(prog="labels", description="Tag crawlutron issues from one manifest.")
+    parser.add_argument("--issue", type=int, metavar="N", help="tag one issue by number")
+    parser.add_argument("--all", action="store_true", help="diff every issue against the vocabulary")
+    parser.add_argument("--sync-repo", action="store_true", help="reconcile the repo's label objects")
+    parser.add_argument("--dry-run", action="store_true", help="print the plan and write nothing")
+    return parser.parse_args(argv)
+
+
+def _dispatch(args: argparse.Namespace, runner: Runner) -> int:
+    """Route one parsed invocation to its mode."""
+    manifest = load_config()
+    if args.sync_repo:
+        return _sync_repo(manifest, args.dry_run, runner)
+    if args.issue is not None:
+        argv = ["issue", "view", str(args.issue), "--json", "number,title,body,labels"]
+        number, title, body, labels = _issue(json.loads(_call(runner, argv)))
+        plan = plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest)
+        _report_unknown(list(plan[3]))
+        written = _apply(args.dry_run, runner, *plan[:3])
+        return 1 if args.dry_run and written else 0
+    return _census(manifest, args.dry_run, runner)
+
+
+def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int:
+    """Run one invocation; a refusal or a `gh` failure is reported, never swallowed."""
+    args = _parse_args(argv)
+    try:
+        return _dispatch(args, runner or _gh)
+    except (Refusal, GhError) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

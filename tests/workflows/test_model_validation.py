@@ -5,11 +5,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from scripts.walk_primitives import files_on_disk
 from tests.workflows._admission import Admitted
 from tests.workflows._facts import CommandFacts, ExpressionFacts
 from tests.workflows._model import (
     JOBS,
     PARSE_COUNT,
+    WORKFLOW_DIR,
     WORKFLOWS,
     Job,
     Step,
@@ -26,7 +28,8 @@ def test_every_model_implements_the_admission_protocol() -> None:
 
 
 def test_every_workflow_on_disk_parses_exactly_once() -> None:
-    assert len(WORKFLOWS) == 11
+    """The roster is the directory: a file the model skips is named, not counted to."""
+    assert len(WORKFLOWS) == len(files_on_disk(WORKFLOW_DIR, "*.yml"))
     assert PARSE_COUNT == len(WORKFLOWS)
     assert len(JOBS) == sum(len(item.jobs) for item in WORKFLOWS)
     assert all(step.line > 0 for job in JOBS for step in job.steps)

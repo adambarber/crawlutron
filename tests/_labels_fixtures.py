@@ -1,0 +1,119 @@
+"""Shared fixtures for the issue-label tagger suites: a manifest, a plan, and a `gh` stub."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from scripts.labels import GhError
+from scripts.labels_manifest import Plan, derive_labels, load_config, plan_issue
+
+ALIASES = {"severity-minor": "severity:low"}
+
+LABELS = {
+    "managed:tagger": {"color": "ededed", "description": "tagger"},
+    "kind:defect": {"color": "6c757d", "description": "defect"},
+    "kind:security": {"color": "6c757d", "description": "security"},
+    "severity:low": {"color": "c2e0c6", "description": ""},
+    "severity:medium": {"color": "fbca04", "description": ""},
+    "severity:high": {"color": "e99695", "description": ""},
+    "area:transport": {"color": "0075ca", "description": ""},
+    "area:tests": {"color": "0075ca", "description": ""},
+    "autorelease: pending": {"color": "ededed", "description": ""},
+    "milestone:M1 Security & isolation": {"color": "1D76DB", "description": ""},
+    "dependencies": {"color": "0366d6", "description": ""},
+    "Picked Up By Opencode Agent": {"color": "5319E7", "description": ""},
+}
+
+
+def document(**overrides: object) -> dict[str, object]:
+    """The test manifest document, with ``overrides`` replacing whole sections."""
+    base: dict[str, object] = {
+        "version": 1,
+        "marker": "managed:tagger",
+        "protect": {"names": ["dependencies"], "prefixes": ["autorelease:", "milestone:"]},
+        "fields": {
+            "kind": {"prefix": "kind:", "synonyms": {}},
+            "severity": {"prefix": "severity:", "single": True, "synonyms": {"moderate": "medium"}},
+        },
+        "inline": r"(?<![a-z])(?P<field>kind|area|severity)\s*:\s*(?P<value>[a-z][a-z-]*)(?![a-z0-9])",
+        "title": {
+            "pattern": r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?!?:",
+            "types": {"fix": "kind:defect"},
+            "scopes": {"transport": "transport"},
+        },
+        "aliases": {},
+        "labels": LABELS,
+    }
+    base.update(overrides)
+    return base
+
+
+def manifest(tmp_path: Path, **overrides: object) -> dict[str, object]:
+    """A small manifest with the same shape as the shipped one."""
+    path = tmp_path / "labels.yml"
+    path.write_text(yaml.safe_dump(document(**overrides)), encoding="utf-8")
+    return load_config(path)
+
+
+def refuse(tmp_path: Path, **overrides: object) -> None:
+    """Load a document that must be refused, so every refusal has its offender."""
+    path = tmp_path / "labels.yml"
+    path.write_text(yaml.safe_dump(document(**overrides)), encoding="utf-8")
+    load_config(path)
+
+
+def derive(
+    config: dict[str, object], *, title: str = "chore: tidy", body: str = ""
+) -> tuple[set[str], list[str]]:
+    """Every derived label, plus the tokens no vocabulary owns."""
+    unknown: list[str] = []
+    return derive_labels(title=title, body=body, manifest=config, unknown=unknown), unknown
+
+
+def plan(
+    config: dict[str, object],
+    *,
+    number: int = 7,
+    title: str = "chore: tidy",
+    body: str = "",
+    carried: Sequence[str] = (),
+) -> Plan:
+    """One issue's plan, built from the four things a `gh` read yields."""
+    return plan_issue(number=number, title=title, body=body, labels=frozenset(carried), manifest=config)
+
+
+@dataclass
+class Stub:
+    """A `gh` stand-in that answers by argv shape and records every call."""
+
+    issues: Sequence[object] = ()
+    labels: list[dict[str, object]] = field(default_factory=list)
+    calls: list[list[str]] = field(default_factory=list)
+    failures: list[str] = field(default_factory=list)
+    pages: object = None
+    label_payload: object = None
+
+    @property
+    def writes(self) -> list[list[str]]:
+        """Every call that would change the repository, by verb rather than by program."""
+        verbs = {"edit", "create", "delete"}
+        return [argv for argv in self.calls if len(argv) > 1 and argv[1] in verbs]
+
+    def __call__(self, argv: Sequence[str]) -> str:
+        self.calls.append(list(argv))
+        if self.failures:
+            raise GhError(self.failures.pop(0))
+        if argv[0] == "issue":
+            return json.dumps(self.issues[0])
+        if argv[0] == "api":
+            if self.pages is not None:
+                return json.dumps(self.pages)
+            return json.dumps([[*self.issues, {"number": 99, "pull_request": {"url": "x"}}]])
+        if self.label_payload is not None:
+            return json.dumps(self.label_payload)
+        return json.dumps(self.labels)

@@ -1,0 +1,35 @@
+name: labels
+
+# Tag an issue from its own structured fields and title. Labels are derived
+# here and written by scripts/labels.py from .github/labels.yml; a hand-set
+# label is never removed, because only an alias or the marker is ever rewritten.
+on:
+  issues:
+    types: [opened, edited, reopened]
+  workflow_dispatch:
+    inputs:
+      issue-number:
+        description: Issue number to tag
+        required: true
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: labels-${{ github.event.issue.number || inputs.issue-number }}
+  cancel-in-progress: false
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Tag the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue-number }}
+        # The runner's system python carries PyYAML, which is all the manifest
+        # needs; the label run must not pay for the gate environment.
+        run: python3 -m scripts.labels --issue "$ISSUE_NUMBER"

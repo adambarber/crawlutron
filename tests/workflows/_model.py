@@ -184,6 +184,7 @@ class Job(BaseModel):
 KNOWN_TRIGGERS = frozenset(
     {
         "branch_protection_rule",
+        "issues",
         "pull_request",
         "push",
         "schedule",

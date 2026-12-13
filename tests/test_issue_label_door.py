@@ -1,0 +1,238 @@
+"""The `gh` door: what each run writes, what it refuses, and what it never writes on a dry run."""
+
+from __future__ import annotations
+
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import scripts.labels as labels_module
+from scripts.labels import GhError, _gh, main
+from scripts.labels_manifest import Refusal
+from tests._labels_fixtures import ALIASES, Stub, manifest
+from tests.chokepoint_paths import REPO_ROOT
+
+
+def test_a_dry_run_census_writes_nothing() -> None:
+    """Kills a mutant that drops the dry-run branch and edits on a plan print."""
+    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}])
+    assert main(["--all", "--dry-run"], runner=stub) == 1
+    assert stub.writes == [], "a dry run must not call issue edit or label edit"
+
+
+def test_a_census_writes_the_plan_it_printed() -> None:
+    """Kills a mutant that forgets `--add-label`, writing an edit with no change."""
+    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}])
+    assert main(["--all"], runner=stub) == 0
+    edits = [argv for argv in stub.writes if argv[:2] == ["issue", "edit"]]
+    assert edits == [["issue", "edit", "7", "--add-label", "kind:defect,managed:tagger"]]
+
+
+def test_the_census_excludes_pull_requests() -> None:
+    """Kills a mutant that tags a pull request, which the issue listing also returns."""
+    issues = [{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}]
+    stub = Stub(issues=issues)
+    assert main(["--all"], runner=stub) == 0
+    assert all(argv[2] != "99" for argv in stub.writes), "the PR entry never reaches an edit"
+
+
+def test_one_issue_is_tagged_by_number() -> None:
+    """Kills a mutant that ignores `--issue` and runs the whole census instead."""
+    stub = Stub(issues=[{"number": 7, "title": "fix(transport): a chunk", "body": "", "labels": []}])
+    assert main(["--issue", "7"], runner=stub) == 0
+    assert ["issue", "view", "7", "--json", "number,title,body,labels"] in stub.calls
+    assert ["issue", "edit", "7", "--add-label", "area:transport,kind:defect,managed:tagger"] in stub.calls
+
+
+def test_a_canonical_issue_writes_nothing() -> None:
+    """Kills a mutant that edits an issue already carrying everything it derives."""
+    stub = Stub(
+        issues=[
+            {
+                "number": 7,
+                "title": "chore: tidy",
+                "body": "Kind: defect",
+                "labels": [{"name": "kind:defect"}, {"name": "managed:tagger"}],
+            }
+        ]
+    )
+    assert main(["--all"], runner=stub) == 0
+    assert stub.writes == []
+
+
+def test_an_issue_with_unknown_tokens_reports_them(capsys: pytest.CaptureFixture[str]) -> None:
+    """Kills a mutant that silently drops a token no vocabulary owns."""
+    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Severity: blocker", "labels": []}])
+    assert main(["--issue", "7"], runner=stub) == 0
+    assert "unknown tokens: 1 distinct (severity blocker x1)" in capsys.readouterr().out
+
+
+def test_a_sync_dry_run_writes_nothing() -> None:
+    """Kills a mutant whose sync step ignores the dry run and creates the label."""
+    stub = Stub()
+    assert main(["--sync-repo", "--dry-run"], runner=stub) == 1
+    assert stub.writes == [], "a dry run must not call label create, edit or delete"
+
+
+def test_the_sync_creates_updates_and_deletes() -> None:
+    """Kills a mutant that prints the sync plan and never writes it."""
+    stub = Stub(
+        labels=[
+            {"name": "kind:defect", "color": "000000", "description": "a stale description"},
+            {"name": "stray-label", "color": "ffffff", "description": ""},
+        ]
+    )
+    assert main(["--sync-repo"], runner=stub) == 1
+    assert any(argv[:3] == ["label", "create", "managed:tagger"] for argv in stub.calls)
+    assert ["label", "delete", "stray-label", "--yes"] in stub.calls
+    assert any(argv[:2] == ["label", "edit"] and argv[2] == "kind:defect" for argv in stub.calls)
+
+
+def test_a_transient_gh_failure_is_retried() -> None:
+    """Kills a mutant that raises on the first secondary-rate-limit response."""
+    stub = Stub(
+        issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}],
+        failures=["You have exceeded a secondary rate limit"],
+    )
+    assert main(["--issue", "7"], runner=stub) == 0
+    assert len([argv for argv in stub.calls if argv[:2] == ["issue", "view"]]) == 2
+
+
+def test_a_refusal_failure_is_not_retried() -> None:
+    """Kills a mutant that retries every failure, hiding a genuine refusal."""
+    stub = Stub(failures=["issue not found"])
+    assert main(["--issue", "7"], runner=stub) == 2
+    assert len(stub.calls) == 1, "a refusal is reported, never retried"
+
+
+def test_a_census_gives_up_after_the_retries() -> None:
+    """Kills a mutant that loops forever on a rate limit, or reports it as success."""
+    stub = Stub(failures=["You have exceeded a secondary rate limit"] * 3)
+    assert main(["--all"], runner=stub) == 2
+    assert len(stub.calls) == 3, "three attempts, then the failure is reported"
+
+
+def test_an_issue_payload_that_is_not_an_object_is_refused() -> None:
+    """Kills a mutant that reads a list as an issue and tags a number it invented."""
+    stub = Stub(issues=[["not", "an", "object"]])
+    assert main(["--issue", "7"], runner=stub) == 2
+    assert stub.writes == []
+
+
+def test_a_census_page_that_is_not_a_list_is_refused() -> None:
+    """Kills a mutant trusting a payload shape it never checked."""
+    assert main(["--all"], runner=Stub(pages={"not": "a list"})) == 2
+    assert main(["--all"], runner=Stub(pages=[{"not": "a list"}])) == 2
+
+
+def test_a_label_entry_without_a_name_is_refused() -> None:
+    """Kills a mutant that keys the repo listing on a missing name."""
+    assert main(["--sync-repo", "--dry-run"], runner=Stub(label_payload=[{"color": "ededed"}])) == 2
+
+
+def test_a_label_listing_that_is_not_a_list_is_refused() -> None:
+    """Kills a mutant that iterates a scalar listing, crashing instead of refusing."""
+    assert main(["--sync-repo", "--dry-run"], runner=Stub(label_payload=5)) == 2
+
+
+def test_a_label_payload_that_is_not_a_list_is_refused() -> None:
+    """Kills a mutant that reads a malformed label payload as 'carries nothing'."""
+    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": "oops"}])
+    assert main(["--issue", "7"], runner=stub) == 2
+    assert stub.writes == []
+
+
+def test_an_alias_carrier_is_migrated_on_the_live_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills a mutant that prints `-severity-minor` and never removes it."""
+    monkeypatch.setattr("scripts.labels.load_config", lambda: manifest(tmp_path, aliases=ALIASES))
+    stub = Stub(
+        issues=[
+            {
+                "number": 7,
+                "title": "chore: tidy",
+                "body": "",
+                "labels": [{"name": "severity-minor"}, {"name": "managed:tagger"}],
+            }
+        ]
+    )
+    assert main(["--all"], runner=stub) == 0
+    assert [
+        "issue",
+        "edit",
+        "7",
+        "--add-label",
+        "managed:tagger,severity:low",
+        "--remove-label",
+        "severity-minor",
+    ] in stub.calls
+
+
+def test_a_dry_run_census_prints_the_removal_it_would_make(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills a mutant whose printed plan omits the labels a rerun would remove."""
+    monkeypatch.setattr("scripts.labels.load_config", lambda: manifest(tmp_path, aliases=ALIASES))
+    stub = Stub(
+        issues=[{"number": 7, "title": "chore: tidy", "body": "", "labels": [{"name": "severity-minor"}]}]
+    )
+    assert main(["--all", "--dry-run"], runner=stub) == 1
+    assert "#7 +managed:tagger,severity:low -severity-minor" in capsys.readouterr().out
+    assert stub.writes == []
+
+
+def test_the_gh_door_refuses_when_gh_is_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills a mutant that calls a missing `gh` and reports the OS error as a verdict."""
+    monkeypatch.setattr("scripts.labels.shutil.which", lambda name: None)
+    with pytest.raises(Refusal, match="gh is not installed"):
+        _gh(["api", "x"])
+
+
+def test_the_gh_door_reports_a_failed_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills a mutant that ignores `gh`'s exit code and parses an empty stdout."""
+    monkeypatch.setattr("scripts.labels.shutil.which", lambda name: "/usr/bin/gh")
+    monkeypatch.setattr(
+        "scripts.labels.subprocess.run",
+        lambda argv, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr="boom"),
+    )
+    with pytest.raises(GhError, match="boom"):
+        _gh(["api", "x"])
+
+
+def test_the_gh_door_returns_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills a mutant that drops `gh`'s output after a successful call."""
+    monkeypatch.setattr("scripts.labels.shutil.which", lambda name: "/usr/bin/gh")
+    monkeypatch.setattr(
+        "scripts.labels.subprocess.run",
+        lambda argv, **kwargs: SimpleNamespace(returncode=0, stdout='{"ok": true}', stderr=""),
+    )
+    assert _gh(["api", "x"]) == '{"ok": true}'
+
+
+def test_the_script_runs_as_the_workflow_invokes_it() -> None:
+    """Kills a mutant whose entry point only works inside pytest's import path."""
+    done = subprocess.run(
+        [sys.executable, "-m", "scripts.labels", "--help"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0
+    assert "usage: labels" in done.stdout
+
+
+def test_the_module_entry_point_runs_main(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills a mutant that defines the entry point but never runs it."""
+    monkeypatch.setattr(sys, "argv", ["labels", "--help"])
+    module = labels_module.__file__
+    assert module is not None
+    with pytest.raises(SystemExit) as caught:
+        runpy.run_path(module, run_name="__main__")
+    assert caught.value.code == 0
