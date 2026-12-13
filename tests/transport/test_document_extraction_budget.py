@@ -10,7 +10,6 @@ import asyncio
 import threading
 from unittest.mock import patch
 
-from crawlutron.config.settings import CrawlerSettings
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.transport import document as doc_mod
 from crawlutron.transport import extraction_offload as offload_mod
@@ -19,7 +18,6 @@ from crawlutron.transport.extraction_offload import (
     EXTRACTION_DEADLINE_FLAG,
     extract_off_loop,
 )
-from crawlutron.transport.timeouts import Timeouts
 from crawlutron.vocabulary.limits import (
     DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION,
     DEFAULT_EXTRACTION_DOC_TIMEOUT,
@@ -158,31 +156,6 @@ async def test_a_document_refusal_flag_reaches_the_log(monkeypatch, caplog):
     assert text == "", "a breached document degraded to text"
     assert EXTRACTION_DEADLINE_FLAG in caplog.text, "the refusal flag was discarded before the caller"
     await await_extraction_quiescence("the abandoned document parse never refunded its admission slot")
-
-
-async def test_the_held_deadline_reaches_the_fetch_not_only_the_parse(monkeypatch):
-    """Held settings' deadline bounds the fetch too, not just the slot and the parse.
-
-    Killer mutant: pass the raw ``timeout_seconds`` to the fetch -- it then resolves its
-    read budget from the posture defaults and this spy records 11.5 for nothing.
-    """
-    refuse_app_dns(monkeypatch)
-    held = CrawlerSettings.from_mapping({"CRAWLUTRON_EXTRACTION_DOC_TIMEOUT": "11.5"})
-    resolved: list[float | None] = []
-    real_for_request = Timeouts.for_request
-
-    def _spy(timeout_seconds=None):
-        resolved.append(timeout_seconds)
-        return real_for_request(timeout_seconds)
-
-    monkeypatch.setattr(Timeouts, "for_request", _spy)
-    with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("document")):
-        text = await finish(
-            doc_mod.extract_document_text(canonical(URL), settings=held), "the budgeted document"
-        )
-    assert text == "document", "the document did not reach the parse"
-    assert resolved[:1] == [11.5], f"the fetch resolved its budget from {resolved}, not the held deadline"
-    assert None not in resolved, "a hop fell back to the posture defaults inside the held deadline"
 
 
 async def test_a_saturated_gate_refuses_under_the_default_ceiling():

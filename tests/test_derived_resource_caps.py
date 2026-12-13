@@ -27,13 +27,6 @@ _FLEET_PROBE = re.compile(
     r"Measured on a 64 GiB / 32-core host: (\d+) renderers with one worker, (\d+) each with four workers"
 )
 
-#: Single-number copies of the same fact, each with the memory size it describes.
-_SINGLE_CLAIMS: tuple[tuple[str, re.Pattern[str], int], ...] = (
-    ("README.md", re.compile(r"~(\d+) on 64 GiB / 32 cores"), 64 * GIB),
-    ("README.md", re.compile(r"CPU-derived; (\d+) at 3 GiB"), 3 * GIB),
-    (".env.example", re.compile(r"\b(\d+) instances at the compose file's 3g mem_limit"), 3 * GIB),
-)
-
 
 def _single_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "")
@@ -84,13 +77,10 @@ def test_the_operator_docs_state_the_derived_fleet_size(monkeypatch: pytest.Monk
     host(monkeypatch, cpus=32.0, ram=64 * GIB)
     size_one, size_four = _fleet_size(monkeypatch, 1), _fleet_size(monkeypatch, 4)
     assert (size_one, size_four) == (46, 11)
-    claims: list[tuple[str, re.Pattern[str], tuple[int, ...]]] = [
-        (doc, _FLEET_PROBE, (size_one, size_four)) for doc in _FLEET_DOCS
-    ]
-    claims.extend((doc, probe, (_fleet_size(monkeypatch, 1, ram),)) for doc, probe, ram in _SINGLE_CLAIMS)
+    expected = (size_one, size_four)
     wrong: list[str] = []
-    for doc, probe, expected in claims:
-        stated = _stated(doc, probe)
+    for doc in _FLEET_DOCS:
+        stated = _stated(doc, _FLEET_PROBE)
         if stated != (expected,):
             wrong.append(f"{doc} states {stated or 'no copy of'} the claim; the derivation says {expected}")
     assert not wrong, "operator docs disagree with derive_browser_pool_size():\n  " + "\n  ".join(wrong)

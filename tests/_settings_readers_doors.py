@@ -141,7 +141,7 @@ def drive_render_options(recorder: CrawlerSettings, base_url: str) -> None:
 
 
 async def drive_extraction(recorder: CrawlerSettings, base_url: str) -> None:
-    """One document extraction carries the deadline and ceiling; one markup extraction the caps."""
+    """One document and one markup extraction run the real door; both knobs are engine constants."""
     from crawlutron.transport.content_pipeline import run_extraction
 
     await run_extraction(
@@ -151,7 +151,6 @@ async def drive_extraction(recorder: CrawlerSettings, base_url: str) -> None:
         final_url=None,
         default_method="http_body",
         markdown=False,
-        settings=recorder,
     )
     await run_extraction(
         content=f'<html><body><a href="{base_url}/">x</a></body></html>',
@@ -160,7 +159,6 @@ async def drive_extraction(recorder: CrawlerSettings, base_url: str) -> None:
         final_url=None,
         default_method="http_html",
         markdown=True,
-        settings=recorder,
     )
 
 
