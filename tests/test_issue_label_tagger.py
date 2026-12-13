@@ -44,13 +44,13 @@ def test_the_shipped_manifest_is_the_whole_live_vocabulary() -> None:
     assert not protects(config, "kind:defect")
 
 
-def test_the_shipped_manifest_never_syncs_away_a_label_another_tool_owns() -> None:
-    """Kills a mutant that drops a protected name, which then becomes deletable."""
-    config = load_config()
-    repo = {name: ("ededed", "") for name in sorted(allow(config))}
-    repo["autorelease: tagged"] = ("ededed", "")
+def test_a_sync_keeps_a_label_only_the_protect_list_owns(tmp_path: Path) -> None:
+    """Kills a mutant whose `protects` returns False, deleting a label kept for a future migration."""
+    config = manifest(tmp_path, protect={"names": ["kept-for-later"], "prefixes": ["autorelease:"]})
+    repo = {"kept-for-later": ("ededed", ""), "autorelease: tagged": ("ededed", "")}
+    assert not allow(config) & frozenset(repo), "neither label may be in the allow-list for this row"
     _create, _update, delete = sync_plan(repo, config, {})
-    assert delete == frozenset(), "no label another tool owns may be deleted by a sync"
+    assert delete == frozenset(), "a sync must never delete a label the protect list owns"
 
 
 @pytest.mark.parametrize("field", sorted(families(load_config())))

@@ -44,6 +44,9 @@ def test_a_pull_request_number_is_refused_by_the_issue_mode() -> None:
     stub = Stub(issues=[pull])
     assert main(["--issue", "2244"], runner=stub) == 2
     assert stub.writes == [], "a pull request must never be labelled by the issue tagger"
+    assert not [argv for argv in stub.calls if argv[:2] == ["issue", "view"]], (
+        "`gh issue view --json` rejects `pull_request`, so its payload can never carry the key"
+    )
 
 
 def test_the_census_excludes_pull_requests() -> None:
@@ -65,7 +68,7 @@ def test_one_issue_is_tagged_by_number() -> None:
     """Kills a mutant that ignores `--issue` and runs the whole census instead."""
     stub = Stub(issues=[{"number": 7, "title": "fix(admit): a chunk", "body": "", "labels": []}])
     assert main(["--issue", "7"], runner=stub) == 0
-    assert ["issue", "view", "7", "--json", "number,title,body,labels"] in stub.calls
+    assert ["api", "repos/{owner}/{repo}/issues/7"] in stub.calls, "the single read is the REST shape"
     assert ["issue", "edit", "7", "--add-label", "area:admission,kind:defect,managed:tagger"] in stub.calls
 
 
@@ -120,7 +123,7 @@ def test_a_transient_gh_failure_is_retried() -> None:
         failures=["You have exceeded a secondary rate limit"],
     )
     assert main(["--issue", "7"], runner=stub) == 0
-    assert len([argv for argv in stub.calls if argv[:2] == ["issue", "view"]]) == 2
+    assert len([argv for argv in stub.calls if argv[:2] == ["api", "repos/{owner}/{repo}/issues/7"]]) == 2
 
 
 def test_a_refusal_failure_is_not_retried() -> None:

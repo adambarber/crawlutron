@@ -116,17 +116,21 @@ class Stub:
             return []
         return [entry for page in self.pages if isinstance(page, list) for entry in page]
 
+    def _single(self, number: int) -> object:
+        """The payload `gh api repos/{owner}/{repo}/issues/N` answers, in the live CLI's shape."""
+        for payload in self._every_issue():
+            if isinstance(payload, dict) and payload.get("number") == number:
+                return payload
+        return self.issues[0] if self.issues else {}
+
     def __call__(self, argv: Sequence[str]) -> str:
         self.calls.append(list(argv))
         if self.failures:
             raise GhError(self.failures.pop(0))
-        if argv[0] == "issue" and argv[1] == "view":
-            wanted = int(argv[2])
-            for payload in self._every_issue():
-                if isinstance(payload, dict) and payload.get("number") == wanted:
-                    return json.dumps(payload)
-            return json.dumps(self.issues[0])
         if argv[0] == "api":
+            tail = argv[1].rsplit("/", 1)[-1]
+            if tail.isdigit():
+                return json.dumps(self._single(int(tail)))
             if self.pages is not None:
                 return json.dumps(self.pages)
             return json.dumps([[*self.issues, {"number": 99, "pull_request": {"url": "x"}}]])

@@ -245,7 +245,7 @@ def _dispatch(args: argparse.Namespace, runner: Runner) -> int:
     if args.sync_repo:
         return _sync_repo(manifest, args.dry_run, runner, args.yes)
     if args.issue is not None:
-        argv = ["issue", "view", str(args.issue), "--json", "number,title,body,labels"]
+        argv = ["api", f"repos/{{owner}}/{{repo}}/issues/{args.issue}"]
         number, title, body, labels = _issue(_payload(runner, argv))
         plan = plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest)
         _report_unknown(list(plan[3]))

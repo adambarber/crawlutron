@@ -27,9 +27,10 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Confirm the runner's python carries PyYAML
-        # A named failure here beats an ImportError inside the tagger: the
-        # manifest is the only dependency, and the run must not pay for the
-        # gate environment to get it.
+        # Fail-loud, not provisioned: the ubuntu-24.04 image is assumed to ship
+        # python3-yaml and nothing here installs it, so a red on THIS step means
+        # provision PyYAML (or switch the tagger to a uv environment), never
+        # retry. The tagger's only dependency is the manifest parser.
         run: python3 -c 'import yaml; print("pyyaml", yaml.__version__)'
       - name: Tag the issue
         env:
