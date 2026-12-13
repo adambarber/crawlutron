@@ -303,9 +303,9 @@ def _full_document(total_depth: int) -> str:
 
 
 def test_both_openers_read_one_depth_ceiling():
-    """Mutation: hardcoding either opener's ceiling reds this; the two disagree.
+    """Mutation: moving the one shared boundary reds this on the ``ceiling + 1`` arm.
 
-    Both read ``limits.depth_exceeded``, so the same document caps at the same frame.
+    Both openers read ``limits.depth_exceeded``; an opener whose ceiling disagrees reds the equality.
     """
     for ceiling in (ExtractLimits().max_dom_depth, 4):
         limits = ExtractLimits(max_dom_depth=ceiling)
