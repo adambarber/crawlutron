@@ -49,9 +49,9 @@ class TestGroupAccumulator:
         assert parse_robots_sitemaps(text) == ["https://x/a"]
 
     def test_a_sitemap_between_two_agents_keeps_the_star_groups_rule(self):
-        # Measured by the review before this row: the star block's rule was dropped and
-        # `/nogoogle` became crawlable. Killer mutant: terminate on any record.
-        text = "User-agent: crawlutron\nSitemap: https://x/s\nUser-agent: *\nDisallow: /nogoogle\n"
+        # A sitemap is not a rule, so the star agent and the next agent line share the group's rule.
+        # Killer mutant: terminate on any record (`agents and records`), which drops `/nogoogle`.
+        text = "User-agent: *\nSitemap: https://x/s\nUser-agent: baiduspider\nDisallow: /nogoogle\n"
         assert parse_robots_rules(text, token=TOKEN) == [(False, "/nogoogle")]
 
     def test_consecutive_agent_lines_are_one_group(self):
@@ -193,9 +193,12 @@ class TestRulesParser:
 
 class TestCrawlDelayParser:
     def test_every_matching_group_contributes_its_delay(self):
-        # RFC 9309 2.2.1: the merged group is the governing group, so a later group's valid delay wins.
+        # RFC 9309 2.2.1: matching groups combine, so a later group's valid delay wins the merge.
         # Killer mutant: read only the first matching group's records (it would see `soon` alone).
-        text = "User-agent: crawlutron\nCrawl-delay: soon\nUser-agent: crawlutron\nCrawl-delay: 4\n"
+        text = (
+            "User-agent: crawlutron\nCrawl-delay: soon\nDisallow: /a\n"
+            "User-agent: crawlutron\nCrawl-delay: 4\nDisallow: /b\n"
+        )
         assert parse_robots_crawl_delay(text, token=TOKEN) == 4.0
 
     def test_last_valid_delay_in_the_group_wins(self):
@@ -207,11 +210,17 @@ class TestCrawlDelayParser:
         assert parse_robots_crawl_delay(text, token=TOKEN) is None
 
     def test_matched_group_without_a_delay_falls_back_to_star(self):
-        text = "User-agent: *\nCrawl-delay: 3\n\nUser-agent: crawlutron\nDisallow: /x\n"
+        # Only a rule ends the star block, so each of these two blocks is its own group.
+        # Killer mutant: delete the star fallback (`return None`), which yields no delay at all.
+        text = "User-agent: *\nCrawl-delay: 3\nDisallow: /*\n\nUser-agent: crawlutron\nDisallow: /x\n"
         assert parse_robots_crawl_delay(text, token=TOKEN) == 3.0
 
     def test_matched_group_with_only_invalid_delay_falls_back_to_star(self):
-        text = "User-agent: *\nCrawl-delay: 3\n\nUser-agent: crawlutron\nCrawl-delay: soon\n"
+        # Killer mutant: delete the star fallback (`return None`), which yields no delay at all.
+        text = (
+            "User-agent: *\nCrawl-delay: 3\nDisallow: /*\n\n"
+            "User-agent: crawlutron\nCrawl-delay: soon\nDisallow: /x\n"
+        )
         assert parse_robots_crawl_delay(text, token=TOKEN) == 3.0
 
     def test_inf_and_overflow_delays_are_dropped(self):
