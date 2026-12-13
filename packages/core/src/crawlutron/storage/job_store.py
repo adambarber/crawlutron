@@ -150,6 +150,9 @@ class JobStore(JobReap, JobLease):
         if frontier_total is not None:
             job.frontier_windowed = True
             job.frontier_total = frontier_total
+            # Captured once: the passes of one batch grow the list, and a
+            # per-pass recount would pin the bounded depth at this count.
+            job.frontier_offset = max(0, frontier_total - len(frontier))
         self._accumulators.remember_loaded_frontier(job)
         return job
 
