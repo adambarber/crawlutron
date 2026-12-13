@@ -21,10 +21,10 @@ INTERNAL_ERROR = -32603
 # MCP-specified error codes (reserved sub-range -32020..-32099).
 HEADER_MISMATCH = -32020
 UNSUPPORTED_PROTOCOL_VERSION = -32022
-INVALID_API_KEY = -32001
 
 # The spec reserves -32020..-32099 for its own members; JSON-RPC leaves -32000..-32019
-# implementation-defined, so this server's own throttled refusal lives there.
+# implementation-defined, so this server's own refusals live there.
+INVALID_API_KEY = -32001
 THROTTLED = -32010
 
 # Per-request / per-result metadata keys (see ``_meta`` in the spec).

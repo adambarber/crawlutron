@@ -39,11 +39,10 @@ def _invalid_api_key_response() -> JSONResponse:
         "Stateless Model Context Protocol endpoint (2026-07-28). Every request is an "
         "independent JSON-RPC POST carrying its protocol version and client capabilities "
         "in _meta; the initialize/ping handshake is answered but keeps no session. Every "
-        "request except initialize carries matching MCP-Protocol-Version, Mcp-Method and "
-        "(for tools/call) Mcp-Name headers. Call server/discover "
+        "request except initialize must carry matching MCP-Protocol-Version, Mcp-Method "
+        "and (for tools/call) Mcp-Name headers. Call server/discover "
         "to learn supported versions, tools/list for the tool set, and tools/call to invoke "
-        "search, crawl, map, or render. Requests must include MCP-Protocol-Version, "
-        "Mcp-Method, and (for tools/call) Mcp-Name headers matching the body."
+        "search, crawl, map, or render."
     ),
     responses={
         202: {"description": "Accepted for delivery; the result arrives on the webhook."},

@@ -6,7 +6,7 @@ One implementation serves both doors: the stdio app and the HTTP endpoint.
 from __future__ import annotations
 
 import logging
-from typing import cast
+from typing import NoReturn, cast
 
 from pydantic import ValidationError
 
@@ -154,8 +154,8 @@ def _validate_transport(
     problems so legacy clients (no ``_meta``, no header) get an UnsupportedProtocolVersionError.
     """
     if method == "initialize":
-        # The session's first request: no negotiated version and no _meta exist yet, so only
-        # a header the client DID send is checked -- a mismatched one is still refused.
+        # The session's first request: no negotiated version and no _meta exist yet, so the
+        # version header is not consulted; only a Mcp-Method header the client DID send counts.
         if method_header is not None and method_header != method:
             _raise_method_mismatch(request_id)
         return
@@ -205,7 +205,7 @@ def _validate_meta_matches_header(
         )
 
 
-def _raise_method_mismatch(request_id: int | str) -> None:
+def _raise_method_mismatch(request_id: int | str) -> NoReturn:
     """The one refusal for a ``Mcp-Method`` header naming another method."""
     raise _protocol_error(
         request_id,

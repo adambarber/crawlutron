@@ -57,6 +57,9 @@ It never starts in a degraded mode and never retries into a healthy-looking shel
 
 | MCP request | Who answers |
 | --- | --- |
+| `initialize` | the library's `initialize_result`, relayed by the app |
+| `ping` | the library's `ping_response`, relayed by the app |
+| `notifications/initialized` | the app, silently: a notification gets no reply |
 | `server/discover` | the app, from the compiled registry |
 | `tools/list` | the app, from the compiled registry |
 | `tools/call` | the service, at `POST /mcp`; the result object is relayed untouched |

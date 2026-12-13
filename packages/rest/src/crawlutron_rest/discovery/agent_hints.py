@@ -35,7 +35,7 @@ def _mcp_tool_guidance() -> str:
     names = ", ".join(spec.name for spec in TOOL_SPECS)
     return (
         "Use POST /mcp for MCP (2026-07-28, stateless streamable HTTP): initialize answers "
-        "the handshake (version, capabilities, server identity) and ping the liveness "
+        "the handshake (version, capabilities, server identity), and ping is the liveness "
         "check; server/discover lists "
         "supported protocol versions and capabilities, and tools/list exposes every "
         f"registered tool: {names}. "
