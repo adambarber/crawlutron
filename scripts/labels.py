@@ -99,10 +99,18 @@ def _call(runner: Runner, argv: Sequence[str]) -> str:
     raise GhError(f"gave up after {_RETRIES} attempts: {last}")
 
 
+def _payload(runner: Runner, argv: Sequence[str]) -> object:
+    """A call's stdout as parsed JSON, refusing a response that is not JSON."""
+    try:
+        return json.loads(_call(runner, argv))
+    except json.JSONDecodeError as error:
+        raise Refusal(f"gh returned a response that is not JSON: {error}") from error
+
+
 def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str]]]:
     """Every issue in the repository, pull requests excluded at the source."""
     argv = ["api", "--paginate", "--slurp", "repos/{owner}/{repo}/issues?state=all&per_page=100"]
-    pages = json.loads(_call(runner, argv))
+    pages = _payload(runner, argv)
     if not isinstance(pages, list):
         raise Refusal("the issue listing is not a page list; no census can be trusted")
     issues: list[tuple[int, str, str, frozenset[str]]] = []
@@ -118,7 +126,7 @@ def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str]]]:
 def _repo_labels(runner: Runner) -> dict[str, tuple[str, str]]:
     """The repository's label objects, keyed by name."""
     argv = ["label", "list", "--limit", "500", "--json", "name,color,description"]
-    payload = json.loads(_call(runner, argv))
+    payload = _payload(runner, argv)
     if not isinstance(payload, list):
         raise Refusal("the label listing is not a list")
     labels: dict[str, tuple[str, str]] = {}
@@ -227,7 +235,7 @@ def _dispatch(args: argparse.Namespace, runner: Runner) -> int:
         return _sync_repo(manifest, args.dry_run, runner, args.yes)
     if args.issue is not None:
         argv = ["issue", "view", str(args.issue), "--json", "number,title,body,labels"]
-        number, title, body, labels = _issue(json.loads(_call(runner, argv)))
+        number, title, body, labels = _issue(_payload(runner, argv))
         plan = plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest)
         _report_unknown(list(plan[3]))
         written = _apply(args.dry_run, runner, *plan[:3])

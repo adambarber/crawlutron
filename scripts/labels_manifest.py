@@ -33,7 +33,8 @@ Plan = tuple[int, frozenset[str], frozenset[str], tuple[str, ...]]
 #: (create, update, delete): the repository's label-object diff.
 RepoSync = tuple[frozenset[str], frozenset[str], frozenset[str]]
 
-#: The refusal type: a ValueError, named for what the caller is told.
+
+#: The refusal type: a ValueError, aliased because `scripts/` holds no class budget.
 Refusal = ValueError
 
 

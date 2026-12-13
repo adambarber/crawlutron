@@ -290,3 +290,11 @@ def test_a_label_entry_that_is_not_named_is_refused() -> None:
     stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "labels": [{"color": "ededed"}]}])
     assert main(["--issue", "7"], runner=stub) == 2
     assert stub.writes == []
+
+
+def test_a_response_that_is_not_json_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    """Kills a mutant letting a garbled `gh` response escape as a JSON traceback."""
+    assert main(["--all"], runner=lambda argv: "not json") == 2
+    assert "is not JSON" in capsys.readouterr().err
+    assert main(["--issue", "7"], runner=lambda argv: "not json") == 2
+    assert main(["--sync-repo", "--dry-run"], runner=lambda argv: "not json") == 2
