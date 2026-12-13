@@ -178,6 +178,16 @@ def rebuild_response(data: SerializedResponse, ctx: HttpStrategyContext) -> Http
     )
 
 
+def serialized_body_bytes(data: SerializedResponse) -> int:
+    """The decoded length of the envelope's body, computed without decoding it.
+
+    A replay guard reads it so an oversized body is refused before allocation.
+    """
+    encoded = data["body_b64"]
+    padding = len(encoded) - len(encoded.rstrip("="))
+    return len(encoded) * 3 // 4 - padding
+
+
 class ResponseResultFields(TypedDict):
     """The key set ``response_result_fields`` returns, so a consumer spreading it
     into ``build_engine_result`` is checked key by key."""

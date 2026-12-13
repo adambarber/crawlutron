@@ -34,6 +34,7 @@ from crawlutron.transport.http_response import (
     rebuild_response,
     response_result_fields,
     serialize_response,
+    serialized_body_bytes,
 )
 from crawlutron.transport.request_profile import cookie_namespace_for
 from crawlutron.vocabulary.taxonomy import status_for_classification
@@ -95,6 +96,16 @@ def _cached_headers_or_none(cached: JsonValue | None) -> dict[str, str] | None:
     return None
 
 
+def _stored_body_fits_cap(cached: JsonValue | None, cap: int) -> bool:
+    """Whether the stored body honours ``cap``; an unreadable envelope does not.
+
+    The envelope's own length is the measurement, so nothing is decoded first.
+    """
+    if not isinstance(cached, dict):
+        return False
+    return serialized_body_bytes(cast(SerializedResponse, cached)) <= cap
+
+
 async def revalidate_content_cache(ctx: HttpStrategyContext) -> None:
     """Serve or revalidate a disk content-cache entry when one is available."""
     if ctx.content_cache is None:
@@ -112,6 +123,10 @@ async def revalidate_content_cache(ctx: HttpStrategyContext) -> None:
     cached = await ctx.content_cache.aget(ckey)
     cached_headers = _cached_headers_or_none(cached)
     if cached_headers is None:
+        return
+    if ctx.max_content_length and not _stored_body_fits_cap(cached, ctx.max_content_length):
+        # A body above THIS caller's cap is unusable: the uncached path refuses
+        # it, so the entry is absent for this caller rather than served anyway.
         return
 
     must_revalidate = requires_revalidation(cached_headers)
