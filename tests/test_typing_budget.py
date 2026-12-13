@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -26,129 +25,12 @@ from tests._ratchet import (
 from tests._ratchet import (
     report as ratchet_report,
 )
-from tests._walk_primitives import discovered_files, read_file_text
-from tests.chokepoint_paths import ADMISSION_ROOT, APP_ROOT, APP_ROOTS, MCP_ROOT, REPO_ROOT
-from tests.chokepoint_walks import nodes_of, trees_under
-
-_METRIC = "undeclared record"
-_ANY = "annotated Any"
-
-# The record metric sealed at zero across tests/ and scripts/; the Any metric is the running
-# program (#2222), its budgets are the measured live counts and move down only.
-_RECORD_ROOTS = frozenset(
-    {"dict", "Dict", "list", "List", "tuple", "Tuple", "Mapping", "MutableMapping", "Sequence"}
-)
-
-
-@dataclass(frozen=True)
-class Offender:
-    where: str
-    annotation: str
-
-    def __str__(self) -> str:
-        return f"{self.where} -> {self.annotation}"
-
-
-def _mentions_any(node: ast.AST) -> bool:
-    """Any ``Any`` inside this annotation: a bare name, or ``typing.Any`` itself. An
-    unrelated attribute spelled ``Any`` belongs to another namespace and is not this type.
-    """
-    return any(
-        (isinstance(item, ast.Name) and item.id == "Any")
-        or (
-            isinstance(item, ast.Attribute)
-            and item.attr == "Any"
-            and isinstance(item.value, ast.Name)
-            and item.value.id == "typing"
-        )
-        for item in nodes_of(node)
-    )
-
-
-def _is_record(node: ast.expr) -> bool:
-    """Whether this annotation's outermost type is a key-set-bearing record, descending
-    through subscripts and unions -- `list[dict[str, Any]]` and `dict[str, Any] | None`
-    are records -- and stopping elsewhere so a type's arguments are never the type.
-    """
-    if isinstance(node, ast.Name):
-        return node.id in _RECORD_ROOTS
-    if isinstance(node, ast.Subscript):
-        return _is_record(node.value)
-    if isinstance(node, ast.BinOp):  # `X | Y`
-        return _is_record(node.left) or _is_record(node.right)
-    return False
-
-
-def _has_subscript(node: ast.AST) -> bool:
-    return any(isinstance(item, ast.Subscript) for item in nodes_of(node))
-
-
-def candidates(tree: ast.AST) -> list[tuple[str, int, str]]:
-    """Every (metric, lineno, annotation) this tree offers, counted or not. Three
-    annotated positions carry what a caller is checked against; ``AnnAssign`` also
-    covers dataclass fields (written `x: T = field(...)`), the most-checked type.
-    """
-    return list(_candidates(tree))
-
-
-def _aliases(tree: ast.AST) -> Iterator[tuple[int, str]]:
-    """Type aliases that mention ``Any``: a PEP 695 ``type X = ...`` and a single-name
-    ``X = <type expression>``; both are declarations a caller is checked against.
-    """
-    for node in nodes_of(tree):
-        if isinstance(node, ast.TypeAlias) and _alias_value_mentions_any(node.value):
-            yield node.lineno, ast.unparse(node)
-        elif (
-            isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-        ):
-            if _alias_value_mentions_any(node.value):
-                yield node.lineno, ast.unparse(node)
-
-
-def _alias_value_mentions_any(value: ast.expr) -> bool:
-    """An alias value's ``Any``, skipping call subtrees: `Annotated[dict[str, Any], Field(...)]`
-    is a type a caller is checked against, while `cast(Any, self).value` is a computed value.
-    """
-    pending: list[ast.AST] = [value]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, ast.Call):
-            continue
-        if (isinstance(node, ast.Name) and node.id == "Any") or (
-            isinstance(node, ast.Attribute)
-            and node.attr == "Any"
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "typing"
-        ):
-            return True
-        pending.extend(ast.iter_child_nodes(node))
-    return False
-
-
-def _candidates(tree: ast.AST) -> Iterator[tuple[str, int, str]]:
-    for line, source in _aliases(tree):
-        yield (_ANY, line, source)
-    for node in nodes_of(tree):
-        lineno = getattr(node, "lineno", None)
-        if lineno is None:
-            continue
-        annotations: list[ast.expr] = []
-        if isinstance(node, ast.arg):
-            arg_annotation: ast.expr | None = node.annotation
-            if arg_annotation is not None:
-                annotations.append(arg_annotation)
-        elif isinstance(node, ast.AnnAssign):
-            annotations.append(node.annotation)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
-            annotations.append(node.returns)
-        for annotation in annotations:
-            source = ast.unparse(annotation)
-            # Every Any in the annotation counts: a spine Any is the same
-            # unverified claim as a bare one, one layer in (#2222).
-            if _mentions_any(annotation):
-                yield (_ANY, lineno, source)
-            if _is_record(annotation) and (not _has_subscript(annotation) or _mentions_any(annotation)):
-                yield (_METRIC, lineno, source)
+from tests._typing_classifier import ANY as _ANY
+from tests._typing_classifier import METRIC as _METRIC
+from tests._typing_classifier import Offender, candidates
+from tests._walk_primitives import discovered_files, get_test_roots, import_roots, read_file_text
+from tests.chokepoint_paths import ADMISSION_ROOT, APP_ROOT, MCP_ROOT, REPO_ROOT
+from tests.chokepoint_walks import trees_under
 
 
 def offenders(metric: str) -> list[Offender]:
@@ -244,17 +126,37 @@ def test_the_scripts_typing_budget_reaches_scripts() -> None:
     _assert_undeclared_record_fires()
 
 
-#: Tests budget: records sealed at zero (#389); the 9 annotated Any rows are the open program
-#: (#2222). Each removal lowers this literal, and the gate names every counted site when it bites.
-_TEST_BUDGETS = {_METRIC: 0, _ANY: 9}
+#: Tests budget: the 10 record rows live under packages/<member>/tests homes a flat walk never saw
+#: (#2222), two of them alias spellings, and the 9 annotated Any rows are the open program.
+_TEST_BUDGETS = {_METRIC: 10, _ANY: 9}
 
-suite_offenders, suite_measurement = _gate(REPO_ROOT / "tests")
+_SUITE_HOMES = tuple(REPO_ROOT / home for home in get_test_roots())
 
-#: Production, over EVERY member root: APP_ROOT alone hid admit's and mcp's rows (#2222).
-#: Records open at their measured 70 rows (54 extract's) so new debt reds too; both move down only.
+#: Production homes: the manifest's own import roots, so a new member is walked without an edit.
+_PRODUCTION_HOMES = tuple(REPO_ROOT / relative for relative in import_roots())
+
+suite_offenders, suite_measurement = _gate(*_SUITE_HOMES)
+
+#: Production: every member import root, derived from the uv manifest rather than a hand list,
+#: so a new member is walked without an edit here. Both metrics move down only.
 _PRODUCTION_BUDGETS = {_METRIC: 70, _ANY: 14}
 
-production_offenders, production_measurement = _gate(*APP_ROOTS)
+#: Per-root Any literals: a growth inside one root names that root (a clean root goes red on its
+#: own seal at 0), instead of hiding in a raised aggregate. Each removal lowers its literal.
+_PRODUCTION_ANY_BY_ROOT = {
+    "apps/cli/src/crawlutron_cli": 0,
+    "apps/mcp/src/crawlutron_mcp_app": 0,
+    "apps/service/src/crawlutron_service": 0,
+    "packages/core/src/crawlutron": 2,
+    "packages/crawlutron-admit/src/crawlutron_admit": 10,
+    "packages/extract/src/crawlutron_extract": 0,
+    "packages/mcp/src/crawlutron_mcp": 2,
+    "packages/rest/src/crawlutron_rest": 0,
+    "packages/safe-url/src/safe_url": 0,
+    "packages/sdk/src/crawlutron_sdk": 0,
+}
+
+production_offenders, production_measurement = _gate(*_PRODUCTION_HOMES)
 
 
 _TESTS_REMEDY = (
@@ -297,24 +199,53 @@ test_production_collection_is_declared = collection_is_declared(
 )
 
 
-def _fresh_walk(root: Path) -> Iterator[tuple[str, str, str]]:
+def _fresh_walk(*roots: Path) -> Iterator[tuple[str, str, str]]:
     """The same sweep over freshly parsed files, independent of the shared AST cache."""
-    for path in discovered_files(root, "*.py"):
-        tree = ast.parse(read_file_text(path), filename=str(path))
-        relative = path.relative_to(REPO_ROOT).as_posix()
-        yield from ((candidate, f"{relative}:{line}", source) for candidate, line, source in candidates(tree))
+    for root in roots:
+        for path in discovered_files(root, "*.py"):
+            tree = ast.parse(read_file_text(path), filename=str(path))
+            relative = path.relative_to(REPO_ROOT).as_posix()
+            yield from (
+                (candidate, f"{relative}:{line}", source) for candidate, line, source in candidates(tree)
+            )
 
 
 def test_a_fresh_parse_counts_the_same_records_as_the_shared_walk() -> None:
     """Two enumerations, one count: the cached canonical walk and a fresh parse of the
-    same tracked files must agree, or one of them is not reading tests/ at all.
+    same tracked files must agree, or one of them is not reading the test homes at all.
     """
     for metric in (_METRIC, _ANY):
-        fresh = _offenders(_fresh_walk(REPO_ROOT / "tests"), metric)
+        fresh = _offenders(_fresh_walk(*_SUITE_HOMES), metric)
         assert suite_measurement(metric) == len(fresh), (
             f"{metric}: the shared walk says {suite_measurement(metric)} and a fresh parse "
             f"says {len(fresh)}: " + "; ".join(str(item) for item in fresh[:5])
         )
+
+
+def _code_reached(*roots: Path) -> int:
+    """Functions and classes the shared walk reaches under these roots. Reach is proved
+    against walked code, never the offender count: at the terminus that count is ZERO, so a
+    walk that saw nothing would lie about the same number a clean tree does.
+    """
+    return sum(
+        1
+        for root in roots
+        for _path, tree in trees_under(root)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    )
+
+
+def test_the_tests_gate_walks_every_declared_test_home() -> None:
+    """The gate's homes are the door's homes, and a flat walk reaches strictly less code
+    (#2222): a member's own test home is never reached by a walk of the flat ``tests/``.
+    """
+    member_homes = tuple(REPO_ROOT / home for home in get_test_roots() if home != "tests")
+    assert member_homes, "the door declares no member test home, so the widening is unreachable"
+    assert _code_reached(*member_homes) > 0, "no code under a member test home: the walk is flat"
+    assert _code_reached(*_SUITE_HOMES) > _code_reached(REPO_ROOT / "tests"), (
+        "the widened walk reaches no more code than the flat tests/ dir: the homes are not walked"
+    )
 
 
 def test_the_declared_gate_refuses_an_empty_budget_table() -> None:
@@ -354,13 +285,24 @@ def test_a_measurement_over_its_budget_reds_naming_the_metric() -> None:
 
 
 def test_the_tests_typing_budget_reaches_tests() -> None:
-    """The H1 reach: the walk names real Any rows under tests/, which a walk of
-    nothing would not name. Mutant: the gate pointed at a root that holds no code.
+    """The H1 reach: the walk names real Any rows under the declared test homes, and real
+    record rows under a member's own home. Mutant: a gate pointed at a root holding no code.
     """
+    homes = tuple(f"{home}/" for home in get_test_roots())
     found = suite_offenders(_ANY)
     assert found, "a gate that walks nothing also measures zero"
-    assert all(offender.where.startswith("tests/") for offender in found)
-    assert suite_measurement(_METRIC) == 0, "the tests record budget stopped reaching the real tree"
+    stray = [offender for offender in found if not offender.where.startswith(homes)]
+    assert not stray, f"an Any row outside every declared test home: {stray[:3]}"
+    member_rows = [
+        offender
+        for offender in suite_offenders(_METRIC)
+        for home in homes
+        if home != "tests/"
+        if offender.where.startswith(home)
+    ]
+    assert member_rows, (
+        "no record row under a packages/<member>/tests home: the walk is reading flat tests/ only"
+    )
     _assert_undeclared_record_fires()
 
 
@@ -374,15 +316,35 @@ def test_the_production_gate_sees_the_roots_app_root_alone_hides() -> None:
         assert any(item.startswith(prefix) for item in named), (
             f"no Any row under {prefix}: the walk is not reading that member root"
         )
-    _core_offenders, core_measure = _gate(APP_ROOT)
+    _, core_measure = _gate(APP_ROOT)
     assert production_measurement(_ANY) > core_measure(_ANY), (
         "the member-root walk must exceed APP_ROOT alone, or the widening did nothing"
     )
+    assert _code_reached(*_PRODUCTION_HOMES) > _code_reached(APP_ROOT), (
+        "the widened walk reaches no more code than APP_ROOT alone: a member root is missed"
+    )
+
+
+def test_every_member_root_has_its_own_any_literal() -> None:
+    """Each member root's Any is pinned by root, so a new member or a growth inside one
+    names itself; a root pinned at 0 stays sealed. Mutant: a planted Any in a clean root
+    while the aggregate literal rises -- the aggregate stays green, this row does not.
+    """
+    derived = {root.relative_to(REPO_ROOT).as_posix() for root in _PRODUCTION_HOMES}
+    assert set(_PRODUCTION_ANY_BY_ROOT) == derived, (
+        "the per-root table and the manifest disagree: "
+        f"missing {sorted(derived - set(_PRODUCTION_ANY_BY_ROOT))}, "
+        f"stale {sorted(set(_PRODUCTION_ANY_BY_ROOT) - derived)}"
+    )
+    for relative, budget in sorted(_PRODUCTION_ANY_BY_ROOT.items()):
+        _, measure = _gate(REPO_ROOT / relative)
+        assert measure(_ANY) == budget, (
+            f"{relative}: {measure(_ANY)} annotated Any, pinned at {budget}; give the value a "
+            "concrete type or move this literal in the commit that earns it"
+        )
 
 
 def _walked() -> dict[str, int]:
-    # Reach is proved against real code, never the offender count: at the
-    # terminus that count is ZERO, so a walk that saw nothing would lie.
     return walked_definitions()
 
 
@@ -409,24 +371,68 @@ def test_the_collector_counts_any_including_a_callables_spine() -> None:
     qualified = ast.parse("def g(v: typing.Any) -> None: ...")
     assert {metric for metric, _line, _source in candidates(qualified)} == {_ANY}, "typing.Any counts"
 
-    aliases = ast.parse("type Body = dict[str, Any]\nRoute = Any\n")
-    assert {metric for metric, _line, _source in candidates(aliases)} == {_ANY}, (
-        "an Any in a type alias is the same claim as one in an annotation"
-    )
-
-    annotated = ast.parse("JobRef = Annotated[dict[str, Any], Field(strict=True)]")
-    assert {metric for metric, _line, _source in candidates(annotated)} == {_ANY}, (
-        "a call inside the alias metadata must not hide the Any it wraps"
-    )
-
-    computed = ast.parse("this = cast(Any, self).value")
-    assert list(candidates(computed)) == [], "a computed value is not a type alias"
-
     other_namespace = ast.parse("def f(v: SomeModule.Any) -> None: ...\nHint = enum.Any")
     assert list(candidates(other_namespace)) == [], (
         "an attribute spelled Any in another namespace is that namespace's type, not typing.Any"
     )
 
+
+def test_the_collector_counts_the_alias_spellings_and_refuses_display_values() -> None:
+    """#2222: an alias declares a type, so its Any and its record both count -- through the
+    PEP 695 spelling, the pre-695 `TypeAlias`, and a multi-target assignment.
+    Mutant: gating the Assign arm on `_alias_value_mentions_any` alone drops the record.
+    """
+    aliases = ast.parse("type Body = dict[str, Any]\nRoute = Any\n")
+    assert {metric for metric, _line, _source in candidates(aliases)} == {_ANY, _METRIC}, (
+        "an Any in a type alias is the same claim as one in an annotation; `Body` is also a record"
+    )
+    only_any = ast.parse("Route = Any")
+    assert {metric for metric, _line, _source in candidates(only_any)} == {_ANY}, (
+        "an alias to bare Any is an Any claim, and no record"
+    )
+    bare_record = ast.parse("type Rows = dict")
+    assert {metric for metric, _line, _source in candidates(bare_record)} == {_METRIC}, (
+        "an alias to a bare record is an undeclared record even with no Any inside it"
+    )
+    legacy = ast.parse("from typing import TypeAlias\nBody: TypeAlias = dict[str, Any]")
+    assert {metric for metric, _line, _source in candidates(legacy)} == {_ANY, _METRIC}, (
+        "the pre-695 `X: TypeAlias = ...` declares the same type a caller is checked against"
+    )
+    multi = ast.parse("Left = Right = dict[str, Any]")
+    assert {metric for metric, _line, _source in candidates(multi)} == {_ANY, _METRIC}, (
+        "a multi-target alias assigns one type to two names, and both are checked against it"
+    )
+    annotated = ast.parse("JobRef = Annotated[dict[str, Any], Field(strict=True)]")
+    assert {metric for metric, _line, _source in candidates(annotated)} == {_ANY, _METRIC}, (
+        "a call inside the alias metadata must not hide the Any it wraps"
+    )
+    computed = ast.parse("this = cast(Any, self).value")
+    assert list(candidates(computed)) == [], "a computed value is not a type alias"
+    display = ast.parse('DEFAULTS = {"retries": typing.Any}')
+    assert list(candidates(display)) == [], "a dict display is a value binding, not a type alias"
+
+
+def test_the_collector_reads_a_quoted_or_qualified_record_by_its_type() -> None:
+    """#2222: quoting or qualifying an annotation cannot retire it -- a quoted type is
+    parsed before the predicates see it, and `typing.Dict` is the same record as `Dict`.
+    Mutant: skipping `Constant` annotations drops the quoted row.
+    """
+    quoted = ast.parse('def f(spec: "dict[str, Any]") -> "int": ...')
+    assert {metric for metric, _line, _source in candidates(quoted)} == {_ANY, _METRIC}, (
+        "a quoted annotation is a type too, so the ban cannot be escaped by quoting it"
+    )
+    qualified_record = ast.parse("def f(v: typing.Dict) -> None: ...")
+    assert {metric for metric, _line, _source in candidates(qualified_record)} == {_METRIC}, (
+        "the spelling must not decide: typing.Dict is the same undeclared record as Dict"
+    )
+    metadata_record = ast.parse("def f(v: Annotated[dict, Field(description='body')]) -> None: ...")
+    assert {metric for metric, _line, _source in candidates(metadata_record)} == {_METRIC}, (
+        "the record under Annotated is still the type a caller is checked against"
+    )
+    foreign_record = ast.parse("def f(v: mylib.Dict[str, str]) -> None: ...")
+    assert list(candidates(foreign_record)) == [], (
+        "a qualified record root in another namespace is not typing.Dict"
+    )
     declared = ast.parse("def h(profile: dict[str, str]) -> None: ...\ntype Clean = dict[str, str]")
     assert list(candidates(declared)) == [], "a declared position is not an exit"
 
