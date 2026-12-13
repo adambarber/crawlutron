@@ -95,6 +95,18 @@ def test_unknown_charset_falls_back_lossy():
     assert isinstance(text, str)
 
 
+def test_a_mis_declared_utf8_body_is_recovered_as_utf8():
+    """Mutation: retrying only the declared charset reds this; text turns mojibake.
+
+    `Ё` is U+0401, whose UTF-8 bytes (`D0 81`) are not valid windows-1252: the
+    declared decode fails, the strict UTF-8 read succeeds, and that reading wins.
+    """
+    text, charset, flags = decode_content("café Ё ok".encode(), "text/html; charset=windows-1252")
+    assert text == "café Ё ok"
+    assert charset == "utf-8"
+    assert "charset_lossy" in flags
+
+
 def test_a_declared_charset_keeps_its_decode_when_one_byte_is_invalid():
     """Mutation: the old single ``except`` re-decoded as UTF-8 and reds this.
 

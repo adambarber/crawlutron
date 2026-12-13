@@ -90,9 +90,15 @@ def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[st
     try:
         text = body.decode(charset)
     except UnicodeDecodeError:
-        # One bad byte must not discard the declared decode: replace in place.
+        # One bad byte must not discard the declared decode: replace in place, but a
+        # body that decodes strictly as UTF-8 was mis-declared, and that reading wins.
         flags.append("charset_lossy")
-        text = body.decode(charset, errors="replace")
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            text = body.decode(charset, errors="replace")
+        else:
+            charset = "utf-8"
     except LookupError:
         # A name the registry refuses never decoded anything, so say what did.
         charset = "utf-8"
