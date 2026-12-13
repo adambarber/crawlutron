@@ -31,6 +31,32 @@ class _TailOnly(list):
         raise AssertionError("the end tag counted frames in the open order")
 
 
+def test_a_kept_frame_above_a_refused_one_closes_first():
+    """Mutation: ignoring frame order reds this; the nav body leaks into `text`.
+
+    An end tag frees a slot, so a frame is kept above an open refused boilerplate
+    frame; `</div>` closes the innermost by position, keeping the body suppressed.
+    """
+    ext = _HTMLExtractor(ExtractLimits())
+    doc = (
+        "<div>" * 49
+        + "<span>"
+        + '<div role="navigation">'
+        + "</span>"
+        + "<div>"
+        + "</div>"
+        + "SECRETNAV"
+        + "</div>"
+        + "</div>" * 49
+    )
+    ext.feed(doc)
+    ext.close()
+    assert "SECRETNAV" not in ext.result()["text"]
+    assert ext._open_order == []
+    assert ext._refused_by_tag == {}
+    assert ext._boilerplate_depth == 0
+
+
 def test_a_capped_run_closes_every_counter_it_opened():
     """Mutation: counting a refused frame reds this; ten ``<nav>`` leave depth ten.
 

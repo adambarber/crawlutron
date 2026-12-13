@@ -169,7 +169,7 @@ a given path is inert on that path.
 | `max_table_cols` | 100 | columns per table |
 | `max_input_bytes` | 50,000,000 | refuse input larger than this (50 MB) |
 | `max_dom_nodes` | 50,000 | DOM node cap (HTML/schema path) |
-| `max_dom_depth` | 50 | DOM depth cap |
+| `max_dom_depth` | 50 | open start-tag frames in the streaming HTML pass (unclosed siblings count, no implied end tags) |
 | `max_attr_chars` | 1,000 | characters kept per attribute value |
 | `max_records` | 10,000 | schema records cap |
 | `max_fields_per_record` | 100 | fields per schema record or form cap |

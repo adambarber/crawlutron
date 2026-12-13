@@ -52,6 +52,7 @@ class ExtractLimits:
     max_table_cols: int = 100
     max_input_bytes: int = 50_000_000
     max_dom_nodes: int = 50_000
+    # Open start-tag frames kept by the streaming HTML pass, not DOM depth (#1671).
     max_dom_depth: int = 50
     max_attr_chars: int = 1_000
     max_records: int = 10_000

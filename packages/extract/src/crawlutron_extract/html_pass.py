@@ -20,6 +20,8 @@ from safe_url.url_redaction import mask_urls_for_display, redacted_marker
 __all__ = ["extract_html"]
 
 _BOILERPLATE_TAGS = frozenset({"nav", "aside", "footer", "script", "style"})
+#: A raw-text element's body is code or CSS, never prose: it is withheld at any depth.
+_RAW_TEXT_TAGS = frozenset({"script", "style"})
 _ROLE_BOILERPLATE = frozenset({"banner", "navigation", "search", "complementary", "contentinfo"})
 _MAIN_TAGS = frozenset({"article", "main"})
 #: HTML void elements never close, so they never enter the depth stack (#1940).
@@ -111,7 +113,9 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._links_truncated = False
         self._secret_text_depth = 0
         self._secret_text_unclosed = False
-        self._secret_text_overflow = False
+        self._raw_text_depth = 0
+        self._frame_seq = 0
+        self._refused_by_tag: dict[str, list[dict]] = {}
 
     @property
     def _in_boilerplate(self) -> bool:
@@ -123,29 +127,34 @@ class _HTMLExtractor(html_parser.HTMLParser):
         is_main = tag in _MAIN_TAGS or "main" in attr_dict.get("role", "").split()
         secret_text = self._forms_frames.suppresses_text(tag, attr_dict)
         # Void elements never close; pushing one desyncs every later pop (#1940).
-        # The stack is depth-capped, and a refused frame counts nothing (#1671).
+        # The stack is depth-capped, and a refused frame still counts its depth (#1671).
         if tag not in _VOID_TAGS:
+            self._frame_seq += 1
+            frame = {
+                "tag": tag,
+                "boilerplate": is_boilerplate,
+                "main": is_main,
+                "secret_text": secret_text,
+                "raw_text": tag in _RAW_TEXT_TAGS,
+                "seq": self._frame_seq,
+            }
             if len(self._open_order) >= self._limits.max_dom_depth:
+                # Past the ceiling the frame is refused, but its suppression still applies:
+                # a dropped decision would emit a script body this pass exists to withhold.
                 self._truncated = True
-                if secret_text:
-                    # A secret body past the ceiling cannot be bounded: withhold the rest.
-                    self._secret_text_overflow = True
+                self._refused_by_tag.setdefault(tag, []).append(frame)
             else:
-                frame = {
-                    "tag": tag,
-                    "boilerplate": is_boilerplate,
-                    "main": is_main,
-                    "secret_text": secret_text,
-                }
                 self._open_by_tag.setdefault(tag, []).append(frame)
                 self._open_order.append(frame)
-                if secret_text:
-                    self._secret_text_depth += 1
-                if is_boilerplate:
-                    self._boilerplate_depth += 1
-                if is_main:
-                    self._in_main += 1
-                    self._found_main = True
+            if secret_text:
+                self._secret_text_depth += 1
+            if frame["raw_text"]:
+                self._raw_text_depth += 1
+            if is_boilerplate:
+                self._boilerplate_depth += 1
+            if is_main:
+                self._in_main += 1
+                self._found_main = True
         if tag == "base" and attr_dict.get("href") and self._policy is not None:
             href = attr_dict["href"]
             resolved = self._base_url.resolve(href) if self._base_url is not None else None
@@ -213,9 +222,9 @@ class _HTMLExtractor(html_parser.HTMLParser):
     def handle_endtag(self, tag) -> None:
         if tag == "select":
             self._close_open_options()
-        frame = self._pop_enclosing(tag)
-        for closed in frame:
-            self._close_frame(closed)
+        if not self._close_refused(tag):
+            for closed in self._pop_enclosing(tag):
+                self._close_frame(closed)
         if tag == "a":
             self._links.handle_endtag(tag)
         self._meta.handle_endtag(tag)
@@ -232,10 +241,25 @@ class _HTMLExtractor(html_parser.HTMLParser):
             for frame in self._pop_enclosing("option"):
                 self._close_frame(frame)
 
+    def _close_refused(self, tag: str) -> bool:
+        """Close this tag's innermost frame when the ceiling refused it, not a kept one."""
+        refused = self._refused_by_tag.get(tag)
+        if not refused:
+            return False
+        kept = self._open_by_tag.get(tag)
+        if kept and kept[-1]["seq"] > refused[-1]["seq"]:
+            return False
+        self._close_frame(refused.pop())
+        if not refused:
+            del self._refused_by_tag[tag]
+        return True
+
     def _close_frame(self, frame: dict) -> None:
         """Release the depth a closed frame held, in whatever way it held it."""
         if frame["secret_text"]:
             self._secret_text_depth -= 1
+        if frame["raw_text"]:
+            self._raw_text_depth -= 1
         if frame["boilerplate"]:
             self._boilerplate_depth -= 1
         if frame["main"]:
@@ -265,17 +289,19 @@ class _HTMLExtractor(html_parser.HTMLParser):
 
     def _end_secret_body(self) -> None:
         """Close any suppression still open at document end, and set the flag that reports it."""
-        if self._secret_text_depth or self._secret_text_overflow:
+        if self._secret_text_depth:
             self._secret_text_unclosed = True
         self._secret_text_depth = 0
-        self._secret_text_overflow = False
 
     def handle_data(self, data) -> None:
-        if self._secret_text_depth or self._secret_text_overflow:
+        if self._secret_text_depth:
             return
         self._meta.handle_data(data)
         self._links.handle_data(data)
         data = data.replace("\x00", "")
+        if self._raw_text_depth:
+            # Code and CSS bodies never become prose, but meta/links already saw them.
+            return
         if self._in_boilerplate and self._in_main == 0:
             return
         if self._tables.in_table <= 1:

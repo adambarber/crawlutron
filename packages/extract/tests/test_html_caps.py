@@ -59,6 +59,44 @@ def test_unclosed_start_tags_stop_at_the_declared_depth():
     assert result.truncated is True
 
 
+def test_a_refused_boilerplate_body_never_reaches_the_text():
+    """Mutation: refusing a frame without counting it reds this; LEAK appears in text.
+
+    A script past the ceiling is still boilerplate: its body is parsed by no prose
+    pass, and the paragraph after it survives because the end tag unwinds it.
+    """
+    doc = _nested("div", _MAX_DEPTH + 5, b"<script>var token = 'LEAK';</script><p>after</p>")
+    result = extract(doc, "text/html")
+    assert "LEAK" not in result.text
+    assert "after" in result.text
+    assert result.truncated is True
+
+
+def test_a_script_body_inside_main_never_reaches_the_text():
+    """Mutation: deleting the raw-text guard reds this; the JS source reaches `text`.
+
+    ``_in_main`` exists so main prose is never suppressed, but a script body is not
+    prose: it is withheld wherever it sits, including inside ``<main>``.
+    """
+    html = b"<main><p>body</p><script>var t = 'SECRETJS';</script></main>"
+    result = extract(html, "text/html")
+    assert "body" in result.text
+    assert "SECRETJS" not in result.text
+
+
+def test_a_sibling_heavy_list_is_still_fully_extracted():
+    """Mutation: removing the ceiling reds the first assert; the cap is the contract.
+
+    Unclosed ``<li>`` siblings count as open frames, so a long list reports
+    ``truncated``; every link and item text still arrives (measured, not assumed).
+    """
+    items = b"".join(b'<li>Item %d <a href="/p%d">x</a> tail%d' % (i, i, i) for i in range(200))
+    result = extract(b"<main><ul>" + items + b"</ul></main>", "text/html", url="http://example.com/")
+    assert result.truncated is True
+    assert len(result.links) == 200
+    assert "tail199" in result.text
+
+
 def test_the_depth_boundary_is_inclusive():
     """At max_dom_depth every frame is kept; one deeper caps, with no off-by-one."""
     at_cap = extract(_nested("div", _MAX_DEPTH - 1, b"<p>deep</p>"), "text/html")
@@ -69,16 +107,30 @@ def test_the_depth_boundary_is_inclusive():
     assert over.truncated is True
 
 
-def test_a_secret_body_past_the_ceiling_is_withheld_and_reported():
-    """Mutation: pushing regardless reds this; the body leaks `hunter2`.
+def test_a_secret_body_past_the_ceiling_is_withheld_until_it_closes():
+    """Mutation: counting no depth for a refused frame reds this; `hunter2` leaks.
 
-    A secret body deeper than the ceiling can never be bounded, so the rest of the
-    document is withheld and the report says the suppression never closed.
+    The refused frame suppresses until its end tag, so the trailing paragraph
+    survives and `secret_text_unclosed` stays off because the control closed.
     """
     doc = _nested("div", _MAX_DEPTH + 10, b'<textarea name="password">hunter2</textarea><p>after</p>')
     result = extract(doc, "text/html")
     assert "hunter2" not in result.text
-    assert "after" not in result.text
+    assert "after" in result.text
+    assert "secret_text_unclosed" not in result.flags
+    assert result.truncated is True
+
+
+def test_a_secret_body_past_the_ceiling_that_never_closes_is_reported():
+    """Mutation: dropping the depth check reds this; the never-closed flag goes off.
+
+    A refused secret control with no end tag keeps suppressing to document end, so
+    `secret_text_unclosed` keeps the meaning the README gives it.
+    """
+    doc = _nested("div", _MAX_DEPTH + 10, b'<textarea name="password">hunter2')
+    result = extract(doc, "text/html")
+    assert "hunter2" not in result.text
+    assert "secret_text_unclosed" in result.flags
     assert "secret_text_unclosed" in result.flags
 
 
