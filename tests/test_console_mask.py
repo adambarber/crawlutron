@@ -161,8 +161,8 @@ def test_a_credential_dense_text_is_read_a_bounded_number_of_times():
     assert not over_budget, over_budget
 
 
-#: Every rebuild spelling, each output-identical while copying the line once per mask: the
-#: rule flags a loop assignment that reads its own target, whatever operator spells the copy.
+#: Rebuild spellings the guard must refuse: each copies the line once per mask, hence quadratic.
+#: The rule flags a loop assignment that reads the target's alias class, whatever spells it.
 _REBUILD_SPELLINGS = """\
 def f_string(text, ops):
     masked = text
@@ -221,6 +221,23 @@ def list_accumulator(text, ops):
     for start, at in ops:
         pieces = pieces + [MARK + "@"]
     return "".join(pieces)
+
+
+def aliased(text, ops):
+    out = text
+    for start, at in ops:
+        prev = out
+        out = prev + MARK + "@"
+    return out
+
+
+def ping_pong(text, ops):
+    out = text
+    for start, at in ops:
+        other = out
+        out = other
+        out = out + MARK + "@"
+    return out
 """
 
 #: The sanctioned shape, kept as the row's QUIET decoy: slices into a list, joins once.
@@ -237,23 +254,57 @@ def one_pass(text, ops):
 """
 
 
-#: The rule is spelling-free: reading the name you are about to rebind copies it, so f-strings,
-#: ``+``, ``+=`` and ``join`` are one shape. Residual: an O(1) scalar self-read reds too; use ``+=``.
+#: The rule is spelling-free: reading a name in the target's alias class copies it, so f-strings,
+#: ``+``, ``+=`` and ``join`` are one shape; a bare ``X = Y`` rename is an O(1) hand-off, not a copy.
+def _alias_classes(loop: ast.AST) -> dict[str, str]:
+    """Union-find over the loop's ``X = Y`` edges, so a one-hop rename is not a dodge.
+
+    Residuals: an O(1) scalar copy reds too (use ``+=``); an alias through a call
+    (``pieces = list(masked)``) is not tracked.
+    """
+    parent: dict[str, str] = {}
+
+    def find(name: str) -> str:
+        parent.setdefault(name, name)
+        root = name
+        while parent[root] != root:
+            root = parent[root]
+        parent[name] = root
+        return root
+
+    for node in ast.walk(loop):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+            if isinstance(target, ast.Name) and isinstance(value, ast.Name):
+                left, right = find(target.id), find(value.id)
+                if left != right:
+                    parent[left] = right
+    return {name: find(name) for name in parent}
+
+
 def _per_match_rebuilds(source: str) -> list[int]:
-    """The line numbers where a loop assignment reads the name it assigns, so it recopies."""
+    """The line numbers where a loop assignment reads its own alias class, so it recopies."""
     offences: set[int] = set()
     for loop in ast.walk(ast.parse(source)):
         if not isinstance(loop, (ast.For, ast.While)):
             continue
+        classes = _alias_classes(loop)
         for node in ast.walk(loop):
             if not isinstance(node, (ast.Assign, ast.AugAssign)):
                 continue
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            assigned = {target.id for target in targets if isinstance(target, ast.Name)}
-            if assigned and any(
-                isinstance(part, ast.Name) and part.id in assigned and isinstance(part.ctx, ast.Load)
+            assigned = {
+                classes.get(target.id, target.id) for target in targets if isinstance(target, ast.Name)
+            }
+            reads = {
+                classes.get(part.id, part.id)
                 for part in ast.walk(node.value)
-            ):
+                if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Load)
+            }
+            if not assigned & reads:
+                continue
+            hand_off = isinstance(node.value, ast.Name) and len(targets) == 1
+            if not hand_off:
                 offences.add(node.lineno)
     return sorted(offences)
 
@@ -272,8 +323,8 @@ def _mask_shape(source: str) -> tuple[int, int]:
 def test_the_mask_never_rebuilds_the_whole_line_per_match():
     """The emitting phase appends slices to one list and joins once, never recopies per mask.
 
-    Killer mutant: any loop assignment that reads its own target -- f-string, ``+``, ``+=``,
-    ``"".join`` or a list accumulator -- which masks identically while recopying per match.
+    Killer mutant: any loop assignment that reads its target's alias class -- f-string, ``+``,
+    ``+=``, ``"".join``, a list accumulator or a one-hop rename -- so renaming is no dodge.
     """
     live = next(
         iter(
@@ -286,5 +337,5 @@ def test_the_mask_never_rebuilds_the_whole_line_per_match():
     assert definitions == 1 and loops, "the mask moved out of console.py, or lost its loop"
     assert _per_match_rebuilds(live) == []
     spellings = _per_match_rebuilds(_REBUILD_SPELLINGS)
-    assert spellings == [4, 11, 18, 25, 33, 41, 49, 56], spellings
+    assert spellings == [4, 11, 18, 25, 33, 41, 49, 56, 64, 73], spellings
     assert _per_match_rebuilds(_ONE_PASS_EMIT) == []
