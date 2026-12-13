@@ -10,19 +10,25 @@ import pytest
 
 import crawlutron.runtime.pressure_sizing as rp
 import crawlutron.runtime.resource_budget as rb
+from crawlutron.runtime import process_state
 
 GIB = 1024**3
 
 
 @dataclass(frozen=True)
 class FakeStats:
-    """The two-field memory reading the sizing seam needs."""
+    """The single-field memory reading the sizing seam consumes: the ceiling in bytes."""
 
     total_bytes: int
 
 
 def host(monkeypatch: pytest.MonkeyPatch, *, cpus: float, ram: int) -> None:
-    """Pin the two senses the sizing reads: the CPU allowance and the RAM limit."""
+    """Pin the two senses the sizing reads: the CPU allowance and the RAM limit.
+
+    The derived-value memos are cleared first: a pin installed under a populated memo
+    would have no effect, and saying so here keeps the harness from depending on fixture order.
+    """
+    process_state.reset_all_process_state()
     monkeypatch.setattr(rb, "read_cpu_quota", lambda: cpus)
     for module in (rp, rb):
         monkeypatch.setattr(module, "read_memory_stats", lambda: FakeStats(ram))

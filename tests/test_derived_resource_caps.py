@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import importlib
 import re
-import types
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -254,7 +253,6 @@ def test_an_out_of_range_webhook_width_falls_back_to_the_derivation(
     from crawlutron.service import async_crawl_runner as runner
 
     host(monkeypatch, cpus=32.0, ram=64 * GIB)
-    monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=8))
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1000000")
     with caplog.at_level("WARNING"):
         width = semaphore_width(runner, CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"}))
@@ -347,10 +345,10 @@ def test_a_second_live_loop_never_evicts_the_first_loops_holder(monkeypatch: pyt
 def test_an_out_of_range_knob_warns_once_per_distinct_value(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The refusal is logged for the value that earned it, not once per admission.
+    """The refusal is logged once per value that earned it, not once per admission.
 
-    Killer mutant: drop the memo -- the second admission re-validates a million and
-    warns again, and the single-warning assertion below reds.
+    Killer mutants: drop the memo -- the repeated value warns twice; key the memo
+    without the knob text -- the SECOND distinct value stays silent, and its assertion reds.
     """
     host(monkeypatch, cpus=4.0, ram=8 * GIB)
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1000000")
@@ -359,6 +357,11 @@ def test_an_out_of_range_knob_warns_once_per_distinct_value(
     assert widths == (4, 4), f"the out-of-range knob produced widths {widths}"
     warnings = [r for r in caplog.records if "operator_webhook_concurrency_out_of_range" in r.getMessage()]
     assert len(warnings) == 1, f"one out-of-range value warned {len(warnings)} times"
+    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "2000000")
+    with caplog.at_level("WARNING"):
+        assert rb.webhook_crawl_width(8) == 4
+    second = [r for r in caplog.records if "operator_webhook_concurrency_out_of_range" in r.getMessage()]
+    assert len(second) == 2, f"a distinct out-of-range value never warned again ({len(second)} total)"
 
 
 @pytest.mark.parametrize(
