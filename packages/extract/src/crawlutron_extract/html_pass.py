@@ -82,6 +82,11 @@ def _carried_srcdoc(srcdoc: str, flags: list[str]) -> str:
     return mask_urls_for_display(srcdoc, keep_fragment=True)
 
 
+def _frame_signature(frame: dict) -> tuple[bool, bool, bool, bool]:
+    """The suppression a frame contributes: refused frames fold only when this matches."""
+    return (frame["boilerplate"], frame["main"], frame["secret_text"], frame["raw_text"])
+
+
 class _HTMLExtractor(html_parser.HTMLParser):
     def __init__(self, limits, base_url=None, policy=None, _srcdoc_depth=0) -> None:
         super().__init__(convert_charrefs=True)
@@ -142,7 +147,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
                 # Past the ceiling the frame is refused, but its suppression still applies:
                 # a dropped decision would emit a script body this pass exists to withhold.
                 self._truncated = True
-                self._refused_by_tag.setdefault(tag, []).append(frame)
+                self._record_refused(tag, frame)
             else:
                 self._open_by_tag.setdefault(tag, []).append(frame)
                 self._open_order.append(frame)
@@ -222,9 +227,13 @@ class _HTMLExtractor(html_parser.HTMLParser):
     def handle_endtag(self, tag) -> None:
         if tag == "select":
             self._close_open_options()
-        if not self._close_refused(tag):
+        closed_refused = self._close_refused(tag)
+        if closed_refused is None:
             for closed in self._pop_enclosing(tag):
                 self._close_frame(closed)
+        else:
+            # A refused frame closes the kept frames opened inside it, as a kept one does.
+            self._unwind_above(closed_refused)
         if tag == "a":
             self._links.handle_endtag(tag)
         self._meta.handle_endtag(tag)
@@ -235,24 +244,65 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._text.handle_endtag(tag)
         self._tables.handle_endtag(tag)
 
+    def _record_refused(self, tag: str, frame: dict) -> None:
+        """Fold a refused frame into one count per tag and suppression signature.
+
+        The ceiling bounds memory, so refused frames cannot be stored one by one: a
+        document of ten million unclosed tags would otherwise refill the stack it capped.
+        """
+        entries = self._refused_by_tag.setdefault(tag, [])
+        signature = _frame_signature(frame)
+        if entries and _frame_signature(entries[-1]["frame"]) == signature:
+            entries[-1]["count"] += 1
+            entries[-1]["frame"]["seq"] = frame["seq"]
+            return
+        entries.append({"frame": frame, "count": 1})
+
+    def _pop_tail(self) -> dict:
+        """Pop the innermost kept frame from both the order and its per-tag index."""
+        frame = self._open_order.pop()
+        siblings = self._open_by_tag[frame["tag"]]
+        siblings.pop()
+        if not siblings:
+            del self._open_by_tag[frame["tag"]]
+        self._open_frames_examined += 1
+        return frame
+
+    def _unwind_above(self, seq: int) -> None:
+        """Close every kept frame opened after ``seq``, as the enclosing end tag would."""
+        while self._open_order and self._open_order[-1]["seq"] > seq:
+            self._close_frame(self._pop_tail())
+
     def _close_open_options(self) -> None:
         """An omitted ``</option>`` must not keep suppression open past its select (#1951)."""
         while self._open_by_tag.get("option"):
             for frame in self._pop_enclosing("option"):
                 self._close_frame(frame)
+        self._close_refused_all("option")
 
-    def _close_refused(self, tag: str) -> bool:
-        """Close this tag's innermost frame when the ceiling refused it, not a kept one."""
+    def _close_refused_all(self, tag: str) -> None:
+        """Release every refused frame of ``tag``, as `</select>` releasing its options does."""
+        for entry in self._refused_by_tag.pop(tag, []):
+            for _ in range(entry["count"]):
+                self._close_frame(entry["frame"])
+
+    def _close_refused(self, tag: str) -> int | None:
+        """Close this tag's innermost refused frame, returning its position when it wins."""
         refused = self._refused_by_tag.get(tag)
         if not refused:
-            return False
+            return None
         kept = self._open_by_tag.get(tag)
-        if kept and kept[-1]["seq"] > refused[-1]["seq"]:
-            return False
-        self._close_frame(refused.pop())
-        if not refused:
-            del self._refused_by_tag[tag]
-        return True
+        if kept and kept[-1]["seq"] > refused[-1]["frame"]["seq"]:
+            return None
+        entry = refused[-1]
+        self._close_frame(entry["frame"])
+        seq = entry["frame"]["seq"]
+        entry["count"] -= 1
+        if entry["count"] == 0:
+            refused.pop()
+            if not refused:
+                del self._refused_by_tag[tag]
+        return seq
 
     def _close_frame(self, frame: dict) -> None:
         """Release the depth a closed frame held, in whatever way it held it."""
@@ -276,12 +326,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         target = frames[-1]
         closed: list[dict] = []
         while self._open_order:
-            frame = self._open_order.pop()
-            siblings = self._open_by_tag[frame["tag"]]
-            siblings.pop()
-            if not siblings:
-                del self._open_by_tag[frame["tag"]]
-            self._open_frames_examined += 1
+            frame = self._pop_tail()
             closed.append(frame)
             if frame is target:
                 break

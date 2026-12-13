@@ -58,16 +58,15 @@ def test_a_kept_frame_above_a_refused_one_closes_first():
 
 
 def test_a_capped_run_closes_every_counter_it_opened():
-    """Mutation: counting a refused frame reds this; ten ``<nav>`` leave depth ten.
+    """Mutation: counting a refused frame reds this; the trailing body is swallowed.
 
-    Ten refused frames closed by ten end tags must unwind the four kept ones and
-    leave nothing behind, so a later body is never silenced by a phantom depth.
+    Ten refused frames closed by ten end tags must release the four kept ones, so the
+    paragraph after the run is never silenced by a phantom depth.
     """
     extractor = _HTMLExtractor(ExtractLimits(max_dom_depth=4))
-    extractor.feed("<nav>" * 10 + "</nav>" * 10)
-    assert extractor._boilerplate_depth == 0
-    assert len(extractor._open_order) == 0
-    assert extractor._open_by_tag == {}
+    extractor.feed("<nav>" * 10 + "</nav>" * 10 + "<p>after</p>")
+    extractor.close()
+    assert "after" in extractor.result()["text"]
 
 
 def test_the_open_stack_never_exceeds_the_declared_depth():

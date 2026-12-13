@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from crawlutron_extract import ExtractLimits, extract
+from crawlutron_extract.html_pass import _HTMLExtractor
 
 
 def _iframes(count: int) -> bytes:
@@ -41,8 +42,8 @@ def test_frame_cap_boundary_is_exact():
     assert "frames_capped" in over.flags
 
 
-#: The declared depth ceiling: ``limits.py`` owns the number, the extractor reads it.
-_MAX_DEPTH = ExtractLimits().max_dom_depth
+#: The ceiling in ``limits.py``, pinned: reading it back would let a ceiling change pass.
+_MAX_DEPTH = 50
 
 
 def _nested(tag: str, depth: int, inner: bytes = b"") -> bytes:
@@ -98,12 +99,18 @@ def test_a_sibling_heavy_list_is_still_fully_extracted():
 
 
 def test_the_depth_boundary_is_inclusive():
-    """At max_dom_depth every frame is kept; one deeper caps, with no off-by-one."""
-    at_cap = extract(_nested("div", _MAX_DEPTH - 1, b"<p>deep</p>"), "text/html")
-    over = extract(_nested("div", _MAX_DEPTH, b"<p>deep</p>"), "text/html")
-    assert at_cap.truncated is False
-    assert at_cap.flags == []
-    assert "deep" in at_cap.text
+    """At max_dom_depth every frame is kept; the next one caps, with no off-by-one.
+
+    Mutation: an off-by-one in the ceiling reds the exact-cap arm; deleting the
+    check reds the over arm. Both fixtures count frames, not paragraphs.
+    """
+    under = extract(_nested("div", _MAX_DEPTH - 1, b"<p>deep</p>"), "text/html")
+    exact = extract(_nested("div", _MAX_DEPTH, b""), "text/html")
+    over = extract(_nested("div", _MAX_DEPTH + 1, b""), "text/html")
+    assert under.truncated is False
+    assert "deep" in under.text
+    assert exact.truncated is False
+    assert exact.flags == []
     assert over.truncated is True
 
 
@@ -125,12 +132,12 @@ def test_a_secret_body_past_the_ceiling_that_never_closes_is_reported():
     """Mutation: dropping the depth check reds this; the never-closed flag goes off.
 
     A refused secret control with no end tag keeps suppressing to document end, so
-    `secret_text_unclosed` keeps the meaning the README gives it.
+    `secret_text_unclosed` keeps its README meaning and the prose after it is withheld.
     """
-    doc = _nested("div", _MAX_DEPTH + 10, b'<textarea name="password">hunter2')
+    doc = _nested("div", _MAX_DEPTH + 10, b'<textarea name="password">hunter2') + b"<p>after</p>"
     result = extract(doc, "text/html")
     assert "hunter2" not in result.text
-    assert "secret_text_unclosed" in result.flags
+    assert "after" not in result.text
     assert "secret_text_unclosed" in result.flags
 
 
@@ -161,6 +168,53 @@ def test_a_link_past_the_depth_ceiling_is_still_collected():
     result = extract(doc, "text/html")
     assert [str(link) for link in result.links] == ["https://example.com/deep"]
     assert result.truncated is True
+
+
+def test_a_refused_frame_closes_the_kept_frames_it_encloses():
+    """Mutation: returning right after the refused frame reds this; the tail vanishes.
+
+    A freed slot inside the refused nav lets a secret textarea through; `</nav>`
+    must close it as a kept nav would, or every later byte is withheld.
+    """
+    doc = (
+        b"<div>" * (_MAX_DEPTH - 1)
+        + b"<section><nav>"
+        + b"</section></div>"
+        + b'<select name="password"><option>'
+        + b"hunter2"
+        + b"</nav>"
+        + b"<p>after</p>"
+    )
+    result = extract(doc, "text/html")
+    assert "hunter2" not in result.text
+    assert "after" in result.text
+    assert "secret_text_unclosed" not in result.flags
+
+
+def test_a_refused_option_does_not_keep_suppression_past_its_select():
+    """Mutation: draining only kept option frames reds this; the page tail vanishes.
+
+    Past the ceiling both select and option are refused, so the omitted `</option>`
+    must be drained where the kept-frame path drains its option.
+    """
+    doc = _nested("div", _MAX_DEPTH + 1, b'<select name="password"><option>hunter2</select><p>after</p>')
+    result = extract(doc, "text/html")
+    assert "hunter2" not in result.text
+    assert "after" in result.text
+    assert "secret_text_unclosed" not in result.flags
+
+
+def test_a_flood_of_refused_frames_costs_one_entry():
+    """Mutation: storing each refused frame reds this; the cap would not bound memory.
+
+    The ceiling bounds memory as well as depth, so refused frames of one tag and
+    suppression signature fold into a count rather than refilling the stack.
+    """
+    extractor = _HTMLExtractor(ExtractLimits())
+    extractor.feed("<div>" * 20_000)
+    entries = extractor._refused_by_tag["div"]
+    assert len(entries) == 1
+    assert entries[0]["count"] == 20_000 - _MAX_DEPTH
 
 
 def test_srcdoc_nested_frames_enter_the_same_capped_door():
