@@ -67,12 +67,16 @@ class AdmissionOutcome:
 
 
 def _frontier_stop_reason(
-    capacity: int | None, max_pages: int, frontier: MutableSequence
+    capacity: int | None, max_pages: int, frontier_depth: int
 ) -> tuple[bool, bool, bool]:
-    """Why the chunk stops: (stop, cap_blocked, cap_truncated)."""
+    """Why the chunk stops: (stop, cap_blocked, cap_truncated).
+
+    ``frontier_depth`` is the queue's true size, never the loaded list: a windowed
+    load carries the head only, and bounding on it retires the frontier ceiling.
+    """
     if capacity is not None and capacity <= 0:
         return True, True, False
-    if capacity is None and len(frontier) >= MAX_FRONTIER_ENTRIES:
+    if capacity is None and frontier_depth >= MAX_FRONTIER_ENTRIES:
         return True, False, True
     return False, False, False
 
@@ -114,6 +118,9 @@ class _AdmissionPass[T]:
     # Candidates dropped by the candidate stream for failing URL admission
     # (malformed, unsafe, off-policy) -- written by the stream, read at the end.
     invalid_skipped: int = 0
+    # Queue rows the ``frontier`` list does not carry: non-zero only when the
+    # caller loaded a head window, so the ceiling bounds the real queue.
+    frontier_extra: int = 0
 
 
 def _collect_chunk(candidates: Iterator[AdmittedLink], chunk_limit: int) -> list[AdmittedLink]:
@@ -176,7 +183,8 @@ async def _admit_chunk[T](
         if pass_.respect_robots and delay is not None and delay > 0:
             pass_.commit_crawl_delay(candidate.normalized_url.site, delay)
         capacity = remaining_page_capacity(current_occupied + occupied_delta, pass_.max_pages)
-        stop, cap_blocked, cap_truncated = _frontier_stop_reason(capacity, pass_.max_pages, pass_.frontier)
+        depth = len(pass_.frontier) + pass_.frontier_extra
+        stop, cap_blocked, cap_truncated = _frontier_stop_reason(capacity, pass_.max_pages, depth)
         if stop:
             return _ChunkOutcome(
                 accepted,
@@ -257,6 +265,7 @@ async def admit_discovered_links[T](
     host_policy: HostPolicy,
     robots_timeout_seconds: float,
     robots_deadline_slack_seconds: float = ROBOTS_CHUNK_DEADLINE_SLACK_SECONDS,
+    frontier_extra: int = 0,
 ) -> AdmissionOutcome:
     """Admit ``links`` against occupied set ``known``; returns the DELTA callers union into their own set."""
     if source_depth >= max_depth:
@@ -274,6 +283,7 @@ async def admit_discovered_links[T](
         make_entry=make_entry,
         robots_timeout_seconds=robots_timeout_seconds,
         robots_deadline_slack_seconds=robots_deadline_slack_seconds,
+        frontier_extra=frontier_extra,
     )
     candidates = iter(
         _candidate_stream(

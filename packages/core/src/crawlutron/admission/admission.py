@@ -211,6 +211,8 @@ async def admit_job_links(
         commit_crawl_delay=context.commit_crawl_delay,
         host_policy=context.host_policy,
         robots_timeout_seconds=context.timeout_seconds,
+        # A windowed load carries the queue's head; the ceiling bounds the queue.
+        frontier_extra=job.frontier_extra(),
     )
     if outcome.cap_blocked:
         record_cap_truncated(job)

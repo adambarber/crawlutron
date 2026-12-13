@@ -35,6 +35,8 @@ _FRONTIER_SELECT = 'SELECT url, depth, priority FROM "crawl_job_frontier" WHERE 
 _FRONTIER_WINDOW_SELECT = (
     'SELECT url, depth, priority FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos LIMIT ?'
 )
+#: The queue's true depth for a bounded gate: index-only, no payload decode.
+_FRONTIER_COUNT = 'SELECT count(*) AS n FROM "crawl_job_frontier" WHERE job_id = ?'
 _FRONTIER_INSERT = (
     'INSERT OR REPLACE INTO "crawl_job_frontier" (job_id, pos, url, depth, priority) VALUES (?, ?, ?, ?, ?)'
 )
@@ -203,18 +205,22 @@ class JobAccumulators:
         self._record_content(job_id, "visited", len(urls), self._digest([]), self._digest(urls))
         return urls
 
-    def read_frontier(self, job_id: str, *, limit: int | None = None) -> list[FrontierEntryDict]:
+    def read_frontier(
+        self, job_id: str, *, limit: int | None = None
+    ) -> tuple[list[FrontierEntryDict], int | None]:
         """The outstanding queue in queue order, at most ``limit`` head rows.
 
-        ``limit`` reads only the head window off the ``(job_id, pos)`` index, and
-        the window's content is remembered so a first save is a no-op.
+        ``limit`` reads only the head window off the ``(job_id, pos)`` index and also
+        reports the table's count, so a caller that bounds on queue depth has it.
         """
         limit_value = -1 if limit is None else limit
         with txn_read(self._conn, owner="job_store_accumulators.read_frontier"):
             rows = self._conn.execute(_FRONTIER_WINDOW_SELECT, (job_id, limit_value)).fetchall()
+            # A count from the index alone: the queue's depth without the payloads.
+            counted = None if limit is None else self._conn.execute(_FRONTIER_COUNT, (job_id,)).fetchone()
         frontier: list[FrontierEntryDict] = [_stored_frontier_item(row, self._host_policy) for row in rows]
         self._record_content(job_id, "frontier", len(frontier), self._digest([]), self._digest(frontier))
-        return frontier
+        return frontier, None if counted is None else int(counted["n"])
 
     def append(self, job: CrawlJobState) -> None:
         append_results(self, job)

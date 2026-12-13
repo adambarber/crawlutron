@@ -138,7 +138,7 @@ class JobStore(JobReap, JobLease):
         with self._lock:
             visited = self._accumulators.read_visited(row["job_id"]) if with_accumulators else []
             results = self._accumulators.read_results(row["job_id"]) if with_accumulators else []
-            frontier = self._accumulators.read_frontier(row["job_id"], limit=frontier_limit)
+            frontier, frontier_total = self._accumulators.read_frontier(row["job_id"], limit=frontier_limit)
         job = row_to_state(
             row,
             visited=visited,
@@ -147,8 +147,9 @@ class JobStore(JobReap, JobLease):
             host_policy=self._host_policy,
             tier=self.tier,
         )
-        if frontier_limit is not None:
+        if frontier_total is not None:
             job.frontier_windowed = True
+            job.frontier_total = frontier_total
         self._accumulators.remember_loaded_frontier(job)
         return job
 

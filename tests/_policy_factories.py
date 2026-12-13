@@ -153,6 +153,7 @@ async def admit(
     commit_crawl_delay=None,
     robots_timeout_seconds: float = 30.0,
     robots_deadline_slack_seconds: float = 5.0,
+    frontier_extra: int = 0,
     host_policy: HostPolicy = UNRESTRICTED_HOST_POLICY,
 ):
     """Run production ``admit_discovered_links`` and return its real outcome.
@@ -175,6 +176,7 @@ async def admit(
         commit_crawl_delay=_commit_nothing if commit_crawl_delay is None else commit_crawl_delay,
         robots_timeout_seconds=robots_timeout_seconds,
         robots_deadline_slack_seconds=robots_deadline_slack_seconds,
+        frontier_extra=frontier_extra,
         host_policy=host_policy,
     )
 
