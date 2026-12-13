@@ -215,16 +215,20 @@ def _concatenating(node: ast.AST) -> bool:
 
 
 def _assembles_string(node: ast.AST) -> bool:
-    """Whether an augmented value assembles a string: a literal, a slice, or a joined form.
+    """Whether an augmented value assembles a string along its arithmetic spine.
 
-    ``out += piece`` hands in a name and an item target writes no name, so both stay declared
-    quiet residuals rather than derivations.
+    A slice, a literal or a joined form is evidence; a keyed subscript or a call interior
+    is a measured quiet boundary.
     """
-    return any(
-        isinstance(part, ast.Subscript | ast.JoinedStr)
-        or (isinstance(part, ast.Constant) and isinstance(part.value, str))
-        for part in local_nodes(node)
-    )
+    if isinstance(node, ast.JoinedStr):
+        return True
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.slice, ast.Slice)
+    if isinstance(node, ast.BinOp):
+        return _assembles_string(node.left) or _assembles_string(node.right)
+    return False
 
 
 def _write_reads(statement: ast.AST) -> Iterator[tuple[str, set[str]]]:
@@ -239,7 +243,7 @@ def _write_reads(statement: ast.AST) -> Iterator[tuple[str, set[str]]]:
         if _concatenating(node)
         for name in _context_names(node, ast.Load)
     }
-    if isinstance(statement, ast.AugAssign) and isinstance(statement.op, ast.Add):
+    if isinstance(statement, ast.AugAssign) and isinstance(statement.op, ast.Add | ast.Mult):
         if _assembles_string(statement.value):
             rebuilt |= set(_context_names(statement.target, ast.Store))
     for child in ast.iter_child_nodes(statement):

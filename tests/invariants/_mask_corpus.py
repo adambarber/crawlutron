@@ -51,6 +51,7 @@ _SEEDED_REBUILDS = {
     "rebuild-augmented-slice": "        out += text[at + 1:]\n",
     "rebuild-augmented-f-string": '        out += f"{MARK}"\n',
     "rebuild-augmented-quadratic": '        out += text[cursor:start] + "@" + text[at + 1:]\n',
+    "rebuild-augmented-mult": '        out *= "@"\n',
 }
 
 #: Rows that rename the accumulator first: the bind is a pure move, the line below recopies.
@@ -114,6 +115,9 @@ _QUIET = {
     "quiet-dict-rebind": "        out = {**out, at: MARK}\n",
     "quiet-augmented-name": "        out += piece\n",
     "quiet-augmented-item": '        box["prev"] += "@"\n',
+    "quiet-augmented-keyed": '        count = 0\n        count += table["size"]\n',
+    "quiet-augmented-call": "        out += probe(at)\n",
+    "quiet-multiplied-counter": "        count = 0\n        count *= 2\n",
 }
 
 
