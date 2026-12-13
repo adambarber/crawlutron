@@ -163,9 +163,16 @@ def test_egress_default_deny_contract() -> None:
     # Healthcheck targets loopback only, never 0.0.0.0 or an external host.
     assert "http://localhost:8765/health" in compose, "healthcheck must reference the loopback address"
     assert "0.0.0.0:8765/health" not in compose, "healthcheck must not target all interfaces"
+    assert "http://localhost:8888/" in compose, "the egress sidecar's probe must target its own port"
 
-    # Dockerfile installs curl solely for the loopback healthcheck (compose-verified).
-    assert "curl" in dockerfile, "Dockerfile must provide curl for the loopback healthcheck"
+    # The probe is the shipped stdlib script: any HTTP answer counts, so a 4xx
+    # cannot false-red the sidecar and a wedged loop cannot false-green it.
+    assert "scripts/healthcheck.py" in dockerfile, "the image must ship the healthcheck script"
+    assert "CMD curl" not in dockerfile, "the baked probe must not be a 2xx-only curl client"
+    assert '"curl", "-f"' not in compose, "the probe must not depend on a 2xx-only client"
+    # curl stays installed for the egress runtime proof, which execs it inside the
+    # app container to show no direct egress path exists; the probe no longer uses it.
+    assert "curl=" in dockerfile, "the egress runtime proof execs curl in the app container"
 
     # No baked-outbound proxy: the proxy is runtime-managed through the egress door,
     # not baked into the image as an ambient proxy that could bypass the door.

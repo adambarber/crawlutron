@@ -70,8 +70,9 @@ done
 **Build expectations:**
 - 3 stages: `builder` (compiles wheels) → `runtime` (non-root `appuser`) → `development`.
 - `python -m camoufox fetch` succeeds as `appuser` (Camoufox browser binary present).
-- Image runs `uvicorn app.main:app --host 0.0.0.0 --port 8765 --workers 1`.
-- Healthcheck `curl -f http://localhost:8765/health` passes.
+- Image runs `crawlutron-service` (the app entry point) on `0.0.0.0:8765`.
+- Healthcheck `python /app/scripts/healthcheck.py http://localhost:8765/health` passes
+  (any HTTP answer counts; the sidecar services probe their own port).
 
 ---
 

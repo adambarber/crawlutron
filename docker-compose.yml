@@ -56,7 +56,7 @@ services:
       - "dc.services.visualstudio.com:0.0.0.0"
       - "rt.services.visualstudio.com:0.0.0.0"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8765/health"]
+      test: ["CMD", "python", "/app/scripts/healthcheck.py", "http://localhost:8765/health"]
       interval: 30s
       timeout: 10s
       start_period: 15s
@@ -110,6 +110,14 @@ services:
     networks:
       - internal
       - egress
+    # The image's baked probe targets 8765; this container runs the sidecar on 8888,
+    # where any answer (a 400 included) proves the accept loop is serving.
+    healthcheck:
+      test: ["CMD", "python", "/app/scripts/healthcheck.py", "http://localhost:8888/"]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
 
 networks:
   # Internal network: app <-> proxy only. No internet access.

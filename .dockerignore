@@ -24,6 +24,7 @@
 #   uvicorn-log-config.json   runtime
 #   scripts/egress_proxy_sidecar.py  runtime-base (egress sidecar)
 #   scripts/api_ingress_sidecar.py   runtime-base (API ingress relay)
+#   scripts/healthcheck.py           runtime-base (every stage's liveness probe)
 *
 !packages/
 !packages/**
@@ -34,6 +35,7 @@
 !scripts/camoufox_offline_fetch.py
 !scripts/egress_proxy_sidecar.py
 !scripts/api_ingress_sidecar.py
+!scripts/healthcheck.py
 !README.md
 !LICENSE
 !uvicorn-log-config.json

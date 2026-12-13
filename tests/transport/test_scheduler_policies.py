@@ -114,12 +114,11 @@ class TestSchedulerPolicies:
         )
 
     async def test_scheduler_max_rps_token_bucket(self, monkeypatch):
-        """The cap is observable as a requested wait, not a stored number.
-
-        The bucket starts full at ``capacity=5``, so the first five admissions
-        are free and the sixth must request the refill wait (1/5s at 5 rps)."""
+        """The bucket starts full at ``capacity=5``, so the sixth admission inside one
+        frozen instant must request the refill wait; the clock is frozen because a
+        wall clock lets a loaded gate refill it. Kills mutant: drop the bucket wait."""
         sleeps = recorder(monkeypatch)
-        scheduler = make_scheduler(global_limit=10, per_domain_limit=10, max_rps=5.0)
+        scheduler = make_scheduler(global_limit=10, per_domain_limit=10, max_rps=5.0, clock=lambda: 0.0)
         jobs = [make_job(i, "https://example.com/p") for i in range(6)]
         ret = await scheduler.run(jobs, ok_worker, failed_result=engine_envelope)
         assert ret is not None

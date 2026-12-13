@@ -66,6 +66,7 @@ jobs:
               - 'scripts/camoufox_offline_fetch.py'
               - 'scripts/egress_proxy_sidecar.py'
               - 'scripts/api_ingress_sidecar.py'
+              - 'scripts/healthcheck.py'
               - '.dockerignore'
               # The image's own build recipe: a broken change to it must be
               # exercised here, not first on main.

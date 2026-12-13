@@ -145,9 +145,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Install runtime system dependencies: the browser shared libraries Camoufox
-# needs, curl for the healthcheck, and the system fonts a non-Latin page renders
-# with. An amd64 run measured these families resolving with the packages absent
-# -- a substituted face reads like a real one -- so "unreadable" stays unproven.
+# needs, curl for the egress runtime proof's in-container probe, and the system
+# fonts a non-Latin page renders with. An amd64 run measured these families
+# resolving with the packages absent -- a substituted face reads like a real one
+# -- so "unreadable" stays unproven. The liveness probe is a stdlib script, so
+# curl's only runtime consumer is that proof's `docker exec ... curl origin:80`.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -219,11 +221,15 @@ COPY --chown=appuser:appuser scripts/egress_proxy_sidecar.py /app/scripts/egress
 # The optional loopback API ingress relay: fixed upstream, no egress access.
 COPY --chown=appuser:appuser scripts/api_ingress_sidecar.py /app/scripts/api_ingress_sidecar.py
 
+# The liveness probe every stage's HEALTHCHECK and every compose service runs.
+COPY --chown=appuser:appuser scripts/healthcheck.py /app/scripts/healthcheck.py
+
 EXPOSE 8765
 
-# Add a healthcheck based on the FastAPI /health endpoint
+# Any HTTP answer counts as healthy, so a 4xx from the handler still proves the
+# loop is serving; compose overrides the URL for services listening elsewhere.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD curl -f http://localhost:8765/health || exit 1
+    CMD ["python", "/app/scripts/healthcheck.py", "http://localhost:8765/health"]
 
 # No CMD here: the two final stages select their own command.
 
