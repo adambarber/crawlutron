@@ -16,7 +16,7 @@ from crawlutron.admission.render_options import policy_wants_html
 from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
-from crawlutron.models.fetch_envelope import SerializedResponse
+from crawlutron.models.fetch_envelope import SerializedResponse, as_serialized_response
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.result_factory import build_engine_result
 from crawlutron.models.taxonomy import Classification
@@ -86,24 +86,9 @@ async def resolve_http_limits(ctx: HttpStrategyContext) -> None:
     ctx.include_html = policy_wants_html(ctx.policy)
 
 
-def _cached_headers_or_none(cached: JsonValue | None) -> dict[str, str] | None:
-    """The stored header map, when the cached payload carries one.
-
-    The writer (aset) stores a {"headers": ...} envelope; only the dict form
-    carries validators. Any other JSON shape is not replayable."""
-    if isinstance(cached, dict) and isinstance(cached.get("headers"), dict):
-        return cast("dict[str, str]", cached["headers"])
-    return None
-
-
-def _stored_body_fits_cap(cached: JsonValue | None, cap: int) -> bool:
-    """Whether the stored body honours ``cap``; an unreadable envelope does not.
-
-    The envelope's own length is the measurement, so nothing is decoded first.
-    """
-    if not isinstance(cached, dict):
-        return False
-    return serialized_body_bytes(cast(SerializedResponse, cached)) <= cap
+def _stored_body_fits_cap(envelope: SerializedResponse, cap: int) -> bool:
+    """Whether the stored body honours ``cap``; its own length is the measurement."""
+    return serialized_body_bytes(envelope) <= cap
 
 
 async def revalidate_content_cache(ctx: HttpStrategyContext) -> None:
@@ -120,10 +105,12 @@ async def revalidate_content_cache(ctx: HttpStrategyContext) -> None:
         cookie_namespace=cookie_namespace_for(ctx.policy.request_profile),
     )
     ctx.ckey = ckey
-    cached = await ctx.content_cache.aget(ckey)
-    cached_headers = _cached_headers_or_none(cached)
-    if cached_headers is None:
+    # The one place stored JSON becomes the typed envelope: a corrupt entry is a
+    # miss here, never a KeyError at the replay that would crash the whole crawl.
+    cached = as_serialized_response(await ctx.content_cache.aget(ckey))
+    if cached is None:
         return
+    cached_headers = cached["headers"]
     if ctx.max_content_length and not _stored_body_fits_cap(cached, ctx.max_content_length):
         # A body above THIS caller's cap is unusable: the uncached path refuses
         # it, so the entry is absent for this caller rather than served anyway.
@@ -138,7 +125,7 @@ async def revalidate_content_cache(ctx: HttpStrategyContext) -> None:
     if must_revalidate and not validator:
         # no-cache/must-revalidate may be stored but never replayed stale: source a
         # validator from the stored body, else re-fetch below rather than serve it.
-        lowered = {str(k).lower(): v for k, v in cached_headers.items()}
+        lowered = {key.lower(): value for key, value in cached_headers.items()}
         if lowered.get("etag"):
             validator["If-None-Match"] = lowered["etag"]
         if lowered.get("last-modified"):
@@ -151,15 +138,15 @@ async def revalidate_content_cache(ctx: HttpStrategyContext) -> None:
     await _revalidate_with_validator(ctx, ckey, validator, cached)
 
 
-async def _replay_cached_body(ctx: HttpStrategyContext, ckey: str, cached: JsonValue | None) -> None:
+async def _replay_cached_body(ctx: HttpStrategyContext, ckey: str, cached: SerializedResponse) -> None:
     """Serve the cached body outright; the envelope re-admits as written."""
-    ctx.response = rebuild_response(cast(SerializedResponse, cached), ctx)
+    ctx.response = rebuild_response(cached, ctx)
     ctx.content_hit = True
     ctx.retry_diagnostics = {"attempts": 0, "transient_errors": [], "content_cache": "hit"}
 
 
 async def _revalidate_with_validator(
-    ctx: HttpStrategyContext, ckey: str, validator: dict[str, str], cached: JsonValue | None
+    ctx: HttpStrategyContext, ckey: str, validator: dict[str, str], cached: SerializedResponse
 ) -> None:
     """Conditional re-fetch against the origin; a 304 replays the cached body."""
     revalidation_headers = dict(ctx.base_headers)
@@ -174,7 +161,7 @@ async def _revalidate_with_validator(
         ctx.max_content_length,
     )
     if ctx.response.status_code == 304:
-        ctx.response = rebuild_response(cast(SerializedResponse, cached), ctx)
+        ctx.response = rebuild_response(cached, ctx)
         ctx.retry_diagnostics = {**ctx.retry_diagnostics, "content_cache": "hit_revalidated"}
         ctx.revalidated_304 = True
     else:

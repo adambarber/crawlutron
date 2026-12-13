@@ -200,6 +200,7 @@ graph LR
     models_extracted_page --> vocabulary_taxonomy
     models_extracted_page --> pydantic
     models_extracted_page --> normalized_url
+    models_fetch_envelope --> models_json_value
     models_fetch_validators --> safety_header_values
     models_fetch_validators --> pydantic
     models_health_response --> pydantic
