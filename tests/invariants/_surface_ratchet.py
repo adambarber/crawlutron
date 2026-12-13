@@ -188,9 +188,6 @@ DECLARED_SURFACE_RATCHET = {
     # the service's 504 effect_timeout (service/effects.py) and reported as a 500.
     "packages/sdk/src/crawlutron_sdk/errors.py": (19, 2),
     "packages/sdk/src/crawlutron_sdk/models.py": (27, 0),
-    # #1993: the SDK restates the service's boolean-refusal door rather than importing it
-    # (the SDK depends on httpx/pydantic only), so the two aliases and the predicate are its surface.
-    "packages/sdk/src/crawlutron_sdk/numeric.py": (2, 0),
     "packages/core/src/crawlutron/admission/policy.py": (9, 5),
     "packages/rest/src/crawlutron_rest/api/_depends_singletons.py": (2, 0),
     # #1974: the slot door gained a public name so the suite can prove the crawl's held

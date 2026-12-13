@@ -6,12 +6,6 @@ restated here; the parity gate holds both packages to the same refusal.
 
 from __future__ import annotations
 
-from typing import Annotated
-
-from pydantic import BeforeValidator
-
-__all__ = ["NumericFloat", "NumericInt"]
-
 
 def _refuse_boolean_numeric[T](value: T) -> T:
     """Refuse a yes/no answer where the wire declares a number.
@@ -22,7 +16,3 @@ def _refuse_boolean_numeric[T](value: T) -> T:
     if isinstance(value, bool):
         raise ValueError("a boolean is not a number")
     return value
-
-
-NumericInt = Annotated[int, BeforeValidator(_refuse_boolean_numeric)]
-NumericFloat = Annotated[float, BeforeValidator(_refuse_boolean_numeric)]

@@ -64,15 +64,22 @@ def test_the_census_visits_every_request_model() -> None:
 
 
 def test_the_census_covers_every_numeric_field() -> None:
-    """Kills a partial walk: an independent re-derivation reads the same models."""
+    """Kills a partial walk: the pinned count, plus a direct scan of every request model."""
     expected = {
         (name, field_name)
         for name, model in _MODELS.items()
         for field_name, field in model.model_fields.items()
         if base_type(field.annotation) in NUMERIC_BASES
     }
+    direct = {
+        (name, field_name)
+        for name, model in _REQUESTS.items()
+        for field_name, field in model.model_fields.items()
+        if base_type(field.annotation) in NUMERIC_BASES
+    }
     assert len(_NUMERIC_ROWS) == _PINNED_FIELD_COUNT
     assert set(_NUMERIC_ROWS) == expected
+    assert direct <= set(_NUMERIC_ROWS)
 
 
 @pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
