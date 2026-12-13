@@ -232,6 +232,25 @@ def test_txn_read_commits_a_read(tmp_path) -> None:
         conn.close()
 
 
+def test_a_completed_read_leaves_no_transaction_row(tmp_path) -> None:
+    """A read holds no transaction row, so the hot path never pins its connection.
+
+    Kills ``txn_read`` registering via ``_state_for``: the row pins the read
+    connection for the process life and makes the state probe report a phantom.
+    """
+    conn = _connect(tmp_path / "read_row.db")
+    try:
+        assert safe_db._held_state(conn) is None, "a fresh connection holds state"
+        with txn_read(conn):
+            assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (0,)
+        assert safe_db._held_state(conn) is None, "a completed read kept its row"
+        with txn_read(conn):
+            conn.execute("SELECT COUNT(*) FROM t").fetchone()
+        assert safe_db._held_state(conn) is None, "a second read kept its row"
+    finally:
+        conn.close()
+
+
 def test_wal_checkpoint_runs_without_error(tmp_path) -> None:
     db_path = tmp_path / "wal.db"
     conn = sqlite3.connect(str(db_path), isolation_level=None)

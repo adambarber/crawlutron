@@ -277,8 +277,10 @@ def txn_read(
     Reentrant: a nested call joins the outer snapshot; depth restored on every path.
     Bounds stack: the tightest active cap/deadline wins."""
     assert_off_main_thread()
-    state = _state_for(conn)
-    if state.poisoned:
+    # A read opens no write txn, so it must not register a row: only an existing
+    # write row can be poisoned, and a row created here would never be dropped.
+    state = _held_state(conn)
+    if state is not None and state.poisoned:
         raise StoreConnectionPoisoned(f"connection {conn!r} is poisoned; fail-closed")
     depth = getattr(_READ_TXN, "depth", 0)
     outer_conn = getattr(_READ_TXN, "conn", None)

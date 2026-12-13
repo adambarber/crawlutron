@@ -66,8 +66,8 @@ def leave(conn: sqlite3.Connection, ident: int, flip: Callable[[int], None]) -> 
         if holders:
             _READ_DOORS[conn] = holders
             return
-        # The row is the record that authorizes this clear, so it goes only after it:
-        # a flip that raises must leave something standing that still owns the flag.
+        # On the normal path the row outlives the clear, so a raising flip stays owned;
+        # the vanished path already popped it, and a raise there leaves a fail-closed leak.
         flip(0)
         _READ_DOORS.pop(conn, None)
         return

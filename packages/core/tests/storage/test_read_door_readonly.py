@@ -306,10 +306,10 @@ def test_both_flag_flips_run_inside_the_registry_lock(tmp_path) -> None:
 
 
 def test_a_vanished_holder_does_not_keep_the_flag_on(tmp_path) -> None:
-    """A holder whose thread is gone stops counting, so the last live exit clears.
+    """A vanished holder stops counting, so the last live exit still flips the flag off.
 
-    Kills ``enter``/``leave`` counting a vanished ident as a holder: the live exit
-    sees a holder that cannot exist, never flips ``OFF``, and wedges the connection.
+    Kills ``leave`` counting a vanished ident as a holder (a wedge); the ``enter``
+    filter is unreachable-code defence, since a dead thread can never exit its door.
     """
     conn = _shared_seeded(tmp_path)
     seen: list[tuple[int, bool]] = []
