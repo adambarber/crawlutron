@@ -269,7 +269,7 @@ class TestDetailRedactionAndFalsyPayloads:
         assert rendered.details == payload
 
     def test_three_keys_that_mask_alike_all_survive(self):
-        # A redacted key can collide more than once, and the caller may already own `#2`.
+        # A redacted key can collide more than once; each later entry takes the next free ordinal.
         # Killer mutant: a single fixed suffix (`f"{base}#2"`) instead of the ordinal loop.
         rendered = self._rendered(
             {
@@ -298,6 +298,22 @@ class TestDetailRedactionAndFalsyPayloads:
         )
         assert rendered.details == {
             "errors": [{"https://a.test/x?token=[REDACTED]": 1, "https://a.test/x?token=[REDACTED]#2": 2}]
+        }
+
+    def test_a_caller_key_spelling_the_marker_collapses_and_renumbers(self):
+        # The display door normalizes a key spelling `[REDACTED]#2` back to the base, so the
+        # caller cannot smuggle the `#2` slot; `if` for `while` then overwrites instead.
+        rendered = self._rendered(
+            {
+                "https://a.test/x?token=[REDACTED]#2": "caller",
+                "https://a.test/x?token=one": "first",
+                "https://a.test/x?token=two": "second",
+            }
+        )
+        assert rendered.details == {
+            "https://a.test/x?token=[REDACTED]": "caller",
+            "https://a.test/x?token=[REDACTED]#2": "first",
+            "https://a.test/x?token=[REDACTED]#3": "second",
         }
 
     def test_a_caller_message_keeps_its_controls_and_masks_only_the_url(self):

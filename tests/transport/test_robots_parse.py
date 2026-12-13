@@ -1,7 +1,7 @@
 """The robots.txt line scanner, its user-agent groups, and the three parser doors.
 
-Grouping is RFC 9309 2.2.1 structure, derived from ``user-agent`` lines alone (#2094);
-the rule matcher, cache and fetch behavior live in ``test_robots.py``.
+Grouping is RFC 9309 2.2.1 structure, derived from ``user-agent`` lines alone (#2094); every
+parser's rows are behavioural and read their records from ``iter_robots_fields`` alone.
 """
 
 from __future__ import annotations
@@ -72,8 +72,11 @@ class TestGroupAccumulator:
         assert parse_robots_crawl_delay(text, token=TOKEN) is None
 
     def test_empty_disallow_is_allow_all_and_opens_the_group(self):
+        # An empty value keeps the record, and `robots_allows` reads it as an allow-all prefix.
         # Killer mutant: reject an empty value from its own group's rules.
-        assert _groups("User-agent: a\nDisallow:\n") == [(("a",), [("disallow", "")])]
+        text = "User-agent: a\nDisallow:\n"
+        assert _groups(text) == [(("a",), [("disallow", "")])]
+        assert robots_allows(canonical("http://x.example/any"), parse_robots_rules(text, token="a"))
 
 
 class TestSelection:
@@ -92,6 +95,12 @@ class TestSelection:
         assert parse_robots_rules("User-agent: a\nAllow: /\n", token=TOKEN) == []
         fragment = "User-agent: https://bot.example/crawlutron/9\nDisallow: /x\n"
         assert select_robots_values(_groups(fragment), TOKEN, keys=self.KEYS) == (None, None)
+
+    def test_an_empty_user_agent_never_claims_the_token(self):
+        # An empty agent under substring semantics matches every token; under equality it is inert.
+        # Killer mutant: `agent in token`, which makes the empty line outrank the star block.
+        text = "User-agent:\nDisallow: /\nUser-agent: *\nDisallow: /*\n"
+        assert parse_robots_rules(text, token=TOKEN) == [(False, "/*")]
 
     def test_a_substring_agent_cannot_cancel_the_wildcard_block(self):
         # Measured before the fix: `[(True, '/private')]` and no other rule -- everything allowed.

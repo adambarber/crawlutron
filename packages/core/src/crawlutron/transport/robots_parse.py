@@ -58,7 +58,7 @@ def robots_groups(text: str) -> list[_Group]:
             continue
         if agents and records:
             flush()
-        elif not agents:
+        else:
             records.clear()
         agents.append(value.lower())
     flush()
@@ -70,8 +70,8 @@ def select_robots_values(
 ) -> tuple[_Directives | None, _Directives | None]:
     """Return ``(matched, star)``, both merged across every matching group.
 
-    A group matches on case-insensitive equality, never a substring (#2094); a group naming
-    both the token and ``*`` feeds both sides, and the caller gives ``matched`` precedence.
+    ``robots_groups`` lower-cases every agent and ``token`` is folded here, so a match is
+    case-insensitive equality, never a substring (#2094); a mixed group feeds both sides.
     """
     token = token.lower()
     matched: _Directives | None = None
