@@ -32,6 +32,19 @@ def dockerfile_stages() -> list[str]:
     return read_tracked(DOCKERFILE_PATH).split("\nFROM ")
 
 
+def stage_by_alias(alias: str) -> str:
+    """One stage's text, selected by its `AS <alias>` name."""
+    stages = dockerfile_stages()
+    matches = [stage for stage in stages if stage.splitlines()[0].rstrip().endswith(f"AS {alias}")]
+    assert len(matches) == 1, f"expected one {alias} stage, found {len(matches)}"
+    return matches[0]
+
+
+def dockerignore() -> str:
+    """The build context's allowlist, which lives at the context root."""
+    return read_tracked(SERVICE_ROOT / ".dockerignore")
+
+
 def workflow_document(name: str) -> dict[str, object]:
     """One workflow document, read through the suite's file door."""
     path = SERVICE_ROOT / ".github/workflows" / name

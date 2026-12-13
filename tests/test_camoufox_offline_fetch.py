@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import platform
 import re
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import camoufox.__main__ as cli
+import camoufox.pkgman as pkgman
 import pytest
 import yaml
 from camoufox.pkgman import AvailableVersion, RepoConfig
@@ -15,9 +17,8 @@ from camoufox.pkgman import AvailableVersion, RepoConfig
 from scripts import camoufox_offline_fetch
 from scripts.camoufox_offline_fetch import (
     PIN_ASSETS,
-    PIN_SHA256,
     PIN_TAG,
-    PIN_URL,
+    pinned_assets,
     pinned_build_name,
     pinned_versions,
     purge_other_builds,
@@ -38,44 +39,60 @@ def test_the_pin_matches_the_camoufox_release_this_venv_expects() -> None:
 
 
 def test_the_download_is_a_pinned_direct_release_asset() -> None:
-    assert PIN_URL.startswith(REPOSITORY)
-    assert PIN_URL.endswith(".zip")
-    assert len(PIN_SHA256) == 64
-    assert host_of(PIN_URL) != "api.github.com"
+    url, sha256, _size = pinned_assets("amd64")
+    assert url.startswith(REPOSITORY)
+    assert url.endswith(".zip")
+    assert len(sha256) == 64
+    assert host_of(url) != "api.github.com"
 
 
 def test_pinned_versions_carry_the_digest_without_an_api_call() -> None:
     versions = pinned_versions(RepoConfig.get_default(), PIN_TAG, arch="amd64")
     assert len(versions) == 1
     version = versions[0]
+    url, sha256, _size = pinned_assets("amd64")
     assert isinstance(version, AvailableVersion)
-    assert version.url == PIN_URL
-    assert version.sha256 == PIN_SHA256
+    assert version.url == url
+    assert version.sha256 == sha256
     assert version.version.full_string == "158.0.1-beta.41"
 
 
 def test_every_published_platform_has_its_own_pinned_asset() -> None:
-    """Kills the one-asset mutant: an arm64 image shipping the x86_64 browser."""
+    """Kills the shared-asset mutant: two arches pointing at one download."""
     assert sorted(PIN_ASSETS) == ["amd64", "arm64"], sorted(PIN_ASSETS)
     for arch, (url, sha256, size) in PIN_ASSETS.items():
         assert url.rsplit("/", 1)[0] == f"{REPOSITORY}{PIN_TAG}", (arch, url)
         assert host_of(url) == "github.com", url
-        assert len(sha256) == 64 and int(sha256, 16) > 0, (arch, sha256)
-        assert size > 1_000_000_000, (arch, size)
+        assert re.fullmatch(r"[0-9a-f]{64}", sha256), (arch, sha256)
+        assert 1_200_000_000 < size < 1_400_000_000, (
+            f"a bundle outside this band is not the release's: {size}"
+        )
     assert PIN_ASSETS["amd64"][0].rsplit("/", 1)[-1] == "camoufox-158.0.1-beta.41-lin.x86_64.zip"
     assert PIN_ASSETS["arm64"][0].rsplit("/", 1)[-1] == "camoufox-158.0.1-beta.41-lin.arm64.zip"
     assert PIN_ASSETS["amd64"][1] != PIN_ASSETS["arm64"][1]
+    assert PIN_ASSETS["amd64"][2] != PIN_ASSETS["arm64"][2]
 
 
 def test_the_asset_follows_the_target_arch_not_the_builder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Kills the builder-machine mutant: the build target decides the browser."""
-    for arch in ("amd64", "arm64"):
-        monkeypatch.setenv("CRAWLUTRON_BROWSER_ARCH", arch)
+    for raw, arch in (("x86_64", "amd64"), ("aarch64", "arm64")):
+        monkeypatch.setenv("CRAWLUTRON_BROWSER_ARCH", raw)
         assert target_arch() == arch
         version = pinned_versions(RepoConfig.get_default(), PIN_TAG)[0]
         assert (version.url, version.sha256, version.asset_size) == PIN_ASSETS[arch], arch
+
+
+def test_without_the_build_target_the_machine_decides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills the env-only mutant: a local run must still name its own build."""
+    monkeypatch.delenv("CRAWLUTRON_BROWSER_ARCH", raising=False)
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    assert target_arch() == "amd64"
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    assert target_arch() == "arm64"
 
 
 def test_an_architecture_with_no_pinned_asset_is_refused(
@@ -103,11 +120,31 @@ def test_the_browser_stage_pin_matches_the_locked_camoufox() -> None:
     )
 
 
+def test_an_unpinned_architecture_is_refused_by_name() -> None:
+    """Kills the bare-KeyError mutant: an unknown arch must refuse, not traceback."""
+    with pytest.raises(SystemExit, match="no pinned camoufox build for 'ppc64le'"):
+        pinned_assets("ppc64le")
+    with pytest.raises(SystemExit, match="no pinned camoufox build for 'ppc64le'"):
+        pinned_build_name("ppc64le")
+
+
 def test_the_build_directory_is_named_by_the_pinned_digest() -> None:
     """Kills the hand-typed-build-name mutant: the cache dir is the asset digest's."""
-    for arch, (_url, sha256, _size) in PIN_ASSETS.items():
-        assert pinned_build_name(arch) == f"158.0.1-beta.41-{sha256[:8]}", arch
+    for arch, (url, sha256, _size) in PIN_ASSETS.items():
+        released = url.rsplit("/", 1)[-1].removeprefix("camoufox-").split("-lin")[0]
+        assert pinned_build_name(arch) == f"{released}-{sha256[:8]}", arch
     assert pinned_build_name("amd64") != pinned_build_name("arm64")
+
+
+def test_the_build_directory_name_is_camoufoxs_own_spelling() -> None:
+    """Kills the hand-spelled-version mutant: the name is camoufox's version plus digest.
+
+    The literal is the directory a real install made inside the shipped image, so a
+    cache layout that moved away from `{version}-{sha8}` reds here, not only in a build.
+    """
+    version = pkgman.Version(build="beta.41", version="158.0.1")
+    assert pinned_build_name("amd64") == f"{version.full_string}-{PIN_ASSETS['amd64'][1][:8]}"
+    assert pinned_build_name("amd64") == "158.0.1-beta.41-3f2eb1d0"
 
 
 def test_another_platforms_cached_browser_does_not_ship(
@@ -130,7 +167,7 @@ def test_another_platforms_cached_browser_does_not_ship(
 def test_the_purge_names_only_the_other_platforms_build(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Kills the sweep-the-cache-home mutant: it deletes what it named, no more."""
+    """Kills the sweep-the-cache-dir mutant: it deletes what it named, no more."""
     official = tmp_path / "camoufox" / "browsers" / "official"
     keep = official / pinned_build_name("arm64")
     keep.mkdir(parents=True)
@@ -144,9 +181,17 @@ def test_the_purge_names_only_the_other_platforms_build(
 
 
 def test_a_cold_cache_purges_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Kills the sweep-the-cache-home mutant: a colder cache has nothing to remove."""
+    """Kills the missing-dir-guard mutant: it must not fail on an absent cache home."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "empty"))
     assert purge_other_builds("arm64") == []
+
+    seeded = tmp_path / "seeded" / "camoufox" / "browsers"
+    seeded.mkdir(parents=True)
+    sibling = seeded / "notes.txt"
+    sibling.write_text("must survive a purge that removes nothing")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "seeded"))
+    assert purge_other_builds("arm64") == []
+    assert sibling.is_file(), "nothing this pin did not install may be removed"
 
 
 def test_the_fetch_removes_the_other_platforms_browser_first(
@@ -160,6 +205,9 @@ def test_the_fetch_removes_the_other_platforms_browser_first(
     monkeypatch.setenv("CRAWLUTRON_BROWSER_ARCH", "arm64")
     monkeypatch.setattr(cli, "load_config", lambda: None)
     monkeypatch.setattr(cli, "effective_pin", lambda _config: SimpleNamespace(tag=PIN_TAG))
+    # main() rebinds this module attribute itself, which monkeypatch cannot undo on
+    # its own: record the original so a later camoufox fetch in this session sees it.
+    monkeypatch.setattr(cli, "tagged_versions", cli.tagged_versions)
     seen: list[bool] = []
     monkeypatch.setattr(cli, "fetch", lambda _path: seen.append(foreign.exists()))
 
@@ -201,13 +249,15 @@ def test_the_browser_cache_key_is_the_asset_digest_not_the_lockfile() -> None:
     assert key.startswith("camoufox-${{ runner.os }}-"), f"cache key lost its platform scope: {key!r}"
 
 
-def test_the_digest_step_emits_the_pinned_asset_digest() -> None:
-    """Kills the hand-typed-digest mutant: the step must read the one pinned constant."""
+def test_the_digest_step_emits_the_target_archs_asset_digest() -> None:
+    """Kills the arch-blind-digest mutant: one digest cached for both platforms."""
     step = next(item for item in _door_steps() if item.get("id") == "browser-asset")
     script = str(step["run"])
-    assert "from scripts.camoufox_offline_fetch import PIN_SHA256" in script, script
-    assert "print(PIN_SHA256)" in script, script
+    assert "from scripts.camoufox_offline_fetch import pinned_assets, target_arch" in script, script
+    assert "pinned_assets(target_arch())[1]" in script, script
     assert "$GITHUB_OUTPUT" in script, "the step must publish the digest as a step output"
     quoted = re.findall(r"python -c '([^']+)'", script)
     assert len(quoted) == 1, f"the step must run exactly one python expression: {quoted!r}"
-    assert quoted[0].count("PIN_SHA256") == 2, quoted[0]
+    assert "target_arch()" in quoted[0], (
+        f"a digest that never reads the platform keys one bundle for both: {quoted[0]!r}"
+    )

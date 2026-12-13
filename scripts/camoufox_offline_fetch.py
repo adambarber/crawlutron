@@ -17,7 +17,7 @@ import camoufox.pkgman as pkgman
 PIN_TAG = "v158.0.1-beta.41"
 
 #: The version the browser's own cache directory is named after.
-PIN_VERSION = "158.0.1-beta.41"
+PIN_VERSION = PIN_TAG.removeprefix("v")
 
 #: Arch → (asset URL, sha256, byte size) for every platform the image publishes.
 PIN_ASSETS: dict[str, tuple[str, str, int]] = {
@@ -35,12 +35,15 @@ PIN_ASSETS: dict[str, tuple[str, str, int]] = {
     ),
 }
 
-#: The amd64 asset, named once more because the test door keys its browser cache
-#: by that digest rather than re-deriving which platform the runner is.
-PIN_URL, PIN_SHA256, PIN_SIZE = PIN_ASSETS["amd64"]
-
 #: `platform.machine()` and BuildKit's TARGETARCH spell the same arch differently.
 _MACHINE_NAMES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+
+
+def pinned_assets(arch: str) -> tuple[str, str, int]:
+    """The pinned asset for one architecture, refusing any other by name."""
+    if arch not in PIN_ASSETS:
+        raise SystemExit(f"no pinned camoufox build for {arch!r}; pinned: {sorted(PIN_ASSETS)}")
+    return PIN_ASSETS[arch]
 
 
 def target_arch() -> str:
@@ -63,7 +66,7 @@ def pinned_versions(
     del repo_config
     if tag != PIN_TAG:
         raise SystemExit(f"unexpected camoufox pin {tag}; refresh the pinned asset metadata")
-    url, sha256, size = PIN_ASSETS[arch or target_arch()]
+    url, sha256, size = pinned_assets(arch or target_arch())
     return [
         pkgman.AvailableVersion(
             version=pkgman.Version(build="beta.41", version="158.0.1"),
@@ -77,7 +80,7 @@ def pinned_versions(
 
 def pinned_build_name(arch: str) -> str:
     """The cache directory the pinned asset installs into: version and digest."""
-    return f"{PIN_VERSION}-{PIN_ASSETS[arch][1][:8]}"
+    return f"{PIN_VERSION}-{pinned_assets(arch)[1][:8]}"
 
 
 def official_dir() -> pathlib.Path:
@@ -87,17 +90,18 @@ def official_dir() -> pathlib.Path:
 
 
 def purge_other_builds(arch: str) -> list[str]:
-    """Delete the other platform's cached build, so exactly one can be copied.
+    """Delete another platform's cached build, so a shared cache cannot ship it.
 
-    Both platforms share one cache mount and the stage copies the whole tree, so
-    the path the other platform installs into is removed by name.
+    Both platforms fetch into one cache mount and the stage copies the whole tree;
+    a build of another version is left to the bundle's one-build check.
     """
     official = official_dir()
     stale = [pinned_build_name(other) for other in sorted(set(PIN_ASSETS) - {arch})]
     removed: list[str] = []
     for name in stale:
-        if (official / name).is_dir():
-            shutil.rmtree(official / name)
+        candidate = official / name
+        if candidate.is_dir() and not candidate.is_symlink():
+            shutil.rmtree(candidate)
             removed.append(name)
     return removed
 
@@ -111,7 +115,7 @@ def main() -> None:
     arch = target_arch()
     purged = purge_other_builds(arch)
     if purged:
-        print(f"removed cached browsers built for another platform: {purged}")
+        print(f"removed cached browsers this pin did not install: {purged}")
     cli.tagged_versions = pinned_versions
     cli.fetch(None)
 

@@ -48,7 +48,7 @@ runs:
       id: browser-asset
       shell: bash
       run: |
-        digest="$(.venv/bin/python -c 'from scripts.camoufox_offline_fetch import PIN_SHA256; print(PIN_SHA256)')"
+        digest="$(.venv/bin/python -c 'from scripts.camoufox_offline_fetch import pinned_assets, target_arch; print(pinned_assets(target_arch())[1])')"
         echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
     - name: Cache Camoufox browser binary

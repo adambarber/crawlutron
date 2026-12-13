@@ -104,10 +104,11 @@ The same probe is runnable locally: `uv build --all-packages --out-dir dist` the
 The image ships exactly one browser build, for the platform the image runs: the
 browser stage exports BuildKit's `TARGETARCH` as `CRAWLUTRON_BROWSER_ARCH`, each
 published platform has its own hashed asset, and the installer refuses an
-architecture it holds no asset for. It also refuses to ship a browser it
-installed for the other platform: a build that shares one cache mount with a
-sibling platform downloads over it, so the installer removes every cached build
-that is not the target's before it fetches.
+architecture it holds no asset for. A build that shares one cache mount with a
+sibling platform can otherwise ship the other platform's browser, so the installer
+removes its cached build before it fetches, and the fetch step then proves the copy
+holds exactly one build, named for the target's digest: the failure is a red build,
+not an image that renders nothing.
 
 The bundle keeps only the font groups a linux identity reads (`L`, `LM`, `LMW`,
 `LW`, and the shared `Inter` and `Metropolis` families). The macOS and Windows
