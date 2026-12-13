@@ -102,7 +102,11 @@ def test_a_write_after_a_completed_read_succeeds(tmp_path) -> None:
 
 
 def test_a_raising_read_still_clears_the_flag(tmp_path) -> None:
-    """The door clears the flag on the failure path too, not just on success."""
+    """The door clears the flag on the failure path too, not just on success.
+
+    Kills a door that clears the flag only after a successful read: a raising
+    window left the connection read-only for every later writer.
+    """
     conn = _seeded(tmp_path)
     try:
         with pytest.raises(ValueError, match="boom"):
