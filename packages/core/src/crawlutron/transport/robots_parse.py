@@ -1,17 +1,23 @@
 """One robots.txt line-scanner and group selector, shared by all parsers: the
-family is linear-time (a partition walk, never a regex over attacker text),
-``accepts`` the per-parser policy, and structure lands here so a fix lands once.
+family is linear-time (a partition walk, never a regex over attacker text) and
+group structure lands here once, as RFC 9309 2.2.1 defines it (#2094).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 
 from crawlutron.vocabulary.identity import USER_AGENT_TOKEN
 
 #: One robot's consumed directives as ``(key, value)`` pairs.
 _Directives = list[tuple[str, str]]
+
+#: One user-agent group: the agents that opened it, then every record inside it.
+_Group = tuple[tuple[str, ...], _Directives]
+
+#: The wildcard agent: a group listing it governs every token (#2094).
+_WILDCARD = "*"
 
 
 def iter_robots_fields(text: str) -> Iterator[tuple[str, str]]:
@@ -30,75 +36,73 @@ def iter_robots_fields(text: str) -> Iterator[tuple[str, str]]:
         yield key.strip().lower(), value.strip()
 
 
-def robots_groups(
-    text: str, accepts: Callable[[str, str], bool]
-) -> list[tuple[tuple[str, ...], list[tuple[str, str]]]]:
-    """Tokenize into ``(agents, directives)`` user-agent groups; only a line
-    ``accepts`` materializes a group, and agents accumulate across non-consumed
-    lines (foreign blocks stay out via :func:`select_robots_values`).
+def robots_groups(text: str) -> list[_Group]:
+    """Every ``(agents, records)`` group, in document order.
+
+    A group opens at a ``user-agent`` line and runs until the next one; nothing else
+    opens or splits it, so a record never attaches to a later block's agents.
     """
-    groups: list[tuple[tuple[str, ...], list[tuple[str, str]]]] = []
-    last_agents: list[str] = []
-    current: tuple[tuple[str, ...], list[tuple[str, str]]] | None = None
+    groups: list[_Group] = []
+    agents: list[str] = []
+    records: _Directives = []
+
+    def flush() -> None:
+        if agents:
+            groups.append((tuple(agents), records.copy()))
+            agents.clear()
+            records.clear()
+
     for key, value in iter_robots_fields(text):
-        if key == "user-agent":
-            if current is not None:
-                groups.append(current)
-                current = None
-            last_agents.append(value.lower())
-        elif accepts(key, value):
-            if current is None:
-                current = (tuple(last_agents), [])
-                last_agents = []
-            current[1].append((key, value))
-    if current is not None:
-        groups.append(current)
+        if key != "user-agent":
+            records.append((key, value))
+            continue
+        if agents and records:
+            flush()
+        agents.append(value.lower())
+    flush()
     return groups
 
 
 def select_robots_values(
-    groups: list[tuple[tuple[str, ...], _Directives]], token: str = USER_AGENT_TOKEN
+    groups: list[_Group], token: str = USER_AGENT_TOKEN, *, keys: tuple[str, ...]
 ) -> tuple[_Directives | None, _Directives | None]:
-    """Return ``(matched, star)``: the most-specific group (longest agent that is
-    a substring of the product token) and the first ``*`` group. Both sides are
-    lower-cased here, or a mixed-case token would match nothing and fall to star.
+    """Return ``(matched, star)``, both merged across every matching group.
+
+    A group matches on case-insensitive equality, never a substring (#2094);
+    star groups combine separately so the caller decides whether star governs.
     """
     token = token.lower()
-    best: _Directives | None = None
-    best_len = -1
+    matched: _Directives | None = None
     star: _Directives | None = None
-    for agents, values in groups:
-        for agent in agents:
-            if agent == "*":
-                if star is None:
-                    star = values
-                break
-            if agent and agent in token and len(agent) > best_len:
-                best_len = len(agent)
-                best = values
-                break
-    return best, star
+    for agents, records in groups:
+        if _WILDCARD in agents:
+            if star is None:
+                star = []
+            star.extend(record for record in records if record[0] in keys)
+        elif token in agents:
+            if matched is None:
+                matched = []
+            matched.extend(record for record in records if record[0] in keys)
+    return matched, star
 
 
 def parse_robots_rules(text: str, *, token: str = USER_AGENT_TOKEN) -> list[tuple[bool, str]]:
-    """Return ``(is_allow, path)`` pairs for the group governing this crawler.
+    """Return ``(is_allow, path)`` pairs for the groups governing this crawler.
 
-    A matched group is final even when empty-path ``Disallow:`` (an answer, not
-    an absence); an empty pattern is passed through for the matcher to ignore.
+    A matched agent group is final even when its only ``Disallow:`` is empty (an
+    answer, not an absence); star governs alone when no agent group matches.
     """
-    groups = robots_groups(text, lambda key, value: key in ("allow", "disallow"))
-    best, star = select_robots_values(groups, token)
+    best, star = select_robots_values(robots_groups(text), token, keys=("allow", "disallow"))
     values = best if best is not None else (star or [])
     return [(key == "allow", value) for key, value in values]
 
 
 def parse_robots_crawl_delay(text: str, *, token: str = USER_AGENT_TOKEN) -> float | None:
-    """Seconds from the governing group's last valid ``Crawl-delay``, else the
-    star group's. Empty never opens a group; non-numeric, negative and non-finite
+    """Seconds from the governing groups' last valid ``Crawl-delay``, else the
+    star groups'. Empty never opens a group; non-numeric, negative and non-finite
     values are dropped, so a hostile file cannot install an unbounded floor.
     """
-    groups = robots_groups(text, lambda key, value: key == "crawl-delay" and value != "")
-    best, star = select_robots_values(groups, token)
+    best, star = select_robots_values(robots_groups(text), token, keys=("crawl-delay",))
 
     def _last_valid(values: _Directives | None) -> float | None:
         delay: float | None = None
