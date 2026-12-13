@@ -26,10 +26,13 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Confirm the runner's python carries PyYAML
+        # A named failure here beats an ImportError inside the tagger: the
+        # manifest is the only dependency, and the run must not pay for the
+        # gate environment to get it.
+        run: python3 -c 'import yaml; print("pyyaml", yaml.__version__)'
       - name: Tag the issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue-number }}
-        # The runner's system python carries PyYAML, which is all the manifest
-        # needs; the label run must not pay for the gate environment.
         run: python3 -m scripts.labels --issue "$ISSUE_NUMBER"

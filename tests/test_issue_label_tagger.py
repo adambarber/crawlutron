@@ -36,9 +36,21 @@ def test_the_shipped_manifest_is_the_whole_live_vocabulary() -> None:
     }
     assert must_exist <= allow(config), "every label the repository carries is in the allow-list"
     assert protects(config, "autorelease: pending")
+    assert protects(config, "autorelease: tagged")
     assert protects(config, "milestone:M1 Security & isolation")
     assert protects(config, "dependencies")
+    assert protects(config, "github_actions")
+    assert protects(config, "python:uv")
     assert not protects(config, "kind:defect")
+
+
+def test_the_shipped_manifest_never_syncs_away_a_label_another_tool_owns() -> None:
+    """Kills a mutant that drops a protected name, which then becomes deletable."""
+    config = load_config()
+    repo = {name: ("ededed", "") for name in sorted(allow(config))}
+    repo["autorelease: tagged"] = ("ededed", "")
+    _create, _update, delete = sync_plan(repo, config, {})
+    assert delete == frozenset(), "no label another tool owns may be deleted by a sync"
 
 
 @pytest.mark.parametrize("field", sorted(families(load_config())))
@@ -266,3 +278,16 @@ def test_a_fenced_block_is_not_a_declaration(tmp_path: Path) -> None:
     found, unknown = derive(manifest(tmp_path), body="```text\nKind: defect\nSeverity: high\n```")
     assert found == set()
     assert unknown == []
+
+
+@pytest.mark.parametrize("name", ["dependencies", "github_actions", "python:uv"])
+def test_every_dependabot_label_is_protected_by_name(tmp_path: Path, name: str) -> None:
+    """Kills a mutant that protects only the first name in the list."""
+    assert protects(manifest(tmp_path), name)
+
+
+def test_a_protected_name_is_matched_exactly_not_by_prefix(tmp_path: Path) -> None:
+    """Kills a mutant that protects `python:uv` as a prefix and so keeps `python:uvx`."""
+    config = manifest(tmp_path)
+    assert not protects(config, "python:uvx")
+    assert not protects(config, "dependencies-bot")

@@ -57,9 +57,19 @@ def _label_names(raw: object) -> frozenset[str]:
 
 
 def _issue(payload: object) -> tuple[int, str, str, frozenset[str]]:
-    """(number, title, body, labels) from a `gh --json` payload."""
+    """(number, title, body, labels); a pull request is refused, never tagged."""
+    parsed = _issue_or_none(payload)
+    if parsed is None:
+        raise Refusal("that number is a pull request; the tagger writes issue labels only")
+    return parsed
+
+
+def _issue_or_none(payload: object) -> tuple[int, str, str, frozenset[str]] | None:
+    """(number, title, body, labels), or None when the payload is a pull request."""
     if not isinstance(payload, dict):
         raise Refusal("issue payload is not an object")
+    if "pull_request" in payload:
+        return None
     return (
         int(str(payload.get("number"))),
         str(payload.get("title") or ""),
@@ -118,8 +128,9 @@ def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str]]]:
         if not isinstance(page, list):
             raise Refusal("an issue page is not a list")
         for payload in page:
-            if isinstance(payload, dict) and "pull_request" not in payload:
-                issues.append(_issue(payload))
+            parsed = _issue_or_none(payload)
+            if parsed is not None:
+                issues.append(parsed)
     return issues
 
 

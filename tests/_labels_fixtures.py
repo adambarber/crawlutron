@@ -35,7 +35,10 @@ def document(**overrides: object) -> dict[str, object]:
     base: dict[str, object] = {
         "version": 1,
         "marker": "managed:tagger",
-        "protect": {"names": ["dependencies"], "prefixes": ["autorelease:", "milestone:"]},
+        "protect": {
+            "names": ["dependencies", "github_actions", "python:uv"],
+            "prefixes": ["autorelease:", "milestone:"],
+        },
         "fields": {
             "kind": {"prefix": "kind:", "synonyms": {}},
             "area": {"prefix": "area:", "synonyms": {}},

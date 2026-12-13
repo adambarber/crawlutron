@@ -109,7 +109,12 @@ def test_issue_edits_tag_with_the_narrow_write_scope() -> None:
     assert set(item.permissions) == {PermissionScope.ISSUES, PermissionScope.CONTENTS}
     assert item.permissions.get(PermissionScope.CONTENTS) == PermissionLevel.READ
     job = item.jobs["tag"]
-    assert len(job.steps) == 2, "the tag job is a checkout and one tagger run"
+    assert len(job.steps) == 3, "a checkout, the interpreter guard, and one tagger run"
+    guard = job.step_named("Confirm the runner's python carries PyYAML")
+    assert (guard.run or "").strip() == "python3 -c 'import yaml; print(\"pyyaml\", yaml.__version__)'"
+    assert job.steps.index(guard) < job.steps.index(job.step_named("Tag the issue")), (
+        "the guard must name a missing dependency before the tagger imports it"
+    )
     tagger = job.step_named("Tag the issue")
     assert (tagger.run or "").strip() == 'python3 -m scripts.labels --issue "$ISSUE_NUMBER"'
 

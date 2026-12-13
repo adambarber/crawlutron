@@ -32,6 +32,20 @@ def test_a_census_writes_the_plan_it_printed() -> None:
     assert edits == [["issue", "edit", "7", "--add-label", "kind:defect,managed:tagger"]]
 
 
+def test_a_pull_request_number_is_refused_by_the_issue_mode() -> None:
+    """Kills a mutant that tags a pull request, which `gh issue view` answers for."""
+    pull = {
+        "number": 2244,
+        "title": "feat(x): a chunk",
+        "body": "",
+        "labels": [],
+        "pull_request": {"url": "x"},
+    }
+    stub = Stub(issues=[pull])
+    assert main(["--issue", "2244"], runner=stub) == 2
+    assert stub.writes == [], "a pull request must never be labelled by the issue tagger"
+
+
 def test_the_census_excludes_pull_requests() -> None:
     """Kills a mutant that tags a pull request, which the issue listing also returns."""
     issue = {"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}
