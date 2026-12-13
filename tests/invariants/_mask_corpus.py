@@ -115,9 +115,10 @@ _QUIET = {
     "quiet-dict-rebind": "        out = {**out, at: MARK}\n",
     "quiet-augmented-name": "        out += piece\n",
     "quiet-augmented-item": '        box["prev"] += "@"\n',
-    "quiet-augmented-keyed": '        count = 0\n        count += table["size"]\n',
+    "quiet-augmented-keyed": '        out += table["size"]\n',
     "quiet-augmented-call": "        out += probe(at)\n",
-    "quiet-multiplied-counter": "        count = 0\n        count *= 2\n",
+    "quiet-call-interior": '        out += probe("@")\n',
+    "quiet-multiplied-counter": "        out *= 2\n",
 }
 
 

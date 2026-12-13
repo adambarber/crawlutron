@@ -78,6 +78,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `thread-pool-executor-only-in-pool` | scope=declares surface | scope declaration | — |
 | `subprocess-only-at-sanctioned-sites` | scope=declares surface | scope declaration | — |
 | `module-level-mutable-containers-register-process-state` | scope=declares surface | scope declaration | — |
+| `masking-loop-never-rebuilds-the-line-per-match` | scope=declares surface | scope declaration | — |
 | `mechanism-sleeps-carry-the-marker` | scope=declares surface | scope declaration | — |
 | `tests-wait-out-no-fixed-sleep` | scope=declares surface | scope declaration | — |
 | `real-sleeps-markers-stay-live` | scope=declares surface | scope declaration | — |
@@ -119,7 +120,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 ### ADMITTED_NARROWING entries
 | Rule | walked / claimed | kind | reason |
 | --- | --- | --- | --- |
-| `fetch-fakes-come-from-the-sanctioned-builder` | 1179 walked of 1180 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
+| `fetch-fakes-come-from-the-sanctioned-builder` | 1184 walked of 1185 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
 | `no-hand-rolled-error-envelopes` | 486 walked of 488 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
 | `storage-reads-funnel-through-the-read-door` | 444 walked of 478 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
 | `storage-writes-funnel-through-the-write-door` | 444 walked of 478 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
