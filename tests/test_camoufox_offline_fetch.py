@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import re
 import tomllib
+from pathlib import Path
+from types import SimpleNamespace
 
 import camoufox.__main__ as cli
 import pytest
 import yaml
 from camoufox.pkgman import AvailableVersion, RepoConfig
 
+from scripts import camoufox_offline_fetch
 from scripts.camoufox_offline_fetch import (
     PIN_ASSETS,
     PIN_SHA256,
     PIN_TAG,
     PIN_URL,
+    pinned_build_name,
     pinned_versions,
+    purge_other_builds,
     target_arch,
 )
 from tests._host_assert import host_of
@@ -96,6 +101,71 @@ def test_the_browser_stage_pin_matches_the_locked_camoufox() -> None:
     assert specifiers[0] == f"camoufox=={locked[0]}", (
         f"the browser stage would install {specifiers[0]!r} while the app runs {locked[0]!r}"
     )
+
+
+def test_the_build_directory_is_named_by_the_pinned_digest() -> None:
+    """Kills the hand-typed-build-name mutant: the cache dir is the asset digest's."""
+    for arch, (_url, sha256, _size) in PIN_ASSETS.items():
+        assert pinned_build_name(arch) == f"158.0.1-beta.41-{sha256[:8]}", arch
+    assert pinned_build_name("amd64") != pinned_build_name("arm64")
+
+
+def test_another_platforms_cached_browser_does_not_ship(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills the keep-the-foreign-build mutant: the image would carry two browsers."""
+    official = tmp_path / "camoufox" / "browsers" / "official"
+    keep = official / pinned_build_name("arm64")
+    foreign = official / pinned_build_name("amd64")
+    keep.mkdir(parents=True)
+    foreign.mkdir(parents=True)
+    (foreign / "camoufox-bin").write_bytes(b"x86_64")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    assert purge_other_builds("arm64") == [foreign.name]
+    assert keep.is_dir()
+    assert not foreign.exists()
+
+
+def test_the_purge_names_only_the_other_platforms_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills the sweep-the-cache-home mutant: it deletes what it named, no more."""
+    official = tmp_path / "camoufox" / "browsers" / "official"
+    keep = official / pinned_build_name("arm64")
+    keep.mkdir(parents=True)
+    unrelated = official / "notes.txt"
+    unrelated.write_text("left alone")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    assert purge_other_builds("arm64") == []
+    assert keep.is_dir()
+    assert unrelated.is_file(), "an entry this pin did not install must survive"
+
+
+def test_a_cold_cache_purges_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills the sweep-the-cache-home mutant: a colder cache has nothing to remove."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "empty"))
+    assert purge_other_builds("arm64") == []
+
+
+def test_the_fetch_removes_the_other_platforms_browser_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills the purge-not-wired mutant: the copy stage must see one build only."""
+    official = tmp_path / "camoufox" / "browsers" / "official"
+    foreign = official / pinned_build_name("amd64")
+    foreign.mkdir(parents=True)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("CRAWLUTRON_BROWSER_ARCH", "arm64")
+    monkeypatch.setattr(cli, "load_config", lambda: None)
+    monkeypatch.setattr(cli, "effective_pin", lambda _config: SimpleNamespace(tag=PIN_TAG))
+    seen: list[bool] = []
+    monkeypatch.setattr(cli, "fetch", lambda _path: seen.append(foreign.exists()))
+
+    camoufox_offline_fetch.main()
+
+    assert seen == [False], "the foreign build was still cached when the fetch ran"
 
 
 def _door_steps() -> list[dict[str, object]]:

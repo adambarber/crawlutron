@@ -7,12 +7,17 @@ release's own GitHub metadata, and the build names the platform it ships.
 from __future__ import annotations
 
 import os
+import pathlib
 import platform
+import shutil
 
 import camoufox.__main__ as cli
 import camoufox.pkgman as pkgman
 
 PIN_TAG = "v158.0.1-beta.41"
+
+#: The version the browser's own cache directory is named after.
+PIN_VERSION = "158.0.1-beta.41"
 
 #: Arch → (asset URL, sha256, byte size) for every platform the image publishes.
 PIN_ASSETS: dict[str, tuple[str, str, int]] = {
@@ -70,13 +75,43 @@ def pinned_versions(
     ]
 
 
+def pinned_build_name(arch: str) -> str:
+    """The cache directory the pinned asset installs into: version and digest."""
+    return f"{PIN_VERSION}-{PIN_ASSETS[arch][1][:8]}"
+
+
+def official_dir() -> pathlib.Path:
+    """The cached browsers root inside this build's XDG cache home."""
+    home = os.environ.get("XDG_CACHE_HOME") or str(pathlib.Path.home() / ".cache")
+    return pathlib.Path(home) / "camoufox" / "browsers" / "official"
+
+
+def purge_other_builds(arch: str) -> list[str]:
+    """Delete the other platform's cached build, so exactly one can be copied.
+
+    Both platforms share one cache mount and the stage copies the whole tree, so
+    the path the other platform installs into is removed by name.
+    """
+    official = official_dir()
+    stale = [pinned_build_name(other) for other in sorted(set(PIN_ASSETS) - {arch})]
+    removed: list[str] = []
+    for name in stale:
+        if (official / name).is_dir():
+            shutil.rmtree(official / name)
+            removed.append(name)
+    return removed
+
+
 def main() -> None:
     """Install the pinned build for the architecture the image ships."""
     pin = cli.effective_pin(cli.load_config())
     if pin is None or pin.tag != PIN_TAG:
         raise SystemExit("camoufox changed its browser pin; refresh the pinned asset metadata")
     # Refuse an unpinned architecture before the 1.3 GB download, not after it.
-    target_arch()
+    arch = target_arch()
+    purged = purge_other_builds(arch)
+    if purged:
+        print(f"removed cached browsers built for another platform: {purged}")
     cli.tagged_versions = pinned_versions
     cli.fetch(None)
 
