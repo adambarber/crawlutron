@@ -31,6 +31,19 @@ class _TailOnly(list):
         raise AssertionError("the end tag counted frames in the open order")
 
 
+def test_a_capped_run_closes_every_counter_it_opened():
+    """Mutation: counting a refused frame reds this; ten ``<nav>`` leave depth ten.
+
+    Ten refused frames closed by ten end tags must unwind the four kept ones and
+    leave nothing behind, so a later body is never silenced by a phantom depth.
+    """
+    extractor = _HTMLExtractor(ExtractLimits(max_dom_depth=4))
+    extractor.feed("<nav>" * 10 + "</nav>" * 10)
+    assert extractor._boilerplate_depth == 0
+    assert len(extractor._open_order) == 0
+    assert extractor._open_by_tag == {}
+
+
 def test_the_open_stack_never_exceeds_the_declared_depth():
     """Mutation: flagging after the push reds this; ten frames would land, not four."""
     extractor = _HTMLExtractor(ExtractLimits(max_dom_depth=4))
