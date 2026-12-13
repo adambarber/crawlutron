@@ -22,6 +22,7 @@ from crawlutron.transport.decompression import (
 )
 from crawlutron.transport.http_response import ExtractedHttpContent, FetchedResponse, HttpStrategyContext
 from crawlutron.vocabulary.extraction import EXTRACTION_METHOD_HTTP_BODY, EXTRACTION_METHOD_HTTP_HTML
+from crawlutron_extract import Selectors
 
 if TYPE_CHECKING:
     from crawlutron.models.content_metrics import ContentMetrics
@@ -64,6 +65,7 @@ def _extraction_job(
             else EXTRACTION_METHOD_HTTP_BODY
         ),
         markdown=policy_wants_markdown(ctx.policy),
+        selectors=Selectors(css_selector=ctx.policy.css_selector, xpath=ctx.policy.xpath),
     )
 
 

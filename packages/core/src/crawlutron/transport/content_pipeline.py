@@ -7,7 +7,7 @@ reaches both paths; policy stays with the caller, never fetch/decode/classify.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypedDict
 
 from crawlutron.admission.policy import discovery_flags
@@ -31,7 +31,7 @@ from crawlutron.vocabulary.limits import (
     DEFAULT_EXTRACTION_PDF_PAGE_CHARS,
     document_admission_ceiling,
 )
-from crawlutron_extract import Extraction
+from crawlutron_extract import Extraction, Selectors
 from crawlutron_extract.limits import ExtractLimits
 
 if TYPE_CHECKING:
@@ -99,6 +99,7 @@ class ExtractionJob:
     final_url: NormalizedUrl | None
     default_method: str
     markdown: bool
+    selectors: Selectors = field(default_factory=Selectors)
 
 
 async def run_extraction(
@@ -109,6 +110,7 @@ async def run_extraction(
     final_url: NormalizedUrl | None,
     default_method: str,
     markdown: bool,
+    selectors: Selectors | None = None,
 ) -> ExtractedContent:
     """Run extraction once off the loop: a document awaits its slot, a body takes a thread."""
     job = ExtractionJob(
@@ -118,6 +120,7 @@ async def run_extraction(
         final_url=final_url,
         default_method=default_method,
         markdown=markdown,
+        selectors=Selectors() if selectors is None else selectors,
     )
     return await run_job(job)
 
@@ -138,6 +141,7 @@ async def _document_extraction(job: ExtractionJob) -> ExtractedContent:
         limits=_extract_limits(),
         deadline_seconds=_deadline(),
         admission_ceiling_seconds=_admission_ceiling(),
+        selectors=job.selectors,
     )
     return _assembled(result, job)
 
@@ -157,9 +161,9 @@ def _raw_url(job: ExtractionJob) -> str | None:
 def _assembled(result: Extraction, job: ExtractionJob) -> ExtractedContent:
     """The result every strategy sees: the text, the retained markdown, the stamp."""
     text, extracted_markdown = normalized_extraction(result)
-    if not text:
+    if not text and not job.selectors.active:
         # Unparseable input degrades to the already-decoded body so nothing is
-        # silently lost; the package's quality floor still marks it low/failed.
+        # silently lost; a narrowed extraction is the exception, never widened.
         text = job.decoded.strip() or ""
         extracted_markdown = text
     if not job.markdown:
@@ -189,10 +193,17 @@ def extract_sync(job: ExtractionJob) -> ExtractedContent:
             limits=limits,
             deadline_seconds=_deadline(),
             admission_ceiling_seconds=_admission_ceiling(),
+            selectors=job.selectors,
         )
     else:
         # The document deadline governs documents; the hot path keeps its own pool.
-        result = extract_metadata_off_loop_sync(payload, job.content_type or "", url=url, limits=limits)
+        result = extract_metadata_off_loop_sync(
+            payload,
+            job.content_type or "",
+            url=url,
+            limits=limits,
+            selectors=job.selectors,
+        )
     return _assembled(result, job)
 
 

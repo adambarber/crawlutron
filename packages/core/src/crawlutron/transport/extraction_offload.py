@@ -21,7 +21,7 @@ from crawlutron.vocabulary.limits import (
     DEFAULT_EXTRACTION_DOC_TIMEOUT,
     document_admission_ceiling,
 )
-from crawlutron_extract import DEFAULT_LIMITS, Extraction, Quality
+from crawlutron_extract import DEFAULT_LIMITS, Extraction, Quality, Selectors
 from crawlutron_extract.limits import ExtractLimits
 
 __all__ = [
@@ -253,12 +253,13 @@ def _parse_owned(
     limits: ExtractLimits,
     slot: DocumentSlot | None,
     started: threading.Event,
+    selectors: Selectors | None = None,
 ) -> Extraction:
     """The worker body: the parse and its slot both end when this thread ends."""
     started.set()
     _GATE.begin_parse()
     try:
-        return crawlutron_extract.extract(payload, content_type, url=url, limits=limits)
+        return crawlutron_extract.extract(payload, content_type, url=url, limits=limits, selectors=selectors)
     finally:
         _GATE.end_parse()
         if slot is not None:
@@ -321,6 +322,7 @@ async def extract_off_loop(
     deadline_seconds: float | None = None,
     admission_ceiling_seconds: float | None = None,
     slot: DocumentSlot | None = None,
+    selectors: Selectors | None = None,
 ) -> Extraction:
     """Parse one body off the loop; a slot carries the budget it was admitted under.
 
@@ -344,7 +346,15 @@ async def extract_off_loop(
     loop = asyncio.get_running_loop()
     try:
         submitted = loop.run_in_executor(
-            _EXECUTOR, _parse_owned, payload, content_type, url, limits, slot, started
+            _EXECUTOR,
+            _parse_owned,
+            payload,
+            content_type,
+            url,
+            limits,
+            slot,
+            started,
+            selectors,
         )
     except BaseException:
         slot.release()
@@ -356,9 +366,15 @@ async def extract_off_loop(
         return _bounded_outcome(future, started)
 
 
-def _metadata_parse(payload: bytes, content_type: str, url: str | None, limits: ExtractLimits) -> Extraction:
+def _metadata_parse(
+    payload: bytes,
+    content_type: str,
+    url: str | None,
+    limits: ExtractLimits,
+    selectors: Selectors | None = None,
+) -> Extraction:
     """The metadata worker body: the same bounded parse, on the metadata thread."""
-    return crawlutron_extract.extract(payload, content_type, url=url, limits=limits)
+    return crawlutron_extract.extract(payload, content_type, url=url, limits=limits, selectors=selectors)
 
 
 def _submit_bounded(
@@ -388,6 +404,7 @@ def extract_metadata_off_loop_sync(
     url: str | None = None,
     *,
     limits: ExtractLimits = DEFAULT_LIMITS,
+    selectors: Selectors | None = None,
 ) -> Extraction:
     """Parse one markup body on the metadata pool: no document slot, no document knob.
 
@@ -396,7 +413,7 @@ def extract_metadata_off_loop_sync(
     """
     return _submit_bounded(
         _METADATA_EXECUTOR,
-        lambda: _metadata_parse(payload, content_type, url, limits),
+        lambda: _metadata_parse(payload, content_type, url, limits, selectors),
         timeout=None,
     )
 
@@ -409,6 +426,7 @@ def extract_off_loop_sync(
     limits: ExtractLimits = DEFAULT_LIMITS,
     deadline_seconds: float | None = None,
     admission_ceiling_seconds: float | None = None,
+    selectors: Selectors | None = None,
 ) -> Extraction:
     """The sync door for a caller already off the loop: one budget, admission then parse."""
     timeout, refusal = _bounded_timeout(deadline_seconds)
@@ -425,7 +443,7 @@ def extract_off_loop_sync(
     started = threading.Event()
     return _submit_bounded(
         _EXECUTOR,
-        lambda: _parse_owned(payload, content_type, url, limits, slot, started),
+        lambda: _parse_owned(payload, content_type, url, limits, slot, started, selectors),
         timeout=remaining,
         slot=slot,
         started=started,

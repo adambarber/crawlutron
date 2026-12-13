@@ -236,12 +236,12 @@ def _held_document_pool(gate: threading.Event, html_threads: list[str]):
     """Patch the package parse: a document parks on ``gate``, HTML records its thread."""
     real_extract = crawlutron_extract.extract
 
-    def parse(body, content_type, *, url=None, limits=None):
+    def parse(body, content_type, *, url=None, limits=None, selectors=None):
         if content_type == "text/html":
             html_threads.append(threading.current_thread().name)
         else:
             gate.wait(STUB_CEILING_SECONDS)
-        return real_extract(body, content_type, url=url, limits=limits)
+        return real_extract(body, content_type, url=url, limits=limits, selectors=selectors)
 
     return parse
 

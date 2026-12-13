@@ -190,21 +190,26 @@ class TextSink:
         return text, markdown, title
 
 
+def _emit_subtree(sink: TextSink, node: DOMNode) -> TextSink:
+    """Emit one subtree's tags and text into ``sink``, depth-first."""
+    sink.handle_starttag(node.tag, node.attrs)
+    if node._text:
+        sink.handle_data(node._text)
+    for child in node.children:
+        _emit_subtree(sink, child)
+    sink.handle_endtag(node.tag)
+    return sink
+
+
 def render_markdown(node: DOMNode) -> str:
     """Render a DOM subtree as markdown through the shared TextSink emitter.
 
     Emphasis, lists, headings, code and images render as markdown instead of
     being flattened to plain text.
     """
+    return _emit_subtree(TextSink(), node).result()[1]
 
-    def walk(n: DOMNode) -> None:
-        sink.handle_starttag(n.tag, n.attrs)
-        if n._text:
-            sink.handle_data(n._text)
-        for child in n.children:
-            walk(child)
-        sink.handle_endtag(n.tag)
 
-    sink = TextSink()
-    walk(node)
-    return sink.result()[1]
+def render_text(node: DOMNode) -> str:
+    """The visible text of one subtree, emitted by the same sink as markdown."""
+    return _emit_subtree(TextSink(), node).result()[0]

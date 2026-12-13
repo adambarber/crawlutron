@@ -1,0 +1,36 @@
+"""The selection knobs are admitted at the wire, not refused as unknown policy keys.
+
+Ground truth: the crawl is admitted by the live policy model, so a regression that
+drops ``css_selector``/``xpath`` from the schema reads as a 422 refusal, not a 200.
+"""
+
+from __future__ import annotations
+
+from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
+from tests.api._asgi_base import _AsgiEndpointTests
+
+
+class TestSelectionAdmission(_AsgiEndpointTests):
+    """A css/xpath request is admitted before any crawl runs."""
+
+    async def test_a_css_selector_request_is_admitted(self):
+        """Kills: a policy model that forbids the selector knob (422 instead of a crawl)."""
+        response = await self.client.post(
+            "/v1/crawl",
+            json={
+                "url": f"{self.base}/",
+                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], "css_selector": "main"},
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    async def test_an_xpath_request_is_admitted(self):
+        """Kills: an xpath knob the schema never declares (unknown key, 422)."""
+        response = await self.client.post(
+            "/v1/crawl",
+            json={
+                "url": f"{self.base}/",
+                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], "xpath": "//main"},
+            },
+        )
+        assert response.status_code == 200, response.text

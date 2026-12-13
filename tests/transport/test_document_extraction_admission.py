@@ -133,7 +133,12 @@ async def test_every_failed_extraction_returns_its_admission_slot(monkeypatch):
     parse_calls: list[bytes] = []
 
     def extractor(
-        body: bytes, content_type: str, *, url: str | None = None, limits: object = None
+        body: bytes,
+        content_type: str,
+        *,
+        url: str | None = None,
+        limits: object = None,
+        selectors: object | None = None,
     ) -> Extraction:
         parse_calls.append(body)
         if len(parse_calls) <= capacity:

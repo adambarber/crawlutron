@@ -52,7 +52,12 @@ def _hold_held_bodies(release: threading.Event) -> Callable[..., Extraction]:
     """A parse that parks the held body's worker and answers any other body at once."""
 
     def parse(
-        payload: bytes, content_type: str, *, url: str | None = None, limits: object | None = None
+        payload: bytes,
+        content_type: str,
+        *,
+        url: str | None = None,
+        limits: object | None = None,
+        selectors: object | None = None,
     ) -> Extraction:
         if payload == _HELD:
             assert release.wait(STUB_CEILING_SECONDS), "a held parse was never released by the test"

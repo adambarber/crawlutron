@@ -47,7 +47,14 @@ def test_extract_sync_hands_the_engine_caps_to_the_document_pool(monkeypatch):
     """
     seen: list[tuple[str, object]] = []
 
-    def parse(body: bytes, content_type: str, *, url: str | None = None, limits: object = None) -> Extraction:
+    def parse(
+        body: bytes,
+        content_type: str,
+        *,
+        url: str | None = None,
+        limits: object = None,
+        selectors: object | None = None,
+    ) -> Extraction:
         seen.append((threading.current_thread().name, limits))
         return Extraction(text="kept")
 

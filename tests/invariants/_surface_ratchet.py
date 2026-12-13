@@ -140,6 +140,12 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/office.py": (1, 1),
     "packages/extract/src/crawlutron_extract/_extract.py": (2, 1),
     "packages/extract/src/crawlutron_extract/charset.py": (1, 1),
+    # #2223: one `Selectors` carrier plus the four selection flags; the pair is one
+    # contract, so callers hand it over as a value rather than two parameters.
+    "packages/extract/src/crawlutron_extract/selection.py": (6, 2),
+    # #2223: the per-format builders split off ``_extract`` at the 500-line ceiling, so
+    # each is a public helper on this module rather than a private weld across modules.
+    "packages/extract/src/crawlutron_extract/formats.py": (10, 10),
     # #1697: css_select.py and xpath_select.py consume these tokenizer helpers
     # across a module boundary, so they are public doors named in __all__.
     "packages/extract/src/crawlutron_extract/_select_common.py": (11, 11),
