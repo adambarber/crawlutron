@@ -113,9 +113,6 @@ def _run(args: argparse.Namespace) -> int:
         print(f"jscpd {args.profile}: analyzed only {sources} sources", file=sys.stderr)
         return 1
 
-    for glob, (reason, _minimum) in IGNORE_RULES.items():
-        print(f"jscpd {args.profile}: declared exemption {glob} -- {reason}")
-
     duplicated_lines = int(statistics["duplicatedLines"])
     total_lines = int(statistics.get("lines", 0))
     percentage = 100 * duplicated_lines / total_lines if total_lines else 0.0
@@ -139,14 +136,17 @@ def _run(args: argparse.Namespace) -> int:
         )
         return 1
 
-    # Scope is proved only on a run that could otherwise pass: a red for duplicates
-    # already refuses the clean, and the census costs a scan per declared row.
+    # Scope is proved only on a run that could otherwise pass; the rows print after
+    # the proof, so a red run never announces scope it did not check.
     census, measured = resolver.scope_census(floor, args.profile, sources)
     try:
         resolver.require_declared_scope(sources, census, measured)
     except ValueError as refusal:
         print(f"jscpd {args.profile}: {refusal}", file=sys.stderr)
         return 1
+
+    for glob, (reason, _minimum) in IGNORE_RULES.items():
+        print(f"jscpd {args.profile}: declared exemption {glob} -- {reason}")
 
     print(
         f"jscpd {args.profile}: 0 pairs at {floor[0]} lines/{floor[1]} tokens, "

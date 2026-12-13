@@ -259,17 +259,19 @@ _WILDCARDS = frozenset("*?[]")
 
 
 def _refuse_unmatchable(pattern: str, allowed: str, justification: str) -> None:
-    """Refuse the row shapes that mean nothing: an empty substring, a pattern with no
-    literal segment, an empty justification."""
+    """Refuse the row shapes that exempt nothing or everything: an empty substring, a
+    whole-file sentinel spelled with padding or carrying a NUL, a pattern with no
+    literal segment, an empty justification, and a pattern that names no path.
+    """
     if allowed != WHOLE_FILE and not allowed.strip():
         raise ValueError(
             f"exemption row for {pattern!r} has an empty allowed substring, which matches "
             f"every value; spell it WHOLE_FILE to exempt the whole file on purpose"
         )
-    if allowed != WHOLE_FILE and WHOLE_FILE in allowed:
+    if allowed != WHOLE_FILE and "\x00" in allowed:
         raise ValueError(
-            f"exemption row for {pattern!r} spells the whole-file sentinel with extra "
-            f"characters around it, so it exempts nothing; spell it exactly WHOLE_FILE"
+            f"exemption row for {pattern!r} carries a NUL in its match value, which no source "
+            f"line can contain, so it exempts nothing; spell WHOLE_FILE exactly or name a value"
         )
     if not pattern.strip():
         raise ValueError(

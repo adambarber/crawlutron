@@ -150,7 +150,7 @@ def test_a_source_no_row_declares_is_refused_by_the_gate(monkeypatch, capsys) ->
     _stub_report(monkeypatch, [], sources=200, extra=7)
 
     assert gate._run(_args()) == 1
-    assert "7 source(s) are hidden by no declared row" in capsys.readouterr().err
+    assert "7 source(s) are hidden by no single declared row" in capsys.readouterr().err
 
 
 def test_a_green_run_prints_every_declared_exemption(monkeypatch, capsys) -> None:
@@ -207,8 +207,9 @@ def test_a_leaning_row_is_named_with_its_own_counts() -> None:
 
 
 def test_a_hidden_source_no_row_declares_is_refused() -> None:
-    """Unattributed hiding is the same lie as an undeclared row: name the count."""
-    with pytest.raises(ValueError, match="7 source\\(s\\) are hidden by no declared row"):
+    """The positive residue names its two real causes: an undeclared glob, or two rows
+    covering one region so each reveals only what the other still hides."""
+    with pytest.raises(ValueError, match="7 source\\(s\\) are hidden by no single declared row"):
         res.require_declared_scope(100, 100 + _pin_total() + 7, _measured(""))
 
 
@@ -242,11 +243,20 @@ def test_an_unpinned_row_that_hides_source_is_named() -> None:
     assert repr(unpinned) in str(exc.value)
 
 
-def test_a_double_counted_row_is_refused() -> None:
-    """Kills the positive-only mutant: overlapping rows make the parts exceed the whole,
-    and a one-sided guard swallows that negative residue as if the rows were honest."""
-    with pytest.raises(ValueError, match="two rows overlap"):
+def test_a_disagreeing_verdict_scan_is_refused() -> None:
+    """Kills the positive-only mutant: per-row counts are disjoint marginals, so a part
+    larger than the whole means the verdict and census scans disagree about the tree, and
+    a one-sided guard would read that disagreement as honesty."""
+    with pytest.raises(ValueError, match="the two scans disagree"):
         res.require_declared_scope(110, 100 + _pin_total(), _measured(""))
+
+
+def test_a_foreign_glob_measured_at_zero_is_named_not_crashed() -> None:
+    """Kills the membership-mutant: a measured key with no table row is refused by name
+    even when it claims to hide nothing, so a renamed glob cannot traceback mid-run."""
+    swept = {**_measured(""), "apps/**": 0}
+    with pytest.raises(ValueError, match="has no row in IGNORE_RULES"):
+        res.require_declared_scope(100, 100 + _pin_total(), swept)
 
 
 @pytest.mark.parametrize(
@@ -385,6 +395,10 @@ def test_the_scope_census_runs_one_scan_per_declared_row(monkeypatch) -> None:
         f"unpinned row dropped at once (no baseline pass: the gate's own verdict count is it): {seen}"
     )
     assert sum(1 for keep in seen if not keep) == 1, "the ignore-free census is one scan"
+    unpinned = {glob for glob in res.IGNORE_RULES if glob not in rows}
+    pinned_only = set(gate.SANCTIONED_IGNORE_GLOBS) - unpinned
+    combined = [keep for keep in seen if keep == pinned_only]
+    assert len(combined) == 1, f"exactly one scan applies the pinned rows alone: {seen}"
     assert sorted(sum(1 for keep in seen if keep and glob not in keep) for glob in rows) == [1] * len(rows), (
         "every row is dropped by exactly one per-row scan, so its count is its own"
     )

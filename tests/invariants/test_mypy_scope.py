@@ -45,9 +45,12 @@ def _mypy_path_terms() -> tuple[str, ...]:
     return tuple(term.strip() for term in parser["mypy"]["mypy_path"].split(":"))
 
 
-#: The top-level module names mypy checks: its ``files`` scope plus ``mypy_path`` roots,
-#: so the flat/per-package test homes and ``scripts`` sit inside the census.
-_FIRST_PARTY = checked_module_tops((*_declared_scope_terms(), *_mypy_path_terms()), REPO_ROOT)
+#: mypy's checked module names: ``files`` terms plus ``mypy_path`` roots, with empty
+#: terms filtered as the planted-source door does, so a stray comma reds a scope test.
+_FIRST_PARTY = checked_module_tops(
+    tuple(term for term in (*_declared_scope_terms(), *_mypy_path_terms()) if term),
+    REPO_ROOT,
+)
 
 
 def _test_terms() -> tuple[str, ...]:
@@ -318,13 +321,18 @@ def test_the_checked_scope_includes_every_config_declared_tree() -> None:
     assert expected <= _FIRST_PARTY, f"mypy's checked scope lost {sorted(expected - _FIRST_PARTY)}"
 
 
-def test_a_scope_term_that_names_no_python_file_is_refused() -> None:
-    """Kills the silent-empty-term mutant: a glob or empty term contributes zero tops, so
-    the guard would read agreement from a scope it never derived."""
+def test_a_scope_term_that_names_no_python_file_is_refused(tmp_path) -> None:
+    """Kills the silent-empty-term mutant: a glob or a term naming a tree with no python
+    file contributes zero tops, so the guard would read agreement from a scope it never
+    derived. The empty term is built here, so tree growth cannot un-kill the row."""
     with pytest.raises(ValueError, match="is not a repo-relative directory or file"):
         checked_module_tops(("tests/**/*.py",), REPO_ROOT)
+    (tmp_path / "no_python_here").mkdir()
+    (tmp_path / "no_python_here" / "notes.md").write_text("text\n")
     with pytest.raises(ValueError, match="names no tracked python file"):
-        checked_module_tops(("docs",), REPO_ROOT)
+        checked_module_tops(("no_python_here",), tmp_path)
+    with pytest.raises(ValueError, match="is empty"):
+        checked_module_tops(("",), REPO_ROOT)
 
 
 def test_planted_test_and_script_sections_are_refused() -> None:
@@ -365,5 +373,8 @@ def test_a_planted_first_party_section_is_the_input_that_reds_the_guard() -> Non
         "[mypy-safe_url.*]\nignore_missing_imports = True\n"
     )
     assert _first_party_sections(planted) == ("mypy-safe_url.*",)
-    foreign = "[mypy-yoyo.*]\nignore_missing_imports = True\n"
+    foreign = (
+        "[mypy]\nfiles = packages/core/src/crawlutron, packages/safe-url/src/safe_url\n\n"
+        "[mypy-yoyo.*]\nignore_missing_imports = True\n"
+    )
     assert _first_party_sections(foreign) == (), "a genuine third-party carve-out must stay admitted"

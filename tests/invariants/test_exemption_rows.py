@@ -35,10 +35,10 @@ def test_an_empty_pattern_is_refused_by_its_own_door() -> None:
 
 
 def test_a_padded_whole_file_sentinel_is_refused() -> None:
-    """Kills the silent-no-op mutant: a sentinel with characters around it compares
-    unequal to WHOLE_FILE and matches no value, so the row would exempt nothing."""
+    """Kills the silent-no-op mutant: a NUL-bearing value compares unequal to WHOLE_FILE
+    and matches no source line, so the row would exempt nothing while reading as whole-file."""
     rows = (("tests/one.py", f" {WHOLE_FILE}", "the whole file"),)
-    with pytest.raises(ValueError, match="spells the whole-file sentinel"):
+    with pytest.raises(ValueError, match="carries a NUL in its match value"):
         is_exempt("tests/one.py", "any value at all", rows)
 
 

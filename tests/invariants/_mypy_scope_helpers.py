@@ -44,8 +44,9 @@ def _jsonc_load_source(source: str) -> dict[str, object]:
 #: ``[mypy]`` lifts it over the WHOLE scope. Residual: ``disable_error_code`` by code.
 WAIVER_KEYS = ("ignore_missing_imports", "ignore_errors", "follow_imports")
 
-#: The keys whose waiving value is the boolean ``True``.
-_BOOL_WAIVERS = frozenset(("ignore_missing_imports", "ignore_errors"))
+#: The keys whose waiving value is the boolean ``True``, derived so the two lists
+#: cannot drift: a new key lands on the string side only by naming its own predicate.
+_BOOL_WAIVERS = frozenset(WAIVER_KEYS) - {"follow_imports"}
 
 
 def _waives(section: configparser.SectionProxy, key: str) -> bool:
@@ -105,7 +106,12 @@ def checked_module_tops(terms: Iterable[str], root: pathlib.Path) -> frozenset[s
     tracked = discovered_files(root, "**/*.py")
     tops: set[str] = set()
     for term in terms:
-        if not term or any(char in term for char in "*?[") or term.startswith("/"):
+        if not term:
+            raise ValueError(
+                f"mypy scope term {term!r} is empty: an empty term contributes no checked "
+                f"module and silently narrows the guard"
+            )
+        if any(char in term for char in "*?[") or term.startswith("/"):
             raise ValueError(
                 f"mypy scope term {term!r} is not a repo-relative directory or file: a glob or "
                 f"absolute term would contribute no checked module and silently narrow the guard"

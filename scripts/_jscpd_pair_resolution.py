@@ -249,13 +249,15 @@ def require_declared_scope(
     unattributed = census_sources - verdict_sources - attributed
     if unattributed > 0:
         raise ValueError(
-            f"{unattributed} source(s) are hidden by no declared row: the ignore list "
-            f"suppresses more than its rows account for, so this gate's scope is not what it claims"
+            f"{unattributed} source(s) are hidden by no single declared row: a glob outside the "
+            f"table hides them, or two rows cover one region so each reveals only what the other "
+            f"still hides, and this gate's scope is not what it claims"
         )
     if unattributed < 0:
         raise ValueError(
-            f"the declared rows account for {-unattributed} more source(s) than the tree hides: "
-            f"two rows overlap, so their counts double-count one region and neither is trustworthy"
+            f"the verdict scan counted {-unattributed} fewer source(s) than the census scans "
+            f"with every sanctioned glob applied: per-row counts are disjoint, so the two scans "
+            f"disagree about the tree and neither is trustworthy"
         )
     for glob, reason, minimum in declared_hiding_rules():
         hides = measured[glob]
@@ -267,12 +269,12 @@ def require_declared_scope(
             f"claims, so it is stale scope, not an exemption"
         )
     for glob, hides in measured.items():
-        if glob in pinned or hides <= 0:
-            continue
         if glob not in IGNORE_RULES:
             raise ValueError(
                 f"measured exemption {glob!r} has no row in IGNORE_RULES, so its reason is unreadable"
             )
+        if glob in pinned or hides <= 0:
+            continue
         reason, minimum = IGNORE_RULES[glob]
         raise ValueError(
             f"declared exemption {glob!r} hides {hides} source(s) while pinning a minimum of "
@@ -303,15 +305,15 @@ def _unpinned_rows(pinned: Collection[str]) -> tuple[str, ...]:
 def scope_census(floor: tuple[int, int], profile: str, baseline: int) -> tuple[int, dict[str, int]]:
     """The ignore-free source count and what each row hides.
 
-    A residue sends the sweep on to the unpinned rows, so the refusal names the row
-    that really hides the source instead of claiming no row does.
+    One bulk scan decides whether any unpinned row hides source; only then are those
+    rows swept one at a time, so a refusal can name the row that really does it.
     """
     census = _census_sources(floor, profile, [])
     pinned = tuple(glob for glob, _reason, _minimum in declared_hiding_rules())
     measured = measure_declared_scope(floor, profile, baseline, pinned)
     unpinned = _unpinned_rows(pinned)
-    #: One scan measures every unpinned row at once: per-row counts overlap, so their
-    #: sum is not the residue and can hide a pin-0 row that does hide source.
+    #: The bulk scan answers for the unpinned set as a whole: per-row counts are disjoint
+    #: marginals, so a zero here proves no unpinned row hides source and the sweep can skip.
     without_unpinned = _census_sources(
         floor, profile, [kept for kept in SANCTIONED_IGNORE_GLOBS if kept not in unpinned]
     )
