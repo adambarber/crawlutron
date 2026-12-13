@@ -81,12 +81,14 @@ jobs:
         run: python3 -m scripts.release.attestation_bundle
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Log in to the registries
-        # The signer reads the config this writes; it never asks for a token, so a
-        # runner that is already logged in needs nothing passed to it.
+        # The signer reads the config this step writes and never asks for a token;
+        # the identity below is what this step itself needs to authenticate.
         env:
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: python3 -m scripts.release.image --login-only
       - name: Sign the image digests keyless
         env:

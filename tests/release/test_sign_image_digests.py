@@ -47,6 +47,14 @@ def _logged_in(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str = "ghc
     monkeypatch.setenv("DOCKER_CONFIG", str(config))
 
 
+def _config_document(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, document: dict[str, object]) -> None:
+    """Stage exactly the docker config document a row is about."""
+    config = tmp_path / "docker"
+    config.mkdir(exist_ok=True)
+    (config / "config.json").write_text(json.dumps(document))
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+
+
 def test_the_root_tag_names_the_image_the_release_published() -> None:
     """A root release publishes one image per version; the tag is the version."""
     module = load_script("sign_image_digests")
@@ -203,6 +211,36 @@ def test_an_unreadable_index_entry_refuses_rather_than_skipping_it(document: str
     module = load_script("sign_image_digests")
     with pytest.raises(ValueError, match="must name a digest"):
         module._platform_digests(document)
+
+
+def test_docker_hub_logins_are_stored_under_their_legacy_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills the literal-host mutant: Docker Hub never keys auths as "docker.io"."""
+    module = load_script("sign_image_digests")
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
+    monkeypatch.setattr(module, "_run", FakeRun())
+    _config_document(
+        monkeypatch,
+        tmp_path,
+        {"auths": {"https://index.docker.io/v1/": {"auth": "stub"}}},
+    )
+    monkeypatch.setenv("IMAGE", "docker.io/adambarber/crawlutron:0.6.2")
+
+    assert module.main() == 0
+
+
+def test_a_credential_store_is_a_credential(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills the auths-only mutant: a credsStore runner has no auths row at all."""
+    module = load_script("sign_image_digests")
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
+    monkeypatch.setattr(module, "_run", FakeRun())
+    _config_document(monkeypatch, tmp_path, {"credsStore": "osxkeychain", "auths": {}})
+    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+
+    assert module.main() == 0
 
 
 def test_a_malformed_index_reaches_the_typed_exit_not_a_traceback(

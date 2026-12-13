@@ -20,8 +20,23 @@ _ROOT_TAG_PREFIX = "crawlutron-v"
 _DIGEST_PREFIX = "sha256:"
 
 
+#: The config keys docker itself reads as "this host has a credential".
+_CREDENTIAL_KEYS = ("auths", "credHelpers")
+
+#: Docker Hub's config key, whose auths row is never named "docker.io".
+_HUB_ALIASES = frozenset({"docker.io", "index.docker.io"})
+_HUB_CONFIG_KEY = "https://index.docker.io/v1/"
+
+
+def _named_hosts(host: str) -> tuple[str, ...]:
+    """The config keys that can name this registry's credential."""
+    if host in _HUB_ALIASES:
+        return (host, _HUB_CONFIG_KEY)
+    return (host,)
+
+
 def _require_registry_config(host: str) -> bool:
-    """Whether the docker config names a credential for that registry.
+    """Whether the docker config holds a credential for that registry.
 
     The workflow's login step writes this file; a signer that demanded a token
     instead would fail on any runner that was already logged in.
@@ -33,9 +48,13 @@ def _require_registry_config(host: str) -> bool:
         document = json.loads(read_file_text(config))
     except (OSError, ValueError):
         document = {}
-    auths = document.get("auths", {}) if isinstance(document, dict) else {}
-    if isinstance(auths, dict) and host in auths:
+    settings = document if isinstance(document, dict) else {}
+    if settings.get("credsStore"):
         return True
+    for key in _CREDENTIAL_KEYS:
+        entries = settings.get(key)
+        if isinstance(entries, dict) and any(name in entries for name in _named_hosts(host)):
+            return True
     print(f"no docker config for {host} in {config}: run the login step first", file=sys.stderr)
     return False
 
