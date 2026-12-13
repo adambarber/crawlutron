@@ -1,7 +1,7 @@
-"""The scope's shutdown doors are bounded: one stuck task names its refusal.
+"""The scope's shutdown doors are bounded, and a refused exit keeps the lease.
 
-Issue #1644: ``__aexit__`` awaited every registered task with no bound; one
-stuck sweep tick then hung the whole shutdown unwind.
+Issue #1644: ``__aexit__`` awaited every task with no bound. Issue #1988: a refused
+exit still returned the lease under the stuck task, and a failure left no record.
 """
 
 from __future__ import annotations
@@ -47,6 +47,11 @@ def _process(grace: Grace | None = None) -> TaskScope:
     )
 
 
+async def _fails_at_once() -> None:
+    """A task that dies before the exit door ever waits for it."""
+    raise ValueError("work failed before the exit door")
+
+
 async def _kill(task: asyncio.Task[object]) -> None:
     """Force one stuck task down so a red assertion never leaks it into the suite."""
     task.cancel()
@@ -70,7 +75,8 @@ async def test_the_exit_door_refuses_by_name_instead_of_waiting_forever():
         await _kill(handle.task)
 
 
-async def test_the_lease_is_released_before_the_exit_door_refuses():
+async def test_the_lease_is_held_while_a_stuck_task_outlives_the_exit_door():
+    """Kills mutant: releasing the granted lease in the exit door's finally."""
     gate, _ = build_gate()
     cm, granted = await _live(gate, _GENERAL_ONE)
     scope = TaskScope(
@@ -84,12 +90,66 @@ async def test_the_lease_is_released_before_the_exit_door_refuses():
         await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
         with pytest.raises(ScopeRefused):
             await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
-        assert granted.lease.release() is False, (
-            "the exit door must release the lease even when it refuses a stuck task"
+        assert granted.lease.release() is True, (
+            "the refused exit returned a reservation its stuck task still owns"
         )
     finally:
         await _kill(handle.task)
         await _finish(cm)
+
+
+async def test_a_refused_exit_advances_no_gate_progress_either_way():
+    """Kills mutant: releasing with ``work_completed`` left at its default True."""
+    gate, handles = build_gate()
+    cm, granted = await _live(gate, _GENERAL_ONE)
+    scope = TaskScope(
+        granted=granted,
+        registry=NamedRegistry("ratelimit:anon:ip-address", Count(2), Duration(0.25)),
+        grace=Grace(0.01),
+    )
+    started = asyncio.Event()
+    handle = await scope.spawn(lambda: _ignores_first_cancel(started))
+    before = gate.progress().last_advance.value
+    try:
+        await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
+        handles.now += 5.0
+        with pytest.raises(ScopeRefused):
+            await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+        assert gate.progress().last_advance.value == before, "a refusal advanced the gate's progress"
+    finally:
+        await _kill(handle.task)
+        await _finish(cm)
+    assert gate.progress().last_advance.value == before, "the late release advanced the gate's progress"
+    assert granted.lease.release() is False, "the completion returned the lease, not the test"
+    assert scope.registry.active.value == 0, "the outliving task's completion returns its slot"
+
+
+async def test_a_finished_task_failure_reaches_the_scope_observer():
+    """Kills mutant: reading the finished task's exception and dropping it."""
+    recorded: list[BaseException] = []
+    scope = TaskScope.process(
+        registry=NamedRegistry("process:fail", Count(2), Duration(0.25)),
+        grace=Grace(0.1),
+        observer=recorded.append,
+    )
+    handle = await scope.spawn(_fails_at_once)
+    await asyncio.wait({handle.task}, timeout=HANG_GUARD_SECONDS)
+    assert handle.task.done(), "the failing task never finished"
+    await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+    await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+    assert len(recorded) == 1, "a failed task is recorded exactly once"
+    assert type(recorded[0]) is ValueError, recorded[0]
+    assert scope.registry.active.value == 0
+
+
+async def test_without_an_observer_a_failed_task_is_left_to_asyncio():
+    """Kills mutant: raising a finished task's failure out of the exit door when no observer is set."""
+    scope = _process()
+    handle = await scope.spawn(_fails_at_once)
+    await asyncio.wait({handle.task}, timeout=HANG_GUARD_SECONDS)
+    await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+    assert scope.registry.active.value == 0
+    assert handle.task.exception() is not None, "the failure itself is still readable"
 
 
 async def test_the_exit_door_still_joins_a_task_that_finishes_inside_grace():

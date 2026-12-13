@@ -1,7 +1,7 @@
 """Pure task-lifetime door: spawn registers real asyncio tasks under a live lease.
 
-Stop cancels and awaits a handle, releasing its admission only when the task is done.
-Scope exit stops all registered tasks and waits for them before releasing the lease.
+Stop and scope exit return a slot and the lease only when the task is actually done;
+a task that outlives the grace window keeps both until its own completion returns them.
 """
 
 from __future__ import annotations
@@ -110,25 +110,54 @@ class NamedRegistry:
 class TaskScope:
     """Two verbs over a lease or a process marker: spawn registers, stop closes.
 
-    A slot is released ONLY when the task is actually done. On timeout, the handle
-    stays registered and the slot is held until the task completes.
+    A slot AND the lease are released only when every admitted task is actually done;
+    on timeout the handle stays registered and its completion returns both.
     """
 
-    __slots__ = ("_granted", "_registry", "_grace", "_handles", "_stopped", "_released", "_counter")
+    __slots__ = (
+        "_granted",
+        "_registry",
+        "_grace",
+        "_handles",
+        "_stopped",
+        "_released",
+        "_counter",
+        "_observer",
+        "_exited",
+        "_lease_released",
+        "_lease_work_completed",
+    )
 
-    def __init__(self, *, granted: Granted | None, registry: NamedRegistry, grace: Grace) -> None:
+    def __init__(
+        self,
+        *,
+        granted: Granted | None,
+        registry: NamedRegistry,
+        grace: Grace,
+        observer: Callable[[BaseException], None] | None = None,
+    ) -> None:
         self._granted = granted
         self._registry = registry
         self._grace = grace
+        self._observer = observer
         self._handles: dict[str, Handle] = {}
         self._stopped: set[str] = set()
         self._released: set[str] = set()
         self._counter = 0
+        self._exited = False
+        self._lease_released = False
+        self._lease_work_completed = True
 
     @classmethod
-    def process(cls, *, registry: NamedRegistry, grace: Grace) -> TaskScope:
+    def process(
+        cls,
+        *,
+        registry: NamedRegistry,
+        grace: Grace,
+        observer: Callable[[BaseException], None] | None = None,
+    ) -> TaskScope:
         """Build a lease-free scope for long-lived process work."""
-        return cls(granted=None, registry=registry, grace=grace)
+        return cls(granted=None, registry=registry, grace=grace, observer=observer)
 
     @property
     def registry(self) -> NamedRegistry:
@@ -155,21 +184,38 @@ class TaskScope:
             retry_after=self._registry.retry_after,
         )
 
-    def _release_handle(self, handle_id: str) -> None:
-        """Release the registry slot for a completed handle exactly once."""
-        if handle_id in self._released:
+    def _release_handle(self, handle: Handle) -> None:
+        """Release a completed handle's slot and report its failure, exactly once."""
+        if handle.id in self._released:
             return
-        self._released.add(handle_id)
-        if handle_id in self._handles:
-            del self._handles[handle_id]
-        self._stopped.add(handle_id)
+        self._released.add(handle.id)
+        self._handles.pop(handle.id, None)
+        self._stopped.add(handle.id)
         self._registry.release()
+        self._report_failure(handle)
+        if self._exited and self._registry.active.value == 0:
+            self._release_lease_once(work_completed=self._lease_work_completed)
+
+    def _release_lease_once(self, *, work_completed: bool) -> None:
+        """Return the scope's lease exactly once: the exit door or the last task owns it."""
+        if self._granted is None or self._lease_released:
+            return
+        self._lease_released = True
+        self._granted.lease.release(work_completed=work_completed)
+
+    def _report_failure(self, handle: Handle) -> None:
+        """Hand a finished task's exception to the observer; an unobserved one stays asyncio's."""
+        if self._observer is None or not handle.task.done() or handle.task.cancelled():
+            return
+        error = handle.task.exception()
+        if error is not None:
+            self._observer(error)
 
     def _schedule_release_on_done(self, handle: Handle) -> None:
         """Attach a done callback that releases the slot exactly once when the task finishes."""
 
         def _on_done(_task: asyncio.Task[Any]) -> None:
-            self._release_handle(handle.id)
+            self._release_handle(handle)
 
         handle.task.add_done_callback(_on_done)
 
@@ -197,7 +243,7 @@ class TaskScope:
         if not self._claim(handle):
             return
         if handle.task.done():
-            self._release_handle(handle.id)
+            self._release_handle(handle)
         else:
             handle.task.cancel()
             self._schedule_release_on_done(handle)
@@ -226,7 +272,7 @@ class TaskScope:
             )
         # Task completed within grace: claim and release via door (idempotent)
         if self._claim(handle):
-            self._release_handle(handle.id)
+            self._release_handle(handle)
         with contextlib.suppress(Exception, asyncio.CancelledError):
             handle.task.result()
 
@@ -255,7 +301,7 @@ class TaskScope:
             return False
         # Release via the idempotent door
         if self._claim(handle):
-            self._release_handle(handle.id)
+            self._release_handle(handle)
         return True
 
     async def __aenter__(self) -> TaskScope:
@@ -264,10 +310,11 @@ class TaskScope:
     async def __aexit__(self, *_exc: object) -> None:
         """Stop every registered task within the scope's grace, then release the lease.
 
-        One task that will not finish cannot hang exit: the first stuck handle is
-        named by a RESOURCE_PRESSURE refusal after every sibling was stopped.
+        One stuck task cannot hang exit: it is named by a RESOURCE_PRESSURE refusal
+        after every sibling was stopped, and it keeps the lease until it finishes.
         """
         refused: ScopeRefused | None = None
+        self._exited = True
         try:
             for handle in list(self._handles.values()):
                 if await self._wait_handle(handle, self._grace):
@@ -279,7 +326,9 @@ class TaskScope:
                         retry_after=Duration(self._grace.value),
                     )
         finally:
-            if self._granted is not None:
-                self._granted.lease.release()
+            # A refused exit advanced no work, so it must not mask a stall.
+            self._lease_work_completed = refused is None
+            if self._registry.active.value == 0:
+                self._release_lease_once(work_completed=self._lease_work_completed)
         if refused is not None:
             raise refused
