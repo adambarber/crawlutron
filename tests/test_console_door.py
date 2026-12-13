@@ -367,7 +367,7 @@ def test_a_credential_dense_text_is_read_a_bounded_number_of_times():
     """Masks on every row still cost ~2 reads per character, so nothing re-scans them.
 
     Killer mutant: recomputing the authority span from index 0 for each '@' with masks
-    present, which measures ~200 probe calls per character here and reds the 3x bound.
+    present, which measures 9.4 -> 71.6 probe calls per character here, not ~2.
     """
     bounds = {length: _dense_probe_counts(length) for length in (300, 600, 1200, 2400)}
     assert all(calls and total for calls, total in bounds.values()), bounds
@@ -375,44 +375,77 @@ def test_a_credential_dense_text_is_read_a_bounded_number_of_times():
     assert not over_budget, over_budget
 
 
-#: The per-match rebuild this row forbids, kept as the row's own decoy: it is the exact
-#: shape that leaves every output identical while copying the whole line once per mask.
-_PER_MATCH_REBUILD = """\
-def masked_text(text):
+#: The per-match rebuild this row forbids, in every spelling an f-string detector misses:
+#: concatenation, ``+=``, and a ``"".join`` over a list both leave the output identical.
+_REBUILD_SPELLINGS = """\
+def f_string(text, ops):
     masked = text
-    shift = 0
     for start, at in ops:
-        masked = f"{masked[: start + shift]}{redacted_marker()}@{masked[at + 1 + shift :]}"
-        shift += len(redacted_marker()) - (at - start)
+        masked = f"{masked[:start]}{MARK}@{masked[at + 1:]}"
+    return masked
+
+
+def concatenation(text, ops):
+    masked = text
+    for start, at in ops:
+        masked = masked[:start] + MARK + "@" + masked[at + 1:]
+    return masked
+
+
+def augmented(text, ops):
+    masked = text
+    for start, at in ops:
+        masked += masked[at + 1:]
+    return masked
+
+
+def joined(text, ops):
+    masked = text
+    for start, at in ops:
+        masked = "".join([masked[:start], MARK, "@", masked[at + 1:]])
     return masked
 """
 
 
 def _per_match_rebuilds(source: str) -> list[int]:
-    """The distinct line numbers where a loop assigns a name from an f-string slicing it."""
+    """The distinct line numbers where a loop assigns a name from a slice of that same name."""
+    tree = ast.parse(source)
+    statements = [
+        node
+        for loop in ast.walk(tree)
+        if isinstance(loop, (ast.For, ast.While))
+        for node in ast.walk(loop)
+        if isinstance(node, (ast.Assign, ast.AugAssign))
+    ]
     offences: set[int] = set()
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, (ast.For, ast.While)):
+    for node in statements:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        assigned = {target.id for target in targets if isinstance(target, ast.Name)}
+        if not assigned:
             continue
-        for inner in ast.walk(node):
-            if not isinstance(inner, ast.Assign) or not isinstance(inner.value, ast.JoinedStr):
-                continue
-            assigned = {target.id for target in inner.targets if isinstance(target, ast.Name)}
-            for piece in inner.value.values:
-                if not isinstance(piece, ast.FormattedValue):
-                    continue
-                for sub in ast.walk(piece.value):
-                    if isinstance(sub, ast.Subscript) and isinstance(sub.value, ast.Name):
-                        if sub.value.id in assigned:
-                            offences.add(inner.lineno)
+        for part in ast.walk(node.value):
+            if isinstance(part, ast.Subscript) and isinstance(part.value, ast.Name):
+                if part.value.id in assigned:
+                    offences.add(node.lineno)
     return sorted(offences)
+
+
+def _mask_shape(source: str) -> tuple[int, int]:
+    """``(masked_text definitions, loops inside it)`` so a moved or emptied mask cannot pass."""
+    defs = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef) and node.name == "masked_text"
+    ]
+    loops = [node for body in defs for node in ast.walk(body) if isinstance(node, ast.For)]
+    return len(defs), len(loops)
 
 
 def test_the_mask_never_rebuilds_the_whole_line_per_match():
     """The emitting phase appends slices to one list and joins once, never recopies per mask.
 
-    Killer mutant: the emitting phase as a per-mask f-string over the name it assigns (the
-    decoy), which leaves every output identical while copying the line once per credential.
+    Killer mutants: the four rebuild spellings in ``_REBUILD_SPELLINGS`` (f-string, plus,
+    ``+=``, ``"".join``); each masks identically while copying the line per credential.
     """
     live = next(
         iter(
@@ -421,5 +454,7 @@ def test_the_mask_never_rebuilds_the_whole_line_per_match():
             ).values()
         )
     )
+    definitions, loops = _mask_shape(live)
+    assert definitions == 1 and loops, "the mask moved out of console.py, or lost its loop"
     assert _per_match_rebuilds(live) == []
-    assert _per_match_rebuilds(_PER_MATCH_REBUILD) == [5], _PER_MATCH_REBUILD
+    assert _per_match_rebuilds(_REBUILD_SPELLINGS) == [4, 11, 18, 25], _REBUILD_SPELLINGS
