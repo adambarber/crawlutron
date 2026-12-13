@@ -186,3 +186,79 @@ async def test_a_stop_cancelled_mid_wait_still_releases_the_slot_on_completion()
         await asyncio.wait_for(stopper, timeout=HANG_GUARD_SECONDS)
     await _kill(handle.task)
     assert scope.registry.active.value == 0, "a stop cancelled mid-wait leaked the registry slot"
+
+
+async def _blocks_until_cancelled(started: asyncio.Event) -> None:
+    """A task that lets the cancellation through instead of catching it."""
+    started.set()
+    await asyncio.Event().wait()
+
+
+async def _fails_on_cancel(started: asyncio.Event) -> None:
+    """A task that answers its cancellation with a real failure."""
+    started.set()
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        raise ValueError("teardown defect") from None
+
+
+async def test_a_refused_handle_does_not_abandon_the_siblings_after_it():
+    """Kills mutant: breaking out of the exit loop at the first handle that refuses."""
+    scope = _process()
+    stuck_started = asyncio.Event()
+    stuck = await scope.spawn(lambda: _ignores_first_cancel(stuck_started))
+    settling_started = asyncio.Event()
+    settling = await scope.spawn(lambda: _finishes_on_cancel(settling_started))
+    try:
+        await asyncio.wait_for(stuck_started.wait(), HANG_GUARD_SECONDS)
+        await asyncio.wait_for(settling_started.wait(), HANG_GUARD_SECONDS)
+        with pytest.raises(ScopeRefused):
+            await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+        assert scope.registry.active.value == 1, "the sibling behind the stuck handle never settled"
+        assert settling.task.done(), "a handle after the refusing one was never waited for"
+    finally:
+        if not settling.task.done():
+            await _kill(settling.task)
+        await _kill(stuck.task)
+
+
+async def test_a_task_cancelled_by_stop_reports_no_failure_to_the_observer():
+    """Kills mutant: dropping the ``cancelled()`` guard, so a cancelled task's result raises."""
+    recorded: list[BaseException] = []
+    leaked: list[dict[str, object]] = []
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: leaked.append(dict(context)))
+    scope = TaskScope.process(
+        registry=NamedRegistry("process:stop", Count(2), Duration(0.25)),
+        grace=Grace(0.5),
+        observer=recorded.append,
+    )
+    started = asyncio.Event()
+    handle = await scope.spawn(lambda: _blocks_until_cancelled(started))
+    try:
+        await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
+        await asyncio.wait_for(scope.stop(handle, Grace(0.5)), HANG_GUARD_SECONDS)
+    finally:
+        loop.set_exception_handler(previous)
+    assert scope.registry.active.value == 0
+    assert recorded == [], recorded
+    assert leaked == [], leaked
+
+
+async def test_a_failure_raised_on_cancel_is_reported_by_the_stop_door():
+    """Kills mutant: reporting a finished task's failure only from the exit door."""
+    recorded: list[BaseException] = []
+    scope = TaskScope.process(
+        registry=NamedRegistry("process:stop-fail", Count(2), Duration(0.25)),
+        grace=Grace(0.5),
+        observer=recorded.append,
+    )
+    started = asyncio.Event()
+    handle = await scope.spawn(lambda: _fails_on_cancel(started))
+    await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
+    await asyncio.wait_for(scope.stop(handle, Grace(0.5)), HANG_GUARD_SECONDS)
+    assert len(recorded) == 1, recorded
+    assert type(recorded[0]) is ValueError, recorded[0]
+    assert scope.registry.active.value == 0
