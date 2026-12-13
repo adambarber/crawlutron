@@ -1513,10 +1513,12 @@ graph LR
     selection --> css_match
     selection --> css_select
     selection --> html_dom
+    selection --> html_pass
     selection --> html_text
     selection --> limits
     selection --> crawlutron_extract_models
     selection --> xpath_eval
+    selection --> xpath_select
     sitemap --> _html_common
     sitemap --> limits
     sitemap --> text_format

@@ -74,8 +74,23 @@ async def test_a_css_selector_request_reaches_the_extractor(recorded):
     assert result.status == "success"
     assert recorded.selections == [(None, None), ("main", None)]
     assert "Selected body" in (result.text or "")
+    assert "Selected body" in (result.markdown or ""), "the narrowed markdown is empty"
     assert "Unselected block" not in (result.text or "")
     assert "Unselected block" not in (result.markdown or "")
+
+
+async def test_both_vocabularies_on_the_wire_are_a_named_conflict(recorded):
+    """Kills: a wire request carrying both selectors reported as a clean match."""
+    result = await crawled_result(
+        "http://example.com/",
+        policy={"css_selector": "main", "xpath": "//main"},
+        http_fetcher=_fetcher(),
+    )
+    assert result.status == "success"
+    assert recorded.selections == [("main", "//main")]
+    # A conflict is a refusal, so the page it claimed to narrow cannot come back whole.
+    assert (result.text or "") == ""
+    assert result.error is None
 
 
 async def test_an_xpath_request_reaches_the_extractor(recorded):

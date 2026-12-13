@@ -17,20 +17,17 @@ from crawlutron_extract.text_format import extract_text_format
 from safe_url import HostPolicy, NormalizedUrl
 
 __all__ = [
-    "apply_text_format",
     "blank_extraction",
     "empty_extraction",
     "html_extraction",
     "office_extraction",
     "pdf_extraction",
     "plain_text_quality",
-    "resolve_quality",
-    "resolve_text_format_quality",
     "text_extraction",
 ]
 
 
-def apply_text_format(
+def _apply_text_format(
     fmt: dict[str, object],
     metadata: dict[str, str],
     flags: list[str],
@@ -58,11 +55,11 @@ def apply_text_format(
     tables = cast(list[list[list[str]]], fmt["tables"])
     truncated = cast(bool, fmt["truncated"])
     flags.extend(cast(list[str], fmt.get("quality_flags", [])))
-    quality = resolve_text_format_quality(cast(str, fmt.get("_quality", "failed")))
+    quality = _resolve_text_format_quality(cast(str, fmt.get("_quality", "failed")))
     return text, markdown, links, frames, forms, tables, truncated, quality
 
 
-def resolve_quality(
+def _resolve_quality(
     *,
     content_type: str,
     text: str,
@@ -104,7 +101,7 @@ def resolve_quality(
     return Quality.MEDIUM
 
 
-def resolve_text_format_quality(quality_str: str) -> Quality:
+def _resolve_text_format_quality(quality_str: str) -> Quality:
     """Map text format quality string to Quality enum."""
     mapping = {
         "high": Quality.HIGH,
@@ -149,7 +146,7 @@ def pdf_extraction(
         pdf_tables,
         pdf_truncated,
         pdf_quality,
-    ) = apply_text_format(fmt, metadata, flags)
+    ) = _apply_text_format(fmt, metadata, flags)
     return blank_extraction(
         quality=pdf_quality,
         text=pdf_text,
@@ -184,7 +181,7 @@ def office_extraction(
         of_tables,
         of_truncated,
         of_quality,
-    ) = apply_text_format(fmt, metadata, flags)
+    ) = _apply_text_format(fmt, metadata, flags)
     return blank_extraction(
         quality=of_quality,
         markdown=of_markdown,
@@ -219,7 +216,7 @@ def text_extraction(
         tables,
         truncated,
         quality,
-    ) = apply_text_format(fmt, metadata, flags)
+    ) = _apply_text_format(fmt, metadata, flags)
     return blank_extraction(
         quality=quality,
         text=text,
@@ -283,7 +280,6 @@ def blank_extraction(
 
 def html_extraction(
     text: str,
-    charset: str | None,
     flags: list[str],
     metadata: dict[str, str],
     url: str | None,
@@ -303,7 +299,7 @@ def html_extraction(
         flags.append("links_refused")
     flags.extend(html.get("flags", []))
     links_refused = html["links_refused"]
-    quality = resolve_quality(
+    quality = _resolve_quality(
         content_type=metadata.get("content_type", ""),
         text=html["text"],
         flags=flags,

@@ -118,7 +118,9 @@ def _selected_body(body: _Body, selectors: Selectors) -> Extraction:
         body.metadata["charset"] = charset
     selected = extract_selected(text, selectors, limits=body.limits, metadata=body.metadata)
     lossy = "charset_lossy" in decode_flags
-    quality = Quality.LOW if lossy else selected.quality
+    # A refusal is a verdict, not a weak success: the lossy downgrade only applies
+    # to content the selection actually produced.
+    quality = Quality.LOW if lossy and selected.quality is not Quality.FAILED else selected.quality
     return blank_extraction(
         quality=quality,
         text=selected.text,
@@ -185,7 +187,7 @@ def _extract_decoded(
             truncated,
             quality,
             links_refused,
-        ) = html_extraction(text, charset, flags, metadata, url, limits)
+        ) = html_extraction(text, flags, metadata, url, limits)
         return blank_extraction(
             markdown=markdown,
             quality=quality,

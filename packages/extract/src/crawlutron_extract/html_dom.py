@@ -171,6 +171,9 @@ def _redact_secret_subtrees(root: DOMNode) -> bool:
             _clear_subtree_text(node)
             _mark_withheld(node)
             withheld = True
+        elif node.tag == "select" and is_secret_control(node.attrs):
+            _withhold_options(node)
+            withheld = True
         elif is_secret_control(node.attrs) and node.attrs.pop("value", None) is not None:
             _mark_withheld(node)
             withheld = True
@@ -196,6 +199,24 @@ def _clear_subtree_text(node: DOMNode) -> None:
         child = pending.pop()
         child._text = ""
         pending.extend(child.children)
+
+
+def _withhold_options(select: DOMNode) -> None:
+    """Withhold a secret select's option values, text included.
+
+    A value-less option submits its text, so clearing the text is the only way a
+    raw-subtree sink cannot re-supply the value (#1951).
+    """
+    pending = list(select.children)
+    while pending:
+        child = pending.pop()
+        pending.extend(child.children)
+        if child.tag != "option":
+            continue
+        child._text = ""
+        _clear_subtree_text(child)
+        child.attrs.pop("value", None)
+        _mark_withheld(child)
 
 
 def _is_full_document(content: str) -> bool:

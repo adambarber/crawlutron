@@ -4,12 +4,17 @@ code, lists, blockquotes, images, <hr>.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from crawlutron_extract.html_dom import DOMNode
 from crawlutron_extract.url_carrier import caller_visible_text, caller_visible_url
 
 _HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _LIST_TAGS = frozenset({"ul", "ol"})
 _CODE_TAGS = frozenset({"pre", "code"})
+
+#: Predicate naming an element the caller's sink must not emit.
+Skip = Callable[[str, dict[str, str]], bool]
 
 
 class TextSink:
@@ -190,15 +195,27 @@ class TextSink:
         return text, markdown, title
 
 
-def _emit_subtree(sink: TextSink, node: DOMNode) -> TextSink:
+def _emit_subtree(sink: TextSink, node: DOMNode, skip: Skip | None) -> TextSink:
     """Emit one subtree's tags and text into ``sink``, depth-first."""
+    if skip is not None and skip(node.tag, node.attrs):
+        return sink
     sink.handle_starttag(node.tag, node.attrs)
     if node._text:
         sink.handle_data(node._text)
     for child in node.children:
-        _emit_subtree(sink, child)
+        _emit_subtree(sink, child, skip)
     sink.handle_endtag(node.tag)
     return sink
+
+
+def render_both(node: DOMNode, skip: Skip | None = None) -> tuple[str, str]:
+    """One subtree's text and markdown from a single walk of the sink.
+
+    ``skip`` is the caller's chrome predicate, so a narrowed extraction honours the
+    same suppression the whole-page pass applies instead of inventing its own.
+    """
+    text, markdown, _title = _emit_subtree(TextSink(), node, skip).result()
+    return text, markdown
 
 
 def render_markdown(node: DOMNode) -> str:
@@ -207,9 +224,9 @@ def render_markdown(node: DOMNode) -> str:
     Emphasis, lists, headings, code and images render as markdown instead of
     being flattened to plain text.
     """
-    return _emit_subtree(TextSink(), node).result()[1]
+    return render_both(node)[1]
 
 
 def render_text(node: DOMNode) -> str:
     """The visible text of one subtree, emitted by the same sink as markdown."""
-    return _emit_subtree(TextSink(), node).result()[0]
+    return render_both(node)[0]

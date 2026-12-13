@@ -49,3 +49,15 @@ class TestSelectionAdmission(_AsgiEndpointTests):
             },
         )
         assert response.status_code == 422, response.text
+        assert "extraction" in response.text.lower(), response.text
+
+    async def test_the_retired_dom_refusal_is_the_value_not_the_field(self):
+        """Kills: a 422 that names anything else, so the row would pass for the wrong reason."""
+        response = await self.client.post(
+            "/v1/crawl",
+            json={
+                "url": f"{self.base}/",
+                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], "extraction": "full"},
+            },
+        )
+        assert response.status_code == 200, response.text
