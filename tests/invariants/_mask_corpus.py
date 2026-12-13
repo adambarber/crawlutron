@@ -13,6 +13,10 @@ _HEAD = "def emit(text, ops):\n    out = text\n    for start, at in ops:\n"
 _TAIL = "    return out\n"
 _FIRST_BIND_LINE = 4
 
+#: A bare loop has no ``for`` header, so its condition is the first line past the bind.
+_CONDITION_HEAD = "def emit(text):\n    out = text\n"
+_FIRST_CONDITION_LINE = 3
+
 
 @dataclass(frozen=True)
 class ShapeRow:
@@ -45,6 +49,7 @@ _RENAMES = {
     "rename-destructured": "        prev, _ = out, 0\n",
     "rename-nested-deep": "        (prev, _), _ = (out, 0), 0\n",
     "rename-starred": "        *prev, = (out,)\n",
+    "rename-starred-move": "        (prev, *rest), _ = (out, *extra), 0\n",
     "rename-walrus": "        if (prev := out):\n            pass\n",
     "rename-comprehension": "        prev = [seen for seen in (out,)][0]\n",
     "rename-indexed-display": "        prev = [out][0]\n",
@@ -64,11 +69,20 @@ _HEADER_BINDS = {
     "bind-match-sequence": (
         "        match (out,):\n            case (prev,):\n                out = prev + MARK\n"
     ),
+    "bind-match-sequence-capture": (
+        "        match (out,):\n            case [prev]:\n                out = prev + MARK\n"
+    ),
+}
+
+#: Rows whose bind is a loop condition, re-evaluated once per iteration.
+_CONDITIONS = {
+    "bind-while-walrus": "    while (out := out + MARK):\n        pass\n",
 }
 
 #: Rows the guard stays quiet on, each a measured boundary rather than an oversight.
 _QUIET = {
     "quiet-object-store": "        self.prev = out\n        out = self.prev + MARK\n",
+    "quiet-subscript-store": ('        box["prev"] = out\n        out = box["prev"] + MARK\n'),
     "quiet-except-name": (
         "        try:\n"
         "            probe(at)\n"
@@ -101,13 +115,32 @@ def _header_row(shape: str, bind: str) -> ShapeRow:
     return ShapeRow(shape, _HEAD + bind + _TAIL, (_FIRST_BIND_LINE + _lines(bind) - 1,))
 
 
+def _condition_row(shape: str, bind: str) -> ShapeRow:
+    """A row whose bind is a loop condition: the walrus re-evaluates once per iteration."""
+    return ShapeRow(shape, _CONDITION_HEAD + bind + _TAIL, (_FIRST_CONDITION_LINE,))
+
+
+#: The rule's one safe-direction false positive, pinned so any narrowing is deliberate:
+#: arithmetic ``+`` on a counter reads as a join and goes loud instead of quiet.
+_FALSE_POSITIVES = {
+    "arithmetic-counter-rebind": "        count = 0\n        for k in ops:\n            count = count + 1\n",
+}
+
+
+def _arithmetic_row(shape: str, bind: str) -> ShapeRow:
+    """A row the rule reds although the value is arithmetic, not a string rebuild."""
+    return ShapeRow(shape, _HEAD + bind + _TAIL, (_FIRST_BIND_LINE + _lines(bind) - 1,))
+
+
 def shape_rows() -> tuple[ShapeRow, ...]:
     """Every row, in a fixed order so the shapes a report lists are stable."""
     return (
         *(_rebuild_row(shape, bind) for shape, bind in _REBUILDS.items()),
         *(_recopy_row(shape, bind) for shape, bind in _RENAMES.items()),
         *(_header_row(shape, bind) for shape, bind in _HEADER_BINDS.items()),
+        *(_condition_row(shape, bind) for shape, bind in _CONDITIONS.items()),
         *(ShapeRow(shape, _HEAD + bind + _TAIL, ()) for shape, bind in _QUIET.items()),
+        *(_arithmetic_row(shape, bind) for shape, bind in _FALSE_POSITIVES.items()),
     )
 
 

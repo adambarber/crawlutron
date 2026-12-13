@@ -199,7 +199,11 @@ def _aliases(edges: dict[str, set[str]], name: str) -> set[str]:
 
 
 def _concatenating(node: ast.AST) -> bool:
-    """Whether ``node`` joins strings, so the value a statement writes is rebuilt from them."""
+    """Whether ``node`` joins strings, so the value a statement writes is rebuilt from them.
+
+    An arithmetic ``+`` on a counter (``count = count + 1``) reads the same way, so it reds:
+    the rule errs toward loud, and ``arithmetic-counter-rebind`` pins that boundary.
+    """
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add | ast.Mult):
         return True
     if isinstance(node, ast.JoinedStr):
@@ -210,11 +214,11 @@ def _concatenating(node: ast.AST) -> bool:
     return isinstance(func, ast.Attribute) and func.attr in {"join", "format"}
 
 
-def _write_reads(statement: ast.stmt) -> Iterator[tuple[str, set[str]]]:
+def _write_reads(statement: ast.AST) -> Iterator[tuple[str, set[str]]]:
     """Each name ``statement`` writes, paired with the names its concatenation consumes.
 
-    Only a concatenating form consumes the carried string: a self-referential rebind through
-    a call or a dict unpack (``node = node.get(part)``) reads the name but copies nothing.
+    Only a concatenating form consumes the carried string — a call or dict rebind copies
+    nothing — and an expression is accepted too, so a loop condition's walrus is read.
     """
     rebuilt = {
         name
@@ -243,19 +247,24 @@ def _carried_before(scope: ast.AST, loop: ast.stmt) -> set[str]:
 def _loop_offences(scope: ast.AST) -> list[tuple[int, str]]:
     """Every statement inside a loop that reads a name holding the string it writes.
 
-    Descends the whole loop body rather than its direct statements, so a recopy inside a
-    ``case``, ``with`` or nested loop is found at whatever depth it sits.
+    Descends the whole loop body, so a recopy inside a case, with or nested loop is found
+    at any depth; a while condition runs per iteration, so a walrus there writes too.
     """
     edges = _alias_edges(scope)
     found: set[tuple[int, str]] = set()
     for loop in (node for node in local_nodes(scope) if isinstance(node, _LOOPS)):
         carried = _carried_before(scope, loop)
-        for statement in local_nodes(loop):
-            if not isinstance(statement, ast.stmt) or statement is loop:
-                continue
-            for target, reads in _write_reads(statement):
-                if target in carried and reads & _aliases(edges, target):
-                    found.add((statement.lineno, target))
+        writes = [
+            (statement.lineno, target, reads)
+            for statement in local_nodes(loop)
+            if isinstance(statement, ast.stmt) and statement is not loop
+            for target, reads in _write_reads(statement)
+        ]
+        if isinstance(loop, ast.While):
+            writes += [(loop.lineno, target, reads) for target, reads in _write_reads(loop.test)]
+        for line, target, reads in writes:
+            if target in carried and reads & _aliases(edges, target):
+                found.add((line, target))
     return sorted(found)
 
 
@@ -300,7 +309,7 @@ _MASKING_SURFACE: tuple[pathlib.Path, ...] = tuple(path for path, _ in _masking_
 
 
 def _bites() -> Sequence[Bites]:
-    """One proof per binding derivation the corpus expects a recopy on."""
+    """One proof per corpus row the rule must go red on, boundaries excluded."""
     return tuple(
         Bites(source=row.source, marker=_MESSAGE, count=len(row.expected))
         for row in shape_rows()
@@ -319,7 +328,8 @@ NO_PER_MATCH_REBUILD = Rule(
     summary=(
         "A masking loop that rebuilds the string once per credential is quadratic in a hostile "
         "line's length. Follow each bind through every store/load pair the AST shows, header "
-        "targets and comprehension elements included; a value passed through a call is out of reach."
+        "targets, loop conditions and comprehension elements included; a value passed through a "
+        "call is out of reach, and an arithmetic `+` on a counter reds in the loud direction."
     ),
     premise=None,
     bite=_bites,
