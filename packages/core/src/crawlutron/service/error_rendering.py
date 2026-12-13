@@ -54,18 +54,34 @@ class RenderedError:
     wire: JsonValue
 
 
+def _masked_payload(value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """Every entry with its key and value masked, kept even when two keys mask alike.
+
+    A ``#2``-style suffix separates the later entry and carries no secret.
+    """
+    merged: dict[str, JsonValue] = {}
+    for key, item in value.items():
+        base = str(_wire_value(key))
+        masked = base
+        ordinal = 1
+        while masked in merged:
+            ordinal += 1
+            masked = f"{base}#{ordinal}"
+        merged[masked] = _wire_value(item)
+    return merged
+
+
 def _wire_value(value: JsonValue) -> JsonValue:
     """Map every string in a payload, keys included, through the display door.
 
-    The envelope is caller-visible text, so #1995 puts it on ``mask_urls_for_display``;
-    two keys that redact alike collapse into one entry.
+    The envelope is caller-visible text, so #1995 puts it on ``mask_urls_for_display``.
     """
     if isinstance(value, str):
         return mask_urls_for_display(value)
     if isinstance(value, list):
         return [_wire_value(item) for item in value]
     if isinstance(value, dict):
-        return {str(_wire_value(key)): _wire_value(item) for key, item in value.items()}
+        return _masked_payload(value)
     return value
 
 

@@ -40,7 +40,7 @@ def robots_groups(text: str) -> list[_Group]:
     """Every ``(agents, records)`` group, in document order.
 
     A group opens at a ``user-agent`` line and runs until the next one; nothing else
-    opens or splits it, so a record never attaches to a later block's agents.
+    opens or splits it, and a record before the first ``user-agent`` belongs to no group.
     """
     groups: list[_Group] = []
     agents: list[str] = []
@@ -58,6 +58,8 @@ def robots_groups(text: str) -> list[_Group]:
             continue
         if agents and records:
             flush()
+        elif not agents:
+            records.clear()
         agents.append(value.lower())
     flush()
     return groups
@@ -98,9 +100,10 @@ def parse_robots_rules(text: str, *, token: str = USER_AGENT_TOKEN) -> list[tupl
 
 
 def parse_robots_crawl_delay(text: str, *, token: str = USER_AGENT_TOKEN) -> float | None:
-    """Seconds from the governing groups' last valid ``Crawl-delay``, else the
-    star groups'. Empty never opens a group; non-numeric, negative and non-finite
-    values are dropped, so a hostile file cannot install an unbounded floor.
+    """Seconds from the governing groups' last valid ``Crawl-delay``, else the star groups'.
+
+    An empty value installs no delay; non-numeric, negative and non-finite values are
+    dropped, so a hostile file cannot install an unbounded floor.
     """
     best, star = select_robots_values(robots_groups(text), token, keys=("crawl-delay",))
 

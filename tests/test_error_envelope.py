@@ -260,9 +260,24 @@ class TestDetailRedactionAndFalsyPayloads:
     @pytest.mark.parametrize("payload", [[], 0, "", False])
     def test_a_present_falsy_payload_is_never_rewritten_to_empty(self, payload):
         # Measured before the fix: each of these became `{}` through `details or {}`.
-        # Killer mutant: `details or {}` in `error_envelope`.
-        assert error_envelope("bad", "m", payload)["details"] == payload
-        assert self._rendered(payload).details == payload
+        # Killer mutant: `details or {}` in `error_envelope`; `type` pins `False` against `0`.
+        details = error_envelope("bad", "m", payload)["details"]
+        assert type(details) is type(payload), details
+        assert details == payload
+        rendered = self._rendered(payload)
+        assert type(rendered.details) is type(payload), rendered.details
+        assert rendered.details == payload
+
+    def test_two_keys_that_mask_alike_both_survive(self):
+        # A redacted key can collide; the later entry keeps a suffix instead of overwriting.
+        # Killer mutant: a dict comprehension over the masked key (last write wins).
+        rendered = self._rendered(
+            {"https://a.test/x?token=one": "first", "https://a.test/x?token=two": "second"}
+        )
+        assert rendered.details == {
+            "https://a.test/x?token=[REDACTED]": "first",
+            "https://a.test/x?token=[REDACTED]#2": "second",
+        }
 
     def test_a_secret_free_payload_is_returned_byte_identical(self):
         # QUIET: redaction must not reshape a payload that carries no URL span.

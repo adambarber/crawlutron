@@ -49,6 +49,13 @@ class TestGroupAccumulator:
         text = "User-agent: a\nUser-agent: b\nDisallow: /x\n"
         assert _groups(text) == [(("a", "b"), [("disallow", "/x")])]
 
+    def test_a_record_before_any_group_belongs_to_no_group(self):
+        # Measured by the ocr sweep before this row: the record was carried into the next group.
+        # Killer mutant: omit `records.clear()` when no group is open yet.
+        text = "Disallow: /a\nUser-agent: otherbot\nDisallow: /b\n"
+        assert _groups(text) == [(("otherbot",), [("disallow", "/b")])]
+        assert parse_robots_rules(text, token="otherbot") == [(False, "/b")]
+
     def test_a_record_between_agent_lines_never_attaches_the_next_block(self):
         # Measured before the fix: the other agent's `Disallow: /` governed us and blocked every path.
         # Killer mutant: accumulate agents across a block that already has records.
