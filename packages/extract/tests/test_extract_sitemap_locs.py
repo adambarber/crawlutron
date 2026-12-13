@@ -106,6 +106,54 @@ def test_javascript_loc_refused():
     assert extract_sitemap_locs("<urlset><url><loc>javascript:alert(1)</loc></url></urlset>") == ([], [])
 
 
+#: One loc, one identity: a literal ``&`` and every XML entity spelling of it name
+#: the same page, which is the identity the transport walk's own unescape yields.
+_QUERY_IDENTITY = "http://example.com/p?b=1&c=2"
+
+
+def _page_identities(xml: str) -> list[str]:
+    """The admitted page locs one document yields, in first-seen order."""
+    locs, _ = extract_sitemap_locs(xml)
+    return [loc.raw for loc in locs]
+
+
+def test_an_ampersand_entity_in_a_loc_names_the_page_the_crawl_path_names():
+    """Mutation: deleting the unescape before the whitespace sub reds this.
+
+    The mutant admits ``p?amp%3Bc=2&b=1``, an identity the transport walk never
+    returns for the same document, so one page is keyed as two.
+    """
+    xml = "<urlset><url><loc>http://example.com/p?b=1&amp;c=2</loc></url></urlset>"
+    assert _page_identities(xml) == [_QUERY_IDENTITY]
+
+
+def test_a_numeric_ampersand_reference_names_the_same_page():
+    """A numeric reference is the shape a bare ``&amp;`` row cannot see.
+
+    Mutation: without the unescape ``&#38;`` admits ``p?b=1``, because the ``#``
+    opens a fragment and ``c=2`` is dropped from the identity entirely.
+    """
+    for entity in ("&#38;", "&#x26;"):
+        xml = f"<urlset><url><loc>http://example.com/p?b=1{entity}c=2</loc></url></urlset>"
+        assert _page_identities(xml) == [_QUERY_IDENTITY], entity
+
+
+def test_two_spellings_of_one_loc_are_one_page():
+    """An escaped and a literal spelling of one page are one entry, not two."""
+    xml = (
+        "<urlset><url><loc>http://example.com/p?b=1&amp;c=2</loc></url>"
+        "<url><loc>http://example.com/p?b=1&c=2</loc></url></urlset>"
+    )
+    assert _page_identities(xml) == [_QUERY_IDENTITY]
+
+
+def test_a_child_sitemap_loc_entity_names_the_same_child():
+    """The child list is the same door: a ``<sitemap>`` loc decodes like a page loc."""
+    xml = "<sitemapindex><sitemap><loc>http://example.com/s2.xml?a=1&amp;b=2</loc></sitemap></sitemapindex>"
+    _, children = extract_sitemap_locs(xml)
+    assert [child.raw for child in children] == ["http://example.com/s2.xml?a=1&b=2"]
+
+
 def test_deduped_and_capped():
     xml = (
         "<urlset>" + "".join(f"<url><loc>http://example.com/{i}</loc></url>" for i in range(5)) + "</urlset>"

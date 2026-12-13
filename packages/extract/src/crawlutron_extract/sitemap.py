@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import unescape
+
 from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.text_format import DOCTYPE_RE
@@ -72,7 +74,7 @@ def extract_sitemap_locs(
         else:
             m = loc_matches[loc_idx]
             loc_idx += 1
-            raw = _WHITESPACE_RE.sub(" ", m.group(1), timeout=DEFAULT_MATCH_TIMEOUT_SECONDS).strip()
+            raw = _WHITESPACE_RE.sub(" ", unescape(m.group(1)), timeout=DEFAULT_MATCH_TIMEOUT_SECONDS).strip()
             if not raw:
                 continue
             admitted = resolve_or_admit(raw, None, HostPolicy.unrestricted())
