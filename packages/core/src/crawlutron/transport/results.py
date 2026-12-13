@@ -30,13 +30,13 @@ _JobT = TypeVar("_JobT")
 
 __all__ = [
     "TerminalResult",
+    "crawl_result_from_engine_result",
+    "crawl_result_from_exception",
     "engine_result_from_exception",
     "failed_engine_result",
     "failed_result_for",
     "skipped_engine_result",
     "terminal_engine_result",
-    "crawl_result_from_engine_result",
-    "crawl_result_from_exception",
 ]
 
 

@@ -25,9 +25,9 @@ from crawlutron_extract import DEFAULT_LIMITS, Extraction, Quality
 from crawlutron_extract.limits import ExtractLimits
 
 __all__ = [
+    "DocumentSlot",
     "EXTRACTION_ADMISSION_FLAG",
     "EXTRACTION_DEADLINE_FLAG",
-    "DocumentSlot",
     "document_extraction_in_flight",
     "extract_metadata_off_loop_sync",
     "extract_off_loop",

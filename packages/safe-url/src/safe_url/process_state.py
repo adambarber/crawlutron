@@ -10,12 +10,12 @@ import threading
 from collections.abc import Callable
 
 __all__ = [
-    "register",
-    "unregister",
-    "reset_all_process_state",
     "has_any_process_state",
     "owner_has_state",
+    "register",
     "registered_owners",
+    "reset_all_process_state",
+    "unregister",
 ]
 
 _Pairs: dict[str, tuple[Callable[[], None], Callable[[], bool]]] = {}

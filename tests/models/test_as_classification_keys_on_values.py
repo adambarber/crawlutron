@@ -6,7 +6,7 @@ to the default; the module's ``Classification`` symbol is bound, never mutated.
 
 from enum import StrEnum
 
-from crawlutron.models import taxonomy as taxonomy_mod
+import crawlutron.models.taxonomy as taxonomy_mod
 from crawlutron.models.taxonomy import Classification, as_classification
 
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import httpx
 
-__all__ = ["BODY_CAP", "DISCOVERY_MAX_DEPTH", "BodyTooLarge", "ServiceBody", "read_body"]
+__all__ = ["BODY_CAP", "BodyTooLarge", "DISCOVERY_MAX_DEPTH", "ServiceBody", "read_body"]
 
 #: Bytes the CLI will ever buffer from one service body.
 BODY_CAP = 16 * 1024 * 1024

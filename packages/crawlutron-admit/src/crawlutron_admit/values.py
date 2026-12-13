@@ -36,8 +36,8 @@ __all__ = [
     "RideCpuWhenFree",
     "Scale",
     "ScaleSource",
-    "SensorBinding",
     "Sensing",
+    "SensorBinding",
     "Want",
 ]
 

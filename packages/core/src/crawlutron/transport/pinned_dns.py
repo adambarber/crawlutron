@@ -24,7 +24,6 @@ __all__ = [
     "ResolverBudgetExceeded",
     "bounded_addrinfo",
     "bounded_thread_resolve",
-    "check_ssrf_protection_stable",
     "dns_in_flight_resolves",
     "dns_wait_for",
     "is_private_or_loopback_ip",
@@ -137,11 +136,11 @@ def _resolve_ips(hostname: str, *, use_cache: bool = True) -> list[str]:
     return ips
 
 
-# Pass ``use_cache=False`` where the caller cannot pin its connect (the browser
-# re-resolves at connect), so validation is contemporaneous with that connect.
+# The pin resolves fresh (``use_cache=False``): the connect is pinned to the returned
+# IP, so a cached answer could be stale by the time the dial happens (TOCTOU).
 def _public_verdict(hostname: str, ips: list[str]) -> None:
     """The one public-only law over a resolved answer: any private member
-    raises the shared refusal. Both check verdicts and the pin read this."""
+    raises the shared refusal. The pin reads this, and nothing else may fork it."""
     for ip in ips:
         if not is_public_ip_value(ip):
             raise ValueError(
@@ -159,31 +158,6 @@ def _resolve_or_refuse(hostname: str, *, use_cache: bool) -> list[str]:
         raise ValueError(f"SSRF protection: cannot resolve hostname {hostname}") from None
 
 
-def _validated_fresh_answer(url: NormalizedUrl) -> set[str]:
-    """One fresh (uncached) resolve, asserted all-public: the shared verdict body
-    (one resolve); the stable variant compares two."""
-    ips = _resolve_or_refuse(url.host, use_cache=False)
-    _public_verdict(url.host, ips)
-    return set(ips)
-
-
-def check_ssrf_protection_stable(url: NormalizedUrl) -> None:
-    """The browser-family verdict: TWO fresh resolves must agree.
-
-    Last verifiable moment without dial ownership: a changed answer is the
-    rebinding signature (residual documented on the ticket).
-    """
-    if allow_private_targets():
-        return
-    first = _validated_fresh_answer(url)
-    second = _validated_fresh_answer(url)
-    if first != second:
-        raise ValueError(
-            f"SSRF protection: hostname {url.host} DNS answer changed between fresh "
-            f"resolves ({sorted(first)} -> {sorted(second)}); refusing an unstable target"
-        )
-
-
 def resolve_and_pin_host(url: NormalizedUrl) -> tuple[str, str]:
     """Resolve the host once and pin the resulting IP, connecting to that exact IP
     to defeat DNS-rebinding TOCTOU SSRF. Fails closed; ONE verdict per hostname --
@@ -193,21 +167,12 @@ def resolve_and_pin_host(url: NormalizedUrl) -> tuple[str, str]:
     if allow_private_targets():
         # Local-dev escape hatch: bypass resolution, connect to the real hostname.
         return hostname, hostname
-    try:
-        # Resolve FRESH (no cache): the pin governs the connection, so it is
-        # re-validated every call and a rebind inside the TTL cannot bypass it.
-        ips = _resolve_ips(hostname, use_cache=False)
-    except (socket.gaierror, socket.herror, OSError, TimeoutError):
-        # Fail closed against every OS resolver fault: returning the hostname would
-        # let the client re-resolve at connect time with no validation applied.
-        raise ValueError(f"SSRF protection: cannot resolve hostname {hostname}") from None
+    # Resolve FRESH (no cache): the pin governs the connection, so it is
+    # re-validated every call and a rebind inside the TTL cannot bypass it.
+    ips = _resolve_or_refuse(hostname, use_cache=False)
     if not ips:
         raise ValueError(f"SSRF protection: hostname {hostname} has no public IP")
-    for ip in ips:
-        if not is_public_ip_value(ip):
-            raise ValueError(
-                f"SSRF protection: hostname {hostname} resolves to private/loopback IP {ip}"
-            ) from None
+    _public_verdict(hostname, ips)
     return hostname, ips[0]
 
 

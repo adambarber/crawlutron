@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["DEFAULT_DENIED_PORTS", "PORT_SPACE", "WEB_PORTS", "PortPolicy"]
+__all__ = ["DEFAULT_DENIED_PORTS", "PORT_SPACE", "PortPolicy", "WEB_PORTS"]
 
 #: The web ports every policy keeps reachable; a default-port URL strips them.
 WEB_PORTS = frozenset({80, 443})

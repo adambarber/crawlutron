@@ -14,9 +14,9 @@ from crawlutron.config.settings import CrawlerSettings
 __all__ = [
     "DEFAULT_LOG_LEVEL",
     "LOG_CONFIG_PATH",
+    "Runtime",
     "SERVICE_APP",
     "SERVICE_PORT",
-    "Runtime",
     "default_log_config",
     "resolve_workers",
     "runtime_from",

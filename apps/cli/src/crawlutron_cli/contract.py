@@ -21,10 +21,10 @@ from crawlutron.safety.json_safe import ParseRefused, parse_json
 from .body import DISCOVERY_MAX_DEPTH, BodyTooLarge, read_body
 
 __all__ = [
-    "DEFAULT_CONTRACT",
-    "MIN_SUPPORTED_SERVICE_VERSION",
     "ContractMismatch",
+    "DEFAULT_CONTRACT",
     "DiscoveryMissing",
+    "MIN_SUPPORTED_SERVICE_VERSION",
     "ServiceContract",
     "prove_contract",
 ]

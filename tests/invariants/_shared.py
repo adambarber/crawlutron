@@ -146,6 +146,19 @@ def _enclosing_calls(tree: ast.AST, target: str) -> list[tuple[ast.Call, str]]:
     ]
 
 
+def all_entries(value: ast.expr | None) -> list[str] | None:
+    """The names an ``__all__`` value spells out, in source order, or None when the value is
+    not one literal of string constants -- a computed member is no declaration at all."""
+    if not isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+        return None
+    names: list[str] = []
+    for element in value.elts:
+        if not (isinstance(element, ast.Constant) and isinstance(element.value, str)):
+            return None
+        names.append(element.value)
+    return names
+
+
 def _declared_public_symbols(tree: ast.Module) -> set[str] | None:
     declarations = [
         node
@@ -162,16 +175,8 @@ def _declared_public_symbols(tree: ast.Module) -> set[str] | None:
     ]
     if len(declarations) != 1:
         return None
-    value = declarations[0].value
-    if value is None:
-        return None
-    try:
-        declared = ast.literal_eval(value)
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(declared, (list, tuple, set)) or not all(isinstance(name, str) for name in declared):
-        return None
-    return set(declared)
+    entries = all_entries(declarations[0].value)
+    return None if entries is None else set(entries)
 
 
 # Same shape as the detectors above: an AST walk over app/, a synthetic *_bites companion proving the

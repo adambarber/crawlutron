@@ -272,8 +272,8 @@ def status_row(row: sqlite3.Row, visited: int, results: int) -> JobStatusView:
 
 __all__ = [
     "CrawlJobRow",
-    "JOB_STATUS_PROJECTION",
     "JOB_LIST_ORDER",
+    "JOB_STATUS_PROJECTION",
     "JobStatusView",
     "normalize_job_state",
     "owner_statement",

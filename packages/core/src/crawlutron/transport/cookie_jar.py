@@ -71,16 +71,16 @@ _REJECTION_REASONS: tuple[str, ...] = (_REASON_EXPIRY,)
 
 
 __all__ = [
-    "CookieJar",
-    "global_cookie_jar",
-    "set_global_cookie_jar",
-    "sendable_cookie_header",
-    "RecordingSendPolicy",
-    "cookie_from",
     "COOKIE_JAR_MAX_HOSTS_PER_NAMESPACE",
     "COOKIE_NAMESPACE",
+    "CookieJar",
     "MAX_COOKIE_LIFETIME_SECONDS",
+    "RecordingSendPolicy",
     "TOMBSTONE_WINDOW_SECONDS",
+    "cookie_from",
+    "global_cookie_jar",
+    "sendable_cookie_header",
+    "set_global_cookie_jar",
 ]
 
 

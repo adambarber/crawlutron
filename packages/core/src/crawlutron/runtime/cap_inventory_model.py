@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-__all__ = ["CONFIGURED", "DERIVED", "SAFETY", "CapRow"]
+__all__ = ["CONFIGURED", "CapRow", "DERIVED", "SAFETY"]
 
 #: Sized from measured RAM/CPU at start, within a documented floor and ceiling.
 DERIVED: Final[str] = "derived"

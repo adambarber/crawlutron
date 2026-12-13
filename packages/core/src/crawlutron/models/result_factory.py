@@ -21,8 +21,8 @@ from crawlutron.vocabulary.taxonomy import ResultStatus
 from safe_url.normalized_url import NormalizedUrl
 
 __all__ = [
-    "build_engine_result",
     "binary_no_text_result",
+    "build_engine_result",
     "terminal_attempt",
     "terminal_crawl_result",
 ]

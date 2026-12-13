@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 __all__ = [
-    "ImageMissing",
-    "DockerStartError",
-    "MalformedBaseUrl",
     "DockerBinaryMissing",
-    "DockerDaemonUnreachable",
-    "NativePortBusy",
-    "ServiceEntrypointMissing",
     "DockerBuildContextMissing",
     "DockerCommandTimeout",
+    "DockerDaemonUnreachable",
+    "DockerStartError",
+    "ImageMissing",
+    "MalformedBaseUrl",
+    "NativePortBusy",
+    "ServiceEntrypointMissing",
 ]
 
 

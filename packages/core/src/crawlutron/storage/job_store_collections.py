@@ -406,12 +406,12 @@ def normalize_visited(visited: list[str], *, host_policy: HostPolicy) -> Ordered
 
 
 __all__ = [
-    "TERMINAL_STATUSES",
     "FrontierEntry",
     "FrontierQueue",
     "JobKind",
     "JobStatus",
     "OrderedUrlSet",
+    "TERMINAL_STATUSES",
     "job_max_pages",
     "normalize_frontier",
     "normalize_visited",

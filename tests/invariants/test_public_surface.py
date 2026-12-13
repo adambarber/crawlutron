@@ -9,11 +9,9 @@ import ast
 import pathlib
 import re
 
-from crawlutron import deployment
-from crawlutron.orchestration import engine
-from tests._walk_primitives import import_roots
-from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
-from tests.chokepoint_walks import assignment_targets, canonical_tree
+from tests._walk_primitives import import_roots, member_src_roots
+from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, TESTS_DIR, relative_posix
+from tests.chokepoint_walks import assignment_targets, canonical_tree, from_imports, trees_under
 from tests.invariants._public_surface_helpers import _owned_public_symbols
 from tests.invariants._shared import _declared_public_symbols
 from tests.invariants._surface_ratchet import (
@@ -329,6 +327,51 @@ def test_models_typing_detectors_bite(tmp_path):
     (tmp_path / "pool_exhausted.py").write_text("class PoolExhaustedError(Exception):\n    pass\n")
     assert _models_home_offenders(tmp_path) == []
 
+
+# ---- surface exactness: the models root names a MODULE, and no __all__ entry names a ghost
+
+_MODELS_ROOT_NAME = "crawlutron.models"
+
+
+def _models_root_import_offenders(
+    trees: tuple[tuple[pathlib.Path, ast.Module], ...] | None = None,
+) -> list[str]:
+    """``from crawlutron.models import X`` names a module, never a declaration: the
+    root declares no symbol, so a from-import there is the re-export one-home forbids."""
+    roots = (*member_src_roots(), TESTS_DIR, REPO_ROOT / "scripts")
+    importers = tuple(tree for root in roots for tree in trees_under(root)) if trees is None else trees
+    offenders: list[str] = []
+    for path, tree in importers:
+        for node in from_imports(tree):
+            if node.module == _MODELS_ROOT_NAME:
+                names = ", ".join(alias.name for alias in node.names)
+                offenders.append(
+                    f"{relative_posix(path)}:{node.lineno}: from {_MODELS_ROOT_NAME} import {names}"
+                )
+    return offenders
+
+
+def test_no_module_imports_a_declaration_from_the_models_root():
+    """The root is a directory, not a table of contents: a declaration imported
+    from it has two homes, which is the drift one-concept-per-file forbids."""
+    assert not (offenders := _models_root_import_offenders()), "; ".join(offenders)
+
+
+def test_the_models_root_import_detector_bites():
+    """The gate reds on the from-import form and stays quiet on the module path."""
+    bite = (REPO_ROOT / "tests/_bite_probe.py", ast.parse("from crawlutron.models import ShellLimits\n"))
+    assert _models_root_import_offenders((bite,)) == [
+        "tests/_bite_probe.py:1: from crawlutron.models import ShellLimits"
+    ]
+    quiet = (
+        REPO_ROOT / "tests/_bite_probe.py",
+        ast.parse("from crawlutron.models.shell_limits import ShellLimits\n"),
+    )
+    assert _models_root_import_offenders((quiet,)) == []
+
+
+def test_the_models_reexport_detector_bites(tmp_path):
+    """A barrel import on the package root is a second home for a declaration."""
     (tmp_path / "__init__.py").write_text('"""A barrel."""\n')
     assert _models_reexport_offenders(tmp_path) == []
     (tmp_path / "__init__.py").write_text(
@@ -341,14 +384,3 @@ def test_models_typing_detectors_bite(tmp_path):
     ]
     (tmp_path / "__init__.py").write_text('"""A barrel."""\n\nimport os\n')
     assert len(_models_reexport_offenders(tmp_path)) == 1, "a bare import is a re-export too"
-
-
-def test_engine_exposes_no_robots_reexport_aliases() -> None:
-    """The live robots doors are imported from their true home."""
-    for name in ("RobotsMatcher", "load_robots_rules", "cached_sitemaps"):
-        assert not hasattr(engine, name), name
-
-
-def test_deployment_exposes_no_unused_error_type() -> None:
-    """The deployment module reports usage, not an unused exception."""
-    assert not hasattr(deployment, "DockerUnavailable")

@@ -9,10 +9,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from crawlutron.models import map_request, render_request, search_request
+import crawlutron.models.site_map_response as site_map_response
 from crawlutron.models.error_response import ErrorResponse
+from crawlutron.models.map_request import MapRequest
+from crawlutron.models.render_request import RenderRequest
+from crawlutron.models.search_request import SearchRequest
 from crawlutron.models.search_response import SearchResponse
-from crawlutron.models.site_map_response import SiteMapResponse
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.search.endpoint import search as search_handler
 from crawlutron.service.main_helpers import request_gate
@@ -46,10 +48,10 @@ router = guarded_router(tags=["Crawler"])
         **quota_denials(),
         400: {"model": ErrorResponse, "description": "Invalid map request."},
     },
-    response_model=SiteMapResponse,
+    response_model=site_map_response.SiteMapResponse,
 )
 async def map(
-    payload: map_request.MapRequest,
+    payload: MapRequest,
     caller: CallerDep,
     tracking: TrackingDep,
     admission: AdmissionDep,
@@ -76,7 +78,7 @@ async def map(
     response_model=UnifiedCrawlResponse,
 )
 async def render(
-    payload: render_request.RenderRequest,
+    payload: RenderRequest,
     caller: CallerDep,
     tracking: TrackingDep,
     admission: AdmissionDep,
@@ -113,7 +115,7 @@ async def render(
     },
 )
 async def search(
-    payload: search_request.SearchRequest,
+    payload: SearchRequest,
     caller: CallerDep,
     tracking: TrackingDep,
     admission: AdmissionDep,

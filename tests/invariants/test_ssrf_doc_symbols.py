@@ -315,10 +315,23 @@ def test_a_stale_citation_is_flagged() -> None:
     assert any("build_pinned_request" in offender for offender in offenders)
 
 
+def _live_line(symbol: str) -> int:
+    """The line the live file really defines ``symbol`` on: a spared citation must be
+    current, and a pinned number goes stale on the next edit above it."""
+    source = read_file_text(REPO_ROOT / "packages/core/src/crawlutron/transport/pinned_dns.py")
+    for number, line in enumerate(source.splitlines(), start=1):
+        if line.startswith(f"def {symbol}("):
+            return number
+    raise AssertionError(f"pinned_dns.py defines no {symbol}")
+
+
 def test_a_current_citation_is_spared() -> None:
     """A real symbol at its real file must not fire."""
-    document = "`resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:187`)\n"
+    line = _live_line("resolve_and_pin_host")
+    document = f"`resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:{line}`)\n"
     assert defects(document) == []
+    stale = f"`resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:{line + 40}`)\n"
+    assert defects(stale), "a citation 40 lines off the definition must still fire"
 
 
 def test_gate_document_set_is_derived_from_live_documents() -> None:

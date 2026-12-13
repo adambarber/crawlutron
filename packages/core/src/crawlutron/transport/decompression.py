@@ -32,9 +32,9 @@ __all__ = [
     "DECODABLE_ENCODINGS",
     "DecompressionError",
     "DecompressionTooLargeError",
-    "decompress_bounded",
     "decompress_body",
     "decompress_body_off_loop",
+    "decompress_bounded",
     "undecodable_codings",
 ]
 

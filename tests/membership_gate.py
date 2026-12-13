@@ -51,7 +51,7 @@ def literal_typed_field_members() -> FieldMembers:
 
     The list *is* the models: members come from literal_members over
     ``crawlutron.models``, so a new field is covered the day it is added."""
-    from crawlutron.models import taxonomy
+    import crawlutron.models.taxonomy as taxonomy_module
     from tests.model_index import resolve_declared_type
 
     out: dict[str, set[str]] = {}
@@ -61,7 +61,7 @@ def literal_typed_field_members() -> FieldMembers:
         assert fields is not None, f"{class_name} is not a dataclass"
         hints = typing.get_type_hints(cls)
         for field_name in fields:
-            members = taxonomy.literal_members(hints.get(field_name))
+            members = taxonomy_module.literal_members(hints.get(field_name))
             if not members:
                 continue
             out.setdefault(field_name, set()).update(members)

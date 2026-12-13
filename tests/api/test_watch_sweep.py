@@ -8,7 +8,7 @@ import asyncio
 import pytest
 
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models import watch_state
+from crawlutron.models.watch_state import WatchState
 from crawlutron.models.watch_status import WatchStatus
 from crawlutron.service import watch_sweep
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
@@ -99,7 +99,7 @@ def register(
     return register_watch(watch_store, url, at=at, target=resolved, owner=owner)
 
 
-async def _prime(sweeper, watch_store, server, announced) -> watch_state.WatchState:
+async def _prime(sweeper, watch_store, server, announced) -> WatchState:
     """Register a watch against ``server``, run its first conditional check, and
     clear the announcement buffer so the follow-up check reports a fresh outcome.
     """

@@ -10,7 +10,7 @@ import ast
 from collections.abc import Iterator
 from pathlib import Path
 
-from crawlutron.models import quota_count
+import crawlutron.models.quota_count as quota_count
 from tests._walk_primitives import read_file_text
 
 _MODELS_DIR = Path(quota_count.__file__).resolve().parent

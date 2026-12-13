@@ -53,10 +53,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BrowserRenderer",
+    "looks_like_pdf",
     "make_response_handler",
     "make_ssrf_route_handler",
     "make_ssrf_websocket_handler",
-    "looks_like_pdf",
     "resolve_browser_target",
 ]
 from crawlutron.transport.document import extract_document_text

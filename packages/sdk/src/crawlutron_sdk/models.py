@@ -428,32 +428,10 @@ class ErrorEnvelope(BaseModel):
     details: dict[str, object] = Field(default_factory=dict)
 
 
-__all__ = [
-    "AdmitRequest",
-    "AdmitResponse",
-    "AgentHintsResponse",
-    "CapabilitiesResponse",
-    "CrawlAccepted",
-    "CrawlRequest",
-    "CrawlResponse",
-    "ErrorEnvelope",
-    "HealthResponse",
-    "HostPolicySuggestion",
-    "JobControlRequest",
-    "JobCreateRequest",
-    "JobCreateResponse",
-    "JobDeletedResponse",
-    "JobListResponse",
-    "JobStatusResponse",
-    "MapRequest",
-    "PolicySuggestionsResponse",
-    "ReadinessResponse",
-    "RenderRequest",
-    "SearchRequest",
-    "SearchResponse",
-    "SearchResultItem",
-    "SiteMapResponse",
-    "WatchCreateRequest",
-    "WatchListResponse",
-    "WatchState",
-]
+# Derived, never restated: a hand-kept copy of this roster is a second source for a
+# surface the facade already publishes, and the two drift apart in silence (#2221).
+__all__ = sorted(
+    name
+    for name, value in vars().items()
+    if isinstance(value, type) and value.__module__ == __name__ and not name.startswith("_")
+)

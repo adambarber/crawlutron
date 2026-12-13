@@ -42,10 +42,10 @@ route-level interception and hostname pinning.
 
 ## Per-fetch resolve + pin (pinned_dns.py, egress_proxy.py)
 
-`resolve_and_pin_host` (`pinned_dns.py:187`) resolves the host **fresh on every
+`resolve_and_pin_host` (`pinned_dns.py:161`) resolves the host **fresh on every
 call** and returns the exact IP the connection must dial. It fails closed on
-every OS resolver fault (`pinned_dns.py:200-203`) and refuses a mixed
-public/private answer set (`pinned_dns.py:204-210`), matching the browser
+every OS resolver fault (`pinned_dns.py:155-158`) and refuses a mixed
+public/private answer set (`pinned_dns.py:144-148`), matching the browser
 ruling. Its only caller is the egress proxy, `admit_proxy_target`
 (`egress_proxy.py:71`), which dials the pinned IP through `_open_target`
 (`egress_proxy.py:478`) and keeps the logical hostname only for the `Host`
@@ -53,12 +53,12 @@ header and TLS SNI, rewritten by `_with_logical_host` (`egress_proxy.py:213`),
 so identity travels with the pin (#574). There is no second resolution at
 connect time: the dialed address is the one that was validated.
 
-The validation path reuses a short-TTL cache, `_DNS_TTL` (`pinned_dns.py:66`) =
-60.0, read and filled inside `_resolve_ips` (`pinned_dns.py:123-137`) when
+The validation path reuses a short-TTL cache, `_DNS_TTL` (`pinned_dns.py:65`) =
+60.0, read and filled inside `_resolve_ips` (`pinned_dns.py:122-136`) when
 `use_cache=True`; the pinning path deliberately does **not**: `_resolve_ips`
-(`pinned_dns.py:123`) is called with `use_cache=False` (`pinned_dns.py:199`), so
+(`pinned_dns.py:122`) is called with `use_cache=False` (`pinned_dns.py:172`), so
 every pinned connection is validated against the answer the resolver returns at
-that moment, and a cached answer never reaches the pin (`pinned_dns.py:126`).
+that moment, and a cached answer never reaches the pin (`pinned_dns.py:125`).
 
 Proof: `tests/transport/test_dns_cache.py:25-35` shows the pin path resolves
 fresh each call (`calls["n"] == 2`), and
@@ -152,7 +152,7 @@ admitted and the SSRF boundary is intentionally relaxed.
 | Guarantee | Where it lives | Test proving it |
 |---|---|---|
 | Address classification incl. IPv4-mapped/6to4/Teredo, resolver-numeric forms | `classify` (`packages/safe-url/src/safe_url/address_class.py:138`) | `tests/test_addresses.py:14-31`, `tests/transport/test_ssrf.py:62` |
-| Per-fetch fresh pin; validation cached, pin never cached | `resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:187`), `_resolve_ips` (`packages/core/src/crawlutron/transport/pinned_dns.py:123`) | `tests/transport/test_dns_cache.py:25-35` |
+| Per-fetch fresh pin; validation cached, pin never cached | `resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:161`), `_resolve_ips` (`packages/core/src/crawlutron/transport/pinned_dns.py:122`) | `tests/transport/test_dns_cache.py:25-35` |
 | Redirect re-anchor, hop budget, credential strip | `redirect_target` (`packages/core/src/crawlutron/transport/pinned_transport.py:33`), `MAX_REDIRECT_HOPS` (`packages/core/src/crawlutron/transport/pinned_transport.py:28`), `_stripped_credentials` (`packages/core/src/crawlutron/transport/pinned_transport.py:62`), `RedirectWalker` (`packages/core/src/crawlutron/transport/redirect_walker.py:34`) | `tests/transport/test_redirect_target.py:61-142` |
 | Browser proxy-mediated egress, no browser DNS resolve | `make_ssrf_route_handler` (`packages/core/src/crawlutron/transport/browser_targets.py:47`), `browser_kwargs` (`packages/core/src/crawlutron/transport/driver_config.py:234`) | `tests/transport/test_browser_target_stability.py`, `tests/transport/test_browser_ssrf.py` |
 | Origin check, non-loopback → 403, Origin never echoed | `reject_hostile_origin` (`packages/rest/src/crawlutron_rest/api/middleware.py:136`), `origin_allowed` (`packages/rest/src/crawlutron_rest/api/middleware.py:120`) | `tests/api/test_origin_guard.py` |

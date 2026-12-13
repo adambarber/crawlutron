@@ -143,6 +143,16 @@ def _subject_detector(test_module_rel: str, source_rel: str, function: str) -> A
     )
 
 
+def _surface_detector(function: str, module: str = "test_public_surface.py") -> ArmedHandRolled:
+    """Arming row for a tree-wide surface detector: its premise is the models root."""
+    return ArmedHandRolled(
+        name=function,
+        module=_INVARIANTS / module,
+        function=function,
+        premise=_file_exists("packages/core/src/crawlutron/models/__init__.py"),
+    )
+
+
 def _subject_detectors() -> tuple[ArmedHandRolled, ...]:
     """Detectors whose premise is that their subject source module loads."""
     return (
@@ -182,6 +192,11 @@ def _subject_detectors() -> tuple[ArmedHandRolled, ...]:
             "test_browser_cookie_host_scoping.py",
             "packages/core/src/crawlutron/transport/browser_cookies.py",
             "_site_key_offenders",
+        ),
+        *(_surface_detector(function) for function in ("_models_root_import_offenders",)),
+        *(
+            _surface_detector(function, "test_public_all_roster.py")
+            for function in ("_phantom_all_offenders", "_all_order_offenders")
         ),
         ArmedHandRolled(
             name="raw_webhook_url_read_offenders",

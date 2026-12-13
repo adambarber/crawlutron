@@ -14,19 +14,19 @@ from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from crawlutron_admit.sensing.pressure_probes import read_cpu_quota
 
 __all__ = [
-    "BROWSER_RSS_BYTES",
     "BROWSER_POOL_FLOOR",
     "BROWSER_RAM_FRACTION",
-    "MAX_BROWSER_RENDERS_PER_CPU",
+    "BROWSER_RSS_BYTES",
     "CONCURRENT_CRAWL_FLOOR",
+    "MAX_BROWSER_RENDERS_PER_CPU",
     "MAX_HTTP_CONCURRENCY",
     "MAX_OPERATOR_CONCURRENCY",
     "available_cpus",
     "derived_browser_pool_ceiling",
     "derived_webhook_concurrency",
-    "document_extraction_concurrency",
     "dns_worker_count",
     "doc_worker_count",
+    "document_extraction_concurrency",
     "store_worker_count",
     "webhook_crawl_width",
     "worker_count",

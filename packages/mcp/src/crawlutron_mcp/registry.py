@@ -408,4 +408,4 @@ TOOL_SPECS: list[ToolSpec] = [
 
 TOOLS_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 
-__all__ = ["TOOLS_BY_NAME", "TOOL_SPECS", "RestRoute", "ToolResult", "ToolSpec"]
+__all__ = ["RestRoute", "TOOLS_BY_NAME", "TOOL_SPECS", "ToolResult", "ToolSpec"]

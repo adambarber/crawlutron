@@ -46,8 +46,8 @@ def truncate_html_input(html: str | None) -> str:
 
 
 __all__ = [
-    "MAX_HTML_INPUT_BYTES",
     "BodyTooLarge",
+    "MAX_HTML_INPUT_BYTES",
     "read_capped_async",
     "truncate_html_input",
 ]

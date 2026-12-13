@@ -84,6 +84,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_path_chokepoint.py",
         "tests/invariants/test_path_open_chokepoint.py",
         "tests/invariants/test_pin_registry_single_source.py",
+        "tests/invariants/test_public_all_roster.py",
         "tests/invariants/test_public_surface.py",
         "tests/invariants/test_readme_command_contract.py",
         "tests/invariants/test_readme_port_contract.py",
@@ -126,8 +127,8 @@ PLAIN_ASSERTION_SET = frozenset(
 )
 
 #: Class-B census at #1474: down only, except a new module's named row (last: #744's
-#: webhook-refusal seam, plus #1868's settings-reader rows) -- 105 today.
-PLAIN_ASSERTION_CEILING = 105
+#: webhook-refusal seam, plus #1868's settings-reader rows, plus #2221's roster split) -- 106 today.
+PLAIN_ASSERTION_CEILING = 106
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

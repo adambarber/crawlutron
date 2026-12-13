@@ -32,13 +32,13 @@ from crawlutron.deployment_errors import (
 from safe_url.address_class import is_loopback_bind
 
 __all__ = [
-    "DEFAULT_IMAGE",
     "DEFAULT_BASE_URL",
     "DEFAULT_HEALTH_TIMEOUT",
+    "DEFAULT_IMAGE",
     "DEFAULT_POLL_INTERVAL",
+    "EXIT_SERVER_OR_TRANSPORT",
     "EXIT_SUCCESS",
     "EXIT_USAGE",
-    "EXIT_SERVER_OR_TRANSPORT",
     "run_up",
 ]
 

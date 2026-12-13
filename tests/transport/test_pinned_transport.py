@@ -46,6 +46,16 @@ class TestHeaderValueWireGuard:
         assert request.headers["X-Tenant"] == "Café"
 
 
+def test_the_browser_stability_check_stays_retired():
+    """The two-fresh-resolve check never had a production caller: the browser family
+    admits through NormalizedUrl and the egress proxy owns the rebinding verdict
+    (#1364). Mutant: re-add check_ssrf_protection_stable to pinned_dns.
+    """
+    from crawlutron.transport import pinned_dns
+
+    assert not hasattr(pinned_dns, "check_ssrf_protection_stable")
+
+
 def test_one_redirect_walk_on_the_surface():
     """One redirect walk on the surface: RedirectWalker. The app-side pin surface
     is retired -- PinnedRequest, PinRule and both builders are gone."""

@@ -34,13 +34,13 @@ from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import is_secret_name, redact_url, redact_urls_in_text, redacted_marker
 
 __all__ = [
-    "DEFAULT_MATCH_TIMEOUT_SECONDS",
-    "DEFAULT_PRIVATE_TARGET_ENV",
-    "MAX_PATTERN_LENGTH",
     "AddressClass",
     "BoundedPattern",
+    "DEFAULT_MATCH_TIMEOUT_SECONDS",
+    "DEFAULT_PRIVATE_TARGET_ENV",
     "EgressContext",
     "HostPolicy",
+    "MAX_PATTERN_LENGTH",
     "NameSink",
     "NormalizedUrl",
     "RegexTimeout",

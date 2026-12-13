@@ -262,7 +262,7 @@ async def _forward_shutdown(shutdown_event: asyncio.Event, abort: asyncio.Event)
     abort.set()
 
 
-__all__ = ["run_async_crawl", "async_crawl_semaphore", "acquire_crawl_slot"]
+__all__ = ["acquire_crawl_slot", "async_crawl_semaphore", "run_async_crawl"]
 
 
 async def _crawl_and_build_response(

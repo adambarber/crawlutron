@@ -14,16 +14,16 @@ from typing import Protocol, cast
 from crawlutron.runtime import process_state
 
 __all__ = [
-    "PooledClient",
+    "LIVE_LOOP_CLOSE_TASKS",
     "PENDING_CLIENT_CLOSE",
     "PENDING_CLIENT_CLOSE_LOCK",
-    "LIVE_LOOP_CLOSE_TASKS",
+    "PooledClient",
+    "bound_loop_of",
     "clear_pending_client_closes",
     "close_on_fresh_loop",
     "close_on_thread",
     "discard_if_unowned_loop",
     "drain_pending_client_closes",
-    "bound_loop_of",
     "safe_aclose",
 ]
 
