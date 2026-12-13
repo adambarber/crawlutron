@@ -368,36 +368,6 @@ def test_the_packaging_build_loads_the_image_its_render_smoke_execs() -> None:
         )
 
 
-def test_the_packaging_job_renders_a_page_in_the_image_it_built() -> None:
-    """The container job is the amd64 proof: a root-owned cache fails here, not on a tag."""
-    jobs = workflow_document("packaging.yml").get("jobs")
-    assert isinstance(jobs, dict)
-    steps = [
-        step
-        for job in jobs.values()
-        if isinstance(job, dict)
-        for step in job.get("steps", [])
-        if isinstance(step, dict)
-    ]
-    smoke = [step for step in steps if "browser_render_smoke.py" in str(step.get("run", ""))]
-    assert smoke, "packaging.yml never renders a page in the image it builds"
-    build_tags = {
-        str(declared["tags"])
-        for step in image_build_steps("packaging.yml")
-        for declared in [step.get("with")]
-        if isinstance(declared, dict)
-    }
-    render_tags = {str(step.get("env", {}).get("IMAGE")) for step in smoke}
-    assert render_tags <= build_tags, (
-        f"the render smoke must name a tag the build loaded: {render_tags} vs {build_tags}"
-    )
-    build_conditions = {str(step.get("if")) for step in image_build_steps("packaging.yml")}
-    smoke_conditions = {str(step.get("if")) for step in smoke}
-    assert smoke_conditions == build_conditions, (
-        f"the render smoke must skip exactly when the build does: {smoke_conditions} vs {build_conditions}"
-    )
-
-
 @pytest.mark.parametrize(
     ("event", "ref", "expected"),
     [

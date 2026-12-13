@@ -284,7 +284,7 @@ class TestDockerLoginTokenStdin:
         assert shipped("owner")[0][0] == "ghcr.io"
 
     def test_only_one_docker_login_spawn_site(self) -> None:
-        """scripts/release/ spawns docker login in exactly one place: image.py."""
+        """scripts/release/ spawns docker login in exactly one place: the shared door."""
         release_dir = REPO_ROOT / "scripts" / "release"
         files = discovered_files(release_dir, "*.py", include_content=True)
         login_files: list[Path] = [
@@ -293,13 +293,13 @@ class TestDockerLoginTokenStdin:
         assert len(login_files) == 1, (
             f"expected exactly one file spawning docker login, found: {[f.name for f in login_files]}"
         )
-        assert login_files[0].name == "image.py"
+        assert login_files[0].name == "_common.py"
         text = files[login_files[0]]
         assert "--password-stdin" in text
         # The docker login call itself never carries -p paired with a token:
-        # scope the check to the _docker_login function body.
-        start = text.index("def _docker_login(")
-        end = text.index("def _build_image", start)
+        # scope the check to the registry_login function body.
+        start = text.index("def registry_login(")
+        end = text.index("def _manifest", start)
         body = text[start:end]
         assert '"-p"' not in body and "'-p'" not in body
 

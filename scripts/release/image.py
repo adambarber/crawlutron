@@ -28,7 +28,7 @@ def _setup_paths() -> pathlib.Path:
 _setup_paths()
 
 from scripts.release._common import IMAGE_NAME as _IMAGE_NAME
-from scripts.release._common import _require_env, _run
+from scripts.release._common import _require_env, _run, registry_login, registry_targets
 from scripts.release.image_manifest import (
     Document,
     _manifest_platforms,
@@ -99,20 +99,8 @@ def _validate_env() -> tuple[str, str]:
 
 
 def _docker_login(repository_owner: str) -> None:
-    """Log in to every configured registry; each token arrives on stdin, never argv."""
-    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-        print("pull_request event: no registry login, so no fork path can push")
-        return
-    for host, _namespace, username_env, token_env in _registries(repository_owner):
-        username = _require_env(username_env)
-        login_result = _run(
-            ["docker", "login", host, "--password-stdin", "-u", username],
-            capture=True,
-            input=_require_env(token_env),
-        )
-        if login_result.returncode != 0:
-            print(f"Docker login failed for {host}: {login_result.stderr}", file=sys.stderr)
-            sys.exit(3)
+    """Log in to every configured registry through the one shared door."""
+    registry_login(repository_owner, registries=_registries, run=_run, read_env=_require_env)
 
 
 def _build_image(image: str, platform: str) -> None:
@@ -272,14 +260,8 @@ def _is_stable_semver(native_version: str) -> bool:
 
 #: Every registry the release publishes to, as (host, namespace, username env, token env).
 def _registries(repository_owner: str) -> tuple[tuple[str, str, str, str], ...]:
-    """Every configured registry as (host, namespace, username env, token env).
-
-    A target without a namespace is not a target; the entrypoint requires both.
-    """
-    entries = [("ghcr.io", repository_owner, "GITHUB_ACTOR", "GITHUB_TOKEN")]
-    if hub_namespace := os.environ.get("DOCKERHUB_USERNAME", ""):
-        entries.append(("docker.io", hub_namespace, "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"))
-    return tuple(entries)
+    """Every configured registry, read from the one shared roster."""
+    return registry_targets(repository_owner)
 
 
 def _image_tags(native_version: str, repository_owner: str) -> tuple[str, ...]:

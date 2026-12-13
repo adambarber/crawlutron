@@ -34,7 +34,16 @@ def _module_with_registry(monkeypatch: pytest.MonkeyPatch, *, resolve: int = 0, 
     monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX if resolve == 0 else "")
     monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document() if raw == 0 else "")
     monkeypatch.setattr(module, "_run", fake)
+    _registry_identity(monkeypatch)
     return module, fake
+
+
+def _registry_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner identity the login door reads; a real runner always sets it."""
+    monkeypatch.setenv("GITHUB_ACTOR", "octocat")
+    monkeypatch.setenv("GITHUB_TOKEN", "gh-token")
+    monkeypatch.delenv("DOCKERHUB_USERNAME", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
 
 
 def test_the_root_tag_names_the_image_the_release_published() -> None:
@@ -144,7 +153,7 @@ def test_main_signs_the_index_and_each_platform(monkeypatch: pytest.MonkeyPatch)
 
     assert module.main() == 0
 
-    signed = [command[-1] for command in fake.commands]
+    signed = [command[-1] for command in fake.commands if command[0] == "cosign"]
     assert signed == [
         f"ghcr.io/adambarber/crawlutron:0.6.2@{_INDEX}",
         f"ghcr.io/adambarber/crawlutron:0.6.2@{_AMD64}",
@@ -152,19 +161,25 @@ def test_main_signs_the_index_and_each_platform(monkeypatch: pytest.MonkeyPatch)
     ]
 
 
-def test_the_signature_command_carries_no_registry_secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Kills the argv-credential mutant: cosign reads the docker config, not a token."""
+def test_the_login_lands_before_the_first_signature(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills the missing-login mutant: cosign's push needs the config a login writes."""
     module, fake = _module_with_registry(monkeypatch)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
-    monkeypatch.setenv("GHCR_USERNAME", "octocat")
-    monkeypatch.setenv("GHCR_TOKEN", "secret")
 
     assert module.main() == 0
 
-    joined = " ".join(fake.commands[0])
-    assert "secret" not in joined
-    assert "--registry-password" not in joined
-    assert fake.environments[0] is None
+    assert fake.commands[0] == [
+        "docker",
+        "login",
+        "ghcr.io",
+        "--password-stdin",
+        "-u",
+        "octocat",
+    ]
+    assert fake.inputs[0] == "gh-token"
+    assert "gh-token" not in " ".join(fake.commands[0])
+    first_cosign = next(index for index, command in enumerate(fake.commands) if command[0] == "cosign")
+    assert first_cosign > 0
 
 
 @pytest.mark.parametrize(
@@ -185,6 +200,8 @@ def test_a_malformed_index_reaches_the_typed_exit_not_a_traceback(
     module = load_script("sign_image_digests")
     monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
     monkeypatch.setattr(module, "_raw_index", lambda reference: "not json")
+    monkeypatch.setattr(module, "_run", FakeRun())
+    _registry_identity(monkeypatch)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 3
@@ -207,6 +224,8 @@ def test_a_non_digest_reference_is_refused(
     module = load_script("sign_image_digests")
     monkeypatch.setattr(module, "_index_digest", lambda reference: "latest")
     monkeypatch.setattr(module, "_raw_index", lambda reference: "{}")
+    monkeypatch.setattr(module, "_run", FakeRun())
+    _registry_identity(monkeypatch)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 3
@@ -217,8 +236,20 @@ def test_a_failed_signature_exits_4(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A refused push is reported, and the run stops rather than reporting success."""
-    module, fake = _module_with_registry(monkeypatch)
-    fake.result = FakeRun(returncode=1, stderr="unauthorized").result
+    module = load_script("sign_image_digests")
+    refused = FakeRun(returncode=1, stderr="unauthorized")
+
+    def run(
+        command: list[str], *, capture: bool = True, input: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        if command[0] == "cosign":
+            return refused(command, capture=capture, input=input)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
+    monkeypatch.setattr(module, "_run", run)
+    _registry_identity(monkeypatch)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 4
@@ -230,8 +261,11 @@ def test_a_component_release_signs_nothing_and_succeeds(
 ) -> None:
     """A component tag publishes no image, which is not a failure of the backfill."""
     module = load_script("sign_image_digests")
+    fake = FakeRun()
+    monkeypatch.setattr(module, "_run", fake)
     monkeypatch.delenv("IMAGE", raising=False)
     monkeypatch.setenv("TAG", "crawlutron-sdk-v0.6.2")
 
     assert module.main() == 0
     assert "publishes no image" in capsys.readouterr().out
+    assert fake.commands == []

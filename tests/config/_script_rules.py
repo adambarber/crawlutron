@@ -23,7 +23,16 @@ def conftest_bytecode_enabled(bundle: Bundle) -> Iterator[Finding]:
 def image_release_script(bundle: Bundle) -> Iterator[Finding]:
     """The publish script keeps its registry contract, the smoke its runtime contract."""
     image = bundle.image
-    for value in ("ghcr.io", "docker", "push"):
+    # The registry roster lives in the one shared door; the build script names the
+    # push surface, and a bite on either side reds the same rule.
+    if not bundle.common.has_string("ghcr.io"):
+        yield _finding(
+            RuleId.IMAGE_RELEASE_SCRIPT,
+            bundle.common.path.name,
+            1,
+            "the shared door lost the 'ghcr.io' registry",
+        )
+    for value in ("docker", "push"):
         if not image.has_string(value):
             yield _finding(
                 RuleId.IMAGE_RELEASE_SCRIPT, image.path.name, 1, f"image script lost the {value!r} contract"

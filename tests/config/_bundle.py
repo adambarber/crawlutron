@@ -26,6 +26,7 @@ class Bundle(BaseModel):
     precommit: Precommit
     prepare: CompositeAction
     conftest: ScriptFacts
+    common: ScriptFacts
     image: ScriptFacts
     smoke: ScriptFacts
     workflows: tuple[Workflow, ...]

@@ -69,8 +69,10 @@ def test_an_empty_group_and_a_missing_groups_file_are_refused(
         browser_render_smoke._check_fonts()
 
 
-def test_the_report_counts_the_groups_it_found(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Kills the constant-report mutant: a shared family moves the count off the literal."""
+def test_the_report_counts_only_the_groups_linux_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills the count-every-directory mutant: a shared family is not a linux group."""
     official = _bundle(tmp_path, {**_every_linux_group(), "Inter": 1})
     cached = tmp_path / "cache" / "fontconfig"
     cached.mkdir(parents=True)
@@ -80,5 +82,5 @@ def test_the_report_counts_the_groups_it_found(monkeypatch: pytest.MonkeyPatch, 
 
     report = browser_render_smoke._check_fonts()
 
-    assert report.startswith(f"{len(_every_linux_group()) + 1} ")
+    assert report.startswith(f"{len(browser_render_smoke.LINUX_GROUPS)} ")
     assert "runtime fontconfig present" in report

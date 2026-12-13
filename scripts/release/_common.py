@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 from scripts.git_files import run_git
@@ -19,6 +20,13 @@ IMAGE_NAME = "crawlutron"
 # Pinned twine door: dev extra pins twine; version locked in uv.lock.
 # Routes every release-time twine check through this door instead of uvx.
 TWINE = [UV, "run", "--extra", "dev", "twine"]
+
+
+#: One registry target: its host, its namespace, and the env vars holding its identity.
+RegistryTarget = tuple[str, str, str, str]
+Registries = Callable[[str], tuple[RegistryTarget, ...]]
+Runner = Callable[..., subprocess.CompletedProcess[str]]
+EnvReader = Callable[[str], str]
 
 
 def _run(
@@ -70,6 +78,44 @@ def _gh_release_upload(tag: str, token: str, files: list[str], error: str) -> No
     if result.returncode != 0:
         print(f"{error}: {result.stderr}", file=sys.stderr)
         sys.exit(4)
+
+
+def registry_targets(repository_owner: str) -> tuple[RegistryTarget, ...]:
+    """Every registry the release publishes to, each with the env vars naming its identity.
+
+    A target without a namespace is not a target; Docker Hub is dropped when the
+    operator configured none, and ghcr always names the owner as its namespace.
+    """
+    entries: list[RegistryTarget] = [("ghcr.io", repository_owner, "GITHUB_ACTOR", "GITHUB_TOKEN")]
+    if hub_namespace := os.environ.get("DOCKERHUB_USERNAME", ""):
+        entries.append(("docker.io", hub_namespace, "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"))
+    return tuple(entries)
+
+
+def registry_login(
+    repository_owner: str,
+    *,
+    registries: Registries,
+    run: Runner,
+    read_env: EnvReader,
+) -> None:
+    """Log in to every registry; each token arrives on stdin, never on argv.
+
+    Cosign and docker push read the same config, so one door serves the build and
+    the backfill that signs an image it never built.
+    """
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        print("pull_request event: no registry login, so no fork path can push")
+        return
+    for host, _namespace, username_env, token_env in registries(repository_owner):
+        login = run(
+            ["docker", "login", host, "--password-stdin", "-u", read_env(username_env)],
+            capture=True,
+            input=read_env(token_env),
+        )
+        if login.returncode != 0:
+            print(f"Docker login failed for {host}: {login.stderr}", file=sys.stderr)
+            sys.exit(3)
 
 
 def _manifest(root: Path = REPO_ROOT) -> dict[str, object]:

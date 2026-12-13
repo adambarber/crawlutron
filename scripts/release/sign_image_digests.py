@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-from scripts.release._common import _require_env, _run
+from scripts.release._common import _require_env, _run, registry_login, registry_targets
 
 #: Only a root release publishes an image; every component tag shares its commit.
 _ROOT_TAG_PREFIX = "crawlutron-v"
@@ -67,12 +67,16 @@ def _raw_index(reference: str) -> str:
 
 
 def _cosign_command(reference: str, digest: str) -> list[str]:
-    """One keyless sign; registry authorization comes from the docker config.
+    """One keyless sign; the registry login in this job supplies the credential.
 
-    The image step logged in on this runner, so cosign reads that config and no
-    token is ever placed on argv, where any process on the machine can read it.
+    No token goes on argv, where any process on the machine can read it.
     """
     return ["cosign", "sign", "--yes", f"{reference}@{digest}"]
+
+
+def _repository() -> str:
+    """The repository slug the run belongs to, read from its own identity."""
+    return os.environ.get("GITHUB_REPOSITORY", "adambarber/crawlutron")
 
 
 def digests(reference: str) -> tuple[str, ...]:
@@ -81,12 +85,13 @@ def digests(reference: str) -> tuple[str, ...]:
 
 
 def main() -> int:
-    reference = os.environ.get("IMAGE", "") or image_reference(
-        _require_env("TAG"), os.environ.get("GITHUB_REPOSITORY", "adambarber/crawlutron")
-    )
+    repository = _repository()
+    reference = os.environ.get("IMAGE", "") or image_reference(_require_env("TAG"), repository)
     if reference is None:
         print("this release tag publishes no image; nothing to sign")
         return 0
+    login_owner = repository.split("/", 1)[0]
+    registry_login(login_owner, registries=registry_targets, run=_run, read_env=_require_env)
     try:
         targets = digests(reference)
     except (ValueError, TypeError) as error:

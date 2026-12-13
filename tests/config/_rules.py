@@ -21,7 +21,7 @@ from tests.config._repo_config_rules import (
     coverage_source_pkgs,
     ruff_known_first_party,
 )
-from tests.config._script_model import CONFTEST, IMAGE_SCRIPT, SMOKE_SCRIPT
+from tests.config._script_model import COMMON_SCRIPT, CONFTEST, IMAGE_SCRIPT, SMOKE_SCRIPT
 from tests.config._script_rules import conftest_bytecode_enabled, image_release_script
 from tests.config._workflow_rules import (
     ci_actionlint_in_reporting,
@@ -44,6 +44,7 @@ LIVE = Bundle(
     precommit=PRECOMMIT,
     prepare=PREPARE,
     conftest=CONFTEST,
+    common=COMMON_SCRIPT,
     image=IMAGE_SCRIPT,
     smoke=SMOKE_SCRIPT,
     workflows=WORKFLOWS,

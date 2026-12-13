@@ -277,7 +277,7 @@ MUTATIONS = (
     ),
     (
         RuleId.IMAGE_RELEASE_SCRIPT,
-        lambda b: _drop_string(b, "ghcr.io", "image"),
+        lambda b: _drop_string(b, "ghcr.io", "common"),
         "ghcr.io",
     ),
     (

@@ -203,6 +203,7 @@ nothing was rebuilt), and keyless-signs the image digests the registry holds.
 Deploy, fleet concerns, and the Homebrew / npx channels are out of scope per the
 #561 owner ruling.
 
-Image signing (Cosign + SLSA provenance) is deferred: when release automation
-reaches that maturity, add Cosign signing to the `image` job and SLSA provenance
-to both publish jobs.
+SLSA provenance beside the PEP 740 attestations is deferred: the bundles above
+carry this repository's publication predicate, which states what was published,
+not how it was built. A release that shipped before the signing path existed is
+repaired by dispatching `release-backfill.yml` with its tag.

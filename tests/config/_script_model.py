@@ -93,5 +93,6 @@ def _operator(node: ast.cmpop) -> str:
 
 
 CONFTEST = parse_script(SERVICE_ROOT / "tests" / "conftest.py")
+COMMON_SCRIPT = parse_script(SERVICE_ROOT / "scripts" / "release" / "_common.py")
 IMAGE_SCRIPT = parse_script(SERVICE_ROOT / "scripts" / "release" / "image.py")
 SMOKE_SCRIPT = parse_script(SERVICE_ROOT / "scripts" / "release" / "image_smoke.py")

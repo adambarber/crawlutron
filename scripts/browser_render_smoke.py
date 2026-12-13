@@ -74,7 +74,7 @@ def _check_fonts() -> str:
     generated = _entries(_cache_home() / "fontconfig")
     if not [name for name in generated if name.endswith(".conf")]:
         raise RuntimeError("the launch wrote no runtime fontconfig")
-    return f"{len(groups)} linux font group(s) found, runtime fontconfig present"
+    return f"{len(groups & LINUX_GROUPS)} linux font group(s) found, runtime fontconfig present"
 
 
 async def _render() -> str:
