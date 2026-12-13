@@ -59,15 +59,21 @@ def test_main_stages_then_uploads_the_named_asset(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("GH_TOKEN", "dummy")
     monkeypatch.setenv("BUNDLE", str(source))
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    uploads: list[tuple[str, list[str]]] = []
+    uploads: list[tuple[str, str, list[str]]] = []
 
     def capture_upload(tag: str, token: str, files: list[str], error: str) -> None:
-        uploads.append((tag, files))
+        uploads.append((tag, token, files))
 
     monkeypatch.setattr(module, "_gh_release_upload", capture_upload)
 
     assert module.main() == 0
-    assert uploads == [("crawlutron-v0.6.2", [str(tmp_path / "dist" / "crawlutron-v0.6.2.intoto.jsonl")])]
+    assert uploads == [
+        (
+            "crawlutron-v0.6.2",
+            "dummy",
+            [str(tmp_path / "dist" / "crawlutron-v0.6.2.intoto.jsonl")],
+        )
+    ]
 
 
 def test_missing_bundle_variable_is_exit_2(monkeypatch: pytest.MonkeyPatch) -> None:

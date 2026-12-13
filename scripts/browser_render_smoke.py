@@ -49,11 +49,16 @@ def _bundle_fonts_dir() -> Path:
     return official / builds[0] / "fonts"
 
 
+def _face_count(fonts: Path) -> int:
+    """Every face file a linux identity can reach; the guards leave this free to vary."""
+    return sum(len(_entries(fonts / group)) for group in LINUX_GROUPS)
+
+
 def _check_fonts() -> str:
     """Prove the bundled groups are exactly linux's and the launch wrote its cache.
 
-    A prune of a group linux reads, or one that keeps another OS's, fails here;
-    the runtime fontconfig is the file a root-owned cache cannot write.
+    The face count is reported, not asserted: the guards fix which groups exist, so
+    only a face tally can show what the bundle actually carries.
     """
     fonts = _bundle_fonts_dir()
     groups = {name for name in _entries(fonts) if (fonts / name).is_dir()}
@@ -74,7 +79,7 @@ def _check_fonts() -> str:
     generated = _entries(_cache_home() / "fontconfig")
     if not [name for name in generated if name.endswith(".conf")]:
         raise RuntimeError("the launch wrote no runtime fontconfig")
-    return f"{len(groups & LINUX_GROUPS)} linux font group(s) found, runtime fontconfig present"
+    return f"{_face_count(fonts)} linux font face(s), runtime fontconfig present"
 
 
 async def _render() -> str:
@@ -90,8 +95,8 @@ async def _render() -> str:
 def main() -> int:
     """Render one page and print the marker, or report why it failed.
 
-    The marker carries the font-group census, so a log reader can see which face
-    sets the bundle shipped without a second measurement path existing.
+    The marker carries the face count, so a log reader sees what the bundle
+    shipped without a second measurement path existing.
     """
     try:
         title = asyncio.run(asyncio.wait_for(_render(), timeout=RENDER_TIMEOUT_SECONDS))

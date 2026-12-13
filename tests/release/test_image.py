@@ -299,7 +299,7 @@ class TestDockerLoginTokenStdin:
         # The docker login call itself never carries -p paired with a token:
         # scope the check to the registry_login function body.
         start = text.index("def registry_login(")
-        end = text.index("def _manifest", start)
+        end = text.index("\n\n\ndef ", start)
         body = text[start:end]
         assert '"-p"' not in body and "'-p'" not in body
 

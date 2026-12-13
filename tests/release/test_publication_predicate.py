@@ -91,8 +91,11 @@ def test_the_predicate_states_the_publication_claim_not_a_build(tmp_path: Path) 
         workflow="Release backfill",
     )
 
-    assert document["claim"] == module.CLAIM
-    assert "nothing was rebuilt" in str(document["claim"])
+    # Pinned as a literal: comparing against the module's own CLAIM would move
+    # both sides together and could never red a claim mutation.
+    assert document["claim"] == (
+        "these asset digests were read from the named release by the named run; nothing was rebuilt"
+    )
     assert document["releaseUrl"] == "https://github.com/adambarber/crawlutron/releases/tag/crawlutron-v0.6.2"
     attested_by = document["attestedBy"]
     assert isinstance(attested_by, dict)

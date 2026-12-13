@@ -28,11 +28,11 @@ def _index_document() -> str:
     )
 
 
-def _module_with_registry(monkeypatch: pytest.MonkeyPatch, *, resolve: int = 0, raw: int = 0):
+def _module_with_registry(monkeypatch: pytest.MonkeyPatch):
     module = load_script("sign_image_digests")
     fake = FakeRun()
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX if resolve == 0 else "")
-    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document() if raw == 0 else "")
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
     monkeypatch.setattr(module, "_run", fake)
     _registry_identity(monkeypatch)
     return module, fake
