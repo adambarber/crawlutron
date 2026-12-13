@@ -237,6 +237,46 @@ class TestEnvelopeFromDetail:
         assert host_in_text(str(record["error_detail"]), "example.com")
 
 
+class TestDetailRedactionAndFalsyPayloads:
+    """#1962: a detail key redacts like a value, and a legal falsy payload survives."""
+
+    @staticmethod
+    def _rendered(details, message="refused"):
+        from crawlutron.service.error_rendering import ErrorDoor, render_error
+        from crawlutron.service.errors import DomainError
+
+        return render_error(DomainError(400, "bad_request", message, details), ErrorDoor.REST)
+
+    def test_a_detail_key_carrying_credentials_is_masked_like_a_value(self):
+        # Measured before the fix: a credential in a key passed through while the same value masked.
+        # Killer mutant: `{key: _wire_value(item)}` -- keys pass through untouched.
+        rendered = self._rendered({"https://user:pw@host": 3, "also": "https://user:pw@host/x"})
+        assert rendered.details == {
+            "https://[REDACTED]@host": 3,
+            "also": "https://[REDACTED]@host/x",
+        }
+        assert "pw@" not in json.dumps(rendered.envelope)
+
+    @pytest.mark.parametrize("payload", [[], 0, "", False])
+    def test_a_present_falsy_payload_is_never_rewritten_to_empty(self, payload):
+        # Measured before the fix: each of these became `{}` through `details or {}`.
+        # Killer mutant: `details or {}` in `error_envelope`.
+        assert error_envelope("bad", "m", payload)["details"] == payload
+        assert self._rendered(payload).details == payload
+
+    def test_a_secret_free_payload_is_returned_byte_identical(self):
+        # QUIET: redaction must not reshape a payload that carries no URL span.
+        payload = {"status": "RUNNING", "pages": [1, 2], "ok": True}
+        rendered = self._rendered(payload)
+        assert json.dumps(rendered.details, sort_keys=True) == json.dumps(payload, sort_keys=True)
+
+    def test_a_caller_message_keeps_its_controls_and_masks_only_the_url(self):
+        # #1995: the wire is caller-visible, so the display door owns it, not the log door.
+        # Killer mutant: `redact_urls_in_text` inside `_wire_value`.
+        rendered = self._rendered(None, "line one\nline two https://user:pw@host/x")
+        assert rendered.message == "line one\nline two https://[REDACTED]@host/x"
+
+
 class TestCrossDoorErrorParity:
     """One typed refusal renders the same triplet to every door."""
 

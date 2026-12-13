@@ -10,7 +10,7 @@ from pydantic import BaseModel, ValidationError
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import dump_json
-from crawlutron.service.error_rendering import ErrorDoor, redact_urls_in_text, render_error
+from crawlutron.service.error_rendering import ErrorDoor, mask_urls_for_display, render_error
 from crawlutron.service.errors import DomainError, ValidationRefusal
 
 
@@ -31,7 +31,7 @@ def validation_message(error: Exception) -> str:
         )
     else:
         text = str(error)
-    return str(redact_urls_in_text(text))
+    return str(mask_urls_for_display(text))
 
 
 def tool_error_result(error: DomainError) -> ToolResult:

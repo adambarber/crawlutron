@@ -34,8 +34,12 @@ class MachineCode(StrEnum):
 
 
 def error_envelope(code: str, message: str, details: JsonValue | None = None) -> ErrorEnvelope:
-    """The single definition of the wire error shape; details is always present."""
-    return {"code": code, "message": message, "details": details or {}}
+    """The single definition of the wire error shape; details is always present.
+
+    Only ``None`` becomes ``{}``: a present falsy payload (``[]``, ``0``, ``""``) is
+    the caller's own detail and survives verbatim (#1962).
+    """
+    return {"code": code, "message": message, "details": {} if details is None else details}
 
 
 @dataclass(frozen=True)
@@ -51,13 +55,17 @@ class RenderedError:
 
 
 def _wire_value(value: JsonValue) -> JsonValue:
-    """Map every string in a payload through the one redaction chokepoint."""
+    """Map every string in a payload, keys included, through the display door.
+
+    The envelope is caller-visible text, so #1995 puts it on ``mask_urls_for_display``;
+    two keys that redact alike collapse into one entry.
+    """
     if isinstance(value, str):
-        return redact_urls_in_text(value)
+        return mask_urls_for_display(value)
     if isinstance(value, list):
         return [_wire_value(item) for item in value]
     if isinstance(value, dict):
-        return {key: _wire_value(item) for key, item in value.items()}
+        return {str(_wire_value(key)): _wire_value(item) for key, item in value.items()}
     return value
 
 

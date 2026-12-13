@@ -101,6 +101,15 @@ class TestMcpErrorFieldsNeverReflectCredentials:
         assert "s3cret" not in wire and "leak" not in wire
         assert "[REDACTED]" in wire
 
+    def test_a_validation_message_keeps_the_callers_controls(self):
+        # #1995: a tool-error message is caller-visible, so the display door owns it.
+        # Killer mutant: `redact_urls_in_text`, which rewrites the newline as an escape.
+        from crawlutron_mcp.tool_results import validation_message
+
+        assert (
+            validation_message(ValueError("bad\nhttps://user:pw@host/x")) == "bad\nhttps://[REDACTED]@host/x"
+        )
+
     def test_value_error_is_redacted_and_coded_not_raw_text(self):
         import asyncio
         import json
