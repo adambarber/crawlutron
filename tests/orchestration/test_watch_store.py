@@ -400,18 +400,18 @@ def test_an_undatable_claim_stamp_never_wedges_the_row(watch_store, caplog, raw,
 
 
 def test_sweep_batch_size_is_independent_of_max_batch_size(watch_store, monkeypatch):
-    """The sweep batch is its own operator knob, not a derivative of the crawl
-    batch: moving max_batch_size must not move sweep_batch_size (#1087)."""
+    """The sweep batch is engine sizing, not a derivative of the crawl batch:
+    moving max_batch_size must not move sweep_batch_size (#1087)."""
     from crawlutron.config import settings_cache
+    from crawlutron.storage.watch_store import WATCH_SWEEP_BATCH_SIZE
 
-    monkeypatch.delenv("CRAWLUTRON_WATCH_SWEEP_BATCH_SIZE", raising=False)
-    assert watch_store.sweep_batch_size() == 50
+    assert watch_store.sweep_batch_size() == WATCH_SWEEP_BATCH_SIZE
     # Every settings door a future derivation could reach: a frozen dataclass
     # ignores a class-attribute patch, so replace the cached accessor itself.
     resized = replace(CrawlerSettings.from_mapping(), max_batch_size=999)
     monkeypatch.setattr(settings_cache, "get_cached_settings", lambda: resized)
     assert settings_cache.get_cached_settings().max_batch_size == 999
-    assert watch_store.sweep_batch_size() == 50
+    assert watch_store.sweep_batch_size() == WATCH_SWEEP_BATCH_SIZE
 
 
 def test_the_ownerless_webhook_purge_nulls_only_the_anonymous_targets(tmp_path, monkeypatch):

@@ -4,6 +4,7 @@ sole dial. Delivery carries the logical host and preserves the original header.
 
 import pytest
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.service.webhooks import (
     ensure_https_webhook_url,
@@ -146,38 +147,17 @@ class TestWebhookDeliveryStaysLogical:
         assert any("webhook_response_too_large" in r.message for r in caplog.records), caplog.text
 
 
-def test_webhook_size_cap_honors_a_live_env_override(monkeypatch):
-    """The cap comes from the settings home; an env change is honored after a re-parse."""
+def test_webhook_size_cap_is_an_engine_constant_not_a_knob(monkeypatch):
+    """The 10 MiB body cap is engine sizing: no env value can move it."""
     from crawlutron.service import webhooks
-    from tests._settings_reset import reset_settings_cache
+    from crawlutron.vocabulary.limits import MAX_WEBHOOK_BODY_BYTES
 
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "1234")
-    reset_settings_cache()
-    assert webhooks.max_webhook_size() == 1234, "the override was not honored"
-
-    # A later change is picked up through the settings re-parse.
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "4321")
-    reset_settings_cache()
-    assert webhooks.max_webhook_size() == 4321, "a cached value shadowed the new override"
-
-    # Removing the override restores the default, not a stale cached value.
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_SIZE")
-    reset_settings_cache()
-    assert webhooks.max_webhook_size() == 10_485_760
-
-
-def test_webhook_size_cap_keeps_the_unit_floor(monkeypatch):
-    """The ``lo=1`` floor survives the settings path: a zero cap drops no webhooks."""
-    from crawlutron.service import webhooks
-    from tests._settings_reset import reset_settings_cache
-
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "0")
-    reset_settings_cache()
-    assert webhooks.max_webhook_size() == 1
-
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "not-an-int")
-    reset_settings_cache()
-    assert webhooks.max_webhook_size() == 10_485_760, "a garbage value must fall back, not raise"
+    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_SIZE", "1")
+    assert webhooks.max_webhook_size() == MAX_WEBHOOK_BODY_BYTES, (
+        "an env value moved an engine-sizing constant"
+    )
+    with pytest.raises(ValueError, match="unknown setting"):
+        CrawlerSettings.from_mapping({"CRAWLUTRON_MAX_WEBHOOK_SIZE": "1"})
 
 
 async def _deliver_once(monkeypatch, *, secret: str | None):

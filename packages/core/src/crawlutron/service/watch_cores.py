@@ -13,6 +13,7 @@ from crawlutron.models.watch_list_response import WatchListResponse
 from crawlutron.models.watch_state import WatchState
 from crawlutron.service.errors import AuthRefusal, ValidationRefusal, WatchLimitExceeded, WatchNotFound
 from crawlutron.transport.freshness import default_clock
+from crawlutron.vocabulary.limits import MAX_WATCHES_PER_CALLER
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import is_secret_name
@@ -90,12 +91,12 @@ async def register_watch_core(
         url,
         interval_seconds=payload.interval_seconds,
         now=default_clock(),
-        limit=settings.max_watches_per_caller,
+        limit=MAX_WATCHES_PER_CALLER,
         webhook_url=webhook_url,
         owner=owner,
     )
     if watch is None:
-        raise WatchLimitExceeded(settings.max_watches_per_caller)
+        raise WatchLimitExceeded(MAX_WATCHES_PER_CALLER)
     return watch
 
 

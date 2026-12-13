@@ -8,13 +8,15 @@ from __future__ import annotations
 
 from typing import Final
 
+from crawlutron.runtime.cap_inventory_limits_rows import PROMOTED_SAFETY_CAPS
 from crawlutron.runtime.cap_inventory_model import CapRow
 from crawlutron.runtime.cap_inventory_resource_rows import RESOURCE_CAPS
 from crawlutron.runtime.cap_inventory_safety_rows import SAFETY_CAPS
 
 __all__ = ["CAPS", "LITERAL_CAP_RATCHET"]
 
-CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *RESOURCE_CAPS)
+CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *PROMOTED_SAFETY_CAPS, *RESOURCE_CAPS)
 
-#: The measured literal-cap count when the gate landed; deriving a cap lowers it.
-LITERAL_CAP_RATCHET: Final[int] = 89
+#: The measured literal-cap count; deriving a cap lowers it. 89 -> 95 when the
+#: config-surface reduction (#2223) froze five operator knobs into engine sizing; no arc raises otherwise.
+LITERAL_CAP_RATCHET: Final[int] = 95

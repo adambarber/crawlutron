@@ -48,6 +48,9 @@ graph LR
     admission_render_options --> models_render_options
     admission_render_options --> vocabulary_limits
     config_env --> runtime_process_state
+    config_pool_sizing --> runtime_pressure_sizing
+    config_pool_sizing --> runtime_resource_budget
+    config_pool_sizing --> sensing_pressure_memory
     config_settings --> config_env
     config_settings --> config_settings_retention
     config_settings --> config_settings_shapes
@@ -55,7 +58,6 @@ graph LR
     config_settings --> runtime_pressure_sizing
     config_settings --> runtime_resource_budget
     config_settings --> vocabulary_limits
-    config_settings --> sensing_pressure_memory
     config_settings_cache --> config_settings
     config_settings_retention --> config_env
     config_settings_retention --> config_settings_shapes
@@ -335,7 +337,6 @@ graph LR
     orchestration_engine --> _time
     orchestration_engine --> admission_payload_helpers
     orchestration_engine --> admission_policy
-    orchestration_engine --> config_env
     orchestration_engine --> config_settings
     orchestration_engine --> config_settings_cache
     orchestration_engine --> models_crawl_request
@@ -351,6 +352,7 @@ graph LR
     orchestration_engine --> transport_fetchers
     orchestration_engine --> transport_request_profile
     orchestration_engine --> transport_robots
+    orchestration_engine --> vocabulary_limits
     orchestration_engine --> sensing_pressure_gates
     orchestration_engine --> host_policy
     orchestration_engine --> normalized_url
@@ -434,9 +436,11 @@ graph LR
     orchestration_strategy_chain --> transport_strategy_request
     orchestration_strategy_chain --> vocabulary_strategies
     orchestration_strategy_chain --> vocabulary_taxonomy
+    runtime_cap_inventory --> runtime_cap_inventory_limits_rows
     runtime_cap_inventory --> runtime_cap_inventory_model
     runtime_cap_inventory --> runtime_cap_inventory_resource_rows
     runtime_cap_inventory --> runtime_cap_inventory_safety_rows
+    runtime_cap_inventory_limits_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_resource_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
     runtime_capacity_sensing --> runtime_process_state
@@ -448,7 +452,6 @@ graph LR
     runtime_metrics --> runtime_metrics_exposition
     runtime_metrics --> runtime_process_state
     runtime_metrics --> storage_safe_db
-    runtime_pressure_sizing --> config_env
     runtime_pressure_sizing --> runtime_capacity_sensing
     runtime_pressure_sizing --> runtime_resource_budget
     runtime_pressure_sizing --> gauge
@@ -485,6 +488,7 @@ graph LR
     search_endpoint --> search_providers_api
     search_endpoint --> service_caller_auth
     search_endpoint --> service_errors
+    search_endpoint --> vocabulary_limits
     search_endpoint --> url_redaction
     search_providers --> safety_bounded_io
     search_providers --> safety_json_safe
@@ -779,6 +783,7 @@ graph LR
     service_watch_cores --> models_watch_state
     service_watch_cores --> service_errors
     service_watch_cores --> transport_freshness
+    service_watch_cores --> vocabulary_limits
     service_watch_cores --> host_policy
     service_watch_cores --> normalized_url
     service_watch_cores --> url_redaction
@@ -802,7 +807,6 @@ graph LR
     service_watch_sweep --> vocabulary_strategies
     service_watch_sweep --> vocabulary_taxonomy
     service_watch_sweep --> host_policy
-    service_webhooks --> config_env
     service_webhooks --> config_settings_cache
     service_webhooks --> models_webhook_target
     service_webhooks --> runtime_process_state
@@ -812,6 +816,7 @@ graph LR
     service_webhooks --> transport_http_client_pool
     service_webhooks --> transport_timeouts
     service_webhooks --> transport_transport
+    service_webhooks --> vocabulary_limits
     service_webhooks --> task_scope
     service_webhooks --> httpx
     service_webhooks --> host_policy
@@ -965,7 +970,6 @@ graph LR
     storage_url_admission_memo --> runtime_process_state
     storage_url_admission_memo --> host_policy
     storage_url_admission_memo --> normalized_url
-    storage_watch_store --> config_env
     storage_watch_store --> models_content_validators
     storage_watch_store --> models_watch_state
     storage_watch_store --> models_watch_status
@@ -974,17 +978,16 @@ graph LR
     storage_watch_store --> storage_ids
     storage_watch_store --> storage_job_store_lease
     storage_watch_store --> storage_safe_db
+    storage_watch_store --> vocabulary_limits
     storage_watch_store --> vocabulary_taxonomy
     storage_watch_store --> normalized_url
     transport_body_decode --> charset_normalizer
     transport_body_decode --> models_content_metrics
     transport_body_decode --> safety_safe_regex
-    transport_browser --> config_env
     transport_browser --> config_settings
     transport_browser --> config_settings_cache
     transport_browser --> extraction_classify
     transport_browser --> models_browser_launch_failed
-    transport_browser --> models_crawl_policy_limits
     transport_browser --> models_crawl_result
     transport_browser --> models_result_factory
     transport_browser --> models_taxonomy
@@ -1015,7 +1018,6 @@ graph LR
     transport_browser_cookies --> host_policy
     transport_browser_cookies --> normalized_url
     transport_browser_cookies --> url_redaction
-    transport_browser_driver --> config_env
     transport_browser_driver --> models_browser_launch_failed
     transport_browser_driver --> models_browser_profile_record
     transport_browser_driver --> models_screenshot_diagnostics
@@ -1127,6 +1129,7 @@ graph LR
     transport_content_pipeline --> models_page_metadata
     transport_content_pipeline --> safety_validation
     transport_content_pipeline --> transport_extraction_offload
+    transport_content_pipeline --> vocabulary_limits
     transport_content_pipeline --> limits
     transport_cookie_jar --> runtime_process_state
     transport_cookie_jar --> safety_json_safe
@@ -1153,6 +1156,7 @@ graph LR
     transport_document --> transport_pooled_clients
     transport_document --> transport_redirect_walker
     transport_document --> transport_timeouts
+    transport_document --> vocabulary_limits
     transport_document --> normalized_url
     transport_driver_config --> camoufox
     transport_driver_config --> config_settings_cache
@@ -1169,10 +1173,10 @@ graph LR
     transport_egress_proxy_runtime --> runtime_process_state
     transport_egress_proxy_runtime --> transport_egress_proxy
     transport_egress_proxy_runtime --> host_policy
-    transport_extraction_offload --> config_settings_cache
     transport_extraction_offload --> runtime_pool
     transport_extraction_offload --> runtime_process_state
     transport_extraction_offload --> runtime_resource_budget
+    transport_extraction_offload --> vocabulary_limits
     transport_extraction_offload --> crawlutron_extract
     transport_extraction_offload --> limits
     transport_fetch_helpers --> models_http_fetcher
@@ -1306,6 +1310,7 @@ graph LR
     transport_pooled_client_release --> runtime_process_state
     transport_pooled_client_release --> runtime_resource_lifecycle
     transport_pooled_client_release --> transport_pooled_socket_abort
+    transport_pooled_clients --> config_pool_sizing
     transport_pooled_clients --> config_settings_cache
     transport_pooled_clients --> runtime_process_state
     transport_pooled_clients --> runtime_resource_lifecycle
@@ -1315,6 +1320,7 @@ graph LR
     transport_pooled_clients --> transport_timeouts
     transport_pooled_clients --> transport_transport
     transport_pooled_clients --> vocabulary_identity
+    transport_pooled_clients --> vocabulary_limits
     transport_pooled_clients --> httpx
     transport_pooled_clients --> host_policy
     transport_redirect_walker --> models_http_fetch_result
@@ -1355,6 +1361,7 @@ graph LR
     transport_scheduler --> transport_scheduler_domain_state
     transport_scheduler --> transport_scheduler_exceptions
     transport_scheduler --> transport_scheduler_pacing
+    transport_scheduler --> vocabulary_limits
     transport_scheduler --> vocabulary_taxonomy
     transport_scheduler_delivery --> vocabulary_taxonomy
     transport_timeouts --> transport_render_page
@@ -1865,6 +1872,7 @@ graph LR
     main --> transport_cookie_jar
     main --> transport_http_client_pool
     main --> vocabulary_identity
+    main --> vocabulary_limits
     main --> api_exceptions
     main --> api_exempt_route_boot
     main --> api_mcp_router

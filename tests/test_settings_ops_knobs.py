@@ -22,19 +22,11 @@ def _read(**env: str) -> CrawlerSettings:
     return CrawlerSettings.from_mapping({f"CRAWLUTRON_{k.upper()}": v for k, v in env.items()})
 
 
-class TestWebhookSizeKnob:
-    def test_default_is_the_declared_10mib_cap(self):
-        assert _read().max_webhook_size == 10_485_760
-
-    def test_env_override_is_parsed(self):
-        assert _read(max_webhook_size="1234").max_webhook_size == 1234
-
-    def test_zero_and_negative_hold_the_unit_floor(self):
-        assert _read(max_webhook_size="0").max_webhook_size == 1
-        assert _read(max_webhook_size="-5").max_webhook_size == 1
-
-    def test_garbage_value_falls_back_without_raising(self):
-        assert _read(max_webhook_size="not-an-int").max_webhook_size == 10_485_760
+class TestWebhookSizeIsNotAKnob:
+    def test_the_webhook_body_cap_is_refused_as_an_unknown_key(self):
+        """The cap is engine sizing; accepting the old key would silently no-op it."""
+        with pytest.raises(ValueError, match="unknown setting"):
+            _read(max_webhook_size="1234")
 
 
 class TestUserAgentKnob:
@@ -95,10 +87,9 @@ class TestEgressProxyUrlKnob:
 
 
 def test_migrated_knobs_keep_their_documented_defaults():
-    """The four migrated knobs stay in parity with the operator's .env.example."""
+    """The three migrated knobs stay in parity with the operator's .env.example."""
     documented = _documented_knobs()
     defaults = _read()
-    assert defaults.max_webhook_size == int(documented["CRAWLUTRON_MAX_WEBHOOK_SIZE"])
     assert defaults.user_agent == documented["CRAWLUTRON_USER_AGENT"]
     assert defaults.headless is (documented["CRAWLUTRON_HEADLESS"].lower() == "true")
     assert defaults.warmup_urls == ()

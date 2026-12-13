@@ -18,6 +18,7 @@ from crawlutron.transport.browser_pool import (
     initialize_browser_pool,
 )
 from crawlutron.vocabulary.identity import SERVICE_ID, SERVICE_VERSION
+from crawlutron.vocabulary.limits import LOG_BACKUP_COUNT, LOG_MAX_BYTES
 from crawlutron_rest.bind_posture import (
     refuse_private_targets_on_exposed_bind,
     warn_if_bound_off_loopback,
@@ -111,8 +112,8 @@ def _configure_logging(settings: CrawlerSettings) -> logging.Logger:
         service_name=SERVICE_ID,
         log_level=settings.log_level,
         log_file_path=settings.log_file,
-        log_file_max_bytes=settings.log_max_bytes,
-        log_file_backup_count=settings.log_backup_count,
+        log_file_max_bytes=LOG_MAX_BYTES,
+        log_file_backup_count=LOG_BACKUP_COUNT,
     )
     return logger
 

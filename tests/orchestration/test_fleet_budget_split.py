@@ -59,19 +59,6 @@ def test_every_worker_derives_a_pool_that_fits_the_whole_fleet(monkeypatch):
     assert rp.derive_browser_pool_size(limit) * 4 > per_worker * 4
 
 
-def test_the_pool_size_knob_is_a_fleet_total_not_a_per_process_one(monkeypatch):
-    """An operator setting 4 means four browsers, not four per worker.
-
-    The shipped single-worker config makes the readings coincide, so this
-    changes no shipped behaviour -- it stops a quiet fleet-wide multiply."""
-    monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "4")
-    monkeypatch.setenv("CRAWLUTRON_WORKERS", "1")
-    assert rp.derive_browser_pool_size() == 4
-
-    monkeypatch.setenv("CRAWLUTRON_WORKERS", "4")
-    assert rp.derive_browser_pool_size() == 1
-
-
 def test_http_concurrency_is_split_across_workers(monkeypatch):
     """Each worker's HTTP ceiling is its share of the container's RAM."""
     limit = 4 * 1024 * 1024 * 1024
@@ -148,20 +135,6 @@ def test_an_explicit_content_cap_is_not_divided(monkeypatch):
     assert cck.effective_max_content_length(explicit, global_concurrency=1) == 5 * 1024 * 1024
     monkeypatch.setenv("CRAWLUTRON_WORKERS", "8")
     assert cck.effective_max_content_length(explicit, global_concurrency=1) == 5 * 1024 * 1024
-
-
-def test_explicit_pool_size_distributes_without_exceeding_operator_total(monkeypatch):
-    """#944: explicit pool size is a fleet budget, never exceeded at W>1."""
-    monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "3")
-    monkeypatch.setenv("CRAWLUTRON_WORKERS", "2")
-    assert rp.derive_browser_pool_size(worker_index=0) == 2
-    assert rp.derive_browser_pool_size(worker_index=1) == 1
-    assert sum(rp.derive_browser_pool_size(worker_index=i) for i in range(2)) == 3
-
-    monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "1")
-    monkeypatch.setenv("CRAWLUTRON_WORKERS", "4")
-    with pytest.raises(ValueError, match="less than worker count"):
-        rp.derive_browser_pool_size(worker_index=0)
 
 
 def test_a_worker_always_gets_at_least_one_slot(monkeypatch):

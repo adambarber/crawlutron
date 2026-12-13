@@ -175,7 +175,12 @@ class TestSearchEndpoint:
         assert host_in_text(rec.query, "example.com")
 
     async def test_search_clamps_limit_to_server_max(self, async_client, override_settings, monkeypatch):
-        override_settings(search_provider="tavily", tavily_api_key="k", search_limit_max=3)
+        """The cap is engine sizing: the strongest clamp is the constant's value."""
+        from crawlutron.search import endpoint
+
+        override_settings(search_provider="tavily", tavily_api_key="k")
+
+        monkeypatch.setattr(endpoint, "MAX_SEARCH_LIMIT", 3)
         capture: list[dict[str, object]] = []
 
         async def _honoring_provider(method, url, **kwargs):
@@ -192,9 +197,12 @@ class TestSearchEndpoint:
         assert resp.status_code == 200
 
     async def test_search_uses_default_limit_when_omitted(
-        self, async_client, override_settings, fake_provider_http
+        self, async_client, override_settings, fake_provider_http, monkeypatch
     ):
-        override_settings(search_provider="tavily", tavily_api_key="k", search_limit_default=2)
+        from crawlutron.search import endpoint
+
+        override_settings(search_provider="tavily", tavily_api_key="k")
+        monkeypatch.setattr(endpoint, "DEFAULT_SEARCH_LIMIT", 2)
         capture: list[dict[str, object]] = []
         fake_provider_http(
             200,

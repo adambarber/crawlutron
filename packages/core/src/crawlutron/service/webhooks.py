@@ -16,7 +16,6 @@ from urllib.parse import urlparse
 
 from httpx import HTTPError
 
-from crawlutron.config.env import get_env_int
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.runtime import process_state
@@ -26,6 +25,11 @@ from crawlutron.storage.ids import new_handle_hex
 from crawlutron.transport.http_client_pool import get_async_http_client
 from crawlutron.transport.timeouts import Timeouts
 from crawlutron.transport.transport import FetchRequest
+from crawlutron.vocabulary.limits import (
+    MAX_WEBHOOK_BODY_BYTES,
+    WEBHOOK_BACKOFF_BASE_MS,
+    WEBHOOK_MAX_ATTEMPTS,
+)
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, Handle, NamedRegistry, ScopeRefused, TaskScope
 from safe_url.host_policy import HostPolicy
@@ -37,9 +41,6 @@ logger = logging.getLogger(__name__)
 _SIGNATURE_HEADER = "X-Crawlutron-Webhook-Signature"
 _TIMESTAMP_HEADER = "X-Crawlutron-Webhook-Timestamp"
 _DELIVERY_HEADER = "X-Crawlutron-Webhook-Delivery"
-
-_WEBHOOK_MAX_ATTEMPTS_DEFAULT = 3
-_WEBHOOK_BACKOFF_MS_DEFAULT = 200
 
 # In-flight delivery tasks, tracked so shutdown drains a callback even when the
 # runner was cancelled after its terminal write landed. Hard cap (#655).
@@ -101,12 +102,12 @@ def ensure_https_webhook_url(webhook_url: str) -> None:
 
 def webhook_max_attempts() -> int:
     """How many times a webhook delivery is tried before giving up."""
-    return get_env_int("CRAWLUTRON_WEBHOOK_MAX_ATTEMPTS", _WEBHOOK_MAX_ATTEMPTS_DEFAULT, lo=1)
+    return WEBHOOK_MAX_ATTEMPTS
 
 
 def webhook_backoff_base_ms() -> int:
     """First retry delay in ms; each retry doubles it (exponential backoff)."""
-    return get_env_int("CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS", _WEBHOOK_BACKOFF_MS_DEFAULT, lo=0)
+    return WEBHOOK_BACKOFF_BASE_MS
 
 
 def webhook_drain_deadline_seconds() -> float:
@@ -245,8 +246,8 @@ def _should_retry(delivery_exc: Exception, attempt: int, attempts: int) -> bool:
 
 
 def max_webhook_size() -> int:
-    """The outbound webhook size cap, bounded and parsed at the settings home."""
-    return get_cached_settings().max_webhook_size
+    """The outbound webhook size cap (engine sizing, one fixed bound)."""
+    return MAX_WEBHOOK_BODY_BYTES
 
 
 def _serialize_webhook_payload(payload: Mapping[str, object], cap: int) -> bytes | None:

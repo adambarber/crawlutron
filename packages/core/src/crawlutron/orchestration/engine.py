@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Protocol
 from crawlutron._time import utc_timestamp
 from crawlutron.admission.payload_helpers import checked_payload_urls, payload_policy
 from crawlutron.admission.policy import PolicyTier
-from crawlutron.config.env import get_env_int
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_request import CrawlRequest
@@ -41,6 +40,7 @@ from crawlutron.transport.cookie_jar import COOKIE_NAMESPACE
 from crawlutron.transport.fetchers import default_http_fetcher, impersonating_fetcher
 from crawlutron.transport.request_profile import cookie_namespace_for, headers_for_strategy
 from crawlutron.transport.robots import FetchAndDecode
+from crawlutron.vocabulary.limits import SITEMAP_LASTMOD_FUTURE_SKEW_SECONDS
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
@@ -91,7 +91,7 @@ def parse_lastmod(lastmod: str | None) -> float | None:
             return None
     if ts is None:
         return None
-    skew = get_env_int("CRAWLUTRON_SITEMAP_LASTMOD_FUTURE_SKEW_SECONDS", 86400, lo=0)
+    skew = SITEMAP_LASTMOD_FUTURE_SKEW_SECONDS
     # wall: lastmod is the origin's published instant, freshness vs its TTL.
     if ts > time.time() + skew:
         return None

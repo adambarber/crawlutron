@@ -22,8 +22,7 @@ class SearchRequest(BaseModel):
         Field(
             ge=1,
             le=100,
-            description="Maximum results to return. Defaults to the server setting "
-            "CRAWLUTRON_SEARCH_LIMIT_DEFAULT and is clamped to "
-            "CRAWLUTRON_SEARCH_LIMIT_MAX.",
+            description="Maximum results to return. Defaults to the engine's five, "
+            "clamped to its ceiling of twenty.",
         ),
     ] = None

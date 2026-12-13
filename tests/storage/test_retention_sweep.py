@@ -163,11 +163,11 @@ class TestRetentionSweepTick:
             assert reclaimed_with_constant == 0, "default 86400s grace must not reclaim a 60s-old tombstone"
 
             # With settings grace (50s), it IS past grace.
-            settings = CrawlerSettings.from_mapping({"CRAWLUTRON_RETENTION_SWEEP_GRACE_SECONDS": "50"})
+            settings = CrawlerSettings.from_mapping({"CRAWLUTRON_RETENTION_SECONDS": "50"})
             reclaimed_with_settings = retention_maintenance_once(
                 job_store,
                 result_store,
-                grace_seconds=float(settings.retention_sweep_grace_seconds),
+                grace_seconds=float(settings.retention_seconds),
                 now=NOW,
             )
             assert reclaimed_with_settings >= 1, "settings grace of 50s must reclaim a 60s-old tombstone"

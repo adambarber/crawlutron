@@ -311,7 +311,7 @@ class TestWebhookRetryBackoff:
     """Transient webhook failures must be retried with backoff, not dropped."""
 
     async def test_transient_5xx_is_retried(self, monkeypatch):
-        monkeypatch.setenv("CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS", "0")
+        monkeypatch.setattr("crawlutron.service.webhooks.WEBHOOK_BACKOFF_BASE_MS", 0)
         delivered = await _post_webhook(monkeypatch, status_code=500)
 
         assert len(delivered) >= 2, (
@@ -320,7 +320,7 @@ class TestWebhookRetryBackoff:
         )
 
     async def test_permanent_4xx_is_not_retried(self, monkeypatch):
-        monkeypatch.setenv("CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS", "0")
+        monkeypatch.setattr("crawlutron.service.webhooks.WEBHOOK_BACKOFF_BASE_MS", 0)
         delivered = await _post_webhook(monkeypatch, status_code=400)
 
         assert len(delivered) == 1, (
@@ -331,7 +331,7 @@ class TestWebhookRetryBackoff:
         """A 3xx means the receiver did not answer with a final verdict at the
         callback URL: it is not delivery, so it follows the transient policy and
         is retried rather than silently counted as success."""
-        monkeypatch.setenv("CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS", "0")
+        monkeypatch.setattr("crawlutron.service.webhooks.WEBHOOK_BACKOFF_BASE_MS", 0)
         delivered = await _post_webhook(monkeypatch, status_code=302)
 
         assert len(delivered) >= 2, (
@@ -343,7 +343,7 @@ class TestWebhookRetryBackoff:
         """The gap between retries grows; a flat immediate re-fire is not a backoff."""
         from crawlutron.service import webhooks
 
-        monkeypatch.setenv("CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS", "100")
+        monkeypatch.setattr("crawlutron.service.webhooks.WEBHOOK_BACKOFF_BASE_MS", 100)
         waited: list[float] = []
 
         async def fake_sleep(seconds: float) -> None:
@@ -450,7 +450,7 @@ class TestDeliveryIdentity:
 
     async def test_every_attempt_carries_the_same_delivery_id(self, monkeypatch):
         """A receiver dedupes by id; a retry is the same delivery, never a new one."""
-        monkeypatch.setenv("CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS", "0")
+        monkeypatch.setattr("crawlutron.service.webhooks.WEBHOOK_BACKOFF_BASE_MS", 0)
         delivered = await _post_webhook(monkeypatch, status_code=500)
 
         assert len(delivered) >= 2

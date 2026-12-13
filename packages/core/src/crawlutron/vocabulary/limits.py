@@ -75,6 +75,12 @@ MAX_HEADER_VALUE_BYTES: Final[int] = 8 * 1024
 #: owns scheme and reachability (service/webhooks.py).
 MAX_WEBHOOK_URL_LENGTH: Final[int] = 2048
 
+# Outbound webhook delivery (engine sizing): body cap, attempt budget, and the
+# first backoff delay that doubles per retry.
+MAX_WEBHOOK_BODY_BYTES: Final[int] = 10 * 1024 * 1024
+WEBHOOK_MAX_ATTEMPTS: Final[int] = 3
+WEBHOOK_BACKOFF_BASE_MS: Final[int] = 200
+
 # Three retry numbers, three authorities: DEFAULT (no operator stated one),
 # MAX_RETRIES (deployment ceiling), MAX_JOB_MAX_RETRIES (one flaky job may exceed it).
 DEFAULT_MAX_RETRIES: int = 5
@@ -113,6 +119,30 @@ MAX_TOMBSTONE_GRACE_SECONDS: Final[int] = 365 * 24 * 3600
 # the same promise, so an operator sets one window and both prune by it.
 DEFAULT_RETENTION_SECONDS: Final[int] = 24 * 60 * 60
 
+# Adaptive throttle pacing (engine sizing): the latency-driven delay band.
+ADAPTIVE_MIN_DELAY_SECONDS: Final[float] = 0.5
+ADAPTIVE_MAX_DELAY_SECONDS: Final[float] = 10.0
+ADAPTIVE_LATENCY_FACTOR: Final[float] = 1.0
+
+#: Idle keepalive window for pooled HTTP connections.
+HTTP_KEEPALIVE_EXPIRY_SECONDS: Final[float] = 60.0
+
+# Log rotation: size budget per file and how many rotated files to keep.
+LOG_MAX_BYTES: Final[int] = 10 * 1024 * 1024
+LOG_BACKUP_COUNT: Final[int] = 3
+
+#: Most watches one caller may register; the anonymous bucket shares the allowance.
+MAX_WATCHES_PER_CALLER: Final[int] = 100
+#: Due watches one sweep tick claims; independent of the crawl batch default.
+WATCH_SWEEP_BATCH_SIZE: Final[int] = 50
+
+# Search endpoint sizing: default and maximum result counts, and the provider
+# call timeout in seconds.
+DEFAULT_SEARCH_LIMIT: Final[int] = 5
+#: Four times the default: a caller may ask for a page, never for a fan-out.
+MAX_SEARCH_LIMIT: Final[int] = DEFAULT_SEARCH_LIMIT * 4
+SEARCH_TIMEOUT_SECONDS: Final[int] = 15
+
 # Cache TTLs (seconds).
 DEFAULT_CACHE_TTL_SECONDS: float = 3600.0
 
@@ -136,27 +166,27 @@ SITEMAP_CACHE_MAX_ENTRIES: int = 1000
 ROBOTS_MAX_RULES: int = 1000
 ROBOTS_MAX_PATTERN_CHARS: int = 2048
 SITEMAP_FANOUT_TIMEOUT_SECONDS: int = 45
+#: A <lastmod> stamp this far ahead of now is a claim, not a fact: parsed as None.
+SITEMAP_LASTMOD_FUTURE_SKEW_SECONDS: Final[int] = 86_400
 # Max child-sitemap fetches in flight per index level: without chunking, one
 # hostile sitemapindex could spawn tens of thousands of tasks.
 SITEMAP_INDEX_FANOUT: int = 16
 
-# Browser runtime limits (also exposed as CrawlerSettings fields with
-# CRAWLUTRON_* env mappings).
+# Browser runtime limits (engine sizing: a fixed render-recycle bound and page cap;
+# neither is env-tunable).
 DEFAULT_MAX_BROWSER_RENDERS: int = 100
 DEFAULT_MAX_CONCURRENT_PAGES: int = 3
 
-# Browser fixed-overhead knobs (scroll steps, pause, harvest wait), equal to
-# the long-standing hardcoded behavior; change via CrawlerSettings/env or profile.
+# Browser fixed-overhead knobs (scroll steps, pause, harvest wait): behavior, not
+# deployment posture; each is an engine constant with no env home.
 DEFAULT_LAZY_SCROLL_STEPS: int = 3
 DEFAULT_LAZY_SCROLL_DELAY_SECONDS = 1
 DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS: float = 5.0
 
-# Extraction deadlines: one document extraction and one worker acquisition.
-# Change via CrawlerSettings/env, never by editing these.
+# Extraction deadlines (engine sizing): one document budget, with the admission
+# ceiling a fraction of it, so admission always sits below the parse.
 DEFAULT_EXTRACTION_DOC_TIMEOUT: float = 10.0
-# Below the document deadline on purpose: admission and the parse share one budget,
-# so a ceiling at or above it can never bind first and the parse gets nothing.
-DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT: float = 8.0
+DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION: Final[float] = 0.8
 
 # Largest markdown one document may contribute: a pathological file otherwise
 # sizes every link, content-hash and SQLite row downstream.

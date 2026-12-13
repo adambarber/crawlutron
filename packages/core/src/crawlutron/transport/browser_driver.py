@@ -14,7 +14,6 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from crawlutron.config.env import get_env_int
 from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
 from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
@@ -90,13 +89,7 @@ class BrowserDriver:
         # Kept for the launch decisions below: headless is the caller's, not the cache's.
         self._settings = settings
         self._max_browser_renders = (
-            max_browser_renders
-            if max_browser_renders is not None
-            else (
-                settings.max_browser_renders
-                if settings is not None
-                else get_env_int("CRAWLUTRON_MAX_BROWSER_RENDERS", DEFAULT_MAX_BROWSER_RENDERS, lo=1)
-            )
+            max_browser_renders if max_browser_renders is not None else DEFAULT_MAX_BROWSER_RENDERS
         )
         # An explicit ``cache_dir=`` beats the settings default, so passing it
         # alongside ``settings`` honors the caller's path instead.

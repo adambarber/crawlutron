@@ -118,7 +118,7 @@ async def test_https_webhook_marker_is_delivered_once(monkeypatch) -> None:
         return httpx.Response(200, headers={_MARKER: _FAKE}, content=b"{}")
 
     _mock_http_client(monkeypatch, answer)
-    monkeypatch.setenv("CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS", "0")
+    monkeypatch.setattr(webhooks, "WEBHOOK_BACKOFF_BASE_MS", 0)
     process_state.reset_all_process_state()
     try:
         await webhooks.post_webhook(

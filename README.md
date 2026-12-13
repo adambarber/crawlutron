@@ -409,23 +409,14 @@ All settings are read from `CRAWLUTRON_*` environment variables (defaults shown)
 | `CRAWLUTRON_GLOBAL_CONCURRENCY` | _(RAM-derived; floor 1, bounded by the derived HTTP concurrency)_ | Per-crawl in-flight budget and the primitive the background webhook width derives from. The default is this box's RAM-derived HTTP concurrency, so a large host is not throttled to a small one's width. Out-of-range is refused with a `WARNING` and the derived value is used. |
 | `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | `2` | Max concurrent tasks per host. |
 | `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | `500` | Delay between requests to the same host. |
-| `CRAWLUTRON_HTTP_MAX_CONNECTIONS` | _(RAM-derived; floor 100, cap 512)_ | Max concurrent HTTP connections. The pool default is the floor of 100; the weighted admission derives the real HTTP concurrency from the cgroup limit as `(limit − browser-pool reserve − doc-pool reserve) / 48 MiB per HTTP task` — ~34 at 3 GiB with the 2-instance browser pool (~700 MiB each), ~22 with the default 2 doc workers (300 MiB each). Bound to the weighted admission's HTTP concurrency so the pool can't starve or over-provision. |
-| `CRAWLUTRON_HTTP_MAX_KEEPALIVE` | _(RAM-derived; floor 20)_ | Max idle keep-alive connections (≈ half of the connection ceiling, bounded to [20, 128]). |
-| `CRAWLUTRON_BROWSER_POOL_SIZE` | _(RAM- and CPU-derived; 2 at 3 GiB, ~46 on 64 GiB / 32 cores)_ | Explicit browser-pool size override. Default is derived from the cgroup limit (reserves ≤50% of RAM for browsers) bounded by the CPU allowance (two renderers per core, floor 1); raising it multiplies RAM use and risks OOM. |
 | `CRAWLUTRON_SEARCH_PROVIDER` | `auto` | Search backend: `auto` (first configured keyed provider) or explicit `tavily` / `brave` / `serper` / `duckduckgo`. |
 | `CRAWLUTRON_TAVILY_API_KEY` | `""` | Tavily Search API key (activates the `tavily` provider). |
 | `CRAWLUTRON_BRAVE_API_KEY` | `""` | Brave Search API key (activates the `brave` provider). |
 | `CRAWLUTRON_SERPER_API_KEY` | `""` | Serper.dev API key (activates the `serper` provider). |
-| `CRAWLUTRON_SEARCH_LIMIT_DEFAULT` | `5` | Default result count per search. |
-| `CRAWLUTRON_SEARCH_LIMIT_MAX` | `20` | Hard cap on results per search. |
-| `CRAWLUTRON_SEARCH_TIMEOUT_SECONDS` | `15` | Provider call timeout. |
 | `CRAWLUTRON_MAX_BATCH_SIZE` | `50` | Max URLs per batch request. |
 | `CRAWLUTRON_WARMUP_URLS` | `""` | Comma-separated URLs fetched once at browser startup to warm engine caches (`browser.py`). Warmup URLs are normalized through the same public-URL policy as crawl targets. Related: `browser_profile.storage_state` paths are honored only under `CRAWLUTRON_CACHE_DIR` (the allowlist root); without a cache dir no storage_state is accepted. |
 | `CRAWLUTRON_KEY_ADMIN_TOKEN` | `""` | Operator token presented as `X-API-Key`; gates key issue/list/revoke on `/v1/keys` and the per-caller metric families on `/metrics`. With no token configured the keys surface is sealed. |
 | `CRAWLUTRON_WEBHOOK_SECRET` | `""` | Shared HMAC-SHA256 secret for outbound webhook signatures (`X-Crawlutron-Webhook-Signature` / `X-Crawlutron-Webhook-Timestamp`). Empty means signing is off: the **first unsigned delivery** logs one warning and the delivery proceeds unsigned (opt-in, fail-open) — set it in production. |
-| `CRAWLUTRON_MAX_WEBHOOK_SIZE` | `10485760` | Max serialized outbound webhook payload/response size in bytes (10 MiB); a larger payload is dropped rather than delivered. |
-| `CRAWLUTRON_WEBHOOK_MAX_ATTEMPTS` | `3` | Delivery attempts before giving up (minimum `1`). |
-| `CRAWLUTRON_WEBHOOK_BACKOFF_BASE_MS` | `200` | First retry delay in ms; each retry doubles it, capped at one minute (minimum `0`). |
 | `CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS` | `30` | Default per-request timeout. |
 | `CRAWLUTRON_DEFAULT_MAX_RETRIES` | `5` | Default retry count. |
 | `CRAWLUTRON_RESPECT_ROBOTS` | `true` | Respect robots.txt by default. |
@@ -436,8 +427,13 @@ All settings are read from `CRAWLUTRON_*` environment variables (defaults shown)
 | `CRAWLUTRON_DENIED_PORTS` | `""` | Optional extra destination-port denylist (comma-separated). Adds to the default deny set (21-25, 445, 1433, 3306, 5432, 6379, 9200, 11211, 27017); a denied port is refused as `port_denied` at admission and at the proxy door. |
 | `CRAWLUTRON_LOG_LEVEL` | `info` | Log verbosity. |
 | `CRAWLUTRON_LOG_FILE` | `./logs/crawlutron.jsonl` (repo-relative; the container image overrides it to `/app/logs/crawlutron.jsonl`) | Structured JSONL log path. |
-| `CRAWLUTRON_LOG_MAX_BYTES` | `10485760` | Log rotation size. |
-| `CRAWLUTRON_LOG_BACKUP_COUNT` | `3` | Number of rotated log files to keep. |
+
+Engine sizing that was once env-tunable now lives in
+`packages/core/src/crawlutron/vocabulary/limits.py` as module constants — search
+result limits and provider timeout, the webhook body cap/attempts/backoff band,
+log rotation, the sitemap `lastmod` skew, browser render caps, extraction
+deadlines and caps, and the adaptive pacing band. These size the engine; they
+were never a deployment story, so they no longer appear here.
 
 Two DNS posture values are **not** env-tunable — they are module constants in
 `packages/core/src/crawlutron/transport/pinned_dns.py`: `DNS_WORKERS` (the

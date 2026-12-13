@@ -15,6 +15,11 @@ from crawlutron.search.providers_api import get_search_provider
 from crawlutron.service.caller_auth import CALLER_QUOTA_ADMISSION, CallerQuotaAdmission, Tracking
 from crawlutron.service.errors import SearchProviderError as DomainProviderError
 from crawlutron.service.errors import SearchProviderUnavailable as DomainProviderUnavailable
+from crawlutron.vocabulary.limits import (
+    DEFAULT_SEARCH_LIMIT,
+    MAX_SEARCH_LIMIT,
+    SEARCH_TIMEOUT_SECONDS,
+)
 from safe_url.url_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
@@ -42,10 +47,10 @@ async def search(
         except SearchProviderUnavailable as error:
             logger.warning("search_request_unavailable", extra={"error": str(error)})
             raise DomainProviderUnavailable(str(error)) from error
-        limit = max(1, min(payload.limit or settings.search_limit_default, settings.search_limit_max))
+        limit = max(1, min(payload.limit or DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT))
         started = time.monotonic()
         try:
-            results = await provider.search(payload.query, limit, float(settings.search_timeout_seconds))
+            results = await provider.search(payload.query, limit, float(SEARCH_TIMEOUT_SECONDS))
         except SearchProviderError as error:
             await get_metrics().observe_search(provider=provider.name, errors=1, caller_id=caller_id)
             logger.warning(

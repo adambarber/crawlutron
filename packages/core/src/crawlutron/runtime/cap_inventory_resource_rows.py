@@ -39,6 +39,12 @@ RESOURCE_CAPS: Final[tuple[CapRow, ...]] = (
     ),
     CapRow(
         "packages/core/src/crawlutron/runtime/resource_budget.py",
+        "MAX_HTTP_CONCURRENCY",
+        DERIVED,
+        "absolute connection ceiling: the operator bound, derived admission stays below it",
+    ),
+    CapRow(
+        "packages/core/src/crawlutron/runtime/resource_budget.py",
         "_DEFAULT_DOC_WORKERS",
         CONFIGURED,
         "default persistent extractor count for the 3 GiB reference box",

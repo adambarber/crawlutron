@@ -66,10 +66,11 @@ async def test_an_anonymous_caller_cannot_register_a_webhook_watch(watch_store):
     assert await watch_store.alist_watches() == []
 
 
-async def test_the_webhook_refusal_is_authentication_not_the_anonymous_cap(watch_store):
+async def test_the_webhook_refusal_is_authentication_not_the_anonymous_cap(watch_store, monkeypatch):
     """With the shared anonymous bucket full a webhook registration still answers the
     auth refusal, while a poll-only one answers the cap: the reasons stay separable."""
-    async with watch_client(watch_store, settings={"CRAWLUTRON_MAX_WATCHES_PER_CALLER": "1"}) as client:
+    monkeypatch.setattr("crawlutron.service.watch_cores.MAX_WATCHES_PER_CALLER", 1)
+    async with watch_client(watch_store) as client:
         first = await client.post("/v1/watches", json={"url": TARGET, "interval_seconds": INTERVAL})
         webhook = await client.post(
             "/v1/watches",

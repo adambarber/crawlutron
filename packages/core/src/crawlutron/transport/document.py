@@ -17,6 +17,10 @@ from crawlutron.transport.extraction_offload import (
 from crawlutron.transport.httpx_transport import HttpxTransport
 from crawlutron.transport.redirect_walker import RedirectWalker
 from crawlutron.transport.timeouts import Timeouts
+from crawlutron.vocabulary.limits import (
+    DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION,
+    DEFAULT_EXTRACTION_DOC_TIMEOUT,
+)
 from crawlutron_extract import Extraction
 from safe_url.normalized_url import NormalizedUrl
 
@@ -79,18 +83,13 @@ def _text_or_refusal(result: Extraction) -> str:
     return text
 
 
-def document_budget(
-    timeout_seconds: float | None, settings: CrawlerSettings | None
-) -> tuple[float | None, float | None]:
+def document_budget(timeout_seconds: float | None) -> tuple[float | None, float | None]:
     """The deadline and admission ceiling one document extraction runs under.
 
-    An explicit ``timeout_seconds`` is the deadline; held settings supply it
-    otherwise and always the ceiling. No settings defers both to the settings home.
+    An explicit timeout is the deadline; the ceiling is a fixed fraction of it.
     """
-    if settings is None:
-        return timeout_seconds, None
-    deadline = timeout_seconds if timeout_seconds is not None else settings.extraction_doc_timeout
-    return deadline, settings.extraction_doc_acquire_timeout
+    deadline = timeout_seconds if timeout_seconds is not None else DEFAULT_EXTRACTION_DOC_TIMEOUT
+    return deadline, deadline * DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION
 
 
 async def extract_document_text(
@@ -105,7 +104,7 @@ async def extract_document_text(
     carries the deadline, so the parse inherits what admission and the fetch left.
     """
 
-    deadline, ceiling = document_budget(timeout_seconds, settings)
+    deadline, ceiling = document_budget(timeout_seconds)
     slot = await reserve_document_slot(deadline, ceiling)
     if slot is None:
         return ""

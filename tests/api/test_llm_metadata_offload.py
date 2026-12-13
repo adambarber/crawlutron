@@ -278,7 +278,9 @@ async def test_a_saturated_document_pool_never_queues_html_metadata(monkeypatch)
 
 async def test_a_hostile_document_deadline_never_empties_html_metadata(monkeypatch):
     """The document deadline still governs documents and never reaches metadata."""
-    monkeypatch.setenv("CRAWLUTRON_EXTRACTION_DOC_TIMEOUT", "0")
+    from crawlutron.transport import extraction_offload
+
+    monkeypatch.setattr(extraction_offload, "DEFAULT_EXTRACTION_DOC_TIMEOUT", 0.0)
     metadata = extract_llm_metadata(_html_item().html or "", canonical("http://example.com/0"))
     assert metadata["title"] == "Page 0"
     assert metadata["source_url"] == "http://example.com/0"

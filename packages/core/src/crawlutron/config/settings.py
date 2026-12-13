@@ -10,63 +10,27 @@ from crawlutron.config.settings_retention import retention_fields
 from crawlutron.config.settings_shapes import (
     BrowserFields,
     CoreFields,
-    ExtractionFields,
     OpsFields,
     PersistenceFields,
     PolicyFields,
     SearchFields,
-    TransportFields,
 )
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.runtime.pressure_sizing import (
-    derive_browser_pool_size,
     derived_global_concurrency,
-    max_http_concurrency_for,
 )
-from crawlutron.runtime.resource_budget import MAX_OPERATOR_CONCURRENCY, doc_worker_count
+from crawlutron.runtime.resource_budget import MAX_OPERATOR_CONCURRENCY
 from crawlutron.vocabulary.limits import (
     DEFAULT_CHALLENGE_WAIT_SECONDS,
     DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS,
-    DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT,
-    DEFAULT_EXTRACTION_DOC_TIMEOUT,
-    DEFAULT_EXTRACTION_MAX_MARKDOWN,
-    DEFAULT_EXTRACTION_PDF_PAGE_CHARS,
     DEFAULT_LAZY_SCROLL_DELAY_SECONDS,
     DEFAULT_LAZY_SCROLL_STEPS,
-    DEFAULT_MAX_BROWSER_RENDERS,
     DEFAULT_MAX_CONCURRENT_PAGES,
     DEFAULT_MAX_RETRIES,
     DEFAULT_RETENTION_SECONDS,
     MAX_HTTP_TIMEOUT_SECONDS,
     MAX_RETRIES,
 )
-from crawlutron_admit.sensing.pressure_memory import read_memory_stats
-
-# Connection-pool sizing bound to the SAME RAM-derived HTTP concurrency the
-# weighted admission allows (max_http_concurrency_for), so the two cannot diverge.
-_DEF_MB = 1024 * 1024
-
-
-def default_http_max_connections() -> int:
-    try:
-        limit = read_memory_stats().total_bytes or (4 * _DEF_MB * 1024)
-    except Exception:
-        limit = 4 * _DEF_MB * 1024
-    # Floor of 100 keeps a usable pool on tiny/unlimited boxes; the derived value
-    # (3 GiB -> 139) is the admission's real HTTP concurrency.
-    return max(
-        100,
-        max_http_concurrency_for(
-            limit,
-            derive_browser_pool_size(limit),
-            doc_workers=doc_worker_count(),
-        ),
-    )
-
-
-def default_http_keepalive() -> int:
-    # Keepalive tracks the connection ceiling (half), bounded for sanity.
-    return max(20, min(128, default_http_max_connections() // 2))
 
 
 @dataclass(frozen=True)
@@ -91,8 +55,6 @@ class CrawlerSettings:
     denied_ports: str = ""
     log_level: str = "info"
     log_file: str = "./logs/crawlutron.jsonl"
-    log_max_bytes: int = 10 * 1024 * 1024
-    log_backup_count: int = 3
     cache_dir: str = "./cache"
     cache_ttl_seconds: int = 3600
     # Opt-in disk content cache. Disabled by default so per-URL content is
@@ -100,19 +62,10 @@ class CrawlerSettings:
     content_cache_enabled: bool = False
     # Adaptive throttling: per-domain delay is driven by observed latency.
     adaptive_throttling: bool = True
-    adaptive_min_delay: float = 0.5
-    adaptive_max_delay: float = 10.0
-    adaptive_latency_factor: float = 1.0
     cookie_persistence_enabled: bool = False
     cookie_jar_path: str = "./cache/cookie_jar.json"
     # default_factory, not a class-body call: the derivation reads the memory
     # limit, so a class-body call froze import-time I/O as the ceiling forever.
-    http_max_connections: int = field(default_factory=default_http_max_connections)
-    http_max_keepalive: int = field(default_factory=default_http_keepalive)
-    http_keepalive_expiry: float = 60.0
-    # Browser runtime limits, centralized so they share the env mapping and are
-    # visible in the capabilities config surface.
-    max_browser_renders: int = DEFAULT_MAX_BROWSER_RENDERS
     max_concurrent_pages: int = DEFAULT_MAX_CONCURRENT_PAGES
     challenge_wait_seconds: int = DEFAULT_CHALLENGE_WAIT_SECONDS
     # Browser fixed-overhead knobs (defaults equal the built-in behavior); the
@@ -120,21 +73,12 @@ class CrawlerSettings:
     lazy_scroll_steps: int = DEFAULT_LAZY_SCROLL_STEPS
     lazy_scroll_delay_seconds: float = DEFAULT_LAZY_SCROLL_DELAY_SECONDS
     cookie_harvest_timeout_seconds: float = DEFAULT_COOKIE_HARVEST_TIMEOUT_SECONDS
-    # Extraction deadlines, centralized like the browser ones so a caller can
-    # construct one instead of an operator moving a module constant before start.
-    extraction_doc_timeout: float = DEFAULT_EXTRACTION_DOC_TIMEOUT
-    extraction_doc_acquire_timeout: float = DEFAULT_EXTRACTION_DOC_ACQUIRE_TIMEOUT
-    extraction_max_markdown: int = DEFAULT_EXTRACTION_MAX_MARKDOWN
-    extraction_pdf_page_chars: int = DEFAULT_EXTRACTION_PDF_PAGE_CHARS
     # Search provider configuration (POST /v1/search): "auto" picks the first
     # configured keyed provider, falling back to keyless DuckDuckGo HTML.
     search_provider: str = "auto"
     tavily_api_key: str = field(repr=False, default="")
     brave_api_key: str = field(repr=False, default="")
     serper_api_key: str = field(repr=False, default="")
-    search_limit_default: int = 5
-    search_limit_max: int = 20
-    search_timeout_seconds: int = 15
     # Operator token gating /v1/keys issuance, listing, and revocation. Empty
     # disables the HTTP surface for key management (no token, no minting).
     key_admin_token: str = field(repr=False, default="")
@@ -143,17 +87,10 @@ class CrawlerSettings:
     # Cookie-at-rest encryption key; empty refuses to persist cookie state
     # rather than storing it verbatim (plaintext session replay is a breach).
     cookie_encryption_key: str = field(repr=False, default="")
-    # Per-caller watch cap: registration refuses past this many live watches for
-    # one owner; the anonymous bucket shares one finite allowance.
-    max_watches_per_caller: int = 100
-    # Retention sweep grace: tombstones reclaimed this many seconds after
-    # deletion. 86400s (24h) is our stated retention promise.
-    retention_sweep_grace_seconds: int = DEFAULT_RETENTION_SECONDS
-    # Terminal rows (completed/failed/cancelled) are pruned past this age; the
-    # default is the same 24h window, so one retention promise governs both.
-    terminal_job_retention_seconds: int = DEFAULT_RETENTION_SECONDS
+    # One retention window: tombstones are reclaimed and terminal rows pruned
+    # after this age. 86400s (24h) is our stated retention promise.
+    retention_seconds: int = DEFAULT_RETENTION_SECONDS
     # Operator knobs parsed once here; they used to be raw env reads in service/transport.
-    max_webhook_size: int = 10_485_760
     user_agent: str = ""
     headless: bool = True
     warmup_urls: tuple[str, ...] = ()
@@ -176,9 +113,7 @@ class CrawlerSettings:
             **_core_fields(cls, source),
             **_policy_fields(cls, source),
             **_persistence_fields(cls, source),
-            **_transport_fields(cls, source),
             **_browser_fields(cls, source),
-            **_extraction_fields(cls, source),
             **_search_fields(cls, source),
             **retention_fields(cls, source),
             **_ops_fields(cls, source),
@@ -246,8 +181,6 @@ def _policy_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Pol
         "denied_ports": source.get("CRAWLUTRON_DENIED_PORTS", cls.denied_ports),
         "log_level": source.get("CRAWLUTRON_LOG_LEVEL", cls.log_level),
         "log_file": source.get("CRAWLUTRON_LOG_FILE", cls.log_file),
-        "log_max_bytes": get_mapping_int(source, "CRAWLUTRON_LOG_MAX_BYTES", cls.log_max_bytes),
-        "log_backup_count": get_mapping_int(source, "CRAWLUTRON_LOG_BACKUP_COUNT", cls.log_backup_count),
     }
 
 
@@ -272,15 +205,6 @@ def _persistence_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -
             cls.adaptive_throttling,
             env_name="CRAWLUTRON_ADAPTIVE_THROTTLING",
         ),
-        "adaptive_min_delay": get_mapping_float(
-            source, "CRAWLUTRON_ADAPTIVE_MIN_DELAY", cls.adaptive_min_delay
-        ),
-        "adaptive_max_delay": get_mapping_float(
-            source, "CRAWLUTRON_ADAPTIVE_MAX_DELAY", cls.adaptive_max_delay
-        ),
-        "adaptive_latency_factor": get_mapping_float(
-            source, "CRAWLUTRON_ADAPTIVE_LATENCY_FACTOR", cls.adaptive_latency_factor
-        ),
         "cookie_persistence_enabled": parse_bool_value(
             source.get("CRAWLUTRON_COOKIE_PERSISTENCE_ENABLED"),
             cls.cookie_persistence_enabled,
@@ -291,49 +215,10 @@ def _persistence_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -
     }
 
 
-def _transport_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> TransportFields:
-    """HTTP connection-pool sizing and keepalive expiry."""
-    # <= 0 bricks the httpx client at first fetch; 512 is the pool cap the
-    # README and .env.example document (the admission concurrency ceiling).
-    http_max_connections = get_mapping_int(
-        source,
-        "CRAWLUTRON_HTTP_MAX_CONNECTIONS",
-        default_http_max_connections(),
-        lo=1,
-        hi=512,
-        validate=in_range(1, 512),
-        validate_event="http_max_connections_out_of_range",
-    )
-    # httpx documents keepalive <= connections; refusal logs above the ceiling.
-    # A negative floor clamps to 0 like cache_ttl; only ceilings refuse loudly.
-    http_max_keepalive = get_mapping_int(
-        source,
-        "CRAWLUTRON_HTTP_MAX_KEEPALIVE",
-        default_http_keepalive(),
-        lo=0,
-        hi=http_max_connections,
-        validate=in_range(0, http_max_connections),
-        validate_event="http_max_keepalive_above_max_connections",
-    )
-    # A negative idle expiry is meaningless: the floor clamps to 0.0 like
-    # the sibling adaptive-timeout knobs; only ceilings refuse loudly.
-    http_keepalive_expiry = get_mapping_float(
-        source, "CRAWLUTRON_HTTP_KEEPALIVE_EXPIRY", cls.http_keepalive_expiry, lo=0.0
-    )
-    return {
-        "http_max_connections": http_max_connections,
-        "http_max_keepalive": http_max_keepalive,
-        "http_keepalive_expiry": http_keepalive_expiry,
-    }
-
-
 def _browser_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> BrowserFields:
     """Browser render caps, challenge wait, and the fixed-overhead render knobs."""
     _cw_lo, _cw_hi = CrawlPolicyLimits.challenge_wait_bounds()
     return {
-        "max_browser_renders": get_mapping_int(
-            source, "CRAWLUTRON_MAX_BROWSER_RENDERS", cls.max_browser_renders
-        ),
         "max_concurrent_pages": get_mapping_int(
             source, "CRAWLUTRON_MAX_CONCURRENT_PAGES", cls.max_concurrent_pages
         ),
@@ -360,46 +245,15 @@ def _browser_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Br
     }
 
 
-def _extraction_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> ExtractionFields:
-    """Extraction deadlines and the markdown size cap."""
-    return {
-        "extraction_doc_timeout": get_mapping_float(
-            source, "CRAWLUTRON_EXTRACTION_DOC_TIMEOUT", cls.extraction_doc_timeout, lo=0.0
-        ),
-        "extraction_doc_acquire_timeout": get_mapping_float(
-            source,
-            "CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT",
-            cls.extraction_doc_acquire_timeout,
-            lo=0.0,
-        ),
-        "extraction_max_markdown": get_mapping_int(
-            source, "CRAWLUTRON_EXTRACTION_MAX_MARKDOWN", cls.extraction_max_markdown, lo=1
-        ),
-        "extraction_pdf_page_chars": get_mapping_int(
-            source, "CRAWLUTRON_EXTRACTION_PDF_PAGE_CHARS", cls.extraction_pdf_page_chars, lo=1
-        ),
-    }
-
-
 def _search_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> SearchFields:
-    """Search provider selection, API keys, result limits, and key admin."""
+    """Search provider selection, API keys, and key admin."""
     return {
         "search_provider": source.get("CRAWLUTRON_SEARCH_PROVIDER", cls.search_provider),
         "tavily_api_key": source.get("CRAWLUTRON_TAVILY_API_KEY", cls.tavily_api_key),
         "brave_api_key": source.get("CRAWLUTRON_BRAVE_API_KEY", cls.brave_api_key),
         "serper_api_key": source.get("CRAWLUTRON_SERPER_API_KEY", cls.serper_api_key),
-        "search_limit_default": get_mapping_int(
-            source, "CRAWLUTRON_SEARCH_LIMIT_DEFAULT", cls.search_limit_default
-        ),
-        "search_limit_max": get_mapping_int(source, "CRAWLUTRON_SEARCH_LIMIT_MAX", cls.search_limit_max),
-        "search_timeout_seconds": get_mapping_int(
-            source, "CRAWLUTRON_SEARCH_TIMEOUT_SECONDS", cls.search_timeout_seconds
-        ),
         "key_admin_token": source.get("CRAWLUTRON_KEY_ADMIN_TOKEN", cls.key_admin_token),
         "webhook_secret": source.get("CRAWLUTRON_WEBHOOK_SECRET", cls.webhook_secret),
-        "max_watches_per_caller": get_mapping_int(
-            source, "CRAWLUTRON_MAX_WATCHES_PER_CALLER", cls.max_watches_per_caller, lo=1
-        ),
     }
 
 
@@ -428,9 +282,6 @@ def _ops_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> OpsFie
     """The webhook cap, user agent, headless switch, and warmup URL list."""
     raw_warmup = source.get("CRAWLUTRON_WARMUP_URLS", "")
     return {
-        "max_webhook_size": get_mapping_int(
-            source, "CRAWLUTRON_MAX_WEBHOOK_SIZE", cls.max_webhook_size, lo=1
-        ),
         "user_agent": source.get("CRAWLUTRON_USER_AGENT", cls.user_agent).strip(),
         "headless": parse_bool_value(
             source.get("CRAWLUTRON_HEADLESS"),

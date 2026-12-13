@@ -10,7 +10,6 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 
-from crawlutron.config.env import get_env_int
 from crawlutron.runtime.capacity_sensing import register as register_capacity_sensing
 from crawlutron.runtime.resource_budget import (
     BROWSER_RAM_FRACTION,
@@ -65,37 +64,16 @@ __all__ = [
 # --- Two-tier weighted admission ---
 
 
-def _task_ram_weight(value: int) -> int | None:
-    """Refuse a weight that is not one: zero would leave the lane enforcing nothing (#1899)."""
-    return value if value > 0 else None
-
-
-_HTTP_TASK_RAM_BYTES = get_env_int(
-    "CRAWLUTRON_HTTP_TASK_RAM_BYTES",
-    48 * 1024 * 1024,
-    validate=_task_ram_weight,
-    validate_event="task_ram_weight_out_of_range",
-)
-
+# Admission weights: fixed fractions of a renderer's or a parse's footprint.
+_HTTP_TASK_RAM_BYTES = 48 * 1024 * 1024
 
 # Deliberately below the measured 600-900 MiB renderer RSS (see browser_pool.py):
 # it is the admission weight per browser task, so raising it lowers concurrency.
-_BROWSER_TASK_RAM_BYTES = get_env_int(
-    "CRAWLUTRON_BROWSER_TASK_RAM_BYTES",
-    700 * 1024 * 1024,
-    validate=_task_ram_weight,
-    validate_event="task_ram_weight_out_of_range",
-)
-
+_BROWSER_TASK_RAM_BYTES = 700 * 1024 * 1024
 
 # Fixed per-process reservation (in-house document extractor + parsers load once, live forever);
 # conservative end of the measured 100-300 MiB because the ceiling OOM-kills.
-_DOC_TASK_RAM_BYTES = get_env_int(
-    "CRAWLUTRON_DOC_TASK_RAM_BYTES",
-    300 * 1024 * 1024,
-    validate=_task_ram_weight,
-    validate_event="task_ram_weight_out_of_range",
-)
+_DOC_TASK_RAM_BYTES = 300 * 1024 * 1024
 
 
 # The shared asyncio.to_thread pool: the interpreter's implicit default is
@@ -105,14 +83,9 @@ _DEFAULT_EXECUTOR_CAP = 32
 
 
 def default_executor_workers() -> int:
-    """Thread count for the loop's shared default executor, env-overridable."""
-    cpus = available_cpus()
-    derived = min(_DEFAULT_EXECUTOR_CAP, int(cpus) + 4)
-    try:
-        configured = get_env_int("CRAWLUTRON_DEFAULT_EXECUTOR_WORKERS", derived, lo=1)
-    except ValueError:
-        configured = _DEFAULT_EXECUTOR_FLOOR
-    return max(_DEFAULT_EXECUTOR_FLOOR, min(_DEFAULT_EXECUTOR_CAP, configured))
+    """Thread count for the loop's shared default executor, derived from the CPU allowance."""
+    derived = min(_DEFAULT_EXECUTOR_CAP, int(available_cpus()) + 4)
+    return max(_DEFAULT_EXECUTOR_FLOOR, derived)
 
 
 # --- Admission sizing: the resource-derived widths live in resource_budget (#1649) ---
@@ -129,21 +102,12 @@ def derived_global_concurrency(*, limit_bytes: int | None = None) -> int:
     return max(1, max_http_concurrency_for(limit, pool, doc_workers=doc_worker_count()))
 
 
-def derive_browser_pool_size(limit_bytes: int | None = None, *, worker_index: int | None = None) -> int:
-    """Browser-pool size for this process from cgroup memory limit or explicit fleet size.
+def derive_browser_pool_size(limit_bytes: int | None = None) -> int:
+    """Browser-pool size for this process from the cgroup memory limit.
 
-    Explicit size is a fleet budget distributed across workers without exceeding total.
+    A fleet ceiling divided across workers, so N workers never each take the cap.
     """
     workers = worker_count()
-    explicit = get_env_int("CRAWLUTRON_BROWSER_POOL_SIZE", 0, lo=0)
-    if explicit > 0:
-        if explicit < workers:
-            raise ValueError(f"explicit browser pool size {explicit} is less than worker count {workers}")
-        base = explicit // workers
-        remainder = explicit % workers
-        if worker_index is None:
-            return base
-        return base + (1 if worker_index < remainder else 0)
     limit = limit_bytes if limit_bytes is not None else read_memory_stats().total_bytes
     if limit and limit > 0:
         # A fleet ceiling, not per-process: undivided, N workers each take

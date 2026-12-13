@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from unittest.mock import patch
 
 from crawlutron.storage.caller_key_store import CallerKeyStore
 from tests._app_harnesses import harness_app
@@ -36,11 +37,10 @@ async def _keyed_watch_client(
     app = harness_app(watch_router)
     app.state.caller_key_store = key_store
     app.dependency_overrides[get_watch_store] = lambda: watch_store
-    app.dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping(
-        {"CRAWLUTRON_MAX_WATCHES_PER_CALLER": str(max_watches)}
-    )
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield client
+    app.dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping({})
+    with patch("crawlutron.service.watch_cores.MAX_WATCHES_PER_CALLER", max_watches):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            yield client
 
 
 async def _register(client, headers: dict[str, str], url: str) -> dict[str, object]:

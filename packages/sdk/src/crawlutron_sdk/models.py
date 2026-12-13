@@ -263,7 +263,7 @@ class SearchRequest(BaseModel):
             ge=1,
             le=100,
             description="Maximum results to return; the server clamps this to its "
-            "CRAWLUTRON_SEARCH_LIMIT_MAX (drift-guarded against the server model).",
+            "engine ceiling of twenty (drift-guarded against the server model).",
         ),
     ] = None
 

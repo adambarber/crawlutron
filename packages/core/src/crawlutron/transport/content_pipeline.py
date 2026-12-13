@@ -26,6 +26,12 @@ from crawlutron.transport.extraction_offload import (
     extract_off_loop,
     extract_off_loop_sync,
 )
+from crawlutron.vocabulary.limits import (
+    DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION,
+    DEFAULT_EXTRACTION_DOC_TIMEOUT,
+    DEFAULT_EXTRACTION_MAX_MARKDOWN,
+    DEFAULT_EXTRACTION_PDF_PAGE_CHARS,
+)
 from crawlutron_extract import Extraction
 from crawlutron_extract.limits import ExtractLimits
 
@@ -49,24 +55,22 @@ class ExtractedContent:
     extraction_method: str
 
 
-def _extract_limits(settings: CrawlerSettings | None) -> ExtractLimits:
-    """Map the crawl's resolved settings onto the package's extraction caps."""
-    if settings is None:
-        return ExtractLimits()
+def _extract_limits() -> ExtractLimits:
+    """The package's extraction caps (engine sizing)."""
     return ExtractLimits(
-        max_markdown_chars=settings.extraction_max_markdown,
-        max_pdf_page_chars=settings.extraction_pdf_page_chars,
+        max_markdown_chars=DEFAULT_EXTRACTION_MAX_MARKDOWN,
+        max_pdf_page_chars=DEFAULT_EXTRACTION_PDF_PAGE_CHARS,
     )
 
 
-def _deadline(settings: CrawlerSettings | None) -> float | None:
-    """The document deadline this crawl resolved, or the operator knob when unset."""
-    return settings.extraction_doc_timeout if settings is not None else None
+def _deadline() -> float:
+    """The document deadline every crawl runs under (engine sizing)."""
+    return DEFAULT_EXTRACTION_DOC_TIMEOUT
 
 
-def _admission_ceiling(settings: CrawlerSettings | None) -> float | None:
-    """The slot-wait ceiling this crawl resolved, or the operator knob when unset."""
-    return settings.extraction_doc_acquire_timeout if settings is not None else None
+def _admission_ceiling() -> float:
+    """The document slot-wait ceiling: a fixed fraction of the deadline."""
+    return DEFAULT_EXTRACTION_DOC_TIMEOUT * DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION
 
 
 #: The content-type prefixes whose parse is the expensive document class.
@@ -135,9 +139,9 @@ async def _document_extraction(job: ExtractionJob) -> ExtractedContent:
         _payload(job),
         job.content_type or "",
         url=_raw_url(job),
-        limits=_extract_limits(job.settings),
-        deadline_seconds=_deadline(job.settings),
-        admission_ceiling_seconds=_admission_ceiling(job.settings),
+        limits=_extract_limits(),
+        deadline_seconds=_deadline(),
+        admission_ceiling_seconds=_admission_ceiling(),
     )
     return _assembled(result, job)
 
@@ -180,15 +184,15 @@ def extract_sync(job: ExtractionJob) -> ExtractedContent:
     """
     payload = _payload(job)
     url = _raw_url(job)
-    limits = _extract_limits(job.settings)
+    limits = _extract_limits()
     if is_document_body(job.content_type):
         result = extract_off_loop_sync(
             payload,
             job.content_type or "",
             url=url,
             limits=limits,
-            deadline_seconds=_deadline(job.settings),
-            admission_ceiling_seconds=_admission_ceiling(job.settings),
+            deadline_seconds=_deadline(),
+            admission_ceiling_seconds=_admission_ceiling(),
         )
     else:
         # The document deadline governs documents; the hot path keeps its own pool.

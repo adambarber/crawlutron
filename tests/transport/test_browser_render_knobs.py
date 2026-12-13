@@ -139,18 +139,10 @@ def test_browser_knob_env_mapping():
     assert junk.cookie_harvest_timeout_seconds == 5.0
 
 
-def test_log_knob_env_mapping():
+def test_log_rotation_is_an_engine_constant_not_a_knob():
     from crawlutron.config.settings import CrawlerSettings
 
     log_file = f"{tempfile.gettempdir()}/crawler.jsonl"
-    mapped = CrawlerSettings.from_mapping(
-        {
-            "CRAWLUTRON_LOG_FILE": log_file,
-            "CRAWLUTRON_LOG_MAX_BYTES": "4096",
-            "CRAWLUTRON_LOG_BACKUP_COUNT": "7",
-        }
-    )
+    mapped = CrawlerSettings.from_mapping({"CRAWLUTRON_LOG_FILE": log_file})
 
     assert mapped.log_file == log_file
-    assert mapped.log_max_bytes == 4096
-    assert mapped.log_backup_count == 7

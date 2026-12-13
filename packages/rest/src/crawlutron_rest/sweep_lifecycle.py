@@ -64,8 +64,8 @@ async def start_sweeps(app: FastAPI, settings: CrawlerSettings, shutdown_event: 
                 shutdown_event,
                 settings=settings,
                 start_runner=job_runner.start_job,
-                grace_seconds=settings.retention_sweep_grace_seconds,
-                terminal_retention_seconds=settings.terminal_job_retention_seconds,
+                grace_seconds=settings.retention_seconds,
+                terminal_retention_seconds=settings.retention_seconds,
             )
         )
     ).task

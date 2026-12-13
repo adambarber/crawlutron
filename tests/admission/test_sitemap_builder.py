@@ -137,16 +137,14 @@ def test_parse_lastmod_rejects_far_future(monkeypatch):
     assert parse_lastmod(_iso_offset(86400 * 2)) is None
 
 
-def test_future_skew_bound_is_configurable(monkeypatch):
+def test_the_skew_bound_is_a_constant_and_the_env_is_gone(monkeypatch):
+    """Clock skew tolerance is engine sizing: the retired key moves nothing.
+
+    Kills the mutant that re-reads CRAWLUTRON_SITEMAP_LASTMOD_FUTURE_SKEW_SECONDS:
+    the 300s-future stamp would then be refused by a zeroed bound.
+    """
     monkeypatch.setenv("CRAWLUTRON_SITEMAP_LASTMOD_FUTURE_SKEW_SECONDS", "0")
-    assert parse_lastmod(_iso_offset(300)) is None
-    assert parse_lastmod(_iso_offset(-300)) is not None
-
-
-def test_negative_bound_config_falls_back_to_floor(monkeypatch):
-    """A negative skew would reject stamps from the last N seconds (the
-    site's clock runs ahead); the lo=0 floor keeps 'trust the past' intact."""
-    monkeypatch.setenv("CRAWLUTRON_SITEMAP_LASTMOD_FUTURE_SKEW_SECONDS", "-3600")
+    assert parse_lastmod(_iso_offset(300)) is not None
     assert parse_lastmod(_iso_offset(-1800)) is not None
 
 

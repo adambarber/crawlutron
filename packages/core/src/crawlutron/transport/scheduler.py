@@ -22,6 +22,11 @@ from crawlutron.transport.scheduler_pacing import (
     jittered_delay,
     sleep_out,
 )
+from crawlutron.vocabulary.limits import (
+    ADAPTIVE_LATENCY_FACTOR,
+    ADAPTIVE_MAX_DELAY_SECONDS,
+    ADAPTIVE_MIN_DELAY_SECONDS,
+)
 from crawlutron.vocabulary.taxonomy import DOMAIN_HEALTH_BY_STATUS
 
 if TYPE_CHECKING:
@@ -106,9 +111,9 @@ class DomainScheduler:
             delay_seconds=max(0.0, float(settings.per_domain_delay_ms) / 1000),
             max_rps=max(0.0, float(max_rps)),
             adaptive=bool(settings.adaptive_throttling),
-            adaptive_min_delay=float(settings.adaptive_min_delay),
-            adaptive_max_delay=float(settings.adaptive_max_delay),
-            adaptive_latency_factor=float(settings.adaptive_latency_factor),
+            adaptive_min_delay=ADAPTIVE_MIN_DELAY_SECONDS,
+            adaptive_max_delay=ADAPTIVE_MAX_DELAY_SECONDS,
+            adaptive_latency_factor=ADAPTIVE_LATENCY_FACTOR,
         )
 
     def __init__(

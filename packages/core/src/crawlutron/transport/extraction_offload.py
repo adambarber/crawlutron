@@ -14,10 +14,13 @@ from collections.abc import Callable
 from typing import Protocol
 
 import crawlutron_extract
-from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.runtime import process_state
 from crawlutron.runtime.pool import ThreadPool, bounded_executor
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
+from crawlutron.vocabulary.limits import (
+    DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION,
+    DEFAULT_EXTRACTION_DOC_TIMEOUT,
+)
 from crawlutron_extract import DEFAULT_LIMITS, Extraction, Quality
 from crawlutron_extract.limits import ExtractLimits
 
@@ -191,8 +194,8 @@ def document_extraction_in_flight() -> int:
 
 
 def _deadline_seconds(explicit: float | None) -> float:
-    """The caller's deadline, else the operator knob the process was started with."""
-    return float(explicit if explicit is not None else get_cached_settings().extraction_doc_timeout)
+    """The caller's deadline, else the engine's document budget."""
+    return float(explicit if explicit is not None else DEFAULT_EXTRACTION_DOC_TIMEOUT)
 
 
 def _document_deadline(explicit: float | None) -> float:
@@ -207,7 +210,9 @@ def _remaining(expires: float) -> float:
 
 def _admission_ceiling(explicit: float | None = None) -> float:
     """The bound on waiting for a document slot; non-positive never queues."""
-    return float(explicit if explicit is not None else get_cached_settings().extraction_doc_acquire_timeout)
+    if explicit is not None:
+        return float(explicit)
+    return DEFAULT_EXTRACTION_DOC_TIMEOUT * DEFAULT_EXTRACTION_DOC_ACQUIRE_FRACTION
 
 
 def _admission_allowance(expires: float, ceiling: float | None = None) -> float:

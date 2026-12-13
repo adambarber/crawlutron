@@ -129,11 +129,7 @@ def _in_tests(where: str) -> bool:
     return "/tests/" in Path(where).as_posix()
 
 
-#: The render path's document extraction is a second consumer of these two; it
-#: must take them from the render's held settings, never the settings home.
-_RENDER_DOCUMENT_KNOBS = ("extraction_doc_timeout", "extraction_doc_acquire_timeout")
-
-
+#: The declared-field reader gate; the drivers live in ``tests._settings_readers_doors``.
 async def test_every_declared_setting_is_read_by_a_production_consumer(
     monkeypatch, tmp_path, base_url
 ) -> None:
@@ -149,58 +145,14 @@ async def test_every_declared_setting_is_read_by_a_production_consumer(
     assert not unread, "declared settings no production reader touched:\n  " + "\n  ".join(
         _unread_verdicts(unread)
     )
-    unattributed = [
-        name
-        for name in _RENDER_DOCUMENT_KNOBS
-        if not any(source.endswith("transport/document.py") for source in reads.get(name, ()))
-    ]
-    assert not unattributed, (
-        "the render document door took these knobs from somewhere else than the held settings:\n  "
-        + "\n  ".join(
-            f"{name}: read from {sorted(reads.get(name, ()))} -- transport/document.py never read it"
-            for name in unattributed
-        )
-    )
 
 
-def test_the_document_budget_prefers_the_explicit_budget_and_the_held_ceiling() -> None:
-    """An explicit request budget is the deadline; the held ceiling always binds."""
+def test_the_document_budget_is_the_explicit_timeout_or_the_engine_default() -> None:
+    """An explicit request budget is the deadline; the ceiling is a fixed fraction of it."""
     from crawlutron.transport.document import document_budget
 
-    held = CrawlerSettings.from_mapping(
-        {"CRAWLUTRON_EXTRACTION_DOC_TIMEOUT": "10.0", "CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT": "8.0"}
-    )
-    assert document_budget(None, held) == (10.0, 8.0)
-    assert document_budget(0.5, held) == (0.5, 8.0)
-    assert document_budget(None, None) == (None, None)
-    assert document_budget(0.5, None) == (0.5, None)
-
-
-async def test_the_renderer_forwards_its_held_settings_to_the_document_door(monkeypatch) -> None:
-    """A render's held settings reach its document extraction; none means the home."""
-    from crawlutron.transport import browser
-    from tests._policy_factories import canonical
-
-    seen: list[CrawlerSettings | None] = []
-
-    async def _spy(_url, _timeout=None, *, settings=None) -> str:
-        seen.append(settings)
-        return "text"
-
-    monkeypatch.setattr(browser, "extract_document_text", _spy)
-    held = CrawlerSettings.from_mapping({"CRAWLUTRON_EXTRACTION_DOC_ACQUIRE_TIMEOUT": "1.5"})
-    renderer = browser.BrowserRenderer(settings=held)
-    try:
-        assert await renderer.pdf_text_extractor(canonical("http://x/d.pdf"), 1.0) == "text"
-        assert seen == [held], f"the renderer held settings but the door received {seen[-1]!r}"
-        holding = browser.BrowserRenderer()
-        try:
-            await holding.pdf_text_extractor(canonical("http://x/d.pdf"), None)
-        finally:
-            await holding.close()
-    finally:
-        await renderer.close()
-    assert seen == [held, None], "a renderer with no settings must defer to the settings home"
+    assert document_budget(None) == (10.0, 8.0)
+    assert document_budget(0.5) == (0.5, 0.4)
 
 
 def _production_mentions() -> dict[str, list[tuple[str, int, str]]]:

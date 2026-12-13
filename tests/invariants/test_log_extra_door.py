@@ -34,18 +34,6 @@ EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("packages/core/src/crawlutron/config/env.py", "fallback", "fallback", "declared fallback default"),
     ("packages/core/src/crawlutron/config/env.py", "fallback", "fallback", "declared fallback default"),
     ("packages/core/src/crawlutron/config/env.py", "fallback", "fallback", "declared fallback default"),
-    (
-        "packages/core/src/crawlutron/runtime/resource_budget.py",
-        "clamped",
-        "_BROWSER_RSS_CEILING_BYTES",
-        "byte cap",
-    ),
-    (
-        "packages/core/src/crawlutron/runtime/resource_budget.py",
-        "env_value",
-        "value",
-        "operator environment text",
-    ),
     ("packages/core/src/crawlutron/runtime/resource_lifecycle.py", "pending", "pending", "int count"),
     (
         "packages/core/src/crawlutron/service/async_crawl_runner.py",

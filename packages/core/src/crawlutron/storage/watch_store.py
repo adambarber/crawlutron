@@ -8,7 +8,6 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from crawlutron.config.env import get_env_int
 from crawlutron.models.content_validators import ContentValidators
 from crawlutron.models.watch_state import WatchState
 from crawlutron.models.watch_status import WatchStatus
@@ -18,6 +17,7 @@ from crawlutron.storage.ids import new_watch_id
 from crawlutron.storage.job_store_lease import stamp_or_warn
 from crawlutron.storage.migrations import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
+from crawlutron.vocabulary.limits import WATCH_SWEEP_BATCH_SIZE
 from crawlutron.vocabulary.taxonomy import (
     CrawlClassification,
     status_for_classification,
@@ -25,10 +25,6 @@ from crawlutron.vocabulary.taxonomy import (
 from safe_url.normalized_url import NormalizedUrl
 
 __all__ = ["WatchStore"]
-
-# One sweep tick claims at most this many due watches. Independent operator knob,
-# default 50 (matches the crawl batch default for familiarity; the two never move together).
-_WATCH_SWEEP_BATCH_SIZE = get_env_int("CRAWLUTRON_WATCH_SWEEP_BATCH_SIZE", 50, lo=1)
 
 
 class WatchStore(CoordinationStore):
@@ -160,7 +156,7 @@ class WatchStore(CoordinationStore):
     def sweep_batch_size(self) -> int:
         """How many due watches one sweep pass may claim at most. Independent
         operator knob, default 50, bounded >= 1; never derived from max_batch_size."""
-        return _WATCH_SWEEP_BATCH_SIZE
+        return WATCH_SWEEP_BATCH_SIZE
 
     def delete(self, watch_id: str) -> bool:
         """Remove a watch; ``False`` means no such watch existed."""
@@ -191,7 +187,7 @@ class WatchStore(CoordinationStore):
                     ORDER BY next_check_at
                     LIMIT ?
                     """,
-                    (WatchStatus.ACTIVE, now, _WATCH_SWEEP_BATCH_SIZE),
+                    (WatchStatus.ACTIVE, now, WATCH_SWEEP_BATCH_SIZE),
                 ).fetchall()
         return [_row_to_state(row) for row in rows]
 
@@ -220,7 +216,7 @@ class WatchStore(CoordinationStore):
                         WatchStatus.ACTIVE,
                         now,
                         stale_before,
-                        _WATCH_SWEEP_BATCH_SIZE,
+                        WATCH_SWEEP_BATCH_SIZE,
                     ),
                 )
                 rows = self._conn.execute(
@@ -230,7 +226,7 @@ class WatchStore(CoordinationStore):
                     ORDER BY next_check_at
                     LIMIT ?
                     """,
-                    (WatchStatus.ACTIVE, now, token, _WATCH_SWEEP_BATCH_SIZE),
+                    (WatchStatus.ACTIVE, now, token, WATCH_SWEEP_BATCH_SIZE),
                 ).fetchall()
         return [_row_to_state(row) for row in rows]
 

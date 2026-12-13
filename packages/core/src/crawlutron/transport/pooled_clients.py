@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 import httpx
 
+from crawlutron.config.pool_sizing import default_http_keepalive, default_http_max_connections
 from crawlutron.runtime import process_state
 from crawlutron.runtime.resource_lifecycle import DeferredClose
 from crawlutron.transport.egress_proxy_runtime import (
@@ -32,6 +33,7 @@ from crawlutron.transport.pooled_client_release import (
 from crawlutron.transport.timeouts import Timeouts
 from crawlutron.transport.transport import FetchRequest
 from crawlutron.vocabulary.identity import DEFAULT_USER_AGENT
+from crawlutron.vocabulary.limits import HTTP_KEEPALIVE_EXPIRY_SECONDS
 from safe_url.host_policy import HostPolicy
 
 if TYPE_CHECKING:
@@ -75,9 +77,9 @@ def _build_async_client(settings: CrawlerSettings | None = None) -> PooledClient
         follow_redirects=False,
         timeout=Timeouts.defaults().as_httpx(),
         limits=httpx.Limits(
-            max_connections=settings.http_max_connections,
-            max_keepalive_connections=settings.http_max_keepalive,
-            keepalive_expiry=settings.http_keepalive_expiry,
+            max_connections=default_http_max_connections(),
+            max_keepalive_connections=default_http_keepalive(),
+            keepalive_expiry=HTTP_KEEPALIVE_EXPIRY_SECONDS,
         ),
         headers={"User-Agent": DEFAULT_USER_AGENT},
         # An inert jar, so cookies only ever flow through the namespaced
