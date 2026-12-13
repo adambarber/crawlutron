@@ -70,21 +70,22 @@ def select_robots_values(
 ) -> tuple[_Directives | None, _Directives | None]:
     """Return ``(matched, star)``, both merged across every matching group.
 
-    A group matches on case-insensitive equality, never a substring (#2094);
-    star groups combine separately so the caller decides whether star governs.
+    A group matches on case-insensitive equality, never a substring (#2094); a group naming
+    both the token and ``*`` feeds both sides, and star overrides a matched group.
     """
     token = token.lower()
     matched: _Directives | None = None
     star: _Directives | None = None
     for agents, records in groups:
+        kept = [record for record in records if record[0] in keys]
+        if token in agents:
+            if matched is None:
+                matched = []
+            matched.extend(kept)
         if _WILDCARD in agents:
             if star is None:
                 star = []
-            star.extend(record for record in records if record[0] in keys)
-        elif token in agents:
-            if matched is None:
-                matched = []
-            matched.extend(record for record in records if record[0] in keys)
+            star.extend(kept)
     return matched, star
 
 

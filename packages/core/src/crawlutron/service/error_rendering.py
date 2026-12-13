@@ -36,8 +36,8 @@ class MachineCode(StrEnum):
 def error_envelope(code: str, message: str, details: JsonValue | None = None) -> ErrorEnvelope:
     """The single definition of the wire error shape; details is always present.
 
-    Only ``None`` becomes ``{}``: a present falsy payload (``[]``, ``0``, ``""``) is
-    the caller's own detail and survives verbatim (#1962).
+    Only ``None`` becomes ``{}``: a present falsy payload is the caller's own detail and is
+    not rewritten here (#1962). A consuming door may still normalize a non-object payload.
     """
     return {"code": code, "message": message, "details": {} if details is None else details}
 

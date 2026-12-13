@@ -31,7 +31,7 @@ def validation_message(error: Exception) -> str:
         )
     else:
         text = str(error)
-    return str(mask_urls_for_display(text))
+    return mask_urls_for_display(text)
 
 
 def tool_error_result(error: DomainError) -> ToolResult:

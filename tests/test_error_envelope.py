@@ -285,6 +285,16 @@ class TestDetailRedactionAndFalsyPayloads:
         rendered = self._rendered(payload)
         assert json.dumps(rendered.details, sort_keys=True) == json.dumps(payload, sort_keys=True)
 
+    def test_a_nested_detail_key_is_masked_and_a_nested_collision_survives(self):
+        # ``validation_refusal`` emits details -> list -> dict, so the recursion must mask keys there.
+        # Killer mutant: the list branch stops recursing (`[item for item in value]`).
+        rendered = self._rendered(
+            {"errors": [{"https://a.test/x?token=one": 1, "https://a.test/x?token=two": 2}]}
+        )
+        assert rendered.details == {
+            "errors": [{"https://a.test/x?token=[REDACTED]": 1, "https://a.test/x?token=[REDACTED]#2": 2}]
+        }
+
     def test_a_caller_message_keeps_its_controls_and_masks_only_the_url(self):
         # #1995: the wire is caller-visible, so the display door owns it, not the log door.
         # Killer mutant: `redact_urls_in_text` inside `_wire_value`.

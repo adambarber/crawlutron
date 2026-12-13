@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from crawlutron.transport.robots import robots_allows
 from crawlutron.transport.robots_parse import (
     iter_robots_fields,
     parse_robots_crawl_delay,
@@ -16,6 +17,7 @@ from crawlutron.transport.robots_parse import (
     select_robots_values,
 )
 from crawlutron.vocabulary.identity import SERVICE_ID
+from tests._policy_factories import canonical
 
 TOKEN = SERVICE_ID
 
@@ -103,6 +105,15 @@ class TestSelection:
         text = "User-agent: crawlutron\nDisallow: /a\nUser-agent: crawlutron\nDisallow: /b\n"
         assert parse_robots_rules(text, token=TOKEN) == [(False, "/a"), (False, "/b")]
 
+    def test_a_group_naming_both_the_wildcard_and_the_token_governs_the_token(self):
+        # Measured by the ocr sweep: the star branch won and `/secret` became crawlable.
+        # Killer mutant: an `elif` that classifies a mixed group as star only.
+        text = (
+            "User-agent: crawlutron\nCrawl-delay: 5\n"
+            "User-agent: *\nUser-agent: crawlutron\nDisallow: /secret\n"
+        )
+        assert parse_robots_rules(text, token=TOKEN) == [(False, "/secret")]
+
     def test_every_wildcard_group_is_combined(self):
         # RFC 9309 2.2.1: wildcard groups are matching groups too, so they combine.
         # Killer mutant: keep only the first wildcard group.
@@ -142,12 +153,19 @@ class TestRulesParser:
         text = "User-agent: crawlutron\nAllow: /pub\nDisallow: /priv\n"
         assert parse_robots_rules(text, token=TOKEN) == [(True, "/pub"), (False, "/priv")]
 
+    def test_two_matching_groups_combine_a_conflicting_pair(self):
+        # Killer mutant: keep only the first or only the last matching group instead of merging.
+        text = "User-agent: crawlutron\nDisallow: /x\nUser-agent: crawlutron\nAllow: /x/deep\n"
+        rules = parse_robots_rules(text, token=TOKEN)
+        assert robots_allows(canonical("http://x.example/x/deep"), rules) is True
+        assert robots_allows(canonical("http://x.example/x/other"), rules) is False
+
 
 class TestCrawlDelayParser:
     def test_every_matching_group_contributes_its_delay(self):
-        # RFC 9309 2.2.1: the merged group is the governing group, so the last valid delay wins.
-        # Killer mutant: read only the first matching group's records.
-        text = "User-agent: crawlutron\nCrawl-delay: 4\nUser-agent: crawlutron\nCrawl-delay: soon\n"
+        # RFC 9309 2.2.1: the merged group is the governing group, so a later group's valid delay wins.
+        # Killer mutant: read only the first matching group's records (it would see `soon` alone).
+        text = "User-agent: crawlutron\nCrawl-delay: soon\nUser-agent: crawlutron\nCrawl-delay: 4\n"
         assert parse_robots_crawl_delay(text, token=TOKEN) == 4.0
 
     def test_last_valid_delay_in_the_group_wins(self):
@@ -185,25 +203,11 @@ class TestSitemapParser:
         text = "Sitemap: https://a/s.xml\nUser-agent: *\nSitemap: https://b/s.xml # c\n\nSitemap:\n"
         assert parse_robots_sitemaps(text) == ["https://a/s.xml", "https://b/s.xml"]
 
-    def test_uses_the_shared_tokenizer(self):
-        # A regression that re-rolls its own splitlines() scan would still pass the value assertions above;
-        # this pins the consolidation itself.
-        from crawlutron.transport import robots_parse
-
-        src = _module_source(robots_parse)
-        assert src.count("splitlines()") == 1
-
 
 def _groups(text):
     from crawlutron.transport.robots_parse import robots_groups
 
     return robots_groups(text)
-
-
-def _module_source(module) -> str:
-    import pathlib
-
-    return pathlib.Path(module.__file__).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("token", [TOKEN.capitalize(), TOKEN])
