@@ -400,7 +400,7 @@ class Registry:
         """Every rule at once, so one run reports every violation rather than the first.
 
         A loop inside one test (not parametrization) keeps one failure from hiding
-        the other twenty."""
+        the others."""
         failures: list[str] = []
         for rule in self.rules:
             found = rule.violations(rule.trees())
