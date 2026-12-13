@@ -1,7 +1,7 @@
 """One document, one page identity: the extract sitemap door and the transport walk agree.
 
-Scope: a bare ``<loc>`` (no attributes, no internal whitespace) under same-site admission;
-the walk admits no attributes and filters cross-site children, the extract door does not.
+Scope: a bare ``<loc>`` under same-site admission. Two rows cross both doors; the
+whitespace row exercises the extract door's own normalisation only.
 """
 
 from __future__ import annotations
@@ -47,8 +47,8 @@ async def _walked_pages(body: str, root_raw: str, routes: dict[str, str]) -> set
 def test_entity_encoded_whitespace_normalises_like_literal_whitespace():
     """Mutation: unescaping AFTER the collapse reds this; the two locs diverge.
 
-    The decode precedes the collapse so an entity-spelled newline folds exactly
-    like a literal one, keeping one page to one identity.
+    Extract-door-internal: the decode precedes the collapse so an entity-spelled newline
+    folds exactly like a literal one.
     """
     literal = _urlset("http://scope-ws.test/p?a=1\nb=2")
     spelled = _urlset("http://scope-ws.test/p?a=1&#10;b=2")

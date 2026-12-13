@@ -144,7 +144,7 @@ def test_a_secret_body_past_the_ceiling_that_never_closes_is_reported():
 def test_a_deep_boilerplate_run_past_the_ceiling_is_disclosed():
     """Past the ceiling nesting is unmodelled, so the result says truncated.
 
-    Mutation: deleting the cap reds the truncated assertion on 5,000 unclosed tags.
+    Mutation: deleting the cap reds this, because 60 nested tags pass the ceiling.
     """
     result = extract(_nested("nav", _MAX_DEPTH + 10, b"<p>hidden</p>"), "text/html")
     assert result.truncated is True
@@ -163,32 +163,56 @@ def test_a_refused_frame_leaves_no_depth_behind():
 
 
 def test_a_link_past_the_depth_ceiling_is_still_collected():
-    """The cap bounds the stack, not the collectors: only the frame is refused."""
+    """Mutation: returning right after a refused frame reds this; the link is lost.
+
+    The cap bounds the stack, not the collectors: only the frame is refused, so a link
+    opened inside it still reaches `result.links` while the frame's body is withheld.
+    """
     doc = _nested("div", _MAX_DEPTH + 1, b'<a href="https://example.com/deep">deep</a>')
     result = extract(doc, "text/html")
     assert [str(link) for link in result.links] == ["https://example.com/deep"]
     assert result.truncated is True
 
 
-def test_a_refused_frame_closes_the_kept_frames_it_encloses():
-    """Mutation: returning right after the refused frame reds this; the tail vanishes.
+def test_closing_a_kept_frame_releases_the_refused_frame_it_encloses():
+    """Mutation: dropping the release in ``_pop_tail`` reds this; `after` is withheld.
 
-    A freed slot inside the refused nav lets a secret textarea through; `</nav>`
-    must close it as a kept nav would, or every later byte is withheld.
+    The refused nav was opened inside the kept div, so that div's end tag closes the
+    nav's suppression exactly as a kept nav's would; only the refusal is recorded.
     """
-    doc = (
-        b"<div>" * (_MAX_DEPTH - 1)
-        + b"<section><nav>"
-        + b"</section></div>"
-        + b'<select name="password"><option>'
-        + b"hunter2"
-        + b"</nav>"
-        + b"<p>after</p>"
-    )
+    extractor = _HTMLExtractor(ExtractLimits(max_dom_depth=4))
+    extractor.feed("<div>" * 4 + "<nav>hidden</div><p>after</p>")
+    extractor.close()
+    result = extractor.result()
+    assert "hidden" not in result["text"]
+    assert "after" in result["text"]
+    assert extractor._refused.by_tag == {}
+    assert extractor._boilerplate_depth == 0
+
+
+def test_a_refused_option_releases_every_count_it_folded():
+    """Mutation: releasing a folded entry once reds this; `after` is withheld.
+
+    Two unclosed options fold into one entry with count 2, so the select's drain must
+    release each count or the secret depth outlives the closed control.
+    """
+    doc = _nested("div", _MAX_DEPTH, b'<select name="password"><option>a<option>b</select><p>after</p>')
     result = extract(doc, "text/html")
-    assert "hunter2" not in result.text
     assert "after" in result.text
     assert "secret_text_unclosed" not in result.flags
+
+
+def test_a_flood_of_distinct_tags_stays_bounded():
+    """Mutation: keying every tag reds this; the map would grow with the document.
+
+    Past the ceiling a document of distinct element names folds into one shared
+    bucket per signature, so the tag dimension cannot carry the input size.
+    """
+    extractor = _HTMLExtractor(ExtractLimits(max_dom_depth=4))
+    extractor.feed("<div>" * 4 + "".join(f"<x{i}>" for i in range(1_000)))
+    folded = [entry for entries in extractor._refused.by_tag.values() for entry in entries.values()]
+    assert len(extractor._refused.by_tag) <= 65
+    assert sum(entry["count"] for entry in folded) == 1_000
 
 
 def test_a_refused_option_does_not_keep_suppression_past_its_select():

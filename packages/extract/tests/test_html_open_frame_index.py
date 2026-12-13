@@ -31,25 +31,15 @@ class _TailOnly(list):
         raise AssertionError("the end tag counted frames in the open order")
 
 
-def test_a_kept_frame_above_a_refused_one_closes_first():
-    """Mutation: ignoring frame order reds this; the nav body leaks into `text`.
+def test_closing_a_kept_frame_never_reopens_the_withheld_body():
+    """Mutation: scanning the kept frames for a refused one reds this; the body leaks.
 
-    An end tag frees a slot, so a frame is kept above an open refused boilerplate
-    frame; `</div>` closes the innermost by position, keeping the body suppressed.
+    `</span>` closes the span by position and the refused nav inside it, so its body
+    stays out of `text` while the long run of divs that follows still unwinds.
     """
     ext = _HTMLExtractor(ExtractLimits())
-    doc = (
-        "<div>" * 49
-        + "<span>"
-        + '<div role="navigation">'
-        + "</span>"
-        + "<div>"
-        + "</div>"
-        + "SECRETNAV"
-        + "</div>"
-        + "</div>" * 49
-    )
-    ext.feed(doc)
+    doc = "<div>" * 49 + "<span>" + '<div role="navigation">' + "SECRETNAV</div></span>"
+    ext.feed(doc + "</div>" * 49)
     ext.close()
     assert "SECRETNAV" not in ext.result()["text"]
     assert ext._open_order == []
@@ -74,7 +64,7 @@ def test_the_open_stack_never_exceeds_the_declared_depth():
     extractor = _HTMLExtractor(ExtractLimits(max_dom_depth=4))
     extractor.feed("<div>" * 10)
     assert len(extractor._open_order) == 4
-    assert extractor._truncated is True
+    assert extractor.result()["truncated"] is True
 
 
 def test_the_pop_never_scans_the_open_order():

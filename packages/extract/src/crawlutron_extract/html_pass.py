@@ -82,20 +82,33 @@ def _carried_srcdoc(srcdoc: str, flags: list[str]) -> str:
     return mask_urls_for_display(srcdoc, keep_fragment=True)
 
 
+#: A tag outside the ceiling's vocabulary fold: never matched by an end tag, so only an
+#: enclosing frame releases it, and the tag dimension cannot grow with the document.
+_OVERFLOW_TAG = ""
+
+
 def _frame_signature(frame: dict) -> tuple[bool, bool, bool, bool]:
     """The suppression a frame contributes: refused frames fold only when this matches."""
     return (frame["boilerplate"], frame["main"], frame["secret_text"], frame["raw_text"])
 
 
 class _RefusedFrames:
-    """Frames past the depth ceiling, folded into one counted entry per signature (#1671)."""
+    """Frames past the depth ceiling, folded into one counted entry per signature (#1671).
 
-    def __init__(self) -> None:
+    Both dimensions are bounded: signatures per tag, and distinct tags (an unknown tag
+    folds into one shared bucket, released only by an enclosing frame).
+    """
+
+    __slots__ = ("by_tag", "limit")
+
+    def __init__(self, limit: int = 64) -> None:
         self.by_tag: dict[str, dict[tuple[bool, bool, bool, bool], dict]] = {}
+        self.limit = limit
 
     def record(self, tag: str, frame: dict) -> None:
         """Fold a refused frame into its tag's entry, keeping the newest position."""
-        entries = self.by_tag.setdefault(tag, {})
+        key = tag if tag in self.by_tag or len(self.by_tag) < self.limit else _OVERFLOW_TAG
+        entries = self.by_tag.setdefault(key, {})
         signature = _frame_signature(frame)
         entry = entries.get(signature)
         if entry is None:
@@ -120,8 +133,19 @@ class _RefusedFrames:
             del self.by_tag[tag]
 
     def pop_all(self, tag: str) -> list[dict]:
-        """Take every refused frame of ``tag`` for release, one entry per signature."""
-        return [entry["frame"] for entry in self.by_tag.pop(tag, {}).values()]
+        """Take this tag's folded entries, each carrying its own count."""
+        return list(self.by_tag.pop(tag, {}).values())
+
+    def above(self, seq: int) -> list[dict]:
+        """Take every entry opened after ``seq``, as closing an enclosing frame releases."""
+        taken: list[dict] = []
+        for tag in list(self.by_tag):
+            entries = self.by_tag[tag]
+            for signature in [s for s, entry in entries.items() if entry["frame"]["seq"] > seq]:
+                taken.append(entries.pop(signature))
+            if not entries:
+                del self.by_tag[tag]
+        return taken
 
 
 class _HTMLExtractor(html_parser.HTMLParser):
@@ -288,14 +312,21 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._refused.record(tag, frame)
 
     def _pop_tail(self) -> dict:
-        """Pop the innermost kept frame from both the order and its per-tag index."""
+        """Pop the innermost kept frame, releasing the refused frames it enclosed."""
         frame = self._open_order.pop()
         siblings = self._open_by_tag[frame["tag"]]
         siblings.pop()
         if not siblings:
             del self._open_by_tag[frame["tag"]]
         self._open_frames_examined += 1
+        self._release_refused_above(frame["seq"])
         return frame
+
+    def _release_refused_above(self, seq: int) -> None:
+        """Close every refused frame opened inside the kept frame that just closed."""
+        for entry in self._refused.above(seq):
+            for _ in range(entry["count"]):
+                self._close_frame(entry["frame"])
 
     def _unwind_above(self, seq: int) -> None:
         """Close every kept frame opened after ``seq``, as the enclosing end tag would."""
@@ -307,8 +338,9 @@ class _HTMLExtractor(html_parser.HTMLParser):
         while self._open_by_tag.get("option"):
             for frame in self._pop_enclosing("option"):
                 self._close_frame(frame)
-        for refused in self._refused.pop_all("option"):
-            self._close_frame(refused)
+        for entry in self._refused.pop_all("option"):
+            for _ in range(entry["count"]):
+                self._close_frame(entry["frame"])
 
     def _close_refused(self, tag: str) -> int | None:
         """Close this tag's innermost refused frame, returning its position when it wins."""

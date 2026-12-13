@@ -158,13 +158,22 @@ def test_a_child_sitemap_loc_entity_names_the_same_child():
 
 
 def test_a_malformed_reference_in_a_loc_is_left_literal():
-    """Mutation: a decoder that discards an unterminated ``&`` reds this.
+    """Deleting the unescape KEEPS this green: `&b` is not a reference to decode.
 
-    `html.unescape` decodes a reference only when the ``;`` terminator is present, so
-    ``&b=2`` stays literal; a strict XML walk drops it and the loc loses its query.
+    The quiet arm for the malformed shape, so the row states what it does not see.
     """
     xml = "<urlset><url><loc>http://example.com/p?a=1&b=2</loc></url></urlset>"
     assert _page_identities(xml) == ["http://example.com/p?a=1&b=2"]
+
+
+def test_a_terminator_less_legacy_name_still_decodes():
+    """Mutation: a strict ``;&``-only decoder reds this; ``&copy`` keeps its name.
+
+    `html.unescape` follows the HTML rules, where a legacy name without ``;`` is still a
+    reference, so the transport door and this door agree on the same query.
+    """
+    xml = "<urlset><url><loc>http://example.com/p?a=1&copy=2</loc></url></urlset>"
+    assert _page_identities(xml) == ["http://example.com/p?a=1%C2%A9%3D2"]
 
 
 def test_deduped_and_capped():

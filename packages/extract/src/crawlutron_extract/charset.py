@@ -92,8 +92,8 @@ def _detect_charset(content: bytes, content_type: str) -> str:
 def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[str]]:
     """Decode content, never raising: returns (text, charset, flags).
 
-    Decode failure is reported only through `charset_lossy`, which is set exactly when
-    replacement characters were substituted, and the charset names the decoder used.
+    Decode failure is reported only through `charset_lossy`, which is set when the
+    decode wrote a replacement character, and the charset names the decoder used.
     """
     flags: list[str] = []
     body, bom_charset = _strip_bom(content)
@@ -101,7 +101,7 @@ def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[st
     charset = _detect_charset(content, content_type)
 
     try:
-        text = body.decode(charset)
+        decoded = body.decode(charset)
     except UnicodeDecodeError:
         # One bad byte must not discard the declared decode, but a narrow body that
         # decodes strictly as UTF-8 was mis-declared, and that reading wins.
@@ -110,11 +110,12 @@ def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[st
             return misdeclared, "utf-8", flags
         text = _lossy(body, charset, flags)
     except (LookupError, ValueError):
-        # A name the registry cannot decode is not a charset (unknown, or a binary codec).
+        # A name the registry cannot decode is not a charset (unknown, or a binary codec);
+        # every non-text codec is refused at lookup, so no decoder of it ever runs.
         charset = "utf-8"
         text = _lossy(body, charset, flags)
     else:
-        text, charset = _text_reading(body.decode(charset), body, charset, flags)
+        text, charset = _text_reading(decoded, body, charset, flags)
 
     return text, charset, flags
 
