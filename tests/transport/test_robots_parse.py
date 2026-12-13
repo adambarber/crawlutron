@@ -173,11 +173,11 @@ class TestRulesParser:
         text = "User-agent: *\nDisallow: /*\n\nUser-agent: crawlutron\nDisallow:\n"
         assert parse_robots_rules(text, token=TOKEN) == [(False, "")]
 
-    def test_a_matched_group_with_no_rules_allows_and_ignores_star(self):
-        # A group matched, so its (empty) rules are final: star never governs a match.
-        # Killer mutant: `matched or None`, which hands the star block the answer.
+    def test_a_matched_group_without_rules_leaves_star_governing(self):
+        # Only rule records answer: a politeness-only match left star governing, never allow-all.
+        # Killer mutant: `best if best is not None else star` (an empty match becomes final).
         text = "User-agent: *\nDisallow: /\nUser-agent: crawlutron\nCrawl-delay: 2\n"
-        assert parse_robots_rules(text, token=TOKEN) == []
+        assert parse_robots_rules(text, token=TOKEN) == [(False, "/")]
 
     def test_allow_and_disallow_pairs_are_directional(self):
         text = "User-agent: crawlutron\nAllow: /pub\nDisallow: /priv\n"

@@ -95,11 +95,11 @@ def select_robots_values(
 def parse_robots_rules(text: str, *, token: str = USER_AGENT_TOKEN) -> list[tuple[bool, str]]:
     """Return ``(is_allow, path)`` pairs for the groups governing this crawler.
 
-    A matched agent group is final even when its only ``Disallow:`` is empty (an
-    answer, not an absence); star governs alone when no agent group matches.
+    A matched agent group contributes only its rule records: a group carrying none (a
+    politeness line and nothing else) leaves the star groups governing, never allow-all.
     """
     best, star = select_robots_values(robots_groups(text), token, keys=("allow", "disallow"))
-    values = best if best is not None else (star or [])
+    values = best or star or []
     return [(key == "allow", value) for key, value in values]
 
 
