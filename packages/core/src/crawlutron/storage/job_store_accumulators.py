@@ -31,6 +31,10 @@ __all__ = ["JobAccumulators"]
 # Full-table read SQL per collection for the post-growth no-op tie-break
 # when stored full_digest is None (no prior load). Same item shape as live.
 _FRONTIER_SELECT = 'SELECT url, depth, priority FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos'
+#: A batch read takes the queue's head only; LIMIT -1 is SQLite's "no limit".
+_FRONTIER_WINDOW_SELECT = (
+    'SELECT url, depth, priority FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos LIMIT ?'
+)
 _FRONTIER_INSERT = (
     'INSERT OR REPLACE INTO "crawl_job_frontier" (job_id, pos, url, depth, priority) VALUES (?, ?, ?, ?, ?)'
 )
@@ -68,16 +72,18 @@ def _digest_total(value: object) -> object:
     return f"s{value!r}"
 
 
-def _frontier_identity(job: CrawlJobState) -> tuple[int, int | None, int | None]:
+#: A queue's saved identity: length, content version, and prefix order.
+_FrontierIdentity = tuple[int, int | None, int | None]
+
+
+def _frontier_identity(job: CrawlJobState) -> _FrontierIdentity:
     """The queue's saved identity: length, content version, prefix order."""
     if not isinstance(job.frontier, FrontierQueue):
         return len(job.frontier), None, None
     return len(job.frontier), job.frontier.version, job.frontier.order
 
 
-def _remember_frontier(
-    accumulators: JobAccumulators, job_id: str, identity: tuple[int, int | None, int | None]
-) -> None:
+def _remember_frontier(accumulators: JobAccumulators, job_id: str, identity: _FrontierIdentity) -> None:
     """Keep the no-op proof only for a tracked queue; an untracked list never skips."""
     if identity[1] is None:
         accumulators._saved_frontier.pop(job_id, None)
@@ -102,7 +108,7 @@ class JobAccumulators:
         # for the append-only collections and the queue's (len, version, order) identity.
         self._own_version: dict[str, int] = {}
         self._saved_shape: dict[tuple[str, str], tuple[int, str]] = {}
-        self._saved_frontier: dict[str, tuple[int, int | None, int | None]] = {}
+        self._saved_frontier: dict[str, _FrontierIdentity] = {}
 
     def _data_version(self) -> int:
         return connection_data_version(self._conn)
@@ -197,13 +203,16 @@ class JobAccumulators:
         self._record_content(job_id, "visited", len(urls), self._digest([]), self._digest(urls))
         return urls
 
-    def read_frontier(self, job_id: str) -> list[FrontierEntryDict]:
-        """The outstanding queue, in queue order."""
+    def read_frontier(self, job_id: str, *, limit: int | None = None) -> list[FrontierEntryDict]:
+        """The outstanding queue in queue order, at most ``limit`` head rows.
+
+        ``limit`` reads only the head window off the ``(job_id, pos)`` index, and
+        the window's content is remembered so a first save is a no-op.
+        """
+        limit_value = -1 if limit is None else limit
         with txn_read(self._conn, owner="job_store_accumulators.read_frontier"):
-            rows = self._conn.execute(_FRONTIER_SELECT, (job_id,)).fetchall()
+            rows = self._conn.execute(_FRONTIER_WINDOW_SELECT, (job_id, limit_value)).fetchall()
         frontier: list[FrontierEntryDict] = [_stored_frontier_item(row, self._host_policy) for row in rows]
-        # The loaded queue is already persisted: remember its identity so a fresh
-        # process's first save is a no-op instead of a resync.
         self._record_content(job_id, "frontier", len(frontier), self._digest([]), self._digest(frontier))
         return frontier
 
@@ -240,12 +249,14 @@ class JobAccumulators:
         removal log it cleared, so a retry cannot read them as already sent.
         """
         marks = (job.visited_mark, job.frontier_mark, list(job.frontier_removed), job.updated_at)
+        was_clear = job.frontier_clear
         try:
             yield
         except BaseException:
             self._forget(job.job_id)
             job.visited_mark, job.frontier_mark, job.updated_at = marks[0], marks[1], marks[3]
             job.frontier_removed[:] = marks[2]
+            job.frontier_clear = was_clear
             raise
 
     def counts_for(self, job_id: str) -> tuple[int, int]:
@@ -290,20 +301,55 @@ class JobAccumulators:
         job_id = job.job_id
         identity = _frontier_identity(job)
         saved = self._saved_frontier.get(job_id)
-        if (
+        if self._frontier_proof_stands(job, identity, saved):
+            return
+        mark = self._apply_frontier_delta(job_id, job)
+        if job.frontier_windowed:
+            # A windowed prefix is authoritative up to its read: logged pops and tail
+            # appends need no digest tie-break or resync, which would cost O(queue).
+            self._finish_windowed_frontier(job_id, job, identity, mark)
+            return
+        self._reconcile_whole_frontier(job_id, job, identity, saved, mark)
+
+    def _frontier_proof_stands(
+        self, job: CrawlJobState, identity: _FrontierIdentity, saved: _FrontierIdentity | None
+    ) -> bool:
+        """Whether the in-memory proof says the table already holds this queue."""
+        return (
             identity[1] is not None
             and not job.frontier_removed
-            and self._own_version.get(job_id) == self._data_version()
+            and not job.frontier_clear
+            and self._own_version.get(job.job_id) == self._data_version()
             and saved == identity
-        ):
-            return
+        )
+
+    def _apply_frontier_delta(self, job_id: str, job: CrawlJobState) -> int:
+        """Push the queued reform to the table: one DELETE for a clear, else the log."""
+        if job.frontier_clear:
+            # A whole-queue drop (the page cap) is one DELETE, not a row log: the
+            # logged removals are already covered by the table-wide statement.
+            job.frontier_removed.clear()
+            job.frontier_clear = False
+            self._frontier_resync(job_id)
+            return 0
         with in_txn(self._conn):
             for url in job.frontier_removed:
                 self._conn.execute(
-                    'DELETE FROM "crawl_job_frontier" WHERE job_id = ? AND url = ?', (job_id, url.raw)
+                    'DELETE FROM "crawl_job_frontier" WHERE job_id = ? AND url = ?',
+                    (job_id, url.raw),
                 )
         job.frontier_removed.clear()
-        mark = job.frontier_mark
+        return job.frontier_mark
+
+    def _reconcile_whole_frontier(
+        self,
+        job_id: str,
+        job: CrawlJobState,
+        identity: _FrontierIdentity,
+        saved: _FrontierIdentity | None,
+        mark: int,
+    ) -> None:
+        """Reconcile a whole-queue reader: the mark must still describe the prefix."""
         if mark < len(job.frontier) and (saved is None or saved[2] != identity[2]):
             # A mutation since our last save may have disturbed the persisted
             # prefix: the tail delta cannot stand. Appends and logged pops keep it.
@@ -334,9 +380,28 @@ class JobAccumulators:
         if not skip_write:
             # tail is computed AFTER mark adjustment so a resync writes the whole queue.
             self._frontier_write_tail(job_id, mark, self._frontier_tail(job, mark))
+        self._record_frontier_saved(job_id, job, identity)
+
+    def _record_frontier_saved(self, job_id: str, job: CrawlJobState, identity: _FrontierIdentity) -> None:
+        """Set the mark and record the save's proof once the rows are on disk."""
         job.frontier_mark = len(job.frontier)
         self._record_content(job_id, "frontier", len(job.frontier), self._digest([]), None)
         _remember_frontier(self, job_id, identity)
+
+    def _finish_windowed_frontier(
+        self, job_id: str, job: CrawlJobState, identity: _FrontierIdentity, mark: int
+    ) -> None:
+        """Persist a windowed job's own growth: the tail the tick appended.
+
+        The rows past ``mark`` are this process's only unlogged change, so a shrink
+        below the persisted prefix is a replacement and only that resyncs.
+        """
+        if mark > len(job.frontier):
+            self._frontier_resync(job_id)
+            mark = 0
+        if mark < len(job.frontier):
+            self._frontier_write_tail(job_id, mark, self._frontier_tail(job, mark))
+        self._record_frontier_saved(job_id, job, identity)
 
     def remember_loaded_frontier(self, job: CrawlJobState) -> None:
         """Seed the saved identity from a load: the table already holds this queue."""

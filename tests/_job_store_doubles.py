@@ -3,10 +3,11 @@ from __future__ import annotations
 import asyncio
 import functools
 import pathlib
+import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.storage.coordination_cookies import SharedCookieStore
@@ -151,6 +152,20 @@ def seed_frontier(job: CrawlJobState, entries: list[FrontierEntry]) -> None:
     job.frontier = entries
 
 
+def stored_frontier(store: JobStore, job_id: str) -> list[str]:
+    """The persisted queue's urls in pos order, read off its own connection.
+
+    A read that must not go through the accumulators' caching: the assertion is
+    about the table, so it opens the file rather than trusting the live list."""
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        return [
+            row[0]
+            for row in conn.execute(
+                'SELECT url FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos', (job_id,)
+            )
+        ]
+
+
 @contextmanager
 def single_shot_job(job_id: str = "test-id", root: str = "http://example.com/"):
     """A throwaway store holding one fresh SINGLE_SHOT job; yield ``(store, job)``.
@@ -247,9 +262,9 @@ class LoopGuardJobStore(JobStore):
         _refuse_on_loop("JobStore.load_for_caller")
         return super().load_for_caller(job_id, caller_id)
 
-    def reload_state(self, job_id):
+    def reload_state(self, job_id, *, frontier_limit=None):
         _refuse_on_loop("JobStore.reload_state")
-        return super().reload_state(job_id)
+        return super().reload_state(job_id, frontier_limit=frontier_limit)
 
     def delete(self, job_id):
         _refuse_on_loop("JobStore.delete")

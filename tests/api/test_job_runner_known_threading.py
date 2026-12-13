@@ -102,7 +102,9 @@ def _loop_store(state: CrawlJobState) -> MagicMock:
     async def aload(job_id: str):
         return current
 
-    async def areload_state(job_id: str):
+    async def areload_state(job_id: str, *, frontier_limit: int | None = None):
+        # This double models a whole-queue read: it accepts the runner's window hint
+        # and answers with the full queue, so its state is never a head window.
         return replace(
             current,
             frontier=list(current.frontier),

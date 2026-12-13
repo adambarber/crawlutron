@@ -25,7 +25,7 @@ def pop_frontier(
     """Take the next batch off the job's frontier.
 
     ``priority`` ranks the queue when focus is active; without it the queue drains
-    strictly in order, byte-identical to the FIFO behavior.
+    in order. A windowed load holds the head, so the batch math reads that list.
     """
     normalize_job_state(job)
     max_pages = job_max_pages(job.policy, job.tier)
@@ -35,21 +35,26 @@ def pop_frontier(
             if fixed_count > max_pages:
                 record_cap_overcommitted(job)
         return list(job.in_flight[:BATCH_SIZE])
+    available = len(job.frontier)
     capacity = remaining_page_capacity(len(job.visited), max_pages)
     if capacity is not None and capacity <= 0:
-        if job.frontier:
+        if available:
             record_cap_truncated(job)
         job.discard_logged_frontier(job.frontier[:], mark=0)
+        # The queue is dropped whole: one DELETE, not a per-row removal log.
+        job.frontier_clear = True
         return []
-    count = min(BATCH_SIZE, len(job.frontier))
+    count = min(BATCH_SIZE, available)
     if capacity is not None:
         count = min(count, capacity)
-    truncating = capacity is not None and count == capacity and count < len(job.frontier)
+    # Capacity is a whole-queue fact: a batch cut below the queue is a truncation.
+    truncating = capacity is not None and count == capacity and count < available
     if priority is not None:
         selected, remaining = select_priority_batch(job.frontier, count, priority=priority)
         if truncating:
             record_cap_truncated(job)
             job.discard_logged_frontier(job.frontier[:], mark=0)
+            job.frontier_clear = True
         else:
             # Loads route frontier through assign -> slice __setitem__ -> order bump,
             # so the mark can never read as a valid saved prefix.
@@ -57,6 +62,7 @@ def pop_frontier(
         return selected
     if truncating:
         record_cap_truncated(job)
+        job.frontier_clear = True
     batch = list(job.frontier[:count])
     dropped = job.frontier[count:] if truncating else []
     job.discard_logged_frontier([*dropped, *batch], mark=max(0, job.frontier_mark - count))

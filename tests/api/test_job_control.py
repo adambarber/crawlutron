@@ -175,9 +175,9 @@ class TestJobControlOverRunner:
         park = asyncio.Event()
         real_reload = job_store.areload_state
 
-        async def parked_reload(job_id):
+        async def parked_reload(job_id, **kwargs):
             await park.wait()
-            return await real_reload(job_id)
+            return await real_reload(job_id, **kwargs)
 
         monkeypatch.setattr(job_store, "areload_state", parked_reload)
         hang = asyncio.Event()

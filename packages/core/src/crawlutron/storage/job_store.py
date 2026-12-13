@@ -89,31 +89,6 @@ type _Batch = list[FrontierEntry] | None
 # set_status SQL is built in job_store_lease for file-size budget.
 
 
-def _read_job_row(
-    store: JobStore, job_id: str, *, with_accumulators: bool, owner: str | None = None
-) -> CrawlJobState | None:
-    statement, params = owner_statement(_ROW_COLUMNS, True, "", owner)
-    try:
-        with store._lock:
-            with txn_read(store._conn, owner="job_store.read_job_row"):
-                row = _fetch_owner_row(store._conn, statement, (job_id, *params))
-                if row is None:
-                    return None
-                factory = store._row_to_job_factory
-                if factory is None:
-                    state = store._read_collections(row, with_accumulators=with_accumulators)
-                else:
-                    state = factory(row, store._row_to_job, with_accumulators=with_accumulators)
-            return state
-    # A TypeError is a read-path bug, not row corruption: it propagates.
-    except (ParseRefused, ValueError) as exc:
-        logger.warning(
-            "job_store_load_corrupt",
-            extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
-        )
-        return None
-
-
 __all__ = [
     "CrawlJobState",
     "DEFAULT_JOB_CLAIM_SECONDS",
@@ -156,12 +131,14 @@ class JobStore(JobReap, JobLease):
         self._container = container or _DEFAULT_CONTAINER
         self._accumulators = JobAccumulators(self._conn, host_policy=self._host_policy)
 
-    def _read_collections(self, row: sqlite3.Row, *, with_accumulators: bool) -> CrawlJobState:
+    def _read_collections(
+        self, row: sqlite3.Row, *, with_accumulators: bool, frontier_limit: int | None = None
+    ) -> CrawlJobState:
         """Collections read under the lock; both loaders share this atomic hold."""
         with self._lock:
             visited = self._accumulators.read_visited(row["job_id"]) if with_accumulators else []
             results = self._accumulators.read_results(row["job_id"]) if with_accumulators else []
-            frontier = self._accumulators.read_frontier(row["job_id"])
+            frontier = self._accumulators.read_frontier(row["job_id"], limit=frontier_limit)
         job = row_to_state(
             row,
             visited=visited,
@@ -170,6 +147,8 @@ class JobStore(JobReap, JobLease):
             host_policy=self._host_policy,
             tier=self.tier,
         )
+        if frontier_limit is not None:
+            job.frontier_windowed = True
         self._accumulators.remember_loaded_frontier(job)
         return job
 
@@ -277,13 +256,38 @@ class JobStore(JobReap, JobLease):
     def load(self, job_id: str) -> CrawlJobState | None:
         return self._read_row(job_id, with_accumulators=True)
 
-    def reload_state(self, job_id: str) -> CrawlJobState | None:
-        return self._read_row(job_id, with_accumulators=False)
+    def reload_state(self, job_id: str, *, frontier_limit: int | None = None) -> CrawlJobState | None:
+        """Re-read a job's row for a resumed tick; ``frontier_limit`` reads only the head."""
+        return self._read_row(job_id, with_accumulators=False, frontier_limit=frontier_limit)
 
     def _read_row(
-        self, job_id: str, *, with_accumulators: bool, owner: str | None = None
+        self,
+        job_id: str,
+        *,
+        with_accumulators: bool,
+        owner: str | None = None,
+        frontier_limit: int | None = None,
     ) -> CrawlJobState | None:
-        return _read_job_row(self, job_id, with_accumulators=with_accumulators, owner=owner)
+        statement, params = owner_statement(_ROW_COLUMNS, True, "", owner)
+        try:
+            with self._lock:
+                with txn_read(self._conn, owner="job_store.read_row"):
+                    row = _fetch_owner_row(self._conn, statement, (job_id, *params))
+                    if row is None:
+                        return None
+                    factory = self._row_to_job_factory
+                    if factory is None:
+                        return self._read_collections(
+                            row, with_accumulators=with_accumulators, frontier_limit=frontier_limit
+                        )
+                    return factory(row, self._row_to_job, with_accumulators=with_accumulators)
+        # A TypeError is a read-path bug, not row corruption: it propagates.
+        except (ParseRefused, ValueError) as exc:
+            logger.warning(
+                "job_store_load_corrupt",
+                extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
+            )
+            return None
 
     def load_for_caller(self, job_id: str, caller_id: str) -> CrawlJobState | None:
         return self._read_row(job_id, with_accumulators=True, owner=caller_id)

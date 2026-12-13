@@ -150,6 +150,10 @@ class CrawlJobState:
     # ``frontier_removed`` names the rows the next persist deletes (loads re-derive both).
     frontier_mark: int = 0
     frontier_removed: list[NormalizedUrl] = field(default_factory=list)
+    # A windowed load carries the queue's head, not the queue: a pop is logged.
+    frontier_windowed: bool = False
+    # A whole-queue drop (the page cap) is one DELETE, not a row-by-row removal log.
+    frontier_clear: bool = False
     # Insertion-ordered set: the persist delta slices by position; only a
     # stable order makes that sound (see OrderedUrlSet).
     visited: OrderedUrlSet = field(default_factory=OrderedUrlSet)
