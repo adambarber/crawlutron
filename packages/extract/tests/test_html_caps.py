@@ -347,7 +347,7 @@ def _folded(fold: RefusedFrames) -> int:
 
 
 def test_a_hostile_tag_flood_stays_inside_the_tag_ceiling():
-    """Mutation: deleting ``_free_slot``'s eviction reds this; every tag would keep a bucket.
+    """Mutation: deleting the ceiling bound reds this; the eviction is the tiny-limit row's kill.
 
     A page can open unlimited distinct boilerplate tags past the ceiling, and each is
     released by position, so the fold may evict its bucket and still release every frame.
