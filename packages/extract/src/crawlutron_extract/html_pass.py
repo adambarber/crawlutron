@@ -111,6 +111,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._links_truncated = False
         self._secret_text_depth = 0
         self._secret_text_unclosed = False
+        self._secret_text_overflow = False
 
     @property
     def _in_boilerplate(self) -> bool:
@@ -122,17 +123,29 @@ class _HTMLExtractor(html_parser.HTMLParser):
         is_main = tag in _MAIN_TAGS or "main" in attr_dict.get("role", "").split()
         secret_text = self._forms_frames.suppresses_text(tag, attr_dict)
         # Void elements never close; pushing one desyncs every later pop (#1940).
+        # The stack is depth-capped, and a refused frame counts nothing (#1671).
         if tag not in _VOID_TAGS:
-            frame = {"tag": tag, "boilerplate": is_boilerplate, "main": is_main, "secret_text": secret_text}
-            self._open_by_tag.setdefault(tag, []).append(frame)
-            self._open_order.append(frame)
-            if secret_text:
-                self._secret_text_depth += 1
-            if is_boilerplate:
-                self._boilerplate_depth += 1
-            if is_main:
-                self._in_main += 1
-                self._found_main = True
+            if len(self._open_order) >= self._limits.max_dom_depth:
+                self._truncated = True
+                if secret_text:
+                    # A secret body past the ceiling cannot be bounded: withhold the rest.
+                    self._secret_text_overflow = True
+            else:
+                frame = {
+                    "tag": tag,
+                    "boilerplate": is_boilerplate,
+                    "main": is_main,
+                    "secret_text": secret_text,
+                }
+                self._open_by_tag.setdefault(tag, []).append(frame)
+                self._open_order.append(frame)
+                if secret_text:
+                    self._secret_text_depth += 1
+                if is_boilerplate:
+                    self._boilerplate_depth += 1
+                if is_main:
+                    self._in_main += 1
+                    self._found_main = True
         if tag == "base" and attr_dict.get("href") and self._policy is not None:
             href = attr_dict["href"]
             resolved = self._base_url.resolve(href) if self._base_url is not None else None
@@ -252,12 +265,13 @@ class _HTMLExtractor(html_parser.HTMLParser):
 
     def _end_secret_body(self) -> None:
         """Close any suppression still open at document end, and set the flag that reports it."""
-        if self._secret_text_depth:
+        if self._secret_text_depth or self._secret_text_overflow:
             self._secret_text_unclosed = True
         self._secret_text_depth = 0
+        self._secret_text_overflow = False
 
     def handle_data(self, data) -> None:
-        if self._secret_text_depth:
+        if self._secret_text_depth or self._secret_text_overflow:
             return
         self._meta.handle_data(data)
         self._links.handle_data(data)

@@ -199,10 +199,13 @@ def test_identical_text_at_every_nesting_depth():
     assert texts == {"deep"}, texts
 
 
-def test_boilerplate_suppression_is_identical_at_every_depth():
-    """A <nav> wrapper suppresses its body at every depth alike: the depth counter's
-    verdict is exact, never depth-dependent."""
-    for depth in (0, 1_000, 2_000):
+def test_boilerplate_suppression_is_exact_up_to_the_declared_ceiling():
+    """A <nav> wrapper suppresses its body at every modelled depth, never leaking.
+
+    Up to ``max_dom_depth`` the verdict is exact; past the ceiling the pass stops
+    modelling nesting, reports truncation, and keeps emitting body text (#1671).
+    """
+    for depth in (0, 1, 10, 48):
         html = b"<div>" * depth + b"<nav>hidden</nav>visible" + b"</div>" * depth
         text = extract(html, "text/html").text
         assert "hidden" not in text, f"boilerplate leaked at depth {depth}: {text[:40]}"
