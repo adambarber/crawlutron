@@ -95,7 +95,7 @@ class CffiTransport:
     TLS-handshake failures always propagate (impersonation never completed).
     """
 
-    def __init__(self, release_stream_noblock=None) -> None:
+    def __init__(self, *, release_stream_noblock: Callable[[Closeable], None] | None = None) -> None:
         self._release_stream_noblock = release_stream_noblock
 
     async def fetch(self, request: FetchRequest, *, max_bytes: int) -> FetchResult:

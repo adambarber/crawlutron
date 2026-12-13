@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from contextvars import Token
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
@@ -105,9 +105,21 @@ class SeedCache(Protocol):
     def cached_at_of(self, key: str) -> float | None: ...
 
 
-#: The freshness batch the pipeline injects; this module's ``fresh_seeds`` is the one
-#: implementation, so the door's arity is pinned by its own signature and the tests.
-FreshSeedFilter = Callable[..., set[NormalizedUrl]]
+#: One sitemap seed and its declared last-modified, as the freshness batch sees it.
+SeedCandidate = tuple[NormalizedUrl, str | None]
+
+
+class FreshSeedFilter(Protocol):
+    """The freshness batch the pipeline injects; ``fresh_seeds`` below implements it."""
+
+    def __call__(
+        self,
+        candidates: Iterable[SeedCandidate],
+        content_cache: SeedCache | None,
+        policy: CrawlPolicy,
+        *,
+        settings: CrawlerSettings | None,
+    ) -> set[NormalizedUrl]: ...
 
 
 def seed_is_fresh(
@@ -163,10 +175,9 @@ def _cached_at_or_none(content_cache: SeedCache, key: str) -> float | None:
 
 
 def fresh_seeds(
-    candidates: Iterable[tuple[NormalizedUrl, str | None]],
+    candidates: Iterable[SeedCandidate],
     content_cache: SeedCache | None,
     policy: CrawlPolicy,
-    *,
     settings: CrawlerSettings | None,
 ) -> set[NormalizedUrl]:
     """Batch the sitemap freshness filter (call from a worker thread), returning

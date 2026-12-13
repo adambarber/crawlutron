@@ -47,20 +47,23 @@ from safe_url.url_redaction import redact_urls_in_text
 logger = logging.getLogger(__name__)
 
 
-# Module-level holders, one per width: bounded so a flood of 202s cannot spawn unbounded
-# concurrent crawls; loop-bound, rebuilt when the loop changes, width re-read from environ.
 @dataclass(frozen=True)
 class _SemaphoreHolder:
-    """The webhook semaphore, the loop it was built for, and the width it bounds."""
+    """One live semaphore with the loop that built it and the width it bounds."""
 
     semaphore: asyncio.Semaphore
     loop: asyncio.AbstractEventLoop | None
     width: int
 
 
-#: Two widths on one loop are supported, so the accessor keys holders by width: a
-#: rebuild under a holder with slots taken strands its waiters on an abandoned semaphore.
-_SEMAPHORE_HOLDERS: dict[int, _SemaphoreHolder] = {}
+def _build_async_crawl_semaphore(loop: asyncio.AbstractEventLoop | None, width: int) -> _SemaphoreHolder:
+    """Build the holder for one width on one loop; the map is the only store."""
+    return _SemaphoreHolder(asyncio.Semaphore(width), loop, width)
+
+
+# Module-level holders, one per (loop, width): a semaphore's waiters belong to the loop
+# that parked them, so another loop's holder is never evicted from under its waiters.
+_SEMAPHORE_HOLDERS: dict[tuple[asyncio.AbstractEventLoop | None, int], _SemaphoreHolder] = {}
 
 
 def _webhook_crawl_width(crawl_settings: CrawlerSettings | None = None) -> int:
@@ -69,35 +72,28 @@ def _webhook_crawl_width(crawl_settings: CrawlerSettings | None = None) -> int:
     return webhook_crawl_width(held.global_concurrency)
 
 
-def _build_async_crawl_semaphore(width: int) -> asyncio.Semaphore:
-    """Construct the webhook-crawl semaphore at the width the caller already resolved.
-
-    The width is resolved per call (not at import) so a reset re-reads
-    ``CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY``; mirrors the pooled clients' late-bound ``build``.
-    """
-    return asyncio.Semaphore(width)
-
-
 def async_crawl_semaphore(crawl_settings: CrawlerSettings | None = None) -> asyncio.Semaphore:
     """Return the webhook-crawl semaphore for the caller's width on the running loop.
 
-    Lazily constructed (no event-loop dependency at import) and rebuilt whenever
-    the loop changes; a width keeps its own holder so its waiters keep their slots.
+    Lazily constructed (no event-loop dependency at import), keyed by the running loop
+    and the width: a width on a loop keeps its holder, so its waiters keep their slots.
     """
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
     width = _webhook_crawl_width(crawl_settings)
-    holder = _SEMAPHORE_HOLDERS.get(width)
-    if holder is not None and holder.loop is loop:
+    key = (loop, width)
+    holder = _SEMAPHORE_HOLDERS.get(key)
+    if holder is not None:
         return holder.semaphore
-    # Check-then-set is safe because asyncio is cooperative: one loop per thread
-    # runs this to completion between awaits -- nothing can interleave.
-    if any(other.loop is not loop for other in _SEMAPHORE_HOLDERS.values()):
-        _SEMAPHORE_HOLDERS.clear()
-    _SEMAPHORE_HOLDERS[width] = _SemaphoreHolder(_build_async_crawl_semaphore(width), loop, width)
-    return _SEMAPHORE_HOLDERS[width].semaphore
+    # Prune a closed loop's holders only: they can never wake a waiter again. A live
+    # loop keeps its entries (asyncio is cooperative; one loop per thread runs this whole).
+    doomed = [k for k, held in _SEMAPHORE_HOLDERS.items() if held.loop is not None and held.loop.is_closed()]
+    for stale in doomed:
+        del _SEMAPHORE_HOLDERS[stale]
+    holder = _SEMAPHORE_HOLDERS[key] = _build_async_crawl_semaphore(loop, width)
+    return holder.semaphore
 
 
 def _reset() -> None:
@@ -106,7 +102,7 @@ def _reset() -> None:
 
 
 def _has() -> bool:
-    """Whether any width's webhook-crawl semaphore holder is cached right now."""
+    """Whether any webhook-crawl semaphore holder is cached right now."""
     return bool(_SEMAPHORE_HOLDERS)
 
 

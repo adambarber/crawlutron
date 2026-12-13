@@ -243,6 +243,9 @@ async def test_a_timed_out_document_keeps_its_slot_until_its_thread_ends(monkeyp
         finally:
             release.set()
         await await_extraction_quiescence("the abandoned parses never refunded their admission slots")
+        # The recovery round proves the slot returned, not that a 50 ms budget holds: run it
+        # under the default budget, or a loaded host crosses the breach deadline mid-parse.
+        monkeypatch.delenv("CRAWLUTRON_EXTRACTION_DOC_TIMEOUT", raising=False)
         with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("recovered")):
             assert await _time_out_capacity(capacity) == ["recovered"] * capacity, (
                 "the slot did not come back when the abandoned thread ended"

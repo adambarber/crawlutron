@@ -11,17 +11,15 @@ import importlib
 import re
 import types
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 
 import pytest
 
 import crawlutron.runtime.pressure_sizing as rp
 import crawlutron.runtime.resource_budget as rb
 from crawlutron.config.settings import CrawlerSettings
+from tests._resource_caps_harness import GIB, host, semaphore_width
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
-
-_GIB = 1024**3
 
 #: The browser RAM weight's declared bounds, pinned as literals: a test that
 #: recomputed them from the module would agree with any mistake the module made.
@@ -39,24 +37,10 @@ _FLEET_PROBE = re.compile(
 
 #: Single-number copies of the same fact, each with the memory size it describes.
 _SINGLE_CLAIMS: tuple[tuple[str, re.Pattern[str], int], ...] = (
-    ("README.md", re.compile(r"~(\d+) on 64 GiB / 32 cores"), 64 * _GIB),
-    ("README.md", re.compile(r"CPU-derived; (\d+) at 3 GiB"), 3 * _GIB),
-    (".env.example", re.compile(r"\b(\d+) instances at the compose file's 3g mem_limit"), 3 * _GIB),
+    ("README.md", re.compile(r"~(\d+) on 64 GiB / 32 cores"), 64 * GIB),
+    ("README.md", re.compile(r"CPU-derived; (\d+) at 3 GiB"), 3 * GIB),
+    (".env.example", re.compile(r"\b(\d+) instances at the compose file's 3g mem_limit"), 3 * GIB),
 )
-
-
-@dataclass
-class _FakeStats:
-    """The two-field memory reading the sizing seam needs."""
-
-    total_bytes: int
-
-
-def _host(monkeypatch: pytest.MonkeyPatch, *, cpus: float, ram: int) -> None:
-    """Pin the two senses the sizing reads: the CPU allowance and the RAM limit."""
-    monkeypatch.setattr(rb, "read_cpu_quota", lambda: cpus)
-    for module in (rp, rb):
-        monkeypatch.setattr(module, "read_memory_stats", lambda: _FakeStats(ram))
 
 
 def _single_worker(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -88,7 +72,7 @@ def test_a_zero_browser_ram_weight_is_refused_not_divided_by(
     assert CrawlerSettings().global_concurrency >= 1
     assert rb.BROWSER_RSS_BYTES == _WEIGHT_DEFAULT
     assert "browser_ram_budget_out_of_range" in caplog.text
-    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=4.0) == 5
+    assert rb.derived_browser_pool_ceiling(8 * GIB, cpus=4.0) == 5
 
 
 def test_a_negative_browser_ram_weight_is_refused_the_same_way(
@@ -107,10 +91,10 @@ def test_a_tiny_legal_weight_yields_a_cpu_bounded_fleet(
     """The floor is legal and still cannot promise thousands of renderers."""
     browser_ram_weight(str(_WEIGHT_FLOOR))
     _single_worker(monkeypatch)
-    _host(monkeypatch, cpus=4.0, ram=8 * _GIB)
+    host(monkeypatch, cpus=4.0, ram=8 * GIB)
     assert rb.BROWSER_RSS_BYTES == _WEIGHT_FLOOR
-    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=4.0) == 8
-    assert rp.derive_browser_pool_size(8 * _GIB) == 8
+    assert rb.derived_browser_pool_ceiling(8 * GIB, cpus=4.0) == 8
+    assert rp.derive_browser_pool_size(8 * GIB) == 8
 
 
 def test_an_unset_weight_keeps_the_documented_default(
@@ -129,10 +113,10 @@ def test_an_over_cap_browser_ram_weight_clamps_to_the_cap(
     """A 5 GiB weight clamps DOWN to the 4 GiB cap: falling back to 700 MiB would
     derive a MORE permissive ceiling (5 renderers) than the cap allows (1)."""
     with caplog.at_level("WARNING"):
-        browser_ram_weight(str(5 * _GIB))
+        browser_ram_weight(str(5 * GIB))
     assert rb.BROWSER_RSS_BYTES == _WEIGHT_CAP
     assert "browser_ram_budget_clamped" in caplog.text
-    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=32.0) == 1
+    assert rb.derived_browser_pool_ceiling(8 * GIB, cpus=32.0) == 1
 
 
 def test_the_browser_ram_weight_cap_is_inclusive(
@@ -143,14 +127,14 @@ def test_the_browser_ram_weight_cap_is_inclusive(
         browser_ram_weight(str(_WEIGHT_CAP))
     assert rb.BROWSER_RSS_BYTES == _WEIGHT_CAP
     assert "browser_ram_budget_clamped" not in caplog.text
-    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=32.0) == 1
+    assert rb.derived_browser_pool_ceiling(8 * GIB, cpus=32.0) == 1
 
 
 def test_a_normal_weight_is_unchanged(browser_ram_weight: Callable[[str], None]) -> None:
     """A value inside the bounds passes through untouched."""
     browser_ram_weight("1048576000")
     assert rb.BROWSER_RSS_BYTES == 1048576000
-    assert rb.derived_browser_pool_ceiling(8 * _GIB, cpus=32.0) == 4
+    assert rb.derived_browser_pool_ceiling(8 * GIB, cpus=32.0) == 4
 
 
 @pytest.mark.parametrize("raw", ["inf", "nan", "1e400"], ids=["inf", "nan", "overflow"])
@@ -175,7 +159,7 @@ def _stated(doc: str, probe: re.Pattern[str]) -> tuple[tuple[int, ...], ...]:
     return tuple(tuple(int(group) for group in match.groups()) for match in probe.finditer(prose))
 
 
-def _fleet_size(monkeypatch: pytest.MonkeyPatch, workers: int, ram_bytes: int = 64 * _GIB) -> int:
+def _fleet_size(monkeypatch: pytest.MonkeyPatch, workers: int, ram_bytes: int = 64 * GIB) -> int:
     """The per-process browser pool this host derives for this fleet size."""
     monkeypatch.delenv("CRAWLUTRON_BROWSER_POOL_SIZE", raising=False)
     monkeypatch.setenv("CRAWLUTRON_WORKERS", str(workers))
@@ -184,7 +168,7 @@ def _fleet_size(monkeypatch: pytest.MonkeyPatch, workers: int, ram_bytes: int = 
 
 def test_the_operator_docs_state_the_derived_fleet_size(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every copy of the fleet-size claim is the derivation, never the multiply story (#1925)."""
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    host(monkeypatch, cpus=32.0, ram=64 * GIB)
     size_one, size_four = _fleet_size(monkeypatch, 1), _fleet_size(monkeypatch, 4)
     assert (size_one, size_four) == (46, 11)
     claims: list[tuple[str, re.Pattern[str], tuple[int, ...]]] = [
@@ -201,168 +185,53 @@ def test_the_operator_docs_state_the_derived_fleet_size(monkeypatch: pytest.Monk
 
 def test_a_big_host_grows_the_browser_pool_past_four(monkeypatch: pytest.MonkeyPatch) -> None:
     """64 GiB and 32 CPUs afford ~46 renderers; the old `min(size, 4)` refused them."""
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    host(monkeypatch, cpus=32.0, ram=64 * GIB)
     _single_worker(monkeypatch)
-    assert rp.derive_browser_pool_size(64 * _GIB) == 46
+    assert rp.derive_browser_pool_size(64 * GIB) == 46
 
 
 def test_cpu_is_a_ceiling_not_only_ram(monkeypatch: pytest.MonkeyPatch) -> None:
     """Two cores cannot drive 46 renderers however much RAM is installed."""
-    _host(monkeypatch, cpus=2.0, ram=64 * _GIB)
+    host(monkeypatch, cpus=2.0, ram=64 * GIB)
     _single_worker(monkeypatch)
-    assert rp.derive_browser_pool_size(64 * _GIB) == 4
+    assert rp.derive_browser_pool_size(64 * GIB) == 4
 
 
 def test_a_constrained_cgroup_shrinks_the_pool_to_the_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     """Half a CPU on a 3 GiB limit drives one renderer: the floor, never zero."""
-    _host(monkeypatch, cpus=0.5, ram=3 * _GIB)
+    host(monkeypatch, cpus=0.5, ram=3 * GIB)
     _single_worker(monkeypatch)
-    assert rp.derive_browser_pool_size(3 * _GIB) == 1
+    assert rp.derive_browser_pool_size(3 * GIB) == 1
 
 
 def test_an_undiscoverable_limit_still_yields_the_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     """No cgroup limit is not a reason to refuse every render."""
-    _host(monkeypatch, cpus=8.0, ram=0)
+    host(monkeypatch, cpus=8.0, ram=0)
     _single_worker(monkeypatch)
     assert rp.derive_browser_pool_size(0) == 1
 
 
 def test_webhook_width_follows_the_concurrency_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     """A budget of 8 background crawls on 32 cores runs 8, not the old fixed 4."""
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    host(monkeypatch, cpus=32.0, ram=64 * GIB)
     assert rb.derived_webhook_concurrency(8) == 8
 
 
 def test_webhook_width_is_bounded_by_the_cpu_allowance(monkeypatch: pytest.MonkeyPatch) -> None:
     """A 64-crawl budget on 4 cores parses 4 at a time."""
-    _host(monkeypatch, cpus=4.0, ram=64 * _GIB)
+    host(monkeypatch, cpus=4.0, ram=64 * GIB)
     assert rb.derived_webhook_concurrency(64) == 4
 
 
 def test_webhook_width_never_falls_below_one(monkeypatch: pytest.MonkeyPatch) -> None:
     """A constrained cgroup still drains every accepted 202, one at a time."""
-    _host(monkeypatch, cpus=0.5, ram=512 * 1024**2)
+    host(monkeypatch, cpus=0.5, ram=512 * 1024**2)
     assert rb.derived_webhook_concurrency(4) == 1
-
-
-async def _drained_width(semaphore: asyncio.Semaphore) -> int:
-    """The width a live semaphore admits, read through public acquire/locked."""
-    taken = 0
-    while not semaphore.locked():
-        await semaphore.acquire()
-        taken += 1
-    return taken
-
-
-def _semaphore_width(runner: types.ModuleType, settings: CrawlerSettings | None = None) -> int:
-    """The width the live semaphore was built at, read through public acquire/locked."""
-
-    async def _read() -> int:
-        return await _drained_width(runner.async_crawl_semaphore(settings))
-
-    return asyncio.run(_read())
-
-
-def test_the_async_crawl_semaphore_uses_the_derived_width(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The width must reach the live semaphore, not only the helper."""
-    from crawlutron.service import async_crawl_runner as runner
-
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
-    monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=8))
-    assert _semaphore_width(runner) == rb.derived_webhook_concurrency(8) == 8
-
-
-def test_an_explicit_webhook_width_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The escape hatch overrides the derivation, as documented."""
-    from crawlutron.service import async_crawl_runner as runner
-
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
-    monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "2")
-    assert _semaphore_width(runner) == 2
-
-
-def test_a_held_settings_object_decides_the_semaphore_width(monkeypatch: pytest.MonkeyPatch) -> None:
-    """On ONE loop, a caller-held settings object rebuilds the holder at its own
-    width: the cached settings are only the fallback for a caller that has none."""
-    from crawlutron.service import async_crawl_runner as runner
-
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
-    monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=1))
-    held = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"})
-
-    async def _widths_on_one_loop() -> tuple[int, int]:
-        cached = runner.async_crawl_semaphore()
-        from_held = runner.async_crawl_semaphore(held)
-        return await _drained_width(cached), await _drained_width(from_held)
-
-    cached_width, held_width = asyncio.run(_widths_on_one_loop())
-    assert cached_width == 1
-    assert held_width == rb.derived_webhook_concurrency(8) == 8
-
-
-def test_two_widths_on_one_loop_never_over_admit_or_strand_a_waiter(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Each width owns its semaphore: the other width's arrival rebuilds nothing.
-
-    Killer mutant: one holder rebuilt on a width change -- the second width abandons
-    the first semaphore, a held permit is lost from the count and the waiter strands.
-    """
-    from crawlutron.service import async_crawl_runner as runner
-
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
-    narrow = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1"})
-    wide = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "4"})
-
-    async def _two_widths() -> None:
-        narrow_slot = runner.async_crawl_semaphore(narrow)
-        await narrow_slot.acquire()
-        waiter = asyncio.gather(narrow_slot.acquire())
-        await asyncio.sleep(0)
-        assert not waiter.done(), "the narrowed width admitted two before any release"
-        assert await _drained_width(runner.async_crawl_semaphore(wide)) == 4
-        same = runner.async_crawl_semaphore(narrow)
-        assert same is narrow_slot, "a width change abandoned the semaphore its waiter queued on"
-        in_flight = 1 + await _drained_width(same)
-        assert in_flight == 1, f"two widths on one loop admitted {in_flight} at width 1"
-        narrow_slot.release()
-        assert await waiter == [True], "the width's own release did not wake the waiter on its semaphore"
-
-    asyncio.run(_two_widths())
-
-
-def test_the_crawl_slot_hands_the_crawl_settings_to_the_semaphore(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The runner's slot door forwards the crawl's own settings, so a DI-injected
-    width reaches admission instead of the process cache's stale one."""
-    from crawlutron.models.crawl_request import CrawlRequest
-    from crawlutron.service import async_crawl_runner as runner
-
-    seen: list[object] = []
-
-    def _spy(crawl_settings=None) -> asyncio.Semaphore:
-        seen.append(crawl_settings)
-        return asyncio.Semaphore(1)
-
-    monkeypatch.setattr(runner, "async_crawl_semaphore", _spy)
-    held = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"})
-
-    async def _take() -> int:
-        async with runner.acquire_crawl_slot(CrawlRequest(url="http://probe.example/"), held) as slot:
-            assert await _drained_width(slot) == 0, "the door did not hold the one permit for its body"
-        return await _drained_width(slot)
-
-    available = asyncio.run(_take())
-    assert seen == [held], "the slot door ignored the crawl's held settings"
-    assert seen[0] is held, f"a look-alike settings object reached the semaphore: {seen[0]!r}"
-    assert available == 1, f"the slot door leaked the permit it acquired: {available} of 1 left"
 
 
 def test_the_default_concurrency_budget_is_derived(monkeypatch: pytest.MonkeyPatch) -> None:
     """The primitive itself cannot stay a fixed 4; its default is the RAM capacity."""
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    host(monkeypatch, cpus=32.0, ram=64 * GIB)
     settings = CrawlerSettings.from_mapping({})
     assert settings.global_concurrency == rp.derived_global_concurrency()
     assert settings.global_concurrency > 4
@@ -384,11 +253,11 @@ def test_an_out_of_range_webhook_width_falls_back_to_the_derivation(
     """The same refusal at the other edge: derive, warn, never queue at 10^6."""
     from crawlutron.service import async_crawl_runner as runner
 
-    _host(monkeypatch, cpus=32.0, ram=64 * _GIB)
+    host(monkeypatch, cpus=32.0, ram=64 * GIB)
     monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=8))
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1000000")
     with caplog.at_level("WARNING"):
-        width = _semaphore_width(runner, CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"}))
+        width = semaphore_width(runner, CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"}))
     assert width == rb.derived_webhook_concurrency(8)
     assert "operator_webhook_concurrency_out_of_range" in caplog.text
 
@@ -396,11 +265,12 @@ def test_an_out_of_range_webhook_width_falls_back_to_the_derivation(
 def test_the_width_derivation_reads_the_host_once_per_unchanged_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two admissions under one environment pay for the CPU sense once, not twice.
+    """Two admissions under one environment pay for the sense and the decision once.
 
-    Killer mutant: drop the memo -- every crawl admission does a sysfs read on the loop.
+    Killer mutants: delete ``_CPU_ALLOWANCE`` (two sysfs reads) or ``_WIDTH_MEMO``
+    (two knob validations); each counter below reds on its own mutant.
     """
-    _host(monkeypatch, cpus=4.0, ram=8 * _GIB)
+    host(monkeypatch, cpus=4.0, ram=8 * GIB)
     monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
     reads: list[float] = []
 
@@ -408,12 +278,70 @@ def test_the_width_derivation_reads_the_host_once_per_unchanged_environment(
         reads.append(4.0)
         return 4.0
 
+    validated: list[str] = []
+    real_get_env_int = rb.get_env_int
+
+    def _counted(name: str, default: int, **kwargs) -> int:
+        validated.append(name)
+        return real_get_env_int(name, default, **kwargs)
+
     monkeypatch.setattr(rb, "read_cpu_quota", _sense)
+    monkeypatch.setattr(rb, "get_env_int", _counted)
     assert (rb.webhook_crawl_width(8), rb.webhook_crawl_width(8)) == (4, 4)
     assert len(reads) == 1, f"the width derivation read the CPU allowance {len(reads)} times"
+    assert len(validated) == 1, f"an unchanged environment re-decided the width {len(validated)} times"
     # A changed knob is a new decision: the memo must not mask the environment.
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "2")
     assert rb.webhook_crawl_width(8) == 2, "the memoized width ignored a changed knob"
+
+
+def test_the_cpu_allowance_is_sensed_once_per_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The allowance is a process constant; a re-sense would make itself invisible.
+
+    Killer mutant: delete the ``_CPU_ALLOWANCE`` memo -- the second call re-senses the
+    quota and both the returned value and the captured count below red.
+    """
+    senses: list[float] = []
+
+    def _quota() -> float:
+        senses.append(4.0 if not senses else 2.0)
+        return senses[-1]
+
+    monkeypatch.setattr(rb, "read_cpu_quota", _quota)
+    assert rb.available_cpus() == 4.0
+    assert rb.available_cpus() == 4.0, "a mid-process re-sense changed the allowance"
+    assert len(senses) == 1, f"the allowance was sensed {len(senses)} times in one process"
+
+
+def test_a_second_live_loop_never_evicts_the_first_loops_holder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two live loops at one width own two semaphores; neither is rebuilt under the other.
+
+    Killer mutant: key holders by width alone -- the second loop's request overwrites the
+    map entry, and the first loop's next call hands back a freshly built semaphore.
+    """
+    from crawlutron.service import async_crawl_runner as runner
+
+    host(monkeypatch, cpus=32.0, ram=64 * GIB)
+    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+    narrow = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1"})
+
+    async def _slot() -> asyncio.Semaphore:
+        return runner.async_crawl_semaphore(narrow)
+
+    first = asyncio.new_event_loop()
+    second = asyncio.new_event_loop()
+    try:
+        first_slot = first.run_until_complete(_slot())
+        second_slot = second.run_until_complete(_slot())
+        assert second_slot is not first_slot, "two loops shared one width's semaphore"
+        again = first.run_until_complete(_slot())
+        assert again is first_slot, "another live loop's request evicted this loop's holder"
+    finally:
+        first.close()
+        second.close()
+
+    # A closed loop's holder can never wake a waiter: the next request on any loop prunes it.
+    assert asyncio.run(_slot()) is not first_slot
 
 
 def test_an_out_of_range_knob_warns_once_per_distinct_value(
@@ -424,7 +352,7 @@ def test_an_out_of_range_knob_warns_once_per_distinct_value(
     Killer mutant: drop the memo -- the second admission re-validates a million and
     warns again, and the single-warning assertion below reds.
     """
-    _host(monkeypatch, cpus=4.0, ram=8 * _GIB)
+    host(monkeypatch, cpus=4.0, ram=8 * GIB)
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "1000000")
     with caplog.at_level("WARNING"):
         widths = (rb.webhook_crawl_width(8), rb.webhook_crawl_width(8))

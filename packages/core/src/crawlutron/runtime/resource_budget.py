@@ -91,12 +91,22 @@ _STORE_WORKER_CEILING = 8
 _DEFAULT_DOC_WORKERS = 2
 
 
+#: Sensed once per process; see ``available_cpus``.
+_CPU_ALLOWANCE: list[float] = []
+
+
 def available_cpus() -> float:
-    """The CPU allowance this process really has: cgroup quota, else host cores."""
+    """The CPU allowance this process really has: cgroup quota, else host cores.
+
+    Sensed once per process: the sibling pools size themselves a single time, and a
+    sysfs read per admission is loop I/O for a value only a container resize changes.
+    """
+    if _CPU_ALLOWANCE:
+        return _CPU_ALLOWANCE[0]
     quota = read_cpu_quota()
-    if quota is not None and quota > 0:
-        return float(quota)
-    return float(os.cpu_count() or 1)
+    allowance = float(quota) if quota is not None and quota > 0 else float(os.cpu_count() or 1)
+    _CPU_ALLOWANCE.append(allowance)
+    return allowance
 
 
 def _cpus(cpus: float | None) -> float:
@@ -165,29 +175,30 @@ def derived_webhook_concurrency(global_concurrency: int, *, cpus: float | None =
     return min(budget, drivable)
 
 
-#: ``(raw knob, held budget) -> width``: the derivation's own memo, keyed on everything
-#: it reads, so an unchanged environment re-derives nothing (and warns once per value).
+#: ``(raw knob, held budget) -> width``: the derivation's memo, keyed on every input it
+#: reads -- the knob text, the held budget, and the process-constant CPU allowance.
 _WIDTH_MEMO: dict[tuple[str | None, int], int] = {}
 
 
-def _reset_width_memo() -> None:
-    """Drop the memoized crawl widths (the reset family isolates tests)."""
+def _reset_derived_widths() -> None:
+    """Drop the sensed allowance and the memoized crawl widths (the reset family)."""
+    _CPU_ALLOWANCE.clear()
     _WIDTH_MEMO.clear()
 
 
-def _has_width_memo() -> bool:
-    """Whether any crawl width is memoized right now."""
-    return bool(_WIDTH_MEMO)
+def _has_derived_widths() -> bool:
+    """Whether this process holds a sensed allowance or a memoized width."""
+    return bool(_CPU_ALLOWANCE or _WIDTH_MEMO)
 
 
-process_state.register(__name__, _reset_width_memo, _has_width_memo)
+process_state.register(__name__, _reset_derived_widths, _has_derived_widths)
 
 
 def webhook_crawl_width(global_concurrency: int) -> int:
     """Background crawl width: the explicit knob, else the budget bounded by CPU.
 
-    The caller resolves which settings object holds the budget; no cache is read here.
-    Memoized (its key space is operator-set, so no eviction) because a sysfs read per admission is loop I/O.
+    The caller resolves which settings object holds the budget. Memoized on the knob
+    text and the budget so an admission does no sensing I/O and warns once per value.
     """
     raw = get_env_text("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY")
     key = (raw, global_concurrency)
