@@ -64,6 +64,7 @@ def acquire_battery_lock(path: Path, wait: float) -> int | None:
     The returned fd is inherited by the battery child, so the hold lasts exactly the
     battery's lifetime: a killed child releases it by kernel semantics, no stale-lock repair.
     """
+    # Only gate_fanout's battery child takes this lock; direct pytest runs bypass it.
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     deadline = time.monotonic() + wait
     while True:
