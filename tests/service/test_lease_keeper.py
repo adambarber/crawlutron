@@ -136,6 +136,39 @@ async def test_a_busy_store_is_retried_and_never_read_as_a_lost_claim(tmp_path):
         store.close()
 
 
+async def test_a_held_lock_costs_one_attempt_per_tick(tmp_path, monkeypatch):
+    """One held lock costs one attempt per tick: the cadence is the retry, never a burst.
+
+    Mutant: a retry budget derived from the interval (5000 attempts) reds the count below.
+    """
+    _state, clock = arrange_clock(1_000.0)
+    store = _claimed(tmp_path, now=clock())
+    blocked = _RenewalStore(store, busy_calls=10**9)
+    parked = asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def hold_the_cadence(delay: float) -> None:
+        """Park the tick at its interval sleep: the attempt count is then final."""
+        if delay >= 1.0:
+            parked.set()
+            await asyncio.Event().wait()
+            return
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", hold_the_cadence)
+    keeper = LeaseKeeper(blocked, JOB_ID, TOKEN, claim_seconds=CLAIM_SECONDS, clock=clock)
+    try:
+        assert keeper.interval_seconds >= 1.0, (
+            "the row parks on an interval sleep; a sub-second cadence cannot be held"
+        )
+        await await_until(lambda: parked.is_set(), "the first tick to reach its cadence")
+        assert blocked.attempts == 1, f"one unconfirmed tick spent {blocked.attempts} attempts on a held lock"
+        assert not keeper.lost, "a held lock inside one tick was read as a loss"
+    finally:
+        await keeper.aclose()
+        store.close()
+
+
 async def test_an_unconfirmed_renewal_past_a_whole_bound_is_a_lost_claim(tmp_path):
     """Kills reading a bound of silence as ownership: nobody renewed, so anyone may claim."""
     state, clock = arrange_clock(1_000.0)
@@ -155,7 +188,7 @@ async def test_an_unconfirmed_renewal_past_a_whole_bound_is_a_lost_claim(tmp_pat
 
 
 async def test_a_deterministic_storage_refusal_is_not_a_lost_claim(tmp_path):
-    """Kills treating StoreClosed as a lost claim, and kills retrying it at the busy cadence."""
+    """Kills treating StoreClosed as a lost claim: exactly one attempt retries it, on the next tick."""
     _state, clock = arrange_clock(1_000.0)
     store = _claimed(tmp_path, now=clock())
     closing = _RenewalStore(store, terminal_calls=1)

@@ -23,8 +23,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: One storage-retry backoff for every claim-lease renewal in the service.
-_STORAGE_RETRY_BACKOFF_SECONDS: Final[float] = 0.01
+#: The hint a refused keeper-scope spawn reports; a tick never retries inside itself.
+_SPAWN_RETRY_HINT_SECONDS: Final[float] = 0.01
 
 
 def keeper_interval_seconds(claim_seconds: float) -> float:
@@ -56,8 +56,8 @@ async def renew_claim(
 class LeaseKeeper:
     """Renew one job's claim on a bounded cadence until closed or lost.
 
-    ``lost`` is a refused renewal only: a transient storage error is retried instead,
-    because one failed heartbeat must never fail a crawl that is still succeeding.
+    ``lost`` is a refused renewal only: a transient storage error is retried by the
+    next tick, because one failed heartbeat must never fail a crawl still succeeding.
     """
 
     __slots__ = (
@@ -106,7 +106,7 @@ class LeaseKeeper:
             registry=NamedRegistry(
                 name="lease-keeper",
                 limit=Count(1),
-                retry_after=Duration(_STORAGE_RETRY_BACKOFF_SECONDS),
+                retry_after=Duration(_SPAWN_RETRY_HINT_SECONDS),
             ),
             grace=Grace(SHUTDOWN_GRACE_SECONDS),
         )
@@ -146,7 +146,8 @@ class LeaseKeeper:
         """Renew on the cadence; a refusal or a whole bound of silence is lost, a crash fails closed."""
         try:
             while True:
-                owned = await self._renew_once()
+                # One attempt per tick: the cadence IS the retry, so a held lock costs one attempt.
+                owned = await renew_claim(self._store, self._job_id, self._token, clock=self._clock)
                 if owned is False:
                     self._mark_lost()
                     return
@@ -178,14 +179,5 @@ class LeaseKeeper:
         if self._clock() - self._last_renewed_at >= self._claim_seconds:
             self._mark_lost()
 
-    async def _renew_once(self) -> bool | None:
-        """One tick: retry pressure inside the cadence; a refusal is the only verdict."""
-        for _ in range(max(1, int(self._interval / _STORAGE_RETRY_BACKOFF_SECONDS / 2))):
-            owned = await renew_claim(self._store, self._job_id, self._token, clock=self._clock)
-            if owned is not None:
-                return owned
-            await asyncio.sleep(_STORAGE_RETRY_BACKOFF_SECONDS)
-        return None
 
-
-__all__ = ["LeaseKeeper", "keeper_interval_seconds"]
+__all__ = ["LeaseKeeper", "keeper_interval_seconds", "renew_claim"]
