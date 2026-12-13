@@ -90,6 +90,23 @@ def test_a_qualified_generic_is_the_same_generic() -> None:
     assert list(candidates(literal)) == [], "a qualified Literal argument is still a value"
 
 
+def test_an_unparseable_quoted_type_is_no_type_rather_than_a_crash() -> None:
+    """#2222: a NUL byte cannot be parsed, so the position reads as no type.
+    Mutant: catching `SyntaxError` alone lets `ValueError` escape `candidates`.
+    """
+    assert list(candidates(ast.parse('x: "\\x00" = 1'))) == []
+
+
+def test_a_qualified_record_is_the_same_under_typing_extensions() -> None:
+    """#2222: `typing_extensions.` names the same type as `typing.` under every predicate.
+    Mutant: gating the record predicates on `typing` alone leaves both rows uncounted.
+    """
+    annotation = ast.parse("x: typing_extensions.Dict = {}")
+    assert {metric for metric, _line, _source in candidates(annotation)} == {_METRIC}
+    alias = ast.parse("Rows = typing_extensions.Dict")
+    assert {metric for metric, _line, _source in candidates(alias)} == {_METRIC}
+
+
 def test_an_offender_reads_as_its_position_and_annotation() -> None:
     """A failure prints ``where -> annotation``, so both halves must render."""
     assert str(Offender("tests/x.py:3", "dict")) == "tests/x.py:3 -> dict"

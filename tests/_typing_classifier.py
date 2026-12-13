@@ -45,7 +45,7 @@ def _mentions_any(node: ast.AST) -> bool:
             isinstance(item, ast.Attribute)
             and item.attr == "Any"
             and isinstance(item.value, ast.Name)
-            and item.value.id == "typing"
+            and item.value.id in _QUALIFIERS
         )
         for item in nodes_of(node)
     )
@@ -59,7 +59,7 @@ def _is_type_alias_annotation(annotation: ast.expr) -> bool:
         isinstance(annotation, ast.Attribute)
         and annotation.attr == "TypeAlias"
         and isinstance(annotation.value, ast.Name)
-        and annotation.value.id == "typing"
+        and annotation.value.id in _QUALIFIERS
     )
 
 
@@ -70,7 +70,7 @@ def _is_record_name(node: ast.expr) -> bool:
     if isinstance(node, ast.Name):
         return node.id in _RECORD_ROOTS
     if isinstance(node, ast.Attribute):
-        typed = isinstance(node.value, ast.Name) and node.value.id == "typing"
+        typed = isinstance(node.value, ast.Name) and node.value.id in _QUALIFIERS
         return typed and node.attr in _RECORD_ROOTS
     return False
 
@@ -205,7 +205,7 @@ def _alias_value_mentions_any(value: ast.expr) -> bool:
             isinstance(node, ast.Attribute)
             and node.attr == "Any"
             and isinstance(node.value, ast.Name)
-            and node.value.id == "typing"
+            and node.value.id in _QUALIFIERS
         ):
             return True
         pending.extend(ast.iter_child_nodes(node))
@@ -215,12 +215,16 @@ def _alias_value_mentions_any(value: ast.expr) -> bool:
 def _candidates(tree: ast.AST) -> Iterator[tuple[str, int, str]]:
     for line, alias in _aliases(tree):
         alias = _materialize_tree(alias)
-        source = ast.unparse(alias)
-        if _alias_value_mentions_any(alias):
-            yield (ANY, line, source)
+        any_here = _alias_value_mentions_any(alias)
         # An alias declares a type too, so the record budget reads it the same way it
         # reads an annotation -- `type Rows = dict` is a record an author cannot retire.
-        if _is_undeclared_record(alias):
+        record_here = _is_undeclared_record(alias)
+        if not (any_here or record_here):
+            continue
+        source = ast.unparse(alias)
+        if any_here:
+            yield (ANY, line, source)
+        if record_here:
             yield (METRIC, line, source)
     for node in nodes_of(tree):
         lineno = getattr(node, "lineno", None)
