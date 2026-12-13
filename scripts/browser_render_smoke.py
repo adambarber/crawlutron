@@ -50,8 +50,8 @@ def _bundle_fonts_dir() -> Path:
 
 
 def _face_count(fonts: Path) -> int:
-    """Every face file a linux identity can reach; the guards leave this free to vary."""
-    return sum(len(_entries(fonts / group)) for group in LINUX_GROUPS)
+    """Every face file a linux identity can reach: its groups plus shared families."""
+    return sum(len(_entries(fonts / name)) for name in LINUX_GROUPS | SHARED_FAMILIES)
 
 
 def _check_fonts() -> str:
@@ -79,7 +79,8 @@ def _check_fonts() -> str:
     generated = _entries(_cache_home() / "fontconfig")
     if not [name for name in generated if name.endswith(".conf")]:
         raise RuntimeError("the launch wrote no runtime fontconfig")
-    return f"{_face_count(fonts)} linux font face(s), runtime fontconfig present"
+    faces = _face_count(fonts)
+    return f"{faces} linux font face(s) in groups and shared families, runtime fontconfig present"
 
 
 async def _render() -> str:

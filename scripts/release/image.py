@@ -285,6 +285,9 @@ def _image_tag(native_version: str, repository_owner: str) -> str:
 
 
 def main() -> int:
+    if "--login-only" in sys.argv[1:]:
+        _docker_login(_require_env("GITHUB_REPOSITORY_OWNER"))
+        return 0
     native_version, repository_owner = _validate_env()
     images = _image_tags(native_version, repository_owner)
     local = {platform: _local_image(native_version, platform) for platform in PLATFORMS}

@@ -152,6 +152,19 @@ class TestImage:
 class TestDockerLoginTokenStdin:
     """docker login takes the GitHub token on stdin only — never on argv."""
 
+    def test_login_only_authenticates_and_stops(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Kills the validate-then-login mutant: a login step has no version to check."""
+        image, run = self._login_module(monkeypatch, "gh-token", "the-actor")
+        monkeypatch.delenv("NATIVE_VERSION", raising=False)
+        monkeypatch.setattr(image.sys, "argv", ["image", "--login-only"])
+
+        assert image.main() == 0
+        assert run.commands, "a login step must spawn at least one login"
+        assert all(argv[0] == "docker" and argv[1] == "login" for argv in run.commands)
+        assert capsys.readouterr().out == ""
+
     def _login_module(
         self,
         monkeypatch: pytest.MonkeyPatch,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -28,22 +29,22 @@ def _index_document() -> str:
     )
 
 
-def _module_with_registry(monkeypatch: pytest.MonkeyPatch):
+def _module_with_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     module = load_script("sign_image_digests")
     fake = FakeRun()
     monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
     monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
     monkeypatch.setattr(module, "_run", fake)
-    _registry_identity(monkeypatch)
+    _logged_in(monkeypatch, tmp_path)
     return module, fake
 
 
-def _registry_identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The runner identity the login door reads; a real runner always sets it."""
-    monkeypatch.setenv("GITHUB_ACTOR", "octocat")
-    monkeypatch.setenv("GITHUB_TOKEN", "gh-token")
-    monkeypatch.delenv("DOCKERHUB_USERNAME", raising=False)
-    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+def _logged_in(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str = "ghcr.io") -> None:
+    """The config the workflow's login step writes; rows never read the real one."""
+    config = tmp_path / "docker"
+    config.mkdir(exist_ok=True)
+    (config / "config.json").write_text(json.dumps({"auths": {host: {"auth": "stub"}}}))
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
 
 
 def test_the_root_tag_names_the_image_the_release_published() -> None:
@@ -146,9 +147,9 @@ def test_a_failed_raw_index_read_exits_3(
     assert "cannot read the index" in capsys.readouterr().err
 
 
-def test_main_signs_the_index_and_each_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_signs_the_index_and_each_platform(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Three signatures per tag: the index and both platform manifests."""
-    module, fake = _module_with_registry(monkeypatch)
+    module, fake = _module_with_registry(monkeypatch, tmp_path)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 0
@@ -161,25 +162,36 @@ def test_main_signs_the_index_and_each_platform(monkeypatch: pytest.MonkeyPatch)
     ]
 
 
-def test_the_login_lands_before_the_first_signature(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Kills the missing-login mutant: cosign's push needs the config a login writes."""
-    module, fake = _module_with_registry(monkeypatch)
+def test_a_missing_registry_config_names_the_login_step(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills the token-hungry-login mutant: signing needs a config, never a secret."""
+    module = load_script("sign_image_digests")
+    fake = FakeRun()
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
+    monkeypatch.setattr(module, "_run", fake)
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "absent"))
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
-    assert module.main() == 0
+    assert module.main() == 3
+    assert "run the login step first" in capsys.readouterr().err
+    assert fake.commands == []
 
-    assert fake.commands[0] == [
-        "docker",
-        "login",
-        "ghcr.io",
-        "--password-stdin",
-        "-u",
-        "octocat",
-    ]
-    assert fake.inputs[0] == "gh-token"
-    assert "gh-token" not in " ".join(fake.commands[0])
-    first_cosign = next(index for index, command in enumerate(fake.commands) if command[0] == "cosign")
-    assert first_cosign > 0
+
+def test_a_config_for_another_registry_is_not_a_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills the any-config-passes mutant: cosign needs this host, not some host."""
+    module = load_script("sign_image_digests")
+    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
+    monkeypatch.setattr(module, "_run", FakeRun())
+    _logged_in(monkeypatch, tmp_path, host="docker.io")
+    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+
+    assert module.main() == 3
+    assert "no docker config for ghcr.io" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -194,14 +206,14 @@ def test_an_unreadable_index_entry_refuses_rather_than_skipping_it(document: str
 
 
 def test_a_malformed_index_reaches_the_typed_exit_not_a_traceback(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Kills the unguarded-boundary mutant: a bad index exits 3, never escapes."""
     module = load_script("sign_image_digests")
     monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
     monkeypatch.setattr(module, "_raw_index", lambda reference: "not json")
     monkeypatch.setattr(module, "_run", FakeRun())
-    _registry_identity(monkeypatch)
+    _logged_in(monkeypatch, tmp_path)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 3
@@ -218,14 +230,14 @@ def test_one_platform_repeated_in_the_index_is_signed_once(monkeypatch: pytest.M
 
 
 def test_a_non_digest_reference_is_refused(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Signing a tag name would sign a mutable pointer; only a digest is acceptable."""
     module = load_script("sign_image_digests")
     monkeypatch.setattr(module, "_index_digest", lambda reference: "latest")
     monkeypatch.setattr(module, "_raw_index", lambda reference: "{}")
     monkeypatch.setattr(module, "_run", FakeRun())
-    _registry_identity(monkeypatch)
+    _logged_in(monkeypatch, tmp_path)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 3
@@ -233,7 +245,7 @@ def test_a_non_digest_reference_is_refused(
 
 
 def test_a_failed_signature_exits_4(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A refused push is reported, and the run stops rather than reporting success."""
     module = load_script("sign_image_digests")
@@ -249,7 +261,7 @@ def test_a_failed_signature_exits_4(
     monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
     monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
     monkeypatch.setattr(module, "_run", run)
-    _registry_identity(monkeypatch)
+    _logged_in(monkeypatch, tmp_path)
     monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 4

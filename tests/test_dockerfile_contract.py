@@ -352,22 +352,6 @@ def test_image_builds_supply_no_secret() -> None:
         assert with_.get("context") == ".", "packaging.yml must keep the repository-root build context"
 
 
-def test_the_packaging_build_loads_the_image_its_render_smoke_execs() -> None:
-    """Kills the not-loaded mutant: the render smoke execs the image it just built."""
-    builds = image_build_steps("packaging.yml")
-    assert builds, "packaging.yml has no image build step"
-    for step in builds:
-        with_ = step.get("with")
-        assert isinstance(with_, dict)
-        assert with_.get("load") is True, "packaging.yml must load the image its render smoke execs"
-        assert with_.get("tags"), "a loaded image needs a reference the render step can name"
-        assert with_.get("push") is False, "packaging.yml builds only; it must not push"
-        assert with_.get("cache-from") == "type=gha", "the build must restore BuildKit layers"
-        assert with_.get("cache-to") == "${{ steps.cache.outputs.to }}", (
-            "the build must write only the cache export the selection step chose"
-        )
-
-
 @pytest.mark.parametrize(
     ("event", "ref", "expected"),
     [

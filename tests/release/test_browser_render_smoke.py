@@ -103,11 +103,11 @@ def test_a_launch_that_wrote_no_fontconfig_is_refused(
 def test_the_report_counts_the_faces_the_bundle_carries(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Kills the group-count mutant: a group count is fixed by the guards, a face tally is not."""
+    """Kills the group-count and ignore-shared-families mutants: Inter's faces count too."""
     groups = {**_every_linux_group(), "Inter": 9}
     _staged(monkeypatch, tmp_path, groups)
 
     report = browser_render_smoke._check_fonts()
 
-    assert report.startswith(f"{sum(_every_linux_group().values())} linux font face(s)")
+    assert report.startswith(f"{sum(_every_linux_group().values()) + 9} linux font face(s)")
     assert "runtime fontconfig present" in report

@@ -193,10 +193,13 @@ produced in the run that publishes it:
 | image | keyless Cosign signature on the index and each platform digest | `image` |
 
 `release-backfill.yml` is the repair path for a release that shipped before this
-existed: it downloads the assets the release already carries, attests exactly
-that with this repository's publication predicate
+existed: it logs in to the registry with the one shared login door, downloads
+the assets the release already carries, attests exactly that with this
+repository's publication predicate
 (`.github/attestation/release-publication-v1.schema.json`, which states that
 nothing was rebuilt), and keyless-signs the image digests the registry holds.
+The signer reads the docker config that step writes and never asks for a token
+itself, so a runner already logged in needs nothing passed to it.
 
 ## Deferred
 

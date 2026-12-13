@@ -9,13 +9,35 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 
-from scripts.release._common import _require_env, _run, registry_login, registry_targets
+from scripts.release._common import _require_env, _run
+from scripts.walk_primitives import read_file_text
 
 #: Only a root release publishes an image; every component tag shares its commit.
 _ROOT_TAG_PREFIX = "crawlutron-v"
 
 _DIGEST_PREFIX = "sha256:"
+
+
+def _require_registry_config(host: str) -> bool:
+    """Whether the docker config names a credential for that registry.
+
+    The workflow's login step writes this file; a signer that demanded a token
+    instead would fail on any runner that was already logged in.
+    """
+    configured = os.environ.get("DOCKER_CONFIG")
+    root = Path(configured) if configured else Path.home() / ".docker"
+    config = root / "config.json"
+    try:
+        document = json.loads(read_file_text(config))
+    except (OSError, ValueError):
+        document = {}
+    auths = document.get("auths", {}) if isinstance(document, dict) else {}
+    if isinstance(auths, dict) and host in auths:
+        return True
+    print(f"no docker config for {host} in {config}: run the login step first", file=sys.stderr)
+    return False
 
 
 def image_reference(tag: str, repository: str) -> str | None:
@@ -90,8 +112,9 @@ def main() -> int:
     if reference is None:
         print("this release tag publishes no image; nothing to sign")
         return 0
-    login_owner = repository.split("/", 1)[0]
-    registry_login(login_owner, registries=registry_targets, run=_run, read_env=_require_env)
+    host = reference.split("/", 1)[0]
+    if not _require_registry_config(host):
+        return 3
     try:
         targets = digests(reference)
     except (ValueError, TypeError) as error:
