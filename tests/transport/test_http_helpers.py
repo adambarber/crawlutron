@@ -402,7 +402,7 @@ class TestExecuteCrawlChain:
             await run_chain(
                 fetcher=_ok_fetcher, policy=dict(make_base_policy(), strategies=[BROWSER_HEADLESS])
             )
-        ).classification == "browser_crash"
+        ).classification == "value_error"
 
     async def test_unsupported_strategy(self) -> None:
         # A strategy outside CrawlStrategyName is rejected at construction of the attempt: the strategy axis

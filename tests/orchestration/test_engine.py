@@ -58,10 +58,12 @@ class TestEngineCrawlRequest:
         )
         assert "Example Org" in (result.markdown or "")
 
-    async def test_crawl_request_browser_strategy_without_worker_is_browser_crash(self, base_url):
+    async def test_crawl_request_browser_strategy_without_worker_is_terminal(self, base_url):
         result = await crawled_result(f"{base_url}/", strategies=[BROWSER_HEADLESS], max_discovered_links=10)
         assert result.status == "failed"
-        assert result.classification == "browser_crash"
+        # Terminal: a missing renderer is our own config gap, never a crash to retry.
+        assert result.classification == "value_error"
+        assert result.error == "browser_worker_unavailable"
 
     async def test_crawl_request_http_failure_falls_back_to_browser(self, base_url):
         # HTTP fetcher fails -> ladder escalates to browser strategy. A fake
@@ -423,4 +425,4 @@ class TestEngineScopeEdges:
             ),
             policy=http_policy(HTTP_DECLARED_CRAWLER, BROWSER_HEADLESS),
         )
-        assert result.classification == "browser_crash"
+        assert result.classification == "value_error"

@@ -176,9 +176,11 @@ class _ChainRun:
     async def run_browser(self, strategy: CrawlStrategyName) -> EngineCrawlResult:
         context = self.context
         if context.browser_worker is None:
+            # Our own configuration gap, not a renderer that died mid-page: the
+            # crash label is transient, and a static config would requeue forever.
             return self.terminal_failure(
                 strategy,
-                classification=Classification.browser_crash,
+                classification=Classification.value_error,
                 error="browser_worker_unavailable",
                 diagnostics={
                     "browser_profile": context.policy.browser_profile,
