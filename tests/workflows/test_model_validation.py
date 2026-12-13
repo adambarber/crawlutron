@@ -29,7 +29,9 @@ def test_every_model_implements_the_admission_protocol() -> None:
 
 def test_every_workflow_on_disk_parses_exactly_once() -> None:
     """The roster is the directory: a file the model skips is named, not counted to."""
-    assert len(WORKFLOWS) == len(files_on_disk(WORKFLOW_DIR, "*.yml"))
+    # Both sides walk the extension set GitHub accepts (`*.y*ml`); a `.yaml`
+    # workflow must red the roster gate, never be counted as a missing parse.
+    assert len(WORKFLOWS) == len(files_on_disk(WORKFLOW_DIR, "*.y*ml"))
     assert PARSE_COUNT == len(WORKFLOWS)
     assert len(JOBS) == sum(len(item.jobs) for item in WORKFLOWS)
     assert all(step.line > 0 for job in JOBS for step in job.steps)
