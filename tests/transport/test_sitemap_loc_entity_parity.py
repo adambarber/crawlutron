@@ -1,7 +1,7 @@
 """One document, one page identity: the extract sitemap door and the transport walk agree.
 
-Both doors hand every ``<loc>`` to the same admission model, so a loc spelled with
-an XML entity must resolve to the identity the crawl path actually fetches.
+Scope: a bare ``<loc>`` (no attributes, no internal whitespace) under same-site admission;
+the walk admits no attributes and filters cross-site children, the extract door does not.
 """
 
 from __future__ import annotations
@@ -52,9 +52,9 @@ def test_entity_encoded_whitespace_normalises_like_literal_whitespace():
     """
     literal = _urlset("http://scope-ws.test/p?a=1\nb=2")
     spelled = _urlset("http://scope-ws.test/p?a=1&#10;b=2")
-    assert [loc.raw for loc in extract_sitemap_locs(literal)[0]] == [
-        loc.raw for loc in extract_sitemap_locs(spelled)[0]
-    ]
+    expected = ["http://scope-ws.test/p?a=1+b%3D2"]
+    assert [loc.raw for loc in extract_sitemap_locs(literal)[0]] == expected
+    assert [loc.raw for loc in extract_sitemap_locs(spelled)[0]] == expected
 
 
 async def test_an_entity_spelled_page_loc_keeps_the_identity_the_walk_fetches():

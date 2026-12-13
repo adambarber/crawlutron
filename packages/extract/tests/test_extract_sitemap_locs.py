@@ -139,7 +139,7 @@ def test_a_numeric_ampersand_reference_names_the_same_page():
 
 
 def test_two_spellings_of_one_loc_are_one_page():
-    """An escaped and a literal spelling of one page are one entry, not two."""
+    """Mutation: deleting the unescape reds this; the two spellings stay two entries."""
     xml = (
         "<urlset><url><loc>http://example.com/p?b=1&amp;c=2</loc></url>"
         "<url><loc>http://example.com/p?b=1&c=2</loc></url></urlset>"
@@ -148,10 +148,23 @@ def test_two_spellings_of_one_loc_are_one_page():
 
 
 def test_a_child_sitemap_loc_entity_names_the_same_child():
-    """The child list is the same door: a ``<sitemap>`` loc decodes like a page loc."""
+    """The child list is the same door: a ``<sitemap>`` loc decodes like a page loc.
+
+    Mutation: deleting the unescape reds this; the child admits ``s2.xml?a=1&amp%3Bb=2``.
+    """
     xml = "<sitemapindex><sitemap><loc>http://example.com/s2.xml?a=1&amp;b=2</loc></sitemap></sitemapindex>"
     _, children = extract_sitemap_locs(xml)
     assert [child.raw for child in children] == ["http://example.com/s2.xml?a=1&b=2"]
+
+
+def test_a_malformed_reference_in_a_loc_is_left_literal():
+    """Mutation: a decoder that discards an unterminated ``&`` reds this.
+
+    `html.unescape` decodes a reference only when the ``;`` terminator is present, so
+    ``&b=2`` stays literal; a strict XML walk drops it and the loc loses its query.
+    """
+    xml = "<urlset><url><loc>http://example.com/p?a=1&b=2</loc></url></urlset>"
+    assert _page_identities(xml) == ["http://example.com/p?a=1&b=2"]
 
 
 def test_deduped_and_capped():
