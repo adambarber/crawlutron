@@ -35,6 +35,7 @@ from crawlutron_mcp.protocol import (
     result_response,
     validate_meta,
 )
+from crawlutron_mcp.tool_results import bounded_echo
 
 logger = logging.getLogger(__name__)
 
@@ -119,15 +120,6 @@ def _protocol_error(
     return ProtocolValidationError(400, error_response(request_id, code, message, data=data))
 
 
-#: An echoed header is never longer than the longest version the server speaks.
-_MAX_ECHO_CHARS = max(len(version) for version in SUPPORTED_PROTOCOL_VERSIONS)
-
-
-def _bounded_echo(value: str) -> str:
-    """A caller-supplied header echoed back: URL-redacted, then bounded."""
-    return redact_urls_in_text(value)[:_MAX_ECHO_CHARS]
-
-
 def _validate_protocol_version(request_id: int | str, header: str | None) -> None:
     """The header must exist and name a supported protocol version."""
     if header is None:
@@ -139,7 +131,7 @@ def _validate_protocol_version(request_id: int | str, header: str | None) -> Non
             "Unsupported protocol version",
             data={
                 "supported": list(SUPPORTED_PROTOCOL_VERSIONS),
-                "requested": _bounded_echo(header),
+                "requested": bounded_echo(header),
             },
         )
 

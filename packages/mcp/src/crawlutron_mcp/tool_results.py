@@ -12,6 +12,10 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import dump_json
 from crawlutron.service.error_rendering import ErrorDoor, mask_urls_for_display, render_error
 from crawlutron.service.errors import DomainError, ValidationRefusal
+from crawlutron_mcp.constants import SUPPORTED_PROTOCOL_VERSIONS
+
+#: An echoed header is never longer than the longest version the server speaks.
+_MAX_ECHO_CHARS = max(len(version) for version in SUPPORTED_PROTOCOL_VERSIONS)
 
 
 @dataclass(frozen=True)
@@ -21,6 +25,11 @@ class ToolResult:
     text: str
     structured: JsonValue | None = None
     is_error: bool = False
+
+
+def bounded_echo(value: str) -> str:
+    """A caller-supplied header echoed on the wire: display-masked, then bounded."""
+    return mask_urls_for_display(value)[:_MAX_ECHO_CHARS]
 
 
 def validation_message(error: Exception) -> str:
@@ -67,4 +76,11 @@ async def tool_result(coro: Awaitable[BaseModel | Mapping[str, object]]) -> Tool
     return tool_success_result(result)
 
 
-__all__ = ["ToolResult", "tool_error_result", "tool_result", "tool_success_result", "validation_message"]
+__all__ = [
+    "ToolResult",
+    "bounded_echo",
+    "tool_error_result",
+    "tool_result",
+    "tool_success_result",
+    "validation_message",
+]

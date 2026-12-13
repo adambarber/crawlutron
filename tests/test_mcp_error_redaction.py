@@ -110,6 +110,23 @@ class TestMcpErrorFieldsNeverReflectCredentials:
             validation_message(ValueError("bad\nhttps://user:pw@host/x")) == "bad\nhttps://[REDACTED]@host/x"
         )
 
+    def test_an_echoed_header_keeps_the_callers_controls(self):
+        # The echoed protocol version is caller-visible wire text, so the display door owns it.
+        # Killer mutant: `redact_urls_in_text`, which turns the newline into a literal escape.
+        status, payload = self._call(self._body(), protocol="a\nb")
+        assert status == 400
+        assert payload["error"]["data"]["requested"] == "a\nb"
+
+    def test_a_detail_key_is_redacted_as_a_key(self):
+        # The walk redacts keys and values alike: a credential in a KEY must not pass through.
+        # Killer mutant: masking values only, leaving `details` keys untouched (#1962).
+        from crawlutron.service.error_rendering import ErrorDoor, render_error
+        from crawlutron.service.errors import DomainError
+
+        rendered = render_error(DomainError(400, "bad_request", "refused", {self.ATTACK: 3}), ErrorDoor.MCP)
+        assert "s3cret" not in repr(rendered.details) and "leak" not in repr(rendered.details)
+        assert "[REDACTED]" in repr(rendered.details)
+
     def test_value_error_is_redacted_and_coded_not_raw_text(self):
         import asyncio
         import json

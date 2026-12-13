@@ -37,13 +37,22 @@ class TestTokenizer:
 
 
 class TestGroupAccumulator:
-    def test_every_group_keeps_the_agents_that_introduced_it(self):
-        # RFC 9309 2.2.1: a group starts at a user-agent line, so a foreign block is a group too.
-        # Killer mutant: materialize a group only on a consumed directive.
+    def test_a_sitemap_record_never_terminates_a_group(self):
+        # RFC 9309 2.2.4 forbids a Sitemaps record terminating a group; both agents merge.
+        # Killer mutant: terminate on any record (`agents and records`).
         text = "User-agent: baiduspider\nSitemap: https://x/a\n\nUser-agent: crawlutron\nDisallow: /priv\n"
-        assert [agents for agents, _records in _groups(text)] == [("baiduspider",), ("crawlutron",)]
+        assert _groups(text) == [
+            (("baiduspider", "crawlutron"), [("sitemap", "https://x/a"), ("disallow", "/priv")])
+        ]
         assert parse_robots_rules(text, token=TOKEN) == [(False, "/priv")]
-        assert parse_robots_rules(text, token="baiduspider") == []
+        assert parse_robots_rules(text, token="baiduspider") == [(False, "/priv")]
+        assert parse_robots_sitemaps(text) == ["https://x/a"]
+
+    def test_a_sitemap_between_two_agents_keeps_the_star_groups_rule(self):
+        # Measured by the review before this row: the star block's rule was dropped and
+        # `/nogoogle` became crawlable. Killer mutant: terminate on any record.
+        text = "User-agent: crawlutron\nSitemap: https://x/s\nUser-agent: *\nDisallow: /nogoogle\n"
+        assert parse_robots_rules(text, token=TOKEN) == [(False, "/nogoogle")]
 
     def test_consecutive_agent_lines_are_one_group(self):
         # RFC 9309 2.2.1: additional user-agent lines "do not start a new group".
@@ -58,12 +67,27 @@ class TestGroupAccumulator:
         assert _groups(text) == [(("otherbot",), [("disallow", "/b")])]
         assert parse_robots_rules(text, token="otherbot") == [(False, "/b")]
 
-    def test_a_record_between_agent_lines_never_attaches_the_next_block(self):
-        # Measured before the fix: the other agent's `Disallow: /` governed us and blocked every path.
-        # Killer mutant: accumulate agents across a block that already has records.
+    def test_a_crawl_delay_is_another_record_and_never_terminates_a_group(self):
+        # RFC 9309 defines no crawl-delay, so 2.2.4 covers it: its `Disallow: /` governs both.
+        # Killer mutant: terminate on any record (`agents and records`).
         text = "User-agent: crawlutron\nCrawl-delay: 5\nUser-agent: otherbot\nDisallow: /\n"
-        assert parse_robots_rules(text, token=TOKEN) == []
+        assert parse_robots_rules(text, token=TOKEN) == [(False, "/")]
         assert parse_robots_crawl_delay(text, token=TOKEN) == 5.0
+
+    @pytest.mark.parametrize("record", ["Sitemap: https://x/s", "Crawl-delay: 5", "Host: x", "Alow: /x"])
+    def test_no_other_record_terminates_a_group(self, record):
+        # RFC 9309 2.2.4: only section 2's records affect parsing; every other key is inert.
+        # Killer mutant: terminate on any record (`agents and records`).
+        text = f"User-agent: a\n{record}\nUser-agent: b\nDisallow: /x\n"
+        assert [agents for agents, _records in _groups(text)] == [("a", "b")]
+        assert parse_robots_rules(text, token="a") == [(False, "/x")]
+
+    def test_a_rule_still_terminates_the_group(self):
+        # The other direction: a group holding a rule closes at the next user-agent line.
+        # Killer mutant: never terminate, so the second block's rule reaches the first agent.
+        text = "User-agent: a\nDisallow: /x\nUser-agent: b\nDisallow: /y\n"
+        assert _groups(text) == [(("a",), [("disallow", "/x")]), (("b",), [("disallow", "/y")])]
+        assert parse_robots_rules(text, token="a") == [(False, "/x")]
 
     def test_an_empty_crawl_delay_never_installs_a_delay(self):
         # Killer mutant: coerce an empty crawl-delay record to 0.0 instead of dropping it.

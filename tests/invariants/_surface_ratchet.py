@@ -291,9 +291,9 @@ DECLARED_SURFACE_RATCHET = {
     # tools joined. Closures lowered both entry counts.
     "packages/mcp/src/crawlutron_mcp/registry.py": (4, 1),
     # #646/#647/ARCH-1: handlers collapsed; #1374 split tool-result shaping into
-    # tool_results.py for the file ceiling.
+    # tool_results.py. #1962 raises 5,4 -> 6,5: `bounded_echo` is the public echo door.
     "packages/mcp/src/crawlutron_mcp/handlers.py": (5, 3),
-    "packages/mcp/src/crawlutron_mcp/tool_results.py": (5, 4),
+    "packages/mcp/src/crawlutron_mcp/tool_results.py": (6, 5),
     # #646: the one control-plane transition both job doors run, plus its shared 404/409 raisers.
     "packages/core/src/crawlutron/service/job_control.py": (3, 3),
     # #647: the typed job cores both doors run (create/list/get/control/delete).

@@ -19,6 +19,9 @@ _Group = tuple[tuple[str, ...], _Directives]
 #: The wildcard agent: a group listing it governs every token (#2094).
 _WILDCARD = "*"
 
+#: RFC 9309 2.2's only group rules, so only these records can terminate a group (2.2.4).
+_RULE_KEYS = frozenset({"allow", "disallow"})
+
 
 def iter_robots_fields(text: str) -> Iterator[tuple[str, str]]:
     """Yield ``(key, value)`` per meaningful robots line, key case-folded.
@@ -39,8 +42,8 @@ def iter_robots_fields(text: str) -> Iterator[tuple[str, str]]:
 def robots_groups(text: str) -> list[_Group]:
     """Every ``(agents, records)`` group, in document order.
 
-    A group opens at a ``user-agent`` line and runs until the next one; nothing else
-    opens or splits it, and a record before the first ``user-agent`` belongs to no group.
+    A ``user-agent`` line terminates a group only once that group holds a rule; other records
+    (``sitemap``, ``crawl-delay``) MUST NOT terminate one (RFC 9309 2.2.4).
     """
     groups: list[_Group] = []
     agents: list[str] = []
@@ -56,9 +59,9 @@ def robots_groups(text: str) -> list[_Group]:
         if key != "user-agent":
             records.append((key, value))
             continue
-        if agents and records:
+        if agents and any(name in _RULE_KEYS for name, _ in records):
             flush()
-        else:
+        elif not agents:
             records.clear()
         agents.append(value.lower())
     flush()

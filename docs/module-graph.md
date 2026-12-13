@@ -1586,6 +1586,7 @@ graph LR
     tool_results --> safety_json_safe
     tool_results --> service_error_rendering
     tool_results --> service_errors
+    tool_results --> constants
     tool_results --> pydantic
     crawlutron_mcp_transport --> models_json_value
     crawlutron_mcp_app --> http_transport
