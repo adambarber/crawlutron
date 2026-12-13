@@ -250,7 +250,6 @@ class TestEngineChainEdges:
             "http://example.com/slow",
             policy={
                 "strategies": [HTTP_DECLARED_CRAWLER],
-                "extraction": "dom",
                 "limits": {
                     "timeout_seconds": 30,
                     "max_retries": 0,
@@ -282,9 +281,7 @@ class TestEngineChainEdges:
         scheduler = DomainScheduler(
             global_limit=1, per_domain_limit=1, delay_seconds=0.0, clock=lambda: now[0]
         )
-        result = await run_chain(
-            "http://example.com/", fetcher, policy=http_policy(extraction="dom"), scheduler=scheduler
-        )
+        result = await run_chain("http://example.com/", fetcher, policy=http_policy(), scheduler=scheduler)
         assert result.classification == "rate_limited"
         cooldowns = scheduler.domain_cooldowns
         assert host_in(cooldowns, "example.com")
@@ -313,7 +310,7 @@ class TestEngineChainEdges:
         _home = (200, b"<html><body>ok</body></html>", "text/html")
         await crawled_result(
             "http://example.com/",
-            policy=http_policy(extraction="dom"),
+            policy=http_policy(),
             http_fetcher=FetcherDouble(
                 lambda url, _sent_headers, *_: _robots if "/robots.txt" in url.raw else _home
             ),
@@ -371,9 +368,7 @@ class TestEngineChainEdges:
         """When include_html is False the raw HTML is not retained in the result."""
         result = await crawled_result(
             "http://example.com/",
-            policy=http_policy(
-                extraction="dom", browser_profile={"include_html": False, "include_markdown": True}
-            ),
+            policy=http_policy(browser_profile={"include_html": False, "include_markdown": True}),
             http_fetcher=FetcherDouble(
                 lambda url, *_: {
                     "status": 200,

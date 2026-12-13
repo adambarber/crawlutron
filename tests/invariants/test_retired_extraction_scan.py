@@ -14,6 +14,14 @@ from tests.invariants import _doc_source_scans as scans
 _BACKTICK = re.compile(r"`[^`\n]*`")
 _REMOVED_LIBS = ("markitdown", "markdownify")
 _DELETED_METHOD = "trafilatura"
+#: The value-only token: matches ``\`dom\``` but never ``html_dom`` or ``dom_text``.
+_DOM_TOKEN = re.compile(r"(?<![A-Za-z0-9_])dom(?![A-Za-z0-9_])")
+#: Source carries the value as a quoted literal; a ``dom`` parameter is not a revival.
+_DOM_LITERAL = re.compile(r"(['\"])dom\1")
+#: Docs carry the value backticked; ``html_dom`` in prose is a symbol, not a revival.
+_DOM_DOC_VALUE = re.compile(r"`dom`")
+#: An advertised roster names the retired value beside its siblings, exactly.
+_DOM_ROSTER = re.compile(r"full,\s*document,?\s*(or\s+)?dom\b")
 
 
 def _removed_from_lock() -> tuple[str, ...]:
@@ -157,6 +165,75 @@ def test_a_newly_derived_member_is_scanned_for_the_deleted_value(
     monkeypatch.setattr(f"{scans.__name__}.import_roots", lambda: (root,))
     offenders = _deleted_method_offenders()
     assert any(f"{root}/module.py:1: revived deleted extraction value" in hit for hit in offenders), offenders
+
+
+def _dom_offenders(member_values: list[str], descriptions: dict[str, str]) -> list[str]:
+    """The retired ``dom`` value, matched exactly so ``html_dom`` stays quiet."""
+    offenders = [
+        f"CrawlExtractionMethod: revived deleted value {value!r}" for value in member_values if value == "dom"
+    ]
+    offenders.extend(
+        f"EXTRACTION_DESCRIPTIONS[{key}]: revived deleted value" for key in descriptions if key == "dom"
+    )
+    files = scans.derived_source_files()
+    offenders.extend(
+        f"{scans.repo_relative(path)}:{number}: revived deleted extraction value 'dom'"
+        for path, text in files.items()
+        for number, raw in enumerate(text.splitlines(), start=1)
+        if _DOM_LITERAL.search(raw) is not None or _DOM_ROSTER.search(raw) is not None
+    )
+    offenders.extend(
+        f"{relative}:{number}: revived deleted extraction value 'dom'"
+        for relative in scans.ACTIVE_DOCS
+        for number, raw in enumerate(scans.read_doc(relative).splitlines(), start=1)
+        if _DOM_DOC_VALUE.search(raw) is not None
+    )
+    return offenders
+
+
+def test_the_retired_dom_method_is_absent_from_live_surfaces():
+    failures = _dom_offenders(
+        [method.value for method in CrawlExtractionMethod], dict(EXTRACTION_DESCRIPTIONS)
+    )
+    assert not failures, "; ".join(failures)
+
+
+def test_the_retired_dom_gate_bites_a_restored_member():
+    assert _dom_offenders(["full", "dom"], {}), "a restored enum member went unnamed"
+
+
+def test_the_retired_dom_gate_bites_a_documented_value():
+    planted = "- `dom` — DOM-text passthrough without the document or main-text paths."
+    assert _DOM_DOC_VALUE.search(planted) is not None, "the planted doc line escaped the token"
+
+
+def test_the_retired_dom_gate_bites_a_source_literal(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    root = "packages/core/src/crawlutron"
+    scans.imitate_live_sources(tmp_path, root, 'EXTRACTION_DOM: str = "dom"\n')
+    monkeypatch.setattr(f"{scans.__name__}.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(f"{scans.__name__}.import_roots", lambda: (root,))
+    offenders = _dom_offenders(["full", "document"], {})
+    assert any("revived deleted extraction value 'dom'" in hit for hit in offenders), offenders
+
+
+def test_the_retired_dom_gate_bites_an_advertised_roster(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    root = "packages/mcp/src/crawlutron_mcp"
+    scans.imitate_live_sources(tmp_path, root, 'HINT = "extraction (full, document, dom)"\n')
+    monkeypatch.setattr(f"{scans.__name__}.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(f"{scans.__name__}.import_roots", lambda: (root,))
+    offenders = _dom_offenders(["full", "document"], {})
+    assert any("revived deleted extraction value 'dom'" in hit for hit in offenders), offenders
+
+
+def test_the_retired_dom_token_stays_quiet_on_real_symbols():
+    quiet = (
+        "from crawlutron_extract.html_dom import build_dom, DOMNode\ndef _match(dom, selectors):\n"
+        "    return extract_records(dom, selectors)"
+    )
+    assert _DOM_LITERAL.search(quiet) is None, "the literal matcher fired on a dom parameter"
+    assert _DOM_DOC_VALUE.search(quiet) is None, "the doc matcher fired on html_dom"
 
 
 def test_scan_hole_gate_distinguishes_a_skipped_root_from_an_empty_one(

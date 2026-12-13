@@ -34,3 +34,18 @@ class TestSelectionAdmission(_AsgiEndpointTests):
             },
         )
         assert response.status_code == 200, response.text
+
+    async def test_the_retired_dom_extraction_method_is_refused(self):
+        """Kills: a ``dom`` member restored to the enum (200 where a 422 is required).
+
+        ``dom`` had no distinct semantics: full, document and dom hashed identically
+        (54a6e548b397a6f4), so the value only advertised a path the pipeline lacks.
+        """
+        response = await self.client.post(
+            "/v1/crawl",
+            json={
+                "url": f"{self.base}/",
+                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], "extraction": "dom"},
+            },
+        )
+        assert response.status_code == 422, response.text

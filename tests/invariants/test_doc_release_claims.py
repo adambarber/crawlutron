@@ -174,5 +174,6 @@ def test_manual_plan_extraction_list_matches_the_live_enum():
 
 def test_manual_plan_extraction_list_gate_bites_a_planted_value():
     plan = read_doc("docs/references/crawlutron-manual-test-plan.md")
-    planted = plan.replace("dom]", "dom, extra]", 1)
+    planted = re.sub(r"(supported_extractions`?\s*=\s*`\[[^\]]+)\]", r"\1, extra]", plan, count=1)
+    assert planted != plan, "the planted roster never landed, so the bite is vacuous"
     assert any("!= live" in hit for hit in _extraction_list_offenders(planted))

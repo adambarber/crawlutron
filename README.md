@@ -271,7 +271,10 @@ chain is exhausted.
   text), returning `text`; `markdown` is opt-in via
   `policy.browser_profile.include_markdown`.
 - `document` — document path for PDF/office/text bodies via `crawlutron-extract`.
-- `dom` — raw DOM / selected-element extraction (`css_selector` / `xpath`).
+
+The optional `policy.css_selector` / `policy.xpath` narrow either method to the
+matched markup. A selection that matches nothing is a failed extraction carrying
+the `selector_no_match` flag, never a silent widening back to the whole page.
 
 ## Classifications
 

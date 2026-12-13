@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from crawlutron.vocabulary.extraction import EXTRACTION_DOCUMENT, EXTRACTION_DOM, EXTRACTION_FULL
+from crawlutron.vocabulary.extraction import EXTRACTION_DOCUMENT, EXTRACTION_FULL
 
 
 class CrawlExtractionMethod(StrEnum):
@@ -14,4 +14,3 @@ class CrawlExtractionMethod(StrEnum):
 
     FULL = EXTRACTION_FULL
     DOCUMENT = EXTRACTION_DOCUMENT
-    DOM = EXTRACTION_DOM

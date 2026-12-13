@@ -102,7 +102,6 @@ Supported extraction methods (parsing pipelines, orthogonal to fetch strategy):
 
 - `full` — Unified in-house pipeline (HTML main text, documents, plain text)
 - `document` — Forces the in-house document path for PDFs and non-HTML bodies
-- `dom` — DOM text extraction (browser-rendered pages)
 
 Policy fields agents may send:
 

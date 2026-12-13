@@ -117,14 +117,14 @@ Values increment after crawl/render calls.
 ### TC-CAP-01 — Capabilities contract
 `GET /v1/capabilities` → `200`. Assert:
 - `supported_strategies` = `[HTTP_DECLARED_CRAWLER, HTTP_CFFI_IMPERSONATE, BROWSER_HEADLESS, BROWSER_HEADED_WARMED]`
-- `supported_extractions` = `[full, document, dom]`
+- `supported_extractions` = `[full, document]`
 - `supported_classifications` equals the live `CrawlClassification` enum (see §7).
 - `default_limits` present (timeout_seconds=30, max_retries=2, max_discovered_links=250, etc.).
 - `features` object present with `recursive_frontier=true`, `captcha_solving=false`, `proxy_rotation=false`, `identity_rotation=false`, `credential_injection=false`, `headed_browser=true`, `pdf_extraction=true`, etc.
 - `output_fields`, `openapi_url=/openapi.json`, `swagger_ui_url=/docs`.
 
 ### TC-HINTS-01 — Agent hints
-`GET /v1/agent-hints` → `200`. Body has `strategies` (4), `extractions` (4), `guidance`, `example_policies`.
+`GET /v1/agent-hints` → `200`. Body has `strategies` (4), `extractions` (2), `guidance`, `example_policies`.
 
 ### TC-WK-01 — Well-known discovery
 `GET /.well-known/crawler-service` → `200`. Body `links` include `openapi`, `swagger_ui`, `liveness`, `readiness`, `capabilities`, `agent_hints`; `recommended_endpoints` lists the primary endpoints (26 entries, from health to MCP).
@@ -161,7 +161,6 @@ Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 |---|---|---|
 | TC-EXTR-FULL-01 | `full` (default) | In-house main text + document path + plain-text passthrough. |
 | TC-EXTR-DOC-01 | `document` | PDF/non-HTML parsed by the in-house extractor when text evidence needed. |
-| TC-EXTR-DOM-01 | `dom` | DOM-text passthrough (no main-text or document path). |
 
 ### 6.3 Policy `limits` coverage
 | TC | Field | Expectation |
