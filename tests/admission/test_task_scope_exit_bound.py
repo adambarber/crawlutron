@@ -262,3 +262,44 @@ async def test_a_failure_raised_on_cancel_is_reported_by_the_stop_door():
     assert len(recorded) == 1, recorded
     assert type(recorded[0]) is ValueError, recorded[0]
     assert scope.registry.active.value == 0
+
+
+async def _swallows_one_cancel_then_waits(started: asyncio.Event, release: asyncio.Event) -> None:
+    """A task that answers its first cancel by keeping on, until the test releases it."""
+    started.set()
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        await release.wait()
+
+
+async def test_a_stop_now_claimed_task_does_not_latch_the_exit_as_completed():
+    """Kills mutant: latching the exit's verdict from the refusal alone.
+
+    A ``stop_now``-claimed handle is gone from ``_handles``, so the exit loop never sees it
+    report a refusal while its slot is still held and its task still runs.
+    """
+    gate, handles = build_gate()
+    cm, granted = await _live(gate, _GENERAL_ONE)
+    scope = TaskScope(
+        granted=granted,
+        registry=NamedRegistry("ratelimit:anon:ip-address", Count(2), Duration(0.25)),
+        grace=Grace(0.01),
+    )
+    started = asyncio.Event()
+    release = asyncio.Event()
+    handle = await scope.spawn(lambda: _swallows_one_cancel_then_waits(started, release))
+    try:
+        await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
+        before = gate.progress().last_advance.value
+        scope.stop_now(handle)
+        await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+        handles.now += 5.0
+    finally:
+        release.set()
+        await asyncio.wait({handle.task}, timeout=HANG_GUARD_SECONDS)
+        await _finish(cm)
+    assert handle.task.done(), "the release event did not let the task finish"
+    assert scope.registry.active.value == 0
+    assert granted.lease.release() is False, "the completion returned the lease, not the test"
+    assert gate.progress().last_advance.value == before, "a cancelled task advanced the stall guard"

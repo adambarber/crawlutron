@@ -326,8 +326,8 @@ class TaskScope:
                         retry_after=Duration(self._grace.value),
                     )
         finally:
-            # A refused exit advanced no work, so it must not mask a stall.
-            self._lease_work_completed = refused is None
+            # A refused or still-running exit advanced no work, so it must not mask a stall.
+            self._lease_work_completed = refused is None and self._registry.active.value == 0
             if self._registry.active.value == 0:
                 self._release_lease_once(work_completed=self._lease_work_completed)
         if refused is not None:

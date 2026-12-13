@@ -63,12 +63,22 @@ def _redacted_pair(chunk: str, *, sink: NameSink) -> str:
 
 
 def _carries_a_nested_secret_pair(value: str, *, sink: NameSink) -> bool:
-    """Whether a decoded value splits into pairs and one of their names is secret."""
-    decoded = unquote_plus(value)
-    if not any(separator in decoded for separator in _SEPARATORS):
-        return False
-    chunks = decoded.replace(";", "&").split("&")
-    return any(is_secret_name(unquote_plus(chunk.partition("=")[0]), sink=sink) for chunk in chunks)
+    """Whether a decoded value holds a ``name=value`` pair whose name is secret.
+
+    Punctuation alone is not a pair: a lone separator leaves a chunk with no ``=``, and a
+    chunk with no ``=`` has no value to mask.
+    """
+    return any(is_secret_name(name, sink=sink) for name in _nested_pair_names(unquote_plus(value)))
+
+
+def _nested_pair_names(decoded: str) -> list[str]:
+    """The names of the pairs a decoded value holds, skipping empty and valueless chunks."""
+    names: list[str] = []
+    for chunk in decoded.replace(";", "&").split("&"):
+        if chunk == "" or "=" not in chunk:
+            continue
+        names.append(chunk.partition("=")[0])
+    return names
 
 
 def _masked_netloc(netloc: str) -> str:
