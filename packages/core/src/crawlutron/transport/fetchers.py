@@ -6,6 +6,7 @@ import functools
 import logging
 from collections.abc import Callable, Mapping
 
+import httpx
 from curl_cffi.requests.exceptions import SSLError
 
 from crawlutron.models.http_fetch_result import HttpFetchResult
@@ -76,6 +77,10 @@ async def cffi_fetch(
             store_cookies=store_hop_cookies,
         ).walk(url, headers, timeout_seconds, max_bytes=max_content_length)
     except SSLError:
+        raise
+    except httpx.TooManyRedirects:
+        # The loop is the page's verdict, not a transport failure: falling back
+        # would hand the identical chain to httpx and re-dial every hop.
         raise
     except Exception as error:  # other cffi failures fall back, but visibly
         logger.warning(

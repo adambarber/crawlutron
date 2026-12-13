@@ -216,7 +216,6 @@ TRANSIENT_CLASSIFICATIONS: frozenset[str] = frozenset(
         CrawlClassification.dns_error,
         CrawlClassification.tls_error,
         CrawlClassification.http_error,
-        CrawlClassification.too_many_redirects,
         # A deadline overran: the page was alive, just slow, so a later pass can
         # hit a warm cache or a quieter moment.
         CrawlClassification.navigation_timeout,
@@ -240,6 +239,9 @@ NON_TRANSIENT_CLASSIFICATIONS: frozenset[str] = (
     # Fetch-level refusals and the pipeline's own errors. Ours, not the page's:
     # they resolve only when the caller changes.
     | _classification_values(
+        # A loop is the origin's own routing verdict, not a transport fault: a
+        # second pass re-walks the identical chain and only re-dials the origin.
+        CrawlClassification.too_many_redirects,
         CrawlClassification.robots_disallowed,
         CrawlClassification.payload_too_large,
         CrawlClassification.http_status_error,

@@ -1226,6 +1226,7 @@ graph LR
     transport_fetchers --> transport_request_profile
     transport_fetchers --> vocabulary_limits
     transport_fetchers --> curl_cffi
+    transport_fetchers --> httpx
     transport_fetchers --> normalized_url
     transport_fetchers --> url_redaction
     transport_http --> admission_policy
