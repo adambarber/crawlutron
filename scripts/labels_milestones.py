@@ -83,7 +83,10 @@ def field_of(entry: Mapping[str, object]) -> int | None:
 
 
 def carriers(runner: Runner, prefix: str) -> tuple[Carrier, ...]:
-    """Every issue carrying a milestone label, pull requests and fieldless reads excluded."""
+    """Every issue carrying a milestone label; pull requests excluded.
+
+    Fieldless reads are included - they are the rows the migration exists for.
+    """
     found: list[Carrier] = []
     for page in issue_pages(runner):
         if not isinstance(page, list):
