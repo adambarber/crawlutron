@@ -55,6 +55,7 @@ _RENAMES = {
     "rename-indexed-display": "        prev = [out][0]\n",
     "rename-selected-index": "        prev = [MARK, out][1]\n",
     "rename-selected-dict": '        prev = {"a": out}["a"]\n',
+    "rename-chained-subscript": '        prev = [["x", out]][0][1]\n',
 }
 
 #: Rows whose bind is a statement header, carrying the recopy inside its own block.
@@ -94,6 +95,9 @@ _QUIET = {
     ),
     "quiet-comprehension-other": "        prev = [other for seen in (out,)][0]\n        out = prev + MARK\n",
     "quiet-selected-negative": "        prev = (out, MARK)[-1]\n        out = prev + MARK\n",
+    "quiet-chained-subscript-miss": "        prev = [[out]][5][0]\n        out = prev + MARK\n",
+    "quiet-dict-non-str-key": "        prev = {1: out}[1]\n        out = prev + MARK\n",
+    "quiet-dict-missing-key": '        prev = {"b": out}["a"]\n        out = prev + MARK\n',
     "quiet-call-rebind": "        out = probe(out)\n",
     "quiet-dict-rebind": "        out = {**out, at: MARK}\n",
 }
