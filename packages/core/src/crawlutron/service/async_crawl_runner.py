@@ -24,6 +24,7 @@ from crawlutron.runtime.resource_budget import webhook_crawl_width
 from crawlutron.service.crawl_executor import execute_crawl
 from crawlutron.service.effects import EffectBounds, EffectContainer
 from crawlutron.service.job_frontier import job_batch_timeout_seconds
+from crawlutron.service.job_lease_keeper import LeaseKeeper
 from crawlutron.service.job_lifecycle import shielded_with_naming
 from crawlutron.service.job_runner import arecord_terminal_failure
 from crawlutron.service.main_helpers import record_crawl_completion
@@ -208,13 +209,11 @@ async def _crawl_under_semaphore(
     job = await _claim_running(request_id, job_store, claim_token, claim_seconds)
     if job is None:
         return None
-    stop = asyncio.Event()
     abort = asyncio.Event()
     forward = asyncio.create_task(_forward_shutdown(shutdown_event, abort))
-    # The lease is renewed while queued too, so a long queue never looks abandoned.
-    heartbeat = asyncio.create_task(
-        _heartbeat_claim(request_id, job_store, claim_token, claim_seconds, stop, abort)
-    )
+    # One keeper renews for the whole life, so neither the queue wait nor the crawl
+    # itself can outlive the lease; a refused renewal aborts the crawl.
+    keeper = LeaseKeeper(job_store, request_id, claim_token, claim_seconds=claim_seconds, abort=abort)
     try:
         async with acquire_crawl_slot(payload, crawl_settings):
             response_payload = await _crawl_and_build_response(
@@ -229,11 +228,10 @@ async def _crawl_under_semaphore(
                 delta_context=delta_context,
             )
     finally:
-        stop.set()
         forward.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await forward
-        await heartbeat
+        await keeper.aclose()
     return job, response_payload
 
 
@@ -262,25 +260,6 @@ async def _claim_running(
 async def _forward_shutdown(shutdown_event: asyncio.Event, abort: asyncio.Event) -> None:
     await shutdown_event.wait()
     abort.set()
-
-
-async def _heartbeat_claim(
-    request_id: str,
-    job_store,
-    claim_token: str,
-    claim_seconds: float,
-    stop: asyncio.Event,
-    abort: asyncio.Event,
-) -> None:
-    interval = max(1.0, min(30.0, claim_seconds / 3))
-    while not stop.is_set():
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=interval)
-            return
-        except TimeoutError:
-            if not await job_store.arenew_job_claim(request_id, claim_token, now=time.time()):
-                abort.set()
-                return
 
 
 __all__ = ["run_async_crawl", "async_crawl_semaphore", "acquire_crawl_slot"]
@@ -376,6 +355,9 @@ async def _publish_success(
         clear_claim=True,
     )
     if not published:
+        # A completed crawl that lost its terminal CAS must leave a trace: the row and
+        # the webhook are the only remaining evidence, and silence loses both.
+        logger.warning("crawl_completion_cas_lost", extra={"request_id": redact_urls_in_text(request_id)})
         return
     try:
         await result_store.aput(request_id, response_payload, owner=owner)

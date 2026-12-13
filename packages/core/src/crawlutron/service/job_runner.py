@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from typing import Final, cast
@@ -29,6 +28,7 @@ from crawlutron.service.job_frontier import (
     job_engine_payload,
     pop_frontier,
 )
+from crawlutron.service.job_lease_keeper import LeaseKeeper, renew_claim
 from crawlutron.service.job_lifecycle import (
     cancel_all_tasks,
     cancel_job_task,
@@ -149,7 +149,7 @@ def _resolved_items(
 
 
 async def _renew_claim_and_save(job_store: JobStore, job_id: str, token: str, job: CrawlJobState) -> bool:
-    if not await job_store.arenew_job_claim(job_id, token, now=time.time()):
+    if await renew_claim(job_store, job_id, token) is False:
         return False
     await job_store.asave(job)
     return True
@@ -216,7 +216,7 @@ async def _run_claimed_loop(
 ) -> None:
     known = admitted_page_identities(job, host_policy=context.host_policy)
     while True:
-        if not await job_store.arenew_job_claim(job_id, token, now=time.time()):
+        if await renew_claim(job_store, job_id, token) is False:
             return
         state = await job_store.areload_state(job_id)
         if state is None:
@@ -294,6 +294,8 @@ async def run_job(
     )
     if job is None:
         return
+    # One keeper renews for the job's whole life: a batch outlives the claim bound.
+    keeper = LeaseKeeper(job_store, job_id, token, claim_seconds=claim_seconds)
     try:
         last_error: StorageError | TimeoutError | None = None
         for _attempt in range(_STORAGE_RETRY_ATTEMPTS):
@@ -324,6 +326,8 @@ async def run_job(
             extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
         )
         await arecord_terminal_failure(job_store, job_id, str(exc), claimed_by=token)
+    finally:
+        await keeper.aclose()
 
 
 async def _transition(

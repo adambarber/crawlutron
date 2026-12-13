@@ -524,6 +524,7 @@ graph LR
     service_async_crawl_runner --> service_crawl_executor
     service_async_crawl_runner --> service_effects
     service_async_crawl_runner --> service_job_frontier
+    service_async_crawl_runner --> service_job_lease_keeper
     service_async_crawl_runner --> service_job_lifecycle
     service_async_crawl_runner --> service_job_runner
     service_async_crawl_runner --> service_main_helpers
@@ -566,6 +567,7 @@ graph LR
     service_crawl_executor --> normalized_url
     service_effects --> runtime_pressure_sizing
     service_effects --> service_errors
+    service_effects --> service_job_lease_keeper
     service_effects --> storage_coordination_store
     service_error_rendering --> models_error_response
     service_error_rendering --> models_json_value
@@ -611,6 +613,10 @@ graph LR
     service_job_frontier --> focus
     service_job_frontier --> models_crawl_request
     service_job_frontier --> storage_job_store
+    service_job_lease_keeper --> service_job_lifecycle
+    service_job_lease_keeper --> storage_safe_db
+    service_job_lease_keeper --> task_scope
+    service_job_lease_keeper --> url_redaction
     service_job_lifecycle --> runtime_process_state
     service_job_lifecycle --> service_webhooks
     service_job_lifecycle --> url_redaction
@@ -634,6 +640,7 @@ graph LR
     service_job_runner --> service_effects
     service_job_runner --> service_job_batch
     service_job_runner --> service_job_frontier
+    service_job_runner --> service_job_lease_keeper
     service_job_runner --> service_job_lifecycle
     service_job_runner --> service_job_liveness
     service_job_runner --> service_job_recovery

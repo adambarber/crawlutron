@@ -1,4 +1,8 @@
-"""A lost claim must stop the job at each early-return site."""
+"""A lost claim must stop the job at each per-pass renewal site.
+
+The keeper is stubbed out here so the loop-level and batch-level checks are driven
+directly: these rows pin the per-pass ownership doors, not the keeper's cadence.
+"""
 
 from __future__ import annotations
 
@@ -56,21 +60,37 @@ async def _fake_execute(payload, *, settings, shutdown_event):
     }
 
 
-async def _run_job(store: JobStore) -> None:
+class _StubKeeper:
+    """Stands in for the lease keeper so per-pass renewals are the only ones counted."""
+
+    lost = False
+
+    def __init__(self, job_store, job_id, token, **kwargs) -> None:
+        del job_store, job_id, token, kwargs
+
+    def aborted(self) -> bool:
+        return False
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def _run_job(store: JobStore, monkeypatch) -> None:
     job_runner.install_execute_crawl(_fake_execute)
+    monkeypatch.setattr(job_runner, "LeaseKeeper", _StubKeeper)
     try:
         await job_runner.run_job(JOB_ID, store, CrawlerSettings.from_mapping({}), asyncio.Event())
     finally:
         job_runner.reset_execute_crawl()
 
 
-async def test_lost_claim_stops_at_loop_level_renewal(tmp_path):
+async def test_lost_claim_stops_at_loop_level_renewal(tmp_path, monkeypatch):
     """Renewal failure at the loop-level ``_renew_claim_and_save`` stops the job."""
     store = _LostClaimStore(_store(tmp_path), lose_on_call=2)
     with allow_on_loop():
         store.create_single_shot(JOB_ID, ROOT, POLICY, frontier=[FrontierEntry(url=canonical(ROOT), depth=0)])
 
-    await _run_job(store)
+    await _run_job(store, monkeypatch)
 
     reloaded = await store.aload(JOB_ID)
     assert reloaded is not None
@@ -78,13 +98,13 @@ async def test_lost_claim_stops_at_loop_level_renewal(tmp_path):
     store.close()
 
 
-async def test_lost_claim_stops_at_batch_level_renewal(tmp_path):
+async def test_lost_claim_stops_at_batch_level_renewal(tmp_path, monkeypatch):
     """Renewal failure at the batch-level ``_renew_claim_and_save`` stops the job."""
     store = _LostClaimStore(_store(tmp_path), lose_on_call=4)
     with allow_on_loop():
         store.create_single_shot(JOB_ID, ROOT, POLICY, frontier=[FrontierEntry(url=canonical(ROOT), depth=0)])
 
-    await _run_job(store)
+    await _run_job(store, monkeypatch)
 
     reloaded = await store.aload(JOB_ID)
     assert reloaded is not None

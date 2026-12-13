@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, TypeVar, cast
 
 from crawlutron.service.errors import DomainError
+from crawlutron.service.job_lease_keeper import renew_claim
 from crawlutron.storage.coordination_store import store_executor
 
 if TYPE_CHECKING:
@@ -278,7 +279,7 @@ async def run_crawl_with_claim(
 ) -> CrawlClaimResult:
     """Run a crawl under the container bound and renew the claim."""
     collected = await run_collect_batch(container, op, url, timeout, timeout)
-    still_owned = await job_store.arenew_job_claim(job_id, token, now=time.time())
+    still_owned = await renew_claim(job_store, job_id, token) is not False
     first = cast("dict[str, object]", collected.items[0]) if collected.items else {}
     items = cast("list[object]", first.get("results", [])) if isinstance(first, dict) else []
     return CrawlClaimResult(outcome=collected.outcome, items=tuple(items), still_owned=still_owned)
