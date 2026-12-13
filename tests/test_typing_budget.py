@@ -1,6 +1,6 @@
-"""The annotation ratchet: every declared record and every ``Any`` in an annotation -- bare or spine --
-is counted, down-only to zero, because an ``Any`` is a claim nobody checks and a record is a key set
-nobody declares.
+"""The annotation ratchet: every declared record and every ``Any`` in an annotation or a type alias is
+counted; each budget literal is the measured live count, and both move down to zero in the commit
+that removes rows. An ``Any`` is a claim nobody checks; a record is a key set nobody declares.
 """
 
 from __future__ import annotations
@@ -50,10 +50,17 @@ class Offender:
 
 
 def _mentions_any(node: ast.AST) -> bool:
-    """Any ``Any`` inside this annotation, bare or spine, spelled plain or ``typing.Any``."""
+    """Any ``Any`` inside this annotation: a bare name, or ``typing.Any`` itself. An
+    unrelated attribute spelled ``Any`` belongs to another namespace and is not this type.
+    """
     return any(
         (isinstance(item, ast.Name) and item.id == "Any")
-        or (isinstance(item, ast.Attribute) and item.attr == "Any")
+        or (
+            isinstance(item, ast.Attribute)
+            and item.attr == "Any"
+            and isinstance(item.value, ast.Name)
+            and item.value.id == "typing"
+        )
         for item in nodes_of(node)
     )
 
@@ -99,12 +106,23 @@ def _aliases(tree: ast.AST) -> Iterator[tuple[int, str]]:
 
 
 def _alias_value_mentions_any(value: ast.expr) -> bool:
-    """An alias value's Any mention; a value carrying a call is computed, not a type, so
-    a ``cast(Any, ...)`` never lands in this metric.
+    """An alias value's ``Any``, skipping call subtrees: `Annotated[dict[str, Any], Field(...)]`
+    is a type a caller is checked against, while `cast(Any, self).value` is a computed value.
     """
-    if any(isinstance(item, ast.Call) for item in nodes_of(value)):
-        return False
-    return _mentions_any(value)
+    pending: list[ast.AST] = [value]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Call):
+            continue
+        if (isinstance(node, ast.Name) and node.id == "Any") or (
+            isinstance(node, ast.Attribute)
+            and node.attr == "Any"
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "typing"
+        ):
+            return True
+        pending.extend(ast.iter_child_nodes(node))
+    return False
 
 
 def _candidates(tree: ast.AST) -> Iterator[tuple[str, int, str]]:
@@ -226,15 +244,15 @@ def test_the_scripts_typing_budget_reaches_scripts() -> None:
     _assert_undeclared_record_fires()
 
 
-#: The record metric is sealed at zero (#389); the 9 annotated Any rows are the open
-#: program (#2222), and every removal lowers this literal in its own commit.
+#: Tests budget: records sealed at zero (#389); the 9 annotated Any rows are the open program
+#: (#2222). Each removal lowers this literal, and the gate names every counted site when it bites.
 _TEST_BUDGETS = {_METRIC: 0, _ANY: 9}
 
 suite_offenders, suite_measurement = _gate(REPO_ROOT / "tests")
 
 #: Production, over EVERY member root: APP_ROOT alone hid admit's and mcp's rows (#2222).
-#: Records stay out: their 70 unwidened rows (54 extract's) are that metric's own program.
-_PRODUCTION_BUDGETS = {_ANY: 14}
+#: Records open at their measured 70 rows (54 extract's) so new debt reds too; both move down only.
+_PRODUCTION_BUDGETS = {_METRIC: 70, _ANY: 14}
 
 production_offenders, production_measurement = _gate(*APP_ROOTS)
 
@@ -246,8 +264,8 @@ _TESTS_REMEDY = (
 )
 
 _PRODUCTION_REMEDY = (
-    "production Any: name the type the value actually has -- the model it mirrors, a "
-    "TypedDict for the closed key set, or `object` where the value is genuinely opaque. "
+    "production typing: name the type the value actually has -- the model it mirrors, a "
+    "TypedDict for a closed key set, or `object` where the value is genuinely opaque. "
     "Each removal lowers `_PRODUCTION_BUDGETS` in the same commit."
 )
 
@@ -396,8 +414,18 @@ def test_the_collector_counts_any_including_a_callables_spine() -> None:
         "an Any in a type alias is the same claim as one in an annotation"
     )
 
+    annotated = ast.parse("JobRef = Annotated[dict[str, Any], Field(strict=True)]")
+    assert {metric for metric, _line, _source in candidates(annotated)} == {_ANY}, (
+        "a call inside the alias metadata must not hide the Any it wraps"
+    )
+
     computed = ast.parse("this = cast(Any, self).value")
     assert list(candidates(computed)) == [], "a computed value is not a type alias"
+
+    other_namespace = ast.parse("def f(v: SomeModule.Any) -> None: ...\nHint = enum.Any")
+    assert list(candidates(other_namespace)) == [], (
+        "an attribute spelled Any in another namespace is that namespace's type, not typing.Any"
+    )
 
     declared = ast.parse("def h(profile: dict[str, str]) -> None: ...\ntype Clean = dict[str, str]")
     assert list(candidates(declared)) == [], "a declared position is not an exit"
