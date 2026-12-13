@@ -403,6 +403,13 @@ class TestExecuteCrawlChain:
                 fetcher=_ok_fetcher, policy=dict(make_base_policy(), strategies=[BROWSER_HEADLESS])
             )
         ).classification == "value_error"
+        # `value_error` is generic; the error tag says this was the missing-worker
+        # refusal and not some other value refusal.
+        assert (
+            await run_chain(
+                fetcher=_ok_fetcher, policy=dict(make_base_policy(), strategies=[BROWSER_HEADLESS])
+            )
+        ).error == "browser_worker_unavailable"
 
     async def test_unsupported_strategy(self) -> None:
         # A strategy outside CrawlStrategyName is rejected at construction of the attempt: the strategy axis

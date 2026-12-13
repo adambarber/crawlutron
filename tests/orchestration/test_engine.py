@@ -63,6 +63,7 @@ class TestEngineCrawlRequest:
         assert result.status == "failed"
         # Terminal: a missing renderer is our own config gap, never a crash to retry.
         assert result.classification == "value_error"
+        # `value_error` is generic; the error tag names THIS refusal.
         assert result.error == "browser_worker_unavailable"
 
     async def test_crawl_request_http_failure_falls_back_to_browser(self, base_url):
@@ -412,7 +413,7 @@ class TestEngineScopeEdges:
 
     async def test_crawl_chain_continue_on_skip(self):
         # HTTP returns login_required (blocked: two prose signals corroborate), and
-        # browser_worker is None -> browser_crash.
+        # browser_worker is None -> value_error (terminal, our own config gap).
         result = await run_chain(
             "http://example.com/page",
             FetcherDouble(

@@ -12,7 +12,6 @@ import pytest
 from crawlutron.models.http_fetch_result import HttpFetchResult
 from crawlutron.transport import fetchers as fetchers_module
 from crawlutron.transport.fetch_policy import fetch_with_retries
-from crawlutron.transport.pinned_transport import MAX_REDIRECT_HOPS
 from crawlutron.transport.redirect_walker import RedirectWalker
 from crawlutron.transport.transport import FetchRequest
 from safe_url.normalized_url import NormalizedUrl
@@ -58,16 +57,24 @@ async def test_the_retry_policy_never_re_walks_a_redirect_loop():
         await fetch_with_retries(
             FetcherDouble(answer, answer_is_response=True), canonical(_LOOP_HOME), {}, 10.0, max_retries=2
         )
-    assert transport.dials == MAX_REDIRECT_HOPS + 1
+    # MAX_REDIRECT_HOPS is 5, pinned here as a literal: reading the guarded constant
+    # would let a cap change move both sides together.
+    assert transport.dials == 6
 
 
-async def test_the_cffi_arm_reports_a_loop_as_the_page_verdict(monkeypatch):
-    """Killer mutant: letting the generic handler in ``cffi_fetch`` catch it.
+async def test_the_cffi_arm_never_hands_a_loop_to_the_fallback(monkeypatch):
+    """Killer mutant: letting the generic handler in ``cffi_fetch`` catch the loop.
 
-    Returning None there hands the same chain to the httpx fallback to re-walk.
+    Returning None there hands the identical chain to the httpx fallback, so the
+    fallback's dial count -- zero when the verdict propagates -- is the oracle.
     """
-    transport = _LoopTransport()
-    monkeypatch.setattr(fetchers_module, "CffiTransport", lambda **kwargs: transport)
+    cffi = _LoopTransport()
+    fallback = _LoopTransport()
+    monkeypatch.setattr(fetchers_module, "CffiTransport", lambda *, release_stream_noblock=None: cffi)
+    monkeypatch.setattr(fetchers_module, "HttpxTransport", lambda *, clock=None: fallback)
+
     with pytest.raises(httpx.TooManyRedirects):
-        await fetchers_module.cffi_fetch(canonical(_LOOP_HOME), {}, 10.0, 4096)
-    assert transport.dials == MAX_REDIRECT_HOPS + 1
+        await fetchers_module.default_http_fetcher(canonical(_LOOP_HOME), {}, 10.0, 4096, impersonate=True)
+
+    assert cffi.dials == 6, "the cffi arm dialed a different budget"
+    assert fallback.dials == 0, "the loop was handed to the httpx fallback for a second walk"
