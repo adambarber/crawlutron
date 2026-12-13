@@ -68,18 +68,60 @@ class SafeArgumentParser(argparse.ArgumentParser):
 def masked_text(text: str) -> str:
     """Mask authority userinfo in every span; whitespace runs and punctuation stay.
 
-    Over-masking a diagnostic is accepted: a credential must never survive.
+    Over-masking a diagnostic is accepted: a credential must never survive. One
+    forward pass: every cursor moves right only, so the cost is linear in the text.
     """
-    masked = text
-    shift = 0
-    for at in [index for index, character in enumerate(text) if character == "@"]:
-        current = at + shift
-        start = _mask_start(masked, current)
-        if start is None:
-            continue
-        masked = f"{masked[:start]}{redacted_marker()}@{masked[current + 1 :]}"
-        shift += len(redacted_marker()) - (current - start)
-    return masked
+    ops: list[tuple[int, int]] = []
+    pos = 0
+    span = 0
+    spaces: list[int] = []
+    colons: list[tuple[int, int]] = []
+    fed = 0
+    while True:
+        at = text.find("@", pos)
+        for index in range(pos, len(text) if at < 0 else at):
+            character = text[index]
+            if character in _AUTHORITY_STOPS:
+                span, colons, fed = index + 1, [], 0
+            elif character.isspace():
+                spaces.append(index)
+            elif character == ":":
+                fed = len(colons)
+                if text.startswith("//", index + 1):
+                    span, colons, fed = index + 3, [], 0
+                else:
+                    colons.append((index, spaces[-1] + 1 if spaces else 0))
+            else:
+                fed = len(colons)
+        if at < 0:
+            break
+        start: int | None = None
+        if fed:
+            start = max(colons[fed - 1][1], span)
+        else:
+            word = max(spaces[-1] + 1 if spaces else 0, span)
+            if word < at:
+                start = word
+            elif _names_a_host(_host_after(text, at)):
+                start = at
+        if start is not None:
+            while ops and ops[-1][0] >= start:
+                ops.pop()
+            ops.append((start, at))
+            while colons and colons[-1][0] >= start:
+                colons.pop()
+            while spaces and spaces[-1] >= start:
+                spaces.pop()
+        fed = len(colons)
+        pos = at + 1
+    result: list[str] = []
+    cursor = 0
+    for start, at in ops:
+        result.append(text[cursor:start])
+        result.append(f"{redacted_marker()}@")
+        cursor = at + 1
+    result.append(text[cursor:])
+    return "".join(result)
 
 
 def without_userinfo(text: str) -> str:
@@ -103,42 +145,15 @@ def _authority_span(text: str) -> tuple[int, int]:
     return start, end
 
 
-def _mask_start(text: str, at: int) -> int | None:
-    """Where masking begins for the '@' at ``at``, or None when it is not userinfo."""
-    span = _span_start(text, at)
-    for colon in range(at - 1, span - 1, -1):
-        if text[colon] == ":" and text[colon + 1 : at].strip():
-            return max(_word_start(text, colon), span)
-    word = max(_word_start(text, at), span)
-    if word < at:
-        return word
-    return at if _names_a_host(_host_after(text, at)) else None
-
-
-def _span_start(text: str, at: int) -> int:
-    """The start of the authority span holding ``at``: after the last marker or stop."""
-    start = 0
-    for index in range(at):
-        if text[index] in _AUTHORITY_STOPS:
-            start = index + 1
-    marker = text.rfind("://", 0, at)
-    if marker >= 0:
-        start = max(start, marker + 3)
-    return start
-
-
-def _word_start(text: str, index: int) -> int:
-    """The index after the last whitespace before ``index``."""
-    position = index
-    while position > 0 and not text[position - 1].isspace():
-        position -= 1
-    return position
-
-
 def _host_after(text: str, at: int) -> str:
-    """The first whitespace-free token after the '@' at ``at``."""
-    host = text[at + 1 :].split()
-    return host[0] if host else ""
+    """The first whitespace-free token after the '@' at ``at``, read only up to its end."""
+    start = at + 1
+    while start < len(text) and text[start].isspace():
+        start += 1
+    end = start
+    while end < len(text) and not text[end].isspace():
+        end += 1
+    return text[start:end]
 
 
 def _names_a_host(text: str) -> bool:

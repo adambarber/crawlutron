@@ -10,6 +10,7 @@ import ast
 import importlib
 import inspect
 import pathlib
+import random
 
 import pytest
 
@@ -23,6 +24,8 @@ from crawlutron.console import (
     without_userinfo,
 )
 from crawlutron.deployment import DEFAULT_BASE_URL
+from tests._mask_oracle import legacy_masked_text
+from tests._probe_counters import ProbedText
 from tests._walk_primitives import discovered_files, workspace_package_dirs, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -264,3 +267,83 @@ def test_without_userinfo_strips_only_the_authority(text, expected):
 def test_masked_text_masks_the_whole_authority_and_leaves_prose(text, expected):
     """The span, not the word, is the unit: a split credential masks fully, prose stays."""
     assert masked_text(text) == expected
+
+
+#: Bodies that pin each branch the mask has: prose '@', a stop, a marker, a credential.
+_MASK_AGREEMENT_ROWS = (
+    "",
+    "@",
+    "@@",
+    "a@b",
+    "@a@b",
+    "a@b:c@d",
+    "a:b@c:d@e:f@",
+    "a://@b@c",
+    "//@//@",
+    "?@#@",
+    "a b@c d@e",
+    "user:secret@host",
+    "http://user:secret@host/path",
+    "https://a:b@host:8443/x?y@z",
+    "prose @user",
+    "email me: bob@example.com",
+    "a:/b@c",
+    "x:y/z@host q:r@host2",
+    "u:se/cret@host",
+    "user:sec ret@host",
+    "a@b:c@d x:y@z",
+    "c# [b\t.\x00\x00.\t:\t a@@c?]",
+    "\u00fc#\t\n\x00\n ?\u4e2d?/...a.]\u00fc:c:\t\u00fc@b[\x00:@\u00fc",
+    "user:\u00fcn\u00efc\u00f6de@host",
+    "[::1]:80@x",
+)
+
+#: Two corpora: one prose-shaped, one where every character fights for the same span.
+_MASK_ALPHABETS = ("abc@:/.?#[] \n\x00\t\u00fc\u4e2d", "@@::/ \t.a[b]")
+
+
+def _seeded_texts(alphabet: str, seed: int, count: int) -> list[str]:
+    """``count`` pseudo-random strings over ``alphabet`` with a pinned seed."""
+    generator = random.Random(seed)
+    return [
+        "".join(generator.choice(alphabet) for _ in range(generator.randrange(0, 90))) for _ in range(count)
+    ]
+
+
+@pytest.mark.parametrize("alphabet", _MASK_ALPHABETS)
+def test_the_one_pass_mask_agrees_with_the_frozen_algorithm(alphabet):
+    """Randomized equivalence against the pre-rewrite algorithm, a second source.
+
+    Killer mutant: a mask keeping a whitespace position it just removed (``spaces`` not
+    popped), or an emitted mask left standing when a later '@' masks a wider span.
+    """
+    rows = list(_MASK_AGREEMENT_ROWS) + _seeded_texts(alphabet, seed=20261213, count=1500)
+    mismatched = [text for text in rows if masked_text(text) != legacy_masked_text(text)]
+    assert not mismatched, [(text, masked_text(text), legacy_masked_text(text)) for text in mismatched[:5]]
+    assert any("[" in masked_text(text) for text in rows), "the corpus exercises no mask at all"
+
+
+#: The probe input is non-masking: every '@' is a prose handle, so the old prefix re-scan
+#: dominated and the measurement is about the algorithm, not about credential shapes.
+def _many_at(length: int) -> str:
+    """A ``length``-character text whose '@' are all prose handles, never a mask."""
+    return (" @x" * (length // 3 + 1))[:length]
+
+
+def _probe_counts(length: int) -> tuple[int, int]:
+    """``(calls, characters read)`` for one mask of a ``length``-character many-'@' text."""
+    text = ProbedText(_many_at(length))
+    masked_text(text)
+    return len(text.probes), sum(text.probes)
+
+
+def test_the_mask_reads_each_character_a_bounded_number_of_times():
+    """The mask is one forward pass: probes grow with the text, never with its square.
+
+    Killer mutant: recomputing the authority span from index 0 for each '@' (the old
+    ``_span_start``), which measures ~200 probe calls per character here, not ~2.
+    """
+    bounds = {length: _probe_counts(length) for length in (600, 1200, 2400, 4800)}
+    assert all(calls and total for calls, total in bounds.values()), bounds
+    over_budget = {length: counts for length, counts in bounds.items() if max(counts) > 8 * length}
+    assert not over_budget, over_budget
