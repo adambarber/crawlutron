@@ -238,6 +238,30 @@ def ping_pong(text, ops):
         out = other
         out = out + MARK + "@"
     return out
+
+
+def annotated(text, ops):
+    masked: str = text
+    for start, at in ops:
+        masked: str = f"{masked[:start]}{MARK}@{masked[at + 1:]}"
+    return masked
+
+
+def annotated_alias(text, ops):
+    out = text
+    for start, at in ops:
+        prev: str = out
+        out = prev + MARK + "@"
+    return out
+
+
+def walrus(text, ops):
+    masked = text
+    for start, at in ops:
+        piece = MARK + "@"
+        if (masked := masked + piece):
+            pass
+    return masked
 """
 
 #: The sanctioned shape, kept as the row's QUIET decoy: slices into a list, joins once.
@@ -255,7 +279,7 @@ def one_pass(text, ops):
 
 
 #: The rule is spelling-free: reading a name in the target's alias class copies it, so f-strings,
-#: ``+``, ``+=`` and ``join`` are one shape; a bare ``X = Y`` rename is an O(1) hand-off, not a copy.
+#: ``+``, ``+=``, ``join``, annotated and walrus binds are one shape; a bare ``X = Y`` rename is O(1).
 def _alias_classes(loop: ast.AST) -> dict[str, str]:
     """Union-find over the loop's ``X = Y`` edges, so a one-hop rename is not a dodge.
 
@@ -273,13 +297,29 @@ def _alias_classes(loop: ast.AST) -> dict[str, str]:
         return root
 
     for node in ast.walk(loop):
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target, value = node.targets[0], node.value
-            if isinstance(target, ast.Name) and isinstance(value, ast.Name):
-                left, right = find(target.id), find(value.id)
-                if left != right:
-                    parent[left] = right
+        bound = _bound_names(node)
+        value = _bound_value(node)
+        if len(bound) == 1 and isinstance(value, ast.Name):
+            left, right = find(bound[0]), find(value.id)
+            if left != right:
+                parent[left] = right
     return {name: find(name) for name in parent}
+
+
+def _bound_names(node: ast.AST) -> list[str]:
+    """The simple names an assignment of any kind binds, so no binding form hides a copy."""
+    if isinstance(node, ast.Assign):
+        return [target.id for target in node.targets if isinstance(target, ast.Name)]
+    if isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
+        return [node.target.id] if isinstance(node.target, ast.Name) else []
+    return []
+
+
+def _bound_value(node: ast.AST) -> ast.expr | None:
+    """The value an assignment of any kind stores, or ``None`` for a bare annotation."""
+    if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
+        return node.value
+    return None
 
 
 def _per_match_rebuilds(source: str) -> list[int]:
@@ -290,23 +330,30 @@ def _per_match_rebuilds(source: str) -> list[int]:
             continue
         classes = _alias_classes(loop)
         for node in ast.walk(loop):
-            if not isinstance(node, (ast.Assign, ast.AugAssign)):
+            value = _bound_value(node)
+            names = _bound_names(node)
+            if value is None or not names:
                 continue
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            assigned = {
-                classes.get(target.id, target.id) for target in targets if isinstance(target, ast.Name)
-            }
+            assigned = {classes.get(name, name) for name in names}
             reads = {
                 classes.get(part.id, part.id)
-                for part in ast.walk(node.value)
+                for part in ast.walk(value)
                 if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Load)
             }
             if not assigned & reads:
                 continue
-            hand_off = isinstance(node.value, ast.Name) and len(targets) == 1
+            hand_off = isinstance(value, ast.Name) and len(names) == 1
             if not hand_off:
-                offences.add(node.lineno)
+                offences.add(_line_of(node))
     return sorted(offences)
+
+
+_BINDING_FORMS = (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr)
+
+
+def _line_of(node: ast.AST) -> int:
+    """The first line of a binding node, so the offence points at the statement, not its value."""
+    return node.lineno if isinstance(node, _BINDING_FORMS) else 0
 
 
 def _mask_shape(source: str) -> tuple[int, int]:
@@ -323,8 +370,8 @@ def _mask_shape(source: str) -> tuple[int, int]:
 def test_the_mask_never_rebuilds_the_whole_line_per_match():
     """The emitting phase appends slices to one list and joins once, never recopies per mask.
 
-    Killer mutant: any loop assignment that reads its target's alias class -- f-string, ``+``,
-    ``+=``, ``"".join``, a list accumulator or a one-hop rename -- so renaming is no dodge.
+    Killer mutant: any loop assignment reading its target's alias class -- f-string, ``+``,
+    ``+=``, ``join``, a rename, an annotated bind or a walrus -- so no binding form is a dodge.
     """
     live = next(
         iter(
@@ -337,5 +384,5 @@ def test_the_mask_never_rebuilds_the_whole_line_per_match():
     assert definitions == 1 and loops, "the mask moved out of console.py, or lost its loop"
     assert _per_match_rebuilds(live) == []
     spellings = _per_match_rebuilds(_REBUILD_SPELLINGS)
-    assert spellings == [4, 11, 18, 25, 33, 41, 49, 56, 64, 73], spellings
+    assert spellings == [4, 11, 18, 25, 33, 41, 49, 56, 64, 73, 80, 88, 96], spellings
     assert _per_match_rebuilds(_ONE_PASS_EMIT) == []
