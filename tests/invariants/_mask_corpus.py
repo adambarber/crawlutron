@@ -1,0 +1,125 @@
+"""One row per binding derivation the emit guard must follow, as data, never executed.
+
+A row expected ``()`` is a boundary the guard is honest about: the value arrives through a
+call, a subscript or an exception, so no name is carried and no syntax guard can follow it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+#: The emitting loop's skeleton: bind at line 4, recopy the line below it.
+_HEAD = "def emit(text, ops):\n    out = text\n    for start, at in ops:\n"
+_TAIL = "    return out\n"
+_FIRST_BIND_LINE = 4
+
+
+@dataclass(frozen=True)
+class ShapeRow:
+    """One binding form, its source, and the lines a recopy is expected on."""
+
+    shape: str
+    source: str
+    expected: tuple[int, ...]
+
+
+def _lines(bind: str) -> int:
+    """How many lines ``bind`` occupies, so a row's expectation follows its own text."""
+    return bind.count("\n")
+
+
+#: Rows whose bind recopies the accumulator on its own last line.
+_REBUILDS = {
+    "rebuild-f-string": '        out = f"{out[:start]}{MARK}@{out[at + 1:]}"\n',
+    "rebuild-plus": '        out = out[:start] + MARK + "@" + out[at + 1:]\n',
+    "rebuild-join": '        out = "".join([out[:start], MARK, "@", out[at + 1:]])\n',
+    "rebuild-augmented": "        out += out[at + 1:]\n",
+    "rebuild-plain-plus": '        piece = MARK + "@"\n        out = out + piece\n',
+}
+
+#: Rows that rename the accumulator first: the bind is a pure move, the line below recopies.
+_RENAMES = {
+    "rename-plain": "        prev = out\n",
+    "rename-annotated": "        prev: str = out\n",
+    "rename-chained": "        prev = other = out\n",
+    "rename-destructured": "        prev, _ = out, 0\n",
+    "rename-nested-deep": "        (prev, _), _ = (out, 0), 0\n",
+    "rename-starred": "        *prev, = (out,)\n",
+    "rename-walrus": "        if (prev := out):\n            pass\n",
+}
+
+#: Rows whose bind is a statement header, carrying the recopy inside its own block.
+_HEADER_BINDS = {
+    "bind-loop-target": "        for prev in (out,):\n            out = prev + MARK\n",
+    "bind-with-target": "        with out as prev:\n            out = prev + MARK\n",
+    "bind-match-capture": "        match out:\n            case prev:\n                out = prev + MARK\n",
+    "bind-match-sequence": (
+        "        match (out,):\n            case (prev,):\n                out = prev + MARK\n"
+    ),
+}
+
+#: Rows the guard stays quiet on, each a measured boundary rather than an oversight.
+_QUIET = {
+    "quiet-object-store": "        self.prev = out\n        out = self.prev + MARK\n",
+    "quiet-with-call": "        with nullcontext(out) as prev:\n            out = prev + MARK\n",
+    "quiet-except-name": (
+        "        try:\n"
+        "            probe(at)\n"
+        "        except ValueError as prev:\n"
+        "            out = prev + MARK\n"
+    ),
+    "quiet-comprehension-source": "        prev = [seen for seen in (out,)][0]\n        out = prev + MARK\n",
+    "quiet-call-rebind": "        out = probe(out)\n",
+    "quiet-dict-rebind": "        out = {**out, at: MARK}\n",
+}
+
+
+def _rebuild_row(shape: str, bind: str) -> ShapeRow:
+    """A row whose bind is itself the recopy: the offending line is the bind's last."""
+    return ShapeRow(shape, _HEAD + bind + _TAIL, (_FIRST_BIND_LINE + _lines(bind) - 1,))
+
+
+def _recopy_row(shape: str, bind: str) -> ShapeRow:
+    """A row whose bind is a pure move and whose recopy is the line after it."""
+    source = _HEAD + bind + "        out = prev + MARK\n" + _TAIL
+    return ShapeRow(shape, source, (_FIRST_BIND_LINE + _lines(bind),))
+
+
+def _header_row(shape: str, bind: str) -> ShapeRow:
+    """A row whose header bind carries the recopy in its own block."""
+    return ShapeRow(shape, _HEAD + bind + _TAIL, (_FIRST_BIND_LINE + _lines(bind) - 1,))
+
+
+def shape_rows() -> tuple[ShapeRow, ...]:
+    """Every row, in a fixed order so the shapes a report lists are stable."""
+    return (
+        *(_rebuild_row(shape, bind) for shape, bind in _REBUILDS.items()),
+        *(_recopy_row(shape, bind) for shape, bind in _RENAMES.items()),
+        *(_header_row(shape, bind) for shape, bind in _HEADER_BINDS.items()),
+        *(ShapeRow(shape, _HEAD + bind + _TAIL, ()) for shape, bind in _QUIET.items()),
+    )
+
+
+#: The sanctioned one-pass shape: slices into a list, one join at the end.
+ONE_PASS_EMIT = """\
+def one_pass(text, ops):
+    result: list[str] = []
+    cursor = 0
+    for start, at in ops:
+        result.append(text[cursor:start])
+        result.append(MARK + "@")
+        cursor = at + 1
+    result.append(text[cursor:])
+    return "".join(result)
+"""
+
+#: An augmented counter is not an alias: ``count += step`` mutates, so a later rebind is no copy.
+QUIET_COUNTERS = """\
+def counted(text, ops):
+    count = 0
+    for start, at in ops:
+        step = at - start
+        count += step
+        count = step + 1
+    return count
+"""
