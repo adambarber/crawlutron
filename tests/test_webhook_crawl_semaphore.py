@@ -23,6 +23,7 @@ def test_the_async_crawl_semaphore_uses_the_derived_width(monkeypatch: pytest.Mo
     monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
     import types
 
+    # Deliberate double: this row proves the width path reads the cached home, not the settings surface.
     monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=8))
     assert semaphore_width(runner) == rb.derived_webhook_concurrency(8) == 8
 
@@ -44,6 +45,7 @@ def test_a_held_settings_object_decides_the_semaphore_width(monkeypatch: pytest.
 
     host(monkeypatch, cpus=32.0, ram=64 * GIB)
     monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+    # Deliberate double: the fallback arm must read the cached home, and no other field.
     monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=1))
     held = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"})
 

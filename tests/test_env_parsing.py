@@ -43,8 +43,8 @@ class TestGetEnvText:
     def test_unset_is_none_and_set_is_verbatim(self, monkeypatch):
         """The home hands back the operator's own text, untrimmed.
 
-        Killer mutant: strip or parse here -- the width memo's key would change
-        under an operator's spacing and its warn-once decision would fire twice.
+        Killer mutant: strip or parse here -- two distinct operator spellings would
+        collapse to one memo key, so one width's warning would silence the other's.
         """
         monkeypatch.delenv("CRAWLUTRON_TEST_TEXT", raising=False)
         assert get_env_text("CRAWLUTRON_TEST_TEXT") is None

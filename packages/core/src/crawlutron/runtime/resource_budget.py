@@ -175,8 +175,8 @@ def derived_webhook_concurrency(global_concurrency: int, *, cpus: float | None =
     return min(budget, drivable)
 
 
-#: ``(raw knob, held budget) -> width``: the derivation's memo, keyed on every input it
-#: reads -- the knob text, the held budget, and the process-constant CPU allowance.
+#: ``(raw knob, held budget) -> width``: the memo key is the knob text plus the held
+#: budget; the CPU allowance is reset-invalidated, never keyed.
 _WIDTH_MEMO: dict[tuple[str | None, int], int] = {}
 
 
