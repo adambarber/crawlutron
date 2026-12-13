@@ -19,7 +19,7 @@ async def test_key_verify_throttle_from_mcp_is_429_not_401(async_client):
         assert resp.status_code == 401, resp.text
     throttled = await mcp_post(async_client, body, {"X-API-Key": "throttled-key"})
     assert throttled.status_code == 429, throttled.text
-    assert _error_of(throttled)["code"] == -32029
+    assert _error_of(throttled)["code"] == -32010
 
 
 def _assert_401_api_key(resp):

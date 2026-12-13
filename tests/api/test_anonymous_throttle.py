@@ -147,7 +147,7 @@ async def test_mcp_anonymous_metered():
             await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
         refused = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
         assert refused.status_code == 429
-        assert refused.json()["error"]["code"] == -32029
+        assert refused.json()["error"]["code"] == -32010
 
 
 def _assert_anonymous_throttle(refused: httpx.Response, path: str) -> None:
@@ -155,7 +155,7 @@ def _assert_anonymous_throttle(refused: httpx.Response, path: str) -> None:
     JSON-RPC error code on /mcp, envelope code elsewhere."""
     body = refused.json()
     if path == "/mcp":
-        assert body["error"]["code"] == -32029
+        assert body["error"]["code"] == -32010
     else:
         assert body["code"] == "anonymous_throttled"
     assert refused.headers.get("retry-after") == "60"
@@ -164,7 +164,7 @@ def _assert_anonymous_throttle(refused: httpx.Response, path: str) -> None:
 @pytest.mark.parametrize("method,path", [("POST", "/mcp"), ("GET", "/docs")])
 async def test_throttled_response_carries_retry_after(method: str, path: str):
     """Every anonymous 429 names its pacing window (#775): whether the /mcp
-    RATE_LIMITED shape or the envelope, the client sees Retry-After: 60 rather
+    THROTTLED shape or the envelope, the client sees Retry-After: 60 rather
     than a blind-retry guess."""
     body = {"jsonrpc": "2.0", "id": 1, "method": "ping"} if path == "/mcp" else None
     process_state_reset()
@@ -231,7 +231,7 @@ async def test_conforming_404s_keep_their_exact_shape():
 async def test_405_route_miss_is_metered_and_shape_unchanged_within_budget():
     """F4 widened law (old pin: 405 shape only, metering unpinned -- the enumeration-oracle gap): a 405 on a
     known route keeps its exact envelope shape within budget AND meters -- over budget the refusal is the
-    JSON-RPC RATE_LIMITED-shaped envelope here (REST surface).
+    JSON-RPC THROTTLED-shaped envelope here (REST surface).
     """
     process_state_reset()
     async with _app_client() as client:

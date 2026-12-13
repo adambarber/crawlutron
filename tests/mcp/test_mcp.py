@@ -1,7 +1,7 @@
 """MCP 2026-07-28 streamable-HTTP endpoint behavior.
 
 Wire-level protocol over ASGI: metadata validation, discover, tools list/call,
-Origin handling, and the JSON-RPC error surface (stateless, no initialize)."""
+Origin handling, and the JSON-RPC error surface (stateless, no sessions)."""
 
 from __future__ import annotations
 

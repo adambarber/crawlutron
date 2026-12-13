@@ -59,6 +59,11 @@ def result_response(request_id: int | str, result: JsonValue) -> JsonValue:
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
 
+def ping_response() -> dict[str, JsonValue]:
+    """The liveness answer: an empty result, as the handshake's ping defines it."""
+    return {}
+
+
 def error_response(
     request_id: int | str | None,
     code: int,
@@ -132,11 +137,30 @@ def decode_header_value(value: str) -> str:
     return value
 
 
+def object_params(body: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
+    """A request's params as an object; None means present but not an object."""
+    raw = body.get("params")
+    if raw is None:
+        return {}
+    return raw if isinstance(raw, dict) else None
+
+
+def tool_arguments(params: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
+    """A call's arguments: omitted or null is {}, and a non-object is None (refuse)."""
+    arguments = params.get("arguments")
+    if arguments is None:
+        return {}
+    return arguments if isinstance(arguments, dict) else None
+
+
 __all__ = [
     "ProtocolValidationError",
     "decode_header_value",
     "error_response",
+    "object_params",
+    "ping_response",
     "result_response",
     "server_info",
+    "tool_arguments",
     "validate_meta",
 ]

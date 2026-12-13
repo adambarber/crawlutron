@@ -485,12 +485,12 @@ async def _verified(request) -> bool:
 
 
 def _refuse(path: str, t: Throttled) -> JSONResponse:
-    from crawlutron_mcp.constants import RATE_LIMITED
+    from crawlutron_mcp.constants import THROTTLED
     from crawlutron_mcp.protocol import error_response
     from crawlutron_rest.api.exceptions import error_envelope
 
     if path in METERED_EXACT:
-        content: object = error_response(None, RATE_LIMITED, t.refusal_message)
+        content: object = error_response(None, THROTTLED, t.refusal_message)
     else:
         content = error_envelope(t.refusal_code, t.refusal_message)
     return JSONResponse(

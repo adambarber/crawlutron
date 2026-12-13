@@ -1,7 +1,6 @@
-"""MCP 2026-07-28 streamable-HTTP dispatch for ``POST /mcp``.
+"""MCP 2026-07-28 dispatch: the initialize/ping handshake, then discover, list and call.
 
-Stateless protocol: headers validated against the body, ``server/discover`` /
-``tools/list`` / ``tools/call`` dispatched, unknown methods 404 with ``-32601``.
+One implementation serves both doors: the stdio app and the HTTP endpoint.
 """
 
 from __future__ import annotations
@@ -23,6 +22,8 @@ from crawlutron_mcp.constants import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
     INVALID_REQUEST,
+    MCP_SERVER_NAME,
+    MCP_SERVER_VERSION,
     META_PROTOCOL_VERSION,
     METHOD_NOT_FOUND,
     SUPPORTED_PROTOCOL_VERSIONS,
@@ -32,7 +33,10 @@ from crawlutron_mcp.protocol import (
     ProtocolValidationError,
     decode_header_value,
     error_response,
+    object_params,
+    ping_response,
     result_response,
+    tool_arguments,
     validate_meta,
 )
 from crawlutron_mcp.tool_results import bounded_echo
@@ -47,24 +51,69 @@ def _tool_roster() -> str:
     return ", ".join(spec.name for spec in TOOL_SPECS)
 
 
+def _instructions() -> str:
+    """The usage guidance the handshake and the discovery answer both carry."""
+    return (
+        f"Policy-driven web crawler. Tools: {_tool_roster()}. search discovers public URLs "
+        "from a query (results are not crawled); crawl fetches one or more URLs per the "
+        "/v1/crawl policy; map walks a root's URL frontier; render drives the browser; "
+        "read_crawl_result / read_crawl_trace read a stored crawl response or its trace "
+        "(poll read_crawl_result while a crawl runs); admit checks one URL pre-flight; "
+        "crawl_and_extract returns extracted content; policy_suggestions proposes host "
+        "policy rules from recorded evidence; the job tools manage whole-site crawl jobs "
+        "over /v1/jobs; the watch tools are poll-only URL revalidation watches over "
+        "/v1/watches. Search result titles and snippets are provider-supplied and "
+        "unverified until crawled. The service classifies blocked/challenge outcomes but "
+        "does not bypass CAPTCHAs, WAFs, login, or paywalls."
+    )
+
+
+def _capabilities() -> dict[str, JsonValue]:
+    """The one capability set this server advertises: tools, and nothing else."""
+    return {"tools": {}}
+
+
+def _negotiated_version(params: dict[str, JsonValue]) -> str:
+    """The client's version when we speak it, else our latest: no silent echo."""
+    requested = params.get("protocolVersion")
+    if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS:
+        return requested
+    return SUPPORTED_PROTOCOL_VERSIONS[-1]
+
+
+def initialize_result(params: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """The session's first answer: negotiated version, capabilities, server identity."""
+    return {
+        "protocolVersion": _negotiated_version(params),
+        "capabilities": _capabilities(),
+        "serverInfo": {"name": MCP_SERVER_NAME, "version": MCP_SERVER_VERSION},
+        "instructions": _instructions(),
+    }
+
+
+def sync_method_result(method: str, params: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
+    """The result for every method but the async ``tools/call``; None names no method.
+
+    One roster serves both doors, so a method added here cannot answer on one and
+    404 on the other.
+    """
+    if method == "initialize":
+        return initialize_result(params)
+    if method == "ping":
+        return ping_response()
+    if method == "server/discover":
+        return discover_result()
+    if method == "tools/list":
+        return tools_list_result()
+    return None
+
+
 def discover_result() -> dict[str, JsonValue]:
     return {
         "resultType": "complete",
         "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
-        "capabilities": {"tools": {}},
-        "instructions": (
-            f"Policy-driven web crawler. Tools: {_tool_roster()}. search discovers public URLs "
-            "from a query (results are not crawled); crawl fetches one or more URLs per the "
-            "/v1/crawl policy; map walks a root's URL frontier; render drives the browser; "
-            "read_crawl_result / read_crawl_trace read a stored crawl response or its trace "
-            "(poll read_crawl_result while a crawl runs); admit checks one URL pre-flight; "
-            "crawl_and_extract returns extracted content; policy_suggestions proposes host "
-            "policy rules from recorded evidence; the job tools manage whole-site crawl jobs "
-            "over /v1/jobs; the watch tools are poll-only URL revalidation watches over "
-            "/v1/watches. Search result titles and snippets are provider-supplied and "
-            "unverified until crawled. The service classifies blocked/challenge outcomes but "
-            "does not bypass CAPTCHAs, WAFs, login, or paywalls."
-        ),
+        "capabilities": _capabilities(),
+        "instructions": _instructions(),
         "ttlMs": DISCOVER_TTL_MS,
         "cacheScope": CACHE_SCOPE,
     }
@@ -105,6 +154,12 @@ def _validate_transport(
     A missing/unsupported protocol-version header is reported before ``_meta``
     problems so legacy clients (no ``_meta``, no header) get an UnsupportedProtocolVersionError.
     """
+    if method == "initialize":
+        # The session's first request: no negotiated version and no _meta exist yet, so only
+        # a header the client DID send is checked -- a mismatched one is still refused.
+        if method_header is not None and method_header != method:
+            _raise_method_mismatch(request_id)
+        return
     _validate_protocol_version(request_id, protocol_version_header)
     validate_meta(params, request_id)
     _validate_meta_matches_header(request_id, params, protocol_version_header)
@@ -151,17 +206,22 @@ def _validate_meta_matches_header(
         )
 
 
+def _raise_method_mismatch(request_id: int | str) -> None:
+    """The one refusal for a ``Mcp-Method`` header naming another method."""
+    raise _protocol_error(
+        request_id,
+        HEADER_MISMATCH,
+        "Mcp-Method header does not match the request method",
+        data={"code": MachineCode.HEADER_MISMATCH.value},
+    )
+
+
 def _validate_method_header(request_id: int | str, method: JsonValue, header: str | None) -> None:
     """The Mcp-Method header must exist and name the body's method."""
     if header is None:
         raise _protocol_error(request_id, HEADER_MISMATCH, "Missing required header: Mcp-Method")
     if header != method:
-        raise _protocol_error(
-            request_id,
-            HEADER_MISMATCH,
-            "Mcp-Method header does not match the request method",
-            data={"code": MachineCode.HEADER_MISMATCH.value},
-        )
+        _raise_method_mismatch(request_id)
 
 
 def _validate_name_header(request_id: int | str, params: dict[str, JsonValue], header: str | None) -> None:
@@ -213,8 +273,9 @@ async def call_tool(
     spec = TOOLS_BY_NAME.get(name)
     if spec is None:
         return _unknown_tool(request_id)
-    arguments = params.get("arguments")
-    if not isinstance(arguments, dict):
+    # ``arguments`` is optional in the spec: an omitted or null member is the empty object.
+    arguments = tool_arguments(params)
+    if arguments is None:
         return error_response(request_id, INVALID_PARAMS, "Tool arguments must be an object")
     try:
         payload = spec.request_model(**arguments)
@@ -265,13 +326,12 @@ async def _dispatch_method(
     **door,
 ) -> tuple[int, JsonValue | None]:
     """Route one validated method; an unknown method is a 404."""
-    if method == "server/discover":
-        return 200, result_response(request_id, discover_result())
-    if method == "tools/list":
-        return 200, result_response(request_id, tools_list_result())
     if method == "tools/call":
         return 200, await call_tool(request_id, params, settings, shutdown_event, container=container, **door)
-    return 404, _unknown_method(request_id)
+    result = sync_method_result(method, params) if isinstance(method, str) else None
+    if result is None:
+        return 404, _unknown_method(request_id)
+    return 200, result_response(request_id, result)
 
 
 def _log_request_failure(method: JsonValue, request_id: int | str, exc: Exception) -> None:
@@ -316,9 +376,9 @@ async def handle_mcp_request(
         return 202, None
     request_id = cast(int | str, body.get("id"))
     method = body.get("method")
-    params = body.get("params")
-    if not isinstance(params, dict):
-        params = {}
+    params = object_params(body)
+    if params is None:
+        return 400, error_response(request_id, INVALID_PARAMS, "Params must be an object")
     try:
         _validate_transport(
             request_id,
@@ -349,4 +409,10 @@ async def handle_mcp_request(
         return 500, error_response(request_id, INTERNAL_ERROR, "Internal error")
 
 
-__all__ = ["discover_result", "handle_mcp_request", "tools_list_result"]
+__all__ = [
+    "discover_result",
+    "handle_mcp_request",
+    "initialize_result",
+    "sync_method_result",
+    "tools_list_result",
+]

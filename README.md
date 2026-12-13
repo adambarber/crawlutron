@@ -384,14 +384,19 @@ and the configured provider list.
 
 ## MCP
 
-`POST /mcp` serves the **Model Context Protocol (2026-07-28)** — the stateless
-revision: no `initialize` handshake, no sessions. The authoritative catalog of
+`POST /mcp` serves the **Model Context Protocol (2026-07-28)** — the streamable
+revision: an `initialize`/`ping` handshake and per-request metadata, with no
+server-side sessions. The authoritative catalog of
 tools is published by `tools/list` on the same endpoint and mirrored by
 `GET /v1/capabilities`; callers should discover the current set from those
 endpoints rather than from a fixed list in prose. Every request carries its
 protocol version and client capabilities in `_meta`, and the transport validates
 the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers against the body.
 
+- `initialize` / `ping` — the handshake every MCP client opens with: the
+  negotiated protocol version, capabilities, and server identity, then an empty
+  liveness result. The trailing `notifications/initialized` is accepted and
+  never answered.
 - `server/discover` — supported protocol versions, capabilities, server identity.
 - `tools/list` — the fetch, read, and job tools with JSON-Schema inputs.
 - `tools/call` — invokes a tool; returns text `content` plus `structuredContent`,

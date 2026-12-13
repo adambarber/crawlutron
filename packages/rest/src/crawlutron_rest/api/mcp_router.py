@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, Response
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.models.error_response import ErrorResponse
 from crawlutron.service.errors import DomainError, KeyVerifyThrottled
-from crawlutron_mcp.constants import INVALID_API_KEY, INVALID_REQUEST, PARSE_ERROR, RATE_LIMITED
+from crawlutron_mcp.constants import INVALID_API_KEY, INVALID_REQUEST, PARSE_ERROR, THROTTLED
 from crawlutron_mcp.protocol import error_response
 from crawlutron_mcp.server import handle_mcp_request
 from crawlutron_rest.api.caller_auth import get_caller_identity
@@ -38,7 +38,8 @@ def _invalid_api_key_response() -> JSONResponse:
     description=(
         "Stateless Model Context Protocol endpoint (2026-07-28). Every request is an "
         "independent JSON-RPC POST carrying its protocol version and client capabilities "
-        "in _meta; there is no initialize handshake and no session. Call server/discover "
+        "in _meta; the initialize/ping handshake is answered but keeps no session. Call "
+        "server/discover "
         "to learn supported versions, tools/list for the tool set, and tools/call to invoke "
         "search, crawl, map, or render. Requests must include MCP-Protocol-Version, "
         "Mcp-Method, and (for tools/call) Mcp-Name headers matching the body."
@@ -61,7 +62,7 @@ async def mcp_endpoint(
     except KeyVerifyThrottled as throttled:
         return JSONResponse(
             status_code=429,
-            content=error_response(None, RATE_LIMITED, str(throttled.message)),
+            content=error_response(None, THROTTLED, str(throttled.message)),
         )
     except HTTPException:
         return _invalid_api_key_response()

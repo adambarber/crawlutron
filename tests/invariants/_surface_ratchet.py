@@ -293,13 +293,15 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/service/error_rendering.py": (5, 2),
     # #1082: admit_webhook_target is the validate-then-admit chokepoint facade.
     "packages/core/src/crawlutron/service/webhooks.py": (16, 14),
-    # #668 raised 18,0 -> 19,0: RATE_LIMITED is the JSON-RPC code the anonymous
+    # #668 raised 18,0 -> 19,0: THROTTLED is the JSON-RPC code the anonymous
     # meter's /mcp refusal answers with.
     "packages/mcp/src/crawlutron_mcp/constants.py": (19, 0),
-    "packages/mcp/src/crawlutron_mcp/protocol.py": (6, 6),
-    # #849: the MCP HTTP router relocated to api/mcp_router (wire concern); the
-    # protocol layer imports service only.
-    "packages/mcp/src/crawlutron_mcp/server.py": (5, 4),
+    # #2238: object_params and tool_arguments are the one pair of doors both
+    # transports consult for the optional-members shape, so nothing duplicates.
+    "packages/mcp/src/crawlutron_mcp/protocol.py": (9, 9),
+    # #849: the MCP HTTP router relocated to api/mcp_router (wire concern). #2238:
+    # sync_method_result is the one roster both doors consult, so the surface grows there.
+    "packages/mcp/src/crawlutron_mcp/server.py": (7, 6),
     # #714: the MCP crawl doors' projection split (projection enum + projected);
     # handlers.py back under the 500-line ceiling.
     "packages/mcp/src/crawlutron_mcp/crawl_shaping.py": (2, 1),

@@ -1,4 +1,4 @@
-"""The app's stdio MCP loop: the library answers discover/list, the service the calls.
+"""The app's stdio MCP loop: the library answers the handshake, discover and list.
 
 The tool contract is byte-identical because neither side re-shapes it: ``tools/call``
 is the service's own result object, relayed untouched.
@@ -7,22 +7,16 @@ is the service's own result object, relayed untouched.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_json
 from crawlutron_mcp.constants import INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND
-from crawlutron_mcp.protocol import error_response, result_response
+from crawlutron_mcp.protocol import error_response, object_params, result_response, tool_arguments
 from crawlutron_mcp.registry import TOOLS_BY_NAME
-from crawlutron_mcp.server import discover_result, tools_list_result
+from crawlutron_mcp.server import sync_method_result
 from crawlutron_mcp.transport import ServiceRefusal, ServiceTransport
 
 __all__ = ["dispatch", "serve"]
-
-_METHODS: dict[str, Callable[[], JsonValue]] = {
-    "server/discover": discover_result,
-    "tools/list": tools_list_result,
-}
 
 #: A JSON-RPC request body nests a few levels; the parse door bounds it (#1543).
 _MAX_JSON_DEPTH = 32
@@ -45,20 +39,23 @@ async def dispatch(body: dict[str, JsonValue], transport: ServiceTransport) -> d
     if not isinstance(request_id, (int, str)) or isinstance(request_id, bool):
         return error_response(None, INVALID_REQUEST, "Request id must be an integer or string")
     method = body.get("method")
-    local = _METHODS.get(method) if isinstance(method, str) else None
-    if local is not None:
-        return _envelope(result_response(request_id, local()))
+    params = object_params(body)
+    if params is None:
+        return error_response(request_id, INVALID_PARAMS, "Params must be an object")
+    if isinstance(method, str):
+        local = sync_method_result(method, params)
+        if local is not None:
+            return _envelope(result_response(request_id, local))
     if method != "tools/call":
         return error_response(request_id, METHOD_NOT_FOUND, "Method not found")
-    params = body.get("params")
-    params = params if isinstance(params, dict) else {}
     name = params.get("name")
-    arguments = params.get("arguments")
-    # The registry is the library's: an unregistered tool never reaches the service.
-    if not isinstance(name, str) or name not in TOOLS_BY_NAME or not isinstance(arguments, dict):
+    if not isinstance(name, str) or name not in TOOLS_BY_NAME:
         return error_response(request_id, INVALID_PARAMS, "Unknown tool")
+    arguments = tool_arguments(params)
+    if arguments is None:
+        return error_response(request_id, INVALID_PARAMS, "Tool arguments must be an object")
     try:
-        result = await transport.call_tool(name, dict(arguments))
+        result = await transport.call_tool(name, arguments)
     except ServiceRefusal as refusal:
         return error_response(request_id, INTERNAL_ERROR, str(refusal))
     return _envelope(result_response(request_id, result))

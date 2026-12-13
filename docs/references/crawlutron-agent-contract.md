@@ -323,12 +323,17 @@ results and **does not crawl** them — pipe result URLs into `POST /v1/crawl`.
 ## MCP (MCP 2026-07-28)
 
 `POST /mcp` exposes the crawler's four primitives as MCP tools over the
-**2026-07-28** protocol (stateless streamable HTTP). This revision has **no
-`initialize` handshake and no sessions**: every request carries its protocol
-version and client capabilities in `_meta`, and the transport requires
+**2026-07-28** protocol (streamable HTTP). The endpoint answers the
+`initialize`/`ping` handshake every MCP client opens with but keeps **no
+sessions**: every request carries its protocol version and client capabilities
+in `_meta`, and the transport requires
 `MCP-Protocol-Version`, `Mcp-Method`, and (for `tools/call`) `Mcp-Name`
 headers that MUST match the body.
 
+- `initialize` / `ping` — the handshake: the negotiated protocol version (the
+  client's when this server speaks it, else this server's latest), capabilities,
+  and server identity, then an empty liveness result. `initialize`'s
+  `notifications/initialized` is accepted and never answered.
 - `server/discover` (required by the spec) — lists supported protocol
   versions, capabilities, and server identity.
 - `tools/list` — exposes `search`, `crawl`, `map`, `render`, the stored-crawl read tools, and the job tools `create_job` / `list_jobs` / `get_job` / `control_job` / `delete_job` with JSON-Schema
