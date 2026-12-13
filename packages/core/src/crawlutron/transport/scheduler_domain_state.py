@@ -51,8 +51,6 @@ class DomainState:
         # None = detached: an observation snapshot owns its own shared copy.
         self._registry = registry
         self._own = DomainPoliteness()
-        if registry is not None:
-            registry.attach(domain)
         self.ema: float | None = None
         self.last_seen: float | None = None
         self.pin: tuple[str, float] | None = None
@@ -159,12 +157,10 @@ class DomainState:
         window: float,
         pin_ttl: float,
     ) -> bool:
-        """True while any field still owes the domain something.
-
-        Every liveness rule in one place -- the hand-enumerated six-map relay
-        this replaces forgot three maps; a fourth state field cannot.
+        """True while any field still owes the domain something; the shared
+        floor is not a reason, since it outlives this row in the shared table.
         """
-        if self.politeness.live(now=now, window=window):
+        if self.politeness.pending(now=now, window=window):
             return True
         if self.pin is not None and now - self.pin[1] <= pin_ttl:
             return True

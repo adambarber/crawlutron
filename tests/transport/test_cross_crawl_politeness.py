@@ -10,7 +10,11 @@ import asyncio
 
 import pytest
 
-from crawlutron.transport.scheduler_politeness import DomainPoliteness, politeness_registry
+from crawlutron.transport.scheduler_politeness import (
+    DomainPoliteness,
+    PolitenessRegistry,
+    politeness_registry,
+)
 from tests._crawl_runners import crawled_results
 
 HOST = "paced.test"
@@ -86,3 +90,33 @@ async def test_a_floor_learned_by_one_crawl_paces_the_next(monkeypatch):
     # settings default's 0.6 s ceiling and a runaway past the floor's own high edge.
     waited = max(naps, default=0.0)
     assert 2.0 < waited < 12.0, f"the second crawl waited outside the floor's band: naps={naps}"
+
+
+def test_a_recovered_hosts_failure_recollection_expires():
+    """A failure count is recollection, not a claim: past ``window`` it is purgeable.
+
+    Killer mutant: ``pending`` returning ``failures > 0`` alone -- the record then
+    survives every purge and the second assertion reds.
+    """
+    record = DomainPoliteness()
+    record.charge_failure(now=100.0, threshold=5, base=1.0, cooldown_max=4.0)
+    assert record.failures == 1, record.failures
+    assert record.circuit_open_until is None, "one failure below the threshold tripped"
+
+    assert record.live(now=700.0, window=600.0), "a fresh failure was already purged"
+    assert not record.live(now=700.0 + 1e-6, window=600.0), "a stale failure kept the record"
+
+
+def test_a_learned_floor_survives_another_crawls_purge():
+    """The shared floor has no clock: a purge by any crawl must keep it, and only it.
+
+    Killer mutant: dropping ``min_delay > 0`` from ``DomainPoliteness.live`` -- the
+    floored record is purged as inert and the floor is lost.
+    """
+    registry = PolitenessRegistry()
+    registry.shared("keep.test").min_delay = 5.0
+    registry.shared("idle.test")
+
+    registry.purge(now=10.0, window=600.0)
+
+    assert registry.domains() == ("keep.test",), registry.domains()

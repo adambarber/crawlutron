@@ -84,19 +84,23 @@ async def test_the_cap_band_is_crossed_from_both_sides(tmp_path, cap: int, repla
         assert result.classification == "payload_too_large", result.classification
 
 
-async def test_the_wide_caller_still_reads_the_seeded_entry(tmp_path):
-    """The control: the entry IS consulted, so the refusals above mean refusal.
+async def test_a_refusal_never_evicts_the_stored_entry(tmp_path):
+    """The narrow caller declined the body; the wide caller still finds it whole.
 
-    Killer mutant: an implementation that never reads the cache -- this row reds
-    with a second fetch, which the refusal rows alone cannot detect.
+    Killer mutant: a refusal that deletes the entry (or keys it on the cap) --
+    the wide crawl after the refusal re-fetches and reds here.
     """
     fetches = {"n": 0}
     cache = ContentCache(tmp_path)
     await _crawl(cache, fetches, 65536)
-    replayed = await _crawl(cache, fetches, 65536)
 
-    assert fetches["n"] == 1, "a warm entry fetched a second time"
-    assert replayed.status == "success", replayed.status
+    refused = await _crawl(cache, fetches, 512)
+    assert refused.classification == "payload_too_large", refused.classification
+    dials_after_refusal = fetches["n"]
+
+    again = await _crawl(cache, fetches, 65536)
+    assert fetches["n"] == dials_after_refusal, "the narrow refusal dropped the stored entry"
+    assert again.status == "success", again.status
 
 
 async def test_a_malformed_envelope_is_a_miss_not_a_raise(tmp_path, monkeypatch):
@@ -147,6 +151,10 @@ def _admitted(_body_b64: str) -> SerializedResponse:
         pytest.param(_without("final_url"), id="no-final-url"),
         pytest.param(_without("headers"), id="no-headers"),
         pytest.param({**_ENVELOPE, "body_b64": 5}, id="body-not-text"),
+        pytest.param({**_ENVELOPE, "body_b64": "aGk"}, id="body-unpadded"),
+        pytest.param({**_ENVELOPE, "body_b64": "a Gk="}, id="body-not-base64"),
+        pytest.param({**_ENVELOPE, "status_code": True}, id="status-not-an-int"),
+        pytest.param({**_ENVELOPE, "elapsed_ms": "3"}, id="elapsed-not-an-int"),
         pytest.param({**_ENVELOPE, "headers": {"x": 1}}, id="header-not-text"),
         pytest.param([], id="not-a-mapping"),
         pytest.param(None, id="nothing"),
@@ -176,6 +184,16 @@ def test_an_envelope_without_an_elapsed_time_admits_with_zero():
 
     assert admitted is not None, "a complete-enough envelope was refused"
     assert admitted["elapsed_ms"] == 0
+
+
+def test_a_truncated_body_is_refused_before_the_replay_decodes_it():
+    """A truncated or unpadded body would raise at ``b64decode``; the door refuses it.
+
+    Killer mutant: dropping the canonical-encoding check -- ``"aGk"`` admits, and
+    the replay that promised not to raise does.
+    """
+    assert as_serialized_response({**_ENVELOPE, "body_b64": "aGk"}) is None
+    assert as_serialized_response({**_ENVELOPE, "body_b64": "aGk="}) is not None
 
 
 @pytest.mark.parametrize("length", [0, 1, 2, 3, 4, 5])

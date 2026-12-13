@@ -57,8 +57,8 @@ def test_the_host_half_is_shared_and_the_crawl_half_is_not():
 
     # The crawl half stays private: its own latency EMA and its own map.
     a.record_latency(domain, 1000.0)
-    assert a._state(domain).ema is not None
-    assert b._state(domain).ema is None
+    assert a.snapshot()[domain].ema is not None
+    assert b.snapshot()[domain].ema is None, "b's own latency map learned a's observation"
 
     # Instance identity of the one per-domain map -- the collapse (#577) made
     # nine maps one, so the nine identity asserts became this single one.

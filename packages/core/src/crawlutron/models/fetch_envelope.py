@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TypedDict
+import base64
+import binascii
+from typing import TypedDict, TypeGuard
 
 from crawlutron.models.json_value import JsonValue
 
@@ -20,6 +22,20 @@ class SerializedResponse(TypedDict):
     elapsed_ms: int
 
 
+def _is_count(value: JsonValue) -> TypeGuard[int]:
+    """A JSON integer, never a bool: ``True`` is not a status code."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _decodes_cleanly(body_b64: str) -> bool:
+    """Whether the body is the writer's canonical base64, so the replay cannot raise."""
+    try:
+        base64.b64decode(body_b64, validate=True)
+    except binascii.Error:
+        return False
+    return True
+
+
 def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
     """Admit a stored JSON value as a cache envelope, or refuse it.
 
@@ -32,7 +48,9 @@ def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
     body_b64 = value.get("body_b64")
     final_url = value.get("final_url")
     raw_headers = value.get("headers")
-    if not (isinstance(status_code, int) and isinstance(body_b64, str) and isinstance(final_url, str)):
+    if not (isinstance(body_b64, str) and isinstance(final_url, str) and _is_count(status_code)):
+        return None
+    if not _decodes_cleanly(body_b64):
         return None
     if not isinstance(raw_headers, dict):
         return None
@@ -40,12 +58,18 @@ def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
     if len(headers) != len(raw_headers):
         return None
     elapsed_ms = value.get("elapsed_ms")
+    if elapsed_ms is None:
+        # An entry written before the field existed replays as 0; a wrong-typed one
+        # is corruption, not an older build, and refuses the whole entry.
+        elapsed_ms = 0
+    if not _is_count(elapsed_ms):
+        return None
     return {
         "status_code": status_code,
         "headers": headers,
         "body_b64": body_b64,
         "final_url": final_url,
-        "elapsed_ms": elapsed_ms if isinstance(elapsed_ms, int) else 0,
+        "elapsed_ms": elapsed_ms,
     }
 
 

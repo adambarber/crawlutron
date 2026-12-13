@@ -27,6 +27,8 @@ class DomainPoliteness:
         self.circuit_open_until: float | None = None
         self.failures = 0
         self.trips = 0
+        # The clock of the last charge: a record's recollection expires with it.
+        self.last_stamp: float | None = None
         # Robots Crawl-delay floor: never time-elapsed, bounded by the politeness
         # ceiling at the setter, purged only with the whole shared record.
         self.min_delay = 0.0
@@ -37,6 +39,7 @@ class DomainPoliteness:
         observations charged, not URLs: a requeued retry charges again.
         """
         self.failures += 1
+        self.last_stamp = now
         n = self.failures // threshold
         if n >= 1 and n > self.trips:
             self.trips = n
@@ -70,19 +73,20 @@ class DomainPoliteness:
             return 0.0
         return max(0.0, expiry - now)
 
-    def live(self, *, now: float, window: float) -> bool:
-        """True while the shared half still owes this host something.
+    def pending(self, *, now: float, window: float) -> bool:
+        """True while a timed window or an untripped failure still owes this host."""
+        for expiry in (self.cooldown_until, self.circuit_open_until, self.next_fire):
+            if expiry is not None and expiry > now:
+                return True
+        return self.failures > 0 and self.last_stamp is not None and now - self.last_stamp <= window
 
-        A robots floor alone is NOT liveness here either: the crawl that learned it
-        holds the record through its own lease (see :meth:`PolitenessRegistry.purge`).
+    def live(self, *, now: float, window: float) -> bool:
+        """True while the record must be kept: a floor stands until it is re-learned.
+
+        An untripped failure count expires with ``window``, so a host that recovered
+        leaves nothing behind; the robots floor is the only claim with no clock.
         """
-        if self.cooldown_until is not None and self.cooldown_until > now:
-            return True
-        if self.circuit_open_until is not None and self.circuit_open_until > now:
-            return True
-        if self.next_fire is not None and self.next_fire > now:
-            return True
-        return self.failures > 0 or self.trips > 0
+        return self.min_delay > 0 or self.pending(now=now, window=window)
 
     def copy(self) -> DomainPoliteness:
         """A detached record with the same scalars: an observation, never a handle."""
@@ -92,6 +96,7 @@ class DomainPoliteness:
         snapshot.circuit_open_until = self.circuit_open_until
         snapshot.failures = self.failures
         snapshot.trips = self.trips
+        snapshot.last_stamp = self.last_stamp
         return snapshot
 
     def observation_copy(self) -> DomainPoliteness:
@@ -110,9 +115,6 @@ class PolitenessRegistry:
 
     def __init__(self) -> None:
         self._domains: dict[str, DomainPoliteness] = {}
-        # One lease per live per-crawl record reading this table, so a scheduler's
-        # own liveness keeps a record the table would otherwise call inert.
-        self._leases: dict[str, int] = {}
 
     def shared(self, domain: str) -> DomainPoliteness:
         """The domain's shared record, minted on first sight."""
@@ -122,28 +124,14 @@ class PolitenessRegistry:
             self._domains[domain] = record
         return record
 
-    def attach(self, domain: str) -> None:
-        """Register one holder: a per-crawl record now reads this domain's shared half."""
-        self._leases[domain] = self._leases.get(domain, 0) + 1
-
-    def detach(self, domain: str) -> None:
-        """Release one holder; the last release leaves the record to its own liveness."""
-        held = self._leases.get(domain, 0) - 1
-        if held > 0:
-            self._leases[domain] = held
-        else:
-            self._leases.pop(domain, None)
-
     def purge(self, *, now: float, window: float) -> None:
-        """Drop every record that is inert AND held by no crawl.
+        """Drop every record that owes this host nothing at ``now``.
 
-        A held record is never dropped: a purge by one crawl must not wipe the robots
-        floor another crawl is currently obeying, nor strand a re-minted twin.
+        A purge by one crawl can never wipe a floor another crawl obeys: a standing
+        floor IS liveness, and every read resolves through :meth:`shared`.
         """
         self._domains = {
-            domain: record
-            for domain, record in self._domains.items()
-            if self._leases.get(domain, 0) > 0 or record.live(now=now, window=window)
+            domain: record for domain, record in self._domains.items() if record.live(now=now, window=window)
         }
 
     def cooldowns(self) -> dict[str, float]:
@@ -151,14 +139,17 @@ class PolitenessRegistry:
         rows = self._domains.items()
         return {domain: record.cooldown_until for domain, record in rows if record.cooldown_until}
 
+    def domains(self) -> tuple[str, ...]:
+        """Every host the table holds a record for, in first-sight order."""
+        return tuple(self._domains)
+
     def clear(self) -> None:
         """Empty the table in place, so every scheduler holding it stays converged."""
         self._domains.clear()
-        self._leases.clear()
 
     def has_state(self) -> bool:
-        """Whether the table holds any record or lease at all."""
-        return bool(self._domains or self._leases)
+        """Whether the table holds any record at all."""
+        return bool(self._domains)
 
 
 _REGISTRY = PolitenessRegistry()

@@ -30,5 +30,9 @@ async def test_a_disabled_browser_config_never_requeues():
 
 
 async def test_a_real_browser_crash_stays_transient():
-    """A renderer that died mid-page is a different condition: worth another pass."""
+    """A renderer that died mid-page is a different condition: worth another pass.
+
+    Killer mutant: dropping browser_crash from TRANSIENT_CLASSIFICATIONS while fixing
+    the config-gap requeue -- the two conditions must stay tellable apart.
+    """
     assert is_transient_classification("browser_crash")

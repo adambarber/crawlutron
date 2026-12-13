@@ -217,7 +217,7 @@ class DomainScheduler:
 
     def record_failure(self, domain: str) -> None:
         """Charge one failure against the domain's breaker (escalation math
-        lives with the counters it escalates, in DomainState)."""
+        lives with the counters it escalates, in DomainPoliteness)."""
         self._state(domain).charge_failure(
             now=self._clock(),
             threshold=self.circuit_threshold,
@@ -276,10 +276,9 @@ class DomainScheduler:
         """
         if seconds and seconds > 0 and math.isfinite(seconds):
             clamped = min(float(seconds), MAX_COOLDOWN_WAIT)
-            # Lease first, so a floor this crawl obeys outlives this crawl's sweep.
-            state = self._state(domain)
+            # Monotonic on the shared record: a lower floor never replaces a learned one.
             record = self._politeness.shared(domain)
-            record.min_delay = max(state.min_delay, clamped)
+            record.min_delay = max(record.min_delay, clamped)
 
     def purge_expired(self) -> None:
         """Drop every record whose fields are all inert; liveness is per-field
@@ -288,12 +287,12 @@ class DomainScheduler:
         now = self._clock()
         window = self._circuit_cooldown_max
         ttl = _STRATEGY_PIN_TTL_SECONDS
-        dropped = [
-            d for d, s in self._domain_state.items() if not s.live(now=now, window=window, pin_ttl=ttl)
-        ]
+        dropped = {
+            domain
+            for domain, state in self._domain_state.items()
+            if not state.live(now=now, window=window, pin_ttl=ttl)
+        }
         self._domain_state = {d: s for d, s in self._domain_state.items() if d not in dropped}
-        for domain in dropped:
-            self._politeness.detach(domain)
         self._politeness.purge(now=now, window=window)
 
     async def run(
