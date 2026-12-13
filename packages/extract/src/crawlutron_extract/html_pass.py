@@ -87,6 +87,43 @@ def _frame_signature(frame: dict) -> tuple[bool, bool, bool, bool]:
     return (frame["boilerplate"], frame["main"], frame["secret_text"], frame["raw_text"])
 
 
+class _RefusedFrames:
+    """Frames past the depth ceiling, folded into one counted entry per signature (#1671)."""
+
+    def __init__(self) -> None:
+        self.by_tag: dict[str, dict[tuple[bool, bool, bool, bool], dict]] = {}
+
+    def record(self, tag: str, frame: dict) -> None:
+        """Fold a refused frame into its tag's entry, keeping the newest position."""
+        entries = self.by_tag.setdefault(tag, {})
+        signature = _frame_signature(frame)
+        entry = entries.get(signature)
+        if entry is None:
+            entries[signature] = {"frame": frame, "count": 1}
+            return
+        entry["count"] += 1
+        entry["frame"]["seq"] = frame["seq"]
+
+    def innermost(self, tag: str) -> dict | None:
+        """The entry for ``tag`` whose last occurrence came deepest in the document."""
+        entries = self.by_tag.get(tag)
+        return max(entries.values(), key=lambda entry: entry["frame"]["seq"]) if entries else None
+
+    def forget(self, tag: str, frame: dict) -> None:
+        """Release one count of ``frame``, dropping the entry and tag once empty."""
+        entries = self.by_tag[tag]
+        entry = entries[_frame_signature(frame)]
+        entry["count"] -= 1
+        if entry["count"] == 0:
+            del entries[_frame_signature(frame)]
+        if not entries:
+            del self.by_tag[tag]
+
+    def pop_all(self, tag: str) -> list[dict]:
+        """Take every refused frame of ``tag`` for release, one entry per signature."""
+        return [entry["frame"] for entry in self.by_tag.pop(tag, {}).values()]
+
+
 class _HTMLExtractor(html_parser.HTMLParser):
     def __init__(self, limits, base_url=None, policy=None, _srcdoc_depth=0) -> None:
         super().__init__(convert_charrefs=True)
@@ -114,13 +151,14 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._text = TextSink(self._links)
         self._srcdoc_depth = _srcdoc_depth
         self._srcdoc_refused = False
+        self._depth_refused = False
         self._truncated = False
         self._links_truncated = False
         self._secret_text_depth = 0
         self._secret_text_unclosed = False
         self._raw_text_depth = 0
         self._frame_seq = 0
-        self._refused_by_tag: dict[str, list[dict]] = {}
+        self._refused = _RefusedFrames()
 
     @property
     def _in_boilerplate(self) -> bool:
@@ -147,6 +185,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
                 # Past the ceiling the frame is refused, but its suppression still applies:
                 # a dropped decision would emit a script body this pass exists to withhold.
                 self._truncated = True
+                self._depth_refused = True
                 self._record_refused(tag, frame)
             else:
                 self._open_by_tag.setdefault(tag, []).append(frame)
@@ -245,18 +284,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._tables.handle_endtag(tag)
 
     def _record_refused(self, tag: str, frame: dict) -> None:
-        """Fold a refused frame into one count per tag and suppression signature.
-
-        The ceiling bounds memory, so refused frames cannot be stored one by one: a
-        document of ten million unclosed tags would otherwise refill the stack it capped.
-        """
-        entries = self._refused_by_tag.setdefault(tag, [])
-        signature = _frame_signature(frame)
-        if entries and _frame_signature(entries[-1]["frame"]) == signature:
-            entries[-1]["count"] += 1
-            entries[-1]["frame"]["seq"] = frame["seq"]
-            return
-        entries.append({"frame": frame, "count": 1})
+        """Fold a refused frame into one count per tag and suppression signature."""
+        self._refused.record(tag, frame)
 
     def _pop_tail(self) -> dict:
         """Pop the innermost kept frame from both the order and its per-tag index."""
@@ -278,31 +307,20 @@ class _HTMLExtractor(html_parser.HTMLParser):
         while self._open_by_tag.get("option"):
             for frame in self._pop_enclosing("option"):
                 self._close_frame(frame)
-        self._close_refused_all("option")
-
-    def _close_refused_all(self, tag: str) -> None:
-        """Release every refused frame of ``tag``, as `</select>` releasing its options does."""
-        for entry in self._refused_by_tag.pop(tag, []):
-            for _ in range(entry["count"]):
-                self._close_frame(entry["frame"])
+        for refused in self._refused.pop_all("option"):
+            self._close_frame(refused)
 
     def _close_refused(self, tag: str) -> int | None:
         """Close this tag's innermost refused frame, returning its position when it wins."""
-        refused = self._refused_by_tag.get(tag)
-        if not refused:
+        entry = self._refused.innermost(tag)
+        if entry is None:
             return None
         kept = self._open_by_tag.get(tag)
-        if kept and kept[-1]["seq"] > refused[-1]["frame"]["seq"]:
+        if kept and kept[-1]["seq"] > entry["frame"]["seq"]:
             return None
-        entry = refused[-1]
         self._close_frame(entry["frame"])
-        seq = entry["frame"]["seq"]
-        entry["count"] -= 1
-        if entry["count"] == 0:
-            refused.pop()
-            if not refused:
-                del self._refused_by_tag[tag]
-        return seq
+        self._refused.forget(tag, entry["frame"])
+        return entry["frame"]["seq"]
 
     def _close_frame(self, frame: dict) -> None:
         """Release the depth a closed frame held, in whatever way it held it."""
@@ -361,6 +379,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         flags: list[str] = []
         if self._srcdoc_refused:
             flags.append("srcdoc_depth_refused")
+        if self._depth_refused:
+            flags.append("dom_depth_refused")
         if forms_capped:
             flags.append("forms_capped")
         if fields_capped:

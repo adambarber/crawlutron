@@ -53,7 +53,7 @@ def test_a_kept_frame_above_a_refused_one_closes_first():
     ext.close()
     assert "SECRETNAV" not in ext.result()["text"]
     assert ext._open_order == []
-    assert ext._refused_by_tag == {}
+    assert ext._refused.by_tag == {}
     assert ext._boilerplate_depth == 0
 
 

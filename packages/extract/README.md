@@ -169,7 +169,7 @@ a given path is inert on that path.
 | `max_table_cols` | 100 | columns per table |
 | `max_input_bytes` | 50,000,000 | refuse input larger than this (50 MB) |
 | `max_dom_nodes` | 50,000 | DOM node cap (HTML/schema path) |
-| `max_dom_depth` | 50 | open start-tag frames in the streaming HTML pass (unclosed siblings count, no implied end tags) |
+| `max_dom_depth` | 50 | depth ceiling for both openers: `DOMBuilder`'s node stack (`html_dom.py`) and the streaming pass's open start-tag frames (unclosed siblings count, no implied end tags) |
 | `max_attr_chars` | 1,000 | characters kept per attribute value |
 | `max_records` | 10,000 | schema records cap |
 | `max_fields_per_record` | 100 | fields per schema record or form cap |
@@ -214,6 +214,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `corrupt_container` | the container could not be opened as a zip package |
 | `csv_input_capped` | CSV text exceeded `max_input_bytes` before parsing |
 | `csv_parse_error` | the CSV dialect could not be parsed |
+| `dom_depth_refused` | an HTML start tag past `max_dom_depth` was refused; its suppression still applies |
 | `fields_capped` | a form hit `max_fields_per_record` |
 | `fields_truncated` | a schema record hit `max_fields_per_record` |
 | `form_value_withheld` | a control's value was dropped because its type or name marks it a secret |

@@ -151,9 +151,9 @@ def test_a_deep_boilerplate_run_past_the_ceiling_is_disclosed():
 
 
 def test_a_refused_frame_leaves_no_depth_behind():
-    """Mutation: counting a refused frame reds this; the trailing text vanishes.
+    """Mutation: skipping the release in ``_close_refused`` reds this; the tail vanishes.
 
-    Ten refused frames that still incremented a counter would leak that depth past
+    Ten refused frames whose end tags never release their counter leak that depth past
     the closing tags and swallow the paragraph that follows the run.
     """
     doc = _nested("nav", _MAX_DEPTH + 10, b"<p>hidden</p>") + b"<p>after</p>"
@@ -204,6 +204,16 @@ def test_a_refused_option_does_not_keep_suppression_past_its_select():
     assert "secret_text_unclosed" not in result.flags
 
 
+def test_a_depth_refusal_names_its_reason():
+    """Mutation: setting only ``_truncated`` reds this; the refusal keeps no reason.
+
+    An over-nested page is distinguishable from a text or frame cap by its flag row.
+    """
+    result = extract(b"<div>" * (_MAX_DEPTH + 1), "text/html")
+    assert result.truncated is True
+    assert "dom_depth_refused" in result.flags
+
+
 def test_a_flood_of_refused_frames_costs_one_entry():
     """Mutation: storing each refused frame reds this; the cap would not bound memory.
 
@@ -212,9 +222,22 @@ def test_a_flood_of_refused_frames_costs_one_entry():
     """
     extractor = _HTMLExtractor(ExtractLimits())
     extractor.feed("<div>" * 20_000)
-    entries = extractor._refused_by_tag["div"]
+    entries = extractor._refused.by_tag["div"]
     assert len(entries) == 1
-    assert entries[0]["count"] == 20_000 - _MAX_DEPTH
+    assert sum(entry["count"] for entry in entries.values()) == 20_000 - _MAX_DEPTH
+
+
+def test_a_flood_that_alternates_signatures_stays_bounded():
+    """Mutation: folding only against the newest entry reds this; entries grow per tag.
+
+    Two suppression signatures alternate, so a newest-entry comparison appends one entry
+    per frame; the map holds one count per signature however long the document runs.
+    """
+    extractor = _HTMLExtractor(ExtractLimits())
+    extractor.feed("<div>" * _MAX_DEPTH + ('<div role="navigation">' + "<div>") * 5_000)
+    entries = extractor._refused.by_tag["div"]
+    assert len(entries) <= 2
+    assert sum(entry["count"] for entry in entries.values()) == 10_000
 
 
 def test_srcdoc_nested_frames_enter_the_same_capped_door():
