@@ -190,12 +190,42 @@ def _dockerignore() -> str:
     return read_tracked(SERVICE_ROOT / ".dockerignore")
 
 
+def _removed_paths(stage: str) -> set[str]:
+    """Every path an `rm` in one stage names, with line continuations joined."""
+    paths: set[str] = set()
+    for line in stage.replace("\\\n", " ").splitlines():
+        words = line.split()
+        if "rm" not in words:
+            continue
+        tail = words[words.index("rm") + 1 :]
+        paths |= {word.strip("\"'") for word in tail if not word.startswith("-")}
+    return paths
+
+
+def _font_groups_removed(stage: str) -> set[str]:
+    """The font-group directory names the stage deletes from the bundle."""
+    return {path.rsplit("/", 1)[-1] for path in _removed_paths(stage) if "/fonts/" in path}
+
+
 def test_dockerfile_fetches_the_browser_without_a_seed_mount() -> None:
     """A bare checkout builds: the pinned installer ships in the context, no seed mount."""
     text = read_tracked(DOCKERFILE_PATH)
     assert "python -m camoufox_offline_fetch" in text, "the pinned installer must run at build time"
     assert "COPY scripts/camoufox_offline_fetch.py" in text
     assert "from=seed" not in text, "no seed bind mount: the image must build from a bare checkout"
+
+
+def test_the_bundle_ships_only_the_font_groups_a_linux_identity_reads() -> None:
+    """Kills three mutants: a dropped linux group, a kept macOS group, and no removal.
+
+    A face is stored once under the set of OSes that read it, and the container
+    always claims linux, so the macOS and Windows groups are dead weight.
+    """
+    removed = _font_groups_removed(_stage("camoufox-binary"))
+    expected = {"M", "MW", "W"}
+    assert removed == expected, (
+        f"the bundle removes {sorted(removed)}; a linux image must remove exactly {sorted(expected)}"
+    )
 
 
 def test_the_browser_stage_depends_only_on_the_camoufox_pin() -> None:
