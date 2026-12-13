@@ -22,6 +22,7 @@ from crawlutron.transport.scheduler_pacing import (
     jittered_delay,
     sleep_out,
 )
+from crawlutron.transport.scheduler_politeness import PolitenessRegistry, politeness_registry
 from crawlutron.vocabulary.limits import (
     ADAPTIVE_LATENCY_FACTOR,
     ADAPTIVE_MAX_DELAY_SECONDS,
@@ -44,6 +45,11 @@ _Result = TypeVar("_Result", bound=SchedulerResult)
 # The worker is parameterized on the job it accepts; the alias uses a bound
 # TypeVar because mypy cannot solve a contravariant one from a bare alias.
 SchedulerWorker = Callable[[_Job], Awaitable[_Result]]
+
+
+async def _late_sleep(delay: float) -> None:
+    """The default sleep, late-bound so a test patching asyncio.sleep still steers it."""
+    await asyncio.sleep(delay)
 
 
 def _log_result_failure(error: BaseException, index: int, result: object) -> None:
@@ -90,10 +96,9 @@ async def _skip_if_breaker_open[Job: ScheduledJob, Result: SchedulerResult](
 
 
 class DomainScheduler:
-    """Per-instance domain pacing/breakers/rate accounting; nothing shared.
-
-    Every per-domain record is one :class:`DomainState` in one map: cooldowns,
-    breaker, politeness floor, fire-time reservation, EMA, bucket, gate."""
+    """The per-crawl scheduler: concurrency gates, adaptive delay, and strategy pins
+    per instance, beside the one process-wide per-host politeness table it consults
+    for fire spacing, cooldown, robots floor and breaker state."""
 
     @classmethod
     def from_settings(
@@ -133,19 +138,12 @@ class DomainScheduler:
         adaptive_smoothing: float = 0.2,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] | None = None,
+        politeness: PolitenessRegistry | None = None,
     ) -> None:
         # THE one clock: every timestamp here flows through it, monotonic --
         # an in-memory timeline no wall step can bend (#580).
         self._clock = clock
-        # Late-bound: tests that patch asyncio.sleep after construction still work.
-        if sleep is not None:
-            self._sleep = sleep
-        else:
-
-            async def _late_sleep(delay: float) -> None:
-                await asyncio.sleep(delay)
-
-            self._sleep = _late_sleep
+        self._sleep = sleep if sleep is not None else _late_sleep
         self._global_limit = max(1, global_limit)
         self._per_domain_limit = max(1, per_domain_limit)
         self._delay_seconds = max(0.0, delay_seconds)
@@ -163,6 +161,10 @@ class DomainScheduler:
         self._adaptive_latency_factor = max(0.0, adaptive_latency_factor)
         self._adaptive_smoothing = min(1.0, max(0.0, adaptive_smoothing))
 
+        # The one shared half: per-domain pacing, cooldown, floor and breaker, read
+        # from the process table so two crawls of one host pace as one client.
+        self._politeness = politeness_registry() if politeness is None else politeness
+
         # The one per-domain map: nine parallel dicts collapsed into records.
         self._domain_state: dict[str, DomainState] = {}
 
@@ -173,7 +175,7 @@ class DomainScheduler:
         """The domain's record, minted on first sight with this scheduler's knobs."""
         state = self._domain_state.get(domain)
         if state is None:
-            state = DomainState()
+            state = DomainState(domain, self._politeness)
             state.gate = DomainGate(self._per_domain_limit)
             self._domain_state[domain] = state
         return state
@@ -274,22 +276,25 @@ class DomainScheduler:
         """
         if seconds and seconds > 0 and math.isfinite(seconds):
             clamped = min(float(seconds), MAX_COOLDOWN_WAIT)
+            # Lease first, so a floor this crawl obeys outlives this crawl's sweep.
             state = self._state(domain)
-            state.min_delay = max(state.min_delay, clamped)
+            record = self._politeness.shared(domain)
+            record.min_delay = max(state.min_delay, clamped)
 
     def purge_expired(self) -> None:
         """Drop every record whose fields are all inert; liveness is per-field
-        inside :class:`DomainState`, so one predicate owns the whole question."""
+        inside :class:`DomainState`, so one predicate owns the whole question.
+        The shared table purges on the same clock, so a dead host releases both."""
         now = self._clock()
-        self._domain_state = {
-            domain: state
-            for domain, state in self._domain_state.items()
-            if state.live(
-                now=now,
-                window=self._circuit_cooldown_max,
-                pin_ttl=_STRATEGY_PIN_TTL_SECONDS,
-            )
-        }
+        window = self._circuit_cooldown_max
+        ttl = _STRATEGY_PIN_TTL_SECONDS
+        dropped = [
+            d for d, s in self._domain_state.items() if not s.live(now=now, window=window, pin_ttl=ttl)
+        ]
+        self._domain_state = {d: s for d, s in self._domain_state.items() if d not in dropped}
+        for domain in dropped:
+            self._politeness.detach(domain)
+        self._politeness.purge(now=now, window=window)
 
     async def run(
         self,
@@ -420,7 +425,8 @@ class DomainScheduler:
 
     @property
     def domain_cooldowns(self) -> dict[str, float]:
-        return {d: s.cooldown_until for d, s in self._domain_state.items() if s.cooldown_until}
+        """Every host cooldown the process holds, read from the one shared table."""
+        return self._politeness.cooldowns()
 
     def snapshot(self) -> dict[str, DomainState]:
         """An observation-only view: fresh DomainState copies per domain. Scalars are

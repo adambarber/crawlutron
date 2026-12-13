@@ -11,7 +11,7 @@ def _state(gate_occupancy: int = 0) -> DomainState:
     """A record whose gate holds ``gate_occupancy`` in-flight holders: the real
     DomainGate with occupancy set, so the public contract (not ``_value``) is
     the thing under test."""
-    state = DomainState()
+    state = DomainState("live.test")
     state.gate.occupancy = gate_occupancy
     return state
 
@@ -41,8 +41,10 @@ class TestCrawlDelayLiveness:
     only recent activity (ema/last_seen within window) does."""
 
     def _record(self, *, min_delay: float, ema: float | None, last_seen: float | None) -> DomainState:
-        state = DomainState()
-        state.min_delay = min_delay
+        state = DomainState("floor.test")
+        # The floor is seeded on the record, not through the read-only property: this
+        # row is about liveness, and the raise door is set_domain_min_delay's alone.
+        state.politeness.min_delay = min_delay
         state.ema = ema
         state.last_seen = last_seen
         return state
@@ -56,8 +58,8 @@ class TestCrawlDelayLiveness:
     def test_domain_with_crawl_delay_and_recent_activity_stays_live(self):
         """min_delay plus a fresh last_seen/ema is live: liveness now comes
         from the age check, not the floor alone."""
-        state = DomainState()
-        state.min_delay = 5.0
+        state = DomainState("floor.test")
+        state.politeness.min_delay = 5.0
         state.feed_latency(100.0, smoothing=0.2, clock_now=990.0)
         assert state.live(now=1000.0, window=600.0, pin_ttl=300.0)
 

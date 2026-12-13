@@ -1,12 +1,19 @@
-"""One domain's entire remembered pressure state, replacing nine parallel dicts."""
+"""One domain's remembered pressure state: the per-crawl half of one shared record.
+
+The HOST half -- spacing, cooldown, robots floor, breaker -- lives in the process-wide
+:mod:`crawlutron.transport.scheduler_politeness` table and is read through here.
+"""
 
 from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING
 
+from crawlutron.transport.scheduler_politeness import DomainPoliteness
+
 if TYPE_CHECKING:
     from crawlutron.transport.scheduler_pacing import TokenBucket
+    from crawlutron.transport.scheduler_politeness import PolitenessRegistry
 
 __all__ = ["DomainGate", "DomainState"]
 
@@ -33,23 +40,19 @@ class DomainGate:
 
 
 class DomainState:
-    """Everything the scheduler remembers about one domain.
+    """Everything one crawl remembers about one domain, beside the host's shared half.
 
     A field is dropped only when it is inert; liveness is per-field (``live``),
-    so an in-flight reservation or a half-climbed ladder survives a purge."""
+    so an in-flight reservation or a half-climbed ladder survives a purge.
+    """
 
-    def __init__(self) -> None:
-        # Monotonic fire-time reservation; None = the domain owes no spacing.
-        self.next_fire: float | None = None
-        # Monotonic cooldown expiry (Retry-After); stamped from the injected
-        # clock at the setter, so NTP steps cannot bend it (#580).
-        self.cooldown_until: float | None = None
-        self.circuit_open_until: float | None = None
-        self.failures = 0
-        self.trips = 0
-        # Robots Crawl-delay floor: never time-elapsed, purged only by liveness
-        # of the whole record, bounded by the politeness ceiling at the setter.
-        self.min_delay = 0.0
+    def __init__(self, domain: str, registry: PolitenessRegistry | None = None) -> None:
+        self._domain = domain
+        # None = detached: an observation snapshot owns its own shared copy.
+        self._registry = registry
+        self._own = DomainPoliteness()
+        if registry is not None:
+            registry.attach(domain)
         self.ema: float | None = None
         self.last_seen: float | None = None
         self.pin: tuple[str, float] | None = None
@@ -58,18 +61,82 @@ class DomainState:
         # pacing, never re-minted per batch (the scheduler's _state() sizes it).
         self.gate = DomainGate(1)
 
+    @property
+    def politeness(self) -> DomainPoliteness:
+        """The host's shared record, resolved per access so a purge cannot strand a copy."""
+        if self._registry is None:
+            return self._own
+        return self._registry.shared(self._domain)
+
+    @property
+    def next_fire(self) -> float | None:
+        return self.politeness.next_fire
+
+    @next_fire.setter
+    def next_fire(self, value: float | None) -> None:
+        self.politeness.next_fire = value
+
+    @property
+    def cooldown_until(self) -> float | None:
+        return self.politeness.cooldown_until
+
+    @cooldown_until.setter
+    def cooldown_until(self, value: float | None) -> None:
+        self.politeness.cooldown_until = value
+
+    @property
+    def circuit_open_until(self) -> float | None:
+        return self.politeness.circuit_open_until
+
+    @circuit_open_until.setter
+    def circuit_open_until(self, value: float | None) -> None:
+        self.politeness.circuit_open_until = value
+
+    @property
+    def failures(self) -> int:
+        return self.politeness.failures
+
+    @failures.setter
+    def failures(self, value: int) -> None:
+        self.politeness.failures = value
+
+    @property
+    def trips(self) -> int:
+        return self.politeness.trips
+
+    @trips.setter
+    def trips(self, value: int) -> None:
+        self.politeness.trips = value
+
+    @property
+    def min_delay(self) -> float:
+        """The host's robots floor: read here, raised only by ``set_domain_min_delay``."""
+        return self.politeness.min_delay
+
+    def charge_failure(self, *, now: float, threshold: int, base: float, cooldown_max: float) -> None:
+        """Charge the host's breaker through the shared record."""
+        self.politeness.charge_failure(now=now, threshold=threshold, base=base, cooldown_max=cooldown_max)
+
+    def reset_breaker(self) -> None:
+        """Clear the host's failure ladder (an open window is not cleared)."""
+        self.politeness.reset_breaker()
+
+    def breaker_open(self, *, now: float) -> bool:
+        """Whether the host's breaker window still stands."""
+        return self.politeness.breaker_open(now=now)
+
+    def breaker_remaining(self, *, now: float) -> float:
+        """Seconds left on the host's open window, 0 when closed."""
+        return self.politeness.breaker_remaining(now=now)
+
     def observation_copy(self) -> DomainState:
         """A snapshot record: every field copied; only the LIVE gate is shared.
 
         The gate is a semaphore, not data -- sharing keeps occupancy truthful;
         the bucket is copied too, so a snapshot never drains the real bucket."""
-        snapshot = DomainState()
-        snapshot.next_fire = self.next_fire
-        snapshot.cooldown_until = self.cooldown_until
-        snapshot.circuit_open_until = self.circuit_open_until
-        snapshot.failures = self.failures
-        snapshot.trips = self.trips
-        snapshot.min_delay = self.min_delay
+        snapshot = DomainState(self._domain)
+        shared = self.politeness.observation_copy()
+        snapshot._own = shared
         snapshot.ema = self.ema
         snapshot.last_seen = self.last_seen
         snapshot.pin = self.pin
@@ -97,13 +164,7 @@ class DomainState:
         Every liveness rule in one place -- the hand-enumerated six-map relay
         this replaces forgot three maps; a fourth state field cannot.
         """
-        if self.cooldown_until is not None and self.cooldown_until > now:
-            return True
-        if self.circuit_open_until is not None and self.circuit_open_until > now:
-            return True
-        if self.next_fire is not None and self.next_fire > now:
-            return True
-        if self.failures > 0 or self.trips > 0:
+        if self.politeness.live(now=now, window=window):
             return True
         if self.pin is not None and now - self.pin[1] <= pin_ttl:
             return True
@@ -116,45 +177,6 @@ class DomainState:
         # The bucket rides along: it is kept while the record is live for any
         # other reason, never a reason by itself (idle domains drop theirs).
         return False
-
-    def charge_failure(self, *, now: float, threshold: int, base: float, cooldown_max: float) -> None:
-        """Count one failure; open the breaker past ``threshold`` with an
-        exponentially escalating cooldown (base, base*2, ... capped). Total
-        observations charged, not URLs: a requeued retry charges again.
-        """
-        self.failures += 1
-        n = self.failures // threshold
-        if n >= 1 and n > self.trips:
-            self.trips = n
-            self.circuit_open_until = now + min(base * (2 ** (n - 1)), cooldown_max)
-
-    def reset_breaker(self) -> None:
-        """Clear the failure ladder -- counters only. An open window is NOT cleared:
-        a success during another job's park must not end the breaker (the pre-#577
-        maps did this); only a served cooldown half-opens the window."""
-        self.failures = 0
-        self.trips = 0
-
-    def breaker_open(self, *, now: float) -> bool:
-        """Whether the breaker window still stands; a served cooldown half-opens."""
-        expiry = self.circuit_open_until
-        if expiry is None:
-            return False
-        if now >= expiry:
-            # Half-open: reset so a recovered domain is not penalised by a
-            # stale escalation.
-            self.failures = 0
-            self.trips = 0
-            self.circuit_open_until = None
-            return False
-        return True
-
-    def breaker_remaining(self, *, now: float) -> float:
-        """Seconds left on an open window, 0 when closed."""
-        expiry = self.circuit_open_until
-        if expiry is None:
-            return 0.0
-        return max(0.0, expiry - now)
 
     def feed_latency(self, latency_ms: float, *, smoothing: float, clock_now: float) -> None:
         """Fold one latency observation into the EMA (negative is a bad

@@ -85,6 +85,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #314/A3 raised the state row to (2, 2) for DomainGate, whose public
     # occupancy answers liveness. Growing any of these needs an explicit edit.
     "packages/core/src/crawlutron/transport/scheduler_domain_state.py": (2, 2),
+    # #2257: the one process-wide politeness table (record, registry, accessor); the
+    # crawl half stays in scheduler_domain_state, so this module owns no crawl state.
+    "packages/core/src/crawlutron/transport/scheduler_politeness.py": (3, 3),
     "packages/core/src/crawlutron/transport/scheduler_pacing.py": (6, 4),
     "packages/core/src/crawlutron/transport/http_cache.py": (4, 4),
     "packages/core/src/crawlutron/transport/http_classify.py": (3, 3),

@@ -1,4 +1,4 @@
-"""Scheduler scope honesty: per-domain state is per-instance, not process-wide."""
+"""Scheduler scope honesty: the host half is process-wide, the crawl half is per-instance."""
 
 import asyncio
 from dataclasses import dataclass
@@ -21,10 +21,10 @@ class _Result:
     elapsed_ms: int = 1
 
 
-def test_scheduler_instances_have_independent_state():
-    """Two schedulers built from identical settings share no per-domain state. A cooldown, min-delay floor,
-    circuit trip, latency EMA, or token bucket recorded on one must be invisible on the other. Guards
-    against class-level mutable state regressions and documents instance scope.
+def test_the_host_half_is_shared_and_the_crawl_half_is_not():
+    """Two schedulers built from identical settings agree about the HOST and disagree
+    about their own crawl: cooldown, robots floor and breaker are shared; latency EMA,
+    token bucket and gate are not. Killing the shared table reds the first three.
     """
     settings = CrawlerSettings.from_mapping(
         {
@@ -37,26 +37,25 @@ def test_scheduler_instances_have_independent_state():
 
     domain = "example.com"
 
-    # Independent cooldowns
+    # The host half: one crawl's cooldown binds the other crawl.
     a.set_domain_cooldown(domain, 10.0)
     assert domain in a.domain_cooldowns
-    assert domain not in b.domain_cooldowns
+    assert domain in b.domain_cooldowns
 
-    # Independent min-delay floors
+    # The host half: a robots floor learned by one crawl paces the other.
     a.set_domain_min_delay(domain, 5.0)
     assert a.current_delay(domain) >= 5.0
-    assert b.current_delay(domain) == 0.5  # settings default only
+    assert b.current_delay(domain) >= 5.0
 
-    # Independent circuit breakers
-    a.record_failure(domain)
-    a.record_failure(domain)
-    a.record_failure(domain)
-    a.record_failure(domain)
-    a.record_failure(domain)  # threshold=5 → open
-    assert a.is_circuit_open(domain)
+    # The host half: a trip on one crawl opens the breaker for the other.
+    for _ in range(4):
+        a.record_failure(domain)  # threshold=5, so four failures stay closed
     assert not b.is_circuit_open(domain)
+    a.record_failure(domain)
+    assert a.is_circuit_open(domain)
+    assert b.is_circuit_open(domain)
 
-    # Independent latency EMAs
+    # The crawl half stays private: its own latency EMA and its own map.
     a.record_latency(domain, 1000.0)
     assert a._state(domain).ema is not None
     assert b._state(domain).ema is None
@@ -66,10 +65,12 @@ def test_scheduler_instances_have_independent_state():
     assert a._domain_state is not b._domain_state
 
 
-def test_scheduler_class_docstring_declares_instance_scope():
-    """DomainScheduler documents its per-instance scope (red→green with doc fix)."""
+def test_scheduler_class_docstring_declares_its_two_scopes():
+    """DomainScheduler documents both halves -- what each instance owns, and the one
+    process-wide table it consults; a docstring claiming per-instance-only scope reds."""
     doc = (DomainScheduler.__doc__ or "").lower()
-    assert "per-instance" in doc or "per instance" in doc
+    assert "per-crawl" in doc or "per crawl" in doc
+    assert "process-wide" in doc or "process wide" in doc
 
 
 def _two_instances_with_one_job_each():
