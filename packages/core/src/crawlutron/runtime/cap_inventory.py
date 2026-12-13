@@ -17,6 +17,6 @@ __all__ = ["CAPS", "LITERAL_CAP_RATCHET"]
 
 CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *PROMOTED_SAFETY_CAPS, *RESOURCE_CAPS)
 
-#: The measured literal-cap count; deriving a cap lowers it. 89 -> 95 when the
-#: config-surface reduction (#2223) froze five operator knobs into engine sizing; no arc raises otherwise.
+#: The measured literal-cap count; deriving a cap lowers it. 95 after #2223 added six
+#: rows (five promoted safety caps plus MAX_HTTP_CONCURRENCY); no arc raises otherwise.
 LITERAL_CAP_RATCHET: Final[int] = 95

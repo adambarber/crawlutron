@@ -20,11 +20,9 @@ WEBHOOK = "https://127.0.0.1:9/hook"
 PATH_SECRET_WEBHOOK = "https://api.telegram.org/bot123456:AAHsecretTOKEN/sendMessage"
 
 
-async def _register(
-    watch_store, *, keyed: bool = False, settings: dict[str, str] | None = None, **payload
-) -> Response:
+async def _register(watch_store, *, keyed: bool = False, **payload) -> Response:
     """One registration POST against the watch door, answered by the response."""
-    client_cm = keyed_watches_client(watch_store) if keyed else watch_client(watch_store, settings=settings)
+    client_cm = keyed_watches_client(watch_store) if keyed else watch_client(watch_store)
     async with client_cm as client:
         return await client.post("/v1/watches", json=payload)
 

@@ -140,9 +140,20 @@ def test_browser_knob_env_mapping():
 
 
 def test_log_rotation_is_an_engine_constant_not_a_knob():
+    """The rotation caps are engine constants; the retired env vars stay inert.
+
+    Kills the mutant that re-adds CRAWLUTRON_LOG_MAX_BYTES / _BACKUP_COUNT as
+    settings fields: the two mapped values would then differ from the constants.
+    """
     from crawlutron.config.settings import CrawlerSettings
+    from crawlutron.vocabulary.limits import LOG_BACKUP_COUNT, LOG_MAX_BYTES
 
     log_file = f"{tempfile.gettempdir()}/crawler.jsonl"
     mapped = CrawlerSettings.from_mapping({"CRAWLUTRON_LOG_FILE": log_file})
 
     assert mapped.log_file == log_file
+    assert LOG_MAX_BYTES == 10 * 1024 * 1024
+    assert LOG_BACKUP_COUNT == 3
+    for retired in ("CRAWLUTRON_LOG_MAX_BYTES", "CRAWLUTRON_LOG_BACKUP_COUNT"):
+        with pytest.raises(ValueError, match="unknown setting keys"):
+            CrawlerSettings.from_mapping({retired: "1"})

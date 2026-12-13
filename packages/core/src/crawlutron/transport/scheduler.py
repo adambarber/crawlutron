@@ -103,8 +103,8 @@ class DomainScheduler:
         global_limit: int,
         max_rps: float,
     ) -> DomainScheduler:
-        """The single construction path: every knob reads its settings home,
-        never re-defaulted here; coercions are part of the contract."""
+        """The single construction path: every settings knob reads its home, never
+        re-defaulted here; the adaptive band is engine sizing; coercions are the contract."""
         return cls(
             global_limit=max(1, int(global_limit)),
             per_domain_limit=max(1, int(settings.per_domain_concurrency)),

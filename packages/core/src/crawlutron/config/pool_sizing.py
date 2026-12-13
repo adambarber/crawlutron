@@ -25,7 +25,14 @@ def default_http_max_connections() -> int:
 def default_http_keepalive(max_connections: int | None = None) -> int:
     """Keepalive tracks the connection ceiling (half), bounded for sanity.
 
-    Pass the ceiling when both are needed so one box measurement sizes both.
+    Never exceeds ``max_connections``: httpx refuses a keepalive pool larger
+    than the connection pool, and a small ceiling must not be overrun.
     """
     pool = default_http_max_connections() if max_connections is None else max_connections
-    return max(20, min(128, pool // 2))
+    return min(pool, max(20, min(128, pool // 2)))
+
+
+def http_pool_limits() -> tuple[int, int]:
+    """One box measurement sizes both: ``(max_connections, max_keepalive)``."""
+    connections = default_http_max_connections()
+    return connections, default_http_keepalive(connections)

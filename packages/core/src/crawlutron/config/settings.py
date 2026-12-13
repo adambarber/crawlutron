@@ -172,7 +172,7 @@ def _core_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> CoreF
 
 
 def _policy_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> PolicyFields:
-    """Robots, host allow/deny lists, and the log sink's level and rotation."""
+    """Robots, host allow/deny lists, and the log sink's level and path."""
     return {
         "respect_robots": parse_bool_value(
             source.get("CRAWLUTRON_RESPECT_ROBOTS"),
@@ -189,7 +189,7 @@ def _policy_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Pol
 
 
 def _persistence_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> PersistenceFields:
-    """Disk caches, cookie persistence, and the adaptive-throttling triple."""
+    """Disk caches, cookie persistence, and the adaptive-throttling switch."""
     return {
         "cache_dir": source.get("CRAWLUTRON_CACHE_DIR", cls.cache_dir),
         "cache_ttl_seconds": get_mapping_int(

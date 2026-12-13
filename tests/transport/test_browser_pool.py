@@ -90,6 +90,6 @@ def test_the_pool_override_env_is_gone(monkeypatch):
     then be 3 on this 3 GiB box instead of the derived 2.
     """
     monkeypatch.setattr(rp, "read_memory_stats", lambda: _Mem(3 * 1024**3))
-    baseline = bp.derive_browser_pool_size()
+    monkeypatch.setattr(rp, "worker_count", lambda: 1)
     monkeypatch.setenv("CRAWLUTRON_BROWSER_POOL_SIZE", "3")
-    assert bp.derive_browser_pool_size() == baseline
+    assert bp.derive_browser_pool_size() == 2

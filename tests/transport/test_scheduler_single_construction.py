@@ -42,12 +42,16 @@ def test_both_paths_agree_on_scheduler_config():
 
 
 def test_adaptive_band_is_the_engine_constant_on_both_paths():
-    """The adaptive band has no settings home: both constructions read the constant."""
-    from crawlutron.vocabulary.limits import ADAPTIVE_MAX_DELAY_SECONDS
+    """The adaptive band has no settings home: both constructions read the constant.
 
+    Kills the mutant that returns the band to a settings field: the pinned
+    literal would drift from whichever construction still reads it.
+    """
     settings = CrawlerSettings.from_mapping({})
     admission = _admission_scheduler({}, settings)
-    assert admission._adaptive_max_delay == ADAPTIVE_MAX_DELAY_SECONDS
+    pipeline = DomainScheduler.from_settings(settings, global_limit=8, max_rps=4.5)
+    assert admission._adaptive_max_delay == 10.0
+    assert pipeline._adaptive_max_delay == 10.0
 
 
 def _render_scheduler_of(settings: CrawlerSettings) -> DomainScheduler:

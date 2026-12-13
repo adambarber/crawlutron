@@ -64,8 +64,8 @@ logger = logging.getLogger(__name__)
 
 class BrowserDriver:
     """Owns the browser and does page work; the renderer decides what to ask for.
-    ``browser_factory`` (launcher), ``max_browser_renders`` (recycle bound) and
-    ``cache_dir`` (storage_state allowlist) default from settings, so the renderer builds one freely.
+    ``browser_factory`` (launcher) and ``cache_dir`` (storage_state allowlist)
+    default from settings; ``max_browser_renders`` is engine sizing, not a knob.
     """
 
     def __init__(
