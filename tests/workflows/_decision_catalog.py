@@ -121,7 +121,7 @@ def test_issue_edits_tag_with_the_narrow_write_scope() -> None:
     assert (tagger.run or "").strip() == (
         "uv run --no-project --python 3.12 --with pyyaml==6.0.4 python -m scripts.labels "
         '--issue "$ISSUE_NUMBER"'
-    ), "the image ships no python3-yaml, so the parser is provisioned from the repo pin"
+    ), "the image ships no python3-yaml, so the parser is provisioned from the pin in pyproject.toml"
 
 
 @decision("weekly", Decision.MUTATION_RETIRED, jobs=())
