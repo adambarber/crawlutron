@@ -226,6 +226,9 @@ WATCHES_SCHEMA = TableSchema(
         # the row until the stamp goes stale, so two sweeps never double-fire.
         ColumnSchema("claimed_at", "REAL", False, None),
         ColumnSchema("claimed_by", "TEXT", False, None),
+        # Refused webhook re-admissions, counted per row (#744): a refused
+        # destination, deliberately kept out of consecutive_failures.
+        ColumnSchema("webhook_refusals", "INTEGER", True, "0"),
     ),
     indexes=(
         # The due-claim sweep reads (status, next_check_at) and nothing else;
@@ -333,6 +336,7 @@ MIGRATION_SEQUENCES = {
         "0002_watches_add_owner",
         "0003_watches_add_claimed_at",
         "0004_watches_null_ownerless_webhooks",
+        "0005_watches_add_webhook_refusals",
     ),
     StoreSchema.CALLER_KEYS: ("0001_caller_keys_initial", "0002_caller_keys_add_previous"),
     StoreSchema.CRAWL_SPILLS: (

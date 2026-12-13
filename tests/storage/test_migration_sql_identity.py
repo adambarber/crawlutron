@@ -27,6 +27,7 @@ from crawlutron.storage.migrations.manifest import (
     KEY_ADMIN_EVENTS_SCHEMA,
     RESULTS_SCHEMA,
     WATCHES_SCHEMA,
+    TableSchema,
     create_index_sql,
     create_table_sql,
 )
@@ -110,6 +111,9 @@ _ADD_COLUMN_SQL: dict[str, list[tuple[str, str, str]]] = {
         ("watches", "claimed_at", "claimed_at REAL"),
         ("watches", "claimed_by", "claimed_by TEXT"),
     ],
+    "0005_watches_add_webhook_refusals": [
+        ("watches", "webhook_refusals", "webhook_refusals INTEGER NOT NULL DEFAULT 0"),
+    ],
     "0004_crawl_jobs_add_owner": [("crawl_jobs", "owner", "owner TEXT NOT NULL DEFAULT ''")],
     "0005_crawl_jobs_add_deleted_at": [("crawl_jobs", "deleted_at", "deleted_at REAL")],
     "0007_crawl_jobs_add_runner_claim": [
@@ -128,13 +132,18 @@ _ADD_COLUMN_SQL: dict[str, list[tuple[str, str, str]]] = {
     ],
 }
 
-#: The table each add-column migration's target table belongs to.
+#: The schema each add-column migration's target table belongs to.
+_TABLE_SCHEMAS: dict[str, TableSchema] = {
+    "results": RESULTS_SCHEMA,
+    "watches": WATCHES_SCHEMA,
+    "crawl_jobs": CRAWL_JOBS_SCHEMA,
+    "crawl_job_frontier": CRAWL_JOB_FRONTIER_SCHEMA,
+    "caller_keys": CALLER_KEYS_SCHEMA,
+}
+
+#: The populated table each add-column migration's target table belongs to.
 _BASE_TABLE_SQL: dict[str, str] = {
-    "results": create_table_sql(RESULTS_SCHEMA),
-    "watches": create_table_sql(WATCHES_SCHEMA),
-    "crawl_jobs": create_table_sql(CRAWL_JOBS_SCHEMA),
-    "crawl_job_frontier": create_table_sql(CRAWL_JOB_FRONTIER_SCHEMA),
-    "caller_keys": create_table_sql(CALLER_KEYS_SCHEMA),
+    table: create_table_sql(schema) for table, schema in _TABLE_SCHEMAS.items()
 }
 
 #: Migrations this module does not pin, and why, with the test that executes each:
@@ -221,10 +230,12 @@ def _assert_column_ddl(conn: sqlite3.Connection, table: str, column: str, column
     assert (info[3] == 1) == expect_notnull, (
         f"{column_ddl} notnull={info[3]} disagrees with PRAGMA table_info"
     )
-    default = next((tok for tok in tokens if tok.startswith("DEFAULT")), None)
-    assert (default is not None) == (info[4] is not None), (
-        f"{column_ddl} default disagrees with PRAGMA table_info"
-    )
+    default_at = next((index for index, tok in enumerate(tokens) if tok == "DEFAULT"), None)
+    if default_at is None:
+        assert info[4] is None, f"{column_ddl} carries {info[4]!r} the spelling does not"
+    else:
+        spelled = " ".join(tokens[default_at + 1 :])
+        assert info[4] == spelled, f"{column_ddl} default {spelled!r} disagrees with {info[4]!r}"
 
 
 @pytest.mark.parametrize("migration_id", sorted(_ADD_COLUMN_SQL))
@@ -264,6 +275,31 @@ def test_add_column_migration_adds_exactly_its_columns(migration_id: str) -> Non
         assert column not in _columns(conn, table), f"{migration_id} left {column} behind"
         rollback_step(conn)
         conn.close()
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "column_ddl"),
+    [spec for specs in _ADD_COLUMN_SQL.values() for spec in specs],
+)
+def test_each_add_column_pin_matches_the_manifest(table: str, column: str, column_ddl: str) -> None:
+    """The migration's spelling and the manifest's declaration are two sources and must
+    agree: a default either one moves alone reds here.
+    """
+    declared = next((entry for entry in _TABLE_SCHEMAS[table].columns if entry.name == column), None)
+    assert declared is not None, f"{column_ddl} adds {table}.{column}, which the manifest does not declare"
+
+    tokens = column_ddl.split()
+    assert declared.sqlite_type == tokens[1].upper(), (
+        f"{table}.{column}: migration says {tokens[1]!r}, manifest {declared.sqlite_type!r}"
+    )
+    assert declared.not_null == ("NOT NULL" in column_ddl), (
+        f"{table}.{column}: migration says NOT NULL={'NOT NULL' in column_ddl}, manifest {declared.not_null}"
+    )
+    default_at = next((index for index, tok in enumerate(tokens) if tok == "DEFAULT"), None)
+    spelled = None if default_at is None else " ".join(tokens[default_at + 1 :])
+    assert declared.default == spelled, (
+        f"{table}.{column}: migration default {spelled!r}, manifest {declared.default!r}"
+    )
 
 
 def test_every_migration_is_pinned() -> None:

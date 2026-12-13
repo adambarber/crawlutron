@@ -32,8 +32,10 @@ from crawlutron.transport.freshness import default_clock
 from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
 from crawlutron.vocabulary.taxonomy import CrawlClassification, status_for_classification
 from safe_url.host_policy import HostPolicy
+from safe_url.normalized_url import refusal_literals
 
 if TYPE_CHECKING:
+    from crawlutron.models.webhook_target import WebhookTarget
     from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
     from crawlutron.storage.job_store import JobStore
 
@@ -76,6 +78,15 @@ def _announcement(watch: WatchState, *, outcome: CrawlClassification, checked_at
         "outcome": outcome,
         "checked_at": checked_at,
     }
+
+
+def _refusal_reason(error: ValueError) -> str:
+    """The class a re-admission refusal renders: the URL boundary's own literal, or
+    the credential class when the message is the secret law's prose (which names the
+    offending parameter, so that text must never reach a sink).
+    """
+    text = str(error)
+    return text if text in refusal_literals() else "credential_shaped_param"
 
 
 class WatchSweeper:
@@ -266,26 +277,39 @@ class WatchSweeper:
         Delivery atomicity rides the reschedule: ``record_check`` released the
         claim and pushed ``next_check_at`` out, so no sweeper re-claims mid-delivery.
         """
+        target = await self._admitted_target(watch, classification)
+        if target is None:
+            return
+        start_webhook_delivery(target, _announcement(watch, outcome=classification, checked_at=now))
+
+    async def _admitted_target(
+        self, watch: WatchState, classification: CrawlClassification
+    ) -> WebhookTarget | None:
+        """The re-admitted target a delivering verdict owes, or ``None`` for no delivery.
+
+        A refusal is counted once on the row, not on the failure streak, and logged
+        as its class; the durable text is re-admitted against the caller's live policy.
+        """
         if (
             status_for_classification(classification) != "success"
             or classification == CrawlClassification.not_modified
             or watch.webhook_url is None
         ):
-            return
+            return None
         try:
-            target = watch.target(self._host_policy)
-        except ValueError:
+            return watch.target(self._host_policy)
+        except ValueError as error:
+            reason = _refusal_reason(error)
+            await self._store.arecord_webhook_refusal(watch.watch_id)
             logger.warning(
                 "watch_webhook_admission_failed",
-                extra={"watch_id": watch.watch_id, "url": watch.model_dump()["webhook_url"]},
+                extra={
+                    "watch_id": watch.watch_id,
+                    "url": watch.model_dump()["webhook_url"],
+                    "reason": reason,
+                },
             )
-            return
-        if target is None:
-            return
-        start_webhook_delivery(
-            target,
-            _announcement(watch, outcome=classification, checked_at=now),
-        )
+            return None
 
     async def _revalidate(self, watch: WatchState) -> tuple[CrawlClassification, str | None, str | None]:
         """One conditional check: stored validators in, the row's new ones out.

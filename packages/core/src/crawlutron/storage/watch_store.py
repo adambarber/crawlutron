@@ -26,6 +26,9 @@ from safe_url.normalized_url import NormalizedUrl
 
 __all__ = ["WatchStore"]
 
+# The one increment of the refusal counter (#744); a second speller is a second site.
+_BUMP_REFUSALS_SQL = "UPDATE watches SET webhook_refusals = webhook_refusals + 1 WHERE watch_id = ?"
+
 
 class WatchStore(CoordinationStore):
     """SQLite-backed registry of watches. The connection, PRAGMAs, lock, and
@@ -123,7 +126,8 @@ class WatchStore(CoordinationStore):
         with self._lock:
             with txn_read(self._conn, owner="watch_store.get_for_caller"):
                 row = self._conn.execute(
-                    "SELECT * FROM watches WHERE watch_id = ? AND owner = ?", (watch_id, caller_id)
+                    "SELECT * FROM watches WHERE watch_id = ? AND owner = ?",
+                    (watch_id, caller_id),
                 ).fetchone()
         return None if row is None else _row_to_state(row)
 
@@ -302,6 +306,13 @@ class WatchStore(CoordinationStore):
                 )
         return cursor.rowcount == 1
 
+    def record_webhook_refusal(self, watch_id: str) -> bool:
+        """Count one refused webhook re-admission; ``False`` means the row is gone.
+        A refused destination is not a check verdict, so the streak is untouched.
+        """
+        with self._lock, txn_write(self._conn, owner="watch_store.record_webhook_refusal"):
+            return self._conn.execute(_BUMP_REFUSALS_SQL, (watch_id,)).rowcount == 1
+
     def deactivate(
         self,
         watch_id: str,
@@ -349,6 +360,7 @@ class WatchStore(CoordinationStore):
     acreate = atwin(create)
     acreate_within_limit = atwin(create_within_limit)
     arecord_check = atwin(record_check)
+    arecord_webhook_refusal = atwin(record_webhook_refusal)
     aclaim_due = atwin(claim_due)
     arenew_claim = atwin(renew_claim)
     adeactivate = atwin(deactivate)
@@ -412,6 +424,7 @@ def _row_to_state(row: sqlite3.Row) -> WatchState:
         last_outcome=CrawlClassification(row["last_outcome"]) if row["last_outcome"] else None,
         last_changed_at=row["last_changed_at"],
         consecutive_failures=row["consecutive_failures"],
+        webhook_refusals=row["webhook_refusals"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

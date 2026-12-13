@@ -407,6 +407,10 @@ class LoopGuardWatchStore(WatchStore):
         _refuse_on_loop("WatchStore.record_check")
         return super().record_check(watch_id, **kwargs)
 
+    def record_webhook_refusal(self, watch_id):
+        _refuse_on_loop("WatchStore.record_webhook_refusal")
+        return super().record_webhook_refusal(watch_id)
+
     def claim_due(self, now, token, **kwargs):
         _refuse_on_loop("WatchStore.claim_due")
         return super().claim_due(now, token, **kwargs)

@@ -18,6 +18,7 @@ from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_rest.api.dependencies import get_settings, get_watch_store
 from crawlutron_rest.api.watch_router import router as watch_router
+from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
 from tests._app_harnesses import harness_app
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
@@ -33,16 +34,22 @@ def loopback_url(server) -> str:
     return f"http://127.0.0.1:{server.server_port}/"
 
 
-def default_sweeper(watch_store, spill_store=None) -> WatchSweeper:
-    """Sweeper over this test's store under the unrestricted host policy."""
+def sweeper_under(watch_store, host_policy: HostPolicy, spill_store=None) -> WatchSweeper:
+    """Sweeper over this test's store under ``host_policy``: the live policy a
+    stored webhook is re-admitted against, which is what the sweep's refusals read."""
     if spill_store is None:
         spill_store = CrawlSpillStore(":memory:")
     return WatchSweeper(
         watch_store,
-        host_policy=UNRESTRICTED_HOST_POLICY,
+        host_policy=host_policy,
         settings=CrawlerSettings.from_mapping(),
         spill_store=spill_store,
     )
+
+
+def default_sweeper(watch_store, spill_store=None) -> WatchSweeper:
+    """Sweeper over this test's store under the unrestricted host policy."""
+    return sweeper_under(watch_store, UNRESTRICTED_HOST_POLICY, spill_store)
 
 
 def register_watch(
@@ -124,6 +131,7 @@ __all__ = [
     "loopback_url",
     "register_watch",
     "stub_transient_failure",
+    "sweeper_under",
     "watch_client",
     "keyed_watches_client",
     "watch_router",

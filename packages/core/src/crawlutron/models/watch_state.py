@@ -58,6 +58,9 @@ class WatchState(BaseModel):
     last_outcome: CrawlClassification | None = None
     last_changed_at: float | None = None
     consecutive_failures: Annotated[int, Field(ge=0)] = 0
+    # Webhook re-admissions the sweep refused: a refused destination is counted
+    # here, never folded into the check's own failure streak.
+    webhook_refusals: Annotated[int, Field(ge=0)] = 0
     created_at: float
     updated_at: float
 

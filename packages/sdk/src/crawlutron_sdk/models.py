@@ -326,6 +326,8 @@ class WatchState(BaseModel):
     last_outcome: Annotated[WatchOutcome | None, Field(default=None)] = None
     last_changed_at: Annotated[float | None, Field(default=None)] = None
     consecutive_failures: int = Field(default=0, ge=0)
+    # Webhook re-admissions the sweep refused: refused destinations, not check failures.
+    webhook_refusals: int = Field(default=0, ge=0)
     created_at: float
     updated_at: float
 
