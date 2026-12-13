@@ -87,10 +87,10 @@ def live_holders(conn: sqlite3.Connection) -> list[int]:
 
 
 def lock_held_elsewhere() -> bool:
-    """Test seam: whether some other thread holds the registry lock right now.
+    """Test seam: whether a thread that does not hold the lock could take it now.
 
-    Never waits, and never touches the rows. Reentrancy makes the answer the same
-    from any thread, so a flag flip can ask it about the critical section it is in.
+    Never waits, and never touches the rows. The owning thread re-enters its own
+    lock and so also reads False, which is why a flip's probe asks from another.
     """
     acquired = _READ_DOORS_LOCK.acquire(blocking=False)
     if acquired:
