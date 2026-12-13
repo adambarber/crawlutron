@@ -6,7 +6,13 @@ from typing import Annotated
 
 from pydantic import BeforeValidator, Field
 
-from crawlutron.vocabulary.limits import DEFAULT_SEARCH_LIMIT, MAX_JOB_LIST_LIMIT, MAX_SEARCH_LIMIT
+from crawlutron.vocabulary.limits import (
+    DEFAULT_SEARCH_LIMIT,
+    MAX_HTTP_TIMEOUT_SECONDS,
+    MAX_JOB_LIST_LIMIT,
+    MAX_RETRIES,
+    MAX_SEARCH_LIMIT,
+)
 
 __all__ = [
     "JobPageLimit",
@@ -60,7 +66,7 @@ RenderTimeoutSeconds = Annotated[
     Field(
         ge=1,
         description="Per-render navigation timeout in seconds; below 1 is refused and values "
-        "above the server ceiling are clamped to it.",
+        f"above {MAX_HTTP_TIMEOUT_SECONDS} are clamped to it.",
     ),
     BeforeValidator(refuse_boolean_numeric),
 ]
@@ -71,7 +77,7 @@ RenderMaxRetries = Annotated[
     Field(
         ge=0,
         description="Maximum retries for a transient render failure; negative counts are "
-        "refused and values above the server ceiling are clamped to it.",
+        f"refused and values above {MAX_RETRIES} are clamped to it.",
     ),
     BeforeValidator(refuse_boolean_numeric),
 ]
