@@ -70,8 +70,11 @@ def _issue_or_none(payload: object) -> tuple[int, str, str, frozenset[str]] | No
         raise Refusal("issue payload is not an object")
     if "pull_request" in payload:
         return None
+    number = payload.get("number")
+    if not isinstance(number, int) or isinstance(number, bool):
+        raise Refusal("issue payload names no issue number")
     return (
-        int(str(payload.get("number"))),
+        number,
         str(payload.get("title") or ""),
         str(payload.get("body") or ""),
         _label_names(payload.get("labels")),

@@ -315,3 +315,11 @@ def test_a_response_that_is_not_json_is_refused(capsys: pytest.CaptureFixture[st
     assert "is not JSON" in capsys.readouterr().err
     assert main(["--issue", "7"], runner=lambda argv: "not json") == 2
     assert main(["--sync-repo", "--dry-run"], runner=lambda argv: "not json") == 2
+
+
+def test_a_payload_that_names_no_issue_number_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    """Kills a mutant that coerces a missing number with `int(str(None))`."""
+    stub = Stub(issues=[{"title": "chore: tidy", "body": "", "labels": []}])
+    assert main(["--issue", "7"], runner=stub) == 2
+    assert "names no issue number" in capsys.readouterr().err
+    assert stub.writes == []

@@ -1,8 +1,7 @@
 name: labels
 
-# Tag an issue from its own structured fields and title. Labels are derived
-# here and written by scripts/labels.py from .github/labels.yml; a hand-set
-# label is never removed, because only an alias or the marker is ever rewritten.
+# Tag an issue from its own structured fields and title, writing only the
+# labels derived in .github/labels.yml. A hand-set label is never removed.
 on:
   issues:
     types: [opened, edited, reopened]
@@ -26,14 +25,11 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Confirm the runner's python carries PyYAML
-        # Fail-loud, not provisioned: the ubuntu-24.04 image is assumed to ship
-        # python3-yaml and nothing here installs it, so a red on THIS step means
-        # provision PyYAML (or switch the tagger to a uv environment), never
-        # retry. The tagger's only dependency is the manifest parser.
-        run: python3 -c 'import yaml; print("pyyaml", yaml.__version__)'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Tag the issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue-number }}
-        run: python3 -m scripts.labels --issue "$ISSUE_NUMBER"
+        # The runner image ships no python3-yaml (libyaml-dev only), so the
+        # parser comes from the repo pin rather than being assumed.
+        run: uv run --no-project --python 3.12 --with pyyaml==6.0.4 python -m scripts.labels --issue "$ISSUE_NUMBER"
