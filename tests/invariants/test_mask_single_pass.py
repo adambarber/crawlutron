@@ -27,6 +27,11 @@ _MESSAGE = "a masking loop rebuilds the line once per match; slice into a list a
 #: The masking door the rule governs: the module defining this function, derived by symbol.
 _MASKING_SYMBOL = "masked_text"
 
+#: The comprehension forms whose element a literal key picks out unchanged.
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+_Comprehension = ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp
+
+
 #: The scopes an alias relation is computed within: a module, or one function's body.
 _SCOPES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -44,19 +49,67 @@ def _unstar(node: ast.AST) -> ast.AST:
     return node.value if isinstance(node, ast.Starred) else node
 
 
-def _alias_pairs(target: ast.AST, value: ast.expr) -> set[tuple[str, str]]:
-    """The (bound name, carried name) pairs one target binds, element-wise through a tuple.
+def _literal_key(node: ast.expr) -> str | int | None:
+    """The literal a subscript reads, or ``None`` when the key is computed."""
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str | int) else None
 
-    Only a name-for-name move pairs: ``prev = out``, ``*prev, = (out,)``, ``prev, _ = out, 0``.
-    A value built by a call, a subscript or a container is a boundary, not an alias.
+
+def _selected_element(node: ast.Subscript) -> ast.expr | None:
+    """The expression a literal key selects from a display, or ``None`` when it is opaque.
+
+    A dict hands the value its key carries, a sequence the element its index names (negative
+    included), and a comprehension any element, so its generators are what it came from.
     """
-    stripped_target, stripped_value = _unstar(target), _unstar(value)
-    if isinstance(stripped_target, ast.Name):
-        if isinstance(stripped_value, ast.Name):
-            return {(stripped_target.id, stripped_value.id)}
-        single = _elements(stripped_value)
-        return _alias_pairs(stripped_target, single[0]) if len(single) == 1 else set()
-    left, right = _elements(stripped_target), _elements(stripped_value)
+    key = _literal_key(node.slice)
+    container: ast.expr | None = node.value
+    if isinstance(container, ast.Subscript):
+        container = _selected_element(container)
+    if container is None:
+        return None
+    if isinstance(container, ast.Dict):
+        if not isinstance(key, str):
+            return None
+        for candidate, value in zip(container.keys, container.values, strict=True):
+            if isinstance(candidate, ast.Constant) and candidate.value == key:
+                return value
+        return None
+    if not isinstance(key, int):
+        return None
+    if isinstance(container, _COMPREHENSIONS):
+        return container
+    elements = _elements(container)
+    return elements[key] if -len(elements) <= key < len(elements) else None
+
+
+def _comprehension_pairs(target: ast.AST, comprehension: _Comprehension) -> set[tuple[str, str]]:
+    """The element a comprehension yields, plus the names each of its generators binds."""
+    pairs: set[tuple[str, str]] = set()
+    for generator in comprehension.generators:
+        pairs |= _alias_pairs(generator.target, generator.iter)
+    yielded = comprehension.value if isinstance(comprehension, ast.DictComp) else comprehension.elt
+    return pairs | _alias_pairs(target, yielded)
+
+
+def _alias_pairs(target: ast.AST, value: ast.AST) -> set[tuple[str, str]]:
+    """The (bound name, carried name) pairs one target takes from one value, element-wise.
+
+    A name carries through a name, through the element a literal key selects from a display or
+    comprehension, and through a one-element display; a call-built value is a boundary.
+    """
+    target, value = _unstar(target), _unstar(value)
+    if isinstance(value, ast.Subscript):
+        selected = _selected_element(value)
+        return set() if selected is None else _alias_pairs(target, selected)
+    if isinstance(value, _COMPREHENSIONS):
+        return _comprehension_pairs(target, value)
+    if isinstance(target, ast.Name):
+        if isinstance(value, ast.Name):
+            return {(target.id, value.id)}
+        elements = _elements(value)
+        return _alias_pairs(target, elements[0]) if len(elements) == 1 else set()
+    left, right = _elements(target), _elements(value)
+    if len(left) > 1 and len(right) == 1:
+        right = _elements(right[0]) or right
     if not left or len(left) != len(right):
         return set()
     pairs: set[tuple[str, str]] = set()
@@ -95,8 +148,8 @@ def _context_names(node: ast.AST, context: type[ast.expr_context]) -> set[str]:
 def _node_pairs(node: ast.AST) -> set[tuple[str, str]]:
     """The alias pairs one node makes, read off its own store and load child expressions.
 
-    Two bindings sit in a string field and are read explicitly: ``except E as name``, and a
-    ``match`` case pattern's names. An annotation is a type, never a value.
+    A ``with`` item and a ``match`` pattern are the two bindings that are not expression
+    pairs, a pattern's names sitting in string fields; an annotation is a type, never a value.
     """
     annotation = node.annotation if isinstance(node, ast.AnnAssign) else None
     children = [
@@ -110,8 +163,12 @@ def _node_pairs(node: ast.AST) -> set[tuple[str, str]]:
     if targets and sources and not isinstance(node, ast.AugAssign):
         for target in targets:
             pairs |= _alias_pairs(target, sources[0])
-    if isinstance(node, ast.ExceptHandler) and node.name and node.type is not None:
-        pairs |= {(node.name, name) for name in _context_names(node.type, ast.Load)}
+    if isinstance(node, ast.With | ast.AsyncWith):
+        for item in node.items:
+            carried = _context_names(item.context_expr, ast.Load)
+            if item.optional_vars is not None:
+                for bound in _context_names(item.optional_vars, ast.Store):
+                    pairs |= {(bound, name) for name in carried}
     if isinstance(node, ast.Match):
         carried = _context_names(node.subject, ast.Load)
         for case in node.cases:
@@ -261,8 +318,8 @@ NO_PER_MATCH_REBUILD = Rule(
     find=_rebuild_offenders,
     summary=(
         "A masking loop that rebuilds the string once per credential is quadratic in a hostile "
-        "line's length. Follow each bind through every store/load pair the AST shows; a value "
-        "passed through a call, a subscript or a container is out of syntactic reach."
+        "line's length. Follow each bind through every store/load pair the AST shows, header "
+        "targets and comprehension elements included; a value passed through a call is out of reach."
     ),
     premise=None,
     bite=_bites,

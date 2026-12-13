@@ -1,7 +1,7 @@
 """One row per binding derivation the emit guard must follow, as data, never executed.
 
-A row expected ``()`` is a boundary the guard is honest about: the value arrives through a
-call, a subscript or an exception, so no name is carried and no syntax guard can follow it.
+A row expected ``()`` is a measured boundary: a name crossing a call is out of reach, and an
+exception binds the exception, so no name holding the line is carried.
 """
 
 from __future__ import annotations
@@ -46,12 +46,20 @@ _RENAMES = {
     "rename-nested-deep": "        (prev, _), _ = (out, 0), 0\n",
     "rename-starred": "        *prev, = (out,)\n",
     "rename-walrus": "        if (prev := out):\n            pass\n",
+    "rename-comprehension": "        prev = [seen for seen in (out,)][0]\n",
+    "rename-indexed-display": "        prev = [out][0]\n",
+    "rename-selected-index": "        prev = [MARK, out][1]\n",
+    "rename-selected-dict": '        prev = {"a": out}["a"]\n',
 }
 
 #: Rows whose bind is a statement header, carrying the recopy inside its own block.
 _HEADER_BINDS = {
     "bind-loop-target": "        for prev in (out,):\n            out = prev + MARK\n",
+    "bind-for-tuple-target": "        for prev, _ in ((out, 0),):\n            out = prev + MARK\n",
     "bind-with-target": "        with out as prev:\n            out = prev + MARK\n",
+    "bind-with-tuple-vars": "        with holder(out) as (prev, _):\n            out = prev + MARK\n",
+    "bind-with-call": "        with holder(out) as prev:\n            out = prev + MARK\n",
+    "bind-with-nullcontext": "        with nullcontext(out) as prev:\n            out = prev + MARK\n",
     "bind-match-capture": "        match out:\n            case prev:\n                out = prev + MARK\n",
     "bind-match-sequence": (
         "        match (out,):\n            case (prev,):\n                out = prev + MARK\n"
@@ -61,14 +69,17 @@ _HEADER_BINDS = {
 #: Rows the guard stays quiet on, each a measured boundary rather than an oversight.
 _QUIET = {
     "quiet-object-store": "        self.prev = out\n        out = self.prev + MARK\n",
-    "quiet-with-call": "        with nullcontext(out) as prev:\n            out = prev + MARK\n",
     "quiet-except-name": (
         "        try:\n"
         "            probe(at)\n"
         "        except ValueError as prev:\n"
         "            out = prev + MARK\n"
     ),
-    "quiet-comprehension-source": "        prev = [seen for seen in (out,)][0]\n        out = prev + MARK\n",
+    "quiet-except-carried": (
+        "        try:\n            probe(at)\n        except W(out) as prev:\n            out = prev + MARK\n"
+    ),
+    "quiet-comprehension-other": "        prev = [other for seen in (out,)][0]\n        out = prev + MARK\n",
+    "quiet-selected-negative": "        prev = (out, MARK)[-1]\n        out = prev + MARK\n",
     "quiet-call-rebind": "        out = probe(out)\n",
     "quiet-dict-rebind": "        out = {**out, at: MARK}\n",
 }
