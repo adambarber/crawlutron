@@ -25,6 +25,7 @@ __all__ = [
     "ResourceGovernor",
     "build_resource_governor",
     "install_resource_governor",
+    "resource_gate",
     "resource_governor",
 ]
 
@@ -54,14 +55,26 @@ def build_resource_governor(gate: ResourceGate) -> AdmissionGate:
     )
 
 
+_gate: ResourceGate | None = None
 _governor: ResourceGovernor | None = None
 
 
+def resource_gate() -> ResourceGate:
+    """The one process gate: the governor's gauges and the loop-lag sampler live here.
+
+    The probe is wired on that gate, so it only samples once the lifespan starts it.
+    """
+    global _gate
+    if _gate is None:
+        _gate = ResourceGate(lag_probe_enabled=True)
+    return _gate
+
+
 def resource_governor() -> ResourceGovernor:
-    """The one process-wide governor, derived from RAM on its first consultation."""
+    """The one process-wide governor, derived from the process gate's gauges."""
     global _governor
     if _governor is None:
-        _governor = build_resource_governor(ResourceGate())
+        _governor = build_resource_governor(resource_gate())
     return _governor
 
 
@@ -72,12 +85,17 @@ def install_resource_governor(governor: ResourceGovernor) -> None:
 
 
 def _reset() -> None:
-    global _governor
+    # Stop the sampler before dropping the reference: a reset during service would
+    # otherwise orphan a probe task that ticks forever on a gate nothing reads.
+    global _gate, _governor
+    if _gate is not None:
+        _gate.close()
+    _gate = None
     _governor = None
 
 
 def _has() -> bool:
-    return _governor is not None
+    return _gate is not None or _governor is not None
 
 
 process_state.register(__name__, _reset, _has)

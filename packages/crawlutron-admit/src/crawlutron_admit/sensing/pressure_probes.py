@@ -81,6 +81,10 @@ class LoopLagProbe:
             self._task.cancel()
         self._task = None
 
+    def is_running(self) -> bool:
+        """Whether a live sampling task exists, so an owner can report the opt-in."""
+        return self._task is not None and not self._task.done()
+
     async def _run(self) -> None:
         while True:
             try:

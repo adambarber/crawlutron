@@ -307,7 +307,7 @@ async def _startup_services(
 ) -> None:
     """Start sampler, pools, cookies, metrics, jobs, watches; steps record for symmetric unwinding."""
     install_default_executor(asyncio.get_running_loop())
-    from crawlutron.orchestration.engine import resource_gate
+    from crawlutron.orchestration.resource_governor import resource_gate
     from crawlutron.runtime.readiness_state import READINESS_STATE
 
     # Readiness saturation comes from the live gate, not metrics gauges.
@@ -464,7 +464,7 @@ async def _shutdown_services(
 
 async def _standard_shutdown_steps(_app: FastAPI) -> None:
     """Close resources not tracked in startup_steps; one failing step never skips the next close."""
-    from crawlutron.orchestration.engine import resource_gate
+    from crawlutron.orchestration.resource_governor import resource_gate
     from crawlutron.transport.http_client_pool import close_async_http_client, close_cffi_session
 
     async def _close_gate() -> None:

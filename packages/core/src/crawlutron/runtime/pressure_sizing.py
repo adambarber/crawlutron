@@ -229,6 +229,8 @@ class _GaugeSurface(Protocol):
 
     def cpu_ratio(self) -> float: ...
 
+    def lag_ratio(self) -> float: ...
+
 
 class _SeamGauge(KernelResourceGauge):
     """A kernel gauge over one seam ratio reader and its sample readiness.
@@ -335,6 +337,12 @@ def _subgate_warmth(gate: _GaugeSurface, which: str) -> Callable[[], bool]:
     return lambda: True
 
 
+def _seam_lag(gate: _GaugeSurface) -> Callable[[], Ratio]:
+    """The gate's loop-lag multiplier as the kernel's Ratio plate."""
+
+    return lambda: Ratio(gate.lag_ratio())
+
+
 def build_admission_gate(
     gate: _GaugeSurface,
     policy: AdmissionPolicy | None = None,
@@ -389,6 +397,7 @@ def build_admission_gate(
         sensing=sensing,
         clock=_MonotonicClock(),
         signal=_seam_signal(),
+        loop_lag=_seam_lag(gate),
         memory_budget=Bytes(max(fully_loaded, 1)),
     )
 

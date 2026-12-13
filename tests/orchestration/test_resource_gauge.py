@@ -164,3 +164,21 @@ async def test_resource_gate_folds_loop_lag_into_scale():
         assert gate.batch_scale_factor() == pytest.approx(0.0, abs=0.01)
     finally:
         gate.close()
+
+
+async def test_the_http_scale_never_escapes_a_lagging_loop():
+    """HTTP work rides the CPU scale, but a lagging loop sheds it too.
+
+    Mutant: the CPU-headroom branch returning the CPU scale unscaled leaves HTTP
+    work at full speed on a loop the batch door has already throttled to zero.
+    """
+    from tests._lag_scheduling import lagged_gate
+
+    gate = lagged_gate(lag=0.40)
+    gate.start_lag_probe()
+    try:
+        for _ in range(8):
+            await asyncio.sleep(0)
+        assert gate.http_scale_factor() == 0.0
+    finally:
+        gate.close()

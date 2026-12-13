@@ -1851,7 +1851,7 @@ graph LR
     discovery_well_known --> fastapi
     main --> config_settings
     main --> config_settings_cache
-    main --> orchestration_engine
+    main --> orchestration_resource_governor
     main --> runtime_app_module_ref
     main --> runtime_logging_config
     main --> runtime_metrics

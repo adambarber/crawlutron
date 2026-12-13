@@ -47,6 +47,11 @@ exposes `MemoryGate`, `CpuGate`, `LoopLagProbe` and `ResourceGate`. Reads are
 short-window cached because they happen on every tick; `reset_cache()`/`has_cache()`
 exist so an adapter can see and clear that window.
 
+The loop-lag probe is opt-in on the concrete gate: `ResourceGate(lag_probe_enabled=True)`
+composes it, `start_lag_probe()` schedules it on the running loop, and `lag_ratio()`
+(1.0 healthy, 0.0 at the hard lag threshold) is the multiplier `batch_scale_factor()`
+and `http_scale_factor()` fold into every scale. A default gate never samples.
+
 ## Refusals
 
 Two classes, and they are told apart by type:

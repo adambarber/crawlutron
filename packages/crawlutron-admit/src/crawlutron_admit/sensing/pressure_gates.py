@@ -182,6 +182,14 @@ class ResourceGate:
         if self._lag_probe_enabled:
             self._lag_probe.start()
 
+    def lag_probe_active(self) -> bool:
+        """Whether the opt-in sampler is live: off before the start and after close."""
+        return self._lag_probe.is_running()
+
+    def lag_ratio(self) -> float:
+        """The loop-lag multiplier: 1.0 healthy, 0.0 at the hard lag threshold."""
+        return self._lag_probe.factor()
+
     def memory_ratio(self) -> float:
         return self.memory.usage_ratio()
 
@@ -194,20 +202,22 @@ class ResourceGate:
 
     def batch_scale_factor(self) -> float:
         base = min(self.memory.batch_scale_factor(), self.cpu.batch_scale_factor())
-        # A lagging event loop is its own bottleneck regardless of cgroup CPU;
-        # shed load proportionally when it falls behind its scheduled cadence.
-        return base * self._lag_probe.factor()
+        return self._lag_scaled(base)
 
     def http_scale_factor(self) -> float:
         """Scale factor for HTTP-only (browser-free) tasks.
 
-        With ample CPU headroom (>50%) HTTP work rides the CPU-implied scale, escaping
-        the browser-held-memory bottleneck; only when CPU is tight does it fall back.
+        With CPU headroom above 50% HTTP work rides the CPU scale, escaping the
+        browser-held-memory bottleneck; both branches fold the loop-lag multiplier.
         """
         cpu_headroom = self.cpu.headroom_fraction()
         if cpu_headroom > 0.5:
             # CPU has ample headroom -> HTTP tasks ride the CPU scale, escaping
             # the browser-held-memory bottleneck that throttles browser batches.
-            return self.cpu.batch_scale_factor()
+            return self._lag_scaled(self.cpu.batch_scale_factor())
         # CPU is tight -> HTTP tasks respect combined pressure
         return self.batch_scale_factor()
+
+    def _lag_scaled(self, base: float) -> float:
+        """Shed load for a lagging event loop regardless of cgroup CPU headroom."""
+        return base * self._lag_probe.factor()

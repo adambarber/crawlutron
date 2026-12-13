@@ -28,6 +28,7 @@ from crawlutron.orchestration.request_pipeline import (
 from crawlutron.orchestration.resource_governor import (
     build_resource_governor,
     install_resource_governor,
+    resource_gate,
     resource_governor,
 )
 from crawlutron.runtime import process_state
@@ -54,14 +55,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 robots_cache = _robots_policy.robots_cache
-
-# Read the gate via resource_gate(): do not capture the reference before the reset swaps it.
-_resource_gate = ResourceGate()
-
-
-def resource_gate() -> ResourceGate:
-    """The process admission gate the engine reserves against."""
-    return _resource_gate
 
 
 def purge_robots_cache() -> int:
@@ -298,18 +291,18 @@ async def _teardown_spill(spill: CrawlSpillStore, state: PipelineState | None, p
 
 def _pipeline_dependencies(
     fetch_and_decode: FetchAndDecode | None,
-    resource_gate: ResourceGate | None,
+    gate: ResourceGate | None,
 ) -> PipelineDependencies:
     """The process-wide dependencies a crawl binds: shared caches and gate."""
-    if resource_gate is not None:
+    if gate is not None:
         # An explicitly injected gauge is a test seam: size the one governor from it.
-        install_resource_governor(build_resource_governor(resource_gate))
+        install_resource_governor(build_resource_governor(gate))
     return PipelineDependencies(
         get_content_cache=shared_content_cache,
         fresh_seeds=fresh_seeds,
         fetch_and_decode=fetch_and_decode,
         shared_http_cache=shared_http_cache(),
-        resource_gate=resource_gate if resource_gate is not None else _resource_gate,
+        resource_gate=gate if gate is not None else resource_gate(),
         resource_governor=resource_governor(),
     )
 
@@ -317,9 +310,6 @@ def _pipeline_dependencies(
 def _reset() -> None:
     """Rebuild every process-wide resource the engine shares across crawls."""
     robots_cache.clear()
-    global _resource_gate
-    # The shared admission gate, reset with the caches; see :func:`resource_gate`.
-    _resource_gate = ResourceGate()
 
 
 def _has() -> bool:

@@ -338,8 +338,10 @@ transport status.
   `304`.
 - **Resource self-tuning** (`#self-tuning`): the engine senses its own cgroup
   memory/CPU ceiling and throttles recursive-batch dispatch to ride at the
-  targets instead of OOMing or tripping the kernel CPU throttle. No operator
-  tuning is required.
+  targets instead of OOMing or tripping the kernel CPU throttle. The same gate
+  samples event-loop lag once the service starts and folds it into every scale:
+  1.0 while the loop is responsive, falling to 0 at the hard lag threshold. No
+  operator tuning is required.
 - **HTTP-aware admission**: each browser page is a ≈700 MiB process (≈600–900 MiB
   RSS), so browser work is gated by memory as much as CPU. The admission kernel
   gives the HTTP lane a `RideCpuWhenFree(0.5)` scale: above 50% CPU headroom,

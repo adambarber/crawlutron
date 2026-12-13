@@ -52,6 +52,10 @@ class FakeResourceGauge:
         self.calls.append("cpu")
         return self._cpu
 
+    def lag_ratio(self) -> float:
+        self.calls.append("lag")
+        return 1.0
+
 
 def simple_page_route(url, sent_headers, timeout, max_content_length):
     """The one 200-HTML answer the admission/dispatch tests share."""

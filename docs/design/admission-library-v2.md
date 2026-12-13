@@ -288,13 +288,21 @@ The floor and the hard memory ceiling can conflict. The decision, decisive:
 
 - `ResourceId` — `MEMORY`, `CPU`, `LOOP_LAG` (closed `StrEnum`). **LOOP_LAG
   keeps a multiplicative role** (§10, M4 correction): it is a throttle
-  *multiplier* on the min-all result (`pressure_gates.py:199`
-  base * self._lag_probe.factor(); `factor` (`pressure_probes.py:112`)),
-  **not** a third member of the min-all LIMITS array. `Limits` and `Sensing`
-  are complete over `{MEMORY, CPU}` only; LOOP_LAG is modeled as
-  `loop_lag_multiplier: Ratio` (a ratio in `[0,1]`, validated), read from the
-  gate's lag probe, applied multiplicatively after min-all. This records the
-  loop-lag dispatch-curve delta without changing its semantics.
+  *multiplier* on the min-all result (`batch_scale_factor()` in
+  `pressure_gates.py`, `base * self._lag_probe.factor()`; `factor` in
+  `pressure_probes.py`), **not** a third member of the min-all LIMITS array.
+  `Limits` and `Sensing` are complete over `{MEMORY, CPU}` only; LOOP_LAG is
+  modeled as `loop_lag_multiplier: Ratio` (a ratio in `[0,1]`, validated),
+  read from the gate's `lag_ratio()` and handed to the kernel as its
+  `loop_lag` plate by `build_admission_gate`, applied multiplicatively after
+  min-all. This records the loop-lag dispatch-curve delta without changing its
+  semantics.
+- **One gate, one probe, one wiring.** `resource_governor.resource_gate()`
+  composes the process `ResourceGate(lag_probe_enabled=True)`; the lifespan
+  starts its sampler on the running loop, and the governor is built on that
+  same gate (`build_resource_governor(resource_gate())`). A second gate
+  anywhere leaves a working sensor feeding a throttle no decision consults,
+  and it holds twice the cgroup reads.
 - `LaneId` — `GENERAL` (HTTP), `HEAVY` (browser). Closed `StrEnum`.
   Crawlutron maps HTTP→GENERAL, BROWSER→HEAVY *at the seam only*
   (`_bucket_tasks_by_tier` (`request_pipeline.py:302`)), never inside the
@@ -1004,7 +1012,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    (§2) and `http_scale_factor`→`RideCpuWhenFree`.
 4. **Loop-lag multiplicative delta recorded and preserved**:
    `batch_scale_factor = min(mem, cpu) × lag.factor()`
-   (`pressure_gates.py:199`) ⇒ v2 keeps LOOP_LAG as `loop_lag_multiplier`
+   (`pressure_gates.py`, `ResourceGate.batch_scale_factor`) ⇒ v2 keeps LOOP_LAG as `loop_lag_multiplier`
    multiplied after min-all, **not** a third LIMITS ratio (§2). Documented in
    the seam; the closed-loop-lag dispatch curve is a known, recorded behavior
    delta in v2's design notes, with a seam-parity test (§9.6) asserting the

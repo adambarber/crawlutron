@@ -327,8 +327,9 @@ DECLARED_SURFACE_RATCHET = {
     # ceiling; every exported name is an entry point except the batch-size constant.
     "packages/core/src/crawlutron/service/job_frontier.py": (4, 3),
     "packages/core/src/crawlutron/orchestration/request_pipeline.py": (5, 3),
-    # #1023: the one injected admission governor; a future coordinator swaps in here.
-    "packages/core/src/crawlutron/orchestration/resource_governor.py": (4, 4),
+    # #1023: the one injected admission governor; #1145 RAISED to (5, 5):
+    # resource_gate, the process gate the governor and the sampler share.
+    "packages/core/src/crawlutron/orchestration/resource_governor.py": (5, 5),
     "packages/core/src/crawlutron/transport/robots_parse.py": (6, 6),
     "packages/core/src/crawlutron/orchestration/strategy_chain.py": (4, 2),
     "packages/core/src/crawlutron/runtime/worker_dispatch.py": (1, 1),
