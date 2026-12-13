@@ -126,8 +126,8 @@ def test_the_scripts_typing_budget_reaches_scripts() -> None:
     _assert_undeclared_record_fires()
 
 
-#: Tests budget: the 10 record rows live under packages/<member>/tests homes a flat walk never saw
-#: (#2222), two of them alias spellings, and the 9 annotated Any rows are the open program.
+#: Tests budget: 8 of the 10 record rows live under packages/<member>/tests homes a flat walk
+#: never saw (#2222), while both alias spellings live under tests/; the 9 Any rows are open.
 _TEST_BUDGETS = {_METRIC: 10, _ANY: 9}
 
 _SUITE_HOMES = tuple(REPO_ROOT / home for home in get_test_roots())

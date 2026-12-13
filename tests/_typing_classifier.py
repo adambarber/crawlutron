@@ -120,9 +120,9 @@ def _is_type_expression(value: ast.expr) -> bool:
 
 
 def candidates(tree: ast.AST) -> list[tuple[str, int, str]]:
-    """Every (metric, lineno, annotation) this tree offers, counted or not. Three
-    annotated positions carry what a caller is checked against; ``AnnAssign`` also
-    covers dataclass fields (written `x: T = field(...)`), the most-checked type.
+    """Every (metric, lineno, annotation) this tree offers, counted or not. Four type
+    positions carry what a caller is checked against: an argument, an annotated assignment
+    (also a dataclass field), a return, and a type-alias value.
     """
     return list(_candidates(tree))
 
@@ -137,7 +137,7 @@ def _aliases(tree: ast.AST) -> Iterator[tuple[int, ast.expr]]:
             yield node.lineno, node.value
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             if _is_type_alias_annotation(node.annotation):
-                yield node.lineno, node.value
+                yield node.lineno, _materialized(node.value)
         elif isinstance(node, ast.Assign):
             named = all(isinstance(target, ast.Name) for target in node.targets)
             if named and _is_type_expression(node.value):
