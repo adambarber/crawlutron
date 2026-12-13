@@ -56,13 +56,14 @@ def _dial_to(port: int, writers: list[asyncio.StreamWriter] | None = None) -> Di
 
 
 @asynccontextmanager
-async def _silent_origin(seen: list[asyncio.StreamWriter]) -> AsyncGenerator[int]:
+async def _silent_origin(seen: list[asyncio.StreamWriter], idle: list[bool]) -> AsyncGenerator[int]:
     """An origin that reads the request to EOF, then neither answers nor closes."""
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         seen.append(writer)
         try:
             await reader.read()
+            idle.append(True)
             await asyncio.Event().wait()
         except (TimeoutError, OSError):
             return
@@ -397,8 +398,9 @@ async def test_a_silent_origin_after_the_request_eof_still_expires_quietly(
     monkeypatch.setattr(egress_mod, "TUNNEL_LIFETIME", 0.25)
     resolves_in_sequence(monkeypatch, PUBLIC_IP)
     seen: list[asyncio.StreamWriter] = []
+    idle: list[bool] = []
     async with _proxy_logs() as records:
-        async with _silent_origin(seen) as origin_port:
+        async with _silent_origin(seen, idle) as origin_port:
             async with _proxy(_dial_to(origin_port)) as server:
                 reader, writer = await asyncio.open_connection("127.0.0.1", server.port)
                 try:
@@ -407,6 +409,8 @@ async def test_a_silent_origin_after_the_request_eof_still_expires_quietly(
                     assert (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)).startswith(
                         b"HTTP/1.1 200"
                     )
+                    writer.write_eof()
+                    await await_until(lambda: bool(idle), "the origin to read the request to its end")
                     await await_until(
                         lambda: server.active_handlers == 0, "the lifetime to release both halves"
                     )

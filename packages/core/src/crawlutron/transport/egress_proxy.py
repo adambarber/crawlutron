@@ -185,7 +185,7 @@ async def _relay(
     writers: list[_Writer],
 ) -> None:
     """Copy bytes both ways under one finite lifetime; an overrun aborts both sockets."""
-    writers.extend((writer, upstream_writer))
+    writers.append(upstream_writer)
     try:
         outcomes = await asyncio.wait_for(
             asyncio.gather(
