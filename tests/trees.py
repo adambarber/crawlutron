@@ -13,7 +13,7 @@ from functools import cache
 from tests.chokepoint_paths import APP_ROOT, TESTS_DIR
 from tests.chokepoint_walks import trees_under
 
-__all__ = ["tree_under_tests", "app_reads", "test_tree_module_names"]
+__all__ = ["app_reads", "test_tree_module_names", "tree_under_tests"]
 
 
 def tree_under_tests(*, exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Module], ...]:

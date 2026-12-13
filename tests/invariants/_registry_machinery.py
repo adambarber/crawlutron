@@ -19,8 +19,8 @@ _DEFINITION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 __all__ = [
     "PROPERTY_BY_NAME",
-    "_PROPERTY_MODULES",
     "Property",
+    "_PROPERTY_MODULES",
     "_PropertyObservations",
     "_module_aware",
     "_observed_property_count",

@@ -30,18 +30,19 @@ _CALLABLES = tuple(name for name in _MOVED if callable(getattr(door, name)))
 
 _DECLARED_SURFACE = (
     "ADMISSION_ROOT",
-    "COMMAND_TOKENS",
-    "canonical_tree",
     "APP_ROOT",
     "APP_ROOTS",
+    "COMMAND_TOKENS",
     "MCP_ROOT",
     "PACKAGE_ROOTS",
-    "REST_ROOT",
     "REPO_ROOT",
+    "REST_ROOT",
     "SAFE_URL_ROOT",
     "SCAN_ROOTS",
     "TESTS_DIR",
     "TRANSPORT_DIR",
+    "canonical_tree",
+    "discovered_files",
     "get_test_roots",
     "import_roots",
     "is_exempt",
@@ -54,13 +55,12 @@ _DECLARED_SURFACE = (
     "reachable_command_texts",
     "read_file_text",
     "relative_posix",
+    "scan_findings",
     "scan_roots",
+    "scanned_files",
     "uv_workspace_members",
     "workspace_package_dirs",
     "workspace_project",
-    "discovered_files",
-    "scanned_files",
-    "scan_findings",
 )
 
 _PATH_DOOR_NAMES = (
@@ -93,9 +93,11 @@ def test_the_primary_bodies_resolve_the_door_globals() -> None:
     assert door.trees_under.__globals__ is vars(door)
 
 
-def test_the_shim_keeps_the_declared_surface_verbatim() -> None:
-    """The 32-name ``__all__`` moved unchanged, so one door still answers every test-side call."""
-    assert shim.__all__ == list(_DECLARED_SURFACE)
+def test_the_shim_keeps_the_declared_surface_unchanged() -> None:
+    """The same 32 names moved, so one door still answers every test-side call; the
+    roster's order belongs to the tree-wide sorted-roster gate.
+    """
+    assert sorted(shim.__all__) == sorted(_DECLARED_SURFACE)
 
 
 @pytest.mark.parametrize("name", _PATH_DOOR_NAMES)

@@ -20,12 +20,12 @@ from tests.property_registry import Property
 __all__ = [
     "DefinitionNode",
     "FunctionNode",
+    "_module_definition_index",
+    "_module_name",
     "app_names",
     "assert_trees_clean",
     "function_defs",
     "module_level_bindings",
-    "_module_definition_index",
-    "_module_name",
 ]
 
 

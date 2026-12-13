@@ -33,9 +33,9 @@ META: dict[str, JsonValue] = {
 }
 
 __all__ = [
+    "KeyedToolCaller",
     "META",
     "PROTOCOL",
-    "KeyedToolCaller",
     "ToolStructured",
     "anonymous_tool_call",
     "issue_key",

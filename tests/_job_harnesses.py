@@ -282,7 +282,6 @@ def _execution_policy(policy: PolicyLike | None) -> PolicyLike:
 
 __all__ = [
     "ScriptedExecute",
-    "scripted_engine",
     "_create_api_job",
     "_execution_payload",
     "_execution_policy",
@@ -308,6 +307,7 @@ __all__ = [
     "run_seeded_job",
     "run_seeded_scripted_job",
     "run_to_terminal",
+    "scripted_engine",
     "seed_frontier",
     "single_shot_job",
     "single_shot_orphan",

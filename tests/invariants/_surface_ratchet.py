@@ -6,7 +6,7 @@ detector and its arming premise import them from one declared home.
 
 from __future__ import annotations
 
-__all__ = ["OWNER_PUBLIC_SURFACE_RATCHET", "DECLARED_SURFACE_RATCHET"]
+__all__ = ["DECLARED_SURFACE_RATCHET", "OWNER_PUBLIC_SURFACE_RATCHET"]
 
 # Values are (declared public symbols, executable entry points).
 OWNER_PUBLIC_SURFACE_RATCHET = {

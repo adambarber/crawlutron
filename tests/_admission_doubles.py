@@ -12,8 +12,8 @@ from crawlutron.orchestration.resource_governor import ResourceGovernor
 __all__ = [
     "FakeResourceGauge",
     "no_crawl_delay",
-    "simple_page_route",
     "run_sync_batch",
+    "simple_page_route",
 ]
 
 

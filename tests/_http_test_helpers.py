@@ -32,8 +32,8 @@ __all__ = [
     "HTTP_CFFI_IMPERSONATE",
     "cookie_header_for_url",
     "decode_body",
+    "decompress_body",
     "headers_for_strategy",
     "minimal_request",
     "quality_score",
-    "decompress_body",
 ]

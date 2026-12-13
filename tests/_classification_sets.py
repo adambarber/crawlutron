@@ -12,7 +12,7 @@ from crawlutron.vocabulary.taxonomy import (
     HTTP_BLOCKED_CLASSIFICATIONS,
 )
 
-__all__ = ["GROUPING_ASSIGNMENTS", "GROUPINGS", "UNRECOGNIZED_LABELS"]
+__all__ = ["GROUPINGS", "GROUPING_ASSIGNMENTS", "UNRECOGNIZED_LABELS"]
 
 # Labels that are not in the taxonomy at all: this is exactly where the two historical implementations
 # disagreed.

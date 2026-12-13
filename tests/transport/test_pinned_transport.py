@@ -46,7 +46,7 @@ class TestHeaderValueWireGuard:
         assert request.headers["X-Tenant"] == "Café"
 
 
-def test_the_browser_stability_check_stays_retired():
+def test_the_browser_stability_check_stays_retired_from_pinned_dns():
     """The two-fresh-resolve check never had a production caller: the browser family
     admits through NormalizedUrl and the egress proxy owns the rebinding verdict
     (#1364). Mutant: re-add check_ssrf_protection_stable to pinned_dns.

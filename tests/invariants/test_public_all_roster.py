@@ -1,7 +1,7 @@
 """The ``__all__`` roster itself: one literal statement of a public surface.
 
-Exactness, not shape: every declared name is bound by its module (#2221), no roster repeats
-a name or drifts out of order, and no module invents an alias beside a declaration's home.
+Exactness, not shape, tree-wide: every declared name is bound by its module (#2221),
+no roster repeats a name or drifts out of order, and no alias sits beside its home.
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import pathlib
 
 from crawlutron import deployment
 from crawlutron.orchestration import engine
-from tests._walk_primitives import import_roots
-from tests.chokepoint_paths import REPO_ROOT, relative_posix
+from tests._walk_primitives import python_bearing_roots
+from tests.chokepoint_paths import REPO_ROOT, TESTS_DIR, relative_posix
 from tests.chokepoint_walks import assignment_targets, trees_under
 from tests.invariants._shared import _declared_public_symbols, all_entries
 
@@ -38,8 +38,8 @@ def _top_level_bindings(tree: ast.Module) -> set[str]:
 
 
 def _declaring_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """Every shipped module, root packages included: __all__ lives on a package root."""
-    return tuple(tree for root in import_roots() for tree in trees_under(REPO_ROOT / root))
+    """Every module in every python-bearing root, tests and scripts included."""
+    return tuple(tree for root in python_bearing_roots() for tree in trees_under(REPO_ROOT / root))
 
 
 def _all_value(tree: ast.Module) -> ast.expr | None:
@@ -145,6 +145,14 @@ def _all_order_offenders(trees: tuple[tuple[pathlib.Path, ast.Module], ...] | No
 
 def test_every_all_is_sorted_and_duplicate_free():
     assert not (offenders := _all_order_offenders()), "; ".join(offenders)
+
+
+def test_the_roster_walk_reaches_the_test_tree():
+    """The default walk is every python-bearing root, so a tests-only roster is checked.
+    Mutant: derive the walk from the shipped import roots again.
+    """
+    roots = {path.relative_to(REPO_ROOT).parts[0] for path, _ in _declaring_trees()}
+    assert TESTS_DIR.name in roots
 
 
 def test_the_all_order_detector_bites():

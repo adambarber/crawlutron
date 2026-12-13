@@ -50,18 +50,19 @@ from utils.paths import (
 
 __all__ = [
     "ADMISSION_ROOT",
-    "COMMAND_TOKENS",
-    "canonical_tree",
     "APP_ROOT",
     "APP_ROOTS",
+    "COMMAND_TOKENS",
     "MCP_ROOT",
     "PACKAGE_ROOTS",
-    "REST_ROOT",
     "REPO_ROOT",
+    "REST_ROOT",
     "SAFE_URL_ROOT",
     "SCAN_ROOTS",
     "TESTS_DIR",
     "TRANSPORT_DIR",
+    "canonical_tree",
+    "discovered_files",
     "get_test_roots",
     "import_roots",
     "is_exempt",
@@ -74,13 +75,12 @@ __all__ = [
     "reachable_command_texts",
     "read_file_text",
     "relative_posix",
+    "scan_findings",
     "scan_roots",
+    "scanned_files",
     "uv_workspace_members",
     "workspace_package_dirs",
     "workspace_project",
-    "discovered_files",
-    "scanned_files",
-    "scan_findings",
 ]
 
 

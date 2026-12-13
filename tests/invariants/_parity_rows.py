@@ -37,8 +37,8 @@ PRINCIPLED_ROWS: tuple[ParityRow, ...] = (
 EXCLUDED_ROUTES = {(row.method, row.path) for row in (*ACCIDENT_ROWS, *PRINCIPLED_ROWS)}
 
 __all__ = [
-    "ACCIDENT_ROW_COUNT",
     "ACCIDENT_ROWS",
+    "ACCIDENT_ROW_COUNT",
     "EXCLUDED_ROUTES",
     "PRINCIPLED_ROWS",
     "ParityRow",

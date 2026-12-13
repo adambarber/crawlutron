@@ -6,7 +6,7 @@ live here so sibling seals cannot drift into divergent walks; each seal declares
 
 from __future__ import annotations
 
-__all__ = ["reachable", "offender_pairs", "assert_sealed_layer_present"]
+__all__ = ["assert_sealed_layer_present", "offender_pairs", "reachable"]
 
 
 def reachable(modules: dict[str, set[str]], start: str) -> set[str]:

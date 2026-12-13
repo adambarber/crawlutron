@@ -24,13 +24,6 @@ from crawlutron_admit import (
 _GENERAL_ONE = Want.of(general=Count(1), heavy=Count(0))
 
 __all__ = [
-    "_GENERAL_ONE",
-    "_auto",
-    "_ceiling_one_gate",
-    "_finish",
-    "_followup_grants",
-    "_hold_one",
-    "_live",
     "AdmissionRefused",
     "Allocation",
     "Count",
@@ -41,6 +34,13 @@ __all__ = [
     "StallGuard",
     "Want",
     "WrongGateError",
+    "_GENERAL_ONE",
+    "_auto",
+    "_ceiling_one_gate",
+    "_finish",
+    "_followup_grants",
+    "_hold_one",
+    "_live",
 ]
 
 
