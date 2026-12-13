@@ -215,6 +215,21 @@ def test_dockerfile_fetches_the_browser_without_a_seed_mount() -> None:
     assert "from=seed" not in text, "no seed bind mount: the image must build from a bare checkout"
 
 
+def test_the_browser_fetch_installs_the_target_platforms_build() -> None:
+    """Kills the builder-arch mutant: an arm64 image carrying an x86_64 browser."""
+    stage = _stage("camoufox-binary")
+    assert "ARG TARGETARCH" in stage, "the fetch stage must declare BuildKit's target platform"
+    fetches = [
+        line
+        for line in stage.replace("\\\n", " ").splitlines()
+        if "camoufox_offline_fetch" in line and line.startswith("RUN ")
+    ]
+    assert len(fetches) == 1, fetches
+    assert "CRAWLUTRON_BROWSER_ARCH=$TARGETARCH" in fetches[0], (
+        f"the fetch must be told the platform it builds for: {fetches[0]!r}"
+    )
+
+
 def test_the_bundle_ships_only_the_font_groups_a_linux_identity_reads() -> None:
     """Kills three mutants: a dropped linux group, a kept macOS group, and no removal.
 

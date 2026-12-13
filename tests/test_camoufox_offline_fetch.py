@@ -6,10 +6,18 @@ import re
 import tomllib
 
 import camoufox.__main__ as cli
+import pytest
 import yaml
 from camoufox.pkgman import AvailableVersion, RepoConfig
 
-from scripts.camoufox_offline_fetch import PIN_SHA256, PIN_TAG, PIN_URL, pinned_versions
+from scripts.camoufox_offline_fetch import (
+    PIN_ASSETS,
+    PIN_SHA256,
+    PIN_TAG,
+    PIN_URL,
+    pinned_versions,
+    target_arch,
+)
 from tests._host_assert import host_of
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
@@ -32,13 +40,46 @@ def test_the_download_is_a_pinned_direct_release_asset() -> None:
 
 
 def test_pinned_versions_carry_the_digest_without_an_api_call() -> None:
-    versions = pinned_versions(RepoConfig.get_default(), PIN_TAG)
+    versions = pinned_versions(RepoConfig.get_default(), PIN_TAG, arch="amd64")
     assert len(versions) == 1
     version = versions[0]
     assert isinstance(version, AvailableVersion)
     assert version.url == PIN_URL
     assert version.sha256 == PIN_SHA256
     assert version.version.full_string == "158.0.1-beta.41"
+
+
+def test_every_published_platform_has_its_own_pinned_asset() -> None:
+    """Kills the one-asset mutant: an arm64 image shipping the x86_64 browser."""
+    assert sorted(PIN_ASSETS) == ["amd64", "arm64"], sorted(PIN_ASSETS)
+    for arch, (url, sha256, size) in PIN_ASSETS.items():
+        assert url.rsplit("/", 1)[0] == f"{REPOSITORY}{PIN_TAG}", (arch, url)
+        assert host_of(url) == "github.com", url
+        assert len(sha256) == 64 and int(sha256, 16) > 0, (arch, sha256)
+        assert size > 1_000_000_000, (arch, size)
+    assert PIN_ASSETS["amd64"][0].rsplit("/", 1)[-1] == "camoufox-158.0.1-beta.41-lin.x86_64.zip"
+    assert PIN_ASSETS["arm64"][0].rsplit("/", 1)[-1] == "camoufox-158.0.1-beta.41-lin.arm64.zip"
+    assert PIN_ASSETS["amd64"][1] != PIN_ASSETS["arm64"][1]
+
+
+def test_the_asset_follows_the_target_arch_not_the_builder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills the builder-machine mutant: the build target decides the browser."""
+    for arch in ("amd64", "arm64"):
+        monkeypatch.setenv("CRAWLUTRON_BROWSER_ARCH", arch)
+        assert target_arch() == arch
+        version = pinned_versions(RepoConfig.get_default(), PIN_TAG)[0]
+        assert (version.url, version.sha256, version.asset_size) == PIN_ASSETS[arch], arch
+
+
+def test_an_architecture_with_no_pinned_asset_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills the fall-back-to-the-pin mutant: a wrong-arch browser, not a red build."""
+    monkeypatch.setenv("CRAWLUTRON_BROWSER_ARCH", "ppc64le")
+    with pytest.raises(SystemExit, match="no pinned camoufox build"):
+        pinned_versions(RepoConfig.get_default(), PIN_TAG)
 
 
 def test_the_browser_stage_pin_matches_the_locked_camoufox() -> None:

@@ -70,6 +70,9 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /app
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
+# BuildKit names the platform this stage builds FOR; a fetch running under
+# emulation would otherwise install the builder's own architecture.
+ARG TARGETARCH
 # The lock and every other manifest stay out of this stage: `uv.lock` changes
 # on ANY dependency edit, which is exactly what made this download rebuild.
 COPY packages/core/pyproject.toml /tmp/camoufox-pin.toml
@@ -95,6 +98,7 @@ RUN uv pip install --no-cache-dir --python /usr/local/bin/python \
 # only offline short-circuit: no build context is read, so bare `docker build .`
 # takes the same path with no extra flags.
 RUN --mount=type=cache,target=/root/.cache/camoufox-mount,sharing=locked \
+    CRAWLUTRON_BROWSER_ARCH=$TARGETARCH \
     PYTHONPATH=/camoufox-deps:/app/scripts XDG_CACHE_HOME=/root/.cache/camoufox-mount python -m camoufox_offline_fetch && \
     test -d /root/.cache/camoufox-mount/camoufox && mkdir -p /camoufox-bundle && \
     cp -a /root/.cache/camoufox-mount/camoufox/. /camoufox-bundle/
