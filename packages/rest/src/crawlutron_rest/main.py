@@ -233,12 +233,15 @@ def install_error_surface(app) -> None:
         validation_exception_handler,
     )
     from crawlutron_rest.api.middleware import limit_request_body, reject_hostile_origin
+    from crawlutron_rest.api.security_headers import install_security_headers
     from crawlutron_rest.api.throttle import throttle_anonymous_surfaces
 
     app.middleware("http")(reject_hostile_origin)
     app.middleware("http")(limit_request_body)
     # Last registered = outermost: the meter sees all requests; 413/403 rejections never escape the budget.
     app.middleware("http")(throttle_anonymous_surfaces)
+    # Beyond the meter: every response, including a sibling middleware's refusal, carries the headers.
+    app.middleware("http")(install_security_headers)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(DomainError, domain_error_handler)
     # 404/405 raise Starlette's base HTTPException; register base + Exception for the last-resort 500.

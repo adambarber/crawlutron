@@ -29,6 +29,7 @@ from crawlutron.service.errors import (
     validation_refusal,
 )
 from crawlutron.storage.ids import new_request_id
+from crawlutron_rest.api.security_headers import SECURITY_HEADERS
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,19 @@ _INTERNAL_ERROR_MESSAGE = "Unhandled exception in request handling"
 #: Synthetic code for an HTTPException whose detail is not envelope-shaped: a
 #: declared code, not http_<status>, so details carries the numeric status.
 MALFORMED_DETAIL_CODE = "malformed_error_detail"
+
+
+def _internal_error_response() -> JSONResponse:
+    """The one last-resort 500: the internal-error envelope plus the static headers.
+
+    Starlette's own server-error path bypasses this module, so the header write lives
+    here as well as in the middleware; one helper keeps the three branches identical.
+    """
+    return JSONResponse(
+        status_code=500,
+        content=error_envelope("internal_error", _INTERNAL_ERROR_MESSAGE),
+        headers=dict(SECURITY_HEADERS),
+    )
 
 
 def error_envelope_from_detail(detail: object, status_code: int) -> ErrorEnvelope:
@@ -79,10 +93,7 @@ async def validation_exception_handler(request: Request, exc: Exception) -> JSON
     check routes non-pydantic exceptions to the generic envelope, never the attribute access.
     """
     if not isinstance(exc, RequestValidationError):
-        return JSONResponse(
-            status_code=500,
-            content=error_envelope("internal_error", _INTERNAL_ERROR_MESSAGE),
-        )
+        return _internal_error_response()
     sanitized: list[JsonValue] = [
         cast(dict[str, JsonValue], {"loc": err.get("loc"), "msg": err.get("msg")}) for err in exc.errors()
     ]
@@ -107,10 +118,7 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
                 TRACEBACK: redact_traceback(exc),
             },
         )
-        return JSONResponse(
-            status_code=500,
-            content=error_envelope("internal_error", _INTERNAL_ERROR_MESSAGE),
-        )
+        return _internal_error_response()
     detail = getattr(exc, "detail", None)
     headers = getattr(exc, "headers", None)
     content = error_envelope_from_detail(detail, exc.status_code)
@@ -126,10 +134,7 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
 async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """Map a typed service refusal to the wire envelope (status, code, message, details)."""
     if not isinstance(exc, DomainError):
-        return JSONResponse(
-            status_code=500,
-            content=error_envelope("internal_error", _INTERNAL_ERROR_MESSAGE),
-        )
+        return _internal_error_response()
     rendered = render_error(exc, ErrorDoor.REST)
     return JSONResponse(status_code=rendered.status, content=rendered.envelope)
 

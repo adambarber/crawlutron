@@ -1695,6 +1695,7 @@ graph LR
     api_exceptions --> service_error_rendering
     api_exceptions --> service_errors
     api_exceptions --> storage_ids
+    api_exceptions --> api_security_headers
     api_exceptions --> fastapi
     api_exceptions --> starlette
     api_exempt_route_boot --> api_route_layer
@@ -1777,6 +1778,8 @@ graph LR
     api_route_layer --> api_dependencies
     api_route_layer --> api_throttle
     api_route_layer --> fastapi
+    api_security_headers --> pydantic
+    api_security_headers --> starlette
     api_throttle --> runtime_metrics
     api_throttle --> service_errors
     api_throttle --> service_meter_ledger
@@ -1881,6 +1884,7 @@ graph LR
     main --> api_mcp_router
     main --> api_middleware
     main --> api_router_registry
+    main --> api_security_headers
     main --> api_throttle
     main --> bind_posture
     main --> discovery_agent_hints

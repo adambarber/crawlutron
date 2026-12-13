@@ -16,9 +16,10 @@ from tests.chokepoint_walks import enclosing_function, parent_map, trees_under
 BUILDER_MODULE = "tests/_app_harnesses.py"
 GATE_MODULE = "tests/invariants/test_harness_middleware_parity.py"
 
-#: Pinned absolutely so a middleware dropped from ``install_error_surface``
-#: reds here too, not only in a parity comparison against a wounded reference.
+#: Pinned absolutely so a middleware dropped from ``install_error_surface`` reds here too;
+#: outermost first -- the headers ride every response, including a sibling's refusal.
 EXPECTED_MIDDLEWARE = (
+    "install_security_headers",
     "throttle_anonymous_surfaces",
     "limit_request_body",
     "reject_hostile_origin",
