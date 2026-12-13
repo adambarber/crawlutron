@@ -59,6 +59,14 @@ def target_arch() -> str:
     return arch
 
 
+def pinned_version() -> pkgman.Version:
+    """Camoufox's own Version for the pin, split from the one version string."""
+    release, _, build = PIN_VERSION.partition("-")
+    if not release or not build:
+        raise SystemExit(f"the pinned tag {PIN_TAG!r} carries no pre-release channel")
+    return pkgman.Version(build=build, version=release)
+
+
 def pinned_versions(
     repo_config: pkgman.RepoConfig, tag: str, arch: str | None = None
 ) -> list[pkgman.AvailableVersion]:
@@ -69,7 +77,7 @@ def pinned_versions(
     url, sha256, size = pinned_assets(arch or target_arch())
     return [
         pkgman.AvailableVersion(
-            version=pkgman.Version(build="beta.41", version="158.0.1"),
+            version=pinned_version(),
             url=url,
             is_prerelease=True,
             asset_size=size,

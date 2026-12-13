@@ -18,6 +18,7 @@ from scripts import camoufox_offline_fetch
 from scripts.camoufox_offline_fetch import (
     PIN_ASSETS,
     PIN_TAG,
+    PIN_VERSION,
     pinned_assets,
     pinned_build_name,
     pinned_versions,
@@ -55,6 +56,14 @@ def test_pinned_versions_carry_the_digest_without_an_api_call() -> None:
     assert version.url == url
     assert version.sha256 == sha256
     assert version.version.full_string == "158.0.1-beta.41"
+
+
+def test_the_stubbed_version_is_the_pinned_tag() -> None:
+    """Kills the hand-spelled version mutant: a tag bump would leave a stale literal."""
+    versions = pinned_versions(RepoConfig.get_default(), PIN_TAG, arch="amd64")
+    assert versions[0].version.full_string == PIN_VERSION, (
+        f"the stubbed Version {versions[0].version.full_string!r} is not the pin {PIN_VERSION!r}"
+    )
 
 
 def test_every_published_platform_has_its_own_pinned_asset() -> None:

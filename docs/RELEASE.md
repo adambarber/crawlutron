@@ -116,8 +116,9 @@ groups are faces that `browser_kwargs` never asks for; they are the bulk of the
 bundle.
 
 Compressed size is the sum of the image manifest's layer sizes, read back from a
-registry after `docker buildx build --target runtime -t <tag> -f
-apps/service/Dockerfile .` and a push to a local registry:
+registry after `docker buildx build --platform linux/arm64 --target runtime -t
+<tag> -f apps/service/Dockerfile --push .`: `docker images` reports the
+uncompressed size instead, so it cannot confirm these figures.
 
 | Bundle | Compressed |
 |---|---|

@@ -127,7 +127,9 @@ def test_the_browser_stage_depends_only_on_the_camoufox_pin() -> None:
         f"the browser stage must read the manifest that pins camoufox: {copies!r}"
     )
     assert "uv export" not in stage, "the browser stage must not resolve the whole lock graph"
-    assert "camoufox" in stage
+    assert "python -m camoufox_offline_fetch" in stage, (
+        "the browser must be installed at build time, never fetched by the running service"
+    )
     ignore = _dockerignore()
     assert "!packages/**" in ignore, "the pinned manifest must be admitted into the build context"
 
