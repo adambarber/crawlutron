@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from html import parser as html_parser
 
+from crawlutron_extract.limits import depth_exceeded
 from safe_url.secret_name_opinion import NameSink, is_secret_name
 from safe_url.url_redaction import mask_urls_for_display
 
@@ -82,8 +83,7 @@ class DOMBuilder(html_parser.HTMLParser):
         if self._node_count >= self.max_nodes:
             self._truncated = True
             return
-        new_depth = len(self._stack) + 1
-        if new_depth > self.max_depth:
+        if depth_exceeded(len(self._stack), self.max_depth):
             self._truncated = True
             return
         attr_dict = {k: (v or "") for k, v in attrs}

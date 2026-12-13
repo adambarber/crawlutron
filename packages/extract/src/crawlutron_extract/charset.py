@@ -101,7 +101,7 @@ def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[st
     charset = _detect_charset(content, content_type)
 
     try:
-        decoded = body.decode(charset)
+        text = body.decode(charset)
     except UnicodeDecodeError:
         # One bad byte must not discard the declared decode, but a narrow body that
         # decodes strictly as UTF-8 was mis-declared, and that reading wins.
@@ -114,17 +114,8 @@ def decode_content(content: bytes, content_type: str) -> tuple[str, str, list[st
         # every non-text codec is refused at lookup, so no decoder of it ever runs.
         charset = "utf-8"
         text = _lossy(body, charset, flags)
-    else:
-        text, charset = _text_reading(decoded, body, charset, flags)
 
     return text, charset, flags
-
-
-def _text_reading(decoded: object, body: bytes, charset: str, flags: list[str]) -> tuple[str, str]:
-    """The codec's reading of ``body``: bytes from a binary codec (`hex`) is not text."""
-    if isinstance(decoded, str):
-        return decoded, charset
-    return _lossy(body, "utf-8", flags), "utf-8"
 
 
 def _lossy(body: bytes, charset: str, flags: list[str]) -> str:

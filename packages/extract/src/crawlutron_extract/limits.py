@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["ExtractLimits", "RICH_TEXT_FLOOR", "apply_caps", "base_result", "cap_attr", "empty_result"]
+__all__ = [
+    "ExtractLimits",
+    "RICH_TEXT_FLOOR",
+    "apply_caps",
+    "base_result",
+    "cap_attr",
+    "depth_exceeded",
+    "empty_result",
+]
 
 #: Minimum extracted body text length for quality="high" (main-content
 #: element found, no lossy decode). Below this floor, quality caps at "medium".
@@ -64,6 +72,15 @@ class ExtractLimits:
     max_pdf_pages: int = 1000
     max_pdf_page_chars: int = 50_000
     max_pdf_inflated_bytes: int = 10_000_000
+
+
+def depth_exceeded(open_frames: int, ceiling: int) -> bool:
+    """True when one more frame would cross the shared ``max_dom_depth`` ceiling.
+
+    The one predicate both openers read: ``DOMBuilder``'s node stack and the
+    streaming pass's open start-tag frames, so the ceiling governs both alike.
+    """
+    return open_frames >= ceiling
 
 
 def cap_attr(value: str, limits: ExtractLimits) -> str:

@@ -1450,6 +1450,7 @@ graph LR
     html_diagnostics --> html_links
     html_diagnostics --> limits
     html_diagnostics --> safe_regex
+    html_dom --> limits
     html_dom --> secret_name_opinion
     html_dom --> url_redaction
     html_forms_frames --> html_dom
@@ -1465,6 +1466,7 @@ graph LR
     html_pass --> html_forms_frames
     html_pass --> html_links
     html_pass --> html_meta
+    html_pass --> html_refused
     html_pass --> html_tables
     html_pass --> html_text
     html_pass --> limits

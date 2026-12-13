@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from crawlutron_extract import ExtractLimits, extract
+from crawlutron_extract.html_dom import build_dom
 from crawlutron_extract.html_pass import _HTMLExtractor
 
 
@@ -292,3 +293,43 @@ def test_textarea_body_is_capped_at_max_attr_chars():
     html = b"<textarea name=msg>" + b"x" * 5_000 + b"</textarea>"
     field = extract(html, "text/html").forms[0]["fields"][0]
     assert len(field["value"]) == ExtractLimits().max_attr_chars
+
+
+def _full_document(total_depth: int) -> str:
+    """A full document whose open start-tag depth is exactly ``total_depth``."""
+    inner = total_depth - 2
+    body = "<div>" * inner + "</div>" * inner
+    return "<!doctype html><html><body>" + body + "</body></html>"
+
+
+def test_both_openers_read_one_depth_ceiling():
+    """Mutation: hardcoding either opener's ceiling reds this; the two disagree.
+
+    Both read ``limits.depth_exceeded``, so the same document caps at the same frame.
+    """
+    for ceiling in (ExtractLimits().max_dom_depth, 4):
+        limits = ExtractLimits(max_dom_depth=ceiling)
+        for depth in (ceiling - 1, ceiling, ceiling + 1):
+            document = _full_document(depth)
+            _, dom_truncated, _ = build_dom(document, limits.max_dom_nodes, ceiling)
+            extractor = _HTMLExtractor(limits)
+            extractor.feed(document)
+            extractor.close()
+            assert dom_truncated == extractor.result()["truncated"], (ceiling, depth)
+            assert dom_truncated is (depth > ceiling), (ceiling, depth)
+
+
+def test_a_distinct_tag_flood_cannot_swallow_a_secret_control():
+    """Mutation: folding a suppression frame at the tag cap reds ``filler=64``.
+
+    At 64 depth-free tags the refused ``<textarea>`` was folded into the shared bucket, so
+    its own end tag could not find it: ``text=''`` and a false ``secret_text_unclosed``.
+    """
+    for filler in (63, 64):
+        tags = b"".join(b"<x%d>" % index for index in range(filler))
+        inner = tags + b'<textarea name="password">hunter2</textarea><p>after</p>'
+        result = extract(_nested("div", _MAX_DEPTH, inner), "text/html")
+        assert "hunter2" not in result.text, filler
+        assert "after" in result.text, filler
+        assert "secret_text_unclosed" not in result.flags, filler
+        assert result.truncated is True

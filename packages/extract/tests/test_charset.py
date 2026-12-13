@@ -200,10 +200,10 @@ def test_a_declared_wide_charset_that_fails_is_not_re_read_as_utf_8():
 
 
 def test_a_binary_codec_name_is_not_a_charset():
-    """Mutation: dropping the ``ValueError``/``bytes`` guards raises out of here.
+    """Mutation: dropping the ``LookupError`` guard raises out of here.
 
-    ``hex`` and ``base64`` are registered codecs but not text ones: one returns bytes and
-    the other raises ``binascii.Error``, so either escapes a ladder that assumes text.
+    ``hex`` and ``base64`` are registered codecs but not text ones: the registry
+    refuses both at lookup, so no decoder of either ever runs.
     """
     assert decode_content(b"616263", "text/plain; charset=hex") == ("616263", "utf-8", [])
     assert decode_content(b"hello", "text/plain; charset=base64") == ("hello", "utf-8", [])

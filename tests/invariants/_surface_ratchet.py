@@ -130,9 +130,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #1951: one secret-name opinion shared by the log door and the caller-visible door;
     # the roster, the segmentation and the sink enum live here, nowhere else.
     "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),
-    # #1137: crawlutron-extract leaf package, stdlib-only, __all__-declared.
-    # #1940: cap_attr joins as the one attr-shaped capper the collectors share.
-    "packages/extract/src/crawlutron_extract/limits.py": (6, 4),
+    # #1137: crawlutron-extract leaf package, stdlib-only, __all__-declared; #1940:
+    # cap_attr is the one attr capper; #1671: depth_exceeded the one ceiling.
+    "packages/extract/src/crawlutron_extract/limits.py": (7, 5),
     "packages/extract/src/crawlutron_extract/models.py": (2, 0),
     "packages/extract/src/crawlutron_extract/office.py": (1, 1),
     "packages/extract/src/crawlutron_extract/_extract.py": (2, 1),
@@ -140,6 +140,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #1697: css_select.py and xpath_select.py consume these tokenizer helpers
     # across a module boundary, so they are public doors named in __all__.
     "packages/extract/src/crawlutron_extract/_select_common.py": (11, 11),
+    # #1671: the refusal fold split off html_pass at the 500-line ceiling; RefusedFrames
+    # is the one public door, constructed once by the streaming pass.
+    "packages/extract/src/crawlutron_extract/html_refused.py": (1, 1),
     "packages/extract/src/crawlutron_extract/html_pass.py": (1, 1),
     "packages/extract/src/crawlutron_extract/html_meta.py": (1, 1),
     # #1948: the collector; the secret-control predicate now lives in html_dom

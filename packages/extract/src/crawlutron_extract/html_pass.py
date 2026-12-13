@@ -11,9 +11,10 @@ from typing import TypedDict
 from crawlutron_extract.html_forms_frames import FormFrameCollector
 from crawlutron_extract.html_links import LinkCollector
 from crawlutron_extract.html_meta import MetadataCollector
+from crawlutron_extract.html_refused import RefusedFrames
 from crawlutron_extract.html_tables import TableCollector
 from crawlutron_extract.html_text import TextSink
-from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.limits import ExtractLimits, depth_exceeded
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 from safe_url.url_redaction import mask_urls_for_display, redacted_marker
 
@@ -82,72 +83,6 @@ def _carried_srcdoc(srcdoc: str, flags: list[str]) -> str:
     return mask_urls_for_display(srcdoc, keep_fragment=True)
 
 
-#: A tag outside the ceiling's vocabulary fold: never matched by an end tag, so only an
-#: enclosing frame releases it, and the tag dimension cannot grow with the document.
-_OVERFLOW_TAG = ""
-
-
-def _frame_signature(frame: dict) -> tuple[bool, bool, bool, bool]:
-    """The suppression a frame contributes: refused frames fold only when this matches."""
-    return (frame["boilerplate"], frame["main"], frame["secret_text"], frame["raw_text"])
-
-
-class _RefusedFrames:
-    """Frames past the depth ceiling, folded into one counted entry per signature (#1671).
-
-    Both dimensions are bounded: signatures per tag, and distinct tags (an unknown tag
-    folds into one shared bucket, released only by an enclosing frame).
-    """
-
-    __slots__ = ("by_tag", "limit")
-
-    def __init__(self, limit: int = 64) -> None:
-        self.by_tag: dict[str, dict[tuple[bool, bool, bool, bool], dict]] = {}
-        self.limit = limit
-
-    def record(self, tag: str, frame: dict) -> None:
-        """Fold a refused frame into its tag's entry, keeping the newest position."""
-        key = tag if tag in self.by_tag or len(self.by_tag) < self.limit else _OVERFLOW_TAG
-        entries = self.by_tag.setdefault(key, {})
-        signature = _frame_signature(frame)
-        entry = entries.get(signature)
-        if entry is None:
-            entries[signature] = {"frame": frame, "count": 1}
-            return
-        entry["count"] += 1
-        entry["frame"]["seq"] = frame["seq"]
-
-    def innermost(self, tag: str) -> dict | None:
-        """The entry for ``tag`` whose last occurrence came deepest in the document."""
-        entries = self.by_tag.get(tag)
-        return max(entries.values(), key=lambda entry: entry["frame"]["seq"]) if entries else None
-
-    def forget(self, tag: str, frame: dict) -> None:
-        """Release one count of ``frame``, dropping the entry and tag once empty."""
-        entries = self.by_tag[tag]
-        entry = entries[_frame_signature(frame)]
-        entry["count"] -= 1
-        if entry["count"] == 0:
-            del entries[_frame_signature(frame)]
-        if not entries:
-            del self.by_tag[tag]
-
-    def pop_all(self, tag: str) -> list[dict]:
-        """Take this tag's folded entries, each carrying its own count."""
-        return list(self.by_tag.pop(tag, {}).values())
-
-    def above(self, seq: int) -> list[dict]:
-        """Take every entry opened after ``seq``, as closing an enclosing frame releases."""
-        taken: list[dict] = []
-        for tag in list(self.by_tag):
-            entries = self.by_tag[tag]
-            for signature in [s for s, entry in entries.items() if entry["frame"]["seq"] > seq]:
-                taken.append(entries.pop(signature))
-            if not entries:
-                del self.by_tag[tag]
-        return taken
-
-
 class _HTMLExtractor(html_parser.HTMLParser):
     def __init__(self, limits, base_url=None, policy=None, _srcdoc_depth=0) -> None:
         super().__init__(convert_charrefs=True)
@@ -182,7 +117,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._secret_text_unclosed = False
         self._raw_text_depth = 0
         self._frame_seq = 0
-        self._refused = _RefusedFrames()
+        self._refused = RefusedFrames()
 
     @property
     def _in_boilerplate(self) -> bool:
@@ -205,12 +140,12 @@ class _HTMLExtractor(html_parser.HTMLParser):
                 "raw_text": tag in _RAW_TEXT_TAGS,
                 "seq": self._frame_seq,
             }
-            if len(self._open_order) >= self._limits.max_dom_depth:
+            if depth_exceeded(len(self._open_order), self._limits.max_dom_depth):
                 # Past the ceiling the frame is refused, but its suppression still applies:
                 # a dropped decision would emit a script body this pass exists to withhold.
                 self._truncated = True
                 self._depth_refused = True
-                self._record_refused(tag, frame)
+                self._refused.record(tag, frame)
             else:
                 self._open_by_tag.setdefault(tag, []).append(frame)
                 self._open_order.append(frame)
@@ -306,10 +241,6 @@ class _HTMLExtractor(html_parser.HTMLParser):
             return
         self._text.handle_endtag(tag)
         self._tables.handle_endtag(tag)
-
-    def _record_refused(self, tag: str, frame: dict) -> None:
-        """Fold a refused frame into one count per tag and suppression signature."""
-        self._refused.record(tag, frame)
 
     def _pop_tail(self) -> dict:
         """Pop the innermost kept frame, releasing the refused frames it enclosed."""
