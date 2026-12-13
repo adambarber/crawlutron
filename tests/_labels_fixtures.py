@@ -59,7 +59,7 @@ def document(**overrides: object) -> dict[str, object]:
 
 
 def manifest(tmp_path: Path, **overrides: object) -> dict[str, object]:
-    """A small manifest with the same shape as the shipped one."""
+    """A small manifest in the shipped schema, with its own vocabulary."""
     path = tmp_path / "labels.yml"
     path.write_text(yaml.safe_dump(document(**overrides)), encoding="utf-8")
     return load_config(path)

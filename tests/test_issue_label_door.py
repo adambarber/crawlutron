@@ -168,6 +168,27 @@ def test_a_sync_that_would_delete_refuses_without_confirmation() -> None:
     assert stub.writes == [], "an unconfirmed sync writes nothing"
 
 
+def test_the_sync_refuses_the_delete_while_a_retired_label_still_has_a_carrier(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Kills a mutant whose sync never reads the carriers, so the zero-carrier guard is unfed."""
+    carried = [{"number": 7, "labels": [{"name": "milestone:M5 Tests"}]}]
+    stub = Stub(
+        labels=[{"name": "milestone:M5 Tests", "color": "1D76DB", "description": ""}],
+        issues=carried,
+    )
+    assert main(["--sync-repo", "--yes"], runner=stub) == 2
+    assert "still carried by issues" in capsys.readouterr().err
+    assert not [argv for argv in stub.calls if argv[:2] == ["label", "delete"]]
+
+
+def test_the_sync_deletes_a_retired_label_once_no_issue_carries_it() -> None:
+    """Kills a mutant that refuses every retired delete, leaving the dead family in the repo."""
+    stub = Stub(labels=[{"name": "milestone:M5 Tests", "color": "1D76DB", "description": ""}])
+    assert main(["--sync-repo", "--yes"], runner=stub) == 1
+    assert ["label", "delete", "milestone:M5 Tests", "--yes"] in stub.calls
+
+
 def test_an_issue_payload_that_is_not_an_object_is_refused() -> None:
     """Kills a mutant that reads a list as an issue and tags a number it invented."""
     stub = Stub(issues=[["not", "an", "object"]])

@@ -154,11 +154,12 @@ def load_config(path: Path = MANIFEST) -> Manifest:
     retired = _MILESTONE_PREFIX
     if preamble is not None:
         declared = _mapping(preamble, "milestone")
-        retired = _text(declared.get("prefix"), "milestone.prefix")
-        if not any(label.startswith(retired) for label in allow):
-            raise Refusal(f"milestone.prefix {retired!r} names no label in the allow-list")
-        if retired not in protected_prefixes:
-            raise Refusal(f"milestone.prefix {retired!r} is not protected, so a sync could delete it")
+        if declared:
+            retired = _text(declared.get("prefix"), "milestone.prefix")
+            if not any(label.startswith(retired) for label in allow):
+                raise Refusal(f"milestone.prefix {retired!r} names no label in the allow-list")
+            if retired not in protected_prefixes:
+                raise Refusal(f"milestone.prefix {retired!r} is not protected, so a sync could delete it")
     return {
         "marker": marker,
         "allow": allow,
@@ -342,9 +343,13 @@ def alias_carriers(manifest: Manifest, labelled: Iterable[frozenset[str]]) -> di
 
 
 def sync_plan(
-    repo: Mapping[str, tuple[str, str]], manifest: Manifest, carriers: Mapping[str, int]
+    repo: Mapping[str, tuple[str, str]],
+    manifest: Manifest,
+    carriers: Mapping[str, int],
+    *,
+    retired_carriers: Mapping[str, int] | None = None,
 ) -> RepoSync:
-    """The label-object diff, refusing while an alias still has carriers.
+    """The label-object diff, refusing while an alias or a retired label has carriers.
 
     A protected name is never created or deleted: another tool owns whether it exists.
     """
@@ -360,4 +365,12 @@ def sync_plan(
         for name in allowed & frozenset(repo)
         if (repo[name][0].lower(), repo[name][1]) != (expected[name][0].lower(), expected[name][1])
     )
+    prefix = milestone_prefix(manifest)
+    still = {
+        name: count
+        for name, count in sorted((retired_carriers or {}).items())
+        if count and name.startswith(prefix) and name in delete
+    }
+    if still:
+        raise Refusal(f"retired labels still carried by issues: {still}")
     return (create, update, delete)

@@ -21,6 +21,7 @@ from scripts.labels_manifest import (
     alias_carriers,
     aliases,
     load_config,
+    milestone_prefix,
     missing_fields,
     plan_issue,
     specs,
@@ -244,8 +245,12 @@ def _sync_step(dry_run: bool, runner: Runner, argv: Sequence[str]) -> None:
 def _sync_repo(manifest: Manifest, dry_run: bool, runner: Runner, confirmed: bool) -> int:
     """Reconcile the repository's label objects with the allow-list."""
     repo = repo_labels(runner)
-    carried = [labels for *_rest, labels in _fetch_issues(runner)] if aliases(manifest) else []
-    create, update, delete = sync_plan(repo, manifest, alias_carriers(manifest, carried))
+    retired = frozenset(name for name in repo if name.startswith(milestone_prefix(manifest)))
+    corpus = [labels for *_rest, labels in _fetch_issues(runner)] if aliases(manifest) or retired else []
+    carried = {name: sum(1 for labels in corpus if name in labels) for name in sorted(retired)}
+    create, update, delete = sync_plan(
+        repo, manifest, alias_carriers(manifest, corpus), retired_carriers=carried
+    )
     if delete and not (dry_run or confirmed):
         raise Refusal(f"{len(delete)} labels would be deleted: {sorted(delete)}; rerun with --yes")
     for verb, names in (("create", create), ("edit", update)):

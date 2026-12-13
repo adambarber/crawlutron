@@ -55,6 +55,12 @@ def test_the_shipped_manifest_retires_the_milestone_family() -> None:
     assert not protects(config, f"{prefix}M5 Tests"), "nothing is left to protect"
 
 
+def test_an_empty_milestone_section_reads_as_absent(tmp_path: Path) -> None:
+    """Kills a mutant that refuses `milestone: {}` while `milestone:` null is the default."""
+    assert milestone_prefix(manifest(tmp_path, milestone={})) == "milestone:"
+    assert milestone_prefix(manifest(tmp_path, milestone=None)) == "milestone:"
+
+
 def test_a_sync_never_creates_a_label_the_protect_list_owns(tmp_path: Path) -> None:
     """Kills a mutant that recreates a protected label a finished migration deleted."""
     create, _update, _delete = sync_plan({}, manifest(tmp_path), {})
@@ -207,6 +213,15 @@ def test_a_sync_never_deletes_a_protected_label(tmp_path: Path) -> None:
     }
     _create, _update, delete = sync_plan(repo, manifest(tmp_path), {})
     assert delete == {"stray-label"}, "only an unprotected name outside the allow-list goes"
+
+
+def test_a_sync_deletes_a_retired_label_only_at_zero_carriers() -> None:
+    """Kills a mutant deleting a retired label an issue still carries, losing the record."""
+    config = load_config()
+    stale = {"milestone:M5 Tests": ("1D76DB", "")}
+    assert sync_plan(stale, config, {})[2] == frozenset(stale), "an emptied retired label is deletable"
+    with pytest.raises(Refusal, match="still carried by issues"):
+        sync_plan(stale, config, {}, retired_carriers={"milestone:M5 Tests": 1})
 
 
 def test_a_sync_plans_creates_and_updates_from_the_manifest(tmp_path: Path) -> None:
