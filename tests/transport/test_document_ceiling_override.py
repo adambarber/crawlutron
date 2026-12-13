@@ -52,11 +52,11 @@ async def test_an_explicit_ceiling_overrides_the_configured_one(monkeypatch, cap
 
 
 @pytest.mark.parametrize("ceiling", ["0", "-1"])
-async def test_a_non_positive_ceiling_refuses_without_queueing(monkeypatch, ceiling):
+async def test_a_non_positive_ceiling_refuses_without_queueing(monkeypatch, ceiling, caplog):
     """Zero and negative never queue; a positive ceiling is the only one that waits.
 
-    Killer mutant: resolve a non-positive ceiling to the default wait -- the saturated
-    gate then parks the call and the hang guard below reds by name.
+    Killer mutant: resolve a non-positive ceiling to the default wait -- the refusal
+    then logs the caller's 5 s budget, and the pinned ``within 0 s`` words never appear.
     """
     assert extraction_is_quiescent(), "an earlier test spent an admission slot into this one"
     refuse_app_dns(monkeypatch)
@@ -75,3 +75,4 @@ async def test_a_non_positive_ceiling_refuses_without_queueing(monkeypatch, ceil
         release.set()
         await finish(admitted, "the admitted extractions")
     assert refused.flags == [EXTRACTION_ADMISSION_FLAG], f"a {ceiling} ceiling still admitted a document"
+    assert "within 0 s" in caplog.text, f"the {ceiling} ceiling queued instead of refusing at once"
