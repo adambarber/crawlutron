@@ -347,3 +347,79 @@ def test_the_mask_reads_each_character_a_bounded_number_of_times():
     assert all(calls and total for calls, total in bounds.values()), bounds
     over_budget = {length: counts for length, counts in bounds.items() if max(counts) > 8 * length}
     assert not over_budget, over_budget
+
+
+#: A credential-dense corpus: one mask per 16 characters, so the mask count scales with
+#: the text and any per-'@' re-scan is multiplied by it rather than hidden by rarity.
+def _credential_dense(length: int) -> str:
+    """A ``length``-character text that masks once per 16 characters."""
+    return ("user:secret@host " * (length // 16 + 1))[:length]
+
+
+def _dense_probe_counts(length: int) -> tuple[int, int]:
+    """``(calls, characters read)`` for one pass over a ``length``-character masked text."""
+    text = ProbedText(_credential_dense(length))
+    masked_text(text)
+    return len(text.probes), sum(text.probes)
+
+
+def test_a_credential_dense_text_is_read_a_bounded_number_of_times():
+    """Masks on every row still cost ~2 reads per character, so nothing re-scans them.
+
+    Killer mutant: recomputing the authority span from index 0 for each '@' with masks
+    present, which measures ~200 probe calls per character here and reds the 3x bound.
+    """
+    bounds = {length: _dense_probe_counts(length) for length in (300, 600, 1200, 2400)}
+    assert all(calls and total for calls, total in bounds.values()), bounds
+    over_budget = {length: counts for length, counts in bounds.items() if max(counts) > 3 * length}
+    assert not over_budget, over_budget
+
+
+#: The per-match rebuild this row forbids, kept as the row's own decoy: it is the exact
+#: shape that leaves every output identical while copying the whole line once per mask.
+_PER_MATCH_REBUILD = """\
+def masked_text(text):
+    masked = text
+    shift = 0
+    for start, at in ops:
+        masked = f"{masked[: start + shift]}{redacted_marker()}@{masked[at + 1 + shift :]}"
+        shift += len(redacted_marker()) - (at - start)
+    return masked
+"""
+
+
+def _per_match_rebuilds(source: str) -> list[int]:
+    """The distinct line numbers where a loop assigns a name from an f-string slicing it."""
+    offences: set[int] = set()
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.For, ast.While)):
+            continue
+        for inner in ast.walk(node):
+            if not isinstance(inner, ast.Assign) or not isinstance(inner.value, ast.JoinedStr):
+                continue
+            assigned = {target.id for target in inner.targets if isinstance(target, ast.Name)}
+            for piece in inner.value.values:
+                if not isinstance(piece, ast.FormattedValue):
+                    continue
+                for sub in ast.walk(piece.value):
+                    if isinstance(sub, ast.Subscript) and isinstance(sub.value, ast.Name):
+                        if sub.value.id in assigned:
+                            offences.add(inner.lineno)
+    return sorted(offences)
+
+
+def test_the_mask_never_rebuilds_the_whole_line_per_match():
+    """The emitting phase appends slices to one list and joins once, never recopies per mask.
+
+    Killer mutant: the emitting phase as a per-mask f-string over the name it assigns (the
+    decoy), which leaves every output identical while copying the line once per credential.
+    """
+    live = next(
+        iter(
+            discovered_files(
+                REPO_ROOT / "packages/core/src/crawlutron", "console.py", include_content=True
+            ).values()
+        )
+    )
+    assert _per_match_rebuilds(live) == []
+    assert _per_match_rebuilds(_PER_MATCH_REBUILD) == [5], _PER_MATCH_REBUILD
