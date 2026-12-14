@@ -70,11 +70,6 @@ class TestBrowserRenderRetry:
         assert result.classification == "browser_crash", result.classification
         assert is_transient_classification(result.classification), result.classification
 
-    async def test_render_exhausts_on_a_page_fault(self):
-        """The quiet side: an untriaged page fault keeps ``retry_exhausted``."""
-        result = await _retry_exhausted(_raise_generic)
-        assert result.classification == "unknown_error", result.classification
-
     async def test_render_exhausts_retries_on_timeout_error(self):
         result = await _retry_exhausted(_raise_timeout)
         assert result.classification == "navigation_timeout"

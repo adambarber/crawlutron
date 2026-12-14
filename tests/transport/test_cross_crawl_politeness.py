@@ -12,7 +12,6 @@ import time
 import pytest
 
 from crawlutron.transport.scheduler import DomainScheduler
-from crawlutron.transport.scheduler_pacing import MAX_COOLDOWN_WAIT
 from crawlutron.transport.scheduler_politeness import (
     DomainPoliteness,
     PolitenessRegistry,
@@ -30,10 +29,11 @@ ROBOTS_FLOOR = {
     "/next": (200, "<html>n</html>", "text/html"),
 }
 TRIP_BUDGET = 8
-#: The robots Crawl-delay this fixture serves, and the low edge of the pacing jitter
-#: band: a nap below their product means the second crawl never met the host floor.
+#: The robots Crawl-delay this fixture serves, and the edges of the pacing jitter band:
+#: a nap outside their product means the second crawl never met the host floor.
 FLOOR = 5.0
 JITTER_LOW = 0.8
+JITTER_HIGH = 1.2
 
 
 def _shared(host: str) -> DomainPoliteness:
@@ -93,10 +93,10 @@ async def test_a_floor_learned_by_one_crawl_paces_the_next(monkeypatch):
     )
     naps.clear()
     await crawled_results(HEALTHY, url=f"http://{HOST}/")
-    # Both edges from different sources: the floor's jitter band is the lower bound
-    # (a per-crawl table naps the 0.6 s default) and the process nap ceiling the upper.
+    # The stub freezes the clock, so a later reservation's nap sums up to one floor
+    # per fire already booked (this fixture bills at most two); both edges are stated.
     waited = max(naps, default=0.0)
-    assert FLOOR * JITTER_LOW <= waited <= MAX_COOLDOWN_WAIT, (
+    assert FLOOR * JITTER_LOW <= waited <= 2 * FLOOR * JITTER_HIGH, (
         f"the second crawl's wait left the host floor's band: naps={naps}"
     )
 
@@ -233,3 +233,44 @@ def test_a_floor_learned_before_the_horizon_is_stale():
     registry.purge(now=401.0)
 
     assert registry.domains() == (), registry.domains()
+
+
+def test_a_reserve_bills_the_shared_floor_not_the_local_default():
+    """One reservation of a floored host bills exactly one floor's jitter band.
+
+    Killer mutant: ``current_delay`` ignoring the shared floor -- the local 0.01 s
+    default is billed instead, below the band. Above the band is a double-applied floor.
+    """
+    now = [1000.0]
+    floor = PolitenessRegistry()
+    floor.shared("billed.test").min_delay = 5.0
+    scheduler = DomainScheduler(
+        global_limit=1, per_domain_limit=1, delay_seconds=0.01, clock=lambda: now[0], politeness=floor
+    )
+    scheduler.reserve_fire("billed.test")
+    owed = scheduler.reserve_fire("billed.test")
+
+    assert FLOOR * JITTER_LOW <= owed <= FLOOR * JITTER_HIGH, owed
+
+
+def test_a_floor_lives_while_its_host_is_still_being_fired_at():
+    """A crawl that keeps firing at a host keeps its floor; an idle one lets it age out.
+
+    Killer mutant: restamping only on the robots commit -- a purge mid-dispatch evicts
+    the floor and the crawl silently resumes at the default delay.
+    """
+    now = [0.0]
+    registry = PolitenessRegistry()
+    scheduler = DomainScheduler(
+        global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=lambda: now[0], politeness=registry
+    )
+    scheduler.set_domain_min_delay("batch.test", 5.0)
+
+    now[0] = 290.0
+    scheduler.reserve_fire("batch.test")  # a fire mid-batch, 290 s after the commit
+    registry.purge(now=310.0)  # 20 s since the fire, past the commit
+
+    assert registry.domains() == ("batch.test",), "a purge mid-batch dropped the floor"
+
+    registry.purge(now=600.0)  # 310 s after the last fire: the host is idle now
+    assert registry.domains() == (), "an idle host kept its floor forever"

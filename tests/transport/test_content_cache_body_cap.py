@@ -61,6 +61,41 @@ async def _crawl(cache, fetches, cap: int):
     return await run_http_strategy(_URL, _policy(cap), _CountingFetcher(fetches), content_cache=cache)
 
 
+class _ValidatorFetcher(FetcherDouble):
+    """200 with an ETag and the wide body; 304 whenever the request names that ETag."""
+
+    def __init__(self, fetches: dict[str, int], headers: dict[str, str]) -> None:
+        self._fetches = fetches
+        self._headers = headers
+        super().__init__(self._answer)
+
+    async def _answer(self, url, sent, _timeout, cap):
+        self._fetches["n"] += 1
+        if any(key.lower() == "if-none-match" for key in sent):
+            self._fetches["conditional"] += 1
+            return {"status": 304, "headers": {"etag": '"v1"'}, "body": b""}
+        return {"status": 200, "headers": self._headers, "body": _WIDE_BODY}
+
+
+async def test_the_cap_gate_sits_above_the_304_arm(tmp_path):
+    """An oversized stored body is refused BEFORE revalidation, so a 304 never replays it.
+
+    Killer mutant: relocating the gate into ``_replay_cached_body`` -- the narrow caller
+    then revalidates and the 304 arm rebuilds a body above its cap.
+    """
+    fetches = {"n": 0, "conditional": 0}
+    cache = ContentCache(tmp_path)
+    revalidating = {"content-type": "text/html", "cache-control": "no-cache", "etag": '"v1"'}
+    await run_http_strategy(
+        _URL, _policy(65536), _ValidatorFetcher(fetches, revalidating), content_cache=cache
+    )
+    assert fetches["n"] == 1, "the seeding crawl did not fetch"
+
+    await run_http_strategy(_URL, _policy(512), _ValidatorFetcher(fetches, revalidating), content_cache=cache)
+
+    assert fetches["conditional"] == 0, "a caller revalidated a body above its own cap"
+
+
 @pytest.mark.parametrize(
     ("cap", "replayed"),
     [

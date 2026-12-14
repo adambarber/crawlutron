@@ -94,11 +94,11 @@ CLASSIFICATION_BY_EXCEPTION: tuple[tuple[tuple[type[BaseException], ...], Classi
 def _is_renderer_death(error: BaseException) -> bool:
     """A renderer that died under the page, told apart from a page that failed.
 
-    Playwright announces it in the message; the tree's cert check reads the same way,
-    because the library exposes no stable class name for it.
+    Playwright announces it in the message and exposes no stable class, so the subject
+    is narrowed to the browser: a socket's "connection has been closed" is no match.
     """
-    text = str(error)
-    return "has been closed" in text or "Browser closed" in text or "Target crashed" in text
+    text = str(error).lower()
+    return "browser has been closed" in text or "target crashed" in text
 
 
 def classify_error_code(exc: BaseException) -> Classification:

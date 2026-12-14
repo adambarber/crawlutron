@@ -5,6 +5,7 @@ detail; the occupancy question is now explicit on the record (#314/A3).
 """
 
 from crawlutron.transport.scheduler_domain_state import DomainState
+from crawlutron.transport.scheduler_politeness import PolitenessRegistry
 
 
 def _state(gate_occupancy: int = 0) -> DomainState:
@@ -73,3 +74,16 @@ class TestActivityWindowLiveness:
     def test_domain_just_inside_the_window_stays_live(self):
         state = self._record(ema=100.0, last_seen=400.0 + 1e-6)
         assert state.live(now=1000.0, window=600.0, pin_ttl=300.0)
+
+    def test_a_committed_floor_is_not_liveness_for_the_crawl_row(self):
+        """The floor lives on the shared record, so it never pins THIS crawl's row.
+
+        Killer mutant: re-adding a floor arm to ``DomainState.live`` -- a floor-only
+        row is then kept in the map forever, which is the defect that arm was removed for.
+        """
+        state = DomainState("floor.test", PolitenessRegistry())
+        state.ema = 100.0
+        state.last_seen = 0.0
+        state.politeness.min_delay = 5.0
+
+        assert not state.live(now=1000.0, window=600.0, pin_ttl=300.0)

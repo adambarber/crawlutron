@@ -288,7 +288,7 @@ class DomainScheduler:
 
     def purge_expired(self) -> None:
         """Drop every record whose fields are all inert; liveness is per-field
-        inside :class:`DomainState`. The shared table keeps its own horizon, so no
+        inside :class:`DomainState`. The shared table ages on its own horizon, so no
         crawl's knob can evict a floor another crawl still obeys.
         """
         now = self._clock()
@@ -350,12 +350,16 @@ class DomainScheduler:
         await deliver_verdicts(jobs, list(outcomes), deliver, delivered, failed_result, escaped)
         return None if on_result is not None else results
 
-    def _reserve_fire(self, domain: str) -> float:
+    def reserve_fire(self, domain: str) -> float:
         """Reserve the domain's next fire slot; return seconds until it arrives.
-        THE spacing mechanism: a fire time is booked under the domain gate, one
-        per fire, so same-domain requests space by the delay. Monotonic."""
+        The spacing mechanism: one booking per fire, so same-domain requests space
+        by the delay. A host being fired at restamps its learned floor here.
+        """
         state = self._state(domain)
         now = self._clock()
+        record = self._politeness.shared(domain)
+        if record.min_delay > 0.0:
+            record.floor_stamp = now
         fire_at = max(now, state.next_fire or 0.0)
         state.next_fire = fire_at + jittered_delay(self.current_delay(domain))
         return fire_at - now
@@ -374,7 +378,7 @@ class DomainScheduler:
         # Reserve under the gate, sleep OUTSIDE it: no gate sees a sleep, and
         # per-domain slots stay live during the nap.
         async with self._state(job.domain).gate:
-            reserve_wait = self._reserve_fire(job.domain)
+            reserve_wait = self.reserve_fire(job.domain)
         wait = max(bucket_wait, reserve_wait)
         if wait > 0:
             # One nap ceiling for the package: a tiny max_rps must not sleep for
@@ -408,7 +412,7 @@ class DomainScheduler:
         if expiry is not None:
             # Reservation only: the bucket reserve was already spent.
             async with self._state(job.domain).gate:
-                reserve_wait = self._reserve_fire(job.domain)
+                reserve_wait = self.reserve_fire(job.domain)
             if reserve_wait > 0:
                 await self._sleep(reserve_wait)
         async with self._state(job.domain).gate:

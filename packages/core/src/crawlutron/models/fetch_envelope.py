@@ -21,8 +21,8 @@ class SerializedResponse(TypedDict):
     elapsed_ms: int
 
 
-#: Deletion table, pads included: one C-level ``translate`` pass over the whole text, so
-#: the body is scanned without a copy; a pad off the tail is caught by the count first.
+#: Deletion table, pads included: one C-level ``translate`` pass over the whole text --
+#: the alphabet check, not a body copy. A pad off the tail is caught by the count first.
 _B64_DELETE_WITH_PAD: Final[dict[int, int | None]] = str.maketrans(
     "", "", string.ascii_letters + string.digits + "+/="
 )
@@ -37,7 +37,7 @@ def _is_base64_shaped(encoded: str) -> bool:
     """Alphabet, length and at most two pads -- shape, never trailing-bit canonicality.
 
     That last property needs a decode and changes the body, never the length read here.
-    The pad count is bounded rather than sliced, so no full-copy of the body is made.
+    The pad count is bounded rather than sliced, so a pad is found without a body copy.
     """
     if len(encoded) % 4:
         return False

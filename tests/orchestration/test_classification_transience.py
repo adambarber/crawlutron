@@ -114,9 +114,9 @@ class TestClassifiedFailuresGetTheVerdictThatMatchesThem:
                 id="renderer-died-mid-page",
             ),
             pytest.param(
-                ConnectionError("connection has been closed by peer"),
-                "connection_error",
-                id="http-close-is-not-a-browser-crash",
+                RuntimeError("connection has been closed by peer"),
+                "network_error",
+                id="bare-close-phrase-is-not-a-renderer-death",
             ),
             pytest.param(RuntimeError("Target crashed"), "browser_crash", id="target-crashed"),
             pytest.param(RuntimeError("boom"), "network_error", id="ordinary-render-failure"),
@@ -124,8 +124,8 @@ class TestClassifiedFailuresGetTheVerdictThatMatchesThem:
     )
     def test_a_dead_renderer_is_a_crash_and_a_page_fault_is_not(self, error: BaseException, expected: str):
         """The crash label's live producer, through the public classifier every strategy
-        failure goes through. Killer mutants: the death arm, and judging the shape before
-        the type table (see the HTTP-close parameter).
+        failure goes through. Killer mutants: the death arm, and a bare "has been closed"
+        token (see the bare-close-phrase parameter).
         """
         assert classify_error_code(error) == expected
 
