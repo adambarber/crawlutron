@@ -1,7 +1,7 @@
-"""A status poll answers a running job without deserializing its accumulators.
+"""The status-poll door answers a running job without deserializing it (#1149).
 
-GET /v1/crawl/{id} is the endpoint a client hits repeatedly while a crawl runs,
-so the accumulator and frontier load belongs after the terminality check (#1149).
+``stored_response_payload`` backs GET /v1/crawl/{id}, which a client polls while a
+crawl runs, so the accumulator and frontier load belongs after the terminality check.
 """
 
 from __future__ import annotations

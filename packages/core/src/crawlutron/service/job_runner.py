@@ -269,10 +269,16 @@ async def _run_job_body(
     context = JobAdmissionContext.create(job.policy, job.tier, settings, fetch_and_decode)
     container = EffectContainer()
     if context.max_depth > 0 and context.seed_sitemaps:
+        # The attempt loop hands one object to every pass, and a previous pass spent
+        # its generation on this save, so re-read: the fence must judge this pass.
+        reloaded = await job_store.areload_state(job_id)
+        if reloaded is None or reloaded.claimed_by != token:
+            return
+        job = reloaded
         await _seed_job_sitemaps(job, context, container)
         if not await job_store.asave(job):
-            # The row moved under the seed; the claim loop's first renewal exits by
-            # itself, and its own save would be refused the same way.
+            # A refusal from a fresh snapshot means the caller deleted the row
+            # between the reload and this write.
             return
     await _run_claimed_loop(
         job, job_id, job_store, settings, shutdown_event, context, token, container, priority=priority

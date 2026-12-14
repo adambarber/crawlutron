@@ -159,6 +159,40 @@ class TestStorageFailurePausesForRecovery:
         assert finished.status is JobStatus.PAUSED
         assert engine.calls == _RETRY_ATTEMPTS
 
+    async def test_a_sitemap_seeded_job_still_pauses_after_a_retry(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Kills the mutant that seeds a retry from the snapshot the last pass spent.
+
+        The attempt loop reuses one object, so without a reload the retry's seed save is
+        fence-refused on the spent generation and the job never reaches its pause bound.
+        """
+        store = make_job_store(tmp_path)
+        seeded_policy: dict[str, JsonValue] = {
+            "limits": {"max_depth": 1, "max_pages": 5, "respect_robots": False},
+            "discovery": {"robots": True, "sitemaps": True, "feeds": True},
+        }
+        job = _seed_job(store, ROOT, seeded_policy, frontier=[ROOT])
+
+        async def sitemap_candidates(root_url, context, container):
+            return [ROOT]
+
+        engine = _FailingEngine(StorageBusy("database is locked"))
+        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
+        job_runner.install_execute_crawl(engine)
+        try:
+            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
+        finally:
+            job_runner.reset_execute_crawl()
+        finished = await store.aload(job.job_id)
+        assert finished is not None
+        assert finished.status is JobStatus.PAUSED, (
+            "a sitemap-seeded job that exhausted the storage-failure bound is still "
+            f"{finished.status.value}: the retry's seed save was refused on the "
+            "generation the previous pass spent, so the pause path never ran"
+        )
+        assert engine.calls == _RETRY_ATTEMPTS
+
 
 class TestRefusedBatchSaveAbandonsTheBatch:
     async def test_a_fence_refused_batch_save_stops_the_loop_instead_of_writing_stale(
@@ -166,30 +200,31 @@ class TestRefusedBatchSaveAbandonsTheBatch:
     ) -> None:
         """Kills the mutant that drops ``asave``'s verdict in ``_renew_claim_and_save``.
 
-        A refused save must abandon the batch, never rewrite the row from a stale
-        snapshot it already left behind.
+        The race is armed on the save that carries results, not a reload ordinal, so a new
+        reload elsewhere cannot shift it; a refused save must abandon the batch.
         """
         store = make_job_store(tmp_path)
         job = _seed_job(store, ROOT, POLICY, frontier=[ROOT])
         job_runner.install_execute_crawl(
             ScriptedExecute(results=[engine_result(canonical(ROOT), Classification.rendered)])
         )
-        real_reload, real_save = store.areload_state, store.asave
-        reloads = 0
+        real_save = store.asave
+        armed = False
         sibling_generation = 0
 
-        async def racing_reload(job_id: str, *, frontier_limit: int | None = None):
-            nonlocal reloads, sibling_generation
-            reloads += 1
-            snapshot = await real_reload(job_id, frontier_limit=frontier_limit)
-            if reloads == 2:  # the batch reload: a sibling write lands right after it
-                sibling = await store.aload(job_id)
+        async def racing_save(job_state):
+            nonlocal armed, sibling_generation
+            if not armed and job_state.results:
+                # The batch save is the first save carrying results: a sibling write
+                # lands immediately before it, so the fence must refuse this one.
+                armed = True
+                sibling = await store.aload(job.job_id)
                 assert sibling is not None
                 assert await real_save(sibling) is True
                 sibling_generation = sibling.generation
-            return snapshot
+            return await real_save(job_state)
 
-        monkeypatch.setattr(store, "areload_state", racing_reload)
+        monkeypatch.setattr(store, "asave", racing_save)
         try:
             await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
         finally:
