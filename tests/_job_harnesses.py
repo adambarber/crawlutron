@@ -136,6 +136,9 @@ class ScriptedExecute:
         )
         self._hang = hang
         self.attempts: dict[str, int] = {}
+        self.started = asyncio.Event()
+        self.cancelled_batches = 0
+        self.finished_batches = 0
 
     def _entry(self, url: NormalizedUrl) -> EngineCrawlResult:
         sequence = self._scripts.get(url.raw)
@@ -144,8 +147,13 @@ class ScriptedExecute:
         return sequence.pop(0) if len(sequence) > 1 else sequence[0]
 
     async def __call__(self, payload_dict, *, settings, shutdown_event):
-        self._hang_waited = True
-        urls = await _execution_urls(payload_dict, self._hang)
+        self.started.set()
+        try:
+            urls = await _execution_urls(payload_dict, self._hang)
+        except asyncio.CancelledError:
+            self.cancelled_batches += 1
+            raise
+        self.finished_batches += 1
         for url in urls:
             self.attempts[url.raw] = self.attempts.get(url.raw, 0) + 1
         return _execution_payload([self._entry(url) for url in urls], len(urls))
