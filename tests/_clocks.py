@@ -151,21 +151,31 @@ async def await_until(
         await asyncio.sleep(0)
 
 
-async def bounded_join(event: asyncio.Event, task: asyncio.Task[None]) -> None:
-    """Release ``event``, then join ``task`` inside the hang guard. The suite's one bounded-join door: a
-    task still running after its release fails here by name, and a repeat call sees the done task.
-    A task that stopped by cancellation is a result; a cancelled JOINER still propagates."""
+def _target_failure(task: asyncio.Task[None]) -> None:
+    """Re-raise the target's own failure: ``asyncio.wait`` never retrieves it, so a crash would
+    otherwise read as a clean join."""
+    if not task.cancelled():
+        task.result()
+
+
+async def bounded_join(
+    event: asyncio.Event, task: asyncio.Task[None], *, guard: float = HANG_GUARD_SECONDS
+) -> None:
+    """Release ``event``, then join ``task`` under ``guard``. The suite's one bounded-join door: a
+    task outliving its release fails here by name, a target that stopped by cancellation is a result,
+    a cancelled JOINER propagates, and a target that died of its own error re-raises it here."""
     event.set()
     if task.done():
+        _target_failure(task)
         return
-    _done, pending = await asyncio.wait({task}, timeout=HANG_GUARD_SECONDS)
+    _done, pending = await asyncio.wait({task}, timeout=guard)
     if pending:
         task.cancel()
+        await asyncio.wait({task}, timeout=guard)
         raise AssertionError(
-            f"the joined task never stopped within {HANG_GUARD_SECONDS}s: the event it "
-            "was released by did not end it"
+            f"the joined task never stopped within {guard}s: the event it was released by did not end it"
         )
-    assert task.done()
+    _target_failure(task)
 
 
 class SleepRecorder:

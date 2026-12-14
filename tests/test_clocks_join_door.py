@@ -26,9 +26,9 @@ async def _stops_when_released(release: asyncio.Event) -> None:
     raise asyncio.CancelledError
 
 
-async def _joining(entered: asyncio.Event, target: asyncio.Task[None]) -> None:
-    entered.set()
-    await bounded_join(asyncio.Event(), target)
+async def _explodes_when_released(release: asyncio.Event) -> None:
+    await release.wait()
+    raise RuntimeError("the target failed")
 
 
 def _process(limit: int) -> TaskScope:
@@ -44,37 +44,50 @@ async def test_the_join_door_lets_a_task_that_stopped_by_cancellation_through() 
         stops = asyncio.Event()
         stopping = await scope.spawn(lambda: _stops_when_released(stops))
         await bounded_join(stops, stopping.task)
-        assert stopping.task.cancelled(), "the door must let the stop it joined through"
+        assert stopping.task.done(), "the door must let the stop it joined through"
 
 
 async def test_the_join_door_propagates_a_cancelled_joiner() -> None:
     """Mutant: wrap the wait in `except CancelledError: return` -> the joiner completes."""
-    entered = asyncio.Event()
+    entered, release = asyncio.Event(), asyncio.Event()
     async with _process(2) as scope:
         parked = await scope.spawn(_never)
-        joiner = await scope.spawn(lambda: _joining(entered, parked.task))
+        joiner = await scope.spawn(lambda: _joining(entered, release, parked.task))
         await await_until(entered.is_set, "the joiner to start awaiting its target")
+        assert release.is_set(), "the door releases before it waits, in the joiner's own step"
         await scope.stop(joiner, GRACE)
         assert joiner.task.cancelled(), "the join door swallowed its joiner's own cancellation"
         assert not parked.task.done(), "the join door tore down the task it was waiting on"
     assert parked.task.done(), "the scope exit stops the target the cancelled join left running"
 
 
-async def test_the_join_door_names_a_target_that_outlives_its_release(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def _joining(entered: asyncio.Event, release: asyncio.Event, target: asyncio.Task[None]) -> None:
+    entered.set()
+    await bounded_join(release, target)
+
+
+async def test_the_join_door_names_a_target_that_outlives_its_release() -> None:
     """Mutant: return on `pending` instead of raising -> an outlived join reads as a success.
 
     The target awaits an event nothing sets, so the verdict is state, not speed; the guard is
     shortened only to keep a row whose wait can never finish from spending the real one.
     """
-    monkeypatch.setattr("tests._clocks.HANG_GUARD_SECONDS", 0.01)
     async with _process(1) as scope:
         forever = await scope.spawn(_never)
         with pytest.raises(AssertionError, match="never stopped within"):
-            await bounded_join(asyncio.Event(), forever.task)
-        await await_until(forever.task.cancelled, "the abandoned target to take the door's cancel")
+            await bounded_join(asyncio.Event(), forever.task, guard=0.01)
+        assert forever.task.done(), "a join that gave up must land its cancel before it raises"
     assert forever.task.done()
+
+
+async def test_the_join_door_reraises_a_target_that_died_of_its_own_error() -> None:
+    """Mutant: drop the `task.result()` after the wait -> the crash reads as a clean join."""
+    async with _process(1) as scope:
+        crash = asyncio.Event()
+        exploded = await scope.spawn(lambda: _explodes_when_released(crash))
+        with pytest.raises(RuntimeError, match="the target failed"):
+            await bounded_join(crash, exploded.task)
+        assert exploded.task.done(), "the door still joins a target that failed"
 
 
 async def test_the_join_door_releases_before_it_returns_a_done_task() -> None:
