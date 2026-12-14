@@ -207,12 +207,14 @@ run = ".venv/bin/pre-commit run mypy --all-files"
 # 16,716 lines of job log and could truncate before the exit code was
 # readable. Settledness is decided from the per-run status read; the list is
 # only discovery. One line per poll, bounded by this action's timeout.
+# An empty run id or empty status exits 2: "not found" must never read as
+# "settled" to the caller.
 [[actions]]
 name = "ci-wait"
 kind = "exec"
 env = ["PATH", "PYTHONPATH", "HOME"]
 timeout = "900s"
-run = '''branch=$(git branch --show-current); while :; do id=$(gh run list --branch "$branch" --limit 1 --json databaseId --jq '.[0].databaseId'); st=$(gh run view "$id" --json status,conclusion --jq '"\(.status) \(.conclusion)"'); echo "run $id: $st"; case "$st" in in_progress*|queued*|waiting*|pending*|requested*) sleep 20 ;; *) break ;; esac; done'''
+run = '''branch=$(git branch --show-current); while :; do id=$(gh run list --branch "$branch" --limit 1 --json databaseId --jq '.[0].databaseId'); [ -n "$id" ] || { echo "no run yet for $branch"; exit 2; }; st=$(gh run view "$id" --json status,conclusion --jq '"\(.status) \(.conclusion)"'); [ -n "$st" ] || { echo "no status for run $id"; exit 2; }; echo "run $id: $st"; case "$st" in in_progress*|queued*|waiting*|pending*|requested*) sleep 20 ;; *) break ;; esac; done'''
 
 [[actions]]
 name = "shell"
