@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
@@ -317,9 +318,10 @@ async def _row_witness(store: JobStore, job_id: str) -> tuple[object, ...]:
 class _ReclaimedMidBatchEngine:
     """Hand the claim back, resume it under a new token, then fail the batch."""
 
-    def __init__(self, store: JobStore, job_id: str) -> None:
+    def __init__(self, store: JobStore, job_id: str, *, delete_row: bool = False) -> None:
         self.store = store
         self.job_id = job_id
+        self.delete_row = delete_row
         self.calls = 0
         self.witness: tuple[object, ...] | None = None
 
@@ -331,8 +333,11 @@ class _ReclaimedMidBatchEngine:
         assert handed_back, "the stale pass must still hold the claim it hands back"
         resumed = await claim_for_resume(self.store, self.job_id, _RESUME_TOKEN, DEFAULT_JOB_CLAIM_SECONDS)
         assert resumed == "ok", f"the resume must take the row, it reported {resumed!r}"
-        # RUNNING again at the same generation: only the owner moved, as a lease hand-back leaves it.
-        self.witness = await _row_witness(self.store, self.job_id)
+        if self.delete_row:
+            assert await self.store.adelete(self.job_id) is True
+        else:
+            # RUNNING again at the same generation: only the owner moved, as a hand-back leaves it.
+            self.witness = await _row_witness(self.store, self.job_id)
         raise StorageBusy("database is locked")
 
 
@@ -374,4 +379,48 @@ class TestTheStalePassNeverSeedsTheResumedRow:
         assert engine.calls == 1, (
             f"the retry ran {engine.calls} batches after a resume took the row: the pass "
             "that lost its claim must stop at the seed, never crawl from it"
+        )
+
+
+class TestTheDeletedRowNeverSeedsThroughAStalePass:
+    async def test_a_row_deleted_mid_batch_refuses_the_stale_seed(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Kills narrowing the reload guard to its ownership arm alone.
+
+        RED: the row vanishes while a stale pass retries; QUIET: the row is still claimed
+        by that pass. Separates a vanished row from one whose owner changed.
+        """
+        store = make_job_store(tmp_path)
+        job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
+
+        async def sitemap_candidates(root_url, context, container):
+            return [ROOT]
+
+        engine = _ReclaimedMidBatchEngine(store, job.job_id, delete_row=True)
+        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
+        job_runner.install_execute_crawl(engine)
+        try:
+            with caplog.at_level(logging.ERROR):
+                await job_runner.run_job(
+                    job.job_id,
+                    store,
+                    CrawlerSettings.from_mapping({}),
+                    asyncio.Event(),
+                    claim_token=_STALE_TOKEN,
+                )
+        finally:
+            job_runner.reset_execute_crawl()
+        assert engine.calls == 1, (
+            f"the retry ran {engine.calls} batches after the caller deleted the row: a "
+            "vanished row must stop the pass, never resume crawling from a stale snapshot"
+        )
+        assert await store.aload(job.job_id) is None, (
+            "the pass that lost its row wrote it back: a caller's delete must not be undone "
+            "by a retry that never held the row again"
+        )
+        failed = [r.getMessage() for r in caplog.records if "job_runner_failed" in r.getMessage()]
+        assert not failed, (
+            f"the pass whose row had vanished errored instead of returning: {failed} says it "
+            "fell through the guard and threw on a row that is no longer there"
         )
