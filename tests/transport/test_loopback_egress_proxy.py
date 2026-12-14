@@ -9,7 +9,12 @@ import socket
 
 import pytest
 
-from crawlutron.transport.egress_proxy import ProxyBindRefused, admit_proxy_target, serve_proxy
+from crawlutron.transport.egress_proxy import (
+    ProxyBindRefused,
+    ProxyServer,
+    admit_proxy_target,
+    serve_proxy,
+)
 from safe_url.host_policy import HostPolicy
 from tests._assertions import resolves_in_sequence
 from tests._egress_harness import CONNECT_LINE, PUBLIC_IP, dial_to, origin_server, running_proxy
@@ -34,6 +39,14 @@ async def _connect(port: int, first: bytes, then: bytes | None = None) -> bytes:
         return await asyncio.wait_for(reader.read(), 5.0)
     finally:
         writer.close()
+
+
+async def _answered(request: bytes) -> tuple[bytes, list[tuple[str, int]]]:
+    """Send one raw request through a fresh proxy that must never dial; the answer and dial log."""
+    dial_seen: list[tuple[str, int]] = []
+    async with running_proxy(dial_to(1, dial_seen)) as proxy_server:
+        answer = await _connect(proxy_server.port, request)
+    return answer, dial_seen
 
 
 async def test_http_absolute_form_forwards_with_logical_host_and_pinned_dial(monkeypatch) -> None:
@@ -83,9 +96,7 @@ def test_door_pins_first_resolution_without_redial(monkeypatch) -> None:
 async def test_connect_refuses_a_private_target_without_dialing(monkeypatch) -> None:
     """The wire refuses a private target before any dial reaches the origin."""
     resolves_in_sequence(monkeypatch, "10.0.0.5")
-    dial_seen: list[tuple[str, int]] = []
-    async with running_proxy(dial_to(1, dial_seen)) as proxy_server:
-        answer = await _connect(proxy_server.port, CONNECT_LINE)
+    answer, dial_seen = await _answered(CONNECT_LINE)
     assert answer.startswith(b"HTTP/1.1 403")
     assert dial_seen == []
 
@@ -162,12 +173,6 @@ async def test_saturated_resolver_fails_closed(monkeypatch) -> None:
             admit_proxy_target("example.com:443", policy=UNRESTRICTED_HOST_POLICY)
     finally:
         parked.release(pinned_dns)
-
-
-async def test_non_loopback_bind_is_refused() -> None:
-    """The server binds loopback only: a LAN-facing address is refused."""
-    with pytest.raises(ProxyBindRefused):
-        await serve_proxy(policy=UNRESTRICTED_HOST_POLICY, host="0.0.0.0", dial=dial_to(1, []))
 
 
 async def test_oversized_header_block_is_refused_without_traceback(caplog) -> None:
@@ -252,111 +257,85 @@ async def test_default_serve_proxy_is_loopback_only() -> None:
         await server.aclose()
 
 
-async def test_raw_zero_zero_zero_zero_refused() -> None:
-    """Raw '0.0.0.0' string is refused even without sidecar_bind."""
+@pytest.mark.parametrize(
+    "start",
+    [
+        pytest.param(
+            lambda: serve_proxy(policy=UNRESTRICTED_HOST_POLICY, host="0.0.0.0", dial=dial_to(1, [])),
+            id="lan-facing-host",
+        ),
+        pytest.param(
+            lambda: serve_proxy(
+                policy=UNRESTRICTED_HOST_POLICY,
+                dial=dial_to(1, []),
+                sidecar_bind=ipaddress.IPv4Address("192.168.1.100"),
+            ),
+            id="concrete-sidecar",
+        ),
+        pytest.param(
+            lambda: serve_proxy(
+                policy=UNRESTRICTED_HOST_POLICY,
+                dial=dial_to(1, []),
+                sidecar_bind=ipaddress.IPv4Address("127.0.0.1"),
+            ),
+            id="loopback-sidecar",
+        ),
+        pytest.param(
+            lambda: serve_proxy(
+                policy=UNRESTRICTED_HOST_POLICY,
+                host="0.0.0.0",
+                dial=dial_to(1, []),
+                sidecar_bind=ipaddress.IPv4Address(socket.INADDR_ANY),
+            ),
+            id="conflicting-host-and-sidecar",
+        ),
+    ],
+)
+async def test_a_non_admitted_bind_is_refused(start) -> None:
+    """A LAN-facing host, a concrete or loopback sidecar address, and a conflicting pair are refused."""
     with pytest.raises(ProxyBindRefused):
-        await serve_proxy(policy=UNRESTRICTED_HOST_POLICY, host="0.0.0.0", dial=dial_to(1, []))
+        await start()
 
 
-async def test_concrete_sidecar_bind_address_refused() -> None:
-    """Concrete non-loopback sidecar_bind address is refused."""
-    with pytest.raises(ProxyBindRefused):
-        await serve_proxy(
-            policy=UNRESTRICTED_HOST_POLICY,
-            dial=dial_to(1, []),
-            sidecar_bind=ipaddress.IPv4Address("192.168.1.100"),
-        )
-
-
-async def test_loopback_sidecar_bind_refused() -> None:
-    """Loopback address as sidecar_bind is refused (must be INADDR_ANY)."""
-    with pytest.raises(ProxyBindRefused):
-        await serve_proxy(
-            policy=UNRESTRICTED_HOST_POLICY,
-            dial=dial_to(1, []),
-            sidecar_bind=ipaddress.IPv4Address("127.0.0.1"),
-        )
-
-
-async def test_conflicting_host_and_sidecar_bind_refused() -> None:
-    """Conflicting host and sidecar_bind arguments are refused."""
-    with pytest.raises(ProxyBindRefused):
-        await serve_proxy(
-            policy=UNRESTRICTED_HOST_POLICY,
-            host="0.0.0.0",
-            dial=dial_to(1, []),
-            sidecar_bind=ipaddress.IPv4Address(socket.INADDR_ANY),
-        )
-
-
-async def test_only_unspecified_ipv4_address_admitted() -> None:
-    """Only IPv4Address(socket.INADDR_ANY) is admitted as sidecar_bind."""
-    sidecar_addr = ipaddress.IPv4Address(socket.INADDR_ANY)
-    server = await serve_proxy(
+async def _sidecar_server() -> ProxyServer:
+    """A proxy bound on the unspecified IPv4 sidecar address."""
+    return await serve_proxy(
         policy=UNRESTRICTED_HOST_POLICY,
         dial=dial_to(1, []),
-        sidecar_bind=sidecar_addr,
+        sidecar_bind=ipaddress.IPv4Address(socket.INADDR_ANY),
     )
+
+
+async def test_unspecified_ipv4_sidecar_bind_is_admitted() -> None:
+    """Only IPv4Address(socket.INADDR_ANY) is admitted as sidecar_bind, on an ephemeral port."""
+    server = await _sidecar_server()
     try:
         assert server.bind_host == "0.0.0.0"
         assert server.port > 0
-    finally:
-        await server.aclose()
-
-
-async def test_actual_bind_uses_string_and_works_on_port_zero() -> None:
-    """Actual bind converts IPv4Address to string and works with port=0."""
-    sidecar_addr = ipaddress.IPv4Address(socket.INADDR_ANY)
-    server = await serve_proxy(
-        policy=UNRESTRICTED_HOST_POLICY,
-        port=0,
-        dial=dial_to(1, []),
-        sidecar_bind=sidecar_addr,
-    )
-    try:
-        assert server.port > 0
-        assert server.bind_host == "0.0.0.0"
-        assert server.port == server.port
     finally:
         await server.aclose()
 
 
 async def test_server_close_reset_still_owns_listener() -> None:
     """Server close/reset still owns the listener with sidecar_bind."""
-    sidecar_addr = ipaddress.IPv4Address(socket.INADDR_ANY)
-    server = await serve_proxy(
-        policy=UNRESTRICTED_HOST_POLICY,
-        dial=dial_to(1, []),
-        sidecar_bind=sidecar_addr,
-    )
+    server = await _sidecar_server()
     assert server.is_live
     await server.aclose()
     assert not server.is_live
 
 
-async def test_a_non_ascii_request_line_is_refused() -> None:
-    """Kills mutant: a non-ASCII request line escapes decode and closes with no answer."""
-    dial_seen: list[tuple[str, int]] = []
-    async with running_proxy(dial_to(1, dial_seen)) as proxy_server:
-        answer = await _connect(proxy_server.port, b"GET /\xff HTTP/1.1\r\nHost: example.com\r\n\r\n")
-    assert answer.startswith(b"HTTP/1.1 400"), answer
-    assert dial_seen == []
-
-
-async def test_a_request_line_without_three_parts_is_refused() -> None:
-    """Kills mutant: a two-token request line is treated as a forward with no version."""
-    dial_seen: list[tuple[str, int]] = []
-    async with running_proxy(dial_to(1, dial_seen)) as proxy_server:
-        answer = await _connect(proxy_server.port, b"GET /\r\nHost: example.com\r\n\r\n")
-    assert answer.startswith(b"HTTP/1.1 400"), answer
-    assert dial_seen == []
-
-
-async def test_a_relative_form_target_is_refused() -> None:
-    """Kills mutant: origin-form is forwarded with no admitted authority."""
-    dial_seen: list[tuple[str, int]] = []
-    async with running_proxy(dial_to(1, dial_seen)) as proxy_server:
-        answer = await _connect(proxy_server.port, b"GET /local HTTP/1.1\r\nHost: example.com\r\n\r\n")
+@pytest.mark.parametrize(
+    "raw_request",
+    [
+        pytest.param(b"GET /\xff HTTP/1.1\r\nHost: example.com\r\n\r\n", id="non-ascii"),
+        pytest.param(b"GET /\r\nHost: example.com\r\n\r\n", id="two-token"),
+        pytest.param(b"GET /local HTTP/1.1\r\nHost: example.com\r\n\r\n", id="origin-form"),
+    ],
+)
+async def test_a_malformed_request_line_is_refused_without_dialing(raw_request: bytes) -> None:
+    """Kills mutants: a non-ASCII line escapes decode, a two-token line is forwarded with
+    no version, and origin-form is forwarded with no admitted authority."""
+    answer, dial_seen = await _answered(raw_request)
     assert answer.startswith(b"HTTP/1.1 400"), answer
     assert dial_seen == []
 
