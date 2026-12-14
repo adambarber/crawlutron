@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from scripts.labels_classify import NEGATION_WORDS
 from scripts.labels_manifest import Manifest, families, prose_rules, title_rule
 from utils.paths import REPO_ROOT
 
@@ -37,6 +38,9 @@ _UNPORTABLE_SHAPES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 #: The `/pattern/flags` form the action reads as a delimited regex.
 _DELIMITED = re.compile(r"^/(.+)/([a-z]*)$", re.DOTALL)
+#: V8 has no lookbehind, so a negation is excluded by consuming the line from its
+#: start: the guard fails when that line carries a negation anywhere.
+_NEGATION_GUARD = rf"(?:^|\n)(?![^\n]*{NEGATION_WORDS})[^\n]*?"
 
 
 def labeler_pattern(entry: str) -> str:
@@ -54,6 +58,11 @@ def unportable_reason(pattern: str) -> str | None:
         if shape.search(pattern):
             return reason
     return None
+
+
+def _guarded(pattern: str) -> str:
+    """One prose alternative that cannot match on a line carrying a negation."""
+    return f"(?:{_NEGATION_GUARD}(?:{pattern}))"
 
 
 def _type_pattern(token: str) -> str:
@@ -76,7 +85,7 @@ def _grouped(manifest: Manifest) -> dict[str, list[str]]:
     for family, rules in prose_rules(manifest).items():
         prefix = families(manifest)[family][0]
         for value, patterns in rules.items():
-            grouped.setdefault(f"{prefix}{value}", []).extend(patterns)
+            grouped.setdefault(f"{prefix}{value}", []).append(_guarded("|".join(patterns)))
     _pattern, types, scopes = title_rule(manifest)
     for token, label in types.items():
         grouped.setdefault(label, []).append(_type_pattern(token))

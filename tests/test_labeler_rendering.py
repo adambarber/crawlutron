@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 import yaml
 
@@ -56,7 +58,10 @@ UNPORTABLE = [
     (r"x++", "possessive"),
     (r"\Ax", "anchor"),
     (r"\Z", "anchor"),
+    (r"\z", "anchor"),
+    (r"\G", "anchor"),
     (r"\p{L}", "unicode property"),
+    (r"\P{L}", "unicode property"),
     (r"(?(1)a|b)", "conditional"),
 ]
 
@@ -85,3 +90,25 @@ def test_the_shipped_labeler_config_is_portable() -> None:
     for label, entries in _rendered().items():
         for entry in entries:
             assert unportable_reason(labeler_pattern(entry)) is None, f"{label}: {entry}"
+
+
+NEGATED = [
+    (
+        "area:orchestration",
+        "stateless-surface rule NOT violated (auth infra, not caller frontier).",
+        "the frontier batch reloads the queue",
+    ),
+    (
+        "area:auth-keys",
+        "The PBKDF2-raise half is OUT OF SCOPE (owner policy).",
+        "The PBKDF2 iterations are 210k.",
+    ),
+]
+
+
+@pytest.mark.parametrize(("label", "quiet", "loud"), NEGATED, ids=[row[0] for row in NEGATED])
+def test_a_negated_mention_never_tags_at_event_time(label: str, quiet: str, loud: str) -> None:
+    """The action has no lookbehind, so the rendered guard must exclude the negation itself."""
+    pattern = labeler_pattern(_rendered()[label][0])
+    assert re.search(pattern, quiet, re.IGNORECASE) is None
+    assert re.search(pattern, loud, re.IGNORECASE) is not None, "the guard must not red the affirmed line"

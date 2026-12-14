@@ -16,6 +16,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from scripts.labels_classify import missing_fields, plan_issue
 from scripts.labels_manifest import (
     Manifest,
     Refusal,
@@ -23,8 +24,6 @@ from scripts.labels_manifest import (
     aliases,
     load_config,
     milestone_prefix,
-    missing_fields,
-    plan_issue,
     specs,
     sync_plan,
 )
@@ -317,13 +316,14 @@ def _comments(runner: Runner, number: int) -> list[dict[str, object]]:
     return comments
 
 
-def _marked(comments: Sequence[dict[str, object]]) -> tuple[int, str] | None:
-    """(id, body) of the one comment carrying the marker, if any."""
+def _marked(comments: Sequence[dict[str, object]]) -> list[tuple[int, str]]:
+    """Every comment carrying the marker, lowest id first: the upsert owns exactly one."""
+    found: list[tuple[int, str]] = []
     for entry in comments:
         identifier, body = entry.get("id"), entry.get("body")
         if isinstance(identifier, int) and isinstance(body, str) and REMEDY_MARKER in body:
-            return identifier, body
-    return None
+            found.append((identifier, body))
+    return sorted(found)
 
 
 def _remedy_text(remedies: Sequence[str]) -> str | None:
@@ -333,36 +333,43 @@ def _remedy_text(remedies: Sequence[str]) -> str | None:
     return REMEDY_MARKER + "\n\n" + "\n".join(f"- {remedy}" for remedy in remedies)
 
 
-def _remedy_write(number: int, existing: tuple[int, str] | None, desired: str | None) -> list[str] | None:
-    """The one REST call the current state needs, or None when the comment is already right."""
+def _remedy_calls(number: int, marked: Sequence[tuple[int, str]], desired: str | None) -> list[list[str]]:
+    """The REST calls the upsert needs: collapse duplicates, then delete, patch, create or nothing."""
+    calls = [
+        ["api", "-X", "DELETE", f"repos/{{owner}}/{{repo}}/issues/comments/{identifier}"]
+        for identifier, _body in marked[1:]
+    ]
+    primary = marked[0] if marked else None
     if desired is None:
-        if existing is None:
-            return None
-        return ["api", "-X", "DELETE", f"repos/{{owner}}/{{repo}}/issues/comments/{existing[0]}"]
-    if existing is not None and existing[1] == desired:
-        return None
+        if primary is not None:
+            calls.append(["api", "-X", "DELETE", f"repos/{{owner}}/{{repo}}/issues/comments/{primary[0]}"])
+        return calls
+    if primary is not None and primary[1] == desired:
+        return calls
     endpoint = (
-        f"repos/{{owner}}/{{repo}}/issues/comments/{existing[0]}"
-        if existing is not None
+        f"repos/{{owner}}/{{repo}}/issues/comments/{primary[0]}"
+        if primary is not None
         else f"repos/{{owner}}/{{repo}}/issues/{number}/comments"
     )
-    return ["api", "-X", "PATCH" if existing is not None else "POST", endpoint, "-f", f"body={desired}"]
+    calls.append(["api", "-X", "PATCH" if primary is not None else "POST", endpoint, "-f", f"body={desired}"])
+    return calls
 
 
 def _remedy_comment(manifest: Manifest, dry_run: bool, runner: Runner, number: int) -> int:
     """Upsert the one marker-keyed remedy comment on one issue; idempotent by body."""
     payload = gh_payload(runner, ["api", f"repos/{{owner}}/{{repo}}/issues/{number}"])
-    number, title, body, _labels, is_open = _issue(payload)
+    number, title, body, labels, is_open = _issue(payload)
     if not is_open:
         raise Refusal(f"issue #{number} is closed; the owner ruled no backfill of closed issues")
-    desired = _remedy_text(missing_fields(title=title, body=body, manifest=manifest))
-    argv = _remedy_write(number, _marked(_comments(runner, number)), desired)
-    if argv is None:
+    desired = _remedy_text(missing_fields(title=title, body=body, manifest=manifest, carried=labels))
+    calls = _remedy_calls(number, _marked(_comments(runner, number)), desired)
+    if not calls:
         print(f"#{number} remedy: unchanged")
         return 0
-    print(f"#{number} remedy: {'would ' if dry_run else ''}write {argv[2]} {argv[3]}")
-    if not dry_run:
-        gh_call(runner, argv)
+    for argv in calls:
+        print(f"#{number} remedy: {'would ' if dry_run else ''}write {argv[2]} {argv[3]}")
+        if not dry_run:
+            gh_call(runner, argv)
     return 1
 
 
@@ -397,7 +404,7 @@ def _dispatch(args: argparse.Namespace, runner: Runner, document: Path) -> int:
             raise Refusal(f"issue #{number} is closed; the owner ruled no backfill of closed issues")
         plan = plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest)
         _report_unknown(list(plan[3]))
-        _report_remedies(missing_fields(title=title, body=body, manifest=manifest))
+        _report_remedies(missing_fields(title=title, body=body, manifest=manifest, carried=labels))
         written = _apply(args.dry_run, runner, *plan[:3])
         return 1 if args.dry_run and written else 0
     return _census(manifest, args.dry_run, runner)

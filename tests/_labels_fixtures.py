@@ -10,7 +10,8 @@ from pathlib import Path
 import yaml
 
 from scripts.labels import GhError
-from scripts.labels_manifest import Plan, derive_labels, load_config, plan_issue
+from scripts.labels_classify import Plan, derive_labels, plan_issue
+from scripts.labels_manifest import load_config
 
 ALIASES = {"severity-minor": "severity:low"}
 
@@ -18,6 +19,7 @@ LABELS = {
     "managed:tagger": {"color": "ededed", "description": "tagger"},
     "kind:defect": {"color": "6c757d", "description": "defect"},
     "kind:security": {"color": "6c757d", "description": "security"},
+    "kind:enhancement": {"color": "0E8A16", "description": "enhancement"},
     "severity:low": {"color": "c2e0c6", "description": ""},
     "severity:medium": {"color": "fbca04", "description": ""},
     "severity:high": {"color": "e99695", "description": ""},
@@ -25,6 +27,9 @@ LABELS = {
     "area:tests": {"color": "0075ca", "description": ""},
     "area:api": {"color": "0075ca", "description": ""},
     "area:storage": {"color": "0075ca", "description": ""},
+    "area:release": {"color": "0075ca", "description": ""},
+    "area:orchestration": {"color": "0075ca", "description": ""},
+    "area:auth-keys": {"color": "0075ca", "description": ""},
     "autorelease: pending": {"color": "ededed", "description": ""},
     "milestone:M1 Security & isolation": {"color": "1D76DB", "description": ""},
     "dependencies": {"color": "0366d6", "description": ""},
