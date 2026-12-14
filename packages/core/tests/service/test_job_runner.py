@@ -11,7 +11,8 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.models.taxonomy import Classification
 from crawlutron.service import job_runner
-from crawlutron.storage.job_store import DEFAULT_JOB_CLAIM_SECONDS, JobStatus
+from crawlutron.service.job_liveness import claim_for_resume, revert_to_paused
+from crawlutron.storage.job_store import DEFAULT_JOB_CLAIM_SECONDS, JobStatus, JobStore
 from crawlutron.storage.safe_db import (
     StorageBusy,
     StorageError,
@@ -25,6 +26,12 @@ from tests._result_builders import engine_result
 
 ROOT = "http://example.test/root"
 POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 1, "respect_robots": False}}
+
+#: A deep, sitemap-seeded policy: the one shape that seeds before the claim loop.
+SEEDED_POLICY: dict[str, JsonValue] = {
+    "limits": {"max_depth": 1, "max_pages": 5, "respect_robots": False},
+    "discovery": {"robots": True, "sitemaps": True, "feeds": True},
+}
 
 #: The fixed retry bound in crawlutron.service.job_runner; the count assert
 #: below pins the observed number against it (the mutation proof discriminates it).
@@ -168,11 +175,7 @@ class TestStorageFailurePausesForRecovery:
         fence-refused on the spent generation and the job never reaches its pause bound.
         """
         store = make_job_store(tmp_path)
-        seeded_policy: dict[str, JsonValue] = {
-            "limits": {"max_depth": 1, "max_pages": 5, "respect_robots": False},
-            "discovery": {"robots": True, "sitemaps": True, "feeds": True},
-        }
-        job = _seed_job(store, ROOT, seeded_policy, frontier=[ROOT])
+        job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
 
         async def sitemap_candidates(root_url, context, container):
             return [ROOT]
@@ -253,11 +256,7 @@ class TestRefusedSitemapSeedAbandonsBeforeTheLoop:
         not start and crawl from an un-seeded job.
         """
         store = make_job_store(tmp_path)
-        seeded_policy: dict[str, JsonValue] = {
-            "limits": {"max_depth": 1, "max_pages": 5, "respect_robots": False},
-            "discovery": {"robots": True, "sitemaps": True, "feeds": True},
-        }
-        job = _seed_job(store, ROOT, seeded_policy, frontier=[ROOT])
+        job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
         scripted = ScriptedExecute(results=[engine_result(canonical(ROOT), Classification.rendered)])
         calls = 0
 
@@ -293,3 +292,86 @@ class TestRefusedSitemapSeedAbandonsBeforeTheLoop:
         finished = await store.aload(job.job_id)
         assert finished is not None
         assert finished.status is JobStatus.RUNNING
+
+
+#: The claim a pass holds while a resume takes the row, and the token it resumes under.
+_STALE_TOKEN = "pass-that-lost-its-row"
+_RESUME_TOKEN = "pass-that-resumed-it"
+
+
+async def _row_witness(store: JobStore, job_id: str) -> tuple[object, ...]:
+    """Everything a write under a dead token could move: the stored row, field by field."""
+    row = await store.aload(job_id)
+    assert row is not None, f"job {job_id} vanished from the store"
+    return (
+        row.status,
+        row.claimed_by,
+        row.generation,
+        row.updated_at,
+        tuple(entry.url.raw for entry in row.frontier),
+        tuple(entry.url.raw for entry in row.in_flight),
+        dict(row.stats),
+    )
+
+
+class _ReclaimedMidBatchEngine:
+    """Hand the claim back, resume it under a new token, then fail the batch."""
+
+    def __init__(self, store: JobStore, job_id: str) -> None:
+        self.store = store
+        self.job_id = job_id
+        self.calls = 0
+        self.witness: tuple[object, ...] | None = None
+
+    async def __call__(
+        self, payload: object, *, settings: object, shutdown_event: object
+    ) -> ProducerEnvelope:
+        self.calls += 1
+        handed_back = await revert_to_paused(self.store, self.job_id, _STALE_TOKEN)
+        assert handed_back, "the stale pass must still hold the claim it hands back"
+        resumed = await claim_for_resume(self.store, self.job_id, _RESUME_TOKEN, DEFAULT_JOB_CLAIM_SECONDS)
+        assert resumed == "ok", f"the resume must take the row, it reported {resumed!r}"
+        # RUNNING again at the same generation: only the owner moved, as a lease hand-back leaves it.
+        self.witness = await _row_witness(self.store, self.job_id)
+        raise StorageBusy("database is locked")
+
+
+class TestTheStalePassNeverSeedsTheResumedRow:
+    async def test_a_reclaimed_row_refuses_the_stale_seed(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Kills deleting the ownership arm of the seed's reload guard.
+
+        RED: a row resumed under a new token while a stale pass retries; QUIET: the same
+        row still claimed by that pass. Separates re-claimed (row survives) from deleted.
+        """
+        store = make_job_store(tmp_path)
+        job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
+
+        async def sitemap_candidates(root_url, context, container):
+            return [ROOT]
+
+        engine = _ReclaimedMidBatchEngine(store, job.job_id)
+        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
+        job_runner.install_execute_crawl(engine)
+        try:
+            await job_runner.run_job(
+                job.job_id,
+                store,
+                CrawlerSettings.from_mapping({}),
+                asyncio.Event(),
+                claim_token=_STALE_TOKEN,
+            )
+        finally:
+            job_runner.reset_execute_crawl()
+        assert engine.witness is not None, "the batch never ran, so nothing was reclaimed"
+        after = await _row_witness(store, job.job_id)
+        assert after == engine.witness, (
+            "the pass that lost its claim to a resume still wrote the row: its retry's "
+            "seed save passed the fence because the generation had not moved, so the "
+            "resumed runner is left one generation behind on its own row"
+        )
+        assert engine.calls == 1, (
+            f"the retry ran {engine.calls} batches after a resume took the row: the pass "
+            "that lost its claim must stop at the seed, never crawl from it"
+        )
