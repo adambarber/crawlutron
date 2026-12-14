@@ -127,7 +127,6 @@ def outcome(
     *,
     well_known: object | None = None,
     capabilities: object | None = None,
-    caps_path: str = CAPABILITIES_PATH,
     status: int = 200,
 ) -> tuple[int, str]:
     """Serve one discovery record, run one crawl, and return the exit code and stderr."""
@@ -135,7 +134,6 @@ def outcome(
         empty_envelope if handler is None else handler,
         well_known=well_known,
         capabilities=capabilities,
-        caps_path=caps_path,
         status=status,
     )
     code = run_crawl([URL], client=client_for(served))

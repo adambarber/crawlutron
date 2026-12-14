@@ -20,10 +20,10 @@ from tests.storage._numeric_corruption import (
     _DECLARED_ROW,
     _DEFAULT_STATS,
     _ROOT,
-    _load_corrupt,
     _read_row,
     _record,
     _store_and_job,
+    _store_load_corrupt,
     _unread,
     _update_row,
     _warnings,
@@ -57,13 +57,12 @@ class TestStoredJsonDoor:
     def test_a_document_past_the_door_depth_bound_is_refused_before_parsing(self, store_and_job, caplog):
         """The declared bound is the refusal, not whichever stack the parser happens to have."""
         store, job = store_and_job
-        loaded, _ = _load_corrupt(
+        loaded, _ = _store_load_corrupt(
             store,
             job.job_id,
             caplog,
             "stats",
             "[" * (MAX_JSON_DEPTH + 1) + "]" * (MAX_JSON_DEPTH + 1),
-            via_store=True,
         )
 
         assert loaded is not None and loaded.stats == _DEFAULT_STATS
@@ -73,16 +72,14 @@ class TestStoredJsonDoor:
         """The bound is inclusive: exactly MAX_JSON_DEPTH containers is admitted."""
         store, job = store_and_job
         at_bound = '{"a":' * MAX_JSON_DEPTH + "1" + "}" * MAX_JSON_DEPTH
-        loaded, _ = _load_corrupt(store, job.job_id, caplog, "stats", at_bound, via_store=True)
+        loaded, _ = _store_load_corrupt(store, job.job_id, caplog, "stats", at_bound)
 
         assert loaded is not None
         assert _warnings(caplog) == []
 
     def test_a_document_nested_past_the_parser_stack_reads_as_corruption(self, store_and_job, caplog):
         store, job = store_and_job
-        loaded, _ = _load_corrupt(
-            store, job.job_id, caplog, "stats", "[" * 100_000 + "]" * 100_000, via_store=True
-        )
+        loaded, _ = _store_load_corrupt(store, job.job_id, caplog, "stats", "[" * 100_000 + "]" * 100_000)
 
         assert loaded is not None and loaded.stats == _DEFAULT_STATS
         assert _record(caplog, "job_store_column_corrupt").__dict__["reason"] == "excessive depth"
@@ -110,14 +107,14 @@ class TestStoredJsonDoor:
         """SQLite returns a BLOB as bytes whatever the column declares; the depth walk
         iterates ints, so the door's type guard is what keeps the load from crashing."""
         store, job = store_and_job
-        loaded, _ = _load_corrupt(store, job.job_id, caplog, "stats", b"\xff", via_store=True)
+        loaded, _ = _store_load_corrupt(store, job.job_id, caplog, "stats", b"\xff")
 
         assert loaded is not None and loaded.stats == _DEFAULT_STATS
         assert _record(caplog, "job_store_column_corrupt").__dict__["column"] == "stats"
 
     def test_invalid_json_in_a_column_reads_as_its_default(self, store_and_job, caplog):
         store, job = store_and_job
-        loaded, _ = _load_corrupt(store, job.job_id, caplog, "stats", "{not json", via_store=True)
+        loaded, _ = _store_load_corrupt(store, job.job_id, caplog, "stats", "{not json")
 
         assert loaded is not None and loaded.stats == _DEFAULT_STATS
         assert _record(caplog, "job_store_column_corrupt").__dict__["reason"] == "invalid JSON"
@@ -142,7 +139,7 @@ class TestGenerationType:
 
     def test_a_mapping_generation_is_corrupt_not_an_int(self, caplog):
         """A non-numeric object crosses the int door as a TypeError, not a silent int."""
-        state = _read_row(caplog, generation={"deep": 1})
+        state = _read_row(caplog, "generation", {"deep": 1})
 
         assert state.generation == 0
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "generation"
@@ -154,28 +151,28 @@ class TestStampCoercion:
     @pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
     def test_a_bool_stamp_is_corrupt_not_a_timestamp(self, caplog, value):
         """bool passes isinstance(int) and float() turns it into 1.0/0.0 -- a fake instant."""
-        state = _read_row(caplog, created_at=value)
+        state = _read_row(caplog, "created_at", value)
 
         assert state.created_at == 0.0
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "created_at"
 
     def test_a_null_stamp_reads_as_zero(self, caplog):
         """A missing stamp is no instant: the nan arm reads it as the default, logged."""
-        state = _read_row(caplog, created_at=None)
+        state = _read_row(caplog, "created_at", None)
 
         assert state.created_at == 0.0
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "created_at"
 
     def test_an_overflowing_stamp_reads_as_zero(self, caplog):
         """float(10**400) raises OverflowError, which the uncoercible arm must catch."""
-        state = _read_row(caplog, created_at=10**400)
+        state = _read_row(caplog, "created_at", 10**400)
 
         assert state.created_at == 0.0
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "created_at"
 
     def test_a_bool_claim_stamp_is_undated_and_quiet(self, caplog):
         """A bool is not a persisted number: the stamp door refuses it without a numeric warning."""
-        state = _read_row(caplog, claimed_at=True)
+        state = _read_row(caplog, "claimed_at", True)
 
         assert state.claimed_at is None
         assert _unread(caplog) == []

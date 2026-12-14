@@ -16,29 +16,13 @@ from crawlutron.storage.job_store import CrawlJobState
 from crawlutron.storage.job_store_lease import claim_stamp, stamp_or_warn
 from crawlutron.storage.job_store_state import CrawlJobRow
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, deployment_tier
-from tests.storage._numeric_corruption import _record, _store_and_job, _update_row, _warnings
-
-#: One complete declared row, so a test varies exactly the field it is about.
-_DECLARED_ROW: CrawlJobRow = {
-    "job_id": "declared-row",
-    "kind": "whole_site",
-    "owner": "",
-    "root_url": "https://example.test/root",
-    "policy": {},
-    "status": "pending",
-    "frontier": [],
-    "visited": [],
-    "results": [],
-    "created_at": 0.0,
-    "updated_at": 0.0,
-    "error": None,
-    "stats": {},
-    "in_flight": [],
-    "transient_retries": {},
-    "claimed_by": None,
-    "claimed_at": None,
-    "generation": 0,
-}
+from tests.storage._numeric_corruption import (
+    _DECLARED_ROW,
+    _record,
+    _store_and_job,
+    _update_row,
+    _warnings,
+)
 
 
 def _warned(caplog, field: str) -> bool:

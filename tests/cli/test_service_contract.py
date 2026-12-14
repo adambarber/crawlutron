@@ -153,7 +153,7 @@ def test_a_well_known_without_a_required_link_refuses_by_name(capsys):
 
 
 def test_an_old_service_without_the_well_known_door_falls_back_loudly(capsys):
-    """Owner decision: a 404 discovery empty_envelope uses the documented default routes, loudly."""
+    """Owner decision: a 404 discovery answer uses the documented default routes, loudly."""
     record: list[httpx.Request] = []
     code, stderr = _outcome(capsys, _recording(record), status=404)
     assert code == EXIT_SUCCESS, stderr

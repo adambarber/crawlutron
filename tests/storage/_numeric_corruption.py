@@ -76,23 +76,33 @@ def _record(caplog, event: str) -> logging.LogRecord:
     return next(record for record in caplog.records if record.getMessage() == event)
 
 
-def _load_corrupt(
-    store, job_id: str, caplog, column: str, text: object, *, via_store: bool = False
-) -> tuple[CrawlJobState | None, list[str]]:
-    """Corrupt one column, then read it back under capture: the value and the warnings.
-
-    The default read is the job harness; ``via_store`` reads through the store's own
-    row net, which answers ``None`` for a row it refuses to identify.
-    """
+def _load_corrupt(store, job_id: str, caplog, column: str, text: object) -> tuple[CrawlJobState, list[str]]:
+    """Corrupt one column, then read it back under capture: the value and the warnings."""
     _update_row(store, job_id, column, text)
     with caplog.at_level(logging.WARNING):
-        loaded = store.load(job_id) if via_store else loaded_job(store, job_id)
+        loaded = loaded_job(store, job_id)
     return loaded, _warnings(caplog)
 
 
-def _read_row(caplog, **fields: object) -> CrawlJobState:
-    """One declared row with ``fields`` overridden, read through the state door."""
-    row = cast(CrawlJobRow, {**_DECLARED_ROW, **fields})
+def _store_load_corrupt(
+    store, job_id: str, caplog, column: str, text: object
+) -> tuple[CrawlJobState | None, list[str]]:
+    """The same arrangement through the store's own door, which can answer ``None``."""
+    _update_row(store, job_id, column, text)
+    with caplog.at_level(logging.WARNING):
+        loaded = store.load(job_id)
+    return loaded, _warnings(caplog)
+
+
+def _read_row(caplog, field: str, value: object) -> CrawlJobState:
+    """One declared row with exactly ``field`` overridden, read through the state door.
+
+    The name is checked against the declared row's own keys, so a misspelled override is a
+    loud failure instead of a row that silently asserts nothing about the field it names.
+    """
+    if field not in _DECLARED_ROW:
+        raise AssertionError(f"{field!r} is not a declared row field: {sorted(_DECLARED_ROW)}")
+    row = cast(CrawlJobRow, {**_DECLARED_ROW, field: value})
     with caplog.at_level(logging.WARNING):
         return CrawlJobState.from_json(row, host_policy=UNRESTRICTED_HOST_POLICY, tier=deployment_tier())
 

@@ -7,10 +7,15 @@ import pytest
 from crawlutron.runtime import process_state
 from crawlutron.transport import pooled_cffi
 from crawlutron.vocabulary.strategies import CFFI_IMPERSONATE_TARGET
-from tests._egress_harness import PUBLIC_IP, fetch_through_proxy, proxy_refusing_dials, reset_pools
+from tests._egress_harness import (
+    LOGICAL,
+    PUBLIC_IP,
+    fetch_through_proxy,
+    proxy_refusing_dials,
+    reset_pools,
+)
 from tests._policy_factories import canonical
 
-LOGICAL = "logical.example"
 BODY = b"through-proxy-cffi"
 STANDARD_RESPONSE = b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(BODY)).encode() + b"\r\n\r\n" + BODY
 

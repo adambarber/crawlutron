@@ -27,6 +27,7 @@ from tests.storage._numeric_corruption import (
     _load_corrupt,
     _record,
     _store_and_job,
+    _store_load_corrupt,
     _update_row,
     _warnings,
 )
@@ -42,7 +43,6 @@ class TestNonFiniteStats:
             store, job.job_id, caplog, "stats", '{"total_crawled": ' + token + "}"
         )
 
-        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
         assert warnings == ["job_store_column_corrupt"]
 
@@ -52,7 +52,6 @@ class TestNonFiniteStats:
             store, job.job_id, caplog, "stats", '{"total_crawled": 1e999, "total_failed": 3}'
         )
 
-        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
         assert _record(caplog, "job_store_column_corrupt").__dict__["reason"] == "non-finite number"
 
@@ -62,7 +61,6 @@ class TestNonFiniteStats:
             store, job.job_id, caplog, "stats", '{"total_crawled": "not-a-number"}'
         )
 
-        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
         assert warnings == []
 
@@ -70,7 +68,6 @@ class TestNonFiniteStats:
         store, job = _store_and_job(tmp_path)
         loaded, warnings = _load_corrupt(store, job.job_id, caplog, "stats", "[1, 2]")
 
-        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
         assert warnings == []
 
@@ -79,7 +76,6 @@ class TestNonFiniteStats:
         store, job = _store_and_job(tmp_path)
         loaded, warnings = _load_corrupt(store, job.job_id, caplog, "stats", '{"total_crawled": ' + raw + "}")
 
-        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
         assert warnings == []
 
@@ -105,7 +101,6 @@ class TestNonFiniteRetries:
             store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": Infinity}'
         )
 
-        assert loaded is not None
         assert loaded.transient_retries == {}
         assert warnings == ["job_store_column_corrupt"]
 
@@ -115,7 +110,6 @@ class TestNonFiniteRetries:
             store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": 2, "' + _OTHER + '": 1e999}'
         )
 
-        assert loaded is not None
         assert loaded.transient_retries == {}
         assert _record(caplog, "job_store_column_corrupt").__dict__["reason"] == "non-finite number"
 
@@ -125,7 +119,6 @@ class TestNonFiniteRetries:
             store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": {"deep": 1}}'
         )
 
-        assert loaded is not None
         assert loaded.transient_retries == {}
         assert warnings == []
 
@@ -184,7 +177,6 @@ class TestBoolRetries:
             store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": ' + raw + "}"
         )
 
-        assert loaded is not None
         assert loaded.transient_retries == {}
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "transient_retries"
 
@@ -195,7 +187,6 @@ class TestBoolRetries:
             store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": ' + str(count) + "}"
         )
 
-        assert loaded is not None
         assert {url.raw: attempts for url, attempts in loaded.transient_retries.items()} == {_CHILD: count}
         assert warnings == []
 
@@ -213,7 +204,6 @@ class TestNonFiniteGeneration:
         store, job = _store_and_job(tmp_path)
         loaded, _ = _load_corrupt(store, job.job_id, caplog, "generation", value)
 
-        assert loaded is not None
         assert loaded.generation == 0
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "generation"
 
@@ -255,7 +245,6 @@ def test_a_nan_json_literal_is_refused_at_the_parse(tmp_path, caplog):
         store, job.job_id, caplog, "in_flight", '[{"url": "' + _CHILD + '", "depth": NaN}]'
     )
 
-    assert loaded is not None
     assert loaded.in_flight == []
     assert warnings == ["job_store_column_corrupt"]
 
@@ -291,7 +280,7 @@ class TestDistinguish:
     def test_a_structural_policy_corruption_keeps_the_row_miss(self, tmp_path, caplog):
         """The row net still owns identity columns: a policy that is not JSON is no job."""
         store, job = _store_and_job(tmp_path)
-        loaded, warnings = _load_corrupt(store, job.job_id, caplog, "policy", "{not json", via_store=True)
+        loaded, warnings = _store_load_corrupt(store, job.job_id, caplog, "policy", "{not json")
 
         assert loaded is None
         assert warnings == ["job_store_load_corrupt"]
@@ -299,8 +288,8 @@ class TestDistinguish:
     def test_a_policy_past_the_parser_stack_is_a_row_miss_not_a_crash(self, tmp_path, caplog):
         """A stored policy is TEXT nothing bounded at write: depth is refused, not raised."""
         store, job = _store_and_job(tmp_path)
-        loaded, warnings = _load_corrupt(
-            store, job.job_id, caplog, "policy", "[" * 100_000 + "]" * 100_000, via_store=True
+        loaded, warnings = _store_load_corrupt(
+            store, job.job_id, caplog, "policy", "[" * 100_000 + "]" * 100_000
         )
 
         assert loaded is None
@@ -309,8 +298,8 @@ class TestDistinguish:
     def test_a_non_finite_policy_number_is_a_row_miss(self, tmp_path, caplog):
         """Infinity in an identity column is corruption: it never reaches read_policy."""
         store, job = _store_and_job(tmp_path)
-        loaded, warnings = _load_corrupt(
-            store, job.job_id, caplog, "policy", '{"limits": {"max_pages": Infinity}}', via_store=True
+        loaded, warnings = _store_load_corrupt(
+            store, job.job_id, caplog, "policy", '{"limits": {"max_pages": Infinity}}'
         )
 
         assert loaded is None

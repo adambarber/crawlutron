@@ -45,8 +45,8 @@ class _ClosedStdin:
 class _ScriptedRun:
     """Scripted subprocess runner that records every call and answers like docker.
 
-    One answer per command family (``info``, ``image inspect``, ``pull``, ``run``,
-    ``curl``); a test states the family's outcome and reads the recorded argv back.
+    ``info`` and ``image inspect`` answer by presence; ``pull``, ``run`` and ``curl`` are
+    stated per test, and the recorded argv is read back.
     """
 
     def __init__(
@@ -71,18 +71,16 @@ class _ScriptedRun:
         check: bool = False,
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        """Answer one family; ``check`` raises as the real runner does.
+        """Answer one family; the signature is exactly what the deployment door passes.
 
-        ``capture_output``/``text``/``timeout`` are modelled by construction -- captured
-        text, no process, and no silent acceptance of any other shape.
+        ``capture_output``/``text``/``timeout``/``check`` are modelled by construction --
+        captured text, no process, and the production caller's ``check=False``.
         """
         assert capture_output and text, "the scripted runner only answers captured text runs"
         assert timeout is None or timeout > 0, "a subprocess timeout is always positive"
+        assert check is False, "the deployment door never asks the runner to raise"
         self.calls.append(list(argv))
-        answer = self._answer_for(argv)
-        if check and answer.returncode != 0:
-            raise subprocess.CalledProcessError(answer.returncode, argv, answer.stdout, answer.stderr)
-        return answer
+        return self._answer_for(argv)
 
     def _answer_for(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         """The scripted answer for one command family, decided by its argv."""
@@ -106,9 +104,9 @@ def _docker_run_script(image_present: bool = True) -> _ScriptedRun:
 
 
 def _run_call(run: _ScriptedRun) -> list[str]:
-    """The single recorded ``docker run`` argv."""
+    """The one recorded ``docker run`` argv: a second start is a failure, not a pick."""
     run_calls = [c for c in run.calls if c[0] == "docker" and len(c) > 1 and c[1] == "run"]
-    assert run_calls, "no docker run call recorded"
+    assert len(run_calls) == 1, f"expected exactly one docker run, got {run_calls}"
     return run_calls[0]
 
 
@@ -140,16 +138,6 @@ def _up_ok(run, args: list[str]) -> None:
     """Run ``crawl up`` and assert it exits successfully."""
     code = _up(run, args)
     assert code == EXIT_SUCCESS
-
-
-def test_the_scripted_runner_honours_check_like_the_real_runner():
-    """Mutant killed: accepting ``check`` and never raising, so a caller that asked
-    for a raise would read a failing command as success."""
-    scripted = _ScriptedRun(run=_Outcome(1, "", "port is already allocated"))
-    with pytest.raises(subprocess.CalledProcessError) as raised:
-        scripted(["docker", "run", "img"], check=True)
-    assert raised.value.returncode == 1
-    assert raised.value.cmd == ["docker", "run", "img"]
 
 
 def test_run_up_image_present_starts_container_and_waits_for_health():

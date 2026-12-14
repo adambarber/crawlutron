@@ -184,9 +184,9 @@ def _governed_gate(
     admitted: dict[str, str] | None = None,
     declared: dict[str, dict[str, str]] | None = None,
     forwarding: dict[str, str] | None = None,
-    index: dict[str, list[tuple[pathlib.Path, str]]] | None = None,
+    index: fidelity.HomeIndex | None = None,
 ) -> None:
-    """One planted double at its home, with the caller's classification tables."""
+    """One planted double, homed unless ``index`` says otherwise, with the caller's tables."""
     _quiet_gate(
         monkeypatch,
         index={"Planted": [(_PLANTED_HOME, source)]} if index is None else index,

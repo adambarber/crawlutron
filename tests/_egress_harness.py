@@ -63,12 +63,16 @@ def dial_to(
     seen: list[tuple[str, int]] | None = None,
     writers: list[asyncio.StreamWriter] | None = None,
 ) -> Dial:
-    """The proxy's dial redirected to the loopback origin, recording what the test watches."""
+    """The proxy's dial redirected to the loopback origin, recording what the test watches.
+
+    The attempt is recorded BEFORE connecting: a refused dial must still be observable, or a
+    row asserting ``seen == []`` could never fail.
+    """
 
     async def dial(host: str, target_port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        reader, writer = await asyncio.open_connection("127.0.0.1", port)
         if seen is not None:
             seen.append((host, target_port))
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
         if writers is not None:
             writers.append(writer)
         return reader, writer

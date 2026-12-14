@@ -7,10 +7,9 @@ import httpx
 from crawlutron.runtime import process_state
 from crawlutron.transport import http_client_pool, pooled_clients
 from crawlutron.transport.transport import FetchRequest
-from tests._egress_harness import PUBLIC_IP, fetch_through_proxy, reset_pools
+from tests._egress_harness import LOGICAL, PUBLIC_IP, fetch_through_proxy, reset_pools
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
-LOGICAL = "logical.example"
 BODY = b"through-proxy"
 STANDARD_RESPONSE = b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n" + BODY
 
