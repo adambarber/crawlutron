@@ -42,10 +42,10 @@ async def _row(store: JobStore, job_id: str):
 
 
 async def test_cancel_stops_the_runner_so_no_batch_runs_after_the_row_says_cancelled(tmp_path):
-    """The delete door cancelled the task; cancel left it crawling a whole batch.
+    """The delete door cancelled the task; cancel left the row RUNNING with a live claim.
 
-    Mutations: drop the task cancel -> the awaited stop never arrives; let the batch
-    finish instead of cancelling it -> the engine reports no cancelled batch.
+    Mutants: drop the task cancel -> the awaited stop never arrives; swallow the in-flight
+    batch's cancellation -> the runner finishes instead of being cancelled.
     """
     store = _store(tmp_path)
     job, hang, task, scripted = _start_hung(store)
@@ -58,11 +58,10 @@ async def test_cancel_stops_the_runner_so_no_batch_runs_after_the_row_says_cance
         assert cancelled.claimed_by is None, "a terminal row must not carry a live runner's claim"
         await await_until(task.done, "the cancelled runner to stop")
         assert task.cancelled(), "the stop must be a cancellation, not a finished batch"
-        assert hang.is_set() is False, "the scripted crawl was never released, so it was cancelled"
         assert scripted.cancelled_batches == 1, "the batch in flight must be cancelled, not left to run"
-        await bounded_join(hang, task)
         assert scripted.finished_batches == 0, "no batch may finish after the row says cancelled"
         assert scripted.attempts == {}, "no page of the cancelled batch may be executed"
+        assert hang.is_set() is False, "the scripted crawl was never released, so it was cancelled"
     finally:
         await bounded_join(hang, task)
         store.close()

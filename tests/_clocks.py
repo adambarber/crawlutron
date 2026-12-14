@@ -171,10 +171,11 @@ async def bounded_join(
     _done, pending = await asyncio.wait({task}, timeout=guard)
     if pending:
         task.cancel()
-        await asyncio.wait({task}, timeout=guard)
+        _done, still = await asyncio.wait({task}, timeout=guard)
+        cause = None if still or task.cancelled() else task.exception()
         raise AssertionError(
-            f"the joined task never stopped within {guard}s: the event it was released by did not end it"
-        )
+            f"the joined task outlived its {guard}s release window and did not take the cancel"
+        ) from cause
     _target_failure(task)
 
 

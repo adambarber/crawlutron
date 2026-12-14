@@ -31,6 +31,13 @@ async def _explodes_when_released(release: asyncio.Event) -> None:
     raise RuntimeError("the target failed")
 
 
+async def _absorbs_the_cancel() -> None:
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        return
+
+
 def _process(limit: int) -> TaskScope:
     """A lease-free scope with its own bounded named registry."""
     return TaskScope.process(
@@ -74,7 +81,7 @@ async def test_the_join_door_names_a_target_that_outlives_its_release() -> None:
     """
     async with _process(1) as scope:
         forever = await scope.spawn(_never)
-        with pytest.raises(AssertionError, match="never stopped within"):
+        with pytest.raises(AssertionError, match="did not take the cancel"):
             await bounded_join(asyncio.Event(), forever.task, guard=0.01)
         assert forever.task.done(), "a join that gave up must land its cancel before it raises"
     assert forever.task.done()
@@ -88,6 +95,26 @@ async def test_the_join_door_reraises_a_target_that_died_of_its_own_error() -> N
         with pytest.raises(RuntimeError, match="the target failed"):
             await bounded_join(crash, exploded.task)
         assert exploded.task.done(), "the door still joins a target that failed"
+
+
+async def test_the_join_door_reraises_a_target_that_failed_before_the_join() -> None:
+    """Mutant: drop the done-branch `_target_failure(task)` -> a crash reads as a clean join."""
+    async with _process(1) as scope:
+        crash = asyncio.Event()
+        exploded = await scope.spawn(lambda: _explodes_when_released(crash))
+        crash.set()
+        await await_until(exploded.task.done, "the target to fail before the join")
+        with pytest.raises(RuntimeError, match="the target failed"):
+            await bounded_join(asyncio.Event(), exploded.task)
+
+
+async def test_the_join_door_still_fails_a_target_that_refuses_its_cancel() -> None:
+    """Mutant: `return` on the give-up path -> a target that absorbs its cancel reads as joined."""
+    async with _process(1) as scope:
+        stubborn = await scope.spawn(_absorbs_the_cancel)
+        with pytest.raises(AssertionError, match="did not take the cancel"):
+            await bounded_join(asyncio.Event(), stubborn.task, guard=0.01)
+        await await_until(stubborn.task.done, "the target that absorbed its cancel to finish")
 
 
 async def test_the_join_door_releases_before_it_returns_a_done_task() -> None:
