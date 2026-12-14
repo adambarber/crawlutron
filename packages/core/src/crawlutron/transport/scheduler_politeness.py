@@ -11,7 +11,15 @@ import math
 from crawlutron.runtime import process_state
 from crawlutron.transport.scheduler_pacing import MAX_COOLDOWN_WAIT
 
-__all__ = ["DomainPoliteness", "PolitenessRegistry", "politeness_registry"]
+__all__ = [
+    "DomainPoliteness",
+    "PolitenessRegistry",
+    "politeness_registry",
+]
+
+#: How long a learned stamp outlives its last observation: the longest window any
+#: caller may configure, so no caller knob decides when another crawl's state evicts.
+_RETENTION = MAX_COOLDOWN_WAIT
 
 
 class DomainPoliteness:
@@ -36,10 +44,14 @@ class DomainPoliteness:
         self.min_delay = 0.0
         self.floor_stamp: float | None = None
 
-    def clamped_floor(self, seconds: float) -> float:
-        """The floor ``seconds`` may install: monotonic, ceiling-bounded, junk refused."""
+    def clamped_floor(self, seconds: float) -> float | None:
+        """The floor ``seconds`` may install: monotonic, ceiling-bounded, or None.
+
+        None means refused: junk installs nothing AND must not restamp, or a caller
+        re-committing ``inf`` would keep a learned floor alive forever.
+        """
         if not seconds or seconds <= 0 or not math.isfinite(seconds):
-            return self.min_delay
+            return None
         return max(self.min_delay, min(float(seconds), MAX_COOLDOWN_WAIT))
 
     def charge_failure(self, *, now: float, threshold: int, base: float, cooldown_max: float) -> None:
@@ -82,20 +94,20 @@ class DomainPoliteness:
             return 0.0
         return max(0.0, expiry - now)
 
-    def pending(self, *, now: float, window: float) -> bool:
+    def pending(self, *, now: float, horizon: float = _RETENTION) -> bool:
         """True while a timed window or an untripped failure still owes this host."""
         for expiry in (self.cooldown_until, self.circuit_open_until, self.next_fire):
             if expiry is not None and expiry > now:
                 return True
-        return self.failures > 0 and self.last_stamp is not None and now - self.last_stamp <= window
+        return self.failures > 0 and self.last_stamp is not None and now - self.last_stamp <= horizon
 
-    def live(self, *, now: float, window: float) -> bool:
+    def live(self, *, now: float, horizon: float = _RETENTION) -> bool:
         """True while the record must be kept: a pending window, or a floor learned
-        inside ``window`` -- in that order, so a stale floor never hides a window.
+        inside the horizon -- in that order, so a stale floor never hides a window.
         """
-        if self.pending(now=now, window=window):
+        if self.pending(now=now, horizon=horizon):
             return True
-        return self.min_delay > 0 and self.floor_stamp is not None and now - self.floor_stamp <= window
+        return self.min_delay > 0 and self.floor_stamp is not None and now - self.floor_stamp <= horizon
 
     def observation_copy(self) -> DomainPoliteness:
         """A detached record with the same scalars, the bounded floor included."""
@@ -129,14 +141,16 @@ class PolitenessRegistry:
             self._domains[domain] = record
         return record
 
-    def purge(self, *, now: float, window: float) -> None:
+    def purge(self, *, now: float, horizon: float = _RETENTION) -> None:
         """Drop every record that owes this host nothing at ``now``.
 
-        The caller owns the horizon and the clock; a purge by one crawl can never
-        wipe a floor another crawl still obeys inside that window.
+        The horizon defaults to the table's own constant, never a caller's knob: a crawl
+        configured with a short window must not evict a floor another crawl obeys.
         """
         self._domains = {
-            domain: record for domain, record in self._domains.items() if record.live(now=now, window=window)
+            domain: record
+            for domain, record in self._domains.items()
+            if record.live(now=now, horizon=horizon)
         }
 
     def cooldowns(self) -> dict[str, float]:

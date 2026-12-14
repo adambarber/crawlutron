@@ -11,13 +11,18 @@ from pathlib import Path
 
 import pytest
 
+from crawlutron.admission.policy import read_policy
 from crawlutron.models.fetch_envelope import SerializedResponse, as_serialized_response
 from crawlutron.models.json_value import JsonValue
 from crawlutron.transport.content_cache import ContentCache
+from crawlutron.transport.http import http_strategy_result
 from crawlutron.transport.http_response import serialized_body_bytes
+from crawlutron.transport.strategy_request import StrategyRequest
 from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
+from safe_url.host_policy import HostPolicy
 from tests._fetch_doubles import FetcherDouble
 from tests._fetcher_factories import run_http_strategy
+from tests._policy_factories import canonical
 
 _URL = "http://example.com/wide-body"
 _WIDE_BODY = b"<html>" + b"x" * 4096 + b"</html>"
@@ -225,6 +230,42 @@ def test_a_truncated_body_is_refused_before_the_replay_decodes_it():
     """
     assert as_serialized_response({**_ENVELOPE, "body_b64": "aGk"}) is None
     assert as_serialized_response({**_ENVELOPE, "body_b64": "aGk="}) is not None
+
+
+def test_a_body_using_the_whole_alphabet_admits():
+    """``+`` and ``/`` are base64 too: a 3-byte body of them must not be refused.
+
+    Killer mutant: a check that strips the two punctuation chars before ``isalnum`` --
+    ``++//`` then reads as empty and a legitimate body is dropped on every read.
+    """
+    body = base64.b64encode(b"\xfb\xff\xbf").decode("ascii")
+
+    assert as_serialized_response({**_ENVELOPE, "body_b64": body}) is not None
+    assert serialized_body_bytes(_admitted(body)) == 3
+
+
+async def test_a_callers_policy_is_re_admitted_before_a_warm_body_is_served(tmp_path):
+    """A body stored under one policy is not served to a caller that denies its host.
+
+    Killer mutant: re-admitting with an always-admitting policy instead of
+    ``ctx.host_policy`` -- the replayed body then raises ``host_denied`` out of the crawl.
+    """
+    fetches = {"n": 0}
+    cache = ContentCache(tmp_path)
+    await _crawl(cache, fetches, 65536)
+    seeded = fetches["n"]
+    denying = HostPolicy.from_strings("", "example.com")
+    request = StrategyRequest(
+        original_url=_URL,
+        normalized_url=canonical(_URL),
+        strategy=HTTP_DECLARED_CRAWLER,
+        policy=read_policy(_policy(65536)),
+        host_policy=denying,
+    )
+
+    await http_strategy_result(request=request, http_fetcher=_CountingFetcher(fetches), content_cache=cache)
+
+    assert fetches["n"] == seeded + 1, "a host the caller denies was served from its own warm cache"
 
 
 @pytest.mark.parametrize("length", [0, 1, 2, 3, 4, 5])

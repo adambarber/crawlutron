@@ -279,25 +279,25 @@ class DomainScheduler:
         """
         record = self._politeness.shared(domain)
         raised = record.clamped_floor(seconds)
+        if raised is None:
+            return
         # Every accepted commit restamps, not only a rise: an actively crawled host
         # re-commits the same robots value, and an aging stamp would let purge drop it.
-        if raised > 0.0:
-            record.min_delay = raised
-            record.floor_stamp = self._clock()
+        record.min_delay = raised
+        record.floor_stamp = self._clock()
 
     def purge_expired(self) -> None:
         """Drop every record whose fields are all inert; liveness is per-field
         inside :class:`DomainState`, so one predicate owns the whole question.
-        The shared table purges on the same clock, so a dead host releases both."""
+        The shared table purges on its own horizon, so a dead host releases both."""
         now = self._clock()
-        window = self._circuit_cooldown_max
         ttl = _STRATEGY_PIN_TTL_SECONDS
         self._domain_state = {
             domain: state
             for domain, state in self._domain_state.items()
-            if state.live(now=now, window=window, pin_ttl=ttl)
+            if state.live(now=now, window=self._circuit_cooldown_max, pin_ttl=ttl)
         }
-        self._politeness.purge(now=now, window=window)
+        self._politeness.purge(now=now)
 
     async def run(
         self,

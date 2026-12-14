@@ -11,6 +11,7 @@ import asyncio
 import pytest
 
 from crawlutron.transport.scheduler import DomainScheduler
+from crawlutron.transport.scheduler_pacing import MAX_COOLDOWN_WAIT
 from crawlutron.transport.scheduler_politeness import (
     DomainPoliteness,
     PolitenessRegistry,
@@ -94,7 +95,7 @@ async def test_a_floor_learned_by_one_crawl_paces_the_next(monkeypatch):
 
 
 def test_a_recovered_hosts_failure_recollection_expires():
-    """A failure count is recollection, not a claim: past ``window`` it is purgeable.
+    """A failure count is recollection, not a claim: past the horizon it is purgeable.
 
     Killer mutant: ``pending`` returning ``failures > 0`` alone -- the record then
     survives every purge and the second assertion reds.
@@ -104,12 +105,13 @@ def test_a_recovered_hosts_failure_recollection_expires():
     assert record.failures == 1, record.failures
     assert record.circuit_open_until is None, "one failure below the threshold tripped"
 
-    assert record.live(now=700.0, window=600.0), "a fresh failure was already purged"
-    assert not record.live(now=700.0 + 1e-6, window=600.0), "a stale failure kept the record"
+    edge = 100.0 + MAX_COOLDOWN_WAIT
+    assert record.live(now=edge), "a fresh failure was already purged"
+    assert not record.live(now=edge + 1e-6), "a stale failure kept the record"
 
 
 def test_a_learned_floor_survives_another_crawls_purge():
-    """A floor learned inside the recollection window outlives any crawl's purge.
+    """A floor learned inside the retention horizon outlives any crawl's purge.
 
     Killer mutant: dropping the floor arm from ``DomainPoliteness.live`` -- the
     floored record is purged as inert and the floor is lost.
@@ -120,9 +122,41 @@ def test_a_learned_floor_survives_another_crawls_purge():
     keep.floor_stamp = 100.0
     registry.shared("idle.test")
 
-    registry.purge(now=100.0 + 599.0, window=600.0)
+    registry.purge(now=100.0 + MAX_COOLDOWN_WAIT - 1.0)
 
     assert registry.domains() == ("keep.test",), registry.domains()
+
+
+def test_one_crawls_knob_cannot_evict_another_crawls_floor(monkeypatch):
+    """The table's horizon is its own constant, never the purging crawl's knob.
+
+    Killer mutant: passing this instance's short breaker cooldown as the horizon -- a
+    seconds-configured crawl evicts a 300 s floor a longer-lived crawl still obeys.
+    """
+    _stub_sleep(monkeypatch)
+    now = [0.0]
+    patient = DomainScheduler(
+        global_limit=4,
+        per_domain_limit=4,
+        delay_seconds=0.0,
+        circuit_cooldown=600.0,
+        clock=lambda: now[0],
+    )
+    impatient = DomainScheduler(
+        global_limit=4,
+        per_domain_limit=4,
+        delay_seconds=0.0,
+        circuit_cooldown=5.0,
+        clock=lambda: now[0],
+    )
+    patient.set_domain_min_delay(HOST, 300.0)
+    now[0] = 60.0
+
+    impatient.purge_expired()
+
+    assert _shared(HOST).min_delay == pytest.approx(300.0), (
+        "a short-cooldown crawl's purge evicted a floor another crawl obeys"
+    )
 
 
 def test_a_stale_floor_never_hides_a_live_window():
@@ -137,10 +171,28 @@ def test_a_stale_floor_never_hides_a_live_window():
     record.floor_stamp = 100.0
     record.cooldown_until = 1500.0
 
-    assert record.live(now=1000.0, window=600.0), "a live cooldown was reported dead"
-    registry.purge(now=1000.0, window=600.0)
+    assert record.live(now=1000.0), "a live cooldown was reported dead"
+    registry.purge(now=1000.0)
 
     assert registry.domains() == ("busy.test",), registry.domains()
+
+
+def test_a_refused_robots_value_never_restamps_a_learned_floor():
+    """Junk installs nothing and must not keep a learned floor alive.
+
+    Killer mutant: ``clamped_floor`` answering with the standing floor for junk, so a
+    caller re-committing ``inf`` restamps and the floor never ages out.
+    """
+    now = [100.0]
+    scheduler = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=lambda: now[0])
+    scheduler.set_domain_min_delay(HOST, 5.0)
+    now[0] = 900.0
+
+    scheduler.set_domain_min_delay(HOST, float("inf"))
+
+    record = _shared(HOST)
+    assert record.floor_stamp == 100.0, "a refused value restamped the floor"
+    assert record.min_delay == pytest.approx(5.0), record.min_delay
 
 
 def test_a_re_committed_floor_restamps_instead_of_ageing_out():
@@ -157,17 +209,20 @@ def test_a_re_committed_floor_restamps_instead_of_ageing_out():
 
     record = _shared(HOST)
     assert record.floor_stamp == 700.0, "the re-committed floor kept its first stamp"
-    assert record.live(now=1000.0, window=600.0), "a re-committed floor aged out anyway"
-    """A floor learned before the window is stale: robots rules change, so it expires.
+    assert record.live(now=1000.0), "a re-committed floor aged out anyway"
+
+
+def test_a_floor_learned_before_the_horizon_is_stale():
+    """A floor older than the retention horizon is stale: robots rules change.
 
     Killer mutant: the floor arm ignoring ``floor_stamp`` (``min_delay > 0`` alone) --
-    a 300 s Crawl-delay would then bind every later crawl for the process lifetime.
+    a 300 s Crawl-delay binds every later crawl for the process lifetime.
     """
     registry = PolitenessRegistry()
     learned = registry.shared("stale.test")
     learned.min_delay = 300.0
     learned.floor_stamp = 100.0
 
-    registry.purge(now=100.0 + 601.0, window=600.0)
+    registry.purge(now=100.0 + MAX_COOLDOWN_WAIT + 1.0)
 
     assert registry.domains() == (), registry.domains()

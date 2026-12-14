@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TypedDict, TypeGuard
+import string
+from typing import Final, TypedDict, TypeGuard
 
 from crawlutron.models.json_value import JsonValue
 
@@ -20,6 +21,10 @@ class SerializedResponse(TypedDict):
     elapsed_ms: int
 
 
+#: Deletion table: ``str.translate`` is C-level, so the check is one pass, no loop.
+_B64_DELETE: Final[dict[int, int | None]] = str.maketrans("", "", string.ascii_letters + string.digits + "+/")
+
+
 def _is_count(value: JsonValue) -> TypeGuard[int]:
     """A JSON integer, never a bool: ``True`` is not a status code."""
     return isinstance(value, int) and not isinstance(value, bool)
@@ -28,8 +33,8 @@ def _is_count(value: JsonValue) -> TypeGuard[int]:
 def _is_canonical_base64(encoded: str) -> bool:
     """The writer's own encoding, checked structurally so no body is decoded here.
 
-    C-level str work only (``isalnum`` is ASCII-guarded): this runs on every cache
-    read, where a 10 MiB body is ~13 MiB of text.
+    One C-level ``translate`` pass: this runs on every cache read, where a 10 MiB body
+    is ~13 MiB of text, so a per-character loop would be a regression, not a guard.
     """
     if len(encoded) % 4:
         return False
@@ -38,7 +43,7 @@ def _is_canonical_base64(encoded: str) -> bool:
         return False
     if not core:
         return not encoded
-    return core.isascii() and core.replace("+", "").replace("/", "").isalnum()
+    return not core.translate(_B64_DELETE)
 
 
 def as_serialized_response(value: JsonValue) -> SerializedResponse | None:

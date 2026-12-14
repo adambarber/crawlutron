@@ -145,7 +145,7 @@ class DomainState:
         """True while any field still owes the domain something; the shared
         floor is not a reason, since it outlives this row in the shared table.
         """
-        if self.politeness.pending(now=now, window=window):
+        if self.politeness.pending(now=now):
             return True
         if self.pin is not None and now - self.pin[1] <= pin_ttl:
             return True
