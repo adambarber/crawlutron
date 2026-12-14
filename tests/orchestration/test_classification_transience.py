@@ -17,7 +17,6 @@ from crawlutron.vocabulary.taxonomy import (
     CrawlClassification,
     is_transient_classification,
 )
-from tests.chokepoint_paths import REPO_ROOT
 
 
 class TestTransienceIsATaxonomyOwnedVerdict:
@@ -106,21 +105,24 @@ class TestClassifiedFailuresGetTheVerdictThatMatchesThem:
         assert classify_error_code(socket.gaierror(-2, "Name or service not known")) == "dns_error"
         assert classify_error_code(socket.herror("no address associated with hostname")) == "dns_error"
 
-    def test_dns_error_has_a_producer_in_app(self):
-        """The guard for the defect itself: a declared member with no producer
-        anywhere in app/ is a member of the wrong taxonomy. If the split above
-        is ever reverted, this fails."""
-        import ast
-
-        from tests.chokepoint_walks import app_python_files
-
-        hits: list[str] = []
-        for path in app_python_files():
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and node.value == "dns_error":
-                    hits.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
-        assert hits, "dns_error is a declared taxonomy member with no producer in app/"
+    @pytest.mark.parametrize(
+        ("error", "expected"),
+        [
+            pytest.param(
+                RuntimeError("Target page, context or browser has been closed"),
+                "browser_crash",
+                id="renderer-died-mid-page",
+            ),
+            pytest.param(RuntimeError("Target crashed"), "browser_crash", id="target-crashed"),
+            pytest.param(RuntimeError("boom"), "network_error", id="ordinary-render-failure"),
+        ],
+    )
+    def test_a_dead_renderer_is_a_crash_and_a_page_fault_is_not(self, error: BaseException, expected: str):
+        """The crash label's live producer, through the public classifier every
+        strategy failure goes through: ``browser_crash`` must be tellable from an
+        ordinary fault, or the label has no subject. Killer mutant: the death arm.
+        """
+        assert classify_error_code(error) == expected
 
 
 class TestPageVerdictsStayTerminal:

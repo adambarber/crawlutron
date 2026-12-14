@@ -181,8 +181,8 @@ def rebuild_response(data: SerializedResponse, ctx: HttpStrategyContext) -> Http
 def serialized_body_bytes(data: SerializedResponse) -> int:
     """The decoded length of the envelope's body, computed without decoding it.
 
-    The arithmetic assumes canonical base64 (a multiple of four, at most two pads),
-    which ``as_serialized_response`` enforces -- it is the only door minting the type.
+    Every producer emits canonical base64 -- ``serialize_response`` writes it and
+    ``as_serialized_response`` admits only that shape -- so the arithmetic holds.
     """
     encoded = data["body_b64"]
     padding = len(encoded) - len(encoded.rstrip("="))

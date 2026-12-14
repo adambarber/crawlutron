@@ -30,11 +30,11 @@ def _is_count(value: JsonValue) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _is_canonical_base64(encoded: str) -> bool:
-    """The writer's own encoding, checked structurally so no body is decoded here.
+def _is_base64_shaped(encoded: str) -> bool:
+    """Alphabet, length and at most two pads -- shape, never trailing-bit canonicality.
 
-    One C-level ``translate`` pass: this runs on every cache read, where a 10 MiB body
-    is ~13 MiB of text, so a per-character loop would be a regression, not a guard.
+    That last property needs a decode and changes the body, never the length read here.
+    One C-level ``translate`` pass: this runs on every cache read of a ~13 MiB text.
     """
     if len(encoded) % 4:
         return False
@@ -60,7 +60,7 @@ def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
     raw_headers = value.get("headers")
     if not (isinstance(body_b64, str) and isinstance(final_url, str) and _is_count(status_code)):
         return None
-    if not _is_canonical_base64(body_b64):
+    if not _is_base64_shaped(body_b64):
         return None
     if not isinstance(raw_headers, dict):
         return None

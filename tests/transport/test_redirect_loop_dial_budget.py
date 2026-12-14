@@ -20,6 +20,9 @@ from tests._fetcher_factories import _void_store_cookies
 from tests._policy_factories import canonical
 
 _LOOP_HOME = "http://loop.example/"
+# MAX_REDIRECT_HOPS (5) plus the final hop, pinned as a literal so a cap change cannot
+# move both sides; one copy, so the two rows below cannot drift apart.
+_DIAL_BUDGET = 6
 
 
 class _LoopTransport:
@@ -57,9 +60,9 @@ async def test_the_retry_policy_never_re_walks_a_redirect_loop():
         await fetch_with_retries(
             FetcherDouble(answer, answer_is_response=True), canonical(_LOOP_HOME), {}, 10.0, max_retries=2
         )
-    # MAX_REDIRECT_HOPS is 5, pinned here as a literal: reading the guarded constant
-    # would let a cap change move both sides together.
-    assert transport.dials == 6
+    # MAX_REDIRECT_HOPS is 5, pinned as a literal in `_DIAL_BUDGET`: reading the
+    # guarded constant would let a cap change move both sides together.
+    assert transport.dials == _DIAL_BUDGET
 
 
 async def test_the_cffi_arm_never_hands_a_loop_to_the_fallback(monkeypatch):
@@ -76,5 +79,5 @@ async def test_the_cffi_arm_never_hands_a_loop_to_the_fallback(monkeypatch):
     with pytest.raises(httpx.TooManyRedirects):
         await fetchers_module.default_http_fetcher(canonical(_LOOP_HOME), {}, 10.0, 4096, impersonate=True)
 
-    assert cffi.dials == 6, "the cffi arm dialed a different budget"
+    assert cffi.dials == _DIAL_BUDGET, "the cffi arm dialed a different budget"
     assert fallback.dials == 0, "the loop was handed to the httpx fallback for a second walk"

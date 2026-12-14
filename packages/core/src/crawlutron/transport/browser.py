@@ -94,6 +94,10 @@ def _render_classification(error: BaseException) -> Classification:
         return Classification.navigation_timeout
     if "ERR_CERT_" in str(error) or "ERR_SSL" in str(error):
         return Classification.tls_error
+    if classify_error_code(error) == Classification.browser_crash:
+        # The renderer died under the page. Shared with the chain's classifier, so the
+        # two layers cannot disagree; every other shape keeps its own arm above.
+        return Classification.browser_crash
     return Classification.unknown_error
 
 

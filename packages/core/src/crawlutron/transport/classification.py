@@ -91,11 +91,25 @@ CLASSIFICATION_BY_EXCEPTION: tuple[tuple[tuple[type[BaseException], ...], Classi
 )
 
 
+def _is_renderer_death(error: BaseException) -> bool:
+    """A renderer that died under the page, told apart from a page that failed.
+
+    Playwright announces it in the message; the tree's cert check reads the same way,
+    because the library exposes no stable class name for it.
+    """
+    text = str(error)
+    return "has been closed" in text or "Browser closed" in text or "Target crashed" in text
+
+
 def classify_error_code(exc: BaseException) -> Classification:
     """Map an internal exception to a stable, non-leaking error code -- raw
     exception text can leak DNS paths, so these codes are safe to surface;
     strategy-neutral, every row a taxonomy member.
     """
+    if _is_renderer_death(exc):
+        # A renderer that died mid-page retries; a page that failed does not. The
+        # shape is a message, so it is checked before the type table's catch-alls.
+        return Classification.browser_crash
     for types, classification in CLASSIFICATION_BY_EXCEPTION:
         if isinstance(exc, types):
             return classification

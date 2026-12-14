@@ -344,8 +344,8 @@ async def _walk_ladder(
     start: int,
 ) -> EngineCrawlResult:
     """One escalation walk of the full ladder, starting at ``start``. A pin that
-    truncates the ladder may be cleared on a capacity failure so the domain falls
-    back below the pin instead of looping on a dead strategy.
+    truncates the ladder is cleared on a pin-invalidating failure -- a capacity
+    refusal or the missing-renderer verdict -- so the domain re-climbs below it.
     """
     index = start
     fell_back = False

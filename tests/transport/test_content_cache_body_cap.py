@@ -1,7 +1,7 @@
 """A replay honours the caller's body cap, never the stored body's.
 
-Split from ``test_content_cache.py`` (the 500-line ceiling): the cache's replay
-discipline for oversized bodies is its own seam, so it gets its own module.
+New seam: the cache's replay discipline for oversized bodies, wider than any row
+``test_content_cache.py`` carried before -- nothing was moved out of that module.
 """
 
 from __future__ import annotations
@@ -177,37 +177,40 @@ def _admitted(_body_b64: str) -> SerializedResponse:
 
 
 @pytest.mark.parametrize(
-    "value",
+    ("value", "admitted"),
     [
-        pytest.param(_ENVELOPE, id="complete"),
-        pytest.param(_without("body_b64"), id="no-body"),
-        pytest.param(_without("status_code"), id="no-status"),
-        pytest.param(_without("final_url"), id="no-final-url"),
-        pytest.param(_without("headers"), id="no-headers"),
-        pytest.param({**_ENVELOPE, "body_b64": 5}, id="body-not-text"),
-        pytest.param({**_ENVELOPE, "body_b64": "aGk"}, id="body-unpadded"),
-        pytest.param({**_ENVELOPE, "body_b64": "a Gk="}, id="body-not-base64"),
-        pytest.param({**_ENVELOPE, "status_code": True}, id="status-not-an-int"),
-        pytest.param({**_ENVELOPE, "elapsed_ms": "3"}, id="elapsed-not-an-int"),
-        pytest.param({**_ENVELOPE, "elapsed_ms": None}, id="elapsed-explicitly-null"),
-        pytest.param({**_ENVELOPE, "body_b64": "===="}, id="body-four-pads"),
-        pytest.param({**_ENVELOPE, "headers": {"x": 1}}, id="header-not-text"),
-        pytest.param([], id="not-a-mapping"),
-        pytest.param(None, id="nothing"),
+        # The expectation rides in the parametrization: inferring it from object
+        # identity against one module constant would mis-read any equal copy.
+        pytest.param(_ENVELOPE, True, id="complete"),
+        pytest.param(dict(_ENVELOPE), True, id="complete-equal-copy"),
+        pytest.param(_without("body_b64"), False, id="no-body"),
+        pytest.param(_without("status_code"), False, id="no-status"),
+        pytest.param(_without("final_url"), False, id="no-final-url"),
+        pytest.param(_without("headers"), False, id="no-headers"),
+        pytest.param({**_ENVELOPE, "body_b64": 5}, False, id="body-not-text"),
+        pytest.param({**_ENVELOPE, "body_b64": "aGk"}, False, id="body-unpadded"),
+        pytest.param({**_ENVELOPE, "body_b64": "a Gk="}, False, id="body-not-base64"),
+        pytest.param({**_ENVELOPE, "status_code": True}, False, id="status-not-an-int"),
+        pytest.param({**_ENVELOPE, "elapsed_ms": "3"}, False, id="elapsed-not-an-int"),
+        pytest.param({**_ENVELOPE, "elapsed_ms": None}, False, id="elapsed-explicitly-null"),
+        pytest.param({**_ENVELOPE, "body_b64": "===="}, False, id="body-four-pads"),
+        pytest.param({**_ENVELOPE, "headers": {"x": 1}}, False, id="header-not-text"),
+        pytest.param([], False, id="not-a-mapping"),
+        pytest.param(None, False, id="nothing"),
     ],
 )
-def test_the_envelope_admits_only_a_complete_record(value: JsonValue):
+def test_the_envelope_admits_only_a_complete_record(value: JsonValue, admitted: bool):
     """Admission is exact in both directions: a complete record in, a corrupt one out.
 
     Killer mutant: dropping any single field check below -- that case then admits a
     record the replay door would raise on.
     """
-    admitted = as_serialized_response(value)
+    result = as_serialized_response(value)
 
-    if value is _ENVELOPE:
-        assert admitted == _ENVELOPE, "a complete envelope was refused or altered"
+    if admitted:
+        assert result == _ENVELOPE, "a complete envelope was refused or altered"
     else:
-        assert admitted is None, "a corrupt entry was admitted for replay"
+        assert result is None, "a corrupt entry was admitted for replay"
 
 
 def test_an_envelope_without_an_elapsed_time_admits_with_zero():
