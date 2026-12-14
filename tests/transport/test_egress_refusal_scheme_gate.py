@@ -14,13 +14,12 @@ from curl_cffi.requests.models import STREAM_END
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.runtime import process_state
 from crawlutron.service import webhooks
-from crawlutron.transport import egress_proxy as egress_mod
-from crawlutron.transport import http_client_pool, pinned_dns, pooled_cffi, pooled_clients
+from crawlutron.transport import http_client_pool, pooled_cffi, pooled_clients
 from crawlutron.transport.cffi_transport import CffiTransport
-from crawlutron.transport.egress_proxy import serve_proxy
 from crawlutron.transport.transport import FetchRequest
 from safe_url.host_policy import HostPolicy
-from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
+from tests._egress_harness import proxy_refusing_dials, reset_pools
+from tests._policy_factories import canonical
 from tests._walk_primitives import (
     canonical_tree,
     discovered_files,
@@ -34,7 +33,6 @@ from tests.chokepoint_paths import REPO_ROOT, TRANSPORT_DIR, relative_posix
 
 _MARKER = "x-crawlutron-egress-refusal"
 _FAKE = "dial-failed"
-_PUBLIC_IP = "93.184.216.34"
 _LOGICAL = "logical.example"
 
 
@@ -92,8 +90,7 @@ async def test_https_origin_marker_is_yielded_by_pooled_httpx(monkeypatch) -> No
             body = await response.aread()
             marker = response.headers.get(_MARKER)
     finally:
-        process_state.reset_all_process_state()
-        await pooled_clients.drain_pending_client_closes()
+        await reset_pools()
     assert status == 200
     assert body == b"origin-httpx"
     assert marker == _FAKE
@@ -126,8 +123,7 @@ async def test_https_webhook_marker_is_delivered_once(monkeypatch) -> None:
             {"results": []},
         )
     finally:
-        process_state.reset_all_process_state()
-        await pooled_clients.drain_pending_client_closes()
+        await reset_pools()
     assert len(posts) == 1, f"the signed payload was posted {len(posts)} times"
 
 
@@ -146,8 +142,7 @@ async def test_http_origin_marker_still_raises_connect_error(monkeypatch) -> Non
             async with facade.stream("GET", request):
                 pass
     finally:
-        process_state.reset_all_process_state()
-        await pooled_clients.drain_pending_client_closes()
+        await reset_pools()
 
 
 async def test_cffi_http_origin_marker_still_raises_request_exception(monkeypatch) -> None:
@@ -162,27 +157,10 @@ async def test_cffi_http_origin_marker_still_raises_request_exception(monkeypatc
 
 async def test_https_connect_failure_stays_a_transport_error(monkeypatch) -> None:
     """A genuine HTTPS dial refusal is still a CONNECT failure, never a 200 page."""
-
-    async def refuse_dial(host: str, port: int):
-        raise OSError(f"unreachable {host}:{port}")
-
-    monkeypatch.setattr(pinned_dns, "resolve_and_pin_host", lambda url: (url.host, _PUBLIC_IP))
-    monkeypatch.setattr(egress_mod, "resolve_and_pin_host", lambda url: (url.host, _PUBLIC_IP))
-    process_state.reset_all_process_state()
-    proxy = await serve_proxy(policy=UNRESTRICTED_HOST_POLICY, dial=refuse_dial)
-    try:
-        monkeypatch.setattr(
-            pooled_cffi,
-            "egress_proxy_url",
-            lambda policy, settings=None: f"http://127.0.0.1:{proxy.port}",
-        )
+    async with proxy_refusing_dials(monkeypatch, pooled_cffi):
         request = FetchRequest(headers={}, url=canonical(f"https://{_LOGICAL}/page"), timeout_seconds=5.0)
         with pytest.raises(RequestException):
             await CffiTransport().fetch(request, max_bytes=1024)
-    finally:
-        await proxy.aclose()
-        process_state.reset_all_process_state()
-        await pooled_clients.drain_pending_client_closes()
 
 
 # --- banned invariant: client marker classification has exactly one scheme-aware door ---

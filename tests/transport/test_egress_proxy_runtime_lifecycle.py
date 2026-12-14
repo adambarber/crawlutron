@@ -10,6 +10,7 @@ import pytest
 from crawlutron.runtime import process_state
 from crawlutron.transport import egress_proxy_runtime
 from crawlutron.transport.egress_proxy import ProxyServer
+from tests._egress_harness import capture_runtime_serves
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
 _EGRESS_OWNER = "crawlutron.transport.egress_proxy"
@@ -86,15 +87,7 @@ def test_registry_sweep_closes_its_own_runtime_proxy(monkeypatch) -> None:
 
 def _start_captured(monkeypatch: pytest.MonkeyPatch) -> list[ProxyServer]:
     """Start the real sidecar and return the server the runtime installed."""
-    captured: list[ProxyServer] = []
-    real_serve = egress_proxy_runtime.serve_proxy
-
-    async def capture(**kwargs) -> ProxyServer:
-        server = await real_serve(**kwargs)
-        captured.append(server)
-        return server
-
-    monkeypatch.setattr(egress_proxy_runtime, "serve_proxy", capture)
+    captured = capture_runtime_serves(monkeypatch)
     egress_proxy_runtime.egress_proxy_url(UNRESTRICTED_HOST_POLICY)
     return captured
 

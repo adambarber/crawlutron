@@ -2,7 +2,7 @@
 
 One line per `tests/_*.py` support module (docstrings are the source; this page
 is a directory, not a tutorial — see `docs/testing.md` for the design "why").
-80 modules as of this writing; add a row when adding a module.
+81 modules as of this writing; add a row when adding a module.
 
 ## tests/ (top level)
 
@@ -31,6 +31,7 @@ is a directory, not a tutorial — see `docs/testing.md` for the design "why").
 | `_crawl_runners` | Crawl runners: payloads, pages, chains and strategy entry. |
 | `_dependency_overrides` | Shared FastAPI dependency-override installs (`bind_base_overrides`) for harness apps. |
 | `_doc_pool_fixtures` | Document-extraction pool fixtures (pool + workers over scratch stores). |
+| `_egress_harness` | Loopback egress-proxy arrangement: origins, dials, tunnels, runtime capture. |
 | `_extraction_harnesses` | Extraction test harnesses shared across the extraction test modules. |
 | `_extraction_helpers` | Test helpers for the extraction pipeline. |
 | `_fetch_doubles` | The one import door for every fetch double (#314). |
