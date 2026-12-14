@@ -181,14 +181,21 @@ def test_a_constructor_priority_is_the_float_the_column_stores():
 
 @pytest.mark.parametrize("bad", ['"high"', "null", "true", "[0.5]", str(10**400)])
 def test_a_malformed_persisted_priority_is_refused_not_coerced(store, bad, caplog):
+    """A corrupt priority costs one entry, never the whole job or a default.
+
+    Killer mutant: read the priority outside the refusal arm -- the refusal
+    escapes ``normalize_frontier`` and ``store.load`` answers ``None``.
+    """
     job = store.create(_ROOT, CrawlPolicy())
     payload = f'[{{"url": "https://example.test/child", "depth": 1, "priority": {bad}}}]'
     with raw_job_row(store) as connection:
         connection.execute("UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?", (payload, job.job_id))
 
     with caplog.at_level(logging.WARNING):
-        assert store.load(job.job_id) is None
-    assert any(record.getMessage() == "job_store_load_corrupt" for record in caplog.records)
+        loaded = loaded_job(store, job.job_id)
+
+    assert loaded.in_flight == []
+    assert any(record.getMessage() == "frontier_entry_corrupt" for record in caplog.records)
 
 
 @pytest.mark.parametrize("bad", ["NaN", "Infinity"])

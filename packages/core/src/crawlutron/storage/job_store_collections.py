@@ -396,14 +396,15 @@ def normalize_frontier(
             continue
         try:
             entry_depth = 0 if url == canonical_root else _entry_depth(depth, legacy_depth)
-        except _FrontierDepthRefused:
+            priority = _entry_priority(value)
+        except (_FrontierDepthRefused, _FrontierPriorityRefused):
             _logger.warning(
                 "frontier_entry_corrupt",
                 extra={"url": redact_urls_in_text(raw_url), "depth": repr(depth)},
             )
             dropped.append(raw_url)
             continue
-        _keep_shallowest(url, entry_depth, raw_url, _entry_priority(value))
+        _keep_shallowest(url, entry_depth, raw_url, priority)
     return [entries[url] for url in order], dropped
 
 
