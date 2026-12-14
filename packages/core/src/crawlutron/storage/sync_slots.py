@@ -30,6 +30,7 @@ STALENESS_SECONDS = 300.0
 
 
 _HELD_SQL = "SELECT COUNT(*) FROM coordination_sync_slots WHERE caller_id = ? AND reserved_at > ?"
+_PURGE_SQL = "DELETE FROM coordination_sync_slots WHERE reserved_at <= ?"
 
 
 def _count(row: tuple[int] | None) -> int:
@@ -51,7 +52,7 @@ def held_in_write(conn: sqlite3.Connection, caller_id: str, stamp: float) -> int
 def delete_stale(conn: sqlite3.Connection, cutoff: float) -> None:
     """Delete every slot older than ``cutoff`` under the caller's open transaction."""
     with in_txn(conn):
-        conn.execute("DELETE FROM coordination_sync_slots WHERE reserved_at <= ?", (cutoff,))
+        conn.execute(_PURGE_SQL, (cutoff,))
 
 
 def reserve(
@@ -110,6 +111,5 @@ def count_active(
 
 def purge_stale(conn: sqlite3.Connection, lock: threading.RLock, cutoff: float) -> int:
     """Delete slots older than ``cutoff``; return the count deleted."""
-    statement = "DELETE FROM coordination_sync_slots WHERE reserved_at <= ?"
     with lock, txn_write(conn, owner="sync_slots.purge_stale"):
-        return conn.execute(statement, (cutoff,)).rowcount
+        return conn.execute(_PURGE_SQL, (cutoff,)).rowcount

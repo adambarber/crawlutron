@@ -94,12 +94,7 @@ async def _quota_client(
 ) -> AsyncGenerator[tuple[AsyncClient, JobStore, CallerConcurrencyTracker, CallerKeyStore]]:
     """A quota client whose tracker's slots live in the job store's own file (main.py:215)."""
     async with quota_client(tmp_path) as (client, store, results, keys):
-        tracker = CallerConcurrencyTracker(coordination_db_path=store.db_path)
-        mounted_app(client).state.concurrency_tracker = tracker
-        try:
-            yield client, store, tracker, keys
-        finally:
-            tracker.close()
+        yield client, store, mounted_app(client).state.concurrency_tracker, keys
 
 
 async def _sync_crawls(
@@ -122,13 +117,22 @@ async def _released(engine: _ParkedEngine, tasks: list[asyncio.Task[Response]]) 
 async def _first_refusal(tasks: list[asyncio.Task[Response]]) -> Response:
     """Yield the loop until a task finishes, then return that response (an admission refusal)."""
     await await_until(lambda: any(task.done() for task in tasks), "a sync admission refusal")
-    return next(task.result() for task in tasks if task.done())
+    finished = next(task for task in tasks if task.done())
+    if finished.exception() is not None:
+        return pytest.fail(f"the first admission to settle raised {finished.exception()!r}")
+    return finished.result()
 
 
 async def _accept_parked(client: AsyncClient, parked: list[str], total: int) -> Response:
     """Start one async accept and wait until it is inside its admit window."""
     accepted = asyncio.create_task(post_crawl(client))
-    await await_until(lambda: len(parked) == total, f"async accept {total} to reach its runner")
+    try:
+        await await_until(lambda: len(parked) == total, f"async accept {total} to reach its runner")
+    except AssertionError:
+        accepted.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await accepted
+        raise
     return await accepted
 
 
@@ -258,6 +262,7 @@ async def test_four_concurrent_jobs_posts_all_answer_200(tmp_path: Path, monkeyp
     """Kills the same double count on /v1/jobs: four concurrent posts persist, the fifth refuses."""
     from crawlutron.service import job_runner
     from crawlutron_rest.api.jobs_router import router as jobs_router
+    from tests._admission_hooks import parked_create
     from tests._quota_harness import service_client
 
     def _parked_start(job_id: str, *args: object) -> None:
@@ -265,12 +270,27 @@ async def test_four_concurrent_jobs_posts_all_answer_200(tmp_path: Path, monkeyp
 
     monkeypatch.setattr(job_runner, "start_job", _parked_start)
     async with service_client(tmp_path, routers={"jobs": jobs_router}) as (client, store, _keys):
+        committed: list[str] = []
+        window_open = asyncio.Event()
+
+        async def _hold(job: CrawlJobState) -> None:
+            """Hold every completed insert, so all four posts sit inside their admit window."""
+            await window_open.wait()
+
+        monkeypatch.setattr(
+            store,
+            "acreate",
+            parked_create(store, observe=lambda job: committed.append(job.job_id), after=_hold),
+        )
         body = {"root_url": "http://example.com/"}
-        responses = await asyncio.gather(*(client.post("/v1/jobs", json=body) for _ in range(BOUND)))
+        tasks = [asyncio.create_task(client.post("/v1/jobs", json=body)) for _ in range(BOUND)]
+        await await_until(lambda: len(committed) == BOUND, "four whole-site rows to commit")
+        assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND
+        window_open.set()
+        responses = await asyncio.gather(*tasks)
         assert [response.status_code for response in responses] == [200] * BOUND, [
             response.text for response in responses if response.status_code != 200
         ]
-        assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND
 
         expect_quota_refused(await client.post("/v1/jobs", json=body))
         assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND
