@@ -47,8 +47,8 @@ def _ssrf_index_rejected(text: str) -> str:
 
 
 def _env_knob_stale(text: str) -> str:
-    """A hand-added knob name the reader walk cannot produce."""
-    return text + '\n    "CRAWLUTRON_GHOST_KNOB",\n'
+    """A hand-added knob name inside the set body, so the planted copy is still valid Python."""
+    return text.replace("    {\n", '    {\n        "CRAWLUTRON_GHOST_KNOB",\n', 1)
 
 
 def _labeler_stale(text: str) -> str:

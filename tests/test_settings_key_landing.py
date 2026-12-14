@@ -29,11 +29,15 @@ def _default(item: dataclasses.Field[object]) -> object:
 
 
 def _sentinel(default: object) -> str:
-    """A value no default equals, chosen from the default's own type."""
+    """A value no default equals, chosen from the default's own type and kept in range.
+
+    An int steps down toward zero (a bounded knob refuses a value above its ceiling just as
+    readily as below its floor), and a tuple is two comma-separated tokens.
+    """
     if isinstance(default, bool):
         return str(not default).lower()
     if isinstance(default, int):
-        return str(default + 1)
+        return str(default - 1 if default > 1 else default + 1)
     if isinstance(default, float):
         return str(default + 1.0)
     if isinstance(default, tuple):
@@ -41,15 +45,35 @@ def _sentinel(default: object) -> str:
     return _STR_SENTINEL
 
 
+def _expected(sentinel: str, default: object) -> object:
+    """What the field must hold when its sentinel parsed: the sentinel read as the field's type."""
+    if isinstance(default, bool):
+        return sentinel == "true"
+    if isinstance(default, int):
+        return int(sentinel)
+    if isinstance(default, float):
+        return float(sentinel)
+    if isinstance(default, tuple):
+        return tuple(sentinel.split(","))
+    return sentinel
+
+
 @pytest.mark.parametrize("key", sorted(_FIELDS))
 def test_the_key_lands_on_its_field_or_is_refused_by_name(key, caplog, monkeypatch):
-    """Kills a builder line that accepts the key and leaves the default without a word."""
+    """Kills a builder that accepts the key and stores anything but the parsed sentinel.
+
+    A refused sentinel (out-of-set level, out-of-range bound) must leave the field at its
+    default and log the key by name: a silent drop never passes this row.
+    """
     item = _FIELDS[key]
     default = _default(item)
-    monkeypatch.setenv(key, _sentinel(default))
+    sentinel = _sentinel(default)
+    monkeypatch.setenv(key, sentinel)
     with caplog.at_level(logging.WARNING):
         settings = CrawlerSettings.from_mapping()
     landed = getattr(settings, item.name)
+    refused = [record for record in caplog.records if record.__dict__.get("env_name") == key]
     if landed == default:
-        refused = [record for record in caplog.records if record.__dict__.get("env_name") == key]
         assert refused, f"{key} was accepted but {item.name!r} kept its default with no record"
+        return
+    assert landed == _expected(sentinel, default), f"{key} did not land on {item.name!r}"

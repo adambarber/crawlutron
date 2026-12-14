@@ -74,10 +74,24 @@ def test_an_explicit_mapping_still_refuses_a_future_key():
         CrawlerSettings.from_mapping({"CRAWLUTRON_FROM_THE_FUTURE": "1"})
 
 
-def test_an_explicit_mapping_accepts_a_key_a_reader_consumes():
-    """Kills the field-roster set: CRAWLUTRON_WORKERS is read by the fleet resolver, not a field."""
-    settings = CrawlerSettings.from_mapping({"CRAWLUTRON_WORKERS": "4"})
+def test_an_explicit_mapping_accepts_a_key_a_reader_consumes(caplog):
+    """Kills the field-roster set: CRAWLUTRON_WORKERS is read by the fleet resolver, not a field.
+
+    The acceptance is named: a mapping carrying a reader-only key is reported as unmapped, so
+    a caller who expects a field to hold it sees why nothing changed.
+    """
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        settings = CrawlerSettings.from_mapping({"CRAWLUTRON_WORKERS": "4"})
     assert settings.host == CrawlerSettings.from_mapping({}).host
+    assert _event_names(caplog.records, "unmapped_env_key") == ["CRAWLUTRON_WORKERS"]
+
+
+def test_a_mapping_of_field_keys_is_never_reported_unmapped(caplog):
+    """The negative control of the row above: a key a field lands on stays quiet."""
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        settings = CrawlerSettings.from_mapping({"CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS": "7"})
+    assert settings.default_timeout_seconds == 7
+    assert _event_names(caplog.records, "unmapped_env_key") == []
 
 
 def test_every_declared_field_has_an_accepted_key():

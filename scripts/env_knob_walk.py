@@ -11,9 +11,10 @@ import pathlib
 import sys
 from collections.abc import Iterable, Mapping
 
+from crawlutron.config import env as config_env
 from scripts.ast_scopes import is_body_owner
+from scripts.generated_doc import run
 from scripts.walk_primitives import canonical_tree, discovered_files
-from utils.generated_doc import run
 from utils.paths import APP_ROOTS, REPO_ROOT
 
 #: Where the render lands by default: production imports it, so the walk cannot import tests.
@@ -24,24 +25,18 @@ DRIFT_VERDICT = "committed manifest differs from the generated reader walk"
 #: The prefix every knob shares: the census and the render agree by construction.
 PREFIX = "CRAWLUTRON_"
 
-#: Every call whose arguments name the knob the call reads; a name absent from this
-#: set is a door whose reads the walk cannot see, so its knob would look unknown.
-READER_CALL_NAMES = frozenset(
-    {
-        "EnvDecisionMemo",
-        "_setting_choice",
-        "get",
-        "get_env_count",
-        "get_env_float",
-        "get_env_int",
-        "get_env_text",
-        "get_mapping_float",
-        "get_mapping_int",
-        "getenv",
-        "parse_bool_env",
-        "parse_bool_value",
-    }
-)
+#: Doors on the env surface that take no knob name: the bounds check and the write face.
+_NON_READER_DOORS = frozenset({"in_range", "set_env_int"})
+
+
+def _declared_env_doors() -> frozenset[str]:
+    """The reader faces ``crawlutron.config.env`` declares, minus its non-read faces."""
+    return frozenset(config_env.__all__) - _NON_READER_DOORS
+
+
+#: Every call whose arguments name the knob it reads: the env module's declared readers,
+#: plus ``Mapping.get`` and the settings closed-set parse, which live elsewhere.
+READER_CALL_NAMES = frozenset({*_declared_env_doors(), "get", "_setting_choice"})
 
 
 def _parent_map(root: ast.AST) -> dict[int, ast.AST]:
@@ -173,13 +168,7 @@ def render() -> str:
 
 def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     """Rewrite the manifest with ``--render``, or report whether the given path is live."""
-    return run(
-        document or DOC,
-        render(),
-        argv,
-        verdict=DRIFT_VERDICT,
-        live="matches the generated reader walk",
-    )
+    return run(document or DOC, render, argv, verdict=DRIFT_VERDICT, live="matches the generated reader walk")
 
 
 if __name__ == "__main__":

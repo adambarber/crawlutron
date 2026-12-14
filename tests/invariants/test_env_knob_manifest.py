@@ -8,18 +8,13 @@ from __future__ import annotations
 
 from crawlutron.config.env_reader_keys import DRIFT_VERDICT, RECOGNIZED_ENV_NAMES
 from scripts import env_knob_walk
-from scripts.env_knob_walk import DOC, app_consumed_names, render
+from scripts.env_knob_walk import DOC, render
 from scripts.walk_primitives import read_file_text
 
 
 def test_the_committed_manifest_is_the_live_render():
-    """Kills a hand-edited manifest: the file must equal what the walk renders now."""
+    """Kills a hand-edited manifest, including one that lost a name the walk still finds."""
     assert read_file_text(DOC) == render(), DRIFT_VERDICT
-
-
-def test_the_live_render_names_every_consumed_key():
-    """Kills a manifest that lost a name the walk still finds."""
-    assert set(RECOGNIZED_ENV_NAMES) == set(app_consumed_names())
 
 
 def test_the_manifest_names_only_knobs():

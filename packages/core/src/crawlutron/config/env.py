@@ -93,9 +93,6 @@ class EnvDecisionMemo:
 #: so two callers with different defaults or bounds get independent results.
 _HATCH_COUNTS: dict[tuple[str, str | None, int, int], int] = {}
 
-#: Every knob name this process published into its own environment lives in
-#: ``config.published_env``: the write face below records, the settings census reads.
-
 
 def _reset_hatch_counts() -> None:
     """Drop the memoized hatch counts (the reset family owns them)."""
@@ -307,7 +304,7 @@ def set_env_int(name: str, value: int) -> None:
     """Publish a resolved knob to the process environment, recording its name.
 
     The one write face: env is the only channel a forked worker re-reads, so the census
-    of unknown names reads this record instead of a hand-typed exclusion list.
+    of unknown names reads ``config.published_env`` instead of a hand-typed exclusion list.
     """
     os.environ[name] = str(value)
     record_published(name)

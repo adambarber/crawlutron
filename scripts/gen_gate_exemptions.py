@@ -9,7 +9,7 @@ from __future__ import annotations
 import pathlib
 import sys
 
-from utils.generated_doc import run
+from scripts.generated_doc import run
 from utils.paths import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT))
@@ -111,11 +111,7 @@ def render() -> str:
 def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     """Print offenders vs the committed doc, or rewrite it with ``--render``."""
     return run(
-        document or DOC,
-        render(),
-        argv,
-        verdict=DRIFT_VERDICT,
-        live="matches the generated live inventory",
+        document or DOC, render, argv, verdict=DRIFT_VERDICT, live="matches the generated live inventory"
     )
 
 

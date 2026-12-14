@@ -1,6 +1,6 @@
-"""The log levels the sink honours, accepted from ``CRAWLUTRON_LOG_LEVEL``.
+"""The log level names the service honours, accepted from ``CRAWLUTRON_LOG_LEVEL``.
 
-One home: the parser refuses anything else (#2275), and the sink resolves a member.
+One home: the settings parse reads this set and falls back for anything else (#2275).
 """
 
 from __future__ import annotations
@@ -8,13 +8,20 @@ from __future__ import annotations
 import logging
 from typing import Final
 
-#: Ascending severity. A name outside this tuple is refused at parse, never
-#: silently downgraded to INFO by the sink.
-HONOURED_LOG_LEVELS: Final[tuple[str, ...]] = ("debug", "info", "warning", "error", "critical")
+#: Ascending severity, then the stdlib spellings an operator may already use in a deployment.
+HONOURED_LOG_LEVELS: Final[tuple[str, ...]] = (
+    "debug",
+    "info",
+    "warning",
+    "warn",
+    "error",
+    "critical",
+    "fatal",
+)
 
 
 def sink_level(name: str) -> int:
-    """The stdlib logging level for an honoured name, or INFO for anything else."""
+    """The stdlib level for an honoured name; an unrecognised name resolves to INFO."""
     honoured = name.strip().lower()
     if honoured not in HONOURED_LOG_LEVELS:
         return logging.INFO

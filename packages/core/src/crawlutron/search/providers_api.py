@@ -173,12 +173,21 @@ def _all_provider_classes() -> list[type[ApiKeyProvider]]:
     return types
 
 
+def _registry_priority(candidate: type[ApiKeyProvider]) -> int:
+    """Where ``candidate`` sits in the declared priority order, naming it when absent."""
+    if candidate.name not in KEYED_PROVIDERS:
+        raise ValueError(
+            f"{candidate.__name__} declares name {candidate.name!r}, absent from "
+            f"KEYED_PROVIDERS {KEYED_PROVIDERS}: add the name or fix the class"
+        )
+    return KEYED_PROVIDERS.index(candidate.name)
+
+
 #: The registry the settings fence reads: name -> class, in the priority ``auto`` walks.
+#: Discovery is module-local, so a new provider belongs here beside its siblings.
 _PROVIDER_TYPES: dict[str, type[ApiKeyProvider]] = {
     provider_type.name: provider_type
-    for provider_type in sorted(
-        _all_provider_classes(), key=lambda candidate: KEYED_PROVIDERS.index(candidate.name)
-    )
+    for provider_type in sorted(_all_provider_classes(), key=_registry_priority)
 }
 
 

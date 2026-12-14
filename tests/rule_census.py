@@ -127,8 +127,8 @@ PLAIN_ASSERTION_SET = frozenset(
     }
 )
 
-#: Class-B census at #1474: down only, except a new module's named row (last: #744's
-#: webhook-refusal seam, plus #1868's settings-reader rows, plus #2221's roster split) -- 106 today.
+#: Class-B census: down only, except a new module's named row (latest: the #2275
+#: env-knob manifest). tests/test_rules.py pins the ceiling to the measured tree.
 PLAIN_ASSERTION_CEILING = 107
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.

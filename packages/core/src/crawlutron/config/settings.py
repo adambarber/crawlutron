@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from urllib.parse import urlsplit
 
 from crawlutron.config.env import (
@@ -128,11 +128,10 @@ class CrawlerSettings:
         if values is None:
             _warn_unknown_env_names()
         else:
-            # One conventional environment name per field: no alias table stands
-            # between a field and the key an operator sets for it.
-            unknown = sorted(set(values) - recognized_setting_keys())
-            if unknown:
-                raise ValueError("unknown setting keys: " + ", ".join(unknown))
+            refused = sorted(set(values) - recognized_setting_keys())
+            if refused:
+                raise ValueError("unknown setting keys: " + ", ".join(refused))
+            _warn_unmapped_mapping_keys(values)
         return cls(
             **_core_fields(cls, source),
             **_policy_fields(cls, source),
@@ -158,6 +157,26 @@ def _warn_unknown_env_names() -> None:
             name,
             extra={"env_name": name},
         )
+
+
+def _warn_unmapped_mapping_keys(values: Mapping[str, str]) -> None:
+    """Warn for a recognized name this mapping carries that no settings field can land on.
+
+    ``CRAWLUTRON_WORKERS`` is read from the mapping by its own module, so a caller passing
+    one here supplies a value no field will hold: report it, never refuse a reader knob.
+    """
+    unmapped = sorted(set(values) - _field_keys())
+    for name in unmapped:
+        logging.getLogger(__name__).warning(
+            "unmapped_env_key for %s: a reader consumes it, but no settings field lands it",
+            name,
+            extra={"env_name": name},
+        )
+
+
+def _field_keys() -> set[str]:
+    """Every ``CRAWLUTRON_<FIELD>`` name a settings field can land on."""
+    return {f"{_KEY_PREFIX}{item.name.upper()}" for item in fields(CrawlerSettings)}
 
 
 def _core_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> CoreFields:

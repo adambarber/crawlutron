@@ -6,6 +6,7 @@ import ast
 import re
 from functools import cache, lru_cache
 
+from scripts.env_knob_walk import READER_CALL_NAMES as _ENV_READER_ATTRS
 from tests._walk_primitives import SCAN_ROOTS, python_files_under
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree
@@ -46,20 +47,6 @@ def _literal_number(node: ast.AST) -> int | float | str | bool | bytes | None:
         value = _literal_number(node.operand)
         return -value if isinstance(value, (int, float)) else None
     return None
-
-
-_ENV_READER_ATTRS = frozenset(
-    {
-        "get",
-        "getenv",
-        "get_env_int",
-        "get_env_float",
-        "get_mapping_int",
-        "get_mapping_float",
-        "parse_bool_env",
-        "parse_bool_value",
-    }
-)
 
 
 def _reader_calls(sources: list[tuple[str, ast.Module]]) -> list[tuple[str, ast.Call]]:

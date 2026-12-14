@@ -14,7 +14,10 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.search.providers import SearchProviderUnavailable
 from crawlutron.search.providers_api import get_search_provider
 from crawlutron.vocabulary.log_levels import HONOURED_LOG_LEVELS, sink_level
-from crawlutron.vocabulary.search_providers import KEYED_PROVIDERS, SELECTABLE_PROVIDERS
+from crawlutron.vocabulary.search_providers import (
+    KEYED_PROVIDERS,
+    SELECTABLE_PROVIDERS,
+)
 
 _LOGGER = "crawlutron.config.settings"
 
@@ -36,7 +39,8 @@ def test_an_unselectable_provider_falls_back_to_auto_and_names_the_set(caplog, m
     assert settings.search_provider == "auto"
     refusals = _refusals(caplog, "CRAWLUTRON_SEARCH_PROVIDER")
     assert len(refusals) == 1
-    assert "duckduckgo" in refusals[0].getMessage()
+    message = refusals[0].getMessage()
+    assert all(name in message for name in SELECTABLE_PROVIDERS), message
 
 
 def test_an_unhonoured_log_level_falls_back_to_info_and_names_the_set(caplog, monkeypatch):
@@ -47,7 +51,8 @@ def test_an_unhonoured_log_level_falls_back_to_info_and_names_the_set(caplog, mo
     assert settings.log_level == "info"
     refusals = _refusals(caplog, "CRAWLUTRON_LOG_LEVEL")
     assert len(refusals) == 1
-    assert "critical" in refusals[0].getMessage()
+    message = refusals[0].getMessage()
+    assert all(level in message for level in HONOURED_LOG_LEVELS), message
 
 
 @pytest.mark.parametrize("provider", SELECTABLE_PROVIDERS)
@@ -75,10 +80,10 @@ def test_a_case_and_space_variation_resolves_to_the_provider():
 
 
 def test_the_dispatch_registry_and_the_settings_fence_name_the_same_providers():
-    """Kills a fence that offers a provider the registry cannot construct, or the reverse.
+    """Kills a fence offering a provider the registry cannot build, or the reverse.
 
-    Read through the public door: each keyed name must construct, and every selectable
-    name must be one the registry knows or the auto/keyless alias it maps to.
+    Each keyed name must construct through the public door, and the accepted set must equal
+    the registry's own names plus the two aliases, so either side gaining a provider reds.
     """
     for name in KEYED_PROVIDERS:
         armed = CrawlerSettings.from_mapping(
@@ -88,7 +93,9 @@ def test_the_dispatch_registry_and_the_settings_fence_name_the_same_providers():
             }
         )
         assert get_search_provider(armed).name == name, f"{name} is fenced but not constructible"
-    assert set(SELECTABLE_PROVIDERS) >= set(KEYED_PROVIDERS)
+    for name in SELECTABLE_PROVIDERS:
+        accepted = CrawlerSettings.from_mapping({"CRAWLUTRON_SEARCH_PROVIDER": name})
+        assert accepted.search_provider == name, f"the fence refuses {name}, which it offers"
 
 
 @pytest.mark.parametrize("level", HONOURED_LOG_LEVELS)
@@ -101,6 +108,17 @@ def test_the_sink_honours_every_accepted_level(level):
 def test_the_sink_reads_an_unhonoured_level_as_info():
     """Distinguishes a refusal from a silent degrade inside the sink itself."""
     assert sink_level("verbose") == logging.INFO
+
+
+def test_the_stdlib_level_aliases_are_honoured_not_muted():
+    """Kills a level set narrowed to the canonical five: ``warn``/``fatal`` stay honoured.
+
+    The sink used to resolve every stdlib spelling, so an operator's ``fatal`` must not be
+    reinterpreted as ``info``: the refusal covers names stdlib never had, not the aliases.
+    """
+    assert sink_level("warn") == logging.WARNING
+    assert sink_level("fatal") == logging.CRITICAL
+    assert CrawlerSettings.from_mapping({"CRAWLUTRON_LOG_LEVEL": "FATAL"}).log_level == "fatal"
 
 
 def test_a_keyless_selection_still_resolves_at_runtime():

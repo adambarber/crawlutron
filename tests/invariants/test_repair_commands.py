@@ -25,19 +25,21 @@ from tests.invariants._repair_generators import (
 
 _RENDER_VERB = "--render"
 #: The one implementation the delegating scripts reach; the roster follows the import (#2275).
-_REPAIR_DOOR = "utils.generated_doc.run"
+_REPAIR_DOOR = "scripts.generated_doc.run"
 
 
 def _render_scripts() -> set[str]:
     """Every tracked script carrying the ``--render`` verb: quoting it, or delegating.
 
-    Delegation counts: a script that routes its verb through ``utils.generated_doc.run``
-    carries the verb without spelling it, and the repair table must still declare it (#2275).
+    Delegation counts, so a script routing its verb through the shared door is declared
+    too; the door's own module is the verb's home, not a document with a verb of its own.
     """
+    door_module = _REPAIR_DOOR.rsplit(".", 1)[0]
     return {
         f"scripts.{path.stem}"
         for path in (REPO_ROOT / "scripts").glob("*.py")
-        if _names_the_verb(read_file_text(path)) or _reaches_the_repair_door(read_file_text(path))
+        if f"scripts.{path.stem}" != door_module
+        and (_names_the_verb(read_file_text(path)) or _reaches_the_repair_door(read_file_text(path)))
     }
 
 
@@ -49,13 +51,18 @@ def _names_the_verb(source: str) -> bool:
 
 
 def _reaches_the_repair_door(source: str) -> bool:
-    """Whether the module imports the shared verb implementation instead of quoting it."""
-    return any(
-        isinstance(node, ast.ImportFrom)
-        and node.module == _REPAIR_DOOR.rsplit(".", 1)[0]
-        and any(alias.name == _REPAIR_DOOR.rsplit(".", 1)[1] for alias in node.names)
-        for node in ast.walk(ast.parse(source))
-    )
+    """Whether the module imports the shared verb implementation instead of quoting it.
+
+    Every import form counts -- ``from door import run``, ``import door``, ``import door as g``
+    -- because the roster asks whether the script reaches the door, not which symbol it takes.
+    """
+    module = _REPAIR_DOOR.rsplit(".", 1)[0]
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module == module:
+            return True
+        if isinstance(node, ast.Import) and any(alias.name == module for alias in node.names):
+            return True
+    return False
 
 
 def test_the_render_roster_sees_every_quoted_spelling(
@@ -71,23 +78,43 @@ def test_the_render_roster_sees_every_quoted_spelling(
     assert _render_scripts() == {"scripts.double", "scripts.single"}
 
 
+def test_the_door_module_itself_is_not_a_generator(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills a roster that declares the verb's own home: the door spells the flag, not a document.
+
+    Mutant: drop the door-module exclusion -- ``scripts.generated_doc`` enters the roster and
+    the equality row reds, because no repair case owns it.
+    """
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "generated_doc.py").write_text('if "--render" in argv:\n    pass\n', encoding="utf-8")
+    (scripts / "real_doc.py").write_text('if "--render" in argv:\n    pass\n', encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
+    assert _render_scripts() == {"scripts.real_doc"}
+
+
 def test_the_roster_sees_a_script_that_delegates_the_verb(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Kills a literal-only roster: a script reaching the shared door carries the verb.
 
-    Mutant: drop the delegation arm of ``_render_scripts`` -- the delegating module then
-    leaves the roster while the repair table still declares it, and this row reds.
+    Mutant: drop the delegation arm -- the delegating module leaves the roster while the
+    repair table still declares it. The aliased/other_symbol decoys kill a spelling-only match.
     """
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     (scripts / "delegating.py").write_text(
-        "from utils.generated_doc import run\n\n\ndef main(argv):\n    return run(DOC, render(), argv)\n",
+        "from scripts.generated_doc import run\n\n\ndef main(argv):\n    return run(DOC, render, argv)\n",
         encoding="utf-8",
     )
     (scripts / "unrelated.py").write_text("from utils.paths import REPO_ROOT\n", encoding="utf-8")
+    (scripts / "aliased.py").write_text("import scripts.generated_doc as gdoc\n", encoding="utf-8")
+    (scripts / "other_symbol.py").write_text(
+        "from scripts.generated_doc import report_text\n", encoding="utf-8"
+    )
     monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
-    assert _render_scripts() == {"scripts.delegating"}
+    assert _render_scripts() == {"scripts.aliased", "scripts.delegating", "scripts.other_symbol"}
 
 
 def test_the_repair_table_declares_every_render_verb_script() -> None:

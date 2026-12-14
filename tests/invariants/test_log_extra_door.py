@@ -35,6 +35,7 @@ EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("packages/core/src/crawlutron/config/env.py", "fallback", "fallback", "declared fallback default"),
     ("packages/core/src/crawlutron/config/env.py", "fallback", "fallback", "declared fallback default"),
     ("packages/core/src/crawlutron/config/settings.py", "env_name", "name", "operator environment text"),
+    ("packages/core/src/crawlutron/config/settings.py", "env_name", "name", "caller mapping key text"),
     ("packages/core/src/crawlutron/config/settings.py", "env_name", "key", "fixed setting key literal"),
     ("packages/core/src/crawlutron/config/settings.py", "fallback", "default", "declared fallback default"),
     ("packages/core/src/crawlutron/runtime/resource_lifecycle.py", "pending", "pending", "int count"),
