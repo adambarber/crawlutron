@@ -103,6 +103,8 @@ NEGATED = [
         "The PBKDF2-raise half is OUT OF SCOPE (owner policy).",
         "The PBKDF2 iterations are 210k.",
     ),
+    ("area:orchestration", "does nothing for the frontier", "the frontier batch reloads"),
+    ("area:orchestration", "isn\u2019t about the frontier", "the frontier batch reloads"),
 ]
 
 

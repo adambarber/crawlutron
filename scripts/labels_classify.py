@@ -24,8 +24,10 @@ _TAIL = re.compile(r"\s*,\s*(?P<value>[a-z][a-z-]*)", re.IGNORECASE)
 _FENCED = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE = re.compile(r"`[^`\n]*`")
 #: Words a sentence uses to say what is absent; both prose readers treat them as no evidence.
+_APOSTROPHE = r"['\u2019]"
 NEGATION_WORDS = (
-    r"\b(?:not|no|never|none|without|isn't|aren't|doesn't|don't|cannot|can't|won't|"
+    rf"\b(?:not|no|never|none|nothing|without|isn{_APOSTROPHE}t|aren{_APOSTROPHE}t|"
+    rf"doesn{_APOSTROPHE}t|don{_APOSTROPHE}t|cannot|can{_APOSTROPHE}t|won{_APOSTROPHE}t|"
     r"out of scope|excluded|n/a)\b"
 )
 _NEGATIONS = re.compile(NEGATION_WORDS, re.IGNORECASE)
@@ -202,14 +204,16 @@ def _respect_carried(
 ) -> set[str]:
     """Drop a derived single-family value the issue already carries differently.
 
-    A hand-set label is never removed and never duplicated: the carried value wins,
-    and a disagreement is reported rather than planned.
+    The carried value wins and a disagreement is reported, never duplicated or
+    removed; a carried alias is read as the canonical label it migrates to.
     """
+    old = aliases(manifest)
+    canonical = frozenset(old.get(label, label) for label in labels)
     kept = set(derived)
     for name, (prefix, _values, _synonyms, single) in families(manifest).items():
         if not single:
             continue
-        carried = sorted(label for label in labels if label.startswith(prefix))
+        carried = sorted(label for label in canonical if label.startswith(prefix))
         wanted = sorted(label for label in kept if label.startswith(prefix))
         if not carried or not wanted:
             continue

@@ -3,11 +3,11 @@
 # alternatives are one alternation here, never several entries.
 
 "area:admission":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/crawlutron\-admit(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?admit(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/crawlutron\-admit(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?admit(?:\s*,|\s*\)))/i'
 "area:api":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/rest(?:/|\b)|\bpackages/sdk(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?rest(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?sdk(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/rest(?:/|\b)|\bpackages/sdk(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?rest(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?sdk(?:\s*,|\s*\)))/i'
 "area:auth-keys":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bPBKDF2\b|\bcaller key\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bPBKDF2\b|\bcaller key\b)))/i'
 "area:config":
   - '/(?:^[a-z]+\((?:[^)]*,\s*)?config(?:\s*,|\s*\)))/i'
 "area:correctness":
@@ -15,46 +15,46 @@
 "area:docs":
   - '/(?:^docs(?:\([^)]*\))?!?:)/i'
 "area:extraction":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/extract(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?extract(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/extract(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?extract(?:\s*,|\s*\)))/i'
 "area:infra":
   - '/(?:^[a-z]+\((?:[^)]*,\s*)?ci(?:\s*,|\s*\)))/i'
 "area:invariants-gates":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bchokepoint\b))|^[a-z]+\((?:[^)]*,\s*)?gates(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?invariants(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bchokepoint\b))|^[a-z]+\((?:[^)]*,\s*)?gates(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?invariants(?:\s*,|\s*\)))/i'
 "area:mcp":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/mcp(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?mcp(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/mcp(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?mcp(?:\s*,|\s*\)))/i'
 "area:orchestration":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/core/src/crawlutron/transport/scheduler\.py(?:/|\b)|\bfrontier\b))|^[a-z]+\((?:[^)]*,\s*)?jobs(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/core/src/crawlutron/transport/scheduler\.py(?:/|\b)|\bfrontier\b))|^[a-z]+\((?:[^)]*,\s*)?jobs(?:\s*,|\s*\)))/i'
 "area:packaging":
   - '/(?:^[a-z]+\((?:[^)]*,\s*)?deps(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?image(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?packaging(?:\s*,|\s*\)))/i'
 "area:scripts":
   - '/(?:^[a-z]+\((?:[^)]*,\s*)?tooling(?:\s*,|\s*\)))/i'
 "area:security":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/safe\-url(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?safe\-url(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?security(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/safe\-url(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?safe\-url(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?security(?:\s*,|\s*\)))/i'
 "area:storage":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/core/src/crawlutron/storage(?:/|\b)|\bjob store\b))|^[a-z]+\((?:[^)]*,\s*)?spill(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?storage(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/core/src/crawlutron/storage(?:/|\b)|\bjob store\b))|^[a-z]+\((?:[^)]*,\s*)?spill(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?storage(?:\s*,|\s*\)))/i'
 "area:tests":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bmutation testing\b))|^test(?:\([^)]*\))?!?:|^[a-z]+\((?:[^)]*,\s*)?tests(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bmutation testing\b))|^test(?:\([^)]*\))?!?:|^[a-z]+\((?:[^)]*,\s*)?tests(?:\s*,|\s*\)))/i'
 "area:transport":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/core/src/crawlutron/transport(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?cffi(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?transport(?:\s*,|\s*\)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bpackages/core/src/crawlutron/transport(?:/|\b)))|^[a-z]+\((?:[^)]*,\s*)?cffi(?:\s*,|\s*\))|^[a-z]+\((?:[^)]*,\s*)?transport(?:\s*,|\s*\)))/i'
 "area:watches":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bwatch store\b|\bregister_watch\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bwatch store\b|\bregister_watch\b)))/i'
 "area:webhooks":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bwebhook\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bwebhook\b)))/i'
 "kind:defect":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bregression\b|\bcrash(?:es|ed)?\b))|^fix(?:\([^)]*\))?!?:)/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bregression\b|\bcrash(?:es|ed)?\b))|^fix(?:\([^)]*\))?!?:)/i'
 "kind:doc-lie":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bdoc-lie\b|\bstale (?:comment|docstring|docs?)\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bdoc-lie\b|\bstale (?:comment|docstring|docs?)\b)))/i'
 "kind:enhancement":
   - '/(?:^feat(?:\([^)]*\))?!?:)/i'
 "kind:gate-hole":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bgate hole\b|\bhollow guard\b|\bvacuous guard\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bgate hole\b|\bhollow guard\b|\bvacuous guard\b)))/i'
 "kind:hardening":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bdefense in depth\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bdefense in depth\b)))/i'
 "kind:hygiene":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bdead code\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bdead code\b)))/i'
 "kind:perf":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\boptimi[sz]e\b))|^perf(?:\([^)]*\))?!?:)/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\boptimi[sz]e\b))|^perf(?:\([^)]*\))?!?:)/i'
 "kind:security":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bvulnerab(?:le|ility)\b|\bCVE-\d{4}-\d+\b|\bSSRF\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\bvulnerab(?:le|ility)\b|\bCVE-\d{4}-\d+\b|\bSSRF\b)))/i'
 "kind:test-gap":
-  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|without|isn''t|aren''t|doesn''t|don''t|cannot|can''t|won''t|out of scope|excluded|n/a)\b)[^\n]*?(?:\btest gap\b|\bmissing tests?\b|\buntested\b)))/i'
+  - '/(?:(?:(?:^|\n)(?![^\n]*\b(?:not|no|never|none|nothing|without|isn[''\u2019]t|aren[''\u2019]t|doesn[''\u2019]t|don[''\u2019]t|cannot|can[''\u2019]t|won[''\u2019]t|out of scope|excluded|n/a)\b)[^\n]*?(?:\btest gap\b|\bmissing tests?\b|\buntested\b)))/i'

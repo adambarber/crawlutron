@@ -8,7 +8,7 @@ import pytest
 
 from scripts.labels_classify import missing_fields
 from scripts.labels_manifest import Refusal
-from tests._labels_fixtures import derive, manifest, plan, refuse
+from tests._labels_fixtures import ALIASES, derive, manifest, plan, refuse
 
 PROSE = {
     "paths": {"packages/rest": "api"},
@@ -164,3 +164,27 @@ def test_a_remedy_acknowledges_the_label_the_issue_already_carries(tmp_path: Pat
     area = next(remedy for remedy in remedies if remedy.startswith("no area:"))
     assert "area:release" in area, "the remedy names what is already carried"
     assert "area: <" in area, "and still names the choices, so it stays actionable"
+
+
+def test_a_carried_alias_is_read_as_its_canonical_label(tmp_path: Path) -> None:
+    """Kills a mutant comparing derived labels against raw carried aliases."""
+    config = manifest(tmp_path, aliases=ALIASES)
+    _number, add, remove, unknown = plan(config, body="Severity: medium", carried=("severity-minor",))
+    assert "severity:medium" not in add, "the carried severity:low is invisible to a raw comparison"
+    assert "severity:low" in add, "the alias still migrates to its canonical label"
+    assert "severity-minor" in remove
+    assert any("severity conflict" in token for token in unknown)
+
+
+@pytest.mark.parametrize(
+    ("body", "label"),
+    [
+        ("does nothing for the frontier", "area:orchestration"),
+        ("isn\u2019t about the frontier", "area:orchestration"),
+    ],
+)
+def test_a_contraction_or_nothing_is_a_negation(tmp_path: Path, body: str, label: str) -> None:
+    """Kills a mutant whose negation list misses `nothing` or a typographic apostrophe."""
+    config = manifest(tmp_path, prose={"area": {"orchestration": [r"\bfrontier\b"]}})
+    found, _unknown = derive(config, body=body)
+    assert label not in found
