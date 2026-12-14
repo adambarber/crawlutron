@@ -21,6 +21,10 @@ MANIFEST = REPO_ROOT / ".github" / "labels.yml"
 _TAIL = re.compile(r"\s*,\s*(?P<value>[a-z][a-z-]*)", re.IGNORECASE)
 _FENCED = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE = re.compile(r"`[^`\n]*`")
+#: A prose rule never names these families: a severity is a judgment, not a word.
+_PROSE_REFUSED = frozenset({"severity"})
+#: A path anchor matches the path itself or anything under it, never a sibling prefix.
+_PATH_ANCHOR = r"\b{path}(?:/|\b)"
 
 #: The validated manifest document, keyed as `load_config` builds it.
 Manifest = dict[str, object]
@@ -83,6 +87,53 @@ def _load_families(raw: object, allow: frozenset[str]) -> dict[str, Family]:
     if not families:
         raise Refusal("fields is empty: a tagger with no families tags nothing")
     return families
+
+
+def _patterns(raw: object, where: str) -> tuple[str, ...]:
+    """A prose rule's patterns: non-empty one-line regexes the engine accepts."""
+    patterns = _strings(raw, where)
+    if not patterns:
+        raise Refusal(f"{where} names no pattern, and an empty rule tags unconditionally")
+    for pattern in patterns:
+        if not pattern or "\n" in pattern:
+            raise Refusal(f"{where} carries an empty or multi-line pattern")
+        _compiled(pattern, where)
+    return patterns
+
+
+def _load_prose(
+    raw: object, allow: frozenset[str], known: Mapping[str, Family]
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    """The prose table, its path anchors folded into the area rules they name.
+
+    A path anchor is a repository path: a renamed package refuses here rather
+    than keeping a dead rule. Severity is refused by name - it is a judgment.
+    """
+    prose: dict[str, dict[str, tuple[str, ...]]] = {}
+    section = _mapping(raw if raw is not None else {}, "prose")
+    anchors = _mapping(section.get("paths", {}), "prose.paths")
+    for path, value in anchors.items():
+        target = _text(value, f"prose.paths.{path}")
+        if target not in known["area"][1]:
+            raise Refusal(f"prose.paths.{path} targets {target!r}, not an area: value")
+        if not (REPO_ROOT / path).exists():
+            raise Refusal(f"prose.paths.{path} names no path in the repository")
+        prose.setdefault("area", {}).setdefault(target, ())
+        prose["area"][target] += (_PATH_ANCHOR.format(path=re.escape(path)),)
+    for family, entry in section.items():
+        if family == "paths":
+            continue
+        if family in _PROSE_REFUSED:
+            raise Refusal(f"prose.{family}: a {family} is a judgment, not a word the text can make")
+        if family not in known:
+            raise Refusal(f"prose.{family} names no field family")
+        prefix, values, _synonyms, _single = known[family]
+        for value, patterns in _mapping(entry, f"prose.{family}").items():
+            if value not in values:
+                raise Refusal(f"prose.{family}.{value} is not a {prefix} value")
+            rules = prose.setdefault(family, {})
+            rules[value] = rules.get(value, ()) + _patterns(patterns, f"prose.{family}.{value}")
+    return prose
 
 
 def _load_aliases(raw: object, allow: frozenset[str]) -> dict[str, str]:
@@ -150,6 +201,7 @@ def load_config(path: Path = MANIFEST) -> Manifest:
     protected_names = frozenset(_strings(protect.get("names"), "protect.names"))
     protected_prefixes = _strings(protect.get("prefixes"), "protect.prefixes")
     families = _load_families(raw.get("fields"), allow)
+    prose = _load_prose(raw.get("prose"), allow, families)
     preamble = raw.get("milestone")
     retired = _MILESTONE_PREFIX
     if preamble is not None:
@@ -165,6 +217,7 @@ def load_config(path: Path = MANIFEST) -> Manifest:
         "allow": allow,
         "specs": specs,
         "families": families,
+        "prose": prose,
         "inline": _compile_inline(_text(raw.get("inline"), "inline"), families),
         "title": _load_title(raw.get("title"), allow),
         "aliases": _load_aliases(raw.get("aliases"), allow),
@@ -187,6 +240,11 @@ def specs(manifest: Manifest) -> Mapping[str, tuple[str, str]]:
 def families(manifest: Manifest) -> Mapping[str, Family]:
     """The field families, their values already filtered to the allow-list."""
     return cast("Mapping[str, Family]", manifest["families"])
+
+
+def prose_rules(manifest: Manifest) -> Mapping[str, Mapping[str, tuple[str, ...]]]:
+    """The prose table: family name to value to the patterns that name it."""
+    return cast("Mapping[str, Mapping[str, tuple[str, ...]]]", manifest["prose"])
 
 
 def inline_pattern(manifest: Manifest) -> re.Pattern[str]:
@@ -248,16 +306,62 @@ def _field_values(text: str, manifest: Manifest, unknown: list[str]) -> dict[str
     return found
 
 
-def _resolve(found: Mapping[str, set[str]], manifest: Manifest, unknown: list[str]) -> set[str]:
-    """Family values as labels, reporting a field that holds two values at once."""
+def _resolve(found: Mapping[str, set[str]], manifest: Manifest) -> set[str]:
+    """Family values as labels; `single` is decided once over every source."""
     labels: set[str] = set()
     for name, values in sorted(found.items()):
-        prefix, _values, _synonyms, single = families(manifest)[name]
-        if single and len(values) > 1:
-            unknown.append(f"{name} conflict ({','.join(sorted(values))})")
-            continue
+        prefix, _values, _synonyms, _single = families(manifest)[name]
         labels.update(f"{prefix}{value}" for value in values)
     return labels
+
+
+def _prose_labels(text: str, manifest: Manifest) -> set[str]:
+    """Every label the prose rules name in the text, the single text point both readers share."""
+    found: set[str] = set()
+    for name, rules in prose_rules(manifest).items():
+        prefix = families(manifest)[name][0]
+        for value, patterns in rules.items():
+            if any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns):
+                found.add(f"{prefix}{value}")
+    return found
+
+
+def _enforce_single(labels: set[str], manifest: Manifest, unknown: list[str]) -> None:
+    """Drop a single-valued family that two sources filled, reporting the conflict.
+
+    The check runs on the union of field, prose and title matches: enforcing it
+    inside one source alone would let a title kind and a body kind coexist.
+    """
+    for name, (prefix, _values, _synonyms, single) in families(manifest).items():
+        if not single:
+            continue
+        owned = sorted(label for label in labels if label.startswith(prefix))
+        if len(owned) > 1:
+            values = ",".join(label[len(prefix) :] for label in owned)
+            unknown.append(f"{name} conflict ({values})")
+            labels.difference_update(owned)
+
+
+def _merge_prose(structured: set[str], prose: set[str], manifest: Manifest, unknown: list[str]) -> set[str]:
+    """Union prose into the structured labels, yielding on any single-valued family.
+
+    A prose word is a hint; a field line or a title type is a declaration. Letting
+    the hint conflict with the declaration would drop the strong signal too.
+    """
+    merged = set(structured)
+    for name, (prefix, _values, _synonyms, single) in families(manifest).items():
+        owned = {label for label in prose if label.startswith(prefix)}
+        if not single:
+            merged |= owned
+            continue
+        if any(label.startswith(prefix) for label in structured):
+            continue
+        if len(owned) > 1:
+            values = ",".join(sorted(label[len(prefix) :] for label in owned))
+            unknown.append(f"{name} conflict ({values})")
+            continue
+        merged |= owned
+    return merged
 
 
 def _scope_labels(raw: str, manifest: Manifest, unknown: list[str]) -> set[str]:
@@ -282,10 +386,10 @@ def _prose(body: str) -> str:
 
 
 def _triage(
-    title: str, body: str, manifest: Manifest, unknown: list[str]
+    title: str, prose_text: str, manifest: Manifest, unknown: list[str]
 ) -> tuple[dict[str, set[str]], str | None, str | None]:
     """The families the body names, the kind a title type declares, and the title's scope."""
-    named = _field_values(_prose(body), manifest, unknown)
+    named = _field_values(prose_text, manifest, unknown)
     pattern, types, _scopes = title_rule(manifest)
     match = pattern.match(title.strip().lower())
     if match is None:
@@ -295,18 +399,21 @@ def _triage(
 
 def derive_labels(*, title: str, body: str, manifest: Manifest, unknown: list[str]) -> set[str]:
     """Every label the issue's own content calls for, before history is considered."""
-    named, mapped, scope = _triage(title, body, manifest, unknown)
-    found = _resolve(named, manifest, unknown)
+    text = _prose(body)
+    named, mapped, scope = _triage(title, text, manifest, unknown)
+    structured = _resolve(named, manifest)
     if mapped is not None:
-        found.add(mapped)
+        structured.add(mapped)
     if scope:
-        found |= _scope_labels(scope.lower(), manifest, unknown)
+        structured |= _scope_labels(scope.lower(), manifest, unknown)
+    found = _merge_prose(structured, _prose_labels(f"{title}\n\n{text}", manifest), manifest, unknown)
+    _enforce_single(found, manifest, unknown)
     return found
 
 
 def missing_fields(*, title: str, body: str, manifest: Manifest) -> tuple[str, ...]:
     """One remedy per family neither the body nor the title names, its choices derived."""
-    named, mapped, _scope = _triage(title, body, manifest, [])
+    named, mapped, _scope = _triage(title, _prose(body), manifest, [])
     if mapped is not None:
         named.setdefault("kind", set()).add(mapped)
     remedies: list[str] = []

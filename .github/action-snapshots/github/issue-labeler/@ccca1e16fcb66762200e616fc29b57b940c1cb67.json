@@ -1,0 +1,52 @@
+{
+  "dependency": "github/issue-labeler",
+  "inputs": {
+    "body-missing-regex-label": {
+      "description": "The name of the label that should be added to an issue where the specified `version-regex` can not be found.",
+      "required": false
+    },
+    "configuration-path": {
+      "description": "The path to the label configuration file. If the file doesn't exist at the specified path on the runner, action will read from the source repository via the Github API.",
+      "required": true
+    },
+    "enable-versioned-regex": {
+      "description": "Controls if versioned regex templates are being used",
+      "required": true
+    },
+    "include-body": {
+      "default": "1",
+      "description": "Include the body in the regex target",
+      "required": false
+    },
+    "include-title": {
+      "default": "0",
+      "description": "Include the title in the regex target",
+      "required": false
+    },
+    "issue-number": {
+      "default": "${{ github.event.issue.number || github.event.pull_request.number }}",
+      "description": "The number of the issue/PR to label",
+      "required": false
+    },
+    "not-before": {
+      "description": "Is optional and will result in any issues prior to this timestamp to be ignored",
+      "required": false
+    },
+    "repo-token": {
+      "default": "${{ github.token }}",
+      "description": "The GITHUB_TOKEN secret",
+      "required": false
+    },
+    "sync-labels": {
+      "default": "0",
+      "description": "Remove the label from the issue if the label regex does not match",
+      "required": false
+    },
+    "versioned-regex": {
+      "description": "The regex version number to use. Only required if using versioned regex files",
+      "required": false
+    }
+  },
+  "manifest": "action.yml",
+  "sha": "ccca1e16fcb66762200e616fc29b57b940c1cb67"
+}

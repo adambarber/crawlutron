@@ -18,14 +18,70 @@ protect:
   names: ["dependencies", "github_actions", "python:uv"]
   prefixes: ["autorelease:"]
 fields:
-  kind: {prefix: "kind:", synonyms: {}}
+  kind: {prefix: "kind:", single: true, synonyms: {}}
   area: {prefix: "area:", synonyms: {}}
   severity: {prefix: "severity:", single: true, synonyms: {minor: low, moderate: medium}}
 inline: '(?<![a-z])(?P<field>{fields})\s*:\s*(?P<value>[a-z][a-z-]*)(?![a-z0-9])'
 title:
   pattern: '^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?!?:'
   types: {fix: "kind:defect", feat: "kind:enhancement", perf: "kind:perf", test: "area:tests", docs: "area:docs"}
-  scopes: {admit: "area:admission", extract: "area:extraction", invariants: "area:invariants-gates", gates: "area:invariants-gates"}
+  scopes:
+    admit: "area:admission"
+    boundaries: "area:correctness"
+    cffi: "area:transport"
+    ci: "area:infra"
+    config: "area:config"
+    deps: "area:packaging"
+    extract: "area:extraction"
+    gates: "area:invariants-gates"
+    image: "area:packaging"
+    invariants: "area:invariants-gates"
+    jobs: "area:orchestration"
+    mcp: "area:mcp"
+    packaging: "area:packaging"
+    rest: "area:api"
+    safe-url: "area:security"
+    sdk: "area:api"
+    security: "area:security"
+    spill: "area:storage"
+    storage: "area:storage"
+    tests: "area:tests"
+    tooling: "area:scripts"
+    transport: "area:transport"
+# Prose rules: the words an issue's own text can use to name a kind or an area.
+# The workflow renders these into .github/labeler.yml and the dry run reads the
+# same table through `_prose`, so one table decides both. `paths` anchors an
+# area on a repository path (the path or anything under it); every path must
+# exist, so a renamed package reds here instead of rotting. Severity is refused
+# by the loader: a severity is a judgment, not a word in a body.
+prose:
+  paths:
+    "packages/rest": api
+    "packages/extract": extraction
+    "packages/mcp": mcp
+    "packages/crawlutron-admit": admission
+    "packages/sdk": api
+    "packages/safe-url": security
+    "packages/core/src/crawlutron/storage": storage
+    "packages/core/src/crawlutron/transport": transport
+    "packages/core/src/crawlutron/transport/scheduler.py": orchestration
+  kind:
+    defect: ['\bregression\b', '\bcrash(?:es|ed)?\b']
+    security: ['\bvulnerab(?:le|ility)\b', '\bCVE-\d{4}-\d+\b', '\bSSRF\b']
+    test-gap: ['\btest gap\b', '\bmissing tests?\b', '\buntested\b']
+    doc-lie: ['\bdoc-lie\b', '\bstale (?:comment|docstring|docs?)\b']
+    hygiene: ['\bdead code\b']
+    perf: ['\boptimi[sz]e\b']
+    gate-hole: ['\bgate hole\b', '\bhollow guard\b', '\bvacuous guard\b']
+    hardening: ['\bdefense in depth\b']
+  area:
+    invariants-gates: ['\bchokepoint\b']
+    storage: ['\bjob store\b']
+    auth-keys: ['\bPBKDF2\b', '\bcaller key\b']
+    watches: ['\bwatch store\b', '\bregister_watch\b']
+    webhooks: ['\bwebhook\b']
+    orchestration: ['\bfrontier\b']
+    tests: ['\bmutation testing\b']
 # No live label is a rename of another today; the section is the door a later
 # rename goes through, and the sync refuses while any carrier is left.
 aliases: {}

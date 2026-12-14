@@ -136,9 +136,9 @@ def test_two_severities_are_a_conflict_that_tags_nothing(tmp_path: Path) -> None
 
 
 def test_a_comma_list_expands_every_value_it_names(tmp_path: Path) -> None:
-    """Kills a mutant that stops at the first token of `Kind: defect, security`."""
-    found, _unknown = derive(manifest(tmp_path), body="Kind: defect, security")
-    assert found == {"kind:defect", "kind:security"}
+    """Kills a mutant that stops at the first token of `Area: transport, tests`."""
+    found, _unknown = derive(manifest(tmp_path), body="Area: transport, tests")
+    assert found == {"area:transport", "area:tests"}
 
 
 def test_a_conventional_title_types_the_issue_and_its_scope(tmp_path: Path) -> None:
@@ -364,3 +364,95 @@ def test_a_protected_name_is_matched_exactly_not_by_prefix(tmp_path: Path) -> No
     config = manifest(tmp_path)
     assert not protects(config, "python:uvx")
     assert not protects(config, "dependencies-bot")
+
+
+PROSE = {
+    "paths": {"packages/rest": "api"},
+    "kind": {"defect": [r"\bdefect\b"]},
+    "area": {"storage": [r"\bsqlite\b"]},
+}
+
+
+def test_a_declared_prose_word_tags_its_label(tmp_path: Path) -> None:
+    """Kills a mutant that validates prose but never consults it when tagging."""
+    found, unknown = derive(manifest(tmp_path, prose=PROSE), body="A sqlite page was missing.")
+    assert found == {"area:storage"}
+    assert unknown == []
+
+
+def test_a_prose_word_in_a_fence_is_a_mention_not_evidence(tmp_path: Path) -> None:
+    """Kills a mutant matching prose against the raw body instead of the stripped text."""
+    found, _unknown = derive(manifest(tmp_path, prose=PROSE), body="```\nsqlite\n```")
+    assert found == set()
+
+
+def test_a_path_anchor_matches_the_path_and_its_children(tmp_path: Path) -> None:
+    """Kills a mutant that matches only an exact path, or only a trailing-slash form."""
+    config = manifest(tmp_path, prose={"paths": {"packages/rest": "api"}})
+    assert derive(config, body="packages/rest/src/crawlutron_rest/app.py")[0] == {"area:api"}
+    assert derive(config, body="the packages/rest tree")[0] == {"area:api"}
+
+
+def test_a_path_anchor_never_matches_a_sibling_with_the_same_prefix(tmp_path: Path) -> None:
+    """Kills a mutant rendering a bare prefix, so `packages/restful` would tag api."""
+    config = manifest(tmp_path, prose={"paths": {"packages/rest": "api"}})
+    assert derive(config, body="packages/restful")[0] == set()
+
+
+def test_prose_never_names_severity(tmp_path: Path) -> None:
+    """Kills a mutant that accepts a prose severity, which is a judgment, not a word."""
+    with pytest.raises(Refusal, match="severity"):
+        refuse(tmp_path, prose={"severity": {"high": [r"\bblocker\b"]}})
+
+
+def test_prose_naming_a_value_its_family_does_not_own_is_refused(tmp_path: Path) -> None:
+    """Kills a mutant that renders a label the allow-list never defines."""
+    with pytest.raises(Refusal, match="not a kind: value"):
+        refuse(tmp_path, prose={"kind": {"nope": [r"\bx\b"]}})
+
+
+def test_prose_naming_a_family_that_does_not_exist_is_refused(tmp_path: Path) -> None:
+    """Kills a mutant that keys prose by a name no field family owns."""
+    with pytest.raises(Refusal, match="no field family"):
+        refuse(tmp_path, prose={"mood": {"defect": [r"\bx\b"]}})
+
+
+def test_a_path_anchor_naming_no_repository_path_is_refused(tmp_path: Path) -> None:
+    """Kills a mutant that lets a renamed package keep a dead path anchor."""
+    with pytest.raises(Refusal, match="packages/ghost"):
+        refuse(tmp_path, prose={"paths": {"packages/ghost": "api"}})
+
+
+def test_a_prose_pattern_the_engine_rejects_is_refused(tmp_path: Path) -> None:
+    """Kills a mutant that stores an uncompilable pattern and crashes at tagging time."""
+    with pytest.raises(Refusal, match="not a valid regex"):
+        refuse(tmp_path, prose={"kind": {"defect": ["(unclosed"]}})
+
+
+def test_an_empty_prose_pattern_list_is_refused(tmp_path: Path) -> None:
+    """Kills a mutant rendering an empty list, which the action reads as 'always add'."""
+    with pytest.raises(Refusal, match="names no pattern"):
+        refuse(tmp_path, prose={"kind": {"defect": []}})
+
+
+def test_a_prose_kind_yields_to_a_title_kind(tmp_path: Path) -> None:
+    """Kills a mutant letting a weak prose word conflict away the title's declared kind."""
+    config = manifest(tmp_path, prose={"kind": {"security": [r"\bsecurity\b"]}})
+    found, unknown = derive(config, title="fix(transport): a chunk", body="a security hole")
+    assert found == {"kind:defect", "area:transport"}
+    assert unknown == []
+
+
+def test_two_prose_kinds_are_one_conflict(tmp_path: Path) -> None:
+    """Kills a mutant that keeps both kinds when only prose named them."""
+    config = manifest(tmp_path, prose={"kind": {"defect": [r"\bdefect\b"], "security": [r"\bsecurity\b"]}})
+    found, unknown = derive(config, body="a defect with a security angle")
+    assert not any(label.startswith("kind:") for label in found)
+    assert any("kind conflict" in token for token in unknown)
+
+
+def test_a_field_kind_and_a_title_kind_are_one_conflict(tmp_path: Path) -> None:
+    """Kills a mutant that lets a body field and a title type both keep a kind."""
+    found, unknown = derive(manifest(tmp_path), title="fix(transport): a chunk", body="Kind: security")
+    assert not any(label.startswith("kind:") for label in found)
+    assert any("kind conflict" in token for token in unknown)

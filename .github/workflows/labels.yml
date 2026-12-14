@@ -1,7 +1,9 @@
 name: labels
 
-# Tag an issue from its own structured fields and title, writing only the
-# labels derived in .github/labels.yml. A hand-set label is never removed.
+# Tag an issue from its own words: an issue event adds only the labels the
+# generated .github/labeler.yml names, and a manual dispatch tags one issue by
+# number. A hand-set label is never removed (sync-labels stays 0), and no step
+# ever edits an issue's title or body - that would retrigger this workflow.
 on:
   issues:
     types: [opened, edited, reopened]
@@ -25,11 +27,24 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - uses: github/issue-labeler@ccca1e16fcb66762200e616fc29b57b940c1cb67 # v3.5
+        if: ${{ github.event_name == 'issues' && github.event.issue.state == 'open' }}
+        with:
+          configuration-path: .github/labeler.yml
+          enable-versioned-regex: 0
+          include-title: 1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Tag the issue
+      - name: Upsert the remedy comment
+        if: ${{ github.event_name == 'issues' && github.event.issue.state == 'open' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue-number }}
         # The runner image ships no python3-yaml (libyaml-dev only), so the
         # parser comes from the repo pin rather than being assumed.
+        run: uv run --no-project --python 3.12 --with pyyaml==6.0.4 python -m scripts.labels --remedy "$ISSUE_NUMBER"
+      - name: Tag the issue
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue-number }}
         run: uv run --no-project --python 3.12 --with pyyaml==6.0.4 python -m scripts.labels --issue "$ISSUE_NUMBER"

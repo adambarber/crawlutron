@@ -46,6 +46,16 @@ def _ssrf_index_rejected(text: str) -> str:
     return text + "\n`classify` (`no_such_module.py:1`)\n"
 
 
+def _labeler_stale(text: str) -> str:
+    """A dropped comment line the render restores."""
+    return text + "# a hand edit the render drops\n"
+
+
+def _labeler_rejected(text: str) -> str:
+    """A hand-written regex where the render owns the line."""
+    return text.replace("- '/(?:", "- '/(?:hand|", 1)
+
+
 # Verdicts are pinned literals, never the generators' own constants: reading the text
 # the module prints would compare the artifact against itself and could never red.
 GENERATORS: tuple[_RepairCase, ...] = (
@@ -62,6 +72,13 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "symbol index does not resolve against the live tree",
         _ssrf_index_stale,
         _ssrf_index_rejected,
+    ),
+    _RepairCase(
+        "scripts.labels",
+        ".github/labeler.yml",
+        "differs from the manifest render",
+        _labeler_stale,
+        _labeler_rejected,
     ),
 )
 

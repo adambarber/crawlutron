@@ -14,6 +14,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from scripts.labels_manifest import (
     Manifest,
@@ -27,8 +28,15 @@ from scripts.labels_manifest import (
     specs,
     sync_plan,
 )
+from scripts.labels_render import LABELER as DOC
+from scripts.labels_render import render_labeler
+from scripts.walk_primitives import read_file_text
 
 Runner = Callable[[Sequence[str]], str]
+#: The hidden marker that keys the one remedy comment the workflow owns.
+REMEDY_MARKER = "<!-- managed:label-remedy -->"
+#: The one line compare mode prints when the labeler config is stale.
+RENDER_VERDICT = "differs from the manifest render"
 _RETRIES = 3
 _BACKOFF_SECONDS = 0.2
 _TRANSIENT = (
@@ -58,16 +66,16 @@ def label_names(raw: object) -> frozenset[str]:
     return frozenset(names)
 
 
-def _issue(payload: object) -> tuple[int, str, str, frozenset[str]]:
-    """(number, title, body, labels); a pull request is refused, never tagged."""
+def _issue(payload: object) -> tuple[int, str, str, frozenset[str], bool]:
+    """(number, title, body, labels, open); a pull request is refused, never tagged."""
     parsed = _issue_or_none(payload)
     if parsed is None:
         raise Refusal("that number is a pull request; the tagger writes issue labels only")
     return parsed
 
 
-def _issue_or_none(payload: object) -> tuple[int, str, str, frozenset[str]] | None:
-    """(number, title, body, labels), or None when the payload is a pull request."""
+def _issue_or_none(payload: object) -> tuple[int, str, str, frozenset[str], bool] | None:
+    """(number, title, body, labels, open), or None when the payload is a pull request."""
     if not isinstance(payload, dict):
         raise Refusal("issue payload is not an object")
     if "pull_request" in payload:
@@ -80,6 +88,7 @@ def _issue_or_none(payload: object) -> tuple[int, str, str, frozenset[str]] | No
         str(payload.get("title") or ""),
         str(payload.get("body") or ""),
         label_names(payload.get("labels")),
+        payload.get("state", "open") != "closed",
     )
 
 
@@ -131,9 +140,9 @@ def issue_pages(runner: Runner) -> list[object]:
     return pages
 
 
-def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str]]]:
+def _fetch_issues(runner: Runner) -> list[tuple[int, str, str, frozenset[str], bool]]:
     """Every issue in the repository, pull requests excluded at the source."""
-    issues: list[tuple[int, str, str, frozenset[str]]] = []
+    issues: list[tuple[int, str, str, frozenset[str], bool]] = []
     for page in issue_pages(runner):
         if not isinstance(page, list):
             raise Refusal("an issue page is not a list")
@@ -207,27 +216,33 @@ def _report_remedies(remedies: Sequence[str]) -> None:
 
 
 def _census(manifest: Manifest, dry_run: bool, runner: Runner) -> int:
-    """Diff every issue against the vocabulary, then write each plan or only print it."""
+    """Diff every issue against the vocabulary, then write each plan or only print it.
+
+    A closed issue is never written: the owner ruled out backfilling history.
+    """
     issues = _fetch_issues(runner)
     plans = [
-        plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest)
-        for number, title, body, labels in issues
+        (plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest), is_open)
+        for number, title, body, labels, is_open in issues
     ]
     unknown: list[str] = []
-    for plan in plans:
+    for plan, _is_open in plans:
         unknown.extend(plan[3])
-    changed = [plan for plan in plans if plan[1] or plan[2]]
-    written = sum(1 for plan in changed if _apply(dry_run, runner, *plan[:3]))
+    changed = [(plan, is_open) for plan, is_open in plans if plan[1] or plan[2]]
+    written = sum(1 for plan, is_open in changed if is_open and _apply(dry_run, runner, *plan[:3]))
+    withheld = sum(1 for _plan, is_open in changed if not is_open)
     _report_unknown(unknown)
+    if withheld:
+        print(f"closed: {withheld} closed issues would change; the owner ruled no backfill")
     gaps = sum(
         1
-        for number, title, body, labels in issues
+        for number, title, body, labels, _is_open in issues
         if missing_fields(title=title, body=body, manifest=manifest)
     )
     if gaps:
         print(f"gaps: {gaps} issues name no value for a field; labels --issue N prints the remedy")
     verb = "would change" if dry_run else "written"
-    aliased = sum(1 for plan in changed if plan[2])
+    aliased = sum(1 for plan, _is_open in changed if plan[2])
     print(
         f"census: {len(issues)} issues read; {written} {verb}; {aliased} with aliases; "
         f"{len(issues) - len(changed)} already canonical"
@@ -246,7 +261,7 @@ def _sync_repo(manifest: Manifest, dry_run: bool, runner: Runner, confirmed: boo
     """Reconcile the repository's label objects with the allow-list."""
     repo = repo_labels(runner)
     retired = frozenset(name for name in repo if name.startswith(milestone_prefix(manifest)))
-    corpus = [labels for *_rest, labels in _fetch_issues(runner)] if aliases(manifest) or retired else []
+    corpus = [entry[3] for entry in _fetch_issues(runner)] if aliases(manifest) or retired else []
     carried = {name: sum(1 for labels in corpus if name in labels) for name in sorted(retired)}
     create, update, delete = sync_plan(
         repo, manifest, alias_carriers(manifest, corpus), retired_carriers=carried
@@ -263,26 +278,123 @@ def _sync_repo(manifest: Manifest, dry_run: bool, runner: Runner, confirmed: boo
     return 1 if create or update or delete else 0
 
 
+def _render(manifest: Manifest, dry_run: bool, write: bool, document: Path) -> int:
+    """Compare the labeler config to the manifest render, or write it when asked."""
+    rendered = render_labeler(manifest)
+    try:
+        current = read_file_text(document)
+    except FileNotFoundError:
+        current = None
+    if not write:
+        if current != rendered:
+            print(f"{document.name}: {RENDER_VERDICT}")
+            return 1
+        print(f"{document.name} matches the manifest render")
+        return 0
+    if current == rendered:
+        print(f"{document.name} is already current")
+        return 0
+    if dry_run:
+        print(f"would rewrite {document.name}")
+        return 1
+    document.write_text(rendered, encoding="utf-8")
+    print(f"rewrote {document.name}")
+    return 0
+
+
+def _comments(runner: Runner, number: int) -> list[dict[str, object]]:
+    """Every comment on one issue, refusing a payload that is not a page list."""
+    pages = gh_payload(
+        runner, ["api", "--paginate", "--slurp", f"repos/{{owner}}/{{repo}}/issues/{number}/comments"]
+    )
+    if not isinstance(pages, list):
+        raise Refusal("the comment listing is not a page list; the remedy write cannot be trusted")
+    comments: list[dict[str, object]] = []
+    for page in pages:
+        if not isinstance(page, list):
+            raise Refusal("a comment page is not a list")
+        comments.extend(entry for entry in page if isinstance(entry, dict))
+    return comments
+
+
+def _marked(comments: Sequence[dict[str, object]]) -> tuple[int, str] | None:
+    """(id, body) of the one comment carrying the marker, if any."""
+    for entry in comments:
+        identifier, body = entry.get("id"), entry.get("body")
+        if isinstance(identifier, int) and isinstance(body, str) and REMEDY_MARKER in body:
+            return identifier, body
+    return None
+
+
+def _remedy_text(remedies: Sequence[str]) -> str | None:
+    """The comment body for the missing fields, or None when nothing is missing."""
+    if not remedies:
+        return None
+    return REMEDY_MARKER + "\n\n" + "\n".join(f"- {remedy}" for remedy in remedies)
+
+
+def _remedy_write(number: int, existing: tuple[int, str] | None, desired: str | None) -> list[str] | None:
+    """The one REST call the current state needs, or None when the comment is already right."""
+    if desired is None:
+        if existing is None:
+            return None
+        return ["api", "-X", "DELETE", f"repos/{{owner}}/{{repo}}/issues/comments/{existing[0]}"]
+    if existing is not None and existing[1] == desired:
+        return None
+    endpoint = (
+        f"repos/{{owner}}/{{repo}}/issues/comments/{existing[0]}"
+        if existing is not None
+        else f"repos/{{owner}}/{{repo}}/issues/{number}/comments"
+    )
+    return ["api", "-X", "PATCH" if existing is not None else "POST", endpoint, "-f", f"body={desired}"]
+
+
+def _remedy_comment(manifest: Manifest, dry_run: bool, runner: Runner, number: int) -> int:
+    """Upsert the one marker-keyed remedy comment on one issue; idempotent by body."""
+    payload = gh_payload(runner, ["api", f"repos/{{owner}}/{{repo}}/issues/{number}"])
+    number, title, body, _labels, is_open = _issue(payload)
+    if not is_open:
+        raise Refusal(f"issue #{number} is closed; the owner ruled no backfill of closed issues")
+    desired = _remedy_text(missing_fields(title=title, body=body, manifest=manifest))
+    argv = _remedy_write(number, _marked(_comments(runner, number)), desired)
+    if argv is None:
+        print(f"#{number} remedy: unchanged")
+        return 0
+    print(f"#{number} remedy: {'would ' if dry_run else ''}write {argv[2]} {argv[3]}")
+    if not dry_run:
+        gh_call(runner, argv)
+    return 1
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     """Exactly one mode, each with a dry run that writes nothing."""
     parser = argparse.ArgumentParser(prog="labels", description="Tag crawlutron issues from one manifest.")
-    mode = parser.add_mutually_exclusive_group(required=True)
+    mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--issue", type=int, metavar="N", help="tag one issue by number")
     mode.add_argument("--all", action="store_true", help="diff every issue against the vocabulary")
     mode.add_argument("--sync-repo", action="store_true", help="reconcile the repo's label objects")
+    mode.add_argument("--render", action="store_true", help="rewrite .github/labeler.yml from the manifest")
+    mode.add_argument("--remedy", type=int, metavar="N", help="upsert the remedy comment on one issue")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and write nothing")
     parser.add_argument("--yes", action="store_true", help="confirm the label deletions a sync would make")
     return parser.parse_args(argv)
 
 
-def _dispatch(args: argparse.Namespace, runner: Runner) -> int:
-    """Route one parsed invocation to its mode."""
+def _dispatch(args: argparse.Namespace, runner: Runner, document: Path) -> int:
+    """Route one parsed invocation to its mode; no mode at all is the render compare."""
     manifest = load_config()
+    bare = args.issue is None and args.remedy is None and not (args.all or args.sync_repo or args.render)
+    if args.render or bare:
+        return _render(manifest, args.dry_run, args.render, document)
+    if args.remedy is not None:
+        return _remedy_comment(manifest, args.dry_run, runner, args.remedy)
     if args.sync_repo:
         return _sync_repo(manifest, args.dry_run, runner, args.yes)
     if args.issue is not None:
         argv = ["api", f"repos/{{owner}}/{{repo}}/issues/{args.issue}"]
-        number, title, body, labels = _issue(gh_payload(runner, argv))
+        number, title, body, labels, is_open = _issue(gh_payload(runner, argv))
+        if not is_open:
+            raise Refusal(f"issue #{number} is closed; the owner ruled no backfill of closed issues")
         plan = plan_issue(number=number, title=title, body=body, labels=labels, manifest=manifest)
         _report_unknown(list(plan[3]))
         _report_remedies(missing_fields(title=title, body=body, manifest=manifest))
@@ -291,10 +403,12 @@ def _dispatch(args: argparse.Namespace, runner: Runner) -> int:
     return _census(manifest, args.dry_run, runner)
 
 
-def main(argv: Sequence[str] | None = None, runner: Runner | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None, runner: Runner | None = None, document: Path | None = None
+) -> int:
     """Run one invocation; a refusal or a `gh` failure is reported, never swallowed."""
     args = _parse_args(argv)
-    return guarded(lambda: _dispatch(args, runner or run_gh))
+    return guarded(lambda: _dispatch(args, runner or run_gh, document or DOC))
 
 
 if __name__ == "__main__":

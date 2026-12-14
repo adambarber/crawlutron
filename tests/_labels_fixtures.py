@@ -23,6 +23,8 @@ LABELS = {
     "severity:high": {"color": "e99695", "description": ""},
     "area:transport": {"color": "0075ca", "description": ""},
     "area:tests": {"color": "0075ca", "description": ""},
+    "area:api": {"color": "0075ca", "description": ""},
+    "area:storage": {"color": "0075ca", "description": ""},
     "autorelease: pending": {"color": "ededed", "description": ""},
     "milestone:M1 Security & isolation": {"color": "1D76DB", "description": ""},
     "dependencies": {"color": "0366d6", "description": ""},
@@ -41,7 +43,7 @@ def document(**overrides: object) -> dict[str, object]:
             "prefixes": ["autorelease:", "milestone:"],
         },
         "fields": {
-            "kind": {"prefix": "kind:", "synonyms": {}},
+            "kind": {"prefix": "kind:", "single": True, "synonyms": {}},
             "area": {"prefix": "area:", "synonyms": {}},
             "severity": {"prefix": "severity:", "single": True, "synonyms": {"moderate": "medium"}},
         },
@@ -103,6 +105,7 @@ class Stub:
     pages: object = None
     label_payload: object = None
     milestones: object = None
+    comments: list[dict[str, object]] = field(default_factory=list)
 
     @property
     def writes(self) -> list[list[str]]:
@@ -114,6 +117,11 @@ class Stub:
     def patches(self) -> list[list[str]]:
         """Every REST write the stub was asked to make."""
         return [argv for argv in self.calls if "PATCH" in argv]
+
+    @property
+    def rest_writes(self) -> list[list[str]]:
+        """Every REST call carrying a write verb, whatever resource it names."""
+        return [argv for argv in self.calls if argv[0] == "api" and {"POST", "PATCH", "DELETE"} & set(argv)]
 
     def _every_issue(self) -> list[object]:
         """Every issue entry the stub holds, whether through `pages` or `issues`."""
@@ -132,9 +140,12 @@ class Stub:
 
     def _answer_api(self, argv: Sequence[str]) -> str:
         """The REST payload for one `api` call, by the resource it names."""
+        endpoint = next((part for part in argv if part.startswith("repos/")), argv[1])
         if any("milestones" in part for part in argv):
             return json.dumps(self.milestones if self.milestones is not None else [])
-        tail = argv[1].rsplit("/", 1)[-1]
+        if endpoint.endswith("/comments") and "-X" not in argv:
+            return json.dumps([self.comments])
+        tail = endpoint.rsplit("/", 1)[-1]
         if tail.isdigit():
             return json.dumps(self._single(int(tail)))
         if self.pages is not None:
@@ -146,7 +157,7 @@ class Stub:
         if self.failures:
             raise GhError(self.failures.pop(0))
         if argv[0] == "api":
-            if "PATCH" in argv:
+            if {"POST", "PATCH", "DELETE"} & set(argv):
                 return "{}"
             return self._answer_api(argv)
         if self.label_payload is not None:

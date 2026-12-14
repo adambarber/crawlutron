@@ -96,9 +96,10 @@ def test_scorecard_runs_on_a_schedule_and_writes_findings() -> None:
 
 @decision("labels", Decision.ISSUE_TAGGING, jobs=("tag",))
 def test_issue_edits_tag_with_the_narrow_write_scope() -> None:
-    """An issue event or a manual dispatch tags one issue; no other scope may write.
+    """An issue event tags one issue and keeps the dispatch tagger; no other scope may write.
 
-    Kills a mutant that adds `pull-requests: write`: a tagger that can edit PRs reaches beyond its job.
+    Kills a mutant that adds `pull-requests: write`, runs the bulk tagger on an event,
+    or lets any step edit an issue's title or body - the retriggering loop.
     """
     item = workflow("labels")
     issues = item.on_["issues"]
@@ -110,18 +111,34 @@ def test_issue_edits_tag_with_the_narrow_write_scope() -> None:
     assert set(item.permissions) == {PermissionScope.ISSUES, PermissionScope.CONTENTS}
     assert item.permissions.get(PermissionScope.CONTENTS) == PermissionLevel.READ
     job = item.jobs["tag"]
-    assert len(job.steps) == 3, "a checkout, the provisioned uv, and one tagger run"
-    provision = job.steps[1]
-    pin = load_registry()["astral-sh/setup-uv"]
-    assert str(provision.uses) == f"astral-sh/setup-uv@{pin_sha(pin)}", (
-        "the tagger's uv comes from the one registry pin, never a hand-typed sha"
+    registry = load_registry()
+    labeler = next(step for step in job.steps if step.uses and "issue-labeler" in str(step.uses))
+    assert str(labeler.uses) == f"github/issue-labeler@{pin_sha(registry['github/issue-labeler'])}"
+    assert labeler.if_ == "${{ github.event_name == 'issues' && github.event.issue.state == 'open' }}", (
+        "the event path is the action's, and a closed issue is never backfilled"
     )
+    assert labeler.with_ == {
+        "configuration-path": ".github/labeler.yml",
+        "enable-versioned-regex": 0,
+        "include-title": 1,
+    }, "sync-labels stays at its default 0: the action never removes a hand-set label"
+    provision = next(step for step in job.steps if step.uses and "setup-uv" in str(step.uses))
+    assert str(provision.uses) == f"astral-sh/setup-uv@{pin_sha(registry['astral-sh/setup-uv'])}"
     tagger = job.step_named("Tag the issue")
+    assert tagger.if_ == "${{ github.event_name == 'workflow_dispatch' }}", "the bulk tagger is manual"
     assert job.steps.index(provision) < job.steps.index(tagger), "uv must be installed before it is run"
     assert (tagger.run or "").strip() == (
         "uv run --no-project --python 3.12 --with pyyaml==6.0.4 python -m scripts.labels "
         '--issue "$ISSUE_NUMBER"'
     ), "the image ships no python3-yaml, so the parser is provisioned from the pin in pyproject.toml"
+    remedy = job.step_named("Upsert the remedy comment")
+    assert remedy.if_ == "${{ github.event_name == 'issues' && github.event.issue.state == 'open' }}"
+    assert '--remedy "$ISSUE_NUMBER"' in (remedy.run or "")
+    for step in job.steps:
+        run = step.run or ""
+        assert "--title" not in run and "--body" not in run, (
+            f"{step.name or 'unnamed step'} edits an issue's title or body, retriggering this workflow"
+        )
 
 
 @decision("weekly", Decision.MUTATION_RETIRED, jobs=())
