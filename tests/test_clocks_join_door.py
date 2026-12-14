@@ -31,11 +31,12 @@ async def _explodes_when_released(release: asyncio.Event) -> None:
     raise RuntimeError("the target failed")
 
 
-async def _absorbs_the_cancel() -> None:
+async def _refuses_the_cancel() -> None:
     try:
         await asyncio.Event().wait()
     except asyncio.CancelledError:
-        return
+        # Re-park once: the door's cancel lands, and the target is still running when it looks.
+        await asyncio.Event().wait()
 
 
 def _process(limit: int) -> TaskScope:
@@ -81,10 +82,9 @@ async def test_the_join_door_names_a_target_that_outlives_its_release() -> None:
     """
     async with _process(1) as scope:
         forever = await scope.spawn(_never)
-        with pytest.raises(AssertionError, match="did not take the cancel"):
+        with pytest.raises(AssertionError, match="only stopped when the door cancelled it"):
             await bounded_join(asyncio.Event(), forever.task, guard=0.01)
         assert forever.task.done(), "a join that gave up must land its cancel before it raises"
-    assert forever.task.done()
 
 
 async def test_the_join_door_reraises_a_target_that_died_of_its_own_error() -> None:
@@ -109,12 +109,13 @@ async def test_the_join_door_reraises_a_target_that_failed_before_the_join() -> 
 
 
 async def test_the_join_door_still_fails_a_target_that_refuses_its_cancel() -> None:
-    """Mutant: `return` on the give-up path -> a target that absorbs its cancel reads as joined."""
+    """Mutant: drop `still` from the verdict's cause -> the live target raises InvalidStateError."""
     async with _process(1) as scope:
-        stubborn = await scope.spawn(_absorbs_the_cancel)
-        with pytest.raises(AssertionError, match="did not take the cancel"):
+        stubborn = await scope.spawn(_refuses_the_cancel)
+        with pytest.raises(AssertionError, match="is still running after the cancel"):
             await bounded_join(asyncio.Event(), stubborn.task, guard=0.01)
-        await await_until(stubborn.task.done, "the target that absorbed its cancel to finish")
+        await scope.stop(stubborn, GRACE)
+    assert stubborn.task.done(), "a target that re-parks once is stopped by the scope's second cancel"
 
 
 async def test_the_join_door_releases_before_it_returns_a_done_task() -> None:
