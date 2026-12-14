@@ -170,6 +170,9 @@ _CENSUS_WORDS = ("Fake", "Stub", "Spy", "Scripted", "Recording", "Dummy")
 #: about which runtime class a double is faithful to.
 _NON_COUNTERPART_ROOTS = frozenset({"abc", "builtins", "collections", "tests", "typing"})
 
+#: Double name -> the (home, source) pairs that declare it.
+HomeIndex = dict[str, list[tuple[pathlib.Path, str]]]
+
 
 def _import_bindings(tree: ast.Module) -> dict[str, str]:
     """Local name -> dotted origin for every absolute import in one module."""
@@ -301,9 +304,9 @@ def _declared(source: str, fake: str) -> frozenset[str]:
     return frozenset(declared)
 
 
-def _home_index() -> dict[str, list[tuple[pathlib.Path, str]]]:
+def _home_index() -> HomeIndex:
     """Every top-level class name declared under the tests package, with its homes."""
-    index: dict[str, list[tuple[pathlib.Path, str]]] = {}
+    index: HomeIndex = {}
     for path, text in discovered_files(TESTS_DIR, "*.py", include_content=True).items():
         for name in class_table(text):
             index.setdefault(name, []).append((path, text))
@@ -364,9 +367,7 @@ def _table_findings(census: dict[str, tuple[pathlib.Path, str]], governed: dict[
             yield f"forwarding row but not in the census: {name}"
 
 
-def _extra_findings(
-    index: dict[str, list[tuple[pathlib.Path, str]]], governed: dict[str, str]
-) -> Iterator[str]:
+def _extra_findings(index: HomeIndex, governed: dict[str, str]) -> Iterator[str]:
     """Declared extras whose double is not governed, or that the double does not carry."""
     for fake, extras in sorted(_DECLARED_EXTRAS.items()):
         if fake not in governed and fake not in _FORWARDING:
@@ -382,9 +383,7 @@ def _extra_findings(
                 yield f"{fake} declares {extra!r}, which it does not carry"
 
 
-def _forwarding_findings(
-    index: dict[str, list[tuple[pathlib.Path, str]]], governed: dict[str, str]
-) -> Iterator[str]:
+def _forwarding_findings(index: HomeIndex, governed: dict[str, str]) -> Iterator[str]:
     """Refuse-by-default for ``__getattr__`` doubles: a forwarding class needs a row.
 
     A row names the real class the double forwards to; the double's own members

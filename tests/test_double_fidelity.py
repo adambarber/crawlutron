@@ -27,6 +27,19 @@ def _planted_class(source: str, name: str) -> ast.ClassDef:
     raise AssertionError(f"{name} not found in planted source")
 
 
+def _forwarding_source(method: str, body: str) -> str:
+    """A double that forwards unknown attributes, plus one declared member."""
+    return (
+        "class Planted:\n"
+        "    def __init__(self, client):\n"
+        "        self._client = client\n"
+        f"    def {method}(self, *args):\n"
+        f"        {body}\n"
+        "    def __getattr__(self, name):\n"
+        "        return getattr(self._client, name)\n"
+    )
+
+
 def test_an_attribute_target_annotation_is_a_member() -> None:
     """Kills the mutant that drops the AnnAssign-with-attribute branch: a class
     body's ``self.url: str`` annotation declares exactly what ``url: str`` does."""
@@ -163,6 +176,28 @@ def _quiet_gate(
     monkeypatch.setattr(fidelity, "_census", lambda _doubles: doubles)
 
 
+def _governed_gate(
+    monkeypatch,
+    source: str,
+    *,
+    real: dict[str, str],
+    admitted: dict[str, str] | None = None,
+    declared: dict[str, dict[str, str]] | None = None,
+    forwarding: dict[str, str] | None = None,
+    index: dict[str, list[tuple[pathlib.Path, str]]] | None = None,
+) -> None:
+    """One planted double at its home, with the caller's classification tables."""
+    _quiet_gate(
+        monkeypatch,
+        index={"Planted": [(_PLANTED_HOME, source)]} if index is None else index,
+        doubles={"Planted": (_PLANTED_HOME, source)},
+        real=real,
+        admitted={} if admitted is None else admitted,
+        declared=declared,
+        forwarding=forwarding,
+    )
+
+
 def test_a_governed_double_with_two_homes_is_named(monkeypatch) -> None:
     """Kills the mutant that drops the uniqueness finding: a governed name
     declared twice is reported, never silently resolved to one of its homes."""
@@ -253,13 +288,7 @@ def test_a_double_inheriting_its_real_class_is_governed_by_derivation(monkeypatc
     """Kills the mutant that drops base derivation: a double subclassing a
     production class is governed with no roster row, so an invention is named."""
     source = "from pathlib import Path\n\nclass Planted(Path):\n    def frobnicate(self): ...\n"
-    _quiet_gate(
-        monkeypatch,
-        index={"Planted": [(_PLANTED_HOME, source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={},
-        admitted={},
-    )
+    _governed_gate(monkeypatch, source, real={})
     assert fidelity_findings() == ["Planted publishes 'frobnicate', which pathlib.Path does not declare"]
 
 
@@ -267,13 +296,7 @@ def test_an_exempt_double_inheriting_a_real_class_is_named(monkeypatch) -> None:
     """Kills the mutant that exempts a subclass from the census: admitted is for
     class-less doubles, so inheriting a real one must be governed instead."""
     source = "from pathlib import Path\n\nclass Planted(Path):\n    pass\n"
-    _quiet_gate(
-        monkeypatch,
-        index={},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={},
-        admitted={"Planted": "x"},
-    )
+    _governed_gate(monkeypatch, source, index={}, real={}, admitted={"Planted": "x"})
     assert fidelity_findings() == ["Planted is exempt but inherits pathlib.Path; govern it"]
 
 
@@ -281,10 +304,10 @@ def test_a_declared_extra_for_an_ungoverned_double_is_named(monkeypatch) -> None
     """Kills the mutant that validates only the extras' names: a row for a double
     nothing governs is unreachable documentation."""
     source = "class Planted:\n    foo = 1\n"
-    _quiet_gate(
+    _governed_gate(
         monkeypatch,
+        source,
         index={},
-        doubles={"Planted": (_PLANTED_HOME, source)},
         real={},
         admitted={"Planted": "x"},
         declared={"Planted": {"foo": "why"}},
@@ -296,13 +319,8 @@ def test_a_declared_extra_the_double_does_not_carry_is_named(monkeypatch) -> Non
     """Kills the mutant that trusts the extras table: a stale row (ScriptedPage's
     old ``closed``) must red instead of silently excusing nothing."""
     source = "class Planted:\n    pass\n"
-    _quiet_gate(
-        monkeypatch,
-        index={"Planted": [(_PLANTED_HOME, source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={"Planted": "pathlib.Path"},
-        admitted={},
-        declared={"Planted": {"ghost": "why"}},
+    _governed_gate(
+        monkeypatch, source, real={"Planted": "pathlib.Path"}, declared={"Planted": {"ghost": "why"}}
     )
     assert fidelity_findings() == ["Planted declares 'ghost', which it does not carry"]
 
@@ -311,12 +329,11 @@ def test_a_declared_extra_needs_exactly_one_home(monkeypatch) -> None:
     """Kills the mutant that indexes a declared extra's fake ambiguously: two
     homes means the row cannot know which class it documents."""
     source = "class Planted:\n    pass\n"
-    _quiet_gate(
+    _governed_gate(
         monkeypatch,
-        index={"Planted": [("a.py", source), ("b.py", source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
+        source,
+        index={"Planted": [(pathlib.Path("a.py"), source), (pathlib.Path("b.py"), source)]},
         real={"Planted": "pathlib.Path"},
-        admitted={},
         declared={"Planted": {"foo": "why"}},
     )
     assert fidelity_findings() == [
@@ -329,13 +346,7 @@ def test_a_name_classified_twice_is_named(monkeypatch) -> None:
     """Kills the mutant that assumes the tables are disjoint (P3e): a name in two
     tables is one classification too many."""
     source = "class Planted:\n    pass\n"
-    _quiet_gate(
-        monkeypatch,
-        index={"Planted": [(_PLANTED_HOME, source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={"Planted": "pathlib.Path"},
-        admitted={"Planted": "x"},
-    )
+    _governed_gate(monkeypatch, source, real={"Planted": "pathlib.Path"}, admitted={"Planted": "x"})
     assert fidelity_findings() == ["Planted is classified twice: governed and admitted"]
 
 
@@ -343,13 +354,7 @@ def test_the_governed_roster_is_pinned(monkeypatch) -> None:
     """Kills the mutant that drops the roster ceiling: a hand-pinned row is a
     reviewed decision, so the table can shrink but never grow unnoticed."""
     source = "class Planted:\n    pass\n"
-    _quiet_gate(
-        monkeypatch,
-        index={"Planted": [(_PLANTED_HOME, source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={"Planted": "pathlib.Path"},
-        admitted={},
-    )
+    _governed_gate(monkeypatch, source, real={"Planted": "pathlib.Path"})
     monkeypatch.setattr(fidelity, "_DOUBLE_REAL_CEILING", 0)
     assert fidelity_findings() == ["governed roster holds 1, pinned at 0"]
 
@@ -386,13 +391,7 @@ def test_a_getattr_double_without_a_forwarding_row_is_named(monkeypatch) -> None
     must name the real class it forwards to, or the gate cannot tell a
     faithful delegation from an invention."""
     source = "class Planted:\n    def __getattr__(self, name):\n        return getattr(object(), name)\n"
-    _quiet_gate(
-        monkeypatch,
-        index={"Planted": [(_PLANTED_HOME, source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={"Planted": "pathlib.Path"},
-        admitted={},
-    )
+    _governed_gate(monkeypatch, source, real={"Planted": "pathlib.Path"})
     assert fidelity_findings() == [
         "Planted forwards unknown attributes but no _FORWARDING row names its target"
     ]
@@ -401,22 +400,9 @@ def test_a_getattr_double_without_a_forwarding_row_is_named(monkeypatch) -> None
 def test_a_forwarding_row_resolves_through_the_real_class(monkeypatch) -> None:
     """Kills the mutant that reads a forwarding double's own AST only: the
     adapter's stream is a real AsyncClient member, so with the row it is quiet."""
-    source = (
-        "class Planted:\n"
-        "    def __init__(self, client):\n"
-        "        self._client = client\n"
-        "    def stream(self, *args):\n"
-        "        return self._client.stream(*args)\n"
-        "    def __getattr__(self, name):\n"
-        "        return getattr(self._client, name)\n"
-    )
-    _quiet_gate(
-        monkeypatch,
-        index={"Planted": [(_PLANTED_HOME, source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={"Planted": "pathlib.Path"},
-        admitted={},
-        forwarding={"Planted": "httpx.AsyncClient"},
+    source = _forwarding_source("stream", "return self._client.stream(*args)")
+    _governed_gate(
+        monkeypatch, source, real={"Planted": "pathlib.Path"}, forwarding={"Planted": "httpx.AsyncClient"}
     )
     assert fidelity_findings() == []
 
@@ -425,22 +411,9 @@ def test_a_forwarding_row_whose_own_members_are_not_on_the_target_is_named(monke
     """Kills the mutant that trusts a forwarding row: an adapter declaring a
     member its forwarding target lacks is still an invention, named against the
     row's target rather than the census base."""
-    source = (
-        "class Planted:\n"
-        "    def __init__(self, client):\n"
-        "        self._client = client\n"
-        "    def frobnicate(self):\n"
-        "        return None\n"
-        "    def __getattr__(self, name):\n"
-        "        return getattr(self._client, name)\n"
-    )
-    _quiet_gate(
-        monkeypatch,
-        index={"Planted": [(_PLANTED_HOME, source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={"Planted": "pathlib.Path"},
-        admitted={},
-        forwarding={"Planted": "httpx.AsyncClient"},
+    source = _forwarding_source("frobnicate", "return None")
+    _governed_gate(
+        monkeypatch, source, real={"Planted": "pathlib.Path"}, forwarding={"Planted": "httpx.AsyncClient"}
     )
     assert fidelity_findings() == ["Planted publishes 'frobnicate', which httpx.AsyncClient does not declare"]
 
@@ -463,13 +436,8 @@ def test_the_forwarding_table_is_pinned(monkeypatch) -> None:
     """Kills the mutant that drops the forwarding ceiling: helpers are a closed
     set too, so a new row is a deliberate ratchet edit."""
     source = "class Planted:\n    pass\n"
-    _quiet_gate(
-        monkeypatch,
-        index={"Planted": [(_PLANTED_HOME, source)]},
-        doubles={"Planted": (_PLANTED_HOME, source)},
-        real={"Planted": "pathlib.Path"},
-        admitted={},
-        forwarding={"Planted": "httpx.AsyncClient"},
+    _governed_gate(
+        monkeypatch, source, real={"Planted": "pathlib.Path"}, forwarding={"Planted": "httpx.AsyncClient"}
     )
     monkeypatch.setattr(fidelity, "_FORWARDING_CEILING", 0)
     assert fidelity_findings() == ["forwarding table holds 1, pinned at 0"]
