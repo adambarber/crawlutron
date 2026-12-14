@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, TypeVar
@@ -274,11 +273,11 @@ class DomainScheduler:
         Non-finite values are ignored and finite ones clamped to the politeness
         ceiling, so a hostile robots.txt cannot install an unbounded per-domain floor.
         """
-        if seconds and seconds > 0 and math.isfinite(seconds):
-            clamped = min(float(seconds), MAX_COOLDOWN_WAIT)
-            # Monotonic on the shared record: a lower floor never replaces a learned one.
-            record = self._politeness.shared(domain)
-            record.min_delay = max(record.min_delay, clamped)
+        record = self._politeness.shared(domain)
+        raised = record.clamped_floor(seconds)
+        if raised > record.min_delay:
+            record.min_delay = raised
+            record.floor_stamp = self._clock()
 
     def purge_expired(self) -> None:
         """Drop every record whose fields are all inert; liveness is per-field
@@ -287,12 +286,11 @@ class DomainScheduler:
         now = self._clock()
         window = self._circuit_cooldown_max
         ttl = _STRATEGY_PIN_TTL_SECONDS
-        dropped = {
-            domain
+        self._domain_state = {
+            domain: state
             for domain, state in self._domain_state.items()
-            if not state.live(now=now, window=window, pin_ttl=ttl)
+            if state.live(now=now, window=window, pin_ttl=ttl)
         }
-        self._domain_state = {d: s for d, s in self._domain_state.items() if d not in dropped}
         self._politeness.purge(now=now, window=window)
 
     async def run(

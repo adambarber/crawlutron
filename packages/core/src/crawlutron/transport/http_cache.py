@@ -38,6 +38,7 @@ from crawlutron.transport.http_response import (
 )
 from crawlutron.transport.request_profile import cookie_namespace_for
 from crawlutron.vocabulary.taxonomy import status_for_classification
+from safe_url.normalized_url import NormalizedUrl
 
 __all__ = [
     "not_modified_result",
@@ -111,6 +112,12 @@ async def revalidate_content_cache(ctx: HttpStrategyContext) -> None:
     if cached is None:
         return
     cached_headers = cached["headers"]
+    try:
+        # Re-admit under THIS caller's policy before the replay trusts the text: an
+        # entry no longer admitted is absent for this caller, never a raise later.
+        NormalizedUrl(cached["final_url"], policy=ctx.host_policy)
+    except ValueError:
+        return
     if ctx.max_content_length and not _stored_body_fits_cap(cached, ctx.max_content_length):
         # A body above THIS caller's cap is unusable: the uncached path refuses
         # it, so the entry is absent for this caller rather than served anyway.

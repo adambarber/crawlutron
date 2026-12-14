@@ -1269,6 +1269,7 @@ graph LR
     transport_http_cache --> transport_http_response
     transport_http_cache --> transport_request_profile
     transport_http_cache --> vocabulary_taxonomy
+    transport_http_cache --> normalized_url
     transport_http_classify --> admission_render_options
     transport_http_classify --> extraction_classify
     transport_http_classify --> models_classification_evidence

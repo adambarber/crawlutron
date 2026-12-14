@@ -54,6 +54,13 @@ PIN_INVALIDATING_CLASSIFICATIONS = frozenset(
 )
 
 
+def _invalidates_pin(result: EngineCrawlResult) -> bool:
+    """A capacity failure, or a pin naming a renderer this config does not have."""
+    if result.classification in PIN_INVALIDATING_CLASSIFICATIONS:
+        return True
+    return result.error == "browser_worker_unavailable"
+
+
 @dataclass(frozen=True)
 class _ChainContext:
     original_url: str
@@ -353,12 +360,7 @@ async def _walk_ladder(
             return replace(result, attempted_strategies=tuple(run.state.attempts))
         # A pin-invalidating failure means the pinned strategy is no longer
         # viable: unpin and re-climb from the base instead of a failure loop.
-        if (
-            start > 0
-            and context.scheduler is not None
-            and not fell_back
-            and result.classification in PIN_INVALIDATING_CLASSIFICATIONS
-        ):
+        if start > 0 and context.scheduler is not None and not fell_back and _invalidates_pin(result):
             context.scheduler.clear_pinned_strategy(context.domain)
             fell_back = True
             index = 0

@@ -7,6 +7,7 @@ discipline for oversized bodies is its own seam, so it gets its own module.
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 import pytest
 
@@ -103,22 +104,35 @@ async def test_a_refusal_never_evicts_the_stored_entry(tmp_path):
     assert again.status == "success", again.status
 
 
-async def test_a_malformed_envelope_is_a_miss_not_a_raise(tmp_path, monkeypatch):
-    """A stored payload missing any envelope field re-fetches; the guard refuses it.
+async def test_a_corrupt_stored_value_is_a_miss_not_a_raise(tmp_path):
+    """A stored value that is not an envelope re-fetches; admission refuses it.
 
-    Killer mutant: reading ``cached["body_b64"]`` unguarded -- the replay raises.
+    Killer mutant: dropping the admission's shape checks -- the replay reads a field
+    of the corrupt value and raises instead of a miss.
     """
-    cache = ContentCache(tmp_path)
-
-    async def malformed(key: str) -> dict[str, object]:
-        return {"headers": {"content-type": "text/html"}}
-
-    monkeypatch.setattr(cache, "aget", malformed)
-
     fetches = {"n": 0}
-    result = await run_http_strategy(_URL, _policy(65536), _CountingFetcher(fetches), content_cache=cache)
+    planted = _StoredValue(tmp_path, {"headers": {"content-type": "text/html"}})
 
-    assert fetches["n"] == 1, "a malformed entry was treated as a hit or the crawl never ran"
+    result = await _crawl(planted, fetches, 65536)
+
+    assert planted.asked is not None, "the replay never consulted the cache"
+    assert fetches["n"] == 1, "a malformed entry was served instead of re-fetched"
+    assert result.status == "success", result.status
+
+
+async def test_a_stored_entry_that_cannot_be_readmitted_is_a_miss(tmp_path):
+    """An entry whose final URL no longer admits re-fetches, never raises mid-replay.
+
+    Killer mutant: dropping the re-admission at the cache boundary -- the replay's
+    ``NormalizedUrl`` raise escapes the crawl and the row reds on a failed status.
+    """
+    fetches = {"n": 0}
+    planted = _StoredValue(tmp_path, {**_ENVELOPE, "final_url": ""})
+
+    result = await _crawl(planted, fetches, 65536)
+
+    assert planted.asked is not None, "the replay never consulted the cache"
+    assert fetches["n"] == 1, "an unreadable entry was replayed instead of re-fetched"
     assert result.status == "success", result.status
 
 
@@ -129,6 +143,19 @@ _ENVELOPE: dict[str, JsonValue] = {
     "final_url": _URL,
     "elapsed_ms": 3,
 }
+
+
+class _StoredValue(ContentCache):
+    """A cache holding one planted value: the replay's read edge, without a disk write."""
+
+    def __init__(self, directory: Path, value: JsonValue) -> None:
+        super().__init__(directory)
+        self._planted = value
+        self.asked: str | None = None
+
+    async def aget(self, key: str) -> JsonValue | None:
+        self.asked = key
+        return self._planted
 
 
 def _without(field: str) -> dict[str, JsonValue]:

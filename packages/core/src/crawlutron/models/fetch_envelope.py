@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
+import string
 from typing import TypedDict, TypeGuard
 
 from crawlutron.models.json_value import JsonValue
@@ -27,13 +26,17 @@ def _is_count(value: JsonValue) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _decodes_cleanly(body_b64: str) -> bool:
-    """Whether the body is the writer's canonical base64, so the replay cannot raise."""
-    try:
-        base64.b64decode(body_b64, validate=True)
-    except binascii.Error:
+_B64_ALPHABET = frozenset(string.ascii_letters + string.digits + "+/")
+
+
+def _is_canonical_base64(encoded: str) -> bool:
+    """The writer's own encoding, checked structurally so no body is decoded here."""
+    if len(encoded) % 4:
         return False
-    return True
+    core = encoded.rstrip("=")
+    if len(encoded) - len(core) > 2:
+        return False
+    return all(char in _B64_ALPHABET for char in core)
 
 
 def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
@@ -50,7 +53,7 @@ def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
     raw_headers = value.get("headers")
     if not (isinstance(body_b64, str) and isinstance(final_url, str) and _is_count(status_code)):
         return None
-    if not _decodes_cleanly(body_b64):
+    if not _is_canonical_base64(body_b64):
         return None
     if not isinstance(raw_headers, dict):
         return None

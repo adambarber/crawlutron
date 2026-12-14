@@ -46,11 +46,17 @@ class DomainState:
     so an in-flight reservation or a half-climbed ladder survives a purge.
     """
 
-    def __init__(self, domain: str, registry: PolitenessRegistry | None = None) -> None:
+    def __init__(
+        self,
+        domain: str,
+        registry: PolitenessRegistry | None = None,
+        *,
+        detached: DomainPoliteness | None = None,
+    ) -> None:
         self._domain = domain
-        # None = detached: an observation snapshot owns its own shared copy.
+        # None = detached: an observation snapshot mints its own record below.
         self._registry = registry
-        self._own = DomainPoliteness()
+        self._own = detached if detached is not None else DomainPoliteness()
         self.ema: float | None = None
         self.last_seen: float | None = None
         self.pin: tuple[str, float] | None = None
@@ -83,28 +89,9 @@ class DomainState:
         self.politeness.cooldown_until = value
 
     @property
-    def circuit_open_until(self) -> float | None:
-        return self.politeness.circuit_open_until
-
-    @circuit_open_until.setter
-    def circuit_open_until(self, value: float | None) -> None:
-        self.politeness.circuit_open_until = value
-
-    @property
     def failures(self) -> int:
+        """The host's charged failure count: read for observability, never written."""
         return self.politeness.failures
-
-    @failures.setter
-    def failures(self, value: int) -> None:
-        self.politeness.failures = value
-
-    @property
-    def trips(self) -> int:
-        return self.politeness.trips
-
-    @trips.setter
-    def trips(self, value: int) -> None:
-        self.politeness.trips = value
 
     @property
     def min_delay(self) -> float:
@@ -132,9 +119,7 @@ class DomainState:
 
         The gate is a semaphore, not data -- sharing keeps occupancy truthful;
         the bucket is copied too, so a snapshot never drains the real bucket."""
-        snapshot = DomainState(self._domain)
-        shared = self.politeness.observation_copy()
-        snapshot._own = shared
+        snapshot = DomainState(self._domain, detached=self.politeness.observation_copy())
         snapshot.ema = self.ema
         snapshot.last_seen = self.last_seen
         snapshot.pin = self.pin

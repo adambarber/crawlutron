@@ -6,6 +6,8 @@ whichever crawl touched it first; every stamp arrives as a caller's ``now``.
 
 from __future__ import annotations
 
+import math
+
 from crawlutron.runtime import process_state
 from crawlutron.transport.scheduler_pacing import MAX_COOLDOWN_WAIT
 
@@ -29,9 +31,16 @@ class DomainPoliteness:
         self.trips = 0
         # The clock of the last charge: a record's recollection expires with it.
         self.last_stamp: float | None = None
-        # Robots Crawl-delay floor: never time-elapsed, bounded by the politeness
-        # ceiling at the setter, purged only with the whole shared record.
+        # Robots Crawl-delay floor: bounded by the politeness ceiling at the setter
+        # and stamped when learned, so a stale floor does not bind a host forever.
         self.min_delay = 0.0
+        self.floor_stamp: float | None = None
+
+    def clamped_floor(self, seconds: float) -> float:
+        """The floor ``seconds`` may install: monotonic, ceiling-bounded, junk refused."""
+        if not seconds or seconds <= 0 or not math.isfinite(seconds):
+            return self.min_delay
+        return max(self.min_delay, min(float(seconds), MAX_COOLDOWN_WAIT))
 
     def charge_failure(self, *, now: float, threshold: int, base: float, cooldown_max: float) -> None:
         """Count one failure; open the breaker past ``threshold`` with an
@@ -81,15 +90,16 @@ class DomainPoliteness:
         return self.failures > 0 and self.last_stamp is not None and now - self.last_stamp <= window
 
     def live(self, *, now: float, window: float) -> bool:
-        """True while the record must be kept: a floor stands until it is re-learned.
-
-        An untripped failure count expires with ``window``, so a host that recovered
-        leaves nothing behind; the robots floor is the only claim with no clock.
+        """True while the record must be kept: a pending window, or a floor learned
+        inside ``window``. An untripped failure count expires with ``window`` too,
+        so a host that recovered leaves nothing behind.
         """
-        return self.min_delay > 0 or self.pending(now=now, window=window)
+        if self.min_delay > 0 and self.floor_stamp is not None:
+            return now - self.floor_stamp <= window
+        return self.pending(now=now, window=window)
 
-    def copy(self) -> DomainPoliteness:
-        """A detached record with the same scalars: an observation, never a handle."""
+    def observation_copy(self) -> DomainPoliteness:
+        """A detached record with the same scalars, the bounded floor included."""
         snapshot = DomainPoliteness()
         snapshot.next_fire = self.next_fire
         snapshot.cooldown_until = self.cooldown_until
@@ -97,12 +107,8 @@ class DomainPoliteness:
         snapshot.failures = self.failures
         snapshot.trips = self.trips
         snapshot.last_stamp = self.last_stamp
-        return snapshot
-
-    def observation_copy(self) -> DomainPoliteness:
-        """A detached record with the same scalars, the bounded floor included."""
-        snapshot = self.copy()
         snapshot.min_delay = min(max(self.min_delay, 0.0), MAX_COOLDOWN_WAIT)
+        snapshot.floor_stamp = self.floor_stamp
         return snapshot
 
 
@@ -127,8 +133,8 @@ class PolitenessRegistry:
     def purge(self, *, now: float, window: float) -> None:
         """Drop every record that owes this host nothing at ``now``.
 
-        A purge by one crawl can never wipe a floor another crawl obeys: a standing
-        floor IS liveness, and every read resolves through :meth:`shared`.
+        The caller owns the horizon and the clock; a purge by one crawl can never
+        wipe a floor another crawl still obeys inside that window.
         """
         self._domains = {
             domain: record for domain, record in self._domains.items() if record.live(now=now, window=window)

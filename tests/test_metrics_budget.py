@@ -43,7 +43,7 @@ BLOCK_LENGTH = 40
 _BUDGETS = {
     "abc size": 0,
     # LOWERED 358 -> 357 (#383); 355 -> 348 (#419); 348 -> 345 (#314); 345 -> 346 (#1131);
-    # 346 -> 345 (#1131); 343 (#2142: build_envelope left ContentCache for internals).
+    # 346 -> 345 (#1131); 343 (#2142 envelope builder split); 342 (#2257 politeness record).
     "largest class": 342,
 }
 

@@ -108,15 +108,33 @@ def test_a_recovered_hosts_failure_recollection_expires():
 
 
 def test_a_learned_floor_survives_another_crawls_purge():
-    """The shared floor has no clock: a purge by any crawl must keep it, and only it.
+    """A floor learned inside the recollection window outlives any crawl's purge.
 
-    Killer mutant: dropping ``min_delay > 0`` from ``DomainPoliteness.live`` -- the
+    Killer mutant: dropping the floor arm from ``DomainPoliteness.live`` -- the
     floored record is purged as inert and the floor is lost.
     """
     registry = PolitenessRegistry()
-    registry.shared("keep.test").min_delay = 5.0
+    keep = registry.shared("keep.test")
+    keep.min_delay = 5.0
+    keep.floor_stamp = 100.0
     registry.shared("idle.test")
 
-    registry.purge(now=10.0, window=600.0)
+    registry.purge(now=100.0 + 599.0, window=600.0)
 
     assert registry.domains() == ("keep.test",), registry.domains()
+
+
+def test_a_stale_floor_stops_binding_the_host():
+    """A floor learned before the window is stale: robots rules change, so it expires.
+
+    Killer mutant: the floor arm ignoring ``floor_stamp`` (``min_delay > 0`` alone) --
+    a 300 s Crawl-delay would then bind every later crawl for the process lifetime.
+    """
+    registry = PolitenessRegistry()
+    learned = registry.shared("stale.test")
+    learned.min_delay = 300.0
+    learned.floor_stamp = 100.0
+
+    registry.purge(now=100.0 + 601.0, window=600.0)
+
+    assert registry.domains() == (), registry.domains()
