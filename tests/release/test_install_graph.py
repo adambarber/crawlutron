@@ -7,16 +7,46 @@ import subprocess
 
 import pytest
 
+from tests._workflow_documents import jobs, workflow_document
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import discovered_files
 from tests.release._fake_run import FakeRun
+from tests.release._install_graph_doubles import NOT_FOUND, result_of, sequenced_run
 from tests.release._script_loader import load_script
 from tests.release._test_base import _make_script_runner
 from utils.paths import member_import_names, uv_workspace_members
 
-SCRIPT = REPO_ROOT / "scripts" / "release" / "install_graph.py"
-SOURCE = SCRIPT.read_text()
+WORKFLOWS = REPO_ROOT / ".github/workflows"
 _run_script = _make_script_runner("install_graph.py")
+
+#: #2123: the job concluded "never resolved" at 21:50:20Z and the artifact appeared
+#: at 22:02:56Z, so a wait starting at the give-up instant must outlast this gap.
+INCIDENT_RECOVERY_SECONDS = 756
+#: #2123: the earliest member publish was 21:38:36Z, the job's first attempt never
+#: earlier than 21:45:30Z (29 sleeps before 21:50:20Z), so 22:02:56Z - 21:45:30Z.
+INCIDENT_FIRST_ATTEMPT_SECONDS = 1046
+#: pip-runtime reserve inside the job timeout — UNMEASURED: 300s over the 75 pip
+#: invocations the full failure path makes (~4s each), asserted by the band row.
+_PIP_RUNTIME_RESERVE_SECONDS = 300
+
+
+def _install_graph_workflows() -> tuple[str, ...]:
+    """Every tracked workflow declaring an install-graph job, derived from the tree."""
+    found: list[str] = []
+    for path in discovered_files(WORKFLOWS, "*.yml"):
+        if "install-graph" in jobs(workflow_document(path)):
+            found.append(path.name)
+    assert found, "no tracked workflow declares an install-graph job"
+    return tuple(sorted(found))
+
+
+def _install_graph_timeout(document: dict[object, object], workflow: str) -> int:
+    """The install-graph job's timeout, refused by name when the job or the value is missing."""
+    job = jobs(document).get("install-graph")
+    assert isinstance(job, dict), f"{workflow} declares no install-graph job"
+    timeout_minutes = job.get("timeout-minutes")
+    assert isinstance(timeout_minutes, int), f"{workflow}'s install-graph job declares no timeout-minutes"
+    return timeout_minutes
 
 
 def _stand_up_workspace(root: pathlib.Path, *import_names: str) -> pathlib.Path:
@@ -72,25 +102,113 @@ class TestInstallGraph:
         assert result.returncode == 2
         assert "NAME environment variable is required" in result.stderr
 
-    def test_venv_creation_failure_is_exit_2(self) -> None:
-        """Venv creation failure → exit 2."""
-        assert "venv" in SOURCE
-        assert "returncode != 0" in SOURCE
+    def test_venv_creation_failure_is_exit_2(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A venv that cannot be created exits 2 and reports why, as behaviour.
 
-    def test_retry_logic_30_attempts_10s(self) -> None:
-        """Retry logic: 30 attempts × 10s bound."""
-        assert "range(1, 31)" in SOURCE
-        assert "sleep" in SOURCE
-        assert "10" in SOURCE
+        Mutant killed: a creation failure falling through to the install exits 3 on the
+        install report instead of 2, and this row reads only the exit code and message.
+        """
+        module = load_script("install_graph")
+        run, commands = sequenced_run(result_of(1, "no ensurepip available"))
+        monkeypatch.setattr(module, "_run", run)
 
-    def test_pip_check_run(self) -> None:
-        """pip check is run after install."""
-        assert "pip check" in SOURCE
+        with pytest.raises(SystemExit) as exit_code:
+            module._create_venv(tmp_path / "probe")
 
-    def test_no_rm_rf_subprocess(self) -> None:
-        """No rm -rf subprocess call (uses shutil.rmtree)."""
-        assert "shutil.rmtree" in SOURCE
-        assert '["rm", "-rf"' not in SOURCE
+        assert exit_code.value.code == 2
+        assert "Venv creation failed: no ensurepip available" in capsys.readouterr().err
+        assert commands == [[module.sys.executable, "-m", "venv", str(tmp_path / "probe")]]
+
+    def test_the_propagation_budget_covers_the_incident_that_motivated_it(self) -> None:
+        """The declared sleeps must outlast #2123's 756s gap and the 1046s first-attempt span.
+
+        Mutant killed: DEP_WAIT_PROBES=2, DEP_WAIT_SLEEP_SECONDS=1, INSTALL_ATTEMPTS=1 — each
+        shrinks a bound this row reads, and no constant is constrained on one side only.
+        """
+        module = load_script("install_graph")
+        window_sleeps = (module.INSTALL_ATTEMPTS - 1) * module.ATTEMPT_SLEEP_SECONDS
+        wait_sleeps = (module.DEP_WAIT_PROBES - 1) * module.DEP_WAIT_SLEEP_SECONDS
+
+        assert wait_sleeps + window_sleeps > INCIDENT_RECOVERY_SECONDS
+        assert window_sleeps * 2 + wait_sleeps >= INCIDENT_FIRST_ATTEMPT_SECONDS
+
+    def test_the_window_reads_the_constants_not_inline_literals(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A patched budget changes the argv; an inlined 30/10 would ignore it.
+
+        Mutant killed: reverting the window to ``range(1, 31)`` with a literal "10" sleep.
+        """
+        module = load_script("install_graph")
+        monkeypatch.setattr(module, "INSTALL_ATTEMPTS", 3)
+        monkeypatch.setattr(module, "ATTEMPT_SLEEP_SECONDS", 7)
+        run, commands = sequenced_run(*([result_of(1, NOT_FOUND)] * 3))
+        monkeypatch.setattr(module, "_run", run)
+
+        module._install_window("pip", "crawlutron", "0.6.2")
+
+        installs = [command for command in commands if "install" in command]
+        sleeps = [command for command in commands if command[:2] == ["sleep", "7"]]
+        assert len(installs) == 3
+        assert len(sleeps) == 2
+
+    def test_a_pip_check_failure_exits_4_with_a_single_line_report(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """pip check runs, and a mismatch exits 4 with the report on one line.
+
+        Mutant killed: printing raw stderr keeps the newline GitHub truncates at.
+        """
+        module = load_script("install_graph")
+        run, commands = sequenced_run(result_of(1, "req-a broken\nreq-b broken"))
+        monkeypatch.setattr(module, "_run", run)
+
+        with pytest.raises(SystemExit) as exit_code:
+            module._pip_check("pip")
+
+        assert exit_code.value.code == 4
+        assert commands == [["pip", "check"]]
+        assert capsys.readouterr().err.strip() == "pip check failed: req-a broken | req-b broken"
+
+    def test_the_probe_venv_is_removed_even_when_the_install_fails(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+    ) -> None:
+        """main() removes the venv it created, on the failure path too.
+
+        Mutant killed: a main() without the finally leaves the probe venv on the runner.
+        """
+        module = load_script("install_graph")
+        probe_dir = tmp_path / "crawlutron-probe-left-behind"
+        probe_dir.mkdir()
+        (probe_dir / "bin").mkdir()
+        monkeypatch.setattr(module, "_validate_env", lambda: ("crawlutron", "0.6.2"))
+        monkeypatch.setattr(module.tempfile, "mkdtemp", lambda **_: str(probe_dir))
+        monkeypatch.setattr(module, "_create_venv", lambda _: ("pip", "python"))
+
+        def refuse(*_args, **_kwargs):
+            raise SystemExit(3)
+
+        monkeypatch.setattr(module, "_install_with_retry", refuse)
+
+        with pytest.raises(SystemExit):
+            module.main()
+
+        assert not probe_dir.exists()
+
+    @pytest.mark.parametrize("workflow", _install_graph_workflows())
+    def test_the_job_timeout_exceeds_the_script_sleep_budget(self, workflow: str) -> None:
+        """Both twins must outlast the declared sleeps plus an UNMEASURED pip-runtime reserve.
+
+        Mutant killed: DEP_WAIT_SLEEP_SECONDS raised past either job's timeout reds the comparison.
+        """
+        module = load_script("install_graph")
+        timeout_minutes = _install_graph_timeout(workflow_document(WORKFLOWS / workflow), workflow)
+        sleeps = (module.INSTALL_ATTEMPTS - 1) * module.ATTEMPT_SLEEP_SECONDS * 2 + (
+            module.DEP_WAIT_PROBES - 1
+        ) * module.DEP_WAIT_SLEEP_SECONDS
+        assert sleeps + _PIP_RUNTIME_RESERVE_SECONDS < timeout_minutes * 60
 
 
 class TestImportMembersDerivation:

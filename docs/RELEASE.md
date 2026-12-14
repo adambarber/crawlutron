@@ -70,7 +70,7 @@ tag at the same commit can never publish the root, and vice versa.
 | `publish-build` | builds the selected package's distribution | one matrix job over the selected component |
 | `publish` | one package (sdist + wheel) to **PyPI** | asserts the built wheel's `Version` equals the tag, then `twine check --strict`; `skip-existing` resumes a partial upload |
 | `validate-all` | nothing | validates the **full** released set before any upload; always runs when `selected` is non-empty |
-| `install-graph` | nothing | installs the just-published `name==version` from the index and runs `pip check` |
+| `install-graph` | nothing | installs the just-published `name==version` from the index and runs `pip check`; a missing-distribution report names the unfetched spec and waits for the index to offer it before one final window, so a slow member publish no longer exhausts a fixed budget |
 | `image` | the `runtime` image to **GHCR** | only when the event-selected component is the root (`crawlutron`); runs the image before pushing, asserting the baked root distribution via `version('crawlutron')` equals the tag, and renders one page in the bundled browser |
 | `sbom` | a CycloneDX SBOM attached to the selected package's release | built from the frozen lock |
 | `release-artifacts` | attaches the selected package's distributions and checksums | one matrix job over the selected component |

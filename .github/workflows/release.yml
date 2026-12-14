@@ -183,7 +183,9 @@ jobs:
     needs: [released, publish]
     if: ${{ needs.released.outputs.selected != '[]' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Covers the sleeps declared in scripts/release/install_graph.py plus an unmeasured
+    # pip-runtime reserve; the band row in tests/release/test_install_graph.py asserts it.
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:

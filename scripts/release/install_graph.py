@@ -1,17 +1,33 @@
 """Install-graph probe + retry for released packages.
 
-This replaces the `install-graph` job from release.yml.
+A not-found report names the requirement pip could not resolve; that is the
+propagation shape this probe distinguishes from a genuinely broken artifact.
 """
 
 from __future__ import annotations
 
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 from scripts.release._common import _require_env, _run
 from utils.paths import REPO_ROOT, member_import_names
+
+#: One install window: this many attempts, sleeping between them.
+INSTALL_ATTEMPTS = 30
+#: Seconds between install attempts inside one window.
+ATTEMPT_SLEEP_SECONDS = 10
+#: How many times the wait re-probes a missing spec after a full window fails.
+#: The band row in tests/release/test_install_graph.py recomputes recovery from these.
+DEP_WAIT_PROBES = 14
+#: Seconds between the wait's re-probes of a missing spec.
+DEP_WAIT_SLEEP_SECONDS = 60
+
+_NOT_FOUND = re.compile(r"ERROR: No matching distribution found for (.+)")
+_ALSO_NOT_FOUND = re.compile(r"ERROR: Could not find a version that satisfies the requirement (.+?) \(from")
 
 
 def _validate_env() -> tuple[str, str]:
@@ -37,29 +53,126 @@ def _create_venv(probe_dir: Path) -> tuple[str, str]:
     return pip, python
 
 
-def _install_with_retry(pip: str, name: str, version: str) -> None:
-    installed = False
-    for attempt in range(1, 31):
-        result = _run(
-            [pip, "install", "--quiet", "--no-cache-dir", f"{name}=={version}"],
+def _pip_requirement_specs(stderr: str) -> tuple[str, ...]:
+    """The deduplicated requirement specs pip reported as having no matching distribution."""
+    specs: list[str] = []
+    for line in stderr.splitlines():
+        match = _NOT_FOUND.match(line) or _ALSO_NOT_FOUND.match(line)
+        if match:
+            spec = match.group(1).strip()
+            if spec not in specs:
+                specs.append(spec)
+    return tuple(specs)
+
+
+def _one_line(text: str) -> str:
+    """pip's multi-line stderr flattened: a GitHub annotation ends at the first newline."""
+    return " | ".join(line.strip() for line in text.strip().splitlines() if line.strip())
+
+
+def _install_window(pip: str, name: str, version: str) -> subprocess.CompletedProcess[str]:
+    """Run one install window; every attempt retries, the last one returns its report."""
+    install = [pip, "install", "--quiet", "--no-cache-dir", f"{name}=={version}"]
+    result = _run(install, capture=True)
+    for _ in range(INSTALL_ATTEMPTS - 1):
+        if result.returncode == 0:
+            return result
+        _run(["sleep", str(ATTEMPT_SLEEP_SECONDS)], capture=True)
+        result = _run(install, capture=True)
+    return result
+
+
+def _wait_for_specs(pip: str, specs: tuple[str, ...]) -> tuple[bool, str]:
+    """Re-probe the named specs until the index offers them.
+
+    Returns (propagating, stderr). A not-found report is "not published yet", so the
+    probe waits; two identical reports of any other shape mean the bytes are broken.
+    """
+    downloads = Path(tempfile.mkdtemp(prefix="crawlutron-probe-"))
+    try:
+        return _probe_until_offered(pip, specs, downloads)
+    finally:
+        shutil.rmtree(downloads, ignore_errors=True)
+
+
+def _probe_until_offered(pip: str, specs: tuple[str, ...], downloads: Path) -> tuple[bool, str]:
+    """The probe loop, with one scratch directory the caller removes afterwards."""
+    stderr = ""
+    previous = ""
+    for attempt in range(DEP_WAIT_PROBES):
+        if attempt:
+            _run(["sleep", str(DEP_WAIT_SLEEP_SECONDS)], capture=True)
+        probe = _run(
+            [pip, "download", "--no-deps", "--no-cache-dir", "-d", str(downloads), *specs],
             capture=True,
         )
-        if result.returncode == 0:
-            installed = True
-            break
-        if attempt == 30:
-            print(f"::error::{name}=={version} never resolved from the published index", file=sys.stderr)
-            sys.exit(3)
-        _run(["sleep", "10"], capture=True)
+        if probe.returncode == 0:
+            print(
+                f"::notice::the index began offering {', '.join(specs)} "
+                f"after {attempt + 1} probe(s); retrying the install"
+            )
+            return True, ""
+        stderr = probe.stderr
+        if _pip_requirement_specs(stderr):
+            previous = ""
+            continue
+        if _one_line(stderr) == previous:
+            return False, stderr
+        previous = _one_line(stderr)
+    return bool(_pip_requirement_specs(stderr)), stderr
 
-    if not installed:
+
+def _fail_propagating(name: str, version: str, specs: tuple[str, ...]) -> None:
+    print(
+        f"::error::{name}=={version} not resolvable yet: the index never offered "
+        f"{', '.join(specs)} within the propagation wait",
+        file=sys.stderr,
+    )
+    sys.exit(3)
+
+
+def _install_with_retry(pip: str, name: str, version: str) -> None:
+    result = _install_window(pip, name, version)
+    if result.returncode == 0:
+        return
+
+    specs = _pip_requirement_specs(result.stderr)
+    if not specs:
+        print(
+            f"::error::{name}=={version} failed {INSTALL_ATTEMPTS} install attempts "
+            f"with no missing-distribution report; not a propagation delay: "
+            f"{_one_line(result.stderr)}",
+            file=sys.stderr,
+        )
         sys.exit(3)
+
+    propagating, probe_stderr = _wait_for_specs(pip, specs)
+    if not propagating:
+        print(
+            f"::error::{name}=={version} every probe for {', '.join(specs)} failed "
+            f"with no not-found report; not a propagation delay: {_one_line(probe_stderr)}",
+            file=sys.stderr,
+        )
+        sys.exit(3)
+
+    final = _install_window(pip, name, version)
+    if final.returncode == 0:
+        return
+    still_missing = _pip_requirement_specs(final.stderr)
+    if still_missing:
+        _fail_propagating(name, version, still_missing)
+    print(
+        f"::error::{name}=={version} the index offered {', '.join(specs)} "
+        f"but the install still failed; not a propagation delay: {_one_line(final.stderr)}",
+        file=sys.stderr,
+    )
+    sys.exit(3)
 
 
 def _pip_check(pip: str) -> None:
     pip_check = _run([pip, "check"], capture=True)
     if pip_check.returncode != 0:
-        print(f"pip check failed: {pip_check.stderr}", file=sys.stderr)
+        print(f"pip check failed: {_one_line(pip_check.stderr)}", file=sys.stderr)
         sys.exit(4)
 
 
@@ -79,12 +192,15 @@ def main() -> int:
     name, version = _validate_env()
     probe_dir = Path(tempfile.mkdtemp(prefix="crawlutron-probe-"))
 
-    pip, python = _create_venv(probe_dir)
-    _install_with_retry(pip, name, version)
-    _pip_check(pip)
+    try:
+        pip, python = _create_venv(probe_dir)
+        _install_with_retry(pip, name, version)
+        _pip_check(pip)
 
-    if name == "crawlutron":
-        _import_members(python)
+        if name == "crawlutron":
+            _import_members(python)
+    finally:
+        shutil.rmtree(probe_dir, ignore_errors=True)
 
     print(f"Package {name}=={version} installed and verified")
     return 0

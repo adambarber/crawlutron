@@ -99,17 +99,18 @@ Exit codes: 0 success; 2 env error; 3 checksum failure; 4 upload failure.
 Semantic validation: when no wheel/tar.gz exists, the upload step fails (no silent empty release).
 RELEASE_TAG rule: `TAG` is derived from the released entry's tag; empty is not valid here.
 
-### Install-graph probe + retry (release.yml:194-231)
+### Install-graph probe + retry (release.yml:181-211)
 
 Name: scripts.release.install_graph
 argv: python3 -m scripts.release.install_graph (no positional args)
 Env contract:
 - `NAME`: package name from the released entry.
 - `VERSION`: package version from the released entry.
-- Creates a clean venv (`python -m venv /tmp/probe`), then retries `pip install --quiet --no-cache-dir "${NAME}==${VERSION}"` up to 30 attempts, sleeping 10s between attempts (index propagation delay tolerance).
-- Runs `pip check`; if `NAME == "crawlutron"`, additionally imports `crawlutron`, `crawlutron_extract`, `crawlutron_mcp`, `crawlutron_rest.main`, `crawlutron_sdk`, `safe_url`.
-Exit codes: 0 success (installs, pip check passes, optional import probe passes); 2 env error; 3 resolution failure after 30 attempts; 4 import or pip-check failure.
-Semantic validation: 30 attempts × 10s bounds the wait; never hangs indefinitely waiting for index propagation.
+- Creates a clean venv (`python -m venv /tmp/probe`), then retries `pip install --quiet --no-cache-dir "${NAME}==${VERSION}"` `INSTALL_ATTEMPTS` times, sleeping `ATTEMPT_SLEEP_SECONDS` between attempts (index propagation delay tolerance).
+- A failure that reports no missing distribution exits 3 immediately; a missing-distribution report names the unfetched specs, and the probe re-asks pip to resolve exactly those (`pip download --no-deps`, into a private scratch directory it removes on the way out) `DEP_WAIT_PROBES` times, `DEP_WAIT_SLEEP_SECONDS` apart, then runs one more full install window. Those two constants are declared in `scripts/release/install_graph.py`; the band row in `tests/release/test_install_graph.py` pins the recovery they must achieve at both ends: past the 756s `crawlutron-mcp-sdk 0.7.0` took to appear after the job gave up (#2123), and past the 1046s the incident needed from its first attempt, while still fitting the job's own `timeout-minutes`. No arithmetic is restated here, because the constants carry it. A probe that keeps reporting not-found is a propagation delay; two identical non-not-found reports mean the artifact is broken and exit 3 at once, while a single blip (a reset connection, a TLS failure) is retried because the index is known to be flaky inside that window; a final window that fails for any other reason also exits 3 as broken, never as never-offered.
+- Runs `pip check`; if `NAME == "crawlutron"`, additionally imports the derived member packages.
+Exit codes: 0 success (installs, pip check passes, optional import probe passes); 2 env error; 3 resolution failure (no missing-distribution report, a broken artifact the probe reported twice, or the wait exhausted); 4 import or pip-check failure.
+Semantic validation: the classification distinguishes "the index does not offer this yet" (wait, then retry) from "the index lists broken bytes" (fail with the named report); the job timeout covers the declared sleeps with a pip-runtime reserve, and the declared sleeps must outlast the ticket's own measured gap at BOTH ends of the band.
 RELEASE_TAG rule: `NAME`/`VERSION` come from the released entry; empty tag is not valid here (the probe targets a concrete published version).
 
 ## scripts/coverage_reports.py
