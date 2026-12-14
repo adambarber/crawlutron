@@ -6,10 +6,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 from types import MappingProxyType
-from typing import Annotated, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
-from pydantic import AfterValidator, BaseModel, ConfigDict
+from pydantic import BaseModel
 
+from tests._admission_policy import STRICT, AdmissionPolicy, Reason, TargetLike
 from tests.workflows._admission import admit_or_none as _admit_or_none
 from tests.workflows._names import JobId, StepName, WorkflowStem
 
@@ -31,8 +32,6 @@ class WorkflowLike(Protocol):
     stem: str
 
 
-STRICT = ConfigDict(extra="forbid", frozen=True)
-
 _REFUSALS = frozenset(
     {
         "missing_ceiling",
@@ -43,15 +42,6 @@ _REFUSALS = frozenset(
         "invalid_waivers",
     }
 )
-
-
-def _reason(value: str) -> str:
-    if not value.strip() or len(value) > 160:
-        raise ValueError("blank_reason")
-    return value.strip()
-
-
-Reason = Annotated[str, AfterValidator(_reason)]
 
 
 @dataclass(frozen=True)
@@ -218,49 +208,30 @@ def waived_continue_on_error(workflow: str, job: str, step: str | None) -> bool:
     )
 
 
-class Policy:
+class Policy(AdmissionPolicy[Waiver]):
     """An admitted waiver surface: every exemption names a live target and every
     rule has a ceiling. No public constructor path skips admission."""
 
-    __slots__ = ("_ceilings", "_waivers")
+    __slots__ = ()
 
-    def __init__(
-        self,
-        waivers: tuple[Waiver, ...],
-        jobs: Sequence[JobLike],
-        workflows: Sequence[WorkflowLike],
-        *,
-        ceilings: Mapping[RuleId, int] = CEILINGS,
-    ) -> None:
-        try:
-            self._admit(waivers, jobs, workflows, ceilings)
-        except ValueError as error:
-            raise ValueError(_refusal_literal(str(error))) from error
-        self._waivers = tuple(waivers)
-        self._ceilings = MappingProxyType(dict(ceilings))
+    RULE_IDS = tuple(RuleId)
+    REFUSALS = _REFUSALS
 
-    @staticmethod
-    def _admit(
-        waivers: tuple[Waiver, ...],
-        jobs: Sequence[JobLike],
-        workflows: Sequence[WorkflowLike],
-        ceilings: Mapping[RuleId, int],
-    ) -> None:
-        if not workflows:
-            raise ValueError("empty_tree")
-        if set(ceilings) != set(RuleId):
-            raise ValueError("missing_ceiling")
-        for waiver in waivers:
-            job = next(
-                (item for item in jobs if item.workflow == waiver.workflow and item.key == waiver.job), None
-            )
-            if job is None:
-                raise ValueError("stale_job")
-            if waiver.step is not None and not any(step.name == waiver.step for step in job.steps):
-                raise ValueError("stale_step")
-        for rule in RuleId:
-            if sum(item.rule is rule for item in waivers) != ceilings[rule]:
-                raise ValueError("ceiling_drift")
+    def _stale(self, waiver: Waiver, targets: Sequence[TargetLike]) -> str | None:
+        """The refusal for a waiver naming no live job, or a step its job lacks."""
+        job = next(
+            (
+                item
+                for item in targets
+                if isinstance(item, JobLike) and item.workflow == waiver.workflow and item.key == waiver.job
+            ),
+            None,
+        )
+        if job is None:
+            return "stale_job"
+        if waiver.step is not None and not any(step.name == waiver.step for step in job.steps):
+            return "stale_step"
+        return None
 
     @classmethod
     def create(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Policy:
@@ -270,35 +241,25 @@ class Policy:
             raise ValueError("empty_tree")
         jobs = tuple(item for item in raw_jobs if isinstance(item, JobLike))
         workflows = tuple(item for item in raw_workflows if isinstance(item, WorkflowLike))
-        if len(jobs) != len(raw_jobs) or len(workflows) != len(raw_workflows):
+        if len(jobs) != len(raw_jobs) or len(workflows) != len(raw_workflows) or not workflows:
             raise ValueError("empty_tree")
         ceilings = context.get("ceilings", CEILINGS)
-        if not isinstance(raw, tuple) or not all(isinstance(item, Waiver) for item in raw):
-            raise ValueError("invalid_waivers")
         if not isinstance(ceilings, Mapping) or set(ceilings) != set(RuleId):
             raise ValueError("missing_ceiling")
-        return cls(raw, jobs, workflows, ceilings=ceilings)
+        if not isinstance(raw, tuple) or not all(isinstance(item, Waiver) for item in raw):
+            raise ValueError("invalid_waivers")
+        return cls(raw, jobs, ceilings=ceilings)
 
     @classmethod
     def admit_or_none(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Policy | None:
         return _admit_or_none(lambda value: cls.create(value, context=context), raw)
 
     def is_waived(self, workflow: str, job: str, step: str | None, rule: RuleId) -> bool:
+        """Whether an admitted waiver names this workflow job step for ``rule``."""
         return any(
             item.rule is rule and item.workflow == workflow and item.job == job and item.step == step
-            for item in self._waivers
+            for item in self.waivers
         )
-
-    def count(self, rule: RuleId) -> int:
-        return sum(item.rule is rule for item in self._waivers)
-
-    @property
-    def waivers(self) -> tuple[Waiver, ...]:
-        return self._waivers
-
-    @property
-    def ceilings(self) -> Mapping[RuleId, int]:
-        return self._ceilings
 
     @classmethod
     def __get_pydantic_core_schema__(cls, _source_type, handler):
@@ -313,9 +274,5 @@ class Policy:
         return core_schema.no_info_plain_validator_function(_validate)
 
 
-def _refusal_literal(reason: str) -> str:
-    return reason if reason in _REFUSALS else "ceiling_drift"
-
-
 def refusal_literals() -> frozenset[str]:
-    return frozenset(_REFUSALS)
+    return Policy.REFUSALS
