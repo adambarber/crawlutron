@@ -24,8 +24,10 @@ if TYPE_CHECKING:
     from crawlutron.storage.job_store import JobStore
 
 
-#: Every accumulator door that deserializes rows; a pending poll may touch none.
-_LOAD_DOORS = ("read_results", "read_visited", "read_frontier")
+#: Derived from the declaring class: a new deserializing door cannot slip past the guard.
+_LOAD_DOORS = tuple(
+    sorted(name for name in vars(JobAccumulators) if name.startswith("read_") and not name.startswith("_"))
+)
 
 
 @pytest.fixture
@@ -77,12 +79,16 @@ async def test_a_pending_poll_never_deserializes_the_accumulators(store, monkeyp
     assert calls == [], "a pending poll deserialized the accumulators before the status check"
 
 
-async def test_a_completed_poll_still_answers_from_the_job_rows(store):
+async def test_a_completed_poll_still_answers_from_the_job_rows(store, monkeypatch):
     """The terminal path keeps its durable copy: the save's results, not a cache."""
     await _single_shot(store, [_page(7)])
     await store.aset_status("job-1", JobStatus.COMPLETED, expected=JobStatus.PENDING)
+    calls: list[str] = []
+    _record_loads(monkeypatch, calls)
 
     assert await stored_response_payload("job-1", store, None) == _page(7)
+    assert "read_results" in calls, "the recorder never fired, so the pending row proves nothing"
+    assert set(calls) == set(_LOAD_DOORS)
 
 
 async def test_a_poll_of_a_tombstoned_job_answers_nothing(store):
