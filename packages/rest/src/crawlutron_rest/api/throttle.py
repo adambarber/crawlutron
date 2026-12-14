@@ -15,8 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from fastapi.responses import JSONResponse
-
 from crawlutron.service.errors import KeyVerifyThrottled
 from crawlutron.service.meter_ledger import MeterLedger, register_shared_meter
 from crawlutron.storage.coordination_store import atwin
@@ -24,6 +22,7 @@ from crawlutron.storage.coordination_throttle_store import CoordinationThrottleS
 from crawlutron.transport.freshness import default_clock
 from crawlutron_rest.api.client_identity import metered_peer
 from crawlutron_rest.api.credentials import is_operator, presented_key
+from crawlutron_rest.api.throttle_refusal import refuse
 from crawlutron_rest.api.throttle_store_ownership import admit_bound, drop_bound
 
 __all__ = [
@@ -459,7 +458,7 @@ async def throttle_anonymous_surfaces(request, call_next):
     try:
         await shared_throttle().acheck_anon(metered_peer(request))
     except Throttled as t:
-        return _refuse(path, t)
+        return refuse(t, metered=path in METERED_EXACT)
     return await call_next(request)
 
 
@@ -482,19 +481,3 @@ async def _verified(request) -> bool:
     if store is None:
         return False
     return await store.akey_body_proven(presented_key(request) or "")
-
-
-def _refuse(path: str, t: Throttled) -> JSONResponse:
-    from crawlutron_mcp.constants import THROTTLED
-    from crawlutron_mcp.protocol import error_response
-    from crawlutron_rest.api.exceptions import error_envelope
-
-    if path in METERED_EXACT:
-        content: object = error_response(None, THROTTLED, t.refusal_message)
-    else:
-        content = error_envelope(t.refusal_code, t.refusal_message)
-    return JSONResponse(
-        status_code=t.refusal_status,
-        headers={"Retry-After": str(int(t.refusal_window_seconds))},
-        content=content,
-    )

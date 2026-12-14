@@ -43,11 +43,20 @@ def _scripted(monkeypatch: pytest.MonkeyPatch, script: str) -> io.StringIO:
     return out
 
 
+#: The per-request ``_meta`` every request after the handshake carries (MCP 2026-07-28).
+_CEREMONY: dict[str, JsonValue] = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientCapabilities": {},
+}
+
+
 async def test_the_loop_answers_every_non_empty_line_and_skips_blanks(monkeypatch) -> None:
     """One response per non-empty line: a valid call, a broken body, and EOF."""
     script = (
         '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", '
-        '"params": {"name": "list_jobs", "arguments": {}}}\n'
+        '"params": {"name": "list_jobs", "arguments": {}, "_meta": {'
+        '"io.modelcontextprotocol/protocolVersion": "2026-07-28", '
+        '"io.modelcontextprotocol/clientCapabilities": {}}}}\n'
         "\n"
         "   \n"
         '{"jsonrpc": "2.0", "id": 2, \n'
@@ -79,7 +88,10 @@ async def test_the_loop_refuses_an_unparseable_body(monkeypatch) -> None:
     [
         ({"jsonrpc": "2.0", "id": True, "method": "tools/list"}, INVALID_REQUEST),
         ({"jsonrpc": "2.0", "id": 3.5, "method": "tools/list"}, INVALID_REQUEST),
-        ({"jsonrpc": "2.0", "id": 4, "method": "resources/list"}, METHOD_NOT_FOUND),
+        (
+            {"jsonrpc": "2.0", "id": 4, "method": "resources/list", "params": {"_meta": _CEREMONY}},
+            METHOD_NOT_FOUND,
+        ),
         ({"jsonrpc": "2.0", "id": None, "method": "tools/list"}, INVALID_REQUEST),
     ],
 )

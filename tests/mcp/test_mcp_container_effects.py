@@ -146,7 +146,7 @@ async def test_slow_render_holds_quota_slot_for_same_caller(tmp_path, monkeypatc
         )
         assert crawl_result["isError"] is True, crawl_result
         assert crawl_result["content"][0]["text"] == QUOTA_EXCEEDED_MESSAGE, crawl_result
-        assert crawl_result["structuredContent"]["code"] == "quota_exceeded", crawl_result
+        assert "structuredContent" not in crawl_result, crawl_result
 
         # Different caller: not blocked by the slow render's held slot.
         fast_result = await asyncio.wait_for(
@@ -186,7 +186,7 @@ async def test_same_key_concurrent_crawls_do_not_both_run(tmp_path, monkeypatch)
         second_result = await asyncio.wait_for(second, timeout=5)
         assert second_result["isError"] is True, second_result
         assert second_result["content"][0]["text"] == QUOTA_EXCEEDED_MESSAGE, second_result
-        assert second_result["structuredContent"]["code"] == "quota_exceeded", second_result
+        assert "structuredContent" not in second_result, second_result
 
         released.set()
         first_result = await asyncio.wait_for(first, timeout=5)
@@ -229,5 +229,5 @@ async def test_same_key_concurrent_mcp_searches_do_not_both_run(tmp_path, monkey
         first_result, second_result = await asyncio.gather(_first(), _second())
         assert second_result["isError"] is True, second_result
         assert second_result["content"][0]["text"] == QUOTA_EXCEEDED_MESSAGE, second_result
-        assert second_result["structuredContent"]["code"] == "quota_exceeded", second_result
+        assert "structuredContent" not in second_result, second_result
         assert first_result["isError"] is False, first_result

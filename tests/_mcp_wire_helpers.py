@@ -23,7 +23,7 @@ def _body(
         "jsonrpc": "2.0",
         "id": request_id,
         "method": method,
-        "params": params or {"_meta": {**_META}},
+        "params": {"_meta": {**_META}} if params is None else params,
     }
 
 
@@ -94,3 +94,82 @@ def _member(payload: dict[str, JsonValue], key: str) -> dict[str, JsonValue]:
     value = payload[key]
     assert isinstance(value, dict), (key, value)
     return value
+
+
+def _error_code(payload: dict[str, JsonValue]) -> int:
+    """The numeric code of an error envelope, checked so the read stays honest."""
+    error = payload["error"]
+    assert isinstance(error, dict), payload
+    code = error["code"]
+    assert isinstance(code, int) and not isinstance(code, bool), payload
+    return code
+
+
+def _result_of(payload: JsonValue) -> dict[str, JsonValue]:
+    """The result object of an answered request; an error envelope fails the read."""
+    assert isinstance(payload, dict), payload
+    assert "error" not in payload, f"the request was refused: {payload}"
+    result = payload["result"]
+    assert isinstance(result, dict), result
+    return result
+
+
+async def _library_door(
+    method: str, params: dict[str, JsonValue], *, name: str = "", settings=None
+) -> tuple[int, JsonValue]:
+    """Post one request at the library's dispatch, in process, with this revision's headers."""
+    from crawlutron_mcp.server import handle_mcp_request
+
+    body: dict[str, JsonValue] = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    return await handle_mcp_request(
+        body,
+        protocol_version_header=_PROTOCOL_VERSION,
+        method_header=method,
+        name_header=name,
+        settings=settings,
+        shutdown_event=None,
+    )
+
+
+class _RecordingTransport:
+    """The stdio relay's seam: records what reached the tool layer, answers empty."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, JsonValue]]] = []
+
+    async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        """Record one relayed tool call and answer with an empty, successful result."""
+        self.calls.append((name, arguments))
+        return {"content": [], "isError": False, "structuredContent": {}}
+
+
+async def _stdio_exchange(
+    monkeypatch, messages: list[dict[str, JsonValue]]
+) -> tuple[list[dict[str, JsonValue]], _RecordingTransport]:
+    """Drive the stdio loop with newline-framed JSON-RPC; return its answers and the relay."""
+    import io
+    import json
+    import sys
+    from typing import cast
+
+    from crawlutron_mcp_app.server import serve
+
+    out = io.StringIO()
+    script = "".join(f"{json.dumps(message)}\n" for message in messages)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(script))
+    monkeypatch.setattr(sys, "stdout", out)
+    transport = _RecordingTransport()
+    assert await serve(transport) == 0
+    responses = [json.loads(line) for line in out.getvalue().splitlines()]
+    return [cast("dict[str, JsonValue]", response) for response in responses], transport
+
+
+def _meta(version: str | None = _PROTOCOL_VERSION) -> dict[str, JsonValue]:
+    """The ``_meta`` block, optionally naming another protocol version."""
+    meta: dict[str, JsonValue] = {
+        "io.modelcontextprotocol/clientInfo": {"name": "test-client", "version": "1.0"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    if version is not None:
+        meta["io.modelcontextprotocol/protocolVersion"] = version
+    return meta

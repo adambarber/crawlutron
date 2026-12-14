@@ -15,6 +15,8 @@ from crawlutron_mcp.constants import (
     META_CLIENT_CAPABILITIES,
     META_PROTOCOL_VERSION,
     META_SERVER_INFO,
+    SUPPORTED_PROTOCOL_VERSIONS,
+    UNSUPPORTED_PROTOCOL_VERSION,
 )
 
 
@@ -137,20 +139,43 @@ def decode_header_value(value: str) -> str:
     return value
 
 
-def object_params(body: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
-    """A request's params as an object; None means present but not an object."""
-    raw = body.get("params")
+def _object_member(holder: dict[str, JsonValue], key: str) -> dict[str, JsonValue] | None:
+    """A JSON-RPC member as an object: omitted or null is {}, a non-object is None (refuse)."""
+    raw = holder.get(key)
     if raw is None:
         return {}
     return raw if isinstance(raw, dict) else None
 
 
+def object_params(body: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
+    """A request's params as an object; omitted or null is {}, a non-object is None (refuse)."""
+    return _object_member(body, "params")
+
+
 def tool_arguments(params: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
     """A call's arguments: omitted or null is {}, and a non-object is None (refuse)."""
-    arguments = params.get("arguments")
-    if arguments is None:
-        return {}
-    return arguments if isinstance(arguments, dict) else None
+    return _object_member(params, "arguments")
+
+
+def require_supported_meta(params: dict[str, JsonValue], request_id: int | str) -> None:
+    """Reject a request lacking ``_meta``, or naming a protocol version this server lacks.
+
+    The stdio door has no transport header to compare against, so it asks both questions
+    here; the HTTP door answers the version from its header (#2238).
+    """
+    validate_meta(params, request_id)
+    meta = params.get("_meta")
+    declared = meta.get(META_PROTOCOL_VERSION) if isinstance(meta, dict) else None
+    if declared not in SUPPORTED_PROTOCOL_VERSIONS:
+        raise ProtocolValidationError(
+            400,
+            error_response(
+                request_id,
+                UNSUPPORTED_PROTOCOL_VERSION,
+                "Unsupported protocol version in _meta",
+                data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS)},
+            ),
+        )
 
 
 __all__ = [
@@ -159,6 +184,7 @@ __all__ = [
     "error_response",
     "object_params",
     "ping_response",
+    "require_supported_meta",
     "result_response",
     "server_info",
     "tool_arguments",

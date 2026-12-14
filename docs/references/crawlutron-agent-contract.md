@@ -325,10 +325,11 @@ results and **does not crawl** them — pipe result URLs into `POST /v1/crawl`.
 `POST /mcp` exposes the crawler's four primitives as MCP tools over the
 **2026-07-28** protocol (streamable HTTP). The endpoint answers the
 `initialize`/`ping` handshake every MCP client opens with but keeps **no
-sessions**: every request carries its protocol version and client capabilities
-in `_meta`, and the transport requires
-`MCP-Protocol-Version`, `Mcp-Method`, and (for `tools/call`) `Mcp-Name`
-headers that MUST match the body.
+sessions**: every request after the handshake carries its protocol version and
+client capabilities in `_meta`, and the transport requires
+`MCP-Protocol-Version`, `Mcp-Method`, and (for `tools/call`) `Mcp-Name` headers
+that MUST match the body. `initialize` is exempt: it is the request that
+negotiates the version, so it carries neither requirement.
 
 - `initialize` / `ping` — the handshake: the negotiated protocol version (the
   client's when this server speaks it, else this server's latest), capabilities,

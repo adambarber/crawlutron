@@ -31,6 +31,8 @@ class MachineCode(StrEnum):
     UNKNOWN_TOOL = "unknown_tool"
     UNKNOWN_METHOD = "unknown_method"
     HEADER_MISMATCH = "header_mismatch"
+    INVALID_API_KEY = "invalid_api_key"
+    THROTTLED = "throttled"
 
 
 def error_envelope(code: str, message: str, details: JsonValue | None = None) -> ErrorEnvelope:

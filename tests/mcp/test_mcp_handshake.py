@@ -6,17 +6,21 @@ scripted stdin, the library's streamable-HTTP dispatch in process.
 
 from __future__ import annotations
 
-import io
-import json
-import sys
 from typing import cast
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron_mcp import constants
 from crawlutron_mcp.constants import MCP_PROTOCOL_VERSION, MCP_SERVER_NAME
 from crawlutron_mcp.server import call_tool, handle_mcp_request
-from crawlutron_mcp_app.server import serve
-from tests._mcp_wire_helpers import _META, _PROTOCOL_VERSION, _body
+from tests._mcp_wire_helpers import (
+    _META,
+    _PROTOCOL_VERSION,
+    _body,
+    _error_code,
+    _library_door,
+    _result_of,
+    _stdio_exchange,
+)
 
 #: The five JSON-RPC standard members (-32700..-32600); -32604 and its neighbours are not members.
 _STANDARD_MEMBERS = frozenset({-32700, -32600, -32601, -32602, -32603})
@@ -24,20 +28,12 @@ _STANDARD_MEMBERS = frozenset({-32700, -32600, -32601, -32602, -32603})
 #: The MCP spec's reserved sub-range, both ends inclusive (-32099..-32020).
 _MCP_BAND = range(-32099, -32019)
 
-#: JSON-RPC's implementation-defined share of the same band (-32019..-32000).
-_IMPLEMENTATION_BAND = range(-32019, -31999)
+#: JSON-RPC's implementation-defined share (-32019..-32000), discouraged here; an
+#: application refusal belongs below it, in the -31999..-31000 range.
+_APPLICATION_BAND = range(-31999, -30999)
 
 #: The MCP members this server's own transport contract implements.
 _MCP_MEMBERS = frozenset({-32020, -32022})
-
-
-def _error_code(payload: dict[str, JsonValue]) -> int:
-    """The numeric code of an error envelope, checked so the read stays honest."""
-    error = payload["error"]
-    assert isinstance(error, dict), payload
-    code = error["code"]
-    assert isinstance(code, int) and not isinstance(code, bool), payload
-    return code
 
 
 def _undefined_code(value: int) -> bool:
@@ -46,60 +42,12 @@ def _undefined_code(value: int) -> bool:
         return False
     if value in _MCP_BAND:
         return value not in _MCP_MEMBERS
-    return value not in _IMPLEMENTATION_BAND
-
-
-class _RecordingTransport:
-    """The stdio relay's seam: records what reached the tool layer, answers empty."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, JsonValue]]] = []
-
-    async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        """Record one relayed tool call and answer with an empty, successful result."""
-        self.calls.append((name, arguments))
-        return {"content": [], "isError": False, "structuredContent": {}}
-
-
-async def _stdio_exchange(
-    monkeypatch, messages: list[dict[str, JsonValue]]
-) -> tuple[list[dict[str, JsonValue]], _RecordingTransport]:
-    """Drive the stdio loop with newline-framed JSON-RPC; return its answers and the relay."""
-    out = io.StringIO()
-    script = "".join(f"{json.dumps(message)}\n" for message in messages)
-    monkeypatch.setattr(sys, "stdin", io.StringIO(script))
-    monkeypatch.setattr(sys, "stdout", out)
-    transport = _RecordingTransport()
-    assert await serve(transport) == 0
-    responses = [json.loads(line) for line in out.getvalue().splitlines()]
-    return [cast("dict[str, JsonValue]", response) for response in responses], transport
-
-
-async def _library(method: str, params: dict[str, JsonValue], *, name: str = "") -> tuple[int, JsonValue]:
-    """Post one request at the library's dispatch, in process, with its headers."""
-    body: dict[str, JsonValue] = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    return await handle_mcp_request(
-        body,
-        protocol_version_header=_PROTOCOL_VERSION,
-        method_header=method,
-        name_header=name,
-        settings=None,
-        shutdown_event=None,
-    )
+    return value not in _APPLICATION_BAND
 
 
 def _params(**members: JsonValue) -> dict[str, JsonValue]:
     """The handshake members plus the ``_meta`` block this revision requires."""
     return {**members, "_meta": {**_META}}
-
-
-def _result(payload: JsonValue) -> dict[str, JsonValue]:
-    """The result object of an answered request, checked so member reads stay honest."""
-    assert isinstance(payload, dict), payload
-    assert "error" not in payload, f"the request was refused: {payload}"
-    result = payload["result"]
-    assert isinstance(result, dict), result
-    return result
 
 
 def _assert_greeting(result: dict[str, JsonValue], version: str) -> None:
@@ -119,7 +67,7 @@ async def test_the_stdio_greeting_negotiates_the_version_and_names_the_server(mo
     request = _body("initialize", params=_params(protocolVersion=_PROTOCOL_VERSION))
     responses, transport = await _stdio_exchange(monkeypatch, [request])
     assert len(responses) == 1, "an id-bearing initialize always gets one answer"
-    _assert_greeting(_result(responses[0]), _PROTOCOL_VERSION)
+    _assert_greeting(_result_of(responses[0]), _PROTOCOL_VERSION)
     assert transport.calls == [], "initialize is a protocol answer, never a tool call"
 
 
@@ -127,7 +75,7 @@ async def test_the_stdio_offers_our_latest_version_to_a_client_we_do_not_speak(m
     """Kills a blind echo: an unsupported request version falls back to our latest."""
     request = _body("initialize", params=_params(protocolVersion="1999-01-01"))
     responses, _ = await _stdio_exchange(monkeypatch, [request])
-    _assert_greeting(_result(responses[0]), MCP_PROTOCOL_VERSION)
+    _assert_greeting(_result_of(responses[0]), MCP_PROTOCOL_VERSION)
 
 
 async def test_the_greeting_picks_between_echoing_and_our_latest(monkeypatch) -> None:
@@ -135,17 +83,17 @@ async def test_the_greeting_picks_between_echoing_and_our_latest(monkeypatch) ->
     import crawlutron_mcp.server as library
 
     monkeypatch.setattr(library, "SUPPORTED_PROTOCOL_VERSIONS", ["2026-07-28", "2099-01-01"])
-    _, echoed = await _library("initialize", _params(protocolVersion="2026-07-28"))
-    _assert_greeting(_result(echoed), "2026-07-28")
-    _, latest = await _library("initialize", _params(protocolVersion="1999-01-01"))
-    _assert_greeting(_result(latest), "2099-01-01")
+    _, echoed = await _library_door("initialize", _params(protocolVersion="2026-07-28"))
+    _assert_greeting(_result_of(echoed), "2026-07-28")
+    _, latest = await _library_door("initialize", _params(protocolVersion="1999-01-01"))
+    _assert_greeting(_result_of(latest), "2099-01-01")
 
 
 async def test_the_stdio_ping_answers_an_empty_result(monkeypatch) -> None:
     """Kills a ping that carries a tool result or the unknown-method refusal."""
     responses, _ = await _stdio_exchange(monkeypatch, [_body("ping")])
     assert len(responses) == 1
-    result = _result(responses[0])
+    result = _result_of(responses[0])
     assert set(result) - {"_meta"} == set(), f"the spec's ping result is empty: {result}"
 
 
@@ -161,7 +109,7 @@ async def test_the_stdio_reaches_the_tool_when_a_call_omits_arguments(monkeypatc
     """Kills the isinstance gate: ``arguments`` is optional, so the relay sees ``{}``."""
     body = _body("tools/call", params={"name": "list_jobs", "_meta": {**_META}})
     responses, transport = await _stdio_exchange(monkeypatch, [body])
-    _result(responses[0])
+    _result_of(responses[0])
     assert transport.calls == [("list_jobs", {})], transport.calls
 
 
@@ -169,7 +117,7 @@ async def test_the_stdio_accepts_a_null_arguments_member(monkeypatch) -> None:
     """Kills a truthiness check: an explicit null is the omitted-arguments call."""
     body = _body("tools/call", params={"name": "list_jobs", "arguments": None, "_meta": {**_META}})
     responses, transport = await _stdio_exchange(monkeypatch, [body])
-    _result(responses[0])
+    _result_of(responses[0])
     assert transport.calls == [("list_jobs", {})], transport.calls
 
 
@@ -218,30 +166,44 @@ def test_no_protocol_constant_invents_a_code_in_the_spec_reserved_range() -> Non
     assert _MCP_MEMBERS <= set(numeric.values()), (
         "the census must see the spec's own codes, or it measures nothing"
     )
-    assert all(_undefined_code(code) for code in (-32029, -31001, -32500, -32604)), (
+    assert all(_undefined_code(code) for code in (-32029, -32001, -32010, -32500, -32604)), (
         "the census must know the offending shapes, or it measures nothing"
     )
 
 
+def test_the_application_refusals_sit_below_the_discouraged_band() -> None:
+    """Kills a relocation back onto the protocol's numbers without a machine code.
+
+    Mutants: INVALID_API_KEY = -32001 reds the band; dropping the ``data`` machine code
+    reds the 401 shape row in test_mcp_caller_auth, which pins both halves (#2238).
+    """
+    discouraged = range(-32019, -32000)
+    for code in (constants.INVALID_API_KEY, constants.THROTTLED):
+        assert code not in discouraged, f"{code} sits in the discouraged band"
+        assert code in _APPLICATION_BAND and not _undefined_code(code), (
+            f"{code} is neither a spec member nor a declared application code"
+        )
+
+
 async def test_the_library_greeting_negotiates_the_version_and_names_the_server() -> None:
     """Kills a handshake only the stdio app serves: the library owns the protocol."""
-    status, payload = await _library("initialize", _params(protocolVersion=_PROTOCOL_VERSION))
+    status, payload = await _library_door("initialize", _params(protocolVersion=_PROTOCOL_VERSION))
     assert status == 200, payload
-    _assert_greeting(_result(payload), _PROTOCOL_VERSION)
+    _assert_greeting(_result_of(payload), _PROTOCOL_VERSION)
 
 
 async def test_the_library_offers_our_latest_version_to_a_client_we_do_not_speak() -> None:
     """Kills a blind echo on the HTTP door too: the same negotiation, one owner."""
-    status, payload = await _library("initialize", _params(protocolVersion="1999-01-01"))
+    status, payload = await _library_door("initialize", _params(protocolVersion="1999-01-01"))
     assert status == 200, payload
-    _assert_greeting(_result(payload), MCP_PROTOCOL_VERSION)
+    _assert_greeting(_result_of(payload), MCP_PROTOCOL_VERSION)
 
 
 async def test_the_library_ping_answers_an_empty_result() -> None:
     """Kills a ping served as discover: the liveness answer carries no roster."""
-    status, payload = await _library("ping", _params())
+    status, payload = await _library_door("ping", _params())
     assert status == 200, payload
-    result = _result(payload)
+    result = _result_of(payload)
     assert set(result) - {"_meta"} == set(), f"the spec's ping result is empty: {result}"
 
 
@@ -262,13 +224,12 @@ async def test_the_library_accepts_the_initialized_notification_with_no_reply() 
 
 async def test_the_library_reaches_the_tool_when_a_call_omits_arguments() -> None:
     """Kills the same isinstance gate in the library: the tool answers for its own args."""
-    status, payload = await _library("tools/call", _params(name="admit"), name="admit")
+    status, payload = await _library_door("tools/call", _params(name="admit"), name="admit")
     assert status == 200, payload
-    result = _result(payload)
+    result = _result_of(payload)
     assert result["isError"] is True, "admit needs a url, so its own validation answers here"
-    structured = result["structuredContent"]
-    assert isinstance(structured, dict), structured
-    assert structured["code"] == "validation_error", structured
+    # #2238: an error result carries no structuredContent, so the code is text-only.
+    assert "structuredContent" not in result, result
 
 
 async def test_the_library_emits_only_spec_defined_error_codes() -> None:
@@ -286,7 +247,7 @@ async def test_the_library_emits_only_spec_defined_error_codes() -> None:
     codes: set[int] = set()
     for body in script:
         status, payload = await _library_body(body)
-        assert status >= 200, payload
+        assert status in (200, 400, 404), payload
         assert isinstance(payload, dict), payload
         assert "error" in payload, f"the request was answered: {payload}"
         codes.add(_error_code(payload))
@@ -328,15 +289,33 @@ async def test_both_doors_refuse_a_non_object_params_member(monkeypatch) -> None
     assert _error_code(payload) == -32602, payload
 
 
+async def test_the_initialize_exemption_ignores_a_bad_version_header_and_meta() -> None:
+    """Kills re-enabling version/``_meta`` validation for initialize: the first request has neither.
+
+    Mutant: routing initialize through ``_validate_protocol_version``/``validate_meta`` reds this,
+    because a real client's first request carries no negotiated version, no ``_meta``, no header.
+    """
+    status, payload = await handle_mcp_request(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}},
+        protocol_version_header="1999-01-01",
+        method_header="initialize",
+        name_header=None,
+        settings=None,
+        shutdown_event=None,
+    )
+    assert status == 200, payload
+    _assert_greeting(_result_of(payload), MCP_PROTOCOL_VERSION)
+
+
 async def test_the_library_greeting_falls_back_when_the_version_is_not_a_string() -> None:
     """Kills an echo of any value: a numeric or absent version gets our latest.
 
     Mutant: echoing ``params["protocolVersion"]`` unchecked puts ``7`` on the wire.
     """
-    numeric_version = await _library("initialize", _params(protocolVersion=7))
-    _assert_greeting(_result(numeric_version[1]), MCP_PROTOCOL_VERSION)
-    absent_version = await _library("initialize", _params())
-    _assert_greeting(_result(absent_version[1]), MCP_PROTOCOL_VERSION)
+    numeric_version = await _library_door("initialize", _params(protocolVersion=7))
+    _assert_greeting(_result_of(numeric_version[1]), MCP_PROTOCOL_VERSION)
+    absent_version = await _library_door("initialize", _params())
+    _assert_greeting(_result_of(absent_version[1]), MCP_PROTOCOL_VERSION)
 
 
 async def test_the_library_answers_a_real_client_initialize_without_custom_headers() -> None:
@@ -364,7 +343,7 @@ async def test_the_library_answers_a_real_client_initialize_without_custom_heade
         shutdown_event=None,
     )
     assert status == 200, payload
-    _assert_greeting(_result(payload), _PROTOCOL_VERSION)
+    _assert_greeting(_result_of(payload), _PROTOCOL_VERSION)
 
 
 async def test_the_library_still_refuses_a_mismatched_method_header_on_initialize() -> None:
@@ -392,9 +371,9 @@ async def test_the_library_accepts_a_null_arguments_member_and_reaches_the_tool(
     Mutant: the default-argument form refuses a null member with -32602, while the
     omitted-arguments row stays green because its default fires.
     """
-    status, payload = await _library("tools/call", _params(name="admit", arguments=None), name="admit")
+    status, payload = await _library_door("tools/call", _params(name="admit", arguments=None), name="admit")
     assert status == 200, payload
-    result = _result(payload)
+    result = _result_of(payload)
     assert result["isError"] is True, "admit needs a url, so its own validation answers here"
 
 
@@ -404,7 +383,7 @@ async def test_the_library_refuses_a_non_object_arguments_member() -> None:
     Mutant: without the gate, ``request_model(**"https://x/")`` raises TypeError,
     which the catch-all turns into a 500 internal error rather than a typed refusal.
     """
-    status, payload = await _library(
+    status, payload = await _library_door(
         "tools/call", _params(name="admit", arguments="https://x/"), name="admit"
     )
     assert status == 200, payload

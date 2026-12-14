@@ -22,10 +22,10 @@ INTERNAL_ERROR = -32603
 HEADER_MISMATCH = -32020
 UNSUPPORTED_PROTOCOL_VERSION = -32022
 
-# The spec reserves -32020..-32099 for its own members; JSON-RPC leaves -32000..-32019
-# implementation-defined, so this server's own refusals live there.
-INVALID_API_KEY = -32001
-THROTTLED = -32010
+# This revision discourages -32000..-32019 for anyone but the spec itself and defines no
+# code for either refusal, so both sit below it and carry their machine code in ``data``.
+INVALID_API_KEY = -31001
+THROTTLED = -31002
 
 # Per-request / per-result metadata keys (see ``_meta`` in the spec).
 META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"

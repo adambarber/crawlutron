@@ -49,12 +49,19 @@ class CrawlApi:
 
 @pytest.fixture
 async def crawl_api(async_client, base_url) -> AsyncGenerator[CrawlApi]:
-    """An ASGI client, the origin, and a cleared webhook sink; the register is
-    drained on entry too, so a sibling's retiring crawl cannot poison it."""
+    """An ASGI client, the origin, and a cleared webhook sink.
+
+    A crawl still standing on entry belongs to an earlier test, which must retire its own;
+    draining it here would hide that leak rather than report it.
+    """
     from tests.helpers.server import WEBHOOK_RECEIVED
 
     WEBHOOK_RECEIVED.clear()
-    await _drain_running_crawls()
+    leaked = await _running_crawl_ids()
+    assert not leaked, (
+        "crawls from an earlier test were still running, so that test never retired them; "
+        "the fixture that starts an async crawl owns draining it: " + ", ".join(leaked)
+    )
     api = CrawlApi(client=async_client, base=base_url)
     try:
         yield api
@@ -75,6 +82,20 @@ _MIN_STOP_SECONDS = 0.05
 _SETTLE_RESERVE_SECONDS = 0.5
 
 
+async def _running_crawl_ids() -> list[str]:
+    """Every crawl row the shared job store still holds in a non-terminal state.
+
+    ``list_jobs`` is the status view, so this reads the row dicts rather than
+    materialising every result payload to ask a question about the status column.
+    """
+    from crawlutron.storage.job_store import TERMINAL_STATUSES
+    from tests._app_factory import service_app
+
+    terminal_codes = {status.value for status in TERMINAL_STATUSES}
+    rows = await service_app().state.job_store.alist_jobs()
+    return [row["job_id"] for row in rows if row["status"] not in terminal_codes]
+
+
 async def _drain_running_crawls() -> None:
     """Write every terminal row for the crawls still standing, then retire their tasks.
 
@@ -83,24 +104,15 @@ async def _drain_running_crawls() -> None:
     """
     import asyncio
 
-    from crawlutron.storage.job_store import TERMINAL_STATUSES, JobStatus
+    from crawlutron.storage.job_store import JobStatus
     from tests._app_factory import service_app
 
     job_store = service_app().state.job_store
-    terminal_codes = {status.value for status in TERMINAL_STATUSES}
-
-    async def acting() -> list[str]:
-        # ``list_jobs`` is the status view, not the state, so this reads the row dict rather than
-        # materialising every result payload to ask a question about the status column.
-        return [row["job_id"] for row in await job_store.alist_jobs() if row["status"] not in terminal_codes]
-
-    # A stale row bleeds into the next test's quota, so the terminal write stays
-    # as a backstop; the task itself is retired through the door before the next row.
     pending = frozenset({JobStatus.PENDING, JobStatus.RUNNING})
     clock = asyncio.get_running_loop().time
     deadline = clock() + DRAIN_RETIRE_SECONDS
     outlived: list[str] = []
-    for job_id in await acting():
+    for job_id in await _running_crawl_ids():
         failure = await _retire_tracked_task(job_id, clock=clock, deadline=deadline)
         if failure is not None:
             outlived.append(failure)

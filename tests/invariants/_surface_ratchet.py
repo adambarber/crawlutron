@@ -298,10 +298,10 @@ DECLARED_SURFACE_RATCHET = {
     "packages/mcp/src/crawlutron_mcp/constants.py": (19, 0),
     # #2238: object_params, tool_arguments and ping_response are the doors both
     # transports consult (handshake + optional members), so neither spells them twice.
-    "packages/mcp/src/crawlutron_mcp/protocol.py": (9, 9),
+    "packages/mcp/src/crawlutron_mcp/protocol.py": (10, 10),
     # #849: the MCP HTTP router relocated to api/mcp_router. #2238 raised this row
     # for initialize_result + sync_method_result, the roster both doors now consult.
-    "packages/mcp/src/crawlutron_mcp/server.py": (7, 6),
+    "packages/mcp/src/crawlutron_mcp/server.py": (8, 6),
     # #714: the MCP crawl doors' projection split (projection enum + projected);
     # handlers.py back under the 500-line ceiling.
     "packages/mcp/src/crawlutron_mcp/crawl_shaping.py": (2, 1),

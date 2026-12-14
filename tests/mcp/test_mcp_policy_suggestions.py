@@ -127,9 +127,13 @@ class TestPolicySuggestionsAuth:
             result = await anonymous_tool_call(client, "policy_suggestions")
 
         assert result["isError"] is True, result
-        envelope = cast("dict[str, object]", result["structuredContent"])
-        assert envelope["code"] == "validation_error", result
-        assert str(envelope["message"]) == "an API key is required for policy_suggestions", result
+        # #2238: an error result carries no structuredContent, so the refusal is text-only.
+        assert "structuredContent" not in result, result
+        content = result["content"]
+        assert isinstance(content, list) and content, result
+        first = content[0]
+        assert isinstance(first, dict), first
+        assert "an API key is required for policy_suggestions" in str(first["text"]), result
 
 
 class TestPolicySuggestionsDiscovery:

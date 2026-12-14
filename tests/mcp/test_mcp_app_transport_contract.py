@@ -92,20 +92,48 @@ async def test_the_app_relays_a_typed_refusal_as_is(served) -> None:
     service = await tool_call(client, "delete_job", {"job_id": "missing"}, key=key)
     assert service["isError"] is True
     relayed = await dispatch(_request("delete_job", {"job_id": "missing"}), _ServedTransport(client, key))
-    assert _result(relayed)["structuredContent"] == service["structuredContent"]
+    # #2238: neither door adds structuredContent to an error result, so the text is the shape.
+    assert "structuredContent" not in service, service
+    assert "structuredContent" not in _result(relayed), relayed
+    assert _result(relayed)["content"] == service["content"]
 
 
 async def test_the_local_methods_answer_from_the_library(served) -> None:
     """discover/list are the library's own answers: no relay, no service round trip."""
     client, key = served
     transport = _ServedTransport(client, key)
-    discover = await dispatch({"jsonrpc": "2.0", "id": 1, "method": "server/discover"}, transport)
-    listing = await dispatch({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, transport)
+    ceremony: dict[str, JsonValue] = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": {"_meta": META},
+    }
+    discover = await dispatch(ceremony, transport)
+    listing_body: dict[str, JsonValue] = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": {"_meta": META},
+    }
+    listing = await dispatch(listing_body, transport)
     assert _result(discover)["resultType"] == "complete"
     tools = _result(listing)["tools"]
     assert isinstance(tools, list)
     advertised = {tool.get("name") for tool in tools if isinstance(tool, dict)}
     assert advertised == {spec.name for spec in TOOL_SPECS}
+
+
+async def test_an_error_result_and_a_success_differ_only_in_structured_content(served) -> None:
+    """Kills a shaped error result: structuredContent must satisfy the declared outputSchema.
+
+    Mutants: emitting the envelope on isError reds the refusal half; dropping structured
+    content on a success reds the success half (#2238).
+    """
+    client, key = served
+    refused = await tool_call(client, "delete_job", {"job_id": "missing"}, key=key)
+    admitted = await tool_call(client, "list_jobs", {}, key=key)
+    assert refused["isError"] is True and "structuredContent" not in refused, refused
+    assert admitted["isError"] is False and isinstance(admitted["structuredContent"], dict), admitted
 
 
 async def test_an_unknown_tool_is_refused_locally(served) -> None:

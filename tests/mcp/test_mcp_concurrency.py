@@ -77,8 +77,8 @@ def _assert_quota_refused(response, result) -> None:
     assert response.status_code == 200, response.text
     assert result["isError"] is True, result
     assert result["content"][0]["text"] == QUOTA_EXCEEDED_MESSAGE
-    assert result["structuredContent"]["code"] == "quota_exceeded"
-    assert set(result["structuredContent"]["details"]) == {"limit", "requested"}
+    # #2238: an error result carries no structuredContent, so no details ride the wire.
+    assert "structuredContent" not in result, result
 
 
 async def test_keyed_mcp_crawl_refused_when_holding_an_async_job(tmp_path):

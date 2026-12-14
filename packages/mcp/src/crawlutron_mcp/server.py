@@ -90,21 +90,48 @@ def initialize_result(params: dict[str, JsonValue]) -> dict[str, JsonValue]:
     }
 
 
-def sync_method_result(method: str, params: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
+#: The methods that open a session and therefore precede the _meta ceremony. One set
+#: serves both the transport exemption and the dispatch roster, so the two cannot drift.
+HANDSHAKE_METHODS: frozenset[str] = frozenset({"initialize"})
+
+
+def sync_method_result(
+    method: str, params: dict[str, JsonValue], *, request_id: int | str = 0
+) -> dict[str, JsonValue] | None:
     """The result for every method but the async ``tools/call``; None names no method.
 
     One roster serves both doors, so a method added here cannot answer on one and
     404 on the other.
     """
-    if method == "initialize":
+    if isinstance(method, str) and method in HANDSHAKE_METHODS:
         return initialize_result(params)
     if method == "ping":
         return ping_response()
     if method == "server/discover":
         return discover_result()
     if method == "tools/list":
+        _refuse_a_cursor(params, request_id)
         return tools_list_result()
     return None
+
+
+def _refuse_a_cursor(params: dict[str, JsonValue], request_id: int | str) -> None:
+    """Refuse a list cursor: every tool list fits one page, so no token was ever issued.
+
+    Silently ignoring the token would answer the same page whatever the client asked for,
+    which is what a client takes as a valid continuation (#2238).
+    """
+    cursor = params.get("cursor")
+    if cursor is None:
+        return
+    raise ProtocolValidationError(
+        400,
+        error_response(
+            request_id,
+            INVALID_PARAMS,
+            "Unknown cursor: the whole tool list is on one page, so no continuation was issued",
+        ),
+    )
 
 
 def discover_result() -> dict[str, JsonValue]:
@@ -150,12 +177,10 @@ def _validate_transport(
 ) -> None:
     """Validate request metadata headers against the body.
 
-    A missing/unsupported protocol-version header is reported before ``_meta``
-    problems so legacy clients (no ``_meta``, no header) get an UnsupportedProtocolVersionError.
+    A missing protocol-version header is -32020 and an unsupported one -32022, both before
+    ``_meta`` is read, so a legacy client (no ``_meta``, no header) is told the version.
     """
-    if method == "initialize":
-        # The session's first request: no negotiated version and no _meta exist yet, so the
-        # version header is not consulted; only a Mcp-Method header the client DID send counts.
+    if isinstance(method, str) and method in HANDSHAKE_METHODS:
         if method_header is not None and method_header != method:
             _raise_method_mismatch(request_id)
         return
@@ -296,7 +321,9 @@ async def call_tool(
         "content": [{"type": "text", "text": result.text}],
         "isError": result.is_error,
     }
-    if result.structured is not None:
+    # A client validates structuredContent against the tool's outputSchema, which describes
+    # the success shape: beside ``isError`` it would contradict the error it names.
+    if result.structured is not None and not result.is_error:
         success["structuredContent"] = result.structured
     return result_response(request_id, success)
 
@@ -327,7 +354,7 @@ async def _dispatch_method(
     """Route one validated method; an unknown method is a 404."""
     if method == "tools/call":
         return 200, await call_tool(request_id, params, settings, shutdown_event, container=container, **door)
-    result = sync_method_result(method, params) if isinstance(method, str) else None
+    result = sync_method_result(method, params, request_id=request_id) if isinstance(method, str) else None
     if result is None:
         return 404, _unknown_method(request_id)
     return 200, result_response(request_id, result)
@@ -409,6 +436,7 @@ async def handle_mcp_request(
 
 
 __all__ = [
+    "HANDSHAKE_METHODS",
     "discover_result",
     "handle_mcp_request",
     "initialize_result",

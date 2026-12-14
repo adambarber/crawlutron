@@ -11,7 +11,14 @@ import sys
 from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_json
 from crawlutron_mcp.constants import INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND
-from crawlutron_mcp.protocol import error_response, object_params, result_response, tool_arguments
+from crawlutron_mcp.protocol import (
+    ProtocolValidationError,
+    error_response,
+    object_params,
+    require_supported_meta,
+    result_response,
+    tool_arguments,
+)
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from crawlutron_mcp.server import sync_method_result
 from crawlutron_mcp.transport import ServiceRefusal, ServiceTransport
@@ -43,7 +50,16 @@ async def dispatch(body: dict[str, JsonValue], transport: ServiceTransport) -> d
     if params is None:
         return error_response(request_id, INVALID_PARAMS, "Params must be an object")
     if isinstance(method, str):
-        local = sync_method_result(method, params)
+        # The first request of a session precedes the ceremony; every later one carries _meta.
+        if method != "initialize":
+            try:
+                require_supported_meta(params, request_id)
+            except ProtocolValidationError as refusal:
+                return _envelope(refusal.payload)
+        try:
+            local = sync_method_result(method, params, request_id=request_id)
+        except ProtocolValidationError as refusal:
+            return _envelope(refusal.payload)
         if local is not None:
             return _envelope(result_response(request_id, local))
     if method != "tools/call":

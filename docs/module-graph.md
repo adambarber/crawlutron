@@ -1774,6 +1774,8 @@ graph LR
     api_keys_router --> api_route_layer
     api_mcp_router --> models_caller_identity
     api_mcp_router --> models_error_response
+    api_mcp_router --> models_json_value
+    api_mcp_router --> service_error_rendering
     api_mcp_router --> service_errors
     api_mcp_router --> constants
     api_mcp_router --> protocol
@@ -1812,13 +1814,15 @@ graph LR
     api_throttle --> storage_coordination_store
     api_throttle --> storage_coordination_throttle_store
     api_throttle --> transport_freshness
-    api_throttle --> constants
-    api_throttle --> protocol
     api_throttle --> api_client_identity
     api_throttle --> api_credentials
-    api_throttle --> api_exceptions
+    api_throttle --> api_throttle_refusal
     api_throttle --> api_throttle_store_ownership
-    api_throttle --> fastapi
+    api_throttle_refusal --> service_error_rendering
+    api_throttle_refusal --> constants
+    api_throttle_refusal --> protocol
+    api_throttle_refusal --> api_exceptions
+    api_throttle_refusal --> fastapi
     api_throttle_store_ownership --> runtime_process_state
     api_watch_router --> models_error_response
     api_watch_router --> models_watch_create_request

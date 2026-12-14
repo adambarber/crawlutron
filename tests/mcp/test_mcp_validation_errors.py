@@ -9,8 +9,8 @@ from crawlutron_mcp.server import handle_mcp_request
 from tests.mcp._tool_calls import META, PROTOCOL
 
 
-async def test_invalid_arguments_carry_structured_validation_error():
-    """Kills the hand-built isError dict: the coded envelope must ride along, redacted."""
+async def test_invalid_arguments_answer_text_only_without_the_supplied_secret():
+    """Kills a shaped error result: text is the only carrier, so a leak there is the wire."""
     body: dict[str, JsonValue] = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -38,10 +38,8 @@ async def test_invalid_arguments_carry_structured_validation_error():
     assert isinstance(content, list) and content
     assert isinstance(content[0], dict)
     assert "limit:" in str(content[0]["text"])
-    structured = result["structuredContent"]
-    assert isinstance(structured, dict)
-    assert structured["code"] == "validation_error"
-    assert structured["details"]
+    # #2238: an error result carries no structuredContent, so the redaction asserts on text.
+    assert "structuredContent" not in result, result
     wire = json.dumps(result)
     assert "s3cret" not in wire
-    assert "[REDACTED]" in wire
+    assert "[REDACTED]" not in wire, "the refusal never echoes the supplied argument at all"

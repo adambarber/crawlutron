@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from crawlutron_mcp.constants import THROTTLED
 from crawlutron_rest.api.throttle import Throttle
 from tests._mcp_wire_helpers import _META as META
 from tests._mcp_wire_helpers import _body, _error_of
@@ -19,7 +20,8 @@ async def test_key_verify_throttle_from_mcp_is_429_not_401(async_client):
         assert resp.status_code == 401, resp.text
     throttled = await mcp_post(async_client, body, {"X-API-Key": "throttled-key"})
     assert throttled.status_code == 429, throttled.text
-    assert _error_of(throttled)["code"] == -32010
+    assert _error_of(throttled)["code"] == THROTTLED
+    assert _error_of(throttled)["data"] == {"code": "throttled"}
 
 
 def _assert_401_api_key(resp):
@@ -84,5 +86,6 @@ async def test_auth_denial_projects_fixed_message_not_the_exception(async_client
     assert resp.status_code == 401, resp.text
     error = resp.json()["error"]
     assert error["code"] == INVALID_API_KEY, resp.text
+    assert error["data"] == {"code": "invalid_api_key"}, resp.text
     assert error["message"] == "Unknown or revoked API key", resp.text
     assert "exception-derived leakage message" not in str(error), resp.text

@@ -26,7 +26,7 @@ from crawlutron_mcp_app.http_transport import HttpServiceTransport
 from crawlutron_mcp_app.server import dispatch, serve
 from crawlutron_sdk.wire import Endpoint
 from tests._quota_harness import mcp_crawl_keys_routers, service_client
-from tests.mcp._tool_calls import issue_key, tool_call
+from tests.mcp._tool_calls import META, issue_key, tool_call
 
 #: One deterministic argument set per registered tool. State-free refusals and
 #: validation refusals only: a mutating call would answer a fresh id each time.
@@ -253,7 +253,7 @@ def _tool_call_body(request_id: int) -> dict[str, JsonValue]:
         "jsonrpc": "2.0",
         "id": request_id,
         "method": "tools/call",
-        "params": {"name": "admit", "arguments": {"url": "https://example.com/"}},
+        "params": {"name": "admit", "arguments": {"url": "https://example.com/"}, "_meta": META},
     }
 
 

@@ -389,9 +389,11 @@ revision: an `initialize`/`ping` handshake and per-request metadata, with no
 server-side sessions. The authoritative catalog of
 tools is published by `tools/list` on the same endpoint and mirrored by
 `GET /v1/capabilities`; callers should discover the current set from those
-endpoints rather than from a fixed list in prose. Every request carries its
-protocol version and client capabilities in `_meta`, and the transport validates
-the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers against the body.
+endpoints rather than from a fixed list in prose. Every request after the
+handshake carries its protocol version and client capabilities in `_meta`, and
+the transport validates the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name`
+headers against the body; `initialize` is the exemption, because it is the request
+that establishes the version in the first place.
 
 - `initialize` / `ping` — the handshake every MCP client opens with: the
   negotiated protocol version, capabilities, and server identity, then an empty
