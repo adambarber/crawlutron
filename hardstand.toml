@@ -17,6 +17,11 @@ PATH = ".venv/bin:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
 # Workspace source packages first so hardstand exec/run resolves the workspace
 # tree, not the shared venv's editable install pointing at the main checkout.
 PYTHONPATH = "packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src"
+# gh resolves its auth from $HOME/.config/gh; the complete environment must
+# name HOME for any gh-using action to authenticate. (A GH_TOKEN prefix on
+# the hardstand call does NOT reach the action - measured: the declared
+# default wins over the invoking shell.)
+HOME = "/Users/adambarber"
 
 [[resource]]
 kind          = "worktree"
@@ -196,6 +201,18 @@ kind = "exec"
 env = ["PATH", "PYTHONPATH"]
 timeout = "480s"
 run = ".venv/bin/pre-commit run mypy --all-files"
+
+# A bounded CI wait for the CURRENT branch, summary-only. `gh run watch
+# --exit-status` was banned by measurement, not by permission: it dumped
+# 16,716 lines of job log and could truncate before the exit code was
+# readable. Settledness is decided from the per-run status read; the list is
+# only discovery. One line per poll, bounded by this action's timeout.
+[[actions]]
+name = "ci-wait"
+kind = "exec"
+env = ["PATH", "PYTHONPATH", "HOME"]
+timeout = "900s"
+run = '''branch=$(git branch --show-current); while :; do id=$(gh run list --branch "$branch" --limit 1 --json databaseId --jq '.[0].databaseId'); st=$(gh run view "$id" --json status,conclusion --jq '"\(.status) \(.conclusion)"'); echo "run $id: $st"; case "$st" in in_progress*|queued*|waiting*|pending*|requested*) sleep 20 ;; *) break ;; esac; done'''
 
 [[actions]]
 name = "shell"
