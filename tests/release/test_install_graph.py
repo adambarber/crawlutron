@@ -26,7 +26,7 @@ INCIDENT_RECOVERY_SECONDS = 756
 #: earlier than 21:45:30Z (29 sleeps before 21:50:20Z), so 22:02:56Z - 21:45:30Z.
 INCIDENT_FIRST_ATTEMPT_SECONDS = 1046
 #: pip-runtime reserve inside the job timeout — UNMEASURED: 300s over the 75 pip
-#: invocations the full failure path makes (~4s each), asserted by the band row.
+#: invocations the failure path makes (~4s each), excluding venv setup and imports.
 _PIP_RUNTIME_RESERVE_SECONDS = 300
 
 
@@ -137,22 +137,23 @@ class TestInstallGraph:
     def test_the_window_reads_the_constants_not_inline_literals(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A patched budget changes the argv; an inlined 30/10 would ignore it.
+        """A patched budget changes the argv; an inlined 30/10 or a hardcoded retry count would ignore it.
 
-        Mutant killed: reverting the window to ``range(1, 31)`` with a literal "10" sleep.
+        Mutant killed: the window reverting to ``range(2)`` or a bare "10" sleep with
+        INSTALL_ATTEMPTS patched to 4, whose 3 sleeps an inlined 2 cannot produce.
         """
         module = load_script("install_graph")
-        monkeypatch.setattr(module, "INSTALL_ATTEMPTS", 3)
+        monkeypatch.setattr(module, "INSTALL_ATTEMPTS", 4)
         monkeypatch.setattr(module, "ATTEMPT_SLEEP_SECONDS", 7)
-        run, commands = sequenced_run(*([result_of(1, NOT_FOUND)] * 3))
+        run, commands = sequenced_run(*([result_of(1, NOT_FOUND)] * 4))
         monkeypatch.setattr(module, "_run", run)
 
         module._install_window("pip", "crawlutron", "0.6.2")
 
         installs = [command for command in commands if "install" in command]
         sleeps = [command for command in commands if command[:2] == ["sleep", "7"]]
-        assert len(installs) == 3
-        assert len(sleeps) == 2
+        assert len(installs) == 4
+        assert len(sleeps) == 3
 
     def test_a_pip_check_failure_exits_4_with_a_single_line_report(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

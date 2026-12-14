@@ -184,7 +184,7 @@ jobs:
     if: ${{ needs.released.outputs.selected != '[]' }}
     runs-on: ubuntu-24.04
     # Covers the sleeps declared in scripts/release/install_graph.py plus an unmeasured
-    # pip-runtime reserve; the band row in tests/release/test_install_graph.py asserts it.
+    # pip-runtime reserve; test_the_job_timeout_exceeds_the_script_sleep_budget asserts it.
     timeout-minutes: 30
     permissions:
       contents: read

@@ -288,3 +288,31 @@ class TestPropagationWait:
             "crawlutron-sdk>=0.5.0",
         )
         assert module._pip_requirement_specs("error: connection reset by peer") == ()
+
+
+class TestWaitOrder:
+    """The wait's shape in time: which command precedes which, asserted on argv, never a duration."""
+
+    def test_the_wait_sleeps_before_each_re_probe_and_only_then(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The recorded order alternates probe, sleep, probe — never two probes back-to-back.
+
+        Mutant killed: the dep sleep moved to the loop tail, where the not-found
+        ``continue`` bypasses it and every retry re-asks the index immediately.
+        """
+        module = load_script("install_graph")
+        window_fail = result_of(1, NOT_FOUND)
+        run, commands = sequenced_run(
+            *([window_fail] * module.INSTALL_ATTEMPTS), window_fail, window_fail, result_of(0), result_of(0)
+        )
+        monkeypatch.setattr(module, "_run", run)
+
+        module._install_with_retry("pip", "crawlutron", "0.6.2")
+
+        probes = [index for index, command in enumerate(commands) if command[:2] == ["pip", "download"]]
+        order = [
+            "probe" if command[:2] == ["pip", "download"] else "sleep"
+            for command in commands[min(probes) : max(probes) + 1]
+        ]
+        assert order == ["probe", "sleep", "probe", "sleep", "probe"]
