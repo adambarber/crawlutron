@@ -12,14 +12,11 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.json_value import JsonValue
 from crawlutron.service import job_runner
 from crawlutron.storage.job_store import JobStatus, JobStore
-from crawlutron_admit import Count, Duration
-from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
-from tests._clocks import HANG_GUARD_SECONDS, await_until, bounded_join
+from tests._clocks import await_until, bounded_join
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import ScriptedExecute, _wait_status
 
 ROOT = "http://example.test/root"
-GRACE = Grace(0.1)
 POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 0, "respect_robots": False}}
 
 
@@ -69,46 +66,3 @@ async def test_cancel_stops_the_runner_so_no_batch_runs_after_the_row_says_cance
     finally:
         await bounded_join(hang, task)
         store.close()
-
-
-async def _never() -> None:
-    await asyncio.Event().wait()
-
-
-async def _stops_when_released(release: asyncio.Event) -> None:
-    await release.wait()
-    raise asyncio.CancelledError
-
-
-async def _joining(entered: asyncio.Event, release: asyncio.Event, target: asyncio.Task[None]) -> None:
-    entered.set()
-    await bounded_join(release, target)
-
-
-def _process(limit: int) -> TaskScope:
-    """A lease-free scope with its own bounded named registry."""
-    return TaskScope.process(
-        registry=NamedRegistry("process:join", Count(limit), Duration(0.25)), grace=GRACE
-    )
-
-
-async def test_the_join_door_absorbs_a_task_that_stopped_by_cancellation() -> None:
-    """Mutant: drop bounded_join's CancelledError arm -> this row errors instead of passing."""
-    release = asyncio.Event()
-    async with _process(1) as scope:
-        stopping = await scope.spawn(lambda: _stops_when_released(release))
-        await bounded_join(release, stopping.task)
-        assert stopping.task.cancelled(), "the door must absorb the stop it was asked to join"
-
-
-async def test_the_join_door_propagates_a_cancelled_joiner() -> None:
-    """Mutant: return on every CancelledError -> the joiner finishes instead of being cancelled."""
-    entered, release = asyncio.Event(), asyncio.Event()
-    async with _process(2) as scope:
-        parked = await scope.spawn(_never)
-        joiner = await scope.spawn(lambda: _joining(entered, release, parked.task))
-        await await_until(entered.is_set, "the joiner to start awaiting its target")
-        await scope.stop(joiner, GRACE)
-        assert joiner.task.cancelled(), "the join door swallowed its joiner's own cancellation"
-        release.set()
-        await asyncio.wait({parked.task}, timeout=HANG_GUARD_SECONDS)

@@ -152,24 +152,22 @@ async def await_until(
 
 
 async def bounded_join(event: asyncio.Event, task: asyncio.Task[None]) -> None:
-    """Release ``event``, then join ``task`` inside the hang guard. The suite's one bounded-join door: a task
-    still running after its release fails here by name, and a repeat call sees the done task.
-    A task its owner cancelled is the stop this door waits for; a cancelled joiner propagates."""
+    """Release ``event``, then join ``task`` inside the hang guard. The suite's one bounded-join door: a
+    task still running after its release fails here by name, and a repeat call sees the done task.
+    A task that stopped by cancellation is absorbed; a cancelled JOINER still propagates."""
     event.set()
     if task.done():
         return
     try:
-        await asyncio.wait_for(task, timeout=HANG_GUARD_SECONDS)
+        # Shielded, so a cancelled joiner cannot masquerade as a task that stopped by cancellation.
+        await asyncio.wait_for(asyncio.shield(task), timeout=HANG_GUARD_SECONDS)
     except TimeoutError as exc:
         raise AssertionError(
             f"the joined task never stopped within {HANG_GUARD_SECONDS}s: the event it "
             "was released by did not end it"
         ) from exc
     except asyncio.CancelledError:
-        # A task its owner cancelled is the stop this door waits for, not a failure; the
-        # joiner's own cancellation is not ours to swallow, so that one still propagates.
-        current = asyncio.current_task()
-        if not task.cancelled() or (current is not None and current.cancelling()):
+        if not task.cancelled():
             raise
     assert task.done()
 
