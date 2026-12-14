@@ -31,6 +31,13 @@ async def _explodes_when_released(release: asyncio.Event) -> None:
     raise RuntimeError("the target failed")
 
 
+async def _errors_when_cancelled() -> None:
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        raise RuntimeError("the target lost its own error to the cancel") from None
+
+
 async def _refuses_the_cancel() -> None:
     try:
         await asyncio.Event().wait()
@@ -82,9 +89,18 @@ async def test_the_join_door_names_a_target_that_outlives_its_release() -> None:
     """
     async with _process(1) as scope:
         forever = await scope.spawn(_never)
-        with pytest.raises(AssertionError, match="only stopped when the door cancelled it"):
+        with pytest.raises(AssertionError, match="stopped only after the door sent its cancel"):
             await bounded_join(asyncio.Event(), forever.task, guard=0.01)
         assert forever.task.done(), "a join that gave up must land its cancel before it raises"
+
+
+async def test_the_join_door_chains_a_target_that_errored_inside_the_cancel_window() -> None:
+    """Mutant: `cause = None` on the give-up path -> the target's own error never reaches the verdict."""
+    async with _process(1) as scope:
+        doomed = await scope.spawn(_errors_when_cancelled)
+        with pytest.raises(AssertionError, match="stopped only after the door sent its cancel") as caught:
+            await bounded_join(asyncio.Event(), doomed.task, guard=0.05)
+        assert isinstance(caught.value.__cause__, RuntimeError), "the target's failure must ride the verdict"
 
 
 async def test_the_join_door_reraises_a_target_that_died_of_its_own_error() -> None:

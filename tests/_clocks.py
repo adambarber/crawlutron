@@ -175,7 +175,7 @@ async def bounded_join(
         verdict = (
             f"is still running after the cancel the door sent it, {guard}s later"
             if still
-            else f"only stopped when the door cancelled it, past its {guard}s release window"
+            else f"stopped only after the door sent its cancel, inside its {guard}s window"
         )
         cause = None if still or task.cancelled() else task.exception()
         raise AssertionError(f"the joined task outlived its release window and {verdict}") from cause
