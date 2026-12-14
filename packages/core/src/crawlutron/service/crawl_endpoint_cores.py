@@ -26,6 +26,10 @@ if TYPE_CHECKING:
     from crawlutron.storage.result_store import CrawlResultStore
 
 
+#: The terminal statuses as the stored column spells them, so a view's text compares.
+_TERMINAL_VALUES = frozenset(status.value for status in TERMINAL_STATUSES)
+
+
 async def delta_context_for(
     payload: CrawlRequest, caller_id: str, result_store: CrawlResultStore | None
 ) -> DeltaContext | None:
@@ -66,21 +70,25 @@ async def stored_response_payload(
     result_store: CrawlResultStore | None,
     caller_id: str = "",
 ) -> JsonValue | None:
-    """The stored response for ``request_id``, or None, shared by both replay
-    doors: a job not in a terminal state raises 202; the sync path with no job
-    answers from the store. Reads scope to ``caller_id``; foreign rows miss.
+    """The stored response for ``request_id``, or None, shared by both replay doors.
+
+    A poll of a running job answers from the status view alone, so a pending job
+    never pays for the accumulator and frontier deserialization (the #1149 cost).
     """
-    job = await job_store.aload_for_caller(request_id, caller_id)
-    if job is not None and job.status not in TERMINAL_STATUSES:
+    view = await job_store.astatus_for_caller(request_id, caller_id)
+    if view is not None and view["status"] not in _TERMINAL_VALUES:
         # Typed, not an HTTP status: REST converts it to the 202 below, and the
         # MCP read door answers the running state as a poll-again result.
-        raise CrawlPendingError(request_id, job.status.value)
+        raise CrawlPendingError(request_id, view["status"])
     # The MCP read door passes no store when the app has none wired; the job
     # row below is then the only source, which is the durable copy anyway.
     stored = None if result_store is None else await result_store.aget_for_caller(request_id, caller_id)
     if stored is not None:
         return stored
-    if job is not None and job.kind == JobKind.SINGLE_SHOT and job.results:
+    if view is None or view["kind"] != JobKind.SINGLE_SHOT.value:
+        return None
+    job = await job_store.aload_for_caller(request_id, caller_id)
+    if job is not None and job.results:
         # Same wire payload, written by the runner to the job's results. It is
         # also the durable copy: the result cache expires, the job row does not.
         return job.results[0]
