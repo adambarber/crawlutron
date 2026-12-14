@@ -1030,7 +1030,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
      membership in a checkout (a gitignored scratch venv is never scanned);
      `test_every_declared_scan_root_has_a_budget_row`
      (`test_file_size.py:98`) asserts `set(_BUDGETS) ==
-     set(python_bearing_roots())`, and `test_scan_roots_equal_every_python_bearing_tree` (`test_scan_roots.py:21`) pins
+     set(SCAN_ROOTS)`, and `test_scan_roots_equal_every_python_bearing_tree` (`test_scan_roots.py:21`) pins
      `SCAN_ROOTS`, the derived 14-tuple of python-bearing trees under the top-level entries
      `python_bearing_roots()` yields (`apps`, `packages`, `scripts`, `tests`,
      `utils`, plus the root-level module). A new member auto-enters that surface; its ratchet row must land in
