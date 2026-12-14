@@ -205,16 +205,18 @@ run = ".venv/bin/pre-commit run mypy --all-files"
 # A bounded CI wait for the CURRENT branch, summary-only. `gh run watch
 # --exit-status` was banned by measurement, not by permission: it dumped
 # 16,716 lines of job log and could truncate before the exit code was
-# readable. Settledness is decided from the per-run status read; the list is
-# only discovery. One line per poll, bounded by this action's timeout.
-# An empty run id or empty status exits 2: "not found" must never read as
-# "settled" to the caller.
+# readable. The wait pins BOTH the CI workflow and the HEAD commit -- the
+# newest run of any workflow is not this branch's CI (a CodeQL run once read
+# as `completed success` while CI was `failure`). Settledness is an explicit
+# allow-list: only `completed success` exits 0 -- neutral and skipped
+# validated nothing, so they exit 1 like any other conclusion -- and an
+# unknown status or a detached HEAD exits 2, never "settled".
 [[actions]]
 name = "ci-wait"
 kind = "exec"
 env = ["PATH", "PYTHONPATH", "HOME"]
 timeout = "900s"
-run = '''branch=$(git branch --show-current); while :; do id=$(gh run list --branch "$branch" --limit 1 --json databaseId --jq '.[0].databaseId'); [ -n "$id" ] || { echo "no run yet for $branch"; exit 2; }; st=$(gh run view "$id" --json status,conclusion --jq '"\(.status) \(.conclusion)"'); [ -n "$st" ] || { echo "no status for run $id"; exit 2; }; echo "run $id: $st"; case "$st" in in_progress*|queued*|waiting*|pending*|requested*) sleep 20 ;; *) break ;; esac; done'''
+run = '''branch=$(git branch --show-current); [ -n "$branch" ] || { echo "detached HEAD: refusing to poll without a branch"; exit 2; }; sha=$(git rev-parse HEAD); while :; do id=$(gh run list --branch "$branch" --workflow CI --limit 1 --commit "$sha" --json databaseId --jq '.[0].databaseId'); [ -n "$id" ] || { echo "no CI run for $branch at $sha"; exit 2; }; st=$(gh run view "$id" --json status,conclusion --jq '"\(.status) \(.conclusion // "")"'); [ -n "$st" ] || { echo "no status for run $id"; exit 2; }; status=${st%% *}; conclusion=${st#* }; echo "run $id: $status $conclusion"; case "$status" in in_progress|queued|waiting|pending|requested) sleep 20 ;; completed) case "$conclusion" in success) break ;; *) echo "run $id concluded $conclusion"; exit 1 ;; esac ;; *) echo "unknown status: $status"; exit 2 ;; esac; done'''
 
 [[actions]]
 name = "shell"
