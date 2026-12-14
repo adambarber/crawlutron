@@ -39,10 +39,10 @@ class _RecordingCrawlClient:
     def crawl(self, payload: dict[str, object]) -> ServiceBody:
         return ServiceBody(status_code=200, body=b"{}")
 
-    def result(self, request_id: str) -> ServiceBody:
+    def result(self, _request_id: str) -> ServiceBody:
         return ServiceBody(status_code=404, body=b"")
 
-    def trace(self, request_id: str) -> ServiceBody:
+    def trace(self, _request_id: str) -> ServiceBody:
         return ServiceBody(status_code=404, body=b"")
 
     def close(self) -> None:

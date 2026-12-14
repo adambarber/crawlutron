@@ -27,39 +27,47 @@ from crawlutron_cli.client import CrawlClient, CrawlClientError, TransportError
 from crawlutron_cli.contract import DEFAULT_CONTRACT, MIN_SUPPORTED_SERVICE_VERSION
 from tests._walk_primitives import discovered_files
 from tests.cli._contract_fixture import (
+    BASE,
     CAPABILITIES,
     CAPABILITIES_PATH,
     CONTRACT,
     LINKS,
+    URL,
     VERSION,
     WELL_KNOWN,
     discovery,
 )
+from tests.cli._contract_fixture import (
+    client_for as _client,
+)
+from tests.cli._contract_fixture import (
+    dialed as _dials,
+)
+from tests.cli._contract_fixture import (
+    empty_envelope as _crawl_answer,
+)
+from tests.cli._contract_fixture import (
+    outcome as _outcome,
+)
+from tests.cli._contract_fixture import (
+    recording as _recording,
+)
+from tests.cli._contract_fixture import (
+    refused as _refused,
+)
+from tests.cli._contract_fixture import (
+    refused_handler as _refused_handler,
+)
+from tests.cli._contract_fixture import (
+    served as _served,
+)
+from tests.cli._contract_fixture import (
+    two_doors as _two_doors,
+)
 
-BASE = "http://service.example"
-URL = "http://127.0.0.1/page"
-ENVELOPE = {"request_id": "r1", "success": True, "results": []}
 
-
-def _crawl_answer(_request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, json=ENVELOPE)
-
-
-def _recording(record: list[httpx.Request], handler=_crawl_answer):
-    def handle(request: httpx.Request) -> httpx.Response:
-        record.append(request)
-        return handler(request)
-
-    return handle
-
-
-def _client(handler, contract=None) -> CrawlClient:
-    http = httpx.Client(transport=httpx.MockTransport(handler))
-    return CrawlClient(base_url=BASE, api_key=None, timeout=5.0, client=http, contract=contract)
-
-
-def _dials(record: list[httpx.Request]) -> list[tuple[str, str]]:
-    return [(request.method, request.url.path) for request in record]
+def _connect_refused(_request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("refused")
 
 
 def test_the_crawl_door_is_the_one_the_service_advertises():
@@ -126,9 +134,7 @@ def test_offering_an_extraction_the_service_lacks_refuses_before_dialing(capsys)
     """Mutant killed: sending a method the service does not advertise."""
     capabilities = dict(CAPABILITIES, supported_extractions=[])
     record: list[httpx.Request] = []
-    code = run_crawl([URL], client=_client(discovery(_recording(record), capabilities=capabilities)))
-    assert code == EXIT_PROTOCOL
-    stderr = capsys.readouterr().err
+    stderr = _refused(_outcome(capsys, _recording(record), capabilities=capabilities))
     assert "extraction methods the CLI offers" in stderr, stderr
     assert [request for request in record if request.method == "POST"] == []
 
@@ -136,94 +142,67 @@ def test_offering_an_extraction_the_service_lacks_refuses_before_dialing(capsys)
 def test_identity_skew_between_discovery_documents_refuses(capsys):
     """Mutant killed: mixing doors from two builds behind one URL."""
     capabilities = dict(CAPABILITIES, version="0.7.0")
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, capabilities=capabilities)))
-    assert code == EXIT_PROTOCOL
-    stderr = capsys.readouterr().err
+    stderr = _refused(_outcome(capsys, capabilities=capabilities))
     assert "identity skew" in stderr and VERSION in stderr and "0.7.0" in stderr, stderr
 
 
 def test_a_well_known_without_a_required_link_refuses_by_name(capsys):
     """Mutant killed: trusting a discovery record that omits a dialed link."""
     well_known = dict(WELL_KNOWN, links={key: value for key, value in LINKS.items() if key != "trace"})
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "'trace' link" in capsys.readouterr().err
+    assert "'trace' link" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_an_old_service_without_the_well_known_door_falls_back_loudly(capsys):
-    """Owner decision: a 404 discovery answer uses the documented default routes, loudly."""
+    """Owner decision: a 404 discovery empty_envelope uses the documented default routes, loudly."""
     record: list[httpx.Request] = []
-    code = run_crawl([URL], client=_client(discovery(_recording(record), status=404)))
-    assert code == EXIT_SUCCESS
-    stderr = capsys.readouterr().err
+    code, stderr = _outcome(capsys, _recording(record), status=404)
+    assert code == EXIT_SUCCESS, stderr
     assert "warning" in stderr and WELL_KNOWN_LINK in stderr and "default routes" in stderr, stderr
-    assert [(request.method, request.url.path) for request in record] == [("POST", "/v1/crawl")]
+    assert _dials(record) == [("POST", "/v1/crawl")]
 
 
 def test_a_broken_discovery_door_refuses_naming_the_minimum_version(capsys):
     """A non-404 discovery failure is not an old service: refuse with the version floor."""
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, status=500)))
-    assert code == EXIT_PROTOCOL
-    stderr = capsys.readouterr().err
+    stderr = _refused(_outcome(capsys, status=500))
     assert "answered 500" in stderr, stderr
     assert MIN_SUPPORTED_SERVICE_VERSION in stderr, stderr
 
 
 def test_a_capabilities_404_does_not_fall_back(capsys):
     """Only the well-known 404 means an old service; a missing caps door is a broken contract."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_LINK:
-            return httpx.Response(200, json=WELL_KNOWN)
-        return httpx.Response(404, json={})
-
-    code = run_crawl([URL], client=_client(handler))
-    assert code == EXIT_PROTOCOL
-    assert "answered 404" in capsys.readouterr().err
+    stderr = _refused_handler(
+        capsys, _two_doors(httpx.Response(200, json=WELL_KNOWN), httpx.Response(404, json={}))
+    )
+    assert "answered 404" in stderr
 
 
 def test_a_well_known_answer_that_is_not_json_refuses(capsys):
     """Mutant killed: parsing a non-JSON discovery body as if it were a contract."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_LINK:
-            return httpx.Response(200, text="<html>hello</html>")
-        return httpx.Response(200, json=CAPABILITIES)
-
-    code = run_crawl([URL], client=_client(handler))
-    assert code == EXIT_PROTOCOL
-    assert "did not answer JSON" in capsys.readouterr().err
+    stderr = _refused_handler(capsys, _two_doors(httpx.Response(200, text="<html>hello</html>")))
+    assert "did not answer JSON" in stderr
 
 
 def test_a_discovery_answer_that_is_not_an_object_refuses(capsys):
     """Mutant killed: indexing a JSON list as if it were the discovery map."""
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=["nope"])))
-    assert code == EXIT_PROTOCOL
-    assert "not a JSON object" in capsys.readouterr().err
+    assert "not a JSON object" in _refused(_outcome(capsys, well_known=["nope"]))
 
 
 def test_links_that_are_not_a_map_refuse(capsys):
     """Mutant killed: iterating a non-map links value without validating it."""
     malformed = dict(WELL_KNOWN, links=[])
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=malformed)))
-    assert code == EXIT_PROTOCOL
-    assert "links map" in capsys.readouterr().err
+    assert "links map" in _refused(_outcome(capsys, well_known=malformed))
 
 
 def test_recommended_endpoints_absent_refuse(capsys):
     """Mutant killed: assuming a recommended_endpoints list the record omits."""
     well_known = {key: value for key, value in WELL_KNOWN.items() if key != "recommended_endpoints"}
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "recommended_endpoints" in capsys.readouterr().err
+    assert "recommended_endpoints" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_endpoints_without_a_post_crawl_door_refuse(capsys):
     """Mutant killed: falling back to a guessed crawl path when none is advertised."""
     well_known = dict(WELL_KNOWN, recommended_endpoints=["GET /health", "GET /v1/crawl/{request_id}"])
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "no POST crawl endpoint" in capsys.readouterr().err
+    assert "no POST crawl endpoint" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_non_string_endpoint_entries_are_skipped():
@@ -236,36 +215,26 @@ def test_non_string_endpoint_entries_are_skipped():
 def test_a_retrieval_link_without_the_request_id_placeholder_refuses(capsys):
     """Mutant killed: formatting a retrieval link that carries no placeholder."""
     well_known = dict(WELL_KNOWN, links=dict(LINKS, result_retrieval="/v1/results"))
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "{request_id}" in capsys.readouterr().err
+    assert "{request_id}" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_capabilities_without_supported_extractions_refuse(capsys):
     """Mutant killed: accepting a capabilities payload that never states them."""
     capabilities = {key: value for key, value in CAPABILITIES.items() if key != "supported_extractions"}
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, capabilities=capabilities)))
-    assert code == EXIT_PROTOCOL
-    assert "supported_extractions" in capsys.readouterr().err
+    assert "supported_extractions" in _refused(_outcome(capsys, capabilities=capabilities))
 
 
 def test_a_payload_without_a_service_identity_refuses(capsys):
     """Mutant killed: comparing identities that a document never declared."""
     well_known = {key: value for key, value in WELL_KNOWN.items() if key != "version"}
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "does not name its service and version" in capsys.readouterr().err
+    assert "does not name its service and version" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_unreachable_discovery_is_a_transport_failure(capsys):
     """A refused connection while proving the contract exits as unreachable, not protocol."""
-
-    def handler(_request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("connection refused")
-
-    code = run_crawl([URL], client=_client(handler, contract=None))
+    code, stderr = _served(capsys, _connect_refused, contract=None)
     assert code == EXIT_SERVER_OR_TRANSPORT
-    assert "cannot reach crawl service" in capsys.readouterr().err
+    assert "cannot reach crawl service" in stderr
 
 
 def test_an_api_key_reaches_an_injected_client():
@@ -281,15 +250,7 @@ def test_an_api_key_reaches_an_injected_client():
 
 def test_a_retrieval_get_that_cannot_connect_is_a_transport_error():
     """Mutant killed: letting httpx's own transport error escape the GET door unwrapped."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_LINK:
-            return httpx.Response(200, json=WELL_KNOWN)
-        if request.url.path == CAPABILITIES_PATH:
-            return httpx.Response(200, json=CAPABILITIES)
-        raise httpx.ConnectError("refused")
-
-    with _client(handler) as client:
+    with _client(discovery(_connect_refused)) as client:
         with pytest.raises(TransportError, match="cannot reach crawl service"):
             client.result("r1")
 
@@ -333,89 +294,60 @@ def test_the_cli_sources_no_endpoint_table_of_its_own():
 def test_a_crawl_endpoint_that_is_not_rooted_refuses(capsys):
     """Mutant killed: dialing an unrooted crawl path the record advertised."""
     well_known = dict(WELL_KNOWN, recommended_endpoints=["POST v1/crawl"])
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "not a rooted path" in capsys.readouterr().err
+    assert "not a rooted path" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_a_crawl_endpoint_with_whitespace_refuses(capsys):
     """Mutant killed: accepting a crawl path whose middle segment carries a space."""
     well_known = dict(WELL_KNOWN, recommended_endpoints=["POST /v1/crawl extra/crawl"])
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "whitespace" in capsys.readouterr().err
+    assert "whitespace" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_a_crawl_endpoint_carrying_a_network_location_refuses(capsys):
     """Mutant killed: accepting a path whose leading // parses as a host."""
     well_known = dict(WELL_KNOWN, recommended_endpoints=["POST //evil.example/crawl"])
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "network location" in capsys.readouterr().err
+    assert "network location" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_a_crawl_endpoint_with_a_control_character_refuses(capsys):
     """Mutant killed: forwarding a NUL to httpx, whose InvalidURL exits 70."""
     well_known = dict(WELL_KNOWN, recommended_endpoints=["POST /v1/cra\x00wl/crawl"])
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "non-printable" in capsys.readouterr().err
+    assert "non-printable" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_a_retrieval_template_with_an_unknown_field_refuses(capsys):
     """Mutant killed: deferring a KeyError in the result template to the poll call."""
     well_known = dict(WELL_KNOWN, links=dict(LINKS, result_retrieval="/v1/jobs/{request_id}/{other}"))
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "cannot be formatted" in capsys.readouterr().err
+    assert "cannot be formatted" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_a_trace_template_with_an_unknown_field_refuses(capsys):
     """Mutant killed: deferring a KeyError in the trace template to the trace call."""
     well_known = dict(WELL_KNOWN, links=dict(LINKS, trace="/v1/jobs/{request_id}/{other}"))
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "cannot be formatted" in capsys.readouterr().err
+    assert "cannot be formatted" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_a_discovery_body_declaring_over_the_cap_refuses(capsys):
     """Mutant killed: reading a discovery body whose declared length exceeds the cap."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_LINK:
-            return httpx.Response(200, json=WELL_KNOWN, headers={"Content-Length": str(1 << 30)})
-        return httpx.Response(200, json=CAPABILITIES)
-
-    code = run_crawl([URL], client=_client(handler))
-    assert code == EXIT_PROTOCOL
-    stderr = capsys.readouterr().err
+    well_known_response = httpx.Response(200, json=WELL_KNOWN, headers={"Content-Length": str(1 << 30)})
+    stderr = _refused_handler(capsys, _two_doors(well_known_response))
     assert "declares" in stderr and "-byte cap" in stderr, stderr
 
 
 def test_a_discovery_body_over_the_cap_refuses(monkeypatch, capsys):
     """Mutant killed: buffering a discovery body past the cap whole."""
     monkeypatch.setattr(body, "BODY_CAP", 32)
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_LINK:
-            return httpx.Response(200, stream=httpx.ByteStream(b"{" + b"x" * 64))
-        return httpx.Response(200, json=CAPABILITIES)
-
-    code = run_crawl([URL], client=_client(handler))
-    assert code == EXIT_PROTOCOL
-    assert "exceeds the 32-byte cap" in capsys.readouterr().err
+    streamed = httpx.Response(200, stream=httpx.ByteStream(b"{" + b"x" * 64))
+    assert "exceeds the 32-byte cap" in _refused_handler(capsys, _two_doors(streamed))
 
 
 def test_a_non_numeric_declared_length_falls_back_to_the_streaming_cap(capsys):
     """Mutant killed: trusting a non-numeric Content-Length as zero or crashing on it."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == WELL_KNOWN_LINK:
-            return httpx.Response(200, json=WELL_KNOWN, headers={"Content-Length": "not-a-number"})
-        return httpx.Response(200, json=CAPABILITIES)
-
-    code = run_crawl([URL], client=_client(handler))
-    assert code == EXIT_SUCCESS, capsys.readouterr().err
+    declared = httpx.Response(200, json=WELL_KNOWN, headers={"Content-Length": "not-a-number"})
+    code, stderr = _served(capsys, _two_doors(declared))
+    assert code == EXIT_SUCCESS, stderr
 
 
 def test_a_crawl_body_over_the_cap_is_a_client_error(monkeypatch):
@@ -442,9 +374,7 @@ def test_a_crawl_body_over_the_cap_is_a_client_error(monkeypatch):
 def test_a_retrieval_template_that_is_not_one_plain_request_id_field_refuses(capsys, template):
     """Mutant killed: format() raising AttributeError/TypeError past the refusal door."""
     well_known = dict(WELL_KNOWN, links=dict(LINKS, result_retrieval=template))
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "cannot be formatted" in capsys.readouterr().err
+    assert "cannot be formatted" in _refused(_outcome(capsys, well_known=well_known))
 
 
 def test_the_discovery_depth_cap_admits_exactly_its_value():
@@ -470,6 +400,4 @@ def test_a_discovery_document_nested_past_the_depth_cap_refuses(capsys):
 def test_a_retrieval_template_with_an_unbalanced_brace_refuses(capsys):
     """Mutant killed: Formatter().parse() raising ValueError past the refusal door."""
     well_known = dict(WELL_KNOWN, links=dict(LINKS, result_retrieval="/v1/jobs/{request_id"))
-    code = run_crawl([URL], client=_client(discovery(_crawl_answer, well_known=well_known)))
-    assert code == EXIT_PROTOCOL
-    assert "cannot be formatted" in capsys.readouterr().err
+    assert "cannot be formatted" in _refused(_outcome(capsys, well_known=well_known))

@@ -8,6 +8,9 @@ from __future__ import annotations
 import io
 import subprocess
 import tomllib
+from dataclasses import dataclass
+
+import pytest
 
 from crawlutron.deployment import DEFAULT_IMAGE, run_up
 from crawlutron_cli.__main__ import (
@@ -23,30 +26,109 @@ from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import discovered_files
 
 
-class _ScriptedRun:
-    """Scripted subprocess runner that records every call and answers like docker."""
+@dataclass(frozen=True)
+class _Outcome:
+    """One command family's scripted answer: exit code and captured streams."""
 
-    def __init__(self, image_present: bool = True) -> None:
+    returncode: int = 0
+    stdout: str = ""
+    stderr: str = ""
+
+
+class _ClosedStdin:
+    """A stdin that cannot be read: reading it raises instead of returning a line."""
+
+    def readline(self) -> str:
+        raise ValueError("I/O operation on closed file")
+
+
+class _ScriptedRun:
+    """Scripted subprocess runner that records every call and answers like docker.
+
+    One answer per command family (``info``, ``image inspect``, ``pull``, ``run``,
+    ``curl``); a test states the family's outcome and reads the recorded argv back.
+    """
+
+    def __init__(
+        self,
+        *,
+        image_present: bool = True,
+        pull: _Outcome | None = None,
+        run: _Outcome | None = None,
+        curl: _Outcome | None = None,
+    ) -> None:
         self.calls: list[list[str]] = []
         self.image_present = image_present
+        self.pull = _Outcome() if pull is None else pull
+        self.run = _Outcome(stdout="container-1") if run is None else run
+        self.curl = _Outcome(stdout="ok") if curl is None else curl
 
-    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+    def __call__(
+        self,
+        argv: list[str],
+        capture_output: bool = True,
+        text: bool = True,
+        check: bool = False,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Answer one family; ``check`` raises as the real runner does.
+
+        ``capture_output``/``text``/``timeout`` are modelled by construction -- captured
+        text, no process, and no silent acceptance of any other shape.
+        """
+        assert capture_output and text, "the scripted runner only answers captured text runs"
+        assert timeout is None or timeout > 0, "a subprocess timeout is always positive"
         self.calls.append(list(argv))
-        if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
+        answer = self._answer_for(argv)
+        if check and answer.returncode != 0:
+            raise subprocess.CalledProcessError(answer.returncode, argv, answer.stdout, answer.stderr)
+        return answer
+
+    def _answer_for(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        """The scripted answer for one command family, decided by its argv."""
+        if argv[1:2] == ["info"]:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[1:3] == ["image", "inspect"]:
             if self.image_present:
                 return subprocess.CompletedProcess(argv, 0, "", "")
             return subprocess.CompletedProcess(
                 argv, 1, "", f"Error response from daemon: No such image: {argv[-1]}"
             )
-        if len(argv) >= 2 and argv[1] == "pull":
-            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[1:2] == ["pull"]:
+            return subprocess.CompletedProcess(argv, self.pull.returncode, self.pull.stdout, self.pull.stderr)
         if argv[0] == "curl":
-            return subprocess.CompletedProcess(argv, 0, "ok", "")
-        return subprocess.CompletedProcess(argv, 0, "container-1", "")
+            return subprocess.CompletedProcess(argv, self.curl.returncode, self.curl.stdout, self.curl.stderr)
+        return subprocess.CompletedProcess(argv, self.run.returncode, self.run.stdout, self.run.stderr)
 
 
 def _docker_run_script(image_present: bool = True) -> _ScriptedRun:
     return _ScriptedRun(image_present=image_present)
+
+
+def _run_call(run: _ScriptedRun) -> list[str]:
+    """The single recorded ``docker run`` argv."""
+    run_calls = [c for c in run.calls if c[0] == "docker" and len(c) > 1 and c[1] == "run"]
+    assert run_calls, "no docker run call recorded"
+    return run_calls[0]
+
+
+def _curl_call(run: _ScriptedRun) -> list[str]:
+    """The first recorded ``curl`` argv."""
+    curl_calls = [c for c in run.calls if c[0] == "curl"]
+    assert curl_calls, "no curl call recorded"
+    return curl_calls[0]
+
+
+def _flag_value(argv: list[str], flag: str) -> str:
+    """The value immediately after ``flag`` in a recorded argv."""
+    return argv[argv.index(flag) + 1]
+
+
+def _pin_deployment_time(monkeypatch) -> None:
+    """Freeze the deployment clock and make sleep advance it."""
+    timeline = Timeline()
+    monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
 
 
 def _up(run, args: list[str]) -> int:
@@ -60,6 +142,16 @@ def _up_ok(run, args: list[str]) -> None:
     assert code == EXIT_SUCCESS
 
 
+def test_the_scripted_runner_honours_check_like_the_real_runner():
+    """Mutant killed: accepting ``check`` and never raising, so a caller that asked
+    for a raise would read a failing command as success."""
+    scripted = _ScriptedRun(run=_Outcome(1, "", "port is already allocated"))
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        scripted(["docker", "run", "img"], check=True)
+    assert raised.value.returncode == 1
+    assert raised.value.cmd == ["docker", "run", "img"]
+
+
 def test_run_up_image_present_starts_container_and_waits_for_health():
     run = _docker_run_script()
     _up_ok(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3", "--yes"])
@@ -68,8 +160,10 @@ def test_run_up_image_present_starts_container_and_waits_for_health():
     assert any(c[0] == "curl" for c in run.calls)
 
 
-def test_run_up_missing_image_without_yes_returns_usage(monkeypatch):
-    monkeypatch.setattr("crawlutron.deployment.sys.stdin", io.StringIO("n\n"))
+@pytest.mark.parametrize("stdin", [io.StringIO("n\n"), _ClosedStdin()], ids=["declined", "closed"])
+def test_a_declined_pull_prompt_refuses_without_pulling(monkeypatch, stdin):
+    """Mutant killed: pulling (or crashing) when the prompt says no or cannot be read."""
+    monkeypatch.setattr("crawlutron.deployment.sys.stdin", stdin)
     run = _docker_run_script(image_present=False)
     code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3"])
     assert code == EXIT_USAGE
@@ -102,98 +196,42 @@ def test_run_up_no_wait_for_health_starts_without_curl():
     assert not any(c[0] == "curl" for c in run.calls)
 
 
-def test_run_up_default_base_url_uses_default_host_port():
-    """Default base URL publishes host port 8765."""
-    calls: list[list[str]] = []
-
-    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-        calls.append(list(argv))
-        if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if len(argv) >= 2 and argv[1] == "pull":
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[0] == "curl":
-            return subprocess.CompletedProcess(argv, 0, "ok", "")
-        return subprocess.CompletedProcess(argv, 0, "container-1", "")
-
-    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes"], run=run)
-    assert code == EXIT_SUCCESS
-    run_calls = [c for c in calls if c[0] == "docker" and len(c) > 1 and c[1] == "run"]
-    assert run_calls, "no docker run call recorded"
-    dash_p = run_calls[0].index("-p")
-    assert run_calls[0][dash_p + 1] == "127.0.0.1:8765:8765"
-
-
-def test_run_up_uses_base_url_derived_host_port():
-    """An alternate --base-url publishes its host port instead of 8765."""
-    calls: list[list[str]] = []
-
-    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-        calls.append(list(argv))
-        if len(argv) >= 3 and argv[1] == "image" and argv[2] == "inspect":
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if len(argv) >= 2 and argv[1] == "pull":
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[0] == "curl":
-            return subprocess.CompletedProcess(argv, 0, "ok", "")
-        return subprocess.CompletedProcess(argv, 0, "container-1", "")
-
-    code = run_up(
-        ["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://127.0.0.1:9999"],
-        run=run,
-    )
-    assert code == EXIT_SUCCESS
-    run_calls = [c for c in calls if c[0] == "docker" and len(c) > 1 and c[1] == "run"]
-    assert run_calls, "no docker run call recorded"
-    dash_p = run_calls[0].index("-p")
-    assert run_calls[0][dash_p + 1] == "127.0.0.1:9999:8765"
+@pytest.mark.parametrize(
+    ("args_extra", "expected_publish"),
+    [
+        ([], "127.0.0.1:8765:8765"),
+        (["--base-url", "http://127.0.0.1:9999"], "127.0.0.1:9999:8765"),
+    ],
+    ids=["default-base-url", "base-url-derived-host-port"],
+)
+def test_run_up_publishes_the_base_url_host_port(args_extra, expected_publish):
+    """Mutant killed: a hardcoded host port, or a publish that ignores --base-url."""
+    run = _docker_run_script()
+    _up_ok(run, ["--image", "img", "--tag", "1.2.3", "--yes", *args_extra])
+    assert _flag_value(_run_call(run), "-p") == expected_publish
 
 
 def test_run_up_curl_attempt_carries_bounded_max_time(monkeypatch):
     """Each curl /health attempt carries --max-time bounded by the remaining budget."""
-    calls: list[list[str]] = []
-
-    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-        calls.append(list(argv))
-        return subprocess.CompletedProcess(argv, 0, "ok", "")
-
-    timeline = Timeline()
-    monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
-    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"], run=run)
-    assert code == EXIT_SUCCESS
-    curl_calls = [c for c in calls if c[0] == "curl"]
-    assert curl_calls, "no curl call recorded"
-    assert "--max-time" in curl_calls[0], f"curl call missing --max-time: {curl_calls[0]}"
-    max_time = curl_calls[0][curl_calls[0].index("--max-time") + 1]
+    run = _docker_run_script()
+    _pin_deployment_time(monkeypatch)
+    _up_ok(run, ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"])
+    max_time = _flag_value(_curl_call(run), "--max-time")
     assert max_time == "0.05", f"the whole remaining budget, exactly: {max_time}"
 
 
 def test_run_up_curl_max_time_is_the_remaining_budget_not_the_default(monkeypatch):
     """--max-time is the health budget, so it is exactly the budget at the first probe."""
-    calls: list[list[str]] = []
-
-    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-        calls.append(list(argv))
-        return subprocess.CompletedProcess(argv, 0, "ok", "")
-
-    timeline = Timeline()
-    monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
-    code = run_up(
-        ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.5"],
-        run=run,
-    )
-    assert code == EXIT_SUCCESS
-    curl_calls = [c for c in calls if c[0] == "curl"]
-    assert curl_calls, "no curl call recorded"
-    max_time = float(curl_calls[0][curl_calls[0].index("--max-time") + 1])
+    run = _docker_run_script()
+    _pin_deployment_time(monkeypatch)
+    _up_ok(run, ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.5"])
+    max_time = float(_flag_value(_curl_call(run), "--max-time"))
     assert max_time == 0.5, f"--max-time must be the remaining budget, not a default: {max_time}"
 
 
 def test_run_up_unbracketed_ipv6_refuses(monkeypatch, capsys):
     """An unbracketed IPv6 literal is a usage refusal naming a usable base URL."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *a, **k: "/usr/bin/docker")
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *_args, **_kwargs: "/usr/bin/docker")
     code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://::1:8765"])
     assert code == EXIT_USAGE
     assert "malformed base URL" in capsys.readouterr().err
@@ -203,10 +241,7 @@ def test_run_up_publishes_the_container_on_an_any_address_bind():
     """The image binds loopback by default; a published port needs 0.0.0.0 inside."""
     run = _docker_run_script()
     _up_ok(run, ["--image", "img", "--tag", "1.2.3", "--yes"])
-    run_calls = [c for c in run.calls if c[0] == "docker" and len(c) > 1 and c[1] == "run"]
-    assert run_calls, "no docker run call recorded"
-    env_index = run_calls[0].index("-e")
-    assert run_calls[0][env_index + 1] == "CRAWLUTRON_HOST=0.0.0.0"
+    assert _flag_value(_run_call(run), "-e") == "CRAWLUTRON_HOST=0.0.0.0"
 
 
 def test_the_default_image_is_the_published_registry_path():
@@ -225,16 +260,7 @@ def test_the_quickstart_docker_run_publishes_a_reachable_port():
 
 def test_run_up_reports_why_the_image_could_not_be_pulled(capsys):
     """The operator sees the pull cause, not only 'did not become healthy'."""
-
-    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-        if argv[1:2] == ["info"]:
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
-            return subprocess.CompletedProcess(
-                argv, 1, "", "Error response from daemon: No such image: ghcr.io/adambarber/nope:1.2.3"
-            )
-        return subprocess.CompletedProcess(argv, 1, "", "manifest unknown")
-
+    run = _ScriptedRun(image_present=False, pull=_Outcome(1, "", "manifest unknown"))
     code = run_up(["--image", "ghcr.io/adambarber/nope", "--tag", "1.2.3", "--yes"], run=run)
     assert code == EXIT_SERVER_OR_TRANSPORT
     stderr = capsys.readouterr().err
@@ -245,7 +271,7 @@ def test_run_up_reports_why_the_image_could_not_be_pulled(capsys):
 
 def test_run_up_without_docker_or_the_native_entrypoint_refuses_by_name(monkeypatch, capsys):
     """No docker and no crawlutron-service: name both remedies, never a traceback."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *a, **k: None)
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *_args, **_kwargs: None)
     assert run_up(["--image", "img", "--tag", "1.2.3", "--yes"]) == EXIT_SERVER_OR_TRANSPORT
     stderr = capsys.readouterr().err
     assert "starting natively" in stderr
@@ -254,16 +280,7 @@ def test_run_up_without_docker_or_the_native_entrypoint_refuses_by_name(monkeypa
 
 def test_run_up_reports_a_failed_docker_run(monkeypatch, capsys):
     """A failing ``docker run`` names its cause and exits as a transport error."""
-
-    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        if argv[1:2] == ["info"]:
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[0] == "curl":
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        return subprocess.CompletedProcess(argv, 1, "", "port is already allocated")
-
+    run = _ScriptedRun(run=_Outcome(1, "", "port is already allocated"))
     monkeypatch.setattr("crawlutron.deployment.subprocess.run", run)
     code = run_up(["--image", "img", "--tag", "1.2.3", "--yes"])
     assert code == EXIT_SERVER_OR_TRANSPORT
@@ -274,42 +291,23 @@ def test_run_up_reports_a_failed_docker_run(monkeypatch, capsys):
 
 def test_run_up_uses_default_runner_when_run_not_given(monkeypatch):
     """run_up() with no run= argument exercises _default_run."""
-    calls: list[list[str]] = []
-
-    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        calls.append(list(argv))
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
+    run = _ScriptedRun()
     monkeypatch.setattr("crawlutron.deployment.subprocess.run", run)
     code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--no-wait-for-health"])
     assert code == EXIT_SUCCESS
-    assert calls
+    assert run.calls
 
 
 def test_run_up_never_becomes_healthy(monkeypatch):
     """A service that never turns healthy exits with a transport error after the deadline."""
-    calls: list[list[str]] = []
-
-    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        calls.append(list(argv))
-        if len(argv) >= 3 and argv[1:3] == ["image", "inspect"]:
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if len(argv) >= 2 and argv[1] == "pull":
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[0] == "curl":
-            return subprocess.CompletedProcess(argv, 1, "", "")
-        return subprocess.CompletedProcess(argv, 0, "container-1", "")
-
-    timeline = Timeline()
-    monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
-    code = run_up(
-        ["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"],
-        run=run,
-    )
+    run = _ScriptedRun(curl=_Outcome(1, "", ""))
+    _pin_deployment_time(monkeypatch)
+    monkeypatch.setattr("crawlutron.deployment.subprocess.run", run)
+    code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--health-timeout", "0.05"])
     assert code == EXIT_SERVER_OR_TRANSPORT
-    curls = [c for c in calls if c[0] == "curl"]
-    assert len(curls) == 1, "a 0.05 s budget with 1 s polls gets exactly one probe, never zero"
+    assert len([c for c in run.calls if c[0] == "curl"]) == 1, (
+        "a 0.05 s budget with 1 s polls gets exactly one probe, never zero"
+    )
 
 
 def test_cli_up_delegates_to_deployment_helper():
@@ -349,17 +347,3 @@ def test_cli_does_not_redeclare_default_base_url():
     source = sources[path]
     assert "DEFAULT_BASE_URL = " not in source, "__main__.py must not redeclare DEFAULT_BASE_URL"
     assert "from crawlutron.deployment import DEFAULT_BASE_URL" in source
-
-
-def test_a_closed_stdin_on_the_pull_prompt_is_a_usage_refusal(monkeypatch):
-    """A stdin that cannot be read declines the pull instead of raising."""
-
-    class _ClosedStdin:
-        def readline(self) -> str:
-            raise ValueError("I/O operation on closed file")
-
-    monkeypatch.setattr("crawlutron.deployment.sys.stdin", _ClosedStdin())
-    run = _docker_run_script(image_present=False)
-    code = _up(run, ["--image", "packages/core/crawlutron/crawlutron", "--tag", "1.2.3"])
-    assert code == EXIT_USAGE
-    assert not any(c[1] == "pull" for c in run.calls)
