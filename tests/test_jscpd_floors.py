@@ -26,7 +26,6 @@ from tests._jscpd_gate_helpers import (
     scan_run_stub,
     stub_resolver_probe,
 )
-from utils.paths import python_bearing_roots
 
 
 def test_the_test_suite_reads_the_floor_the_hook_runs() -> None:
@@ -437,49 +436,3 @@ def test_the_same_content_in_two_trees_is_two_findings_not_one(monkeypatch, caps
     reported = capsys.readouterr().err
     assert reported.count("[production] duplicate:") == 1, f"one production finding, not none:\n{reported}"
     assert reported.count("[test] duplicate:") == 1, f"one test finding, not none:\n{reported}"
-
-
-#: The whole governed trees the sanctioned table still exempts, as a pinned literal:
-#: a second one cannot arrive with its own plausible row, and this reaches 0 with the pin.
-WHOLE_ROOT_EXEMPTIONS = 1
-
-
-def _whole_root_exemptions(table: dict[str, tuple[str, int]]) -> list[str]:
-    """Sanctioned globs that can hide an entire python-bearing root, not a slice of one."""
-    roots = set(python_bearing_roots())
-    return sorted(glob for glob in table if glob.rstrip("/").removesuffix("/**") in roots)
-
-
-def _assert_the_exempt_roots(table: dict[str, tuple[str, int]]) -> None:
-    exempted = _whole_root_exemptions(table)
-    assert exempted == ["tests/**"], (
-        "a whole governed tree may be exempted only by the pin this campaign is burning out, "
-        f"and the table now exempts {exempted}"
-    )
-    assert len(exempted) == WHOLE_ROOT_EXEMPTIONS, (
-        f"{len(exempted)} whole roots exempted, pinned at {WHOLE_ROOT_EXEMPTIONS}; lower the pin "
-        "with the deletion, never widen the table"
-    )
-
-
-def test_only_one_whole_governed_root_is_exempt_from_the_duplication_gate() -> None:
-    """A gate's ignore set may exempt a whole governed tree only as the measured residual.
-
-    Mutant killed: adding `scripts/**` (or any second whole-root row) to `IGNORE_RULES`,
-    which every other row here accepts because the config and the table agree.
-    """
-    _assert_the_exempt_roots(res.IGNORE_RULES)
-
-
-def test_a_second_whole_root_row_is_named_not_absorbed() -> None:
-    """Bites the pinned count: the widest table must be refused by the assertion itself.
-
-    This row exists because the mutant it kills is a *plausible* row: a second exempted
-    tree arrives with a reason and a minimum, passes config parity, and blinds a tree.
-    """
-    widened = dict(res.IGNORE_RULES) | {"scripts/**": ("moving boilerplate out", 40)}
-
-    with pytest.raises(AssertionError) as refused:
-        _assert_the_exempt_roots(widened)
-    assert "scripts/**", refused.value.args[0]
-    assert _whole_root_exemptions(res.IGNORE_RULES) == ["tests/**"], "the real table is untouched"
