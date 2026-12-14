@@ -309,7 +309,13 @@ async def _crawl_and_build_response(
         delta_context=delta_context,
     )
     _persist_unified_job_results(job, response_model)
-    await job_store.asave(job)
+    if not await job_store.asave(job):
+        # The row moved under the crawl; the terminal CAS below is fenced the same
+        # way, so the pinned CAS-loss trace reports it and nothing here is silent.
+        logger.warning(
+            "async_crawl_results_write_refused",
+            extra={"request_id": redact_urls_in_text(request_id)},
+        )
     return response_model.model_dump()
 
 

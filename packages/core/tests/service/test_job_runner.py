@@ -9,6 +9,7 @@ import pytest
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.result_record import ProducerEnvelope
+from crawlutron.models.taxonomy import Classification
 from crawlutron.service import job_runner
 from crawlutron.storage.job_store import DEFAULT_JOB_CLAIM_SECONDS, JobStatus
 from crawlutron.storage.safe_db import (
@@ -18,7 +19,9 @@ from crawlutron.storage.safe_db import (
     WriteRejected,
 )
 from tests._job_drivers import _seed_job
-from tests._job_harnesses import make_job_store
+from tests._job_harnesses import ScriptedExecute, make_job_store
+from tests._policy_factories import canonical
+from tests._result_builders import engine_result
 
 ROOT = "http://example.test/root"
 POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 1, "respect_robots": False}}
@@ -155,3 +158,103 @@ class TestStorageFailurePausesForRecovery:
         assert finished is not None
         assert finished.status is JobStatus.PAUSED
         assert engine.calls == _RETRY_ATTEMPTS
+
+
+class TestRefusedBatchSaveAbandonsTheBatch:
+    async def test_a_fence_refused_batch_save_stops_the_loop_instead_of_writing_stale(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Kills the mutant that drops ``asave``'s verdict in ``_renew_claim_and_save``.
+
+        A refused save must abandon the batch, never rewrite the row from a stale
+        snapshot it already left behind.
+        """
+        store = make_job_store(tmp_path)
+        job = _seed_job(store, ROOT, POLICY, frontier=[ROOT])
+        job_runner.install_execute_crawl(
+            ScriptedExecute(results=[engine_result(canonical(ROOT), Classification.rendered)])
+        )
+        real_reload, real_save = store.areload_state, store.asave
+        reloads = 0
+        sibling_generation = 0
+
+        async def racing_reload(job_id: str, *, frontier_limit: int | None = None):
+            nonlocal reloads, sibling_generation
+            reloads += 1
+            snapshot = await real_reload(job_id, frontier_limit=frontier_limit)
+            if reloads == 2:  # the batch reload: a sibling write lands right after it
+                sibling = await store.aload(job_id)
+                assert sibling is not None
+                assert await real_save(sibling) is True
+                sibling_generation = sibling.generation
+            return snapshot
+
+        monkeypatch.setattr(store, "areload_state", racing_reload)
+        try:
+            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
+        finally:
+            job_runner.reset_execute_crawl()
+        finished = await store.aload(job.job_id)
+        assert finished is not None
+        assert finished.status is JobStatus.RUNNING, (
+            "the batch save was fence-refused, yet the loop ran on and left the job "
+            f"{finished.status.value}: a refused write must abandon the batch, never "
+            "continue on the stale snapshot the fence already rejected"
+        )
+        assert finished.generation == sibling_generation, (
+            "the runner wrote the row again after the fence refused it: it clobbered the "
+            "sibling write at generation "
+            f"{sibling_generation} from a snapshot the row had already moved past"
+        )
+
+
+class TestRefusedSitemapSeedAbandonsBeforeTheLoop:
+    async def test_a_refused_sitemap_seed_save_skips_the_claim_loop(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Kills the mutant that saves the sitemap seed without checking its verdict.
+
+        A refusal means the seeded frontier never reached the row, so the loop must
+        not start and crawl from an un-seeded job.
+        """
+        store = make_job_store(tmp_path)
+        seeded_policy: dict[str, JsonValue] = {
+            "limits": {"max_depth": 1, "max_pages": 5, "respect_robots": False},
+            "discovery": {"robots": True, "sitemaps": True, "feeds": True},
+        }
+        job = _seed_job(store, ROOT, seeded_policy, frontier=[ROOT])
+        scripted = ScriptedExecute(results=[engine_result(canonical(ROOT), Classification.rendered)])
+        calls = 0
+
+        async def counting(payload, *, settings, shutdown_event):
+            nonlocal calls
+            calls += 1
+            return await scripted(payload, settings=settings, shutdown_event=shutdown_event)
+
+        async def sitemap_candidates(root_url, context, container):
+            return [ROOT]
+
+        real_asave = store.asave
+        seed_refused = False
+
+        async def refusing_seed_save(job_state):
+            nonlocal seed_refused
+            if not seed_refused:
+                seed_refused = True
+                return False
+            return await real_asave(job_state)
+
+        monkeypatch.setattr(store, "asave", refusing_seed_save)
+        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
+        job_runner.install_execute_crawl(counting)
+        try:
+            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
+        finally:
+            job_runner.reset_execute_crawl()
+        assert calls == 0, (
+            "the sitemap seed save was fence-refused, yet the claim loop ran and crawled "
+            f"{calls} batch(es) from a row that never held the seeded frontier"
+        )
+        finished = await store.aload(job.job_id)
+        assert finished is not None
+        assert finished.status is JobStatus.RUNNING

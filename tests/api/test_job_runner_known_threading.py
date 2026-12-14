@@ -118,6 +118,7 @@ def _loop_store(state: CrawlJobState) -> MagicMock:
     async def asave(job: CrawlJobState):
         nonlocal current
         current = job
+        return True
 
     async def aset_status(job_id, new, *, expected, **kwargs):
         nonlocal current

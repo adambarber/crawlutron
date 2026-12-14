@@ -149,10 +149,13 @@ def _resolved_items(
 
 
 async def _renew_claim_and_save(job_store: JobStore, job_id: str, token: str, job: CrawlJobState) -> bool:
+    """Renew the claim, then persist; False when the claim or the row fence refused.
+
+    A refused save abandons the batch rather than ticking over a stale snapshot.
+    """
     if await renew_claim(job_store, job_id, token) is False:
         return False
-    await job_store.asave(job)
-    return True
+    return await job_store.asave(job)
 
 
 async def _run_batch(
@@ -267,7 +270,10 @@ async def _run_job_body(
     container = EffectContainer()
     if context.max_depth > 0 and context.seed_sitemaps:
         await _seed_job_sitemaps(job, context, container)
-        await job_store.asave(job)
+        if not await job_store.asave(job):
+            # The row moved under the seed; the claim loop's first renewal exits by
+            # itself, and its own save would be refused the same way.
+            return
     await _run_claimed_loop(
         job, job_id, job_store, settings, shutdown_event, context, token, container, priority=priority
     )

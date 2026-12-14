@@ -49,7 +49,10 @@ async def _finish_as_a_sibling_runner(store) -> None:
 
 
 async def test_a_lost_terminal_cas_is_logged_and_stores_no_result(tmp_path, monkeypatch, caplog):
-    """Kills a silent terminal-CAS loss: the row and the webhook are the only evidence left."""
+    """Kills a silent terminal-CAS loss: the row and the webhook are the only evidence left.
+
+    The refused results save names itself beside the pinned terminal-CAS trace.
+    """
     store = make_job_store(tmp_path)
     with allow_on_loop():
         store.create_single_shot(REQUEST_ID, ROOT, {}, owner="caller")
@@ -79,6 +82,9 @@ async def test_a_lost_terminal_cas_is_logged_and_stores_no_result(tmp_path, monk
             )
         traces = [r.message for r in caplog.records if r.name == CRAWLER_LOG]
         assert "crawl_completion_cas_lost" in traces, "a lost terminal CAS must leave a trace"
+        assert "async_crawl_results_write_refused" in traces, (
+            "the refused results save must name itself, not only fail the later CAS"
+        )
         assert result_store.puts == [], "a lost claim must never store the payload"
     finally:
         store.close()
