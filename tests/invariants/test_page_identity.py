@@ -65,10 +65,7 @@ PAGE_IDENTITY_FALLBACK = Rule(
 )
 
 RULES = Registry((PAGE_IDENTITY_FALLBACK,))
-
-
-def test_page_identity_fallback_is_not_written_out_at_call_sites():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_admitted_raw_is_the_durable_identity():

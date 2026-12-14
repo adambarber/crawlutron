@@ -446,7 +446,4 @@ RULES = Registry(
         ACTION_CHAIN_ALWAYS_CARRIES_A_BUDGET,
     )
 )
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

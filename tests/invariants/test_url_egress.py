@@ -299,8 +299,4 @@ RULES = Registry(
         SHARED_ADMISSION_FILTER_SET_HAS_NO_TWIN_LIST,
     )
 )
-
-
-def test_no_rule_violations():
-    """Joined URLs filter out, frontier growth funnels, the filter ladder stays shared."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

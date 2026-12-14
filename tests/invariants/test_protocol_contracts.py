@@ -123,12 +123,6 @@ CYCLE_GUARD_IS_CONSULTED_IN_EXACTLY_ONE_PLACE = Rule(
 )
 
 
-def test_the_cycle_guard_is_applied_in_exactly_one_place():
-    """The cycle guard is consulted in one place: one function in
-    crawlutron/models/taxonomy.py, never once per container arm."""
-    RULES.check_all_clean()
-
-
 def test_cycle_guard_detector_respects_the_owner_parameter():
     # An owner by another name is still a second place, so the rule is about being the one sanctioned function
     # rather than about a literal spelling.
@@ -201,12 +195,4 @@ THE_META_KEY_REJECTION_REASON_IS_AUTHORED_ONCE = Rule(
 RULES = Registry(
     (CYCLE_GUARD_IS_CONSULTED_IN_EXACTLY_ONE_PLACE, THE_META_KEY_REJECTION_REASON_IS_AUTHORED_ONCE)
 )
-
-
-def test_the_meta_key_rejection_reason_is_authored_once():
-    """packages/mcp/src/crawlutron_mcp/protocol.py spells the wrong-type _meta reason in one function."""
-    RULES.check_all_clean()
-
-
-def test_protocol_contract_rules_have_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

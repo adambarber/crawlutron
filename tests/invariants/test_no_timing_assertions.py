@@ -327,6 +327,7 @@ RULES = Registry(
         ),
     )
 )
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 @pytest.mark.parametrize("home", _TEST_HOMES, ids=[str(home.relative_to(REPO_ROOT)) for home in _TEST_HOMES])
@@ -336,11 +337,6 @@ def test_no_elapsed_time_assertions(home: pathlib.Path) -> None:
     assert trees, f"the timing surface has no modules under {home}: a vacuous pass"
     for rule in RULES.rules:
         rule.check_clean(trees)
-
-
-def test_every_clause_has_a_working_bite() -> None:
-    """Each clause reddens on its own violation shape and names file and line (#1608)."""
-    RULES.check_all_bite()
 
 
 def test_the_surface_reads_committed_blobs_not_half_written_worktree_files(tmp_path, monkeypatch):

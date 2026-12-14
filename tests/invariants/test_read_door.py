@@ -111,14 +111,7 @@ READ_DOOR_RULE = Rule(
 
 
 RULES = Registry((READ_DOOR_RULE,))
-
-
-def test_storage_reads_funnel_through_the_read_door() -> None:
-    RULES.check_all_clean()
-
-
-def test_read_door_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_read_door_scope_matches_every_import_root() -> None:

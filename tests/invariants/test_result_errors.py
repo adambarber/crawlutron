@@ -357,16 +357,7 @@ RULES = Registry(
         NO_UNBOUND_IO_WAIT_LOOP,
     )
 )
-
-
-def test_no_rule_violations():
-    """Every HTTP error body flows through error_envelope/http_error."""
-    RULES.check_all_clean()
-
-
-def test_rules_have_working_bites():
-    """Each declared bite must fire, or its rule enforces nothing."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 # Known failures classify to named rows, never the network_error fallback

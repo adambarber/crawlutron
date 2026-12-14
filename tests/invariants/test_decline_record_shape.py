@@ -92,16 +92,7 @@ DECLINE_RECORD_TYPE_NAMES_ONLY = Rule(
 
 
 RULES = Registry((DECLINE_RECORD_TYPE_NAMES_ONLY,))
-
-
-def test_the_decline_record_records_type_names_only():
-    """Every record_declined_close call site passes a type name as the kind."""
-    RULES.check_all_clean()
-
-
-def test_the_decline_record_detector_bites():
-    """The gate rejects a message in the kind position."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_the_decline_record_has_six_call_sites():

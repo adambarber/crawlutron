@@ -194,12 +194,4 @@ FETCH_EXECUTORS_REACH_WORK_ONLY_THROUGH_THE_GATE = Rule(
 
 
 RULES = Registry((FETCH_EXECUTORS_REACH_WORK_ONLY_THROUGH_THE_GATE,))
-
-
-def test_fetch_executors_reach_work_only_through_the_gate():
-    """The MCP door calls execute_crawl/map_site/render/search only under request_gate."""
-    RULES.check_all_clean()
-
-
-def test_fetch_gate_discipline_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

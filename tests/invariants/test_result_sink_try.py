@@ -93,11 +93,4 @@ DELIVERY_NEVER_RUNS_INSIDE_THE_WORKER_TRY = Rule(
 
 
 RULES = Registry((DELIVERY_NEVER_RUNS_INSIDE_THE_WORKER_TRY,))
-
-
-def test_result_delivery_never_runs_inside_the_worker_try():
-    RULES.check_all_clean()
-
-
-def test_result_sink_try_rule_has_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

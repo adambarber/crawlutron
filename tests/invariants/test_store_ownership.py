@@ -290,8 +290,4 @@ RULES = Registry(
         STORES_SERIALIZE_ON_THE_FILES_PROCESS_LOCK,
     )
 )
-
-
-def test_no_rule_violations():
-    """Browser and store state release through their chokepoints."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

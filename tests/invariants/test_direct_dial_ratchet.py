@@ -157,6 +157,7 @@ DIRECT_DIAL = Rule(
 )
 
 RULES = Registry((DIRECT_DIAL,))
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 # #1364 S5 topology: ratchet collapses to zero; raw sockets/unproxied clients refused.
 _RATCHET = {"search": 0, "service": 0, "transport": 0, "scripts": 0}
@@ -232,11 +233,6 @@ def test_sidecar_admission_is_path_exact() -> None:
     assert _direct_dial_offenders(parsed_source(source, filename=str(decoy)), decoy) == [
         f"scripts/sibling_sidecar.py:1 {_MARKER}"
     ]
-
-
-def test_detector_bites_and_spares_lookalikes() -> None:
-    """Rule/Bites proof: a direct dial fires by file:line, a dict get stays quiet."""
-    RULES.check_all_bite()
 
 
 def test_exemption_is_by_relative_path_not_basename() -> None:

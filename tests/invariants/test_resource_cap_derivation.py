@@ -140,9 +140,7 @@ def unregistered_caps(
     ]
 
 
-def test_every_literal_cap_is_inventoried() -> None:
-    """A new un-derived, un-configurable cap reds here, named with its line."""
-    Registry((_CAP_RULE,)).check_all_clean()
+test_cap_rule_clean, test_cap_rule_bite = Registry((_CAP_RULE,)).as_tests()
 
 
 def test_a_planted_cap_is_named_with_its_line() -> None:

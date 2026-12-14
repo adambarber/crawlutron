@@ -252,11 +252,4 @@ REGEX_SHAPE_RULE = Rule(
 )
 
 RULES = Registry((REGEX_SHAPE_RULE,))
-
-
-def test_no_quadratic_regex_shape_admits_backtracking():
-    RULES.check_all_clean()
-
-
-def test_regex_shape_rule_has_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

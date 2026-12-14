@@ -238,7 +238,4 @@ RULES = Registry(
         ASDICT_IS_NEVER_UNPACKED_INTO_A_CONSTRUCTOR,
     )
 )
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

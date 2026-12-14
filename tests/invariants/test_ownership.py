@@ -232,7 +232,4 @@ RULES = Registry(
         LOCKED_HELPERS_ARE_CALLED_UNDER_THE_LOCK,
     )
 )
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

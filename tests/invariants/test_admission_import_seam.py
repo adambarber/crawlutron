@@ -65,12 +65,4 @@ ADMISSION_IMPORTS_NO_CRAWLUTRON = Rule(
 )
 
 RULES = Registry((ADMISSION_IMPORTS_NO_CRAWLUTRON,))
-
-
-def test_admission_imports_no_crawlutron() -> None:
-    """The kernel never imports the crawler (import-contract gate, §9.6)."""
-    RULES.check_all_clean()
-
-
-def test_admission_import_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

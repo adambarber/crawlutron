@@ -204,11 +204,4 @@ EMISSION_OFFENDERS = Rule(
 )
 
 EMISSION_RULES = Registry((EMISSION_OFFENDERS,))
-
-
-def test_every_production_json_emission_goes_through_the_door() -> None:
-    EMISSION_RULES.check_all_clean()
-
-
-def test_every_declared_emission_proof_fires() -> None:
-    EMISSION_RULES.check_all_bite()
+test_emission_rules_clean, test_emission_rules_bite = EMISSION_RULES.as_tests()

@@ -54,15 +54,7 @@ CALLER_SIDE_AUTHORITY = Rule(
 )
 
 RULES = Registry((CALLER_SIDE_AUTHORITY,))
-
-
-def test_orchestration_leaves_admission_decisions_to_the_kernel() -> None:
-    """No caller-side scale or ramp survives in the dispatch path."""
-    RULES.check_all_clean()
-
-
-def test_orchestration_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_the_generic_admission_import_name_is_gone() -> None:

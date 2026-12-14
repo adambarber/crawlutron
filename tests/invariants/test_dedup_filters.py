@@ -225,7 +225,4 @@ RULES = Registry(
         ROBOTS_PATTERN_COMPILE_LIVES_BEHIND_THE_PER_HOST_CACHE,
     )
 )
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

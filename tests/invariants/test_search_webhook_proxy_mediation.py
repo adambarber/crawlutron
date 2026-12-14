@@ -89,16 +89,6 @@ SEARCH_PROXY_MEDIATION = Rule(
 )
 
 
-def test_search_provider_proxy_mediation():
-    """Search providers must not construct independent outbound clients."""
-    RULES.check_all_clean()
-
-
-def test_search_provider_proxy_mediation_bites():
-    """The rule's bite proof: an independent construction is named by file:line."""
-    RULES.check_all_bite()
-
-
 # --- Webhook delivery egress mediation ---
 
 _SANCTIONED_WEBHOOK_HOMES = frozenset(
@@ -174,16 +164,7 @@ WEBHOOK_PROXY_MEDIATION = Rule(
 
 
 RULES = Registry((SEARCH_PROXY_MEDIATION, WEBHOOK_PROXY_MEDIATION))
-
-
-def test_webhook_delivery_proxy_mediation():
-    """Webhook delivery must not construct unproxied outbound clients."""
-    RULES.check_all_clean()
-
-
-def test_webhook_delivery_proxy_mediation_bites():
-    """The rule's bite proof: an unproxied construction is named by file:line."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 # --- Behavioral integration tests: verify runtime proxy usage ---

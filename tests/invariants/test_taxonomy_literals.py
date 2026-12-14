@@ -77,19 +77,7 @@ THE_LITERAL_FIELD_CHECK_IS_CALLED_BY_ONE_OWNER = Rule(
 
 
 RULES = Registry((THE_LITERAL_FIELD_CHECK_IS_CALLED_BY_ONE_OWNER,))
-
-
-def test_the_literal_field_check_is_called_by_one_owner():
-    """One caller for ``check_literal_fields``, and it is the owning base class.
-
-    A second caller is a second place the check can be re-spelled -- the shape
-    this consolidation removed (three trampolines into one function).
-    """
-    RULES.check_all_clean()
-
-
-def test_taxonomy_literal_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_every_taxonomy_literal_dataclass_inherits_the_construction_check():

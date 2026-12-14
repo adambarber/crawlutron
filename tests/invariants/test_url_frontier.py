@@ -332,8 +332,4 @@ RULES = Registry(
         NORMALIZE_OR_NONE_IS_NOT_REINLINED,
     )
 )
-
-
-def test_no_rule_violations():
-    """Policies are required, frontiers validated, validators allowlisted, admits chokepointed."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

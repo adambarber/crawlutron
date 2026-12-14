@@ -280,11 +280,7 @@ RULES = Registry(
         POOL_EXHAUSTION_CATCH_SITES_ARE_SANCTIONED,
     )
 )
-
-
-def test_no_rule_violations():
-    """One transience home, failed results chokepointed, exhaustion catches sanctioned."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 # --------------------------------------------------------------------------- Domain-health accounting: the

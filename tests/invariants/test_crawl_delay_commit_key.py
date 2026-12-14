@@ -105,12 +105,4 @@ COMMIT_CRAWL_DELAY_IS_SITE_KEYED = Rule(
 
 
 RULES = Registry((COMMIT_CRAWL_DELAY_IS_SITE_KEYED,))
-
-
-def test_commit_crawl_delay_call_sites_are_site_keyed():
-    """The #456 residual: a host-keyed commit through the seam must fail this gate."""
-    RULES.check_all_clean()
-
-
-def test_commit_crawl_delay_rule_has_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

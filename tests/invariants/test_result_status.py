@@ -87,12 +87,4 @@ RESULTS_DERIVE_THEIR_STATUS_FROM_THE_TAXONOMY = Rule(
 
 
 RULES = Registry((RESULTS_DERIVE_THEIR_STATUS_FROM_THE_TAXONOMY,))
-
-
-def test_results_derive_their_status_from_the_taxonomy():
-    """No record outside the chokepoint spells both taxonomy axes as literals."""
-    RULES.check_all_clean()
-
-
-def test_results_derive_status_rule_has_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

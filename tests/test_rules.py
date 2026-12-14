@@ -373,6 +373,23 @@ class TestRegistryReportsEveryFailure:
     def test_a_healthy_registry_reports_nothing(self):
         Registry((_urljoin_rule(),)).check_all_bite()
 
+    def test_the_generated_pair_runs_the_clean_and_bite_halves(self, monkeypatch):
+        """One line wires both halves: the pair calls exactly check_all_clean then check_all_bite."""
+        calls: list[str] = []
+        monkeypatch.setattr(Registry, "check_all_clean", lambda self: calls.append("clean"))
+        monkeypatch.setattr(Registry, "check_all_bite", lambda self: calls.append("bite"))
+        clean, bite = Registry(()).as_tests()
+        clean()
+        bite()
+        assert calls == ["clean", "bite"]
+
+    def test_a_generated_half_propagates_its_failure(self):
+        """The pair must not swallow the verdict: a hollow bite still raises through it."""
+        registry = Registry((_urljoin_rule(name="dead", bite=lambda: "def f():\n    return 1\n"),))
+        _clean, bite = registry.as_tests()
+        with pytest.raises(AssertionError, match="dead"):
+            bite()
+
 
 class TestAstScanningIdiom:
     """Class A: an AST-scanning invariant must construct a Registry, or its detector is unfenced."""

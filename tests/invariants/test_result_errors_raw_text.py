@@ -164,13 +164,4 @@ NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT = Rule(
 )
 
 RULES = Registry((NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD, NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT))
-
-
-def test_no_rule_violations():
-    """No wire-visible result or tool field is built from raw exception text."""
-    RULES.check_all_clean()
-
-
-def test_rules_have_working_bites():
-    """Each declared bite must fire, or its rule enforces nothing."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

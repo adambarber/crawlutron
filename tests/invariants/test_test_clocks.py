@@ -156,12 +156,4 @@ TESTS_DEFINE_NO_LOCAL_CLOCKS = Rule(
 )
 
 RULES = Registry((TESTS_DEFINE_NO_LOCAL_CLOCKS,))
-
-
-def test_tests_define_no_local_clocks():
-    """The suite's one clock home: no clock-like def outside ``_clocks.py``."""
-    RULES.check_all_clean()
-
-
-def test_test_clocks_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

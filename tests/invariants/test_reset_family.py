@@ -151,14 +151,6 @@ MUTATED_STATE_HAS_A_RESET_DOOR = Rule(
 )
 
 
-def test_mutated_module_state_has_a_reset_door():
-    RULES.check_all_clean()
-
-
-def test_reset_door_detector_bites():
-    RULES.check_all_bite()
-
-
 def test_no_module_hand_copies_the_reset_pair():
     offenders = _hand_copied_pair_offenders()
     assert not offenders, (
@@ -269,11 +261,4 @@ RULES = Registry(
         ONE_PROCESS_STATE_REGISTRY,
     )
 )
-
-
-def test_reset_shaped_state_is_registered():
-    RULES.check_all_clean()
-
-
-def test_reset_shaped_registration_bites():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

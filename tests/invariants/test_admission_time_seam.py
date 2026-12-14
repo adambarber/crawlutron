@@ -157,12 +157,4 @@ ADMISSION_USES_NO_CONCRETE_TIME_OR_SLEEP = Rule(
 )
 
 RULES = Registry((ADMISSION_USES_NO_CONCRETE_TIME_OR_SLEEP,))
-
-
-def test_admission_uses_no_concrete_time_or_sleep() -> None:
-    """The kernel reads time only through its injected Clock/Signal (source-scan gate)."""
-    RULES.check_all_clean()
-
-
-def test_admission_time_seam_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

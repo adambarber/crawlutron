@@ -258,7 +258,4 @@ RULES = Registry(
         KEYED_PROVIDERS_INHERIT_THE_SHARED_RESPONSE_FLOW,
     )
 )
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

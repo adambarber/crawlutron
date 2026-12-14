@@ -472,17 +472,7 @@ RULES = Registry(
         WEBHOOK_PROJECTIONS_MASK_THE_DELIVERY_PATH,
     )
 )
-
-
-def test_no_url_secrets_rule_violations():
-    """The whole app tree holds the URL-secrets law: redacted-by-default
-    webhook plumbing, one redaction chokepoint, the raw URL behind delivery_url()."""
-    RULES.check_all_clean()
-
-
-def test_url_secrets_rules_bite():
-    """Each injected violation fires with its named message; lookalikes stay quiet."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_the_gate_sweeps_the_whole_production_tree():

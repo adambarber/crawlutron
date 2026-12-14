@@ -388,8 +388,4 @@ RULES = Registry(
         THE_SCHEDULER_PACKAGE_DEFAULTS_TO_MONOTONIC,
     )
 )
-
-
-def test_no_rule_violations():
-    """The scheduler modules read only the injected clock (#580)."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

@@ -208,8 +208,4 @@ def test_no_inline_pinned_url_composition():
 
 
 RULES = Registry((BATCH_DEDUP_KEYS_ON_ADMITTED_IDENTITY, EVERY_HTTP_BODY_READ_IS_CAPPED))
-
-
-def test_no_rule_violations():
-    """Batch dedup keys on admitted identity; every body read is capped."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

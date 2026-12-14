@@ -317,17 +317,13 @@ BLOCKING_CALLS_STAY_OFF_THE_LOOP = Rule(
 )
 
 RULES = Registry((BLOCKING_CALLS_STAY_OFF_THE_LOOP,))
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 @functools.cache
 def _blocking_sites_of_tree(path: pathlib.Path, tree: ast.Module) -> tuple[str, ...]:
     """One module's offenders, the family dropped: the message names file and line."""
     return tuple(offender for _family, offender in _blocking_sites(tree, path))
-
-
-def test_every_rule_has_a_working_bite() -> None:
-    """The rule's proofs run; the live tree is governed by the budgeted census below."""
-    RULES.check_all_bite()
 
 
 def test_a_same_module_call_to_a_catalogued_name_is_caught() -> None:

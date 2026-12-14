@@ -268,13 +268,4 @@ RULES = Registry(
         ),
     )
 )
-
-
-def test_no_poll_interval_or_marker_outlives_its_sleep() -> None:
-    """No unmarked fixed sleep survives, and no marker is left with nothing to make real."""
-    RULES.check_all_clean()
-
-
-def test_every_clause_has_a_working_bite() -> None:
-    """Each clause reddens on its own violation shape and names file and line (#1608)."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

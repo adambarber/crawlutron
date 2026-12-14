@@ -360,18 +360,10 @@ NO_PER_MATCH_REBUILD = Rule(
 )
 
 RULES = Registry((NO_PER_MATCH_REBUILD,))
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 @pytest.mark.parametrize("row", shape_rows(), ids=lambda row: row.shape)
 def test_every_binding_form_is_followed_or_declared_a_boundary(row: ShapeRow) -> None:
     """A rename launders nothing the AST can see; every other row is a measured boundary."""
     assert tuple(offending_lines(row.source)) == row.expected
-
-
-def test_the_rule_rejects_every_derivation_and_spares_every_boundary() -> None:
-    """The same corpus, driven through the rule: its proofs fire and its lookalikes stay quiet."""
-    RULES.check_all_bite()
-
-
-def test_no_rule_violations() -> None:
-    RULES.check_all_clean()

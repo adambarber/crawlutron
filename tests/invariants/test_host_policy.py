@@ -486,11 +486,4 @@ def test_host_policy_detector_accepts_fixed_extraction_boundaries():
 
 
 RULES = Registry((URL_RETURNING_HELPERS_REQUIRE_HOST_POLICY,))
-
-
-def test_url_returning_helpers_require_host_policy():
-    RULES.check_all_clean()
-
-
-def test_host_policy_rule_has_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

@@ -113,11 +113,4 @@ WRITE_DOOR_RULE = Rule(
 
 
 RULES = Registry((WRITE_DOOR_RULE,))
-
-
-def test_storage_writes_funnel_through_the_write_door() -> None:
-    RULES.check_all_clean()
-
-
-def test_write_door_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

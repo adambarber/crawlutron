@@ -128,11 +128,4 @@ SCREENSHOT_PAYLOAD_ENCODED_ONCE = Rule(
 
 
 RULES = Registry((SCREENSHOT_PAYLOAD_ENCODED_ONCE,))
-
-
-def test_screenshot_base64_is_capped_in_one_place() -> None:
-    RULES.check_all_clean()
-
-
-def test_screenshot_cap_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

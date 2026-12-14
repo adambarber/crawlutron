@@ -141,17 +141,7 @@ RAW_EGRESS_DIAL = Rule(
 
 
 RULES = Registry((INDEPENDENT_EGRESS_DOOR, RAW_EGRESS_DIAL))
-
-
-def test_independent_egress_door():
-    """No module but fetchers.py's pool home constructs an outbound client."""
-    RULES.check_all_clean()
-
-
-def test_raw_egress_dial_is_named_by_file_and_line():
-    """The pooled client's dial verbs refuse a raw URL string, and a planted
-    client.get("http://example.test/") is named by file:line."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_egress_proxy_docstring_declares_the_sole_door() -> None:

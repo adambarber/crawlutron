@@ -462,11 +462,4 @@ LAYER_RULES = Registry(
         RULE_MUTABLE_CONTAINERS_REGISTER_STATE,
     )
 )
-
-
-def test_layer_gate_holds_on_live_tree() -> None:
-    LAYER_RULES.check_all_clean()
-
-
-def test_layer_gate_every_rule_bites() -> None:
-    LAYER_RULES.check_all_bite()
+test_layer_rules_clean, test_layer_rules_bite = LAYER_RULES.as_tests()

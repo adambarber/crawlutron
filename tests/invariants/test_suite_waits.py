@@ -162,12 +162,4 @@ SUITE_WAITS_ARE_BOUNDED = Rule(
 )
 
 RULES = Registry((SUITE_WAITS_ARE_BOUNDED,))
-
-
-def test_suite_waits_are_bounded():
-    """No test-tree wait on a task is unbounded."""
-    RULES.check_all_clean()
-
-
-def test_suite_waits_are_bounded_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

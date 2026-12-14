@@ -262,7 +262,4 @@ RULES = Registry(
         CRAWL_STRATEGY_ATTEMPT_SITES_USE_REAL_MEMBERS,
     )
 )
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

@@ -156,6 +156,7 @@ RULES = Registry(
         EVERY_MCP_TOOL_DECLARES_THE_MODEL_THAT_VALIDATES_ITS_ARGUMENTS,
     )
 )
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_discovery_response_fields_match_the_payload_declaration():
@@ -171,8 +172,3 @@ def test_discovery_response_fields_match_the_payload_declaration():
     assert set(response_hints) == set(payload_hints)
     for name, annotation in payload_hints.items():
         assert response_hints[name] == annotation, name
-
-
-def test_no_rule_violations():
-    """DDL lives in migrations; every MCP tool declares its validating model."""
-    RULES.check_all_clean()

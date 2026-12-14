@@ -351,10 +351,7 @@ RULES = Registry(
         RENDER_OPTIONS_BUILT_ONLY_BY_THE_RESOLVER,
     )
 )
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 # --------------------------------------------------------------------------- P1a: cache envelope blind shape

@@ -256,11 +256,4 @@ MECHANISM_SLEEPS_CARRY_THE_MARKER = Rule(
 
 
 RULES = Registry((MECHANISM_SLEEPS_CARRY_THE_MARKER,))
-
-
-def test_mechanism_sleeps_carry_the_marker():
-    RULES.check_all_clean()
-
-
-def test_mechanism_sleeps_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

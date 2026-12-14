@@ -60,8 +60,4 @@ GAUGE_STATE_IS_RETIRED = Rule(
 )
 
 RULES = Registry((GAUGE_STATE_IS_RETIRED,))
-
-
-def test_no_rule_violations():
-    """The dead enum and its re-export are absent from the admit package."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

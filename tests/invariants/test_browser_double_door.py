@@ -71,11 +71,4 @@ BROWSER_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
 
 
 RULES = Registry((BROWSER_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR,))
-
-
-def test_browser_doubles_import_only_through_the_door():
-    RULES.check_all_clean()
-
-
-def test_browser_doubles_rule_has_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

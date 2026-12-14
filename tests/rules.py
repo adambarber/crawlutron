@@ -421,6 +421,17 @@ class Registry:
                 f"{len(failures)} rule(s) have no working bite proof:\n" + "\n".join(failures)
             )
 
+    def as_tests(self) -> tuple[Callable[[], None], Callable[[], None]]:
+        """The clean and bite halves as two test callables, so a module wires both in one line."""
+
+        def clean() -> None:
+            self.check_all_clean()
+
+        def bite() -> None:
+            self.check_all_bite()
+
+        return clean, bite
+
     def __iter__(self) -> Iterator[Rule]:
         return iter(self.rules)
 

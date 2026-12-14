@@ -72,14 +72,7 @@ ALLOW_ON_LOOP_READ_RULE = Rule(
 
 
 RULES = Registry((ALLOW_ON_LOOP_READ_RULE,))
-
-
-def test_allow_on_loop_read_rule_holds_on_live_tree() -> None:
-    RULES.check_all_clean()
-
-
-def test_allow_on_loop_read_rule_has_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_allow_on_loop_read_walk_past_names_two_offenders() -> None:

@@ -85,10 +85,7 @@ SUPPORT_SURFACE_LEDGER = Rule(
 )
 
 SURFACE_RULES = Registry((SUPPORT_SURFACE_LEDGER,))
-
-
-def test_support_surface_no_rule_violations():
-    SURFACE_RULES.check_all_clean()
+test_surface_rules_clean, test_surface_rules_bite = SURFACE_RULES.as_tests()
 
 
 def test_a_new_private_import_in_an_admitted_file_still_reds():

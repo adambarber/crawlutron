@@ -98,10 +98,7 @@ PRIVATE_IMPORT_LEDGER = Rule(
 )
 
 RULES = Registry((PRIVATE_IMPORT_LEDGER,))
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def _module_of(path: pathlib.Path) -> str:
@@ -182,6 +179,7 @@ APP_PRIVATE_WELDS = Rule(
 )
 
 APP_RULES = Registry((APP_PRIVATE_WELDS,))
+test_app_rules_clean, test_app_rules_bite = APP_RULES.as_tests()
 
 
 _SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -220,6 +218,7 @@ SCRIPTS_PRIVATE_IMPORTS = Rule(
 )
 
 SCRIPTS_RULES = Registry((SCRIPTS_PRIVATE_IMPORTS,))
+test_scripts_rules_clean, test_scripts_rules_bite = SCRIPTS_RULES.as_tests()
 
 
 # ----------------------------------------------------------------------- a public name is imported from its
@@ -317,8 +316,7 @@ PUBLIC_OWNER_WELDS = Rule(
 )
 
 
-def test_app_imports_public_names_from_their_owners():
-    Registry((PUBLIC_OWNER_WELDS,)).check_all_clean()
+test_public_owner_welds_clean, test_public_owner_welds_bite = Registry((PUBLIC_OWNER_WELDS,)).as_tests()
 
 
 def test_annotated_all_declares_public_doors() -> None:
@@ -342,14 +340,6 @@ def test_annotated_all_without_value_yields_no_doors() -> None:
 def test_non_all_annassign_is_not_picked_up() -> None:
     """An annotated assignment to a non-__all__ name is not a door declaration."""
     assert _declared_all(ast.parse('helper: str = "x"\n')) == set()
-
-
-def test_app_has_no_cross_module_private_welds():
-    APP_RULES.check_all_clean()
-
-
-def test_scripts_reach_no_undeclared_private_app_name():
-    SCRIPTS_RULES.check_all_clean()
 
 
 # --------------------------------------------------------------------------- the harness reaches through a
@@ -405,7 +395,4 @@ CONFTEST_WELDS = Rule(
 )
 
 CONFTEST_RULES = Registry((CONFTEST_WELDS,))
-
-
-def test_conftest_reaches_no_undeclared_private_app_name():
-    CONFTEST_RULES.check_all_clean()
+test_conftest_rules_clean, test_conftest_rules_bite = CONFTEST_RULES.as_tests()

@@ -127,16 +127,7 @@ BROWSER_COOKIES_READ_ONLY_THROUGH_THE_ACCESSORS = Rule(
 )
 
 RULES = Registry((BROWSER_COOKIES_READ_ONLY_THROUGH_THE_ACCESSORS,))
-
-
-def test_no_rule_violations():
-    """The whole production tree reads the harvest only through the accessors."""
-    RULES.check_all_clean()
-
-
-def test_browser_cookies_rules_bite():
-    """Each injected off-accessor read fires with its named message."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_removing_the_class_exemption_reds_a_class_read():

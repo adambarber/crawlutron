@@ -153,11 +153,4 @@ NO_SYNC_DECODE_ON_THE_LOOP = Rule(
 )
 
 RULES = Registry((NO_SYNC_DECODE_ON_THE_LOOP,))
-
-
-def test_no_rule_violations() -> None:
-    RULES.check_all_clean()
-
-
-def test_every_rule_has_a_working_bite() -> None:
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

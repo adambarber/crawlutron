@@ -147,15 +147,4 @@ DOOR_SURFACE_IS_EXACTLY_THE_ONE_BUILDER = Rule(
 )
 
 RULES = Registry((RESULT_BUILDERS_IMPORT_ONLY_THROUGH_THE_DOOR, DOOR_SURFACE_IS_EXACTLY_THE_ONE_BUILDER))
-
-
-def test_result_builders_import_only_through_the_door():
-    RULES.check_all_clean()
-
-
-def test_result_builders_door_surface_is_exactly_the_one_builder():
-    RULES.check_all_clean()
-
-
-def test_result_builders_door_rules_have_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

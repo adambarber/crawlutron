@@ -100,11 +100,7 @@ SCRIPTS_IMPORT_BOUNDARY = Rule(
 )
 
 SCRIPTS_RULES = Registry((SCRIPTS_IMPORT_BOUNDARY,))
-
-
-def test_no_scripts_module_adds_a_test_tree_import() -> None:
-    """RED on a new ``tests.*`` import in any scripts module outside the named ledger."""
-    SCRIPTS_RULES.check_all_clean()
+test_scripts_rules_clean, test_scripts_rules_bite = SCRIPTS_RULES.as_tests()
 
 
 def test_the_ledger_names_only_live_imports() -> None:

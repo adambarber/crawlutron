@@ -186,10 +186,6 @@ EVERY_PYTEST_MARKER_IS_REGISTERED = Rule(
 )
 
 
-def test_every_pytest_marker_is_registered():
-    RULES.check_all_clean()
-
-
 # --------------------------------------------------------------------------- Alias-blindness: a dynamic
 # pattern cannot rename itself past the chokepoint
 
@@ -294,10 +290,6 @@ ERROR_FIELD_VALUES_ARE_TAXONOMY_MEMBERS = Rule(
         "def f(c):\n    return terminal_crawl_result(url='u', error=c)\n",
     ),
 )
-
-
-def test_every_test_function_is_one_pytest_can_collect():
-    RULES.check_all_clean()
 
 
 # =========================================================================== ALIAS-BLINDNESS (program 3):
@@ -431,15 +423,4 @@ RULES = Registry(
         SCHEDULER_DOUBLES_BIND_FAILED_RESULT,
     )
 )
-
-
-def test_no_existing_double_swallows_failed_result():
-    """Derived from the production signature, not a hand-kept list.
-
-    Every scheduler double in tests/ binds ``failed_result`` by name today;
-    a ``**kwargs``-only regression is caught by this AND the sweep above."""
-    RULES.check_all_clean()
-
-
-def test_test_hygiene_rules_have_working_bite():
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

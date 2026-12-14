@@ -209,11 +209,7 @@ RETIRED_VOCABULARY_IS_NOT_IMPORTABLE = Rule(
 )
 
 RULES = Registry((VOCABULARY_PRIMITIVES_ARE_REFERENCED, RETIRED_VOCABULARY_IS_NOT_IMPORTABLE))
-
-
-def test_no_rule_violations():
-    """Vocabulary primitives are referenced; retired buckets are not imported."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 def test_referenced_names_reuses_the_cached_node_walk() -> None:

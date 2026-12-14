@@ -283,21 +283,4 @@ TESTS_MUST_NOT_MUTATE_APP = Rule(
 
 
 RULES = Registry((TESTS_MUST_NOT_MUTATE_APP,))
-
-
-def test_tests_do_not_mutate_the_production_tree():
-    """No test writes, unlinks, renames, or replaces a path inside `crawlutron/`.
-
-    Tree-wide, and read from the tree rather than from a file list, so the
-    sweep covers a test added tomorrow with nothing to register.
-    """
-    RULES.check_all_clean()
-
-
-def test_tree_detectors_bite():
-    """Bites: the shapes that actually shipped, and the near-misses beside them.
-
-    The first is the real offender (making `crawlutron/` move mid-suite); the rest are
-    ways a fix could regress the rule into a no-op or false alarm.
-    """
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

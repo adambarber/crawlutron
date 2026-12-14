@@ -47,13 +47,4 @@ POISONED_SINGLE_HOMING = Rule(
 
 
 RULES = Registry((POISONED_SINGLE_HOMING,))
-
-
-def test_poisoned_flag_is_single_homed() -> None:
-    """No production module writes .poisoned without reading it."""
-    RULES.check_all_clean()
-
-
-def test_poisoned_flag_rule_has_working_bite() -> None:
-    """The detector rejects a write-without-read shape."""
-    RULES.check_all_bite()
+test_rules_clean, test_rules_bite = RULES.as_tests()

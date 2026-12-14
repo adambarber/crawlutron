@@ -256,10 +256,7 @@ RULES = Registry(
         SEMAPHORE_HOLDERS_ARE_ONE_PER_WIDTH_AND_LOOP_BOUND,
     )
 )
-
-
-def test_no_rule_violations():
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
 # The holder's runtime semantics, locked where the AST rule locks its shape.

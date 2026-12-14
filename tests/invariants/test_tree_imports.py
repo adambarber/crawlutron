@@ -80,11 +80,4 @@ TEST_HELPERS_IMPORTED_BY_PACKAGE_PATH = Rule(
 
 
 RULES = Registry((TEST_HELPERS_IMPORTED_BY_PACKAGE_PATH,))
-
-
-def test_no_rule_violations():
-    """No module imports a test sibling by bare name.
-
-    The load-bearing half of a package-path import -- the thing a reviewer
-    cannot check at a glance when reading an import."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

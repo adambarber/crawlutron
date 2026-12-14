@@ -236,8 +236,4 @@ def test_non_builder_discovery_field_stays_clean():
 
 
 RULES = Registry((DISCOVERED_LINK_RESULT_FIELDS_COME_FROM_THE_PIPELINE,))
-
-
-def test_no_rule_violations():
-    """The three extraction modes are dispatched in one module, not per strategy."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()

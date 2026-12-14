@@ -101,8 +101,4 @@ RESPONSE_COOKIES_ENTER_VIA_THE_FETCH_TAIL = Rule(
 
 
 RULES = Registry((RESPONSE_COOKIES_ENTER_VIA_THE_FETCH_TAIL,))
-
-
-def test_no_rule_violations():
-    """Cookie persistence has one door, and that door is the shared fetch tail."""
-    RULES.check_all_clean()
+test_rules_clean, test_rules_bite = RULES.as_tests()
