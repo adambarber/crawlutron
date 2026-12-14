@@ -137,7 +137,7 @@ def test_the_two_refusals_and_a_corrupt_document_stay_distinct(tmp_path, caplog)
     """A priority refusal and a depth refusal drop their own entry; one good survives.
 
     Killer mutant: catch only the depth refusal -- the priority refusal escapes
-    the arm and the whole job reads as no row, so the survivor assertion reds.
+    the arm, the whole job reads as no row, and ``loaded_job`` reds.
     """
     store, job = _store_and_job(tmp_path)
     _write_in_flight_entries(
