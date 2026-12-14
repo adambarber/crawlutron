@@ -274,7 +274,9 @@ async def _run_job_body(
         reloaded = await job_store.areload_state(job_id)
         if reloaded is None or reloaded.claimed_by != token:
             return
-        job = reloaded
+        # The reload carries no accumulators, so keep this pass's: the reload is
+        # authoritative for the row (what the fence judges), never for the history.
+        job = replace(reloaded, results=job.results, visited=job.visited, visited_mark=job.visited_mark)
         await _seed_job_sitemaps(job, context, container)
         if not await job_store.asave(job):
             # A refusal from a fresh snapshot means the caller deleted the row

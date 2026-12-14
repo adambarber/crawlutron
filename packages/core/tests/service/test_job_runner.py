@@ -19,6 +19,7 @@ from crawlutron.storage.safe_db import (
     StorageError,
     StoreConnectionPoisoned,
     WriteRejected,
+    allow_on_loop,
 )
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import ScriptedExecute, make_job_store
@@ -347,8 +348,8 @@ class TestTheStalePassNeverSeedsTheResumedRow:
     ) -> None:
         """Kills deleting the ownership arm of the seed's reload guard.
 
-        RED: a row resumed under a new token while a stale pass retries; QUIET: the same
-        row still claimed by that pass. Separates re-claimed (row survives) from deleted.
+        RED: a resumed row while a stale pass retries; QUIET: still claimed by that pass.
+        The batch count cannot move: renew_claim refuses the stale token either way.
         """
         store = make_job_store(tmp_path)
         job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
@@ -376,10 +377,6 @@ class TestTheStalePassNeverSeedsTheResumedRow:
             "seed save passed the fence because the generation had not moved, so the "
             "resumed runner is left one generation behind on its own row"
         )
-        assert engine.calls == 1, (
-            f"the retry ran {engine.calls} batches after a resume took the row: the pass "
-            "that lost its claim must stop at the seed, never crawl from it"
-        )
 
 
 class TestTheDeletedRowNeverSeedsThroughAStalePass:
@@ -388,8 +385,8 @@ class TestTheDeletedRowNeverSeedsThroughAStalePass:
     ) -> None:
         """Kills narrowing the reload guard to its ownership arm alone.
 
-        RED: the row vanishes while a stale pass retries; QUIET: the row is still claimed
-        by that pass. Separates a vanished row from one whose owner changed.
+        RED: the row vanishes while a stale pass retries; QUIET: still claimed by that
+        pass. The swallowed-error record discriminates them; the batch count is invariant.
         """
         store = make_job_store(tmp_path)
         job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
@@ -411,10 +408,6 @@ class TestTheDeletedRowNeverSeedsThroughAStalePass:
                 )
         finally:
             job_runner.reset_execute_crawl()
-        assert engine.calls == 1, (
-            f"the retry ran {engine.calls} batches after the caller deleted the row: a "
-            "vanished row must stop the pass, never resume crawling from a stale snapshot"
-        )
         assert await store.aload(job.job_id) is None, (
             "the pass that lost its row wrote it back: a caller's delete must not be undone "
             "by a retry that never held the row again"
@@ -423,4 +416,59 @@ class TestTheDeletedRowNeverSeedsThroughAStalePass:
         assert not failed, (
             f"the pass whose row had vanished errored instead of returning: {failed} says it "
             "fell through the guard and threw on a row that is no longer there"
+        )
+
+
+class TestTheSeedNeverErasesTheResumedRows:
+    async def test_a_resumed_seed_keeps_the_rows_the_pause_persisted(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Kills `job = reloaded` and either dropped accumulator of the carry.
+
+        RED: a resumed seed save over persisted rows; QUIET: a first pass over none.
+        Each table is read back from the store, never from the object the save wrote.
+        """
+        store = make_job_store(tmp_path)
+        earlier = canonical("http://example.test/earlier")
+        job = _seed_job(store, ROOT, SEEDED_POLICY)
+        job.visited.add(earlier)
+        job.results = [{"url": earlier.raw, "status": "completed"}]
+        with allow_on_loop():
+            store.save(job)
+            store.set_status(job.job_id, JobStatus.PAUSED, expected=JobStatus.PENDING, clear_claim=True)
+        resumed = await claim_for_resume(store, job.job_id, _RESUME_TOKEN, DEFAULT_JOB_CLAIM_SECONDS)
+        assert resumed == "ok", f"the resume must take the paused row, it reported {resumed!r}"
+        persisted = await store.aload(job.job_id)
+        assert persisted is not None
+        assert list(persisted.visited) == [earlier] and len(persisted.results) == 1, (
+            "the pre-pause save never persisted both accumulators, so an empty row "
+            "below would prove nothing about the seed save"
+        )
+
+        async def sitemap_candidates(root_url, context, container):
+            return []
+
+        engine = _FailingEngine(StorageBusy("the resumed seed must stop before the loop"))
+        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
+        job_runner.install_execute_crawl(engine)
+        try:
+            await job_runner.run_job(
+                job.job_id,
+                store,
+                CrawlerSettings.from_mapping({}),
+                asyncio.Event(),
+                preclaimed=True,
+                claim_token=_RESUME_TOKEN,
+            )
+        finally:
+            job_runner.reset_execute_crawl()
+        after = await store.aload(job.job_id)
+        assert after is not None
+        assert [row.get("url") for row in after.results] == [earlier.raw], (
+            "the seed save ERASED the results table: it wrote the reload's empty "
+            f"accumulators over the row the pause persisted, leaving {after.results}"
+        )
+        assert list(after.visited) == [earlier], (
+            "the seed save ERASED the visited table: pop_frontier derives capacity "
+            f"from it, so the resumed job re-spends its whole page budget ({list(after.visited)})"
         )
