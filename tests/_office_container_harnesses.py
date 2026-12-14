@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import struct
 import zipfile
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -11,10 +12,17 @@ XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 EPUB_TYPE = "application/epub+zip"
 
 
-def _make_zip(content_types, rels, main_xml, extra=None, main_path="word/document.xml"):
+def _make_zip(
+    content_types,
+    rels,
+    main_xml,
+    extra=None,
+    main_path="word/document.xml",
+    compress_type=zipfile.ZIP_STORED,
+):
     """Build a minimal zip container in memory."""
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
+    with zipfile.ZipFile(buf, "w", compress_type) as zf:
         zf.writestr("[Content_Types].xml", content_types)
         zf.writestr("_rels/.rels", rels)
         zf.writestr(main_path, main_xml)
@@ -37,7 +45,7 @@ def _content_types_xml(overrides):
     return b"".join(parts)
 
 
-def _make_docx(body: bytes | None = None):
+def _make_docx(body: bytes | None = None, extra=None, compress_type=zipfile.ZIP_STORED):
     """Build a minimal DOCX in memory; ``body`` replaces the default ``w:body`` content."""
     if body is None:
         body = (
@@ -65,7 +73,60 @@ def _make_docx(body: bytes | None = None):
         b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         b"<w:body>" + body + b"</w:body>"
         b"</w:document>",
+        extra=extra,
+        compress_type=compress_type,
     )
+
+
+#: Central-directory offsets: the CRC-32 field, the flag bits and the method field.
+_CENTRAL_CRC = 16
+_CENTRAL_FLAGS = 8
+_CENTRAL_METHOD = 10
+_CENTRAL_HEADER_SIZE = 46
+
+
+def _central_offset(zf: zipfile.ZipFile, name: str) -> int:
+    """Byte offset of ``name``'s own central-directory record, matching the reader's last-wins rule."""
+    offset = zf.start_dir
+    found = None
+    for info in zf.infolist():
+        if info.filename == name:
+            found = offset
+        offset += _CENTRAL_HEADER_SIZE + len(info.filename.encode()) + len(info.extra) + len(info.comment)
+    if found is None:
+        raise KeyError(name)
+    return found
+
+
+def _corrupt_member(payload: bytes, name: str, how: str) -> bytes:
+    """Damage one member's stored bytes: a ``deflate`` block, the ``crc`` or the ``encrypted`` flag."""
+    raw = bytearray(payload)
+    with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+        info = zf.getinfo(name)
+        central = _central_offset(zf, name)
+    if how == "deflate":
+        data = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+        # Flip the block-header bits: the stream no longer describes the stored member.
+        raw[data] ^= 0x06
+    elif how == "crc":
+        raw[central + _CENTRAL_CRC] ^= 0xFF
+    elif how == "encrypted":
+        flags = struct.unpack_from("<H", raw, central + _CENTRAL_FLAGS)[0]
+        struct.pack_into("<H", raw, central + _CENTRAL_FLAGS, flags | 0x1)
+    else:
+        raise ValueError(f"unknown member damage: {how}")
+    return bytes(raw)
+
+
+def _corrupt_member_method(payload: bytes, name: str) -> bytes:
+    """Rewrite one member's compression method to an unsupported number in both headers."""
+    raw = bytearray(payload)
+    with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+        info = zf.getinfo(name)
+        central = _central_offset(zf, name)
+    struct.pack_into("<H", raw, info.header_offset + 8, 99)
+    struct.pack_into("<H", raw, central + _CENTRAL_METHOD, 99)
+    return bytes(raw)
 
 
 def _make_pptx():

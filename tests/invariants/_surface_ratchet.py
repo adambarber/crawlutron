@@ -176,9 +176,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/pagination.py": (1, 1),
     "packages/extract/src/crawlutron_extract/text_format.py": (2, 1),
     "packages/extract/src/crawlutron_extract/pdf_pass.py": (1, 1),
-    # #920: the bounded inflate door split off pdf_pass at the 500-line ceiling;
-    # PdfInflatedRefused is the refusal type and inflate_bounded the one entry point.
-    "packages/extract/src/crawlutron_extract/pdf_inflate.py": (2, 1),
+    # #920/#1670: the bounded inflate door (PdfInflatedRefused + inflate_bounded);
+    # ZLIB_DAMAGE_ERRORS lends the codec's damage types so office never imports zlib.
+    "packages/extract/src/crawlutron_extract/pdf_inflate.py": (3, 1),
 }
 
 # Former #215 exemptions: their __all__ deliberately does not enumerate every public

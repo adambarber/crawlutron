@@ -1,5 +1,6 @@
 """Output formats: field projection, CSV injection neutralization and envelope edges."""
 
+import csv
 import json
 
 import pytest
@@ -179,35 +180,36 @@ class TestOutputFormatSafeCoercion:
 
 def test_csv_neutralize_quotes_equals_prefix():
     """= prefix is the most common formula trigger; must be quoted."""
-    assert csv_neutralize("=cmd|'/c calc'!A1", "error") == "'=cmd|'/c calc'!A1"
+    assert csv_neutralize("=cmd|'/c calc'!A1") == "'=cmd|'/c calc'!A1"
 
 
 def test_csv_neutralize_handles_all_dangerous_prefixes():
-    for prefix in ("+", "-", "@"):
+    """Kills a prefix tuple that drops a member: every formula trigger must quote."""
+    for prefix in ("=", "+", "-", "@"):
         value = f"{prefix}payload"
-        assert csv_neutralize(value, "error") == f"'{value}"
+        assert csv_neutralize(value) == f"'{value}"
     # TAB and CR are also dangerous; the literal-escape strings we pass.
     for prefix in ("\t", "\r"):
         value = f"{prefix}payload"
-        assert csv_neutralize(value, "error") == f"'{value}"
+        assert csv_neutralize(value) == f"'{value}"
 
 
 def test_csv_neutralize_passes_safe_values():
     """Plain text and non-prefixed values must be returned unchanged."""
-    assert csv_neutralize("plain text", "error") == "plain text"
-    assert csv_neutralize("404 not found", "error") == "404 not found"
-    assert csv_neutralize("see https://x/?q=test", "error") == "see https://x/?q=test"
-
-
-def test_csv_neutralize_skips_non_neutralized_columns():
-    """URL columns are returned unchanged so existing analyses still work."""
-    assert csv_neutralize("=foo", "original_url") == "=foo"
-    assert csv_neutralize("=foo", "normalized_url") == "=foo"
-    assert csv_neutralize("=foo", "final_url") == "=foo"
+    assert csv_neutralize("plain text") == "plain text"
+    assert csv_neutralize("404 not found") == "404 not found"
+    assert csv_neutralize("see https://x/?q=test") == "see https://x/?q=test"
 
 
 def test_csv_neutralize_handles_empty_value():
-    assert csv_neutralize("", "error") == ""
+    assert csv_neutralize("") == ""
+
+
+def test_csv_neutralize_quotes_a_trigger_after_leading_whitespace():
+    """Kills testing value[0] instead of the first non-space: a space before = must quote."""
+    assert csv_neutralize("  =1+1") == "'  =1+1"
+    assert csv_neutralize("\t=1+1") == "'\t=1+1"
+    assert csv_neutralize("   ") == "   "
 
 
 def test_serialize_results_csv_neutralizes_attacker_content():
@@ -223,11 +225,44 @@ def test_serialize_results_csv_neutralizes_attacker_content():
     assert error_cell.startswith("'"), error_cell
 
 
-def test_serialize_results_csv_preserves_url_columns():
-    """URL columns are NOT neutralized: =foo in a URL is a query separator."""
-    results: list[dict[str, JsonValue]] = [{"original_url": "https://x/?q=foo&p=bar", "error": "ok"}]
-    body, _ = serialize_results(results, "csv")
-    assert "https://x/?q=foo&p=bar" in body
+def test_csv_serialization_neutralizes_every_emitted_cell():
+    """Kills M5 (a row built from safe_value alone): every emitted cell must carry the quote."""
+    columns = next(csv.reader(serialize_results([], "csv")[0].splitlines()))
+    row: dict[str, JsonValue] = {column: "=1+1" for column in columns}
+    body, _ = serialize_results([row], "csv")
+    # The width is pinned independently of the header, so a dropped column reds too.
+    assert len(columns) == 10
+    assert list(csv.reader(body.splitlines()))[1] == ["'=1+1"] * len(columns)
+
+
+def test_csv_neutralize_quotes_the_url_cell_as_it_quotes_the_error_cell():
+    """Kills M4 (a restored column allowlist): the URL cell reds while the error cell stays green."""
+    results: list[dict[str, JsonValue]] = [{"original_url": "=1+1", "error": "=cmd"}]
+    lines = list(csv.reader(serialize_results(results, "csv")[0].splitlines()))
+    cells = dict(zip(lines[0], lines[1], strict=True))
+    assert cells["original_url"] == "'=1+1"
+    assert cells["error"] == "'=cmd"
+
+
+def test_csv_serialization_leaves_safe_cells_byte_identical():
+    """Kills M6 (quote every non-empty cell): a URL, a number and an empty stay untouched."""
+    results: list[dict[str, JsonValue]] = [
+        {"original_url": "https://x/?q=foo&p=bar", "http_status": 404, "error": ""}
+    ]
+    lines = list(csv.reader(serialize_results(results, "csv")[0].splitlines()))
+    cells = dict(zip(lines[0], lines[1], strict=True))
+    assert cells["original_url"] == "https://x/?q=foo&p=bar"
+    assert cells["http_status"] == "404"
+    assert cells["error"] == ""
+
+
+def test_csv_header_is_frozen():
+    """Freeze: renaming, adding or dropping a _CSV_COLUMNS entry reds this header literal."""
+    header = serialize_results([], "csv")[0].splitlines()[0]
+    assert header == (
+        "original_url,normalized_url,final_url,status,classification,"
+        "selected_strategy,quality_score,discovered_link_count,error,http_status"
+    )
 
 
 class TestOutputFormatsEdges:

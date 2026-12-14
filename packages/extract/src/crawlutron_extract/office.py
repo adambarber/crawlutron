@@ -10,6 +10,7 @@ import zipfile
 from collections.abc import Callable, Iterator
 
 from crawlutron_extract.limits import ExtractLimits, apply_caps, empty_result
+from crawlutron_extract.pdf_inflate import ZLIB_DAMAGE_ERRORS
 from safe_url.safe_regex import (
     DEFAULT_MATCH_TIMEOUT_SECONDS,
     compile_bounded,
@@ -67,10 +68,22 @@ def _open_zip(content: bytes) -> zipfile.ZipFile | None:
         return None
 
 
-#: Raised internally when a zip member breaches a per-member or cumulative cap;
-#: _zip_frame converts it to a refused container result with a named flag.
+#: Raised internally when a zip member is refused: over a cap, or undecodable
+#: (deflate/CRC/encryption damage). _zip_frame converts it to a named flag.
 class _ZipMemberRefused(Exception):
-    """Internal signal: a zip member exceeded its size cap."""
+    """Internal signal: a zip member breached a cap or could not be inflated."""
+
+
+#: What inflating a damaged member raises: a CRC/framing refusal, or a patched or
+#: unsupported entry. Never ``OSError`` (RegexTimeout is one), never a bare RuntimeError.
+_ZIP_MEMBER_CORRUPT: tuple[type[Exception], ...] = (
+    zipfile.BadZipFile,
+    NotImplementedError,
+    *ZLIB_DAMAGE_ERRORS,
+)
+
+#: General-purpose flag bits that make zipfile refuse an entry: encrypted, strong encryption.
+_ZIP_ENCRYPTED_FLAGS = 0x1 | 0x40
 
 
 def _read_zip_member(
@@ -83,8 +96,13 @@ def _read_zip_member(
         return None
     if info.file_size > limits.max_zip_member_bytes:
         raise _ZipMemberRefused("zip_member_exceeds_member_cap")
-    with zf.open(info) as fh:
-        inflated = fh.read(limits.max_zip_member_bytes + 1)
+    if info.flag_bits & _ZIP_ENCRYPTED_FLAGS:
+        raise _ZipMemberRefused("corrupt_container")
+    try:
+        with zf.open(info) as fh:
+            inflated = fh.read(limits.max_zip_member_bytes + 1)
+    except _ZIP_MEMBER_CORRUPT as corrupt:
+        raise _ZipMemberRefused("corrupt_container") from corrupt
     budget["used"] += len(inflated)
     if budget["used"] > limits.max_zip_inflated_bytes:
         raise _ZipMemberRefused("zip_inflated_exceeds_cumulative_cap")
@@ -154,7 +172,7 @@ def _zip_frame(
     """Open zip; ``read_members(zf, flags, limits, budget)`` returns extracted text or None on DTD refusal.
 
     Security: entry-count cap, no ``../`` traversal, duplicate-entry last-wins,
-    ratio-bomb refusal, per-member cap, cumulative inflated-byte budget.
+    ratio-bomb refusal, per-member cap, cumulative budget, undecodable member.
     """
     zf = _open_zip(content)
     if zf is None:

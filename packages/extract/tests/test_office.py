@@ -7,6 +7,8 @@ from __future__ import annotations
 import io
 import zipfile
 
+import pytest
+
 from crawlutron_extract import ExtractLimits, Quality, extract
 from tests._office_container_harnesses import (
     DOCX_TYPE,
@@ -15,6 +17,8 @@ from tests._office_container_harnesses import (
     XLSX_TYPE,
     _bomb_zip,
     _content_types_xml,
+    _corrupt_member,
+    _corrupt_member_method,
     _make_docx,
     _make_epub,
     _make_pptx,
@@ -140,6 +144,79 @@ def test_truncated_archive_refused():
     result = extract(truncated, DOCX_TYPE)
     assert result.quality == Quality.FAILED
     assert result.text == ""
+
+
+def test_a_deflate_damaged_member_is_a_flagged_result():
+    """Kills M1 (delete the member try/except): zlib.error escapes and this row reds."""
+    payload = _corrupt_member(_make_docx(compress_type=zipfile.ZIP_DEFLATED), "word/document.xml", "deflate")
+    result = extract(payload, DOCX_TYPE)
+    assert result.quality == Quality.FAILED
+    assert result.flags == ["corrupt_container"]
+    assert result.text == ""
+
+
+def test_an_encrypted_member_flag_is_a_flagged_result():
+    """Kills deleting the flag-bit refusal: zipfile raises RuntimeError and this row reds."""
+    payload = _corrupt_member(_make_docx(), "word/document.xml", "encrypted")
+    result = extract(payload, DOCX_TYPE)
+    assert result.quality == Quality.FAILED
+    assert result.flags == ["corrupt_container"]
+    assert result.text == ""
+
+
+def test_a_crc_damaged_member_is_a_flagged_result():
+    """Kills M3 (a tuple without BadZipFile): the CRC refusal escapes and this row reds."""
+    payload = _corrupt_member(_make_docx(), "word/document.xml", "crc")
+    result = extract(payload, DOCX_TYPE)
+    assert result.quality == Quality.FAILED
+    assert result.flags == ["corrupt_container"]
+    assert result.text == ""
+
+
+def test_an_unsupported_compression_method_is_a_flagged_result():
+    """Kills dropping NotImplementedError from the tuple: unsupported methods escape."""
+    payload = _corrupt_member_method(_make_docx(), "word/document.xml")
+    result = extract(payload, DOCX_TYPE)
+    assert result.quality == Quality.FAILED
+    assert result.flags == ["corrupt_container"]
+    assert result.text == ""
+
+
+@pytest.mark.parametrize(
+    ("payload", "content_type", "member"),
+    [
+        (_make_docx(), DOCX_TYPE, "word/document.xml"),
+        (_make_xlsx(), XLSX_TYPE, "xl/worksheets/sheet1.xml"),
+        (_make_pptx(), PPTX_TYPE, "ppt/slides/slide1.xml"),
+        (_make_epub(), EPUB_TYPE, "OEBPS/chapter1.xhtml"),
+    ],
+)
+def test_every_container_family_contains_a_damaged_member(payload, content_type, member):
+    """Kills a docx-only fix: every reader family reaches the one guarded member frame."""
+    result = extract(_corrupt_member(payload, member, "crc"), content_type)
+    assert result.quality == Quality.FAILED
+    assert result.flags == ["corrupt_container"]
+
+
+def test_a_corrupt_member_the_reader_never_opens_does_not_refuse_the_document():
+    """Kills validating every member eagerly: the guard covers members the reader opens."""
+    payload = _make_docx(
+        extra=[("word/media/image1.png", b"\x89PNG" + b"pixel data" * 64)],
+        compress_type=zipfile.ZIP_DEFLATED,
+    )
+    result = extract(_corrupt_member(payload, "word/media/image1.png", "deflate"), DOCX_TYPE)
+    assert result.quality == Quality.MEDIUM
+    assert "Hello World" in result.text
+    assert result.flags == []
+
+
+def test_a_document_without_its_main_part_is_empty_not_refused():
+    """Kills reading a missing member as damage: an absent part is LOW with no flag."""
+    payload = _make_zip(_content_types_xml([]), b"<Relationships/>", b"<other/>", main_path="word/other.xml")
+    result = extract(payload, DOCX_TYPE)
+    assert result.quality == Quality.LOW
+    assert result.text == ""
+    assert result.flags == []
 
 
 def test_duplicate_entries():

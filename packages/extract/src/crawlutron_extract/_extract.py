@@ -223,10 +223,10 @@ def extract(
     limits: ExtractLimits = DEFAULT_LIMITS,
     selectors: Selectors | None = None,
 ) -> Extraction:
-    """Extract bounded, deterministic output; refuses oversized input, never raises.
+    """Extract bounded, deterministic output; oversized input is refused.
 
     ``selectors`` narrows to the matched markup, and a selection that cannot be
-    honoured is a named refusal.
+    honoured is a named refusal; a damaged container member is flagged, not raised.
     """
     if len(content) > limits.max_input_bytes:
         return Extraction(quality=Quality.FAILED, flags=["input_refused"])

@@ -1,4 +1,4 @@
-"""The bounded zlib-inflate door for PDF stream bodies.
+"""The bounded zlib-inflate door for PDF stream bodies, and the codec-damage vocabulary office reuses.
 
 The cap check runs between fixed-size slices, so the allocation a refusal
 protects is never the whole expansion.
@@ -10,10 +10,13 @@ import zlib
 
 from crawlutron_extract.limits import ExtractLimits
 
-__all__ = ["PdfInflatedRefused", "inflate_bounded"]
+__all__ = ["PdfInflatedRefused", "ZLIB_DAMAGE_ERRORS", "inflate_bounded"]
 
 #: Largest slice one inflate step may materialize; the cap check runs between slices.
 _INFLATE_CHUNK = 65536
+
+#: The codec's damage types, an extensible point shared with the zip member reader.
+ZLIB_DAMAGE_ERRORS: tuple[type[Exception], ...] = (zlib.error,)
 
 #: The named refusal extract_pdf turns into a quality flag.
 _INFLATED_EXCEEDS_CAP_FLAG = "pdf_inflated_exceeds_cumulative_cap"

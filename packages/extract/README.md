@@ -248,7 +248,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 |---|---|
 | `<container>_unsupported` | the container subtype has no extraction path; result is empty |
 | `charset_lossy` | text had to be lossily re-encoded |
-| `corrupt_container` | the container could not be opened as a zip package |
+| `corrupt_container` | the container, or a member the reader opens, is damaged or unreadable |
 | `csv_input_capped` | CSV text exceeded `max_input_bytes` before parsing |
 | `csv_parse_error` | the CSV dialect could not be parsed |
 | `dom_cap` | a selected extraction's DOM hit the caps; the match and the report are cut |
@@ -321,5 +321,5 @@ and `rowspan` carries it down, and the grid stays rectangular.
 ## Guarantees
 
 Bounded (every list capped, input size refused), deterministic (same bytes ⇒ same result),
-never raises (hostile input ⇒ `quality="failed"`), and closed (CSS and XPath subsets are
-refused outside, never silently extended).
+never raises (hostile input, including a damaged zip member, ⇒ `quality="failed"`), and closed
+(CSS and XPath subsets are refused outside, never silently extended).

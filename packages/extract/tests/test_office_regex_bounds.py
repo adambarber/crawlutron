@@ -414,10 +414,10 @@ def catastrophic_text_pattern(monkeypatch):
 
 @pytest.mark.usefixtures("catastrophic_text_pattern")
 def test_a_hit_regex_bound_is_a_flagged_result_not_a_raised_exception():
-    """A document that exhausts the bound reports the cap; office() never raises."""
+    """Kills a second flag appended beside regex_capped: the list must be exactly the cap."""
     result = extract(_make_docx(b"<w:p>" + b"<w:t" * 40_000 + b"</w:p>"), DOCX_TYPE)
     assert result.quality == Quality.FAILED
-    assert "regex_capped" in result.flags
+    assert result.flags == ["regex_capped"]
 
 
 def test_the_extraction_boundary_contains_a_bound_raised_by_any_extractor(monkeypatch):
