@@ -20,7 +20,7 @@ from crawlutron_mcp.protocol import (
     tool_arguments,
 )
 from crawlutron_mcp.registry import TOOLS_BY_NAME
-from crawlutron_mcp.server import sync_method_result
+from crawlutron_mcp.server import HANDSHAKE_METHODS, sync_method_result
 from crawlutron_mcp.transport import ServiceRefusal, ServiceTransport
 
 __all__ = ["dispatch", "serve"]
@@ -51,7 +51,7 @@ async def dispatch(body: dict[str, JsonValue], transport: ServiceTransport) -> d
         return error_response(request_id, INVALID_PARAMS, "Params must be an object")
     if isinstance(method, str):
         # The first request of a session precedes the ceremony; every later one carries _meta.
-        if method != "initialize":
+        if method not in HANDSHAKE_METHODS:
             try:
                 require_supported_meta(params, request_id)
             except ProtocolValidationError as refusal:

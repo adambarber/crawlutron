@@ -20,11 +20,21 @@ _MAX_ECHO_CHARS = max(len(version) for version in SUPPORTED_PROTOCOL_VERSIONS)
 
 @dataclass(frozen=True)
 class ToolResult:
-    """A ``tools/call`` outcome: text content plus optional structured data."""
+    """A ``tools/call`` outcome: text content plus optional structured data.
+
+    An error carries its coded envelope for the other doors, never on the wire: a client
+    validates ``structuredContent`` against the success ``outputSchema``.
+    """
 
     text: str
     structured: JsonValue | None = None
     is_error: bool = False
+
+    def wire_structured(self) -> JsonValue | None:
+        """The ``structuredContent`` this result may publish: none for an error."""
+        if self.is_error:
+            return None
+        return self.structured
 
 
 def bounded_echo(value: str) -> str:

@@ -320,11 +320,12 @@ async def call_tool(
         "resultType": "complete",
         "content": [{"type": "text", "text": result.text}],
         "isError": result.is_error,
-    }
-    # A client validates structuredContent against the tool's outputSchema, which describes
-    # the success shape: beside ``isError`` it would contradict the error it names.
-    if result.structured is not None and not result.is_error:
-        success["structuredContent"] = result.structured
+    }  # A client validates structuredContent against the tool's outputSchema, which describes
+    # the success shape: beside ``isError`` it would contradict the error it names, so the
+    # object itself decides what it may publish.
+    published = result.wire_structured()
+    if published is not None:
+        success["structuredContent"] = published
     return result_response(request_id, success)
 
 

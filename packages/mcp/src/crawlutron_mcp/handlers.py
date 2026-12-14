@@ -36,6 +36,7 @@ from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.storage.watch_store import WatchStore
 from crawlutron.transport.browser_pool import get_browser_pool
 from crawlutron_mcp.crawl_shaping import CrawlProjection, projected
+from crawlutron_mcp.running_state import RunningCrawlState
 from crawlutron_mcp.tool_results import (
     ToolResult,
     tool_error_result,
@@ -252,11 +253,9 @@ async def _running_answer(payload, job_store, result_store, caller, read) -> Too
     except CrawlPendingError as pending:
         return ToolResult(
             text=f"crawl {pending.request_id} is still {pending.job_status}; poll again with this tool",
-            structured={
-                "status": "running",
-                "request_id": pending.request_id,
-                "crawl_status": pending.job_status,
-            },
+            structured=RunningCrawlState(
+                request_id=pending.request_id, crawl_status=pending.job_status
+            ).model_dump(),
         )
     except DomainError as error:
         return tool_error_result(error)

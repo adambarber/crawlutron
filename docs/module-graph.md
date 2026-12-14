@@ -1561,6 +1561,7 @@ graph LR
     handlers --> storage_watch_store
     handlers --> transport_browser_pool
     handlers --> crawl_shaping
+    handlers --> running_state
     handlers --> tool_results
     handlers --> pydantic
     protocol --> models_json_value
@@ -1600,7 +1601,9 @@ graph LR
     registry --> service_watch_cores
     registry --> service_watch_sweep
     registry --> handlers
+    registry --> running_state
     registry --> pydantic
+    running_state --> pydantic
     crawlutron_mcp_server --> models_json_value
     crawlutron_mcp_server --> runtime_logging_config
     crawlutron_mcp_server --> service_error_rendering

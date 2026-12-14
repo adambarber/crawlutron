@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from crawlutron.models.admit_request import AdmitRequest
 from crawlutron.models.admit_response import AdmitResponse
@@ -51,6 +51,7 @@ from crawlutron.service.watch_cores import (
 )
 from crawlutron.service.watch_sweep import WATCH_SWEEP_INTERVAL_SECONDS as WATCH_INTERVAL_MIN_SECONDS
 from crawlutron_mcp.handlers import DoorBinding, DoorKind, ToolResult
+from crawlutron_mcp.running_state import RunningCrawlState
 
 #: The declared MCP-side delivery refusal both crawl doors answer (keyed on
 #: the fields' effective VALUE by dispatch: an explicit no-op is accepted).
@@ -116,6 +117,14 @@ class ToolSpec:
 
 def _schema(model: type[BaseModel]) -> dict[str, JsonValue]:
     return model.model_json_schema()
+
+
+# A replay tool's answer is the stored record or the running state while it is in flight;
+# both halves are declared, so a client's schema check admits either non-error answer.
+_CRAWL_REPLAY_ANSWER: dict[str, JsonValue] = TypeAdapter(
+    UnifiedCrawlResponse | RunningCrawlState
+).json_schema()
+_TRACE_REPLAY_ANSWER: dict[str, JsonValue] = TypeAdapter(TraceResponse | RunningCrawlState).json_schema()
 
 
 # Deterministic order: admission first (the pre-flight door), then discovery,
@@ -235,7 +244,7 @@ TOOL_SPECS: list[ToolSpec] = [
             "expires. Use after the crawl tool, or after an async REST submission."
         ),
         request_model=CrawlResultRequest,
-        output_schema=_schema(UnifiedCrawlResponse),
+        output_schema=_CRAWL_REPLAY_ANSWER,
         door=DoorBinding(kind=DoorKind.read, core=read_crawl_result_record),
         rest_route=RestRoute("GET", "/v1/crawl/{request_id}"),
     ),
@@ -249,7 +258,7 @@ TOOL_SPECS: list[ToolSpec] = [
             "is still running, answers status: running; poll with read_crawl_result."
         ),
         request_model=CrawlResultRequest,
-        output_schema=_schema(TraceResponse),
+        output_schema=_TRACE_REPLAY_ANSWER,
         door=DoorBinding(kind=DoorKind.read, core=read_crawl_trace_record),
         rest_route=RestRoute("GET", "/v1/crawl/{request_id}/trace"),
     ),

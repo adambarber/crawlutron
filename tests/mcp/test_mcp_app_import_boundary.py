@@ -46,6 +46,7 @@ _SEALED_LIBRARY_MODULES = frozenset(
         "constants.py",
         "crawl_shaping.py",
         "protocol.py",
+        "running_state.py",
         "transport.py",
     }
 )
@@ -198,7 +199,8 @@ def test_the_permitted_surfaces_are_exactly_what_the_app_imports() -> None:
     assert crawled == set(_PERMITTED_CRAWLUTRON_MODULES), sorted(crawled)
     library = {f"{name.split('.')[1]}.py" for name in imported if name.startswith("crawlutron_mcp.")}
     assert library <= _IMPORTABLE_LIBRARY_MODULES, sorted(library - _IMPORTABLE_LIBRARY_MODULES)
-    assert _IMPORTABLE_LIBRARY_MODULES - library == {"__init__.py", "crawl_shaping.py"}, sorted(library)
+    unimported = {"__init__.py", "crawl_shaping.py", "running_state.py"}
+    assert _IMPORTABLE_LIBRARY_MODULES - library == unimported, sorted(library)
 
 
 @pytest.mark.parametrize(
