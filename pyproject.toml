@@ -388,6 +388,13 @@ max-statements = 87
     "S404",
     "S603",
 ]
+# The git process door: one subprocess.run for git, resolved with shutil.which and
+# passed an argv list (never a shell) -- the same pair scripts/** carries, for the
+# same reason, in the one module the path door composes.
+"utils/git.py" = [
+    "S404",
+    "S603",
+]
 # crawlutron/deployment.py is the moved Docker lifecycle owner (#1542); same
 # intentional subprocess use as the old cli/docker.py.
 "packages/core/src/crawlutron/deployment.py" = [

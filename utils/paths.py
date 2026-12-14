@@ -14,6 +14,8 @@ from functools import cache
 from types import MappingProxyType, ModuleType
 from typing import TYPE_CHECKING
 
+from utils.git import run_git
+
 if TYPE_CHECKING:
     SCAN_ROOTS: tuple[str, ...]
     PACKAGE_ROOTS: tuple[str, ...]
@@ -40,17 +42,32 @@ TESTS_DIR = REPO_ROOT / "tests"
 
 
 @cache
+def _tracked_root_names(base: pathlib.Path) -> frozenset[str] | None:
+    """The top-level names git tracks under ``base``, or None when git cannot answer.
+
+    In a checkout membership is git's answer, never the shape of a directory on disk."""
+    if not (base / ".git").exists():
+        return None
+    output = run_git("ls-files", "-z", root=base)
+    if output is None:
+        return None
+    return frozenset(name.split("/", 1)[0] for name in output.decode().split("\0") if name)
+
+
+@cache
 def python_bearing_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
-    """Every top-level dir under ``base`` holding any ``*.py``, sorted. Hidden dirs and symlinked trees
-    (venvs) are skipped -- caches and environments, not shipped code. Derived by walking, never
-    hand-listed: the app/ rename and crawlutron_sdk's late arrival were hand-list blindness.
+    """Every top-level dir under ``base`` holding any ``*.py``, sorted; hidden dirs and symlinked trees
+    (venvs) are skipped. In a checkout git membership decides what is shipped code (a gitignored scratch
+    venv holds .py files by shape but is not scanned); a non-repo keeps the shape walk, derived not listed.
     """
+    tracked = _tracked_root_names(base)
     roots = [
         d.name
         for d in base.iterdir()
         if d.is_dir()
         and not d.is_symlink()
         and not d.name.startswith(".")
+        and (tracked is None or d.name in tracked)
         and any("__pycache__" not in q.parts for q in d.rglob("*.py"))
     ]
     if not roots:

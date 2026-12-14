@@ -1029,7 +1029,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
      `python_bearing_roots()` walks for python dirs;
      `test_every_declared_scan_root_has_a_budget_row`
      (`test_file_size.py:97`) asserts `set(_BUDGETS) ==
-     set(python_bearing_roots())`, and `test_scan_roots_equal_every_python_bearing_tree` (`test_scan_roots.py:20`) pins
+     set(python_bearing_roots())`, and `test_scan_roots_equal_every_python_bearing_tree` (`test_scan_roots.py:21`) pins
      `SCAN_ROOTS`, the derived 10-tuple of python-bearing trees under the four
      roots `python_bearing_roots()` yields (`packages`, `scripts`, `tests`,
      `utils`). A new member auto-enters that surface; its ratchet row must land in

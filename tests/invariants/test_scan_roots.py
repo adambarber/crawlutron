@@ -15,6 +15,7 @@ from tests._walk_primitives import (
 )
 from tests._walk_primitives import get_test_roots as derived_test_roots
 from tests.chokepoint_paths import REPO_ROOT
+from utils.git import run_git
 
 
 def test_scan_roots_equal_every_python_bearing_tree() -> None:
@@ -53,6 +54,41 @@ def test_hidden_and_symlinked_dirs_never_enter_the_surface(tmp_path: pathlib.Pat
     (tmp_path / "real" / "mod.py").write_text("x = 1\n")
     (tmp_path / ".venv").symlink_to(tmp_path / "real")
     assert python_bearing_roots(tmp_path) == ("real",)
+
+
+def test_a_gitignored_scratch_venv_never_enters_the_surface(tmp_path: pathlib.Path) -> None:
+    """RED: the tmp/relv incident -- a real venv holds .py by shape, but shipped code is git membership."""
+    (tmp_path / "shipped").mkdir()
+    (tmp_path / "shipped" / "mod.py").write_text("x = 1\n")
+    stowaway = tmp_path / "tmp" / "relv" / "lib" / "python3.12" / "site-packages"
+    stowaway.mkdir(parents=True)
+    (stowaway / "vendored.py").write_text("x = 1\n")
+    (tmp_path / ".gitignore").write_text("tmp/\n")
+    assert run_git("init", "-q", root=tmp_path) is not None
+    assert run_git("add", "-A", root=tmp_path) is not None
+    assert python_bearing_roots(tmp_path) == ("shipped",)
+
+
+def test_an_untracked_file_inside_a_tracked_root_keeps_the_root(tmp_path: pathlib.Path) -> None:
+    """QUIET: membership is per top-level root, so a new untracked file under a tracked root still scans."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "tracked.py").write_text("x = 1\n")
+    (tmp_path / "pkg" / "fresh.py").write_text("x = 2\n")
+    assert run_git("init", "-q", root=tmp_path) is not None
+    assert run_git("add", "pkg/tracked.py", root=tmp_path) is not None
+    assert python_bearing_roots(tmp_path) == ("pkg",)
+
+
+def test_a_checkout_whose_index_tracks_nothing_fails_loud(tmp_path: pathlib.Path) -> None:
+    """DISTINGUISH: git's empty answer raises instead of returning an empty surface quietly."""
+    import pytest
+
+    stowaway = tmp_path / "tmp" / "site-packages"
+    stowaway.mkdir(parents=True)
+    (stowaway / "vendored.py").write_text("x = 1\n")
+    assert run_git("init", "-q", root=tmp_path) is not None
+    with pytest.raises(AssertionError, match="no python-bearing roots"):
+        python_bearing_roots(tmp_path)
 
 
 def test_an_empty_surface_fails_loud(tmp_path: pathlib.Path) -> None:
