@@ -10,7 +10,7 @@ from starlette.responses import Response
 
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
-from tests._asgi_request import make_request
+from tests._asgi_request import drain, draining_app, make_request, stalled_receive
 from tests._clocks import HANG_GUARD_SECONDS, Timeline
 
 DECLARED = 64 * 1024
@@ -23,30 +23,12 @@ def _stream_request(receive):
     return make_request([], headers=[(b"content-length", str(DECLARED).encode())], receive=receive)
 
 
-def _draining_into(seen: bytearray):
-    """An app double that drains the body into ``seen`` until the client ends it."""
-
-    async def call_next(request):
-        while True:
-            message = await request.receive()
-            seen.extend(message.get("body", b""))
-            if not message.get("more_body", False):
-                break
-        return Response("")
-
-    return call_next
-
-
 def _slow_draining_app(timeline: Timeline, seen: bytearray):
     """An app that runs long BEFORE reading, drains the body, then probes once."""
 
     async def call_next(request):
         timeline.advance(100.0)  # the app's own work outlives any single window
-        while True:
-            message = await request.receive()
-            seen.extend(message.get("body", b""))
-            if not message.get("more_body", False):
-                break
+        await drain(request, seen)
         probe = await request.receive()
         assert probe.get("type") == "http.disconnect", probe
         seen.extend(probe.get("body", b""))
@@ -94,7 +76,7 @@ async def test_a_slow_delivering_client_never_trips_the_idle_window(monkeypatch)
     request = make_request([], headers=[(b"content-length", b"4")], receive=receive)
     seen = bytearray()
 
-    response = await limit_request_body(request, _draining_into(seen), max_bytes=MAX_BYTES, clock=timeline)
+    response = await limit_request_body(request, draining_app(seen), max_bytes=MAX_BYTES, clock=timeline)
 
     assert response.status_code == 200, response.status_code
     assert bytes(seen) == b"abcd"
@@ -109,14 +91,10 @@ async def test_a_stalled_streaming_read_is_a_named_refusal(monkeypatch):
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
     stalled = asyncio.Event()
 
-    async def receive():
-        await stalled.wait()
-        return {"type": "http.request", "body": b"x" * 1024, "more_body": True}
-
-    request = _stream_request(receive)
+    request = _stream_request(stalled_receive(stalled, b"x" * 1024))
 
     response = await asyncio.wait_for(
-        limit_request_body(request, _draining_into(bytearray()), max_bytes=MAX_BYTES, clock=Timeline()),
+        limit_request_body(request, draining_app(), max_bytes=MAX_BYTES, clock=Timeline()),
         timeout=HANG_GUARD_SECONDS,
     )
 
@@ -147,7 +125,7 @@ async def test_a_dribbling_streaming_client_is_refused_by_the_total_budget(monke
     request = make_request([], headers=[(b"content-length", str(declared).encode())], receive=receive)
     seen = bytearray()
 
-    response = await limit_request_body(request, _draining_into(seen), max_bytes=MAX_BYTES, clock=timeline)
+    response = await limit_request_body(request, draining_app(seen), max_bytes=MAX_BYTES, clock=timeline)
 
     assert response.status_code == 413, response.status_code
     assert response.headers["Connection"] == "close"
@@ -173,9 +151,7 @@ async def test_a_dribbling_buffered_client_is_refused_by_the_total_budget(monkey
 
     request = make_request([], headers=[(b"content-length", b"100")], receive=receive)
 
-    response = await limit_request_body(
-        request, _draining_into(bytearray()), max_bytes=MAX_BYTES, clock=timeline
-    )
+    response = await limit_request_body(request, draining_app(), max_bytes=MAX_BYTES, clock=timeline)
 
     assert response.status_code == 413, response.status_code
     envelope = json.loads(bytes(response.body))
@@ -199,7 +175,7 @@ async def test_a_pending_read_that_outlives_the_total_is_the_aggregate_refusal(m
     request = _stream_request(receive)
 
     response = await asyncio.wait_for(
-        limit_request_body(request, _draining_into(bytearray()), max_bytes=MAX_BYTES, clock=Timeline()),
+        limit_request_body(request, draining_app(), max_bytes=MAX_BYTES, clock=Timeline()),
         timeout=HANG_GUARD_SECONDS,
     )
 
@@ -230,13 +206,9 @@ async def _the_three_refusals(monkeypatch) -> list[Exception]:
     """One real exception per refusal kind, in ladder order: stall, budget, framing."""
     stalled = asyncio.Event()
 
-    async def stalling():
-        await stalled.wait()
-        return {"type": "http.request", "body": b"x", "more_body": True}
-
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
     monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 10_000.0)
-    stall = await _captured_refusal(_stream_request(stalling), clock=Timeline())
+    stall = await _captured_refusal(_stream_request(stalled_receive(stalled)), clock=Timeline())
 
     monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
     timeline = Timeline()
@@ -304,7 +276,7 @@ async def test_non_request_message_refuses_streamed_body():
         return {"type": "http.disconnect"}
 
     request = _stream_request(receive)
-    response = await limit_request_body(request, _draining_into(bytearray()), max_bytes=MAX_BYTES)
+    response = await limit_request_body(request, draining_app(), max_bytes=MAX_BYTES)
     assert response.status_code == 413, "_declared_stream_receive: a non-request message must answer 413"
     assert response.headers["Connection"] == "close"
 
@@ -320,7 +292,7 @@ async def test_a_truncated_declared_body_is_refused_naming_the_cap():
         headers=[(b"content-length", str(len(payload)).encode())],
     )
 
-    response = await limit_request_body(request, _draining_into(bytearray()), max_bytes=MAX_BYTES)
+    response = await limit_request_body(request, draining_app(), max_bytes=MAX_BYTES)
 
     assert response.status_code == 413, response.text if hasattr(response, "text") else response.status_code
     envelope = json.loads(bytes(response.body))
@@ -367,7 +339,7 @@ async def test_the_post_declaration_flow_through_is_still_capped():
     request = make_request(messages, headers=[(b"content-length", str(declared).encode())])
     seen = bytearray()
 
-    response = await limit_request_body(request, _draining_into(seen), max_bytes=declared + 10)
+    response = await limit_request_body(request, draining_app(seen), max_bytes=declared + 10)
 
     assert response.status_code == 200
     assert bytes(seen) == b"x" * declared + b"y" * 10
@@ -383,7 +355,7 @@ async def test_an_undeclared_chunked_body_is_unaffected():
     request = make_request(messages)
     seen = bytearray()
 
-    response = await limit_request_body(request, _draining_into(seen), max_bytes=MAX_BYTES)
+    response = await limit_request_body(request, draining_app(seen), max_bytes=MAX_BYTES)
 
     assert response.status_code == 200
     assert bytes(seen) == b"a" * 100 + b"b" * 100
@@ -420,7 +392,7 @@ async def test_a_stalled_post_declaration_read_is_a_named_refusal(monkeypatch):
         raise AssertionError("unreachable: the window must fire first")
 
     request = make_request([], headers=[(b"content-length", b"4")], receive=receive)
-    response = await limit_request_body(request, _draining_into(bytearray()), max_bytes=MAX_BYTES)
+    response = await limit_request_body(request, draining_app(), max_bytes=MAX_BYTES)
 
     assert response.status_code == 408, response.status_code
     assert response.headers["Connection"] == "close"

@@ -86,3 +86,35 @@ def refuse_never(caller):
 async def pass_through(request: Request) -> Response:
     """The call_next double that never reads the body."""
     return Response("")
+
+
+async def drain(request: Request, seen: bytearray | None = None) -> int:
+    """Read the body to its end, extending ``seen`` per chunk; returns the read count."""
+    reads = 0
+    while True:
+        message = await request.receive()
+        reads += 1
+        if seen is not None:
+            seen.extend(message.get("body", b""))
+        if not message.get("more_body", False):
+            return reads
+
+
+def draining_app(seen: bytearray | None = None):
+    """A call_next double that drains the body, recording it into ``seen`` when given."""
+
+    async def call_next(req: Request) -> Response:
+        await drain(req, seen)
+        return Response("")
+
+    return call_next
+
+
+def stalled_receive(event, chunk: bytes = b"x"):
+    """A receive double that blocks until ``event`` is set, then delivers one chunk."""
+
+    async def receive() -> Message:
+        await event.wait()
+        return {"type": "http.request", "body": chunk, "more_body": True}
+
+    return receive

@@ -11,25 +11,10 @@ from starlette.responses import Response
 
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
-from tests._asgi_request import make_request
+from tests._asgi_request import drain, draining_app, make_request, stalled_receive
 from tests._clocks import Timeline
 
 MAX_BYTES = 16 * 1024 * 1024
-
-
-async def _drain_to_end(request):
-    while True:
-        message = await request.receive()
-        if not message.get("more_body", False):
-            break
-
-
-def _draining_app():
-    async def call_next(request):
-        await _drain_to_end(request)
-        return Response("")
-
-    return call_next
 
 
 async def _run_undeclared(receive, call_next, *, clock=None):
@@ -45,11 +30,7 @@ async def test_undeclared_stalled_receive_is_a_named_refusal(monkeypatch):
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
     stalled = asyncio.Event()
 
-    async def receive():
-        await stalled.wait()
-        return {"type": "http.request", "body": b"x", "more_body": True}
-
-    response = await _run_undeclared(receive, _draining_app(), clock=Timeline())
+    response = await _run_undeclared(stalled_receive(stalled), draining_app(), clock=Timeline())
 
     assert response.status_code == 408, response.status_code
     assert response.headers["Connection"] == "close"
@@ -73,7 +54,7 @@ async def test_undeclared_slow_but_complete_delivery_succeeds(monkeypatch):
             return {"type": "http.request", "body": b"x", "more_body": True}
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    response = await _run_undeclared(receive, _draining_app(), clock=timeline)
+    response = await _run_undeclared(receive, draining_app(), clock=timeline)
 
     assert response.status_code == 200, "slow but complete undeclared body must succeed"
     assert "Connection" not in response.headers
@@ -87,7 +68,7 @@ async def test_undeclared_truncation_drains_within_deadline():
         return {"type": "http.request", "body": b"x" * (MAX_BYTES + 100), "more_body": True}
 
     request = make_request([], receive=receive)
-    call_next = _draining_app()
+    call_next = draining_app()
 
     response = await asyncio.wait_for(
         limit_request_body(request, call_next, max_bytes=MAX_BYTES), timeout=5.0
@@ -112,7 +93,7 @@ async def test_undeclared_dribbler_meets_the_aggregate_budget(monkeypatch):
         delivered += 1
         return {"type": "http.request", "body": b"x", "more_body": delivered < 3}
 
-    response = await _run_undeclared(receive, _draining_app(), clock=timeline)
+    response = await _run_undeclared(receive, draining_app(), clock=timeline)
 
     assert response.status_code == 413, response.status_code
     envelope = json.loads(bytes(response.body))
@@ -137,7 +118,7 @@ async def test_undeclared_read_past_the_total_is_reclassified_from_the_wait(monk
 
     async def call_next(request):
         timeline.advance(300.0)  # the clock jumps past the total before any read
-        return await _drain_to_end(request)
+        return await drain(request)
 
     response = await _run_undeclared(receive, call_next, clock=timeline)
 
@@ -164,7 +145,7 @@ async def test_app_time_counts_toward_the_aggregate_contract(monkeypatch):
 
     async def slow_app(request):
         timeline.advance(400.0)  # the app's own work outlives the whole aggregate
-        await _drain_to_end(request)
+        await drain(request)
         return Response("")
 
     response = await _run_undeclared(receive, slow_app, clock=timeline)
@@ -180,12 +161,8 @@ async def test_declared_stalled_receive_is_a_named_refusal(monkeypatch):
     monkeypatch.setattr(mw, "BODY_DEADLINE_SECONDS", 0.05)
     stalled = asyncio.Event()
 
-    async def receive():
-        await stalled.wait()
-        return {"type": "http.request", "body": b"x", "more_body": True}
-
-    request = make_request([], headers=[(b"content-length", b"100")], receive=receive)
-    call_next = _draining_app()
+    request = make_request([], headers=[(b"content-length", b"100")], receive=stalled_receive(stalled))
+    call_next = draining_app()
 
     response = await asyncio.wait_for(
         limit_request_body(
