@@ -7,7 +7,6 @@ than on whichever crawl touched them first; the token bucket stays a caller's ow
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 
 from crawlutron.runtime import process_state
 from crawlutron.transport.scheduler_pacing import MAX_COOLDOWN_WAIT
@@ -31,8 +30,6 @@ class DomainPoliteness:
     """
 
     def __init__(self) -> None:
-        #: The clock callable that stamped this record; None until a scheduler touches it.
-        self.clock: Callable[[], float] | None = None
         # Monotonic fire-time reservation; None = the domain owes no spacing.
         self.next_fire: float | None = None
         # Monotonic cooldown expiry (Retry-After); stamped by the caller's clock.
@@ -149,35 +146,22 @@ class PolitenessRegistry:
         *,
         now: float,
         horizon: float = _POLITENESS_RETENTION_SECONDS,
-        clock: Callable[[], float] | None = None,
     ) -> None:
         """Drop every record that owes this host nothing at ``now``.
 
-        The horizon is the table's own constant, never a caller's knob; a record another
-        clock adopted is that clock's to reclaim, so a fake clock's purge keeps it.
+        The horizon is the table's own constant, never a caller's knob. ``now`` comes
+        from the process clock, which is the one domain every stamp in the table shares.
         """
         self._domains = {
             domain: record
             for domain, record in self._domains.items()
-            if (record.clock is not None and record.clock is not clock)
-            or record.live(now=now, horizon=horizon)
+            if record.live(now=now, horizon=horizon)
         }
 
     def cooldowns(self) -> dict[str, float]:
         """Every host cooldown the table holds, keyed by domain."""
         rows = self._domains.items()
         return {domain: record.cooldown_until for domain, record in rows if record.cooldown_until}
-
-    def adopt(self, domain: str, clock: Callable[[], float]) -> DomainPoliteness:
-        """The record for ``domain``, adopted by ``clock`` on its first touch.
-
-        Adoption is what lets a purge tell whose stamps these are: only a clock that
-        has touched the record may reclaim it.
-        """
-        record = self.shared(domain)
-        if record.clock is None:
-            record.clock = clock
-        return record
 
     def domains(self) -> tuple[str, ...]:
         """Every host the table holds a record for, in first-sight order."""

@@ -239,10 +239,10 @@ NON_TRANSIENT_CLASSIFICATIONS: frozenset[str] = (
     # Fetch-level refusals, our own pipeline errors, and the origin's routing verdicts:
     # none is transient -- each resolves only when the caller or the origin changes.
     | _classification_values(
-        # A loop is the origin's own routing verdict, not a transport fault: a
-        # second pass re-walks the identical chain and only re-dials the origin.
-        CrawlClassification.too_many_redirects,
+        # Origin-chosen routing verdicts, not transport faults: a second pass obeys
+        # the same robots rule, or re-walks the identical chain and re-dials it.
         CrawlClassification.robots_disallowed,
+        CrawlClassification.too_many_redirects,
         CrawlClassification.payload_too_large,
         CrawlClassification.http_status_error,
         CrawlClassification.value_error,

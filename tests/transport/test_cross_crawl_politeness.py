@@ -93,10 +93,12 @@ async def test_a_floor_learned_by_one_crawl_paces_the_next(monkeypatch):
     )
     naps.clear()
     await crawled_results(HEALTHY, url=f"http://{HOST}/")
-    # One-sided: a floor is a minimum and adaptive spacing adds an unpinned term, so the
-    # edge the mutant crosses is the only one asserted (a per-crawl default is 0.6 s).
+    # Both edges from different sources: the floor's jitter band is the lower bound
+    # (a per-crawl table naps the 0.6 s default) and the process nap ceiling the upper.
     waited = max(naps, default=0.0)
-    assert waited >= FLOOR * JITTER_LOW, f"the second crawl ignored the host floor: naps={naps}"
+    assert FLOOR * JITTER_LOW <= waited <= MAX_COOLDOWN_WAIT, (
+        f"the second crawl's wait left the host floor's band: naps={naps}"
+    )
 
 
 def test_a_recovered_hosts_failure_recollection_expires():
@@ -150,25 +152,6 @@ def test_one_crawls_knob_cannot_evict_another_crawls_floor():
     )
 
 
-def test_a_foreign_clock_cannot_purge_the_shared_table():
-    """A scheduler on its own clock reclaims only what its own clock stamped.
-
-    Killer mutant: dropping the clock filter from ``purge`` -- a fake clock reading far
-    ahead then sees the process clock's floor as ancient and empties the shared table.
-    """
-    process_clock = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0)
-    process_clock.set_domain_min_delay(HOST, 300.0)
-    ahead = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=lambda: 1e9)
-
-    ahead.purge_expired()
-
-    assert HOST in politeness_registry().domains(), "a fake-clock crawl emptied the shared table"
-
-    ahead.purge_expired()
-
-    assert HOST in politeness_registry().domains(), "a fake-clock crawl emptied the shared table"
-
-
 def test_a_stale_floor_never_hides_a_live_window():
     """A floor older than the window must not make a pending record look dead.
 
@@ -188,17 +171,17 @@ def test_a_stale_floor_never_hides_a_live_window():
 
 
 def test_a_rival_clock_cannot_purge_a_record_it_did_not_stamp():
-    """The purge runs on ONE crawl's clock against a table every crawl stamps.
+    """A record that still owes its host a cooldown survives any purge.
 
-    Killer mutant: purging on ``now`` alone -- a scheduler built with a fake or offset
-    clock (tests do exactly that) empties every live record another crawl is obeying.
+    Killer mutant: ``live`` dropping its ``cooldown_until`` arm -- an earlier purge then
+    empties a window a crawl is still obeying.
     """
     registry = PolitenessRegistry()
     registry.shared("future.test").cooldown_until = 1e6
 
     registry.purge(now=0.0)
 
-    assert registry.domains() == ("future.test",), "a rival clock's purge emptied the table"
+    assert registry.domains() == ("future.test",), "a purge emptied a live cooldown"
 
 
 def test_a_refused_robots_value_never_restamps_a_learned_floor():
@@ -247,6 +230,6 @@ def test_a_floor_learned_before_the_horizon_is_stale():
     learned.min_delay = 300.0
     learned.floor_stamp = 100.0
 
-    registry.purge(now=100.0 + MAX_COOLDOWN_WAIT + 1.0)
+    registry.purge(now=401.0)
 
     assert registry.domains() == (), registry.domains()

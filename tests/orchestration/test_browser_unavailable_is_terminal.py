@@ -14,7 +14,6 @@ from crawlutron.vocabulary.strategies import BROWSER_HEADLESS, HTTP_DECLARED_CRA
 from crawlutron.vocabulary.taxonomy import (
     CrawlClassification,
     is_transient_classification,
-    status_for_classification,
 )
 from tests._chain_policies import chain_policy
 from tests._crawl_runners import run_chain
@@ -67,16 +66,6 @@ async def test_a_disabled_browser_config_never_requeues():
     assert not is_transient_classification(result.classification), (
         f"a disabled-browser config requeues: {result.classification}"
     )
-
-
-async def test_a_real_browser_crash_stays_transient():
-    """A renderer death is retried, and reports as a page failure, not exhaustion.
-
-    Killer mutant: dropping this member from the roster, or mapping the label to
-    ``retry_exhausted`` -- a transient verdict must never report a dead page.
-    """
-    assert is_transient_classification(CrawlClassification.browser_crash.value)
-    assert status_for_classification(CrawlClassification.browser_crash) == "failed"
 
 
 async def test_a_browser_pin_without_a_worker_falls_back_to_the_http_rung():

@@ -20,6 +20,11 @@ def _raise_timeout(**kwargs: object):
     raise TimeoutError("navigation timeout")
 
 
+def _raise_renderer_death(**kwargs: object):
+    """The shape the renderer itself raises when a browser goes away under a page."""
+    raise RuntimeError("Target page, context or browser has been closed")
+
+
 def _raise_generic(**kwargs: object):
     raise RuntimeError("boom")
 
@@ -45,6 +50,31 @@ async def _retry_exhausted(browser_factory, *, max_retries: int = 1):
 
 
 class TestBrowserRenderRetry:
+    async def test_a_dead_renderer_is_worth_another_pass(self):
+        """A renderer death is transient and must stay tellable from a page fault.
+
+        Killer mutant: deleting the renderer-death arm from ``_render_classification`` --
+        the verdict falls to ``unknown_error`` and this row reds.
+        """
+        renderer = BrowserRenderer(
+            driver=BrowserDriver(browser_factory=_raise_renderer_death),
+            sleep=lambda _s: None,
+        )
+        result = await renderer.render(
+            NormalizedUrl("http://example.com/", policy=UNRESTRICTED_HOST_POLICY),
+            RenderOptions(max_retries=1),
+            policy=UNRESTRICTED_HOST_POLICY,
+        )
+        assert result.status == "failed", result.status
+        assert result.attempts == 2, result.attempts
+        assert result.classification == "browser_crash", result.classification
+        assert is_transient_classification(result.classification), result.classification
+
+    async def test_render_exhausts_on_a_page_fault(self):
+        """The quiet side: an untriaged page fault keeps ``retry_exhausted``."""
+        result = await _retry_exhausted(_raise_generic)
+        assert result.classification == "unknown_error", result.classification
+
     async def test_render_exhausts_retries_on_timeout_error(self):
         result = await _retry_exhausted(_raise_timeout)
         assert result.classification == "navigation_timeout"

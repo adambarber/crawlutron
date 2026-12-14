@@ -7,7 +7,6 @@ The HOST half -- spacing, cooldown, robots floor, breaker -- lives in the proces
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from crawlutron.transport.scheduler_politeness import DomainPoliteness
@@ -53,7 +52,6 @@ class DomainState:
         registry: PolitenessRegistry | None = None,
         *,
         detached: DomainPoliteness | None = None,
-        clock: Callable[[], float] | None = None,
     ) -> None:
         self._domain = domain
         self._registry = registry
@@ -62,12 +60,6 @@ class DomainState:
         if registry is not None and detached is not None:
             raise ValueError("a registry-bound domain row cannot also own a detached record")
         self._detached = detached
-        # Adopt the shared record for this clock on first sight: a foreign clock's purge
-        # then cannot reclaim a record this scheduler wrote.
-        if registry is not None and clock is not None:
-            record = registry.shared(domain)
-            if record.clock is None:
-                record.clock = clock
         self.ema: float | None = None
         self.last_seen: float | None = None
         self.pin: tuple[str, float] | None = None

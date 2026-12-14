@@ -59,7 +59,11 @@ def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
     body_b64 = value.get("body_b64")
     final_url = value.get("final_url")
     raw_headers = value.get("headers")
-    if not (isinstance(body_b64, str) and isinstance(final_url, str) and _is_count(status_code)):
+    if not isinstance(body_b64, str):
+        return None
+    if not isinstance(final_url, str):
+        return None
+    if not _is_count(status_code):
         return None
     if not _is_base64_shaped(body_b64):
         return None
