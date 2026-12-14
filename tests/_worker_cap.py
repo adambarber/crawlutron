@@ -1,7 +1,7 @@
 """Cap xdist workers from CRAWLUTRON_PYTEST_WORKERS; unset leaves the run untouched.
 
-The suite pins ``-n 8`` for the full battery, and several concurrent local lanes
-multiply that into an OOM, so an operator can dial one run down without editing addopts.
+A cap, never a switch: it only lowers the count xdist already resolved, so it never
+parallelises a serial run and never raises an explicit ``-n``.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ WORKERS_ENV = "CRAWLUTRON_PYTEST_WORKERS"
 
 
 def declared_workers() -> int | None:
-    """The override this run asked for, or None when the knob is unset or empty."""
+    """The cap this run asked for, or None when the knob is unset or empty."""
     text = os.environ.get(WORKERS_ENV, "")
     if not text:
         return None
@@ -28,13 +28,19 @@ def declared_workers() -> int | None:
 
 
 def apply_worker_cap(config: pytest.Config) -> None:
-    """Rewrite xdist's resolved worker plan: the controller only, never a worker."""
+    """Lower xdist's resolved worker plan to the cap; the controller only, never a worker."""
     if getattr(config, "workerinput", None) is not None:
         return
     workers = declared_workers()
     if workers is None:
         return
-    config.option.numprocesses = workers
-    config.option.tx = ["popen"] * workers
-    if not workers:
+    resolved = config.option.numprocesses
+    if not isinstance(resolved, int):
+        return
+    capped = min(workers, resolved)
+    if capped == resolved:
+        return
+    config.option.numprocesses = capped
+    config.option.tx = ["popen"] * capped
+    if not capped:
         config.option.dist = "no"
