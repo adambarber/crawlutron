@@ -282,6 +282,16 @@ def test_a_body_using_the_whole_alphabet_admits():
     assert serialized_body_bytes(_admitted(body)) == 3
 
 
+def test_a_char_outside_the_alphabet_is_refused():
+    """``-`` is urlsafe base64, not base64: refuse it rather than decode junk later.
+
+    Killer mutant: dropping the alphabet membership test -- ``ab-d`` admits with the
+    right length, and the replay decodes a body the origin never sent.
+    """
+    assert as_serialized_response({**_ENVELOPE, "body_b64": "ab-d"}) is None
+    assert as_serialized_response({**_ENVELOPE, "body_b64": "abcd"}) is not None
+
+
 async def test_a_callers_policy_is_re_admitted_before_a_warm_body_is_served(tmp_path):
     """A body stored under one policy is not served to a caller that denies its host.
 

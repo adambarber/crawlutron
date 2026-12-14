@@ -21,11 +21,9 @@ class SerializedResponse(TypedDict):
     elapsed_ms: int
 
 
-#: Deletion table, pads included: one C-level ``translate`` pass over the whole text --
-#: the alphabet check, not a body copy. A pad off the tail is caught by the count first.
-_B64_DELETE_WITH_PAD: Final[dict[int, int | None]] = str.maketrans(
-    "", "", string.ascii_letters + string.digits + "+/="
-)
+#: The one alphabet base64 uses, pads included; membership is a set test, not a
+#: repaired copy -- a deletion table would materialize a body-sized temporary string.
+_B64_ALPHABET: Final[frozenset[str]] = frozenset(string.ascii_letters + string.digits + "+/=")
 
 
 def _is_count(value: JsonValue) -> TypeGuard[int]:
@@ -44,7 +42,7 @@ def _is_base64_shaped(encoded: str) -> bool:
     pad = 2 if encoded.endswith("==") else (1 if encoded.endswith("=") else 0)
     if encoded.count("=", 0, len(encoded) - pad):
         return False  # a pad before the tail: not base64 at all
-    return not encoded.translate(_B64_DELETE_WITH_PAD)
+    return not (set(encoded) - _B64_ALPHABET)
 
 
 def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
