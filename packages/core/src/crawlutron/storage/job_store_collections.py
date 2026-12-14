@@ -17,6 +17,7 @@ from typing import Any, NotRequired, Self, SupportsIndex, TypedDict, overload
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.json_value import JsonValue as JsonValue
+from crawlutron.storage.migrations.manifest import INT64_EXCLUSIVE_BOUND
 from crawlutron.storage.url_admission_memo import admit_url
 from safe_url.host_policy import HostPolicy, allow_private_targets
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
@@ -90,6 +91,7 @@ class FrontierEntry:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "priority", _finite_priority(self.priority))
+        object.__setattr__(self, "depth", _stored_depth(self.depth))
 
     def to_dict(self) -> FrontierEntryDict:
         return _frontier_item(self.url, self.depth, self.priority)
@@ -269,7 +271,18 @@ _logger = logging.getLogger(__name__)
 
 
 class _FrontierDepthRefused(ValueError):
-    """A persisted frontier depth no int represents: infinity, not a bad spelling."""
+    """A frontier depth no int column represents: a value past 2**63 - 1, not a bad spelling."""
+
+
+def _depth_refused(value: object) -> _FrontierDepthRefused:
+    return _FrontierDepthRefused(f"frontier depth must be a non-negative int the column holds, got {value!r}")
+
+
+def _stored_depth(value: object) -> int:
+    """``value`` fenced to the depth column: a live entry at any other depth is a bug."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < INT64_EXCLUSIVE_BOUND:
+        raise _depth_refused(value)
+    return value
 
 
 def job_max_pages(policy: CrawlPolicy | dict[str, JsonValue] | None, tier: PolicyTier | None = None) -> int:
@@ -318,17 +331,20 @@ def read_transient_retries(retries: dict[str, int], *, host_policy: HostPolicy) 
 
 
 def _entry_depth(value: object, fallback: int) -> int:
-    """``value`` as a non-negative int; an infinite one is a named refusal."""
+    """``value`` as a non-negative int; one past the depth column is a named refusal."""
     if isinstance(value, bool):
         return fallback
     if not isinstance(value, int | float | str):
         return fallback
     try:
-        return max(0, int(value))
+        depth = int(value)
     except OverflowError:
-        raise _FrontierDepthRefused(f"frontier depth must be finite, got {value!r}") from None
+        raise _depth_refused(value) from None
     except (TypeError, ValueError):
         return fallback
+    if depth >= INT64_EXCLUSIVE_BOUND:
+        raise _depth_refused(value)
+    return max(0, depth)
 
 
 def _entry_payload(entry: FrontierEntry) -> FrontierEntryDict:

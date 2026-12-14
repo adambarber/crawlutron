@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from crawlutron.models.json_value import JsonValue
 from crawlutron.storage.migrations.manifest import (
     CRAWL_JOB_FRONTIER_SCHEMA,
+    INT64_EXCLUSIVE_BOUND,
     create_index_sql,
     create_table_sql,
 )
@@ -53,6 +54,8 @@ def _entries(raw: object):
             depth = max(0, int(str(depth)))
         except (TypeError, ValueError):
             depth = 0
+        if depth >= INT64_EXCLUSIVE_BOUND:
+            continue
         yield url, depth
 
 

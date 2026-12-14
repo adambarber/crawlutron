@@ -28,6 +28,10 @@ class ColumnSchema:
     primary_key_position: int = 0
 
 
+#: The exclusive upper bound of a SQLite INTEGER value: a depth from here up has no column.
+INT64_EXCLUSIVE_BOUND = 2**63
+
+
 @dataclass(frozen=True)
 class IndexSchema:
     name: str

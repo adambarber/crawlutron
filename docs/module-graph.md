@@ -884,6 +884,7 @@ graph LR
     storage_job_store_collections --> admission_policy
     storage_job_store_collections --> models_crawl_policy
     storage_job_store_collections --> models_json_value
+    storage_job_store_collections --> storage_migrations_manifest
     storage_job_store_collections --> storage_url_admission_memo
     storage_job_store_collections --> host_policy
     storage_job_store_collections --> normalized_url
