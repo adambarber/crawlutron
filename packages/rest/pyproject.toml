@@ -34,7 +34,7 @@ dependencies = [
     # the sweep through crawlutron_admit (sweep_lifecycle.py).
     "crawlutron-admit>=0.2.1",
     "crawlutron-safe-url>=0.6.1",
-    "fastapi==0.165.0",
+    "fastapi==0.165.2",
     "uvicorn[standard]==0.55.0",
 ]
 

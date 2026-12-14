@@ -121,7 +121,7 @@ dev = [
     # real gate, not an advisory one -- the old comment claiming otherwise was
     # stale and would have told the next reader to ignore type errors.
     "brotli-stubs==1.2.1",
-    "types-regex==2026.11.25.20261127",
+    "types-regex==2026.11.30.20261201",
     "types-lxml==2026.2.16",
     "mypy==2.4.1",
     # The third type checker, and the only one that sees annotation lies mypy
