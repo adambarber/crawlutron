@@ -1034,7 +1034,7 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
      `SCAN_ROOTS`, the derived 14-tuple of python-bearing trees under the top-level entries
      `python_bearing_roots()` yields (`apps`, `packages`, `scripts`, `tests`,
      `utils`, plus the root-level module). A new member auto-enters that surface; its ratchet row must land in
-     the same commit (`test_file_size.py:18-23`).
+     the same commit (`test_file_size.py:18-33`).
      This is also
      governed by the invariant-scope law (SCAN_ROOTS is derived,
      `_walk_primitives.python_bearing_roots()`).
@@ -1179,7 +1179,7 @@ and must stay green through the seam migration.
 | M3 derivation layer | Stays seam-side in `pressure_sizing.py`, produces LaneSpec inputs | Already sited; "home" = keep seam-side, produce ceiling/cost/mapping |
 | M4 loop-lag delta | Preserve multiplicative role via `loop_lag_multiplier`; not a third min-all LIMITS member | `base × lag.factor()` (pressure_gates.py:199) is multiplicative today; record the dispatch-curve delta |
 | M5 line drift | Re-pin from live tree pre-deletion; the plan's `batch_size` line cites are superseded, not repointed | String-drift doctrine; drift table re-derived at migration time |
-| M6 ratchet/gates | Add `admission` to `SCAN_ROOTS`+`_BUDGETS` in same commit; add import-contract/time-seam source-scan + floor mutation + seam-parity gates | Derived scan surface (`test_scan_roots.py:16`, `test_file_size.py:88-91`) auto-claims new roots; gates not comments |
+| M6 ratchet/gates | Add `admission` to `SCAN_ROOTS`+`_BUDGETS` in same commit; add import-contract/time-seam source-scan + floor mutation + seam-parity gates | Derived scan surface (`test_scan_roots_equal_every_python_bearing_tree` (`test_scan_roots.py:21`), `test_every_declared_scan_root_has_a_budget_row` (`test_file_size.py:98`)) auto-claims new roots; gates not comments |
 | M7 release sequencing | rc0 → library → seam migration → pooling spec | Tree ready; CHANGELOG empty |
 
 ## Corrections to the combined review (grounded in the live tree)
@@ -1213,9 +1213,11 @@ and must stay green through the seam migration.
    world-parks" contract** (§6.5) — the review's M2 missed that a test already
    encodes the no-park doctrine.
 5. **The review's M6 ratchet framing is incomplete**: the deeper gate is the
-   **derived scan surface** — `test_scan_roots.py` pins `SCAN_ROOTS` to the
-   derived root tuple and `test_file_size.py:88-91` requires
-   `set(_BUDGETS) == set(python_bearing_roots())`. A new `packages/crawlutron-admit/src/crawlutron_admit/` root
+   **derived scan surface** — `test_scan_roots_equal_every_python_bearing_tree`
+   (`test_scan_roots.py:21`) pins `SCAN_ROOTS` to the derived root tuple and
+   `test_every_declared_scan_root_has_a_budget_row` (`test_file_size.py:98`)
+   keys `_BUDGETS` by that same tuple. A new `packages/crawlutron-admit/src/crawlutron_admit/` root
    auto-claims both and **both must change in the same commit**; just adding
    a `_BUDGETS` row without updating the `SCAN_ROOTS` tuple-reds incorrectly.
-   v2 states both (plus the jscpd root cross-check, `test_file_size.py:77-85`).
+   v2 states both (plus the jscpd root cross-check,
+   `test_every_python_bearing_root_is_scanned_by_the_duplication_gate` (`test_file_size.py:87`)).
