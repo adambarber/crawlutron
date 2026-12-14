@@ -9,7 +9,7 @@ from functools import cache
 import pytest
 
 from tests._walk_primitives import get_test_roots as derived_test_roots
-from tests._walk_primitives import import_roots, read_file_text
+from tests._walk_primitives import import_roots, member_src_roots, read_file_text, root_module_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.invariants._mypy_scope_helpers import (
     _jsonc_load_source,
@@ -149,7 +149,7 @@ def test_declared_scope_equals_derived_roots() -> None:
     parser = configparser.ConfigParser()
     parser.read(_MYPY_INI)
     declared = set(term.strip() for term in parser["mypy"]["files"].split(","))
-    derived = set(import_roots()) | set(derived_test_roots())
+    derived = set(import_roots()) | set(derived_test_roots()) | set(root_module_files())
     assert declared == derived, (
         "mypy.ini files = "
         + parser["mypy"]["files"]
@@ -159,13 +159,32 @@ def test_declared_scope_equals_derived_roots() -> None:
 
 
 def test_production_scope_terms_equal_the_derived_import_roots() -> None:
-    """mypy.ini production terms EQUAL the derived import roots (#906, owner
-    2026-11-12); a moved or new member reds here by name, never needs a hand-edit."""
-    assert _production_scope_terms() == set(import_roots()), (
-        "mypy.ini files production terms must equal the derived import roots; got "
+    """mypy.ini production terms EQUAL the derived import roots plus root modules
+    (#906, owner 2026-11-12); a moved or new member reds here by name, never a hand-edit."""
+    root_terms = set(import_roots()) | set(root_module_files())
+    assert _production_scope_terms() == root_terms, (
+        "mypy.ini files production terms must equal the derived import and root-module terms; got "
         + repr(sorted(_production_scope_terms()))
         + " vs derived "
-        + repr(sorted(import_roots()))
+        + repr(sorted(root_terms))
+    )
+
+
+def test_mypy_path_is_the_member_src_roots_and_script_homes() -> None:
+    """mypy_path is derived, not hand-kept: every member src root plus the script homes.
+
+    The src roots are the explicit package bases that keep member module names stable
+    while the root module (conftest.py) stays uniquely named.
+    """
+    derived = {path.relative_to(REPO_ROOT).as_posix() for path in member_src_roots()} | {
+        "scripts",
+        "scripts/release",
+    }
+    assert set(_mypy_path_terms()) == derived, (
+        "mypy_path must equal the member src roots plus the script homes; got "
+        + repr(sorted(_mypy_path_terms()))
+        + " vs derived "
+        + repr(sorted(derived))
     )
 
 
@@ -178,10 +197,10 @@ def test_every_derived_import_root_is_a_scope_term() -> None:
 
 
 def test_no_scope_term_is_foreign_to_the_derivation() -> None:
-    """The no-stale-literal direction: a ``files`` term that names no derived import
-    root is a hand-typed orphan (``crawlutron_sdk`` after the #898 move)."""
-    foreign = sorted(_production_scope_terms() - set(import_roots()))
-    assert not foreign, f"mypy.ini files terms that are not derived import roots: {foreign}"
+    """The no-stale-literal direction: a ``files`` term that names no derived root
+    (import or root module) is a hand-typed orphan (``crawlutron_sdk`` after #898)."""
+    foreign = sorted(_production_scope_terms() - set(import_roots()) - set(root_module_files()))
+    assert not foreign, f"mypy.ini files terms that are not derived roots: {foreign}"
 
 
 _PYRIGHT_CONFIG = REPO_ROOT / "pyrightconfig.json"

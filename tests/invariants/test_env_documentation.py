@@ -6,7 +6,7 @@ import ast
 import re
 from functools import cache, lru_cache
 
-from tests._walk_primitives import SCAN_ROOTS
+from tests._walk_primitives import SCAN_ROOTS, python_files_under
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree
 from tests.invariants._env_knobs import _consumed_knobs
@@ -27,9 +27,7 @@ def _app_and_scripts_sources() -> list[tuple[str, ast.Module]]:
     """(relative path, tree) for every source the env-documentation sweeps read."""
     found: list[tuple[str, ast.Module]] = []
     for base in SCAN_ROOTS:
-        for path in sorted((REPO_ROOT / base).rglob("*.py")):
-            if "__pycache__" in path.parts:
-                continue
+        for path in python_files_under(base):
             found.append((path.relative_to(REPO_ROOT).as_posix(), canonical_tree(path)))
     return found
 

@@ -42,6 +42,7 @@ from utils.paths import (
     prepend_member_roots,
     python_bearing_roots,
     relative_posix,
+    root_module_files,
     scan_roots,
     uv_workspace_members,
     workspace_package_dirs,
@@ -72,9 +73,11 @@ __all__ = [
     "path_components",
     "prepend_member_roots",
     "python_bearing_roots",
+    "python_files_under",
     "reachable_command_texts",
     "read_file_text",
     "relative_posix",
+    "root_module_files",
     "scan_findings",
     "scan_roots",
     "scanned_files",
@@ -209,14 +212,21 @@ def _narrow(root: ast.AST, kind: str, *types: type[ast.AST]) -> tuple[ast.AST, .
 
 
 def _walk_root_files(base: pathlib.Path, root: str) -> tuple[pathlib.Path, ...]:
-    """Every .py under ``base / root`` (no ``__pycache__``), raising loud on a missing dir.
+    """Every .py under ``base / root`` (no ``__pycache__``); a root-level module is itself.
 
     The one per-root walk both declared_root_files and empty_scan_roots share; a gate
     walking nothing must fail loud, never green."""
-    directory = base / root
-    if not directory.is_dir():
+    target = base / root
+    if target.is_file():
+        return (target,)
+    if not target.is_dir():
         raise AssertionError(f"declared scan root does not exist: {root}/ (base {base})")
-    return tuple(sorted(p for p in directory.rglob("*.py") if "__pycache__" not in p.parts))
+    return tuple(sorted(p for p in target.rglob("*.py") if "__pycache__" not in p.parts))
+
+
+def python_files_under(root: str) -> tuple[pathlib.Path, ...]:
+    """Every .py under one declared root: a directory walks, a root-level module is itself."""
+    return _walk_root_files(REPO_ROOT, root)
 
 
 @cache

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 
-from tests._walk_primitives import canonical_tree, python_bearing_roots
+from tests._walk_primitives import canonical_tree, python_bearing_roots, python_files_under
 from utils.paths import REPO_ROOT
 
 _CALL_NAMES = frozenset({"run", "Popen", "call", "check_output", "check_call"})
@@ -14,7 +14,7 @@ _ROOTS = python_bearing_roots()
 def _modules_with_trees():
     """Yield (path, canonical_tree) for every derived python-bearing module."""
     for root in _ROOTS:
-        for path in sorted((REPO_ROOT / root).rglob("*.py")):
+        for path in python_files_under(root):
             try:
                 yield path, canonical_tree(path)
             except OSError:

@@ -19,7 +19,7 @@ from utils.git import run_git
 
 
 def test_scan_roots_equal_every_python_bearing_tree() -> None:
-    """SCAN_ROOTS is the derived tuple of every python-bearing top-level dir.
+    """SCAN_ROOTS is the derived tuple of every python-bearing top-level entry.
 
     This equality pin IS the scope law's declaration, so the completeness audit
     (test_scan_scope_completeness) exempts this one file by name.
@@ -28,6 +28,7 @@ def test_scan_roots_equal_every_python_bearing_tree() -> None:
         "apps/cli",
         "apps/mcp",
         "apps/service",
+        "conftest.py",
         "packages/core",
         "packages/crawlutron-admit",
         "packages/extract",

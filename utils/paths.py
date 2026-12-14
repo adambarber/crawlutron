@@ -54,25 +54,37 @@ def _tracked_root_names(base: pathlib.Path) -> frozenset[str] | None:
     return frozenset(name.split("/", 1)[0] for name in output.decode().split("\0") if name)
 
 
+def _is_python_bearing(entry: pathlib.Path) -> bool:
+    """A root-level module, or a dir holding any code ``__pycache__`` aside."""
+    if entry.is_file():
+        return entry.suffix == ".py"
+    return entry.is_dir() and any("__pycache__" not in q.parts for q in entry.rglob("*.py"))
+
+
 @cache
 def python_bearing_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
-    """Every top-level dir under ``base`` holding any ``*.py``, sorted; hidden dirs and symlinked trees
-    (venvs) are skipped. In a checkout git membership decides what is shipped code (a gitignored scratch
-    venv holds .py files by shape but is not scanned); a non-repo keeps the shape walk, derived not listed.
+    """Every top-level python-bearing entry under ``base``, sorted: dirs holding any ``*.py``
+    plus root-level ``*.py`` modules; hidden entries and symlinked trees (venvs) are skipped.
+    In a checkout git membership decides what is shipped; a non-repo keeps the shape walk.
     """
     tracked = _tracked_root_names(base)
     roots = [
-        d.name
-        for d in base.iterdir()
-        if d.is_dir()
-        and not d.is_symlink()
-        and not d.name.startswith(".")
-        and (tracked is None or d.name in tracked)
-        and any("__pycache__" not in q.parts for q in d.rglob("*.py"))
+        entry.name
+        for entry in base.iterdir()
+        if not entry.is_symlink()
+        and not entry.name.startswith(".")
+        and (tracked is None or entry.name in tracked)
+        and _is_python_bearing(entry)
     ]
     if not roots:
         raise AssertionError(f"no python-bearing roots under {base}: repo surface is empty")
     return tuple(sorted(roots))
+
+
+@cache
+def root_module_files(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
+    """The root-level python modules directly under ``base``, sorted: the root's own surface."""
+    return tuple(entry for entry in python_bearing_roots(base) if (base / entry).is_file())
 
 
 def uv_workspace_members(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...] | None:
@@ -155,7 +167,7 @@ def package_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
     members = uv_workspace_members(base)
     if members is not None:
         return _member_package_roots(base, members)
-    return python_bearing_roots(base)
+    return tuple(root for root in python_bearing_roots(base) if (base / root).is_dir())
 
 
 def _member_import_packages(base: pathlib.Path, member: str) -> tuple[str, ...]:
@@ -254,7 +266,7 @@ def get_test_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
 
 
 def scan_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
-    """Every python-bearing dir under ``base``: package and top-level roots,
+    """Every python-bearing entry under ``base``: package and top-level roots,
     minus the member containers a member root already covers. Per-package
     test homes go to :func:`get_test_roots` (a member root covers them, #908)."""
     packages = set(package_roots()) if base == REPO_ROOT else set(package_roots(base))
@@ -262,7 +274,7 @@ def scan_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
     containers = {
         root
         for root in python_bearing_roots(base)
-        if any(pathlib.PurePosixPath(root) in pkg.parents for pkg in package_paths)
+        if (base / root).is_dir() and any(pathlib.PurePosixPath(root) in pkg.parents for pkg in package_paths)
     }
     return tuple(sorted(packages | (set(python_bearing_roots(base)) - containers)))
 

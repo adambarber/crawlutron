@@ -9,18 +9,16 @@ import ast
 
 import pytest
 
-from tests._walk_primitives import python_bearing_roots
+from tests._walk_primitives import python_bearing_roots, python_files_under
 from utils.paths import REPO_ROOT
 
 _ROOTS = python_bearing_roots()
 
 
 def _source_files():
-    """Yield every derived python-bearing source file, skipping bytecode caches."""
+    """Yield every derived python-bearing source file, root-level modules included."""
     for root in _ROOTS:
-        for path in sorted((REPO_ROOT / root).rglob("*.py")):
-            if "__pycache__" not in path.parts:
-                yield path
+        yield from python_files_under(root)
 
 
 def test_every_source_parses_at_the_312_floor() -> None:

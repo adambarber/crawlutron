@@ -60,6 +60,8 @@ def files_on_disk(root: pathlib.Path, pattern: str) -> tuple[pathlib.Path, ...]:
 
 def _matching_files_on_disk(root: pathlib.Path, pattern: str) -> list[pathlib.Path]:
     """Every file under ``root`` the pattern names, walked once with skip dirs pruned."""
+    if root.is_file():
+        return [root] if _pattern_matches(root.name, pattern) else []
     keep: list[pathlib.Path] = []
     for dirpath, dirnames, filenames in os.walk(root, topdown=True):
         dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRECTORIES]
@@ -182,6 +184,8 @@ def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module
 
 @cache
 def _trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
+    if directory.is_file():
+        return ((directory, canonical_tree(directory)),)
     return tuple((path, canonical_tree(path)) for path in sorted(directory.rglob("*.py")))
 
 

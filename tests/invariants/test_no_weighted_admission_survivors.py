@@ -8,7 +8,7 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests._walk_primitives import SCAN_ROOTS, comment_lines, is_exempt, string_constants
+from tests._walk_primitives import SCAN_ROOTS, comment_lines, is_exempt, python_files_under, string_constants
 from tests.chokepoint_paths import REPO_ROOT
 from utils.paths import WHOLE_FILE
 
@@ -49,23 +49,26 @@ def _exempt(relative: str, value: str) -> str | None:
 
 def _offenders(base: pathlib.Path | None = None) -> list[str]:
     offenders: list[str] = []
-    roots = (REPO_ROOT / r for r in SCAN_ROOTS) if base is None else (base,)
-    for base_dir in roots:
-        for path in sorted(base_dir.rglob("*.py")):
-            relative = path.relative_to(REPO_ROOT).as_posix() if base is None else path.as_posix()
-            source = path.read_text(encoding="utf-8")
-            try:
-                tree = ast.parse(source)
-            except SyntaxError:
-                continue
-            for lineno, value in string_constants(tree):
-                for symbol in RETIRED_SYMBOLS:
-                    if symbol in value and not _exempt(relative, value):
-                        offenders.append(f"{relative}:{lineno} names {symbol}: {value[:80]!r}")
-            for lineno, comment in comment_lines(source):
-                for symbol in RETIRED_SYMBOLS:
-                    if symbol in comment and not _exempt(relative, comment):
-                        offenders.append(f"{relative}:{lineno} COMMENT names {symbol}: {comment[:80]!r}")
+    paths = (
+        [path for root in SCAN_ROOTS for path in python_files_under(root)]
+        if base is None
+        else sorted(base.rglob("*.py"))
+    )
+    for path in paths:
+        relative = path.relative_to(REPO_ROOT).as_posix() if base is None else path.as_posix()
+        source = path.read_text(encoding="utf-8")
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        for lineno, value in string_constants(tree):
+            for symbol in RETIRED_SYMBOLS:
+                if symbol in value and not _exempt(relative, value):
+                    offenders.append(f"{relative}:{lineno} names {symbol}: {value[:80]!r}")
+        for lineno, comment in comment_lines(source):
+            for symbol in RETIRED_SYMBOLS:
+                if symbol in comment and not _exempt(relative, comment):
+                    offenders.append(f"{relative}:{lineno} COMMENT names {symbol}: {comment[:80]!r}")
     return offenders
 
 

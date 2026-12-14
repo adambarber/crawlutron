@@ -19,6 +19,7 @@ _BUDGETS = {
     "apps/cli": 0,
     "apps/mcp": 0,
     "apps/service": 0,
+    "conftest.py": 0,
     "packages/core": 0,
     "packages/crawlutron-admit": 0,
     "packages/extract": 0,

@@ -52,9 +52,11 @@ _DECLARED_SURFACE = (
     "path_components",
     "prepend_member_roots",
     "python_bearing_roots",
+    "python_files_under",
     "reachable_command_texts",
     "read_file_text",
     "relative_posix",
+    "root_module_files",
     "scan_findings",
     "scan_roots",
     "scanned_files",
@@ -94,7 +96,7 @@ def test_the_primary_bodies_resolve_the_door_globals() -> None:
 
 
 def test_the_shim_keeps_the_declared_surface_unchanged() -> None:
-    """The same 32 names moved, so one door still answers every test-side call; the
+    """The same 34 names moved, so one door still answers every test-side call; the
     roster's order belongs to the tree-wide sorted-roster gate.
     """
     assert sorted(shim.__all__) == sorted(_DECLARED_SURFACE)
