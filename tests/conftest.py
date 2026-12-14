@@ -17,20 +17,13 @@ from typing import TextIO
 
 import pytest
 
-from tests import _duration_store_guard
+from tests._duration_store_guard import pytest_configure as pytest_configure
 from tests._shard_selection import pytest_collection_modifyitems as pytest_collection_modifyitems
 from tests._walk_primitives import member_import_names, prepend_member_roots
-from tests._worker_cap import apply_worker_cap
 from tests.chokepoint_paths import REPO_ROOT
 
 _TREE_ROOT = REPO_ROOT
 prepend_member_roots(_TREE_ROOT, sys.path)
-
-
-def pytest_configure(config: pytest.Config) -> None:
-    """Quarantine an unreadable duration store, then cap xdist workers when asked."""
-    _duration_store_guard.pytest_configure(config)
-    apply_worker_cap(config)
 
 
 # The real PBKDF2 work factor, captured at import before the autouse clamp
