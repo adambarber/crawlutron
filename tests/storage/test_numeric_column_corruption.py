@@ -24,28 +24,12 @@ from tests.storage._numeric_corruption import (
     _DEPTH,
     _OTHER,
     _ROOT,
+    _load_corrupt,
     _record,
     _store_and_job,
     _update_row,
     _warnings,
 )
-
-
-def _write_stats(store, job_id: str, text: str) -> None:
-    _update_row(store, job_id, "stats", text)
-
-
-def _write_retries(store, job_id: str, text: str) -> None:
-    _update_row(store, job_id, "transient_retries", text)
-
-
-def _write_generation(store, job_id: str, value: object) -> None:
-    _update_row(store, job_id, "generation", value)
-
-
-def _write_in_flight(store, job_id: str, entries: str) -> None:
-    _update_row(store, job_id, "in_flight", entries)
-
 
 # --------------------------------------------------------------------------- stats
 
@@ -54,58 +38,54 @@ class TestNonFiniteStats:
     @pytest.mark.parametrize("token", ["Infinity", "-Infinity", "NaN"])
     def test_a_non_finite_token_does_not_crash_the_load(self, tmp_path, caplog, token):
         store, job = _store_and_job(tmp_path)
-        _write_stats(store, job.job_id, '{"total_crawled": ' + token + "}")
+        loaded, warnings = _load_corrupt(
+            store, job.job_id, caplog, "stats", '{"total_crawled": ' + token + "}"
+        )
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
-        assert _warnings(caplog) == ["job_store_column_corrupt"]
+        assert warnings == ["job_store_column_corrupt"]
 
     def test_a_float_overflow_reads_the_whole_column_as_its_default(self, tmp_path, caplog):
         store, job = _store_and_job(tmp_path)
-        _write_stats(store, job.job_id, '{"total_crawled": 1e999, "total_failed": 3}')
+        loaded, _ = _load_corrupt(
+            store, job.job_id, caplog, "stats", '{"total_crawled": 1e999, "total_failed": 3}'
+        )
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
         assert _record(caplog, "job_store_column_corrupt").__dict__["reason"] == "non-finite number"
 
     def test_a_text_spelling_keeps_its_historical_quiet_fallback(self, tmp_path, caplog):
         store, job = _store_and_job(tmp_path)
-        _write_stats(store, job.job_id, '{"total_crawled": "not-a-number"}')
+        loaded, warnings = _load_corrupt(
+            store, job.job_id, caplog, "stats", '{"total_crawled": "not-a-number"}'
+        )
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
-        assert _warnings(caplog) == []
+        assert warnings == []
 
     def test_a_non_mapping_stats_column_reads_as_its_defaults(self, tmp_path, caplog):
         store, job = _store_and_job(tmp_path)
-        _write_stats(store, job.job_id, "[1, 2]")
+        loaded, warnings = _load_corrupt(store, job.job_id, caplog, "stats", "[1, 2]")
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
-        assert _warnings(caplog) == []
+        assert warnings == []
 
     @pytest.mark.parametrize("raw", ["true", '{"deep": 1}'], ids=["bool", "mapping"])
     def test_a_non_numeric_stat_keeps_its_historical_quiet_fallback(self, tmp_path, caplog, raw):
         store, job = _store_and_job(tmp_path)
-        _write_stats(store, job.job_id, '{"total_crawled": ' + raw + "}")
+        loaded, warnings = _load_corrupt(store, job.job_id, caplog, "stats", '{"total_crawled": ' + raw + "}")
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.stats == _DEFAULT_STATS
-        assert _warnings(caplog) == []
+        assert warnings == []
 
     def test_the_status_projection_drops_a_non_finite_token_too(self, tmp_path, caplog):
         store, job = _store_and_job(tmp_path)
-        _write_stats(store, job.job_id, '{"total_crawled": Infinity}')
+        _update_row(store, job.job_id, "stats", '{"total_crawled": Infinity}')
 
         with caplog.at_level(logging.WARNING):
             status = store.status_row(job.job_id)
@@ -121,33 +101,33 @@ class TestNonFiniteStats:
 class TestNonFiniteRetries:
     def test_a_non_finite_token_does_not_crash_the_load(self, tmp_path, caplog):
         store, job = _store_and_job(tmp_path)
-        _write_retries(store, job.job_id, '{"' + _CHILD + '": Infinity}')
+        loaded, warnings = _load_corrupt(
+            store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": Infinity}'
+        )
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.transient_retries == {}
-        assert _warnings(caplog) == ["job_store_column_corrupt"]
+        assert warnings == ["job_store_column_corrupt"]
 
     def test_a_float_overflow_reads_the_whole_column_as_its_default(self, tmp_path, caplog):
         store, job = _store_and_job(tmp_path)
-        _write_retries(store, job.job_id, '{"' + _CHILD + '": 2, "' + _OTHER + '": 1e999}')
+        loaded, _ = _load_corrupt(
+            store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": 2, "' + _OTHER + '": 1e999}'
+        )
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.transient_retries == {}
         assert _record(caplog, "job_store_column_corrupt").__dict__["reason"] == "non-finite number"
 
     def test_a_non_numeric_retry_count_keeps_its_historical_quiet_drop(self, tmp_path, caplog):
         store, job = _store_and_job(tmp_path)
-        _write_retries(store, job.job_id, '{"' + _CHILD + '": {"deep": 1}}')
+        loaded, warnings = _load_corrupt(
+            store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": {"deep": 1}}'
+        )
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.transient_retries == {}
-        assert _warnings(caplog) == []
+        assert warnings == []
 
     @pytest.mark.parametrize(
         ("corrupt", "expected_warnings"),
@@ -200,24 +180,24 @@ class TestBoolRetries:
     @pytest.mark.parametrize("raw", ["true", "false"], ids=["true", "false"])
     def test_a_bool_retry_count_is_corrupt_not_a_count(self, tmp_path, caplog, raw):
         store, job = _store_and_job(tmp_path)
-        _write_retries(store, job.job_id, '{"' + _CHILD + '": ' + raw + "}")
+        loaded, _ = _load_corrupt(
+            store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": ' + raw + "}"
+        )
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.transient_retries == {}
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "transient_retries"
 
     @pytest.mark.parametrize("count", [0, 1, 7])
     def test_a_real_retry_count_loads_unchanged(self, tmp_path, caplog, count):
         store, job = _store_and_job(tmp_path)
-        _write_retries(store, job.job_id, '{"' + _CHILD + '": ' + str(count) + "}")
+        loaded, warnings = _load_corrupt(
+            store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": ' + str(count) + "}"
+        )
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert {url.raw: attempts for url, attempts in loaded.transient_retries.items()} == {_CHILD: count}
-        assert _warnings(caplog) == []
+        assert warnings == []
 
 
 # --------------------------------------------------------------------------- generation
@@ -231,11 +211,9 @@ class TestNonFiniteGeneration:
     )
     def test_a_non_finite_generation_reads_as_zero_not_a_crash(self, tmp_path, caplog, value):
         store, job = _store_and_job(tmp_path)
-        _write_generation(store, job.job_id, value)
+        loaded, _ = _load_corrupt(store, job.job_id, caplog, "generation", value)
 
-        with caplog.at_level(logging.WARNING):
-            loaded = loaded_job(store, job.job_id)
-
+        assert loaded is not None
         assert loaded.generation == 0
         assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "generation"
 
@@ -246,7 +224,7 @@ class TestNonFiniteGeneration:
 class TestNonFiniteInFlight:
     def test_a_read_only_load_repairs_the_column_on_the_next_persist(self, tmp_path, caplog):
         store, job = _store_and_job(tmp_path)
-        _write_in_flight(store, job.job_id, '[{"url": "' + _CHILD + '", "depth": 1e999}]')
+        _update_row(store, job.job_id, "in_flight", '[{"url": "' + _CHILD + '", "depth": 1e999}]')
 
         with caplog.at_level(logging.WARNING):
             reloaded = store.reload_state(job.job_id)
@@ -273,13 +251,13 @@ class TestNonFiniteInFlight:
 
 def test_a_nan_json_literal_is_refused_at_the_parse(tmp_path, caplog):
     store, job = _store_and_job(tmp_path)
-    _write_in_flight(store, job.job_id, '[{"url": "' + _CHILD + '", "depth": NaN}]')
+    loaded, warnings = _load_corrupt(
+        store, job.job_id, caplog, "in_flight", '[{"url": "' + _CHILD + '", "depth": NaN}]'
+    )
 
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
-
+    assert loaded is not None
     assert loaded.in_flight == []
-    assert _warnings(caplog) == ["job_store_column_corrupt"]
+    assert warnings == ["job_store_column_corrupt"]
 
 
 def test_a_duplicate_entry_keeps_the_shallowest_and_drops_the_deeper():
@@ -313,32 +291,30 @@ class TestDistinguish:
     def test_a_structural_policy_corruption_keeps_the_row_miss(self, tmp_path, caplog):
         """The row net still owns identity columns: a policy that is not JSON is no job."""
         store, job = _store_and_job(tmp_path)
-        _update_row(store, job.job_id, "policy", "{not json")
+        loaded, warnings = _load_corrupt(store, job.job_id, caplog, "policy", "{not json", via_store=True)
 
-        with caplog.at_level(logging.WARNING):
-            assert store.load(job.job_id) is None
-
-        assert _warnings(caplog) == ["job_store_load_corrupt"]
+        assert loaded is None
+        assert warnings == ["job_store_load_corrupt"]
 
     def test_a_policy_past_the_parser_stack_is_a_row_miss_not_a_crash(self, tmp_path, caplog):
         """A stored policy is TEXT nothing bounded at write: depth is refused, not raised."""
         store, job = _store_and_job(tmp_path)
-        _update_row(store, job.job_id, "policy", "[" * 100_000 + "]" * 100_000)
+        loaded, warnings = _load_corrupt(
+            store, job.job_id, caplog, "policy", "[" * 100_000 + "]" * 100_000, via_store=True
+        )
 
-        with caplog.at_level(logging.WARNING):
-            assert store.load(job.job_id) is None
-
-        assert _warnings(caplog) == ["job_store_load_corrupt"]
+        assert loaded is None
+        assert warnings == ["job_store_load_corrupt"]
 
     def test_a_non_finite_policy_number_is_a_row_miss(self, tmp_path, caplog):
         """Infinity in an identity column is corruption: it never reaches read_policy."""
         store, job = _store_and_job(tmp_path)
-        _update_row(store, job.job_id, "policy", '{"limits": {"max_pages": Infinity}}')
+        loaded, warnings = _load_corrupt(
+            store, job.job_id, caplog, "policy", '{"limits": {"max_pages": Infinity}}', via_store=True
+        )
 
-        with caplog.at_level(logging.WARNING):
-            assert store.load(job.job_id) is None
-
-        assert _warnings(caplog) == ["job_store_load_corrupt"]
+        assert loaded is None
+        assert warnings == ["job_store_load_corrupt"]
 
     def test_an_unrelated_type_error_propagates(self, tmp_path):
         """A read-path bug is not row corruption: the net must not swallow it."""

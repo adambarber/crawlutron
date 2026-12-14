@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import logging
 import pathlib
+from typing import cast
 
 from crawlutron.models.json_value import JsonValue
-from tests._job_harnesses import make_job_store, raw_job_row
+from crawlutron.storage.job_store import CrawlJobState, JobKind, JobStatus
+from crawlutron.storage.job_store_state import CrawlJobRow
+from tests._job_harnesses import loaded_job, make_job_store, raw_job_row
+from tests._policy_factories import UNRESTRICTED_HOST_POLICY, deployment_tier
 
 _ROOT = "https://example.test/root"
 _CHILD = "https://example.test/child"
@@ -24,6 +28,28 @@ _DEFAULT_STATS = {
     "cap_truncated": 0,
     "cap_frontier": 0,
     "cap_overcommitted": 0,
+}
+
+#: One complete declared row, so a test varies exactly the field it is about.
+_DECLARED_ROW: CrawlJobRow = {
+    "job_id": "declared-row",
+    "kind": JobKind.WHOLE_SITE.value,
+    "owner": "",
+    "root_url": _ROOT,
+    "policy": {},
+    "status": JobStatus.PENDING.value,
+    "frontier": [],
+    "visited": [],
+    "results": [],
+    "created_at": 0.0,
+    "updated_at": 0.0,
+    "error": None,
+    "stats": {},
+    "in_flight": [],
+    "transient_retries": {},
+    "claimed_by": None,
+    "claimed_at": None,
+    "generation": 0,
 }
 
 
@@ -48,3 +74,29 @@ def _warnings(caplog) -> list[str]:
 
 def _record(caplog, event: str) -> logging.LogRecord:
     return next(record for record in caplog.records if record.getMessage() == event)
+
+
+def _load_corrupt(
+    store, job_id: str, caplog, column: str, text: object, *, via_store: bool = False
+) -> tuple[CrawlJobState | None, list[str]]:
+    """Corrupt one column, then read it back under capture: the value and the warnings.
+
+    The default read is the job harness; ``via_store`` reads through the store's own
+    row net, which answers ``None`` for a row it refuses to identify.
+    """
+    _update_row(store, job_id, column, text)
+    with caplog.at_level(logging.WARNING):
+        loaded = store.load(job_id) if via_store else loaded_job(store, job_id)
+    return loaded, _warnings(caplog)
+
+
+def _read_row(caplog, **fields: object) -> CrawlJobState:
+    """One declared row with ``fields`` overridden, read through the state door."""
+    row = cast(CrawlJobRow, {**_DECLARED_ROW, **fields})
+    with caplog.at_level(logging.WARNING):
+        return CrawlJobState.from_json(row, host_policy=UNRESTRICTED_HOST_POLICY, tier=deployment_tier())
+
+
+def _unread(caplog, event: str = "persisted_numeric_corrupt") -> list[logging.LogRecord]:
+    """Every captured event named ``event``: quiet rows assert this is empty."""
+    return [record for record in caplog.records if record.getMessage() == event]
