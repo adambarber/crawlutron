@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+import logging
 import os
-from collections.abc import Mapping
-from dataclasses import dataclass, field, fields
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from crawlutron.config.env import get_mapping_float, get_mapping_int, in_range, parse_bool_value
+from crawlutron.config.env import (
+    get_mapping_float,
+    get_mapping_int,
+    in_range,
+    parse_bool_value,
+)
+from crawlutron.config.env_reader_keys import RECOGNIZED_ENV_NAMES
+from crawlutron.config.published_env import published_env_names
 from crawlutron.config.settings_retention import retention_fields
 from crawlutron.config.settings_shapes import (
     BrowserFields,
@@ -31,11 +39,21 @@ from crawlutron.vocabulary.limits import (
     MAX_HTTP_TIMEOUT_SECONDS,
     MAX_RETRIES,
 )
+from crawlutron.vocabulary.log_levels import HONOURED_LOG_LEVELS
+from crawlutron.vocabulary.search_providers import SELECTABLE_PROVIDERS
+from safe_url.url_redaction import redact_urls_in_text
+
+#: The one prefix every knob shares: the environment census and the reader render agree by it.
+_KEY_PREFIX = "CRAWLUTRON_"
 
 
 def recognized_setting_keys() -> set[str]:
-    """The one conventional environment name each declared field reads."""
-    return {f"CRAWLUTRON_{item.name.upper()}" for item in fields(CrawlerSettings)}
+    """Every conventional environment name a production reader consumes.
+
+    The set is the committed render of ``scripts.env_knob_walk``, never the field roster:
+    a knob an operator sets but no reader consumes would otherwise look recognized.
+    """
+    return set(RECOGNIZED_ENV_NAMES)
 
 
 @dataclass(frozen=True)
@@ -107,7 +125,9 @@ class CrawlerSettings:
     def from_mapping(cls, values: Mapping[str, str] | None = None) -> CrawlerSettings:
         """Build settings from a mapping (os.environ by default); explicit mapping refuses unknown keys."""
         source = os.environ if values is None else values
-        if values is not None:
+        if values is None:
+            _warn_unknown_env_names()
+        else:
             # One conventional environment name per field: no alias table stands
             # between a field and the key an operator sets for it.
             unknown = sorted(set(values) - recognized_setting_keys())
@@ -121,6 +141,22 @@ class CrawlerSettings:
             **_search_fields(cls, source),
             **retention_fields(cls, source),
             **_ops_fields(cls, source),
+        )
+
+
+def _warn_unknown_env_names() -> None:
+    """Warn for every ``CRAWLUTRON_*`` name in this process's environment it cannot honour.
+
+    The environment path never raises (a stray variable must not refuse a service start),
+    and the names this process published itself are excluded so a forked fleet size stays quiet.
+    """
+    known = recognized_setting_keys() | published_env_names()
+    unknown = sorted(name for name in os.environ if name.startswith(_KEY_PREFIX) and name not in known)
+    for name in unknown:
+        logging.getLogger(__name__).warning(
+            "unknown_env_key for %s: no reader consumes it, so the value is ignored",
+            name,
+            extra={"env_name": name},
         )
 
 
@@ -183,7 +219,7 @@ def _policy_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Pol
         "denied_hosts": source.get("CRAWLUTRON_DENIED_HOSTS", cls.denied_hosts),
         "allowed_ports": source.get("CRAWLUTRON_ALLOWED_PORTS", cls.allowed_ports),
         "denied_ports": source.get("CRAWLUTRON_DENIED_PORTS", cls.denied_ports),
-        "log_level": source.get("CRAWLUTRON_LOG_LEVEL", cls.log_level),
+        "log_level": _setting_choice(source, "CRAWLUTRON_LOG_LEVEL", HONOURED_LOG_LEVELS, cls.log_level),
         "log_file": source.get("CRAWLUTRON_LOG_FILE", cls.log_file),
     }
 
@@ -252,13 +288,39 @@ def _browser_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> Br
 def _search_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> SearchFields:
     """Search provider selection, API keys, and key admin."""
     return {
-        "search_provider": source.get("CRAWLUTRON_SEARCH_PROVIDER", cls.search_provider),
+        "search_provider": _setting_choice(
+            source, "CRAWLUTRON_SEARCH_PROVIDER", SELECTABLE_PROVIDERS, cls.search_provider
+        ),
         "tavily_api_key": source.get("CRAWLUTRON_TAVILY_API_KEY", cls.tavily_api_key),
         "brave_api_key": source.get("CRAWLUTRON_BRAVE_API_KEY", cls.brave_api_key),
         "serper_api_key": source.get("CRAWLUTRON_SERPER_API_KEY", cls.serper_api_key),
         "key_admin_token": source.get("CRAWLUTRON_KEY_ADMIN_TOKEN", cls.key_admin_token),
         "webhook_secret": source.get("CRAWLUTRON_WEBHOOK_SECRET", cls.webhook_secret),
     }
+
+
+def _setting_choice(source: Mapping[str, str], key: str, accepted: Iterable[str], default: str) -> str:
+    """A closed-set knob: an out-of-set value warns, naming the key and the accepted set.
+
+    Modelled on ``_parse_egress_proxy_url``, but never raising: the value falls back to the
+    documented default so a typo cannot surface only as a 503 on the first search (#2275).
+    """
+    names = tuple(accepted)
+    raw = source.get(key)
+    if raw is None:
+        return default
+    chosen = raw.strip().lower()
+    if chosen in names:
+        return chosen
+    logging.getLogger(__name__).warning(
+        "invalid_setting_choice for %s: %r is not one of %s (using %r)",
+        key,
+        raw,
+        ", ".join(names),
+        default,
+        extra={"env_name": key, "env_value": redact_urls_in_text(raw), "fallback": default},
+    )
+    return default
 
 
 def _parse_egress_proxy_url(raw: str) -> str:

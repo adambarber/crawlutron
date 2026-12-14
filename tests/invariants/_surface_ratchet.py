@@ -218,6 +218,9 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/job_store_admission.py": (2, 1),
     "packages/core/src/crawlutron/storage/quota_terms.py": (6, 5),
     "packages/core/src/crawlutron/storage/sync_slots.py": (5, 5),
+    # #2275: the publish record the write face (env.set_env_int) fills and the settings
+    # census reads; it lives outside env.py because that surface is frozen.
+    "packages/core/src/crawlutron/config/published_env.py": (2, 2),
     # #1649: the row type and the three decisions a cap can carry.
     "packages/core/src/crawlutron/runtime/cap_inventory_model.py": (4, 0),
     # #664 raised 18,15 -> 19,16 (verify_admin_secret); #822 raised 21,18 -> 22,19

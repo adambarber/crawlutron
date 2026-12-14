@@ -1,7 +1,7 @@
 """The environment-knob walk the documentation gates share.
 
 Declared support surface (#476): the knob-contract, doc-contract and env-documentation modules import
-these from here, not from each other's internals. Bodies moved verbatim from test_knob_contracts.py.
+these from here, not from each other; the reader detector is ``scripts.env_knob_walk`` (#2275).
 """
 
 from __future__ import annotations
@@ -10,88 +10,28 @@ import ast
 import pathlib
 import re
 
-from scripts.ast_scopes import is_body_owner
+from scripts.env_knob_walk import app_consumed_names, reader_reference
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import app_trees, parent_map, resolved_call_name, string_literals, trees_under
+from tests.chokepoint_walks import string_literals, trees_under
 
 __all__ = ["_KNOB_PATTERN", "_consumed_knobs", "_dockerfile_knobs", "_image_dockerfiles"]
 
 _KNOB_PATTERN = re.compile(r"\bCRAWLUTRON_[A-Z0-9_]+\b")
 
-_ENV_READER_NAMES = frozenset(
-    {
-        "get",
-        "getenv",
-        "get_env_float",
-        "get_env_count",
-        "get_env_int",
-        "get_mapping_float",
-        "get_mapping_int",
-        "parse_bool_env",
-        "parse_bool_value",
-        "EnvDecisionMemo",
-    }
-)
 
+def _environment_reader_reference(tree: ast.AST, node: ast.Constant) -> str | None:
+    """The knob ``node`` reaches through an environment reader; the scripts walk's answer.
 
-def _first_statement_of_block(scope: ast.AST) -> ast.stmt | None:
-    """The first statement of a block-owning node, or None when it owns none."""
-    if not is_body_owner(scope):
-        return None
-    body = scope.body
-    return body[0] if body else None
-
-
-def _environment_reader_reference(
-    tree: ast.AST,
-    node: ast.Constant,
-) -> str | None:
-    parents = parent_map(tree)
-    expression = parents.get(id(node))
-    scope = parents.get(id(expression)) if expression is not None else None
-    # The block-owning statement kinds, named rather than ``ast.stmt``: "is this the first statement of a
-    # block" asks for a body, and only some statements have one.
-    if (
-        isinstance(node, ast.Constant)
-        and isinstance(expression, ast.Expr)
-        and expression.value is node
-        and scope is not None
-        and _first_statement_of_block(scope) is expression
-    ):
-        return None
-    current: ast.AST = node
-    reaches_reader = False
-    while id(current) in parents:
-        current = parents[id(current)]
-        if (
-            isinstance(current, ast.Call)
-            and resolved_call_name(tree, current).rsplit(".", 1)[-1] in _ENV_READER_NAMES
-        ):
-            reaches_reader = True
-    if not reaches_reader:
-        return None
-    # ast.Constant.value is the full literal union, so a prefix test is a claim about the value being a str,
-    # not about the node being a Constant.
-    if isinstance(node.value, str) and node.value.startswith("CRAWLUTRON_"):
-        return node.value
-    return None
+    Delegated so production's render and these documentation gates cannot fork: a second
+    reader detector is how the two sets drift apart (#2275).
+    """
+    return reader_reference(tree, node)
 
 
 def _consumed_knobs() -> set[str]:
-    """Every ``CRAWLUTRON_*`` name app/ actually reads from the environment.
-
-    The reader detector is the same one the forward direction uses, so the two
-    agree by construction; it already declines docstring-only mentions.
-    """
-    names: set[str] = set()
-    for _path, tree in app_trees():
-        for node in string_literals(tree):
-            if isinstance(node.value, str):
-                reference = _environment_reader_reference(tree, node)
-                if reference is not None:
-                    names.add(reference)
-    return names
+    """Every ``CRAWLUTRON_*`` name app/ actually reads from the environment."""
+    return set(app_consumed_names())
 
 
 def _dockerfile_knobs(dockerfiles: tuple[pathlib.Path, ...]) -> set[str]:

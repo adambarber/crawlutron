@@ -24,14 +24,20 @@ from tests.invariants._repair_generators import (
 )
 
 _RENDER_VERB = "--render"
+#: The one implementation the delegating scripts reach; the roster follows the import (#2275).
+_REPAIR_DOOR = "utils.generated_doc.run"
 
 
 def _render_scripts() -> set[str]:
-    """Every tracked script holding the ``--render`` verb as a string constant, derived by AST."""
+    """Every tracked script carrying the ``--render`` verb: quoting it, or delegating.
+
+    Delegation counts: a script that routes its verb through ``utils.generated_doc.run``
+    carries the verb without spelling it, and the repair table must still declare it (#2275).
+    """
     return {
         f"scripts.{path.stem}"
         for path in (REPO_ROOT / "scripts").glob("*.py")
-        if _names_the_verb(read_file_text(path))
+        if _names_the_verb(read_file_text(path)) or _reaches_the_repair_door(read_file_text(path))
     }
 
 
@@ -39,6 +45,16 @@ def _names_the_verb(source: str) -> bool:
     """A quoted spelling in any style counts; the verb inside prose does not."""
     return any(
         isinstance(node, ast.Constant) and node.value == _RENDER_VERB for node in ast.walk(ast.parse(source))
+    )
+
+
+def _reaches_the_repair_door(source: str) -> bool:
+    """Whether the module imports the shared verb implementation instead of quoting it."""
+    return any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == _REPAIR_DOOR.rsplit(".", 1)[0]
+        and any(alias.name == _REPAIR_DOOR.rsplit(".", 1)[1] for alias in node.names)
+        for node in ast.walk(ast.parse(source))
     )
 
 
@@ -53,6 +69,25 @@ def test_the_render_roster_sees_every_quoted_spelling(
     (scripts / "prose.py").write_text('"""Pass --render to regenerate."""\n', encoding="utf-8")
     monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
     assert _render_scripts() == {"scripts.double", "scripts.single"}
+
+
+def test_the_roster_sees_a_script_that_delegates_the_verb(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills a literal-only roster: a script reaching the shared door carries the verb.
+
+    Mutant: drop the delegation arm of ``_render_scripts`` -- the delegating module then
+    leaves the roster while the repair table still declares it, and this row reds.
+    """
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "delegating.py").write_text(
+        "from utils.generated_doc import run\n\n\ndef main(argv):\n    return run(DOC, render(), argv)\n",
+        encoding="utf-8",
+    )
+    (scripts / "unrelated.py").write_text("from utils.paths import REPO_ROOT\n", encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
+    assert _render_scripts() == {"scripts.delegating"}
 
 
 def test_the_repair_table_declares_every_render_verb_script() -> None:

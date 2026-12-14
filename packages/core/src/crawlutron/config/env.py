@@ -11,6 +11,7 @@ import os
 from collections.abc import Callable, Mapping
 from functools import partial
 
+from crawlutron.config.published_env import record_published
 from crawlutron.runtime import process_state
 
 
@@ -92,14 +93,17 @@ class EnvDecisionMemo:
 #: so two callers with different defaults or bounds get independent results.
 _HATCH_COUNTS: dict[tuple[str, str | None, int, int], int] = {}
 
+#: Every knob name this process published into its own environment lives in
+#: ``config.published_env``: the write face below records, the settings census reads.
+
 
 def _reset_hatch_counts() -> None:
-    """Drop the memoized hatch counts (the reset family isolates tests)."""
+    """Drop the memoized hatch counts (the reset family owns them)."""
     _HATCH_COUNTS.clear()
 
 
 def _has_hatch_counts() -> bool:
-    """Whether any hatch count is memoized right now."""
+    """Whether any hatch count is recorded right now."""
     return bool(_HATCH_COUNTS)
 
 
@@ -300,12 +304,13 @@ get_env_float = partial(get_mapping_float, os.environ)
 
 
 def set_env_int(name: str, value: int) -> None:
-    """Publish a resolved knob to the process environment.
+    """Publish a resolved knob to the process environment, recording its name.
 
-    The one write face: env is the only channel a forked worker re-reads, so a
-    value resolved before ``uvicorn.run`` is what every child measures itself by.
+    The one write face: env is the only channel a forked worker re-reads, so the census
+    of unknown names reads this record instead of a hand-typed exclusion list.
     """
     os.environ[name] = str(value)
+    record_published(name)
 
 
 def get_env_text(name: str) -> str | None:

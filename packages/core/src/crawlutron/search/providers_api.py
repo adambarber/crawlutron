@@ -24,6 +24,12 @@ from crawlutron.search.providers import (
     provider_message,
 )
 from crawlutron.search.providers_html import DuckDuckGoProvider
+from crawlutron.vocabulary.search_providers import (
+    AUTO_PROVIDER,
+    KEYED_PROVIDERS,
+    KEYLESS_PROVIDER,
+    SELECTABLE_PROVIDERS,
+)
 from safe_url.host_policy import HostPolicy
 
 
@@ -155,31 +161,49 @@ class SerperProvider(ApiKeyProvider):
         )
 
 
+def _all_provider_classes() -> list[type[ApiKeyProvider]]:
+    """Every concrete keyed provider class below ``ApiKeyProvider``, discovered not spelled."""
+    types: list[type[ApiKeyProvider]] = []
+    pending: list[type[ApiKeyProvider]] = list(ApiKeyProvider.__subclasses__())
+    while pending:
+        candidate = pending.pop()
+        pending.extend(candidate.__subclasses__())
+        if not getattr(candidate, "__abstractmethods__", frozenset()):
+            types.append(candidate)
+    return types
+
+
+#: The registry the settings fence reads: name -> class, in the priority ``auto`` walks.
+_PROVIDER_TYPES: dict[str, type[ApiKeyProvider]] = {
+    provider_type.name: provider_type
+    for provider_type in sorted(
+        _all_provider_classes(), key=lambda candidate: KEYED_PROVIDERS.index(candidate.name)
+    )
+}
+
+
 def get_search_provider(settings: CrawlerSettings) -> BaseProvider:
     """Resolve the configured search provider; raise
     :class:`SearchProviderUnavailable` when an explicit provider was selected
     but its API key is missing. Lives here: it constructs this family."""
-    requested = (settings.search_provider or "auto").strip().lower()
+    requested = (settings.search_provider or AUTO_PROVIDER).strip().lower()
     host_policy = HostPolicy.from_settings(settings)
     available: dict[str, BaseProvider] = {
-        provider.name: provider
-        for provider in (
-            TavilyProvider(settings.tavily_api_key, host_policy) if settings.tavily_api_key else None,
-            BraveProvider(settings.brave_api_key, host_policy) if settings.brave_api_key else None,
-            SerperProvider(settings.serper_api_key, host_policy) if settings.serper_api_key else None,
-        )
-        if provider is not None
+        name: provider_type(getattr(settings, f"{name}_api_key"), host_policy)
+        for name, provider_type in _PROVIDER_TYPES.items()
+        if getattr(settings, f"{name}_api_key")
     }
-    if requested == "auto":
+    if requested == AUTO_PROVIDER:
         return next(iter(available.values())) if available else DuckDuckGoProvider(host_policy)
-    if requested == "duckduckgo":
+    if requested == KEYLESS_PROVIDER:
         return DuckDuckGoProvider(host_policy)
     provider = available.get(requested)
     if provider is not None:
         return provider
+    alternate = ", ".join(SELECTABLE_PROVIDERS)
     raise SearchProviderUnavailable(
         f"search provider '{requested}' is not configured; "
-        f"set CRAWLUTRON_{requested.upper()}_API_KEY (or CRAWLUTRON_SEARCH_PROVIDER=duckduckgo)"
+        f"set CRAWLUTRON_{requested.upper()}_API_KEY (or CRAWLUTRON_SEARCH_PROVIDER to one of {alternate})"
     )
 
 

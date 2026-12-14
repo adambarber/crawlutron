@@ -46,6 +46,11 @@ def _ssrf_index_rejected(text: str) -> str:
     return text + "\n`classify` (`no_such_module.py:1`)\n"
 
 
+def _env_knob_stale(text: str) -> str:
+    """A hand-added knob name the reader walk cannot produce."""
+    return text + '\n    "CRAWLUTRON_GHOST_KNOB",\n'
+
+
 def _labeler_stale(text: str) -> str:
     """A dropped comment line the render restores."""
     return text + "# a hand edit the render drops\n"
@@ -72,6 +77,13 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "symbol index does not resolve against the live tree",
         _ssrf_index_stale,
         _ssrf_index_rejected,
+    ),
+    _RepairCase(
+        "scripts.env_knob_walk",
+        "packages/core/src/crawlutron/config/env_reader_keys.py",
+        "committed manifest differs from the generated reader walk",
+        _env_knob_stale,
+        _env_knob_stale,
     ),
     _RepairCase(
         "scripts.labels",

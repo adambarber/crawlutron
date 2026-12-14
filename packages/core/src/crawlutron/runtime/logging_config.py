@@ -14,6 +14,7 @@ import traceback
 from datetime import UTC, datetime
 
 from crawlutron.safety.json_safe import dump_json, json_default
+from crawlutron.vocabulary.log_levels import sink_level
 from safe_url.secret_name_opinion import NameSink, is_secret_name
 from safe_url.url_redaction import redact_urls_in_text, redacted_marker
 
@@ -174,7 +175,7 @@ def configure_service_logging(
     Handlers attach to the root logger so every namespace reaches them; the
     returned service-named logger is kept for callers, level mirrored.
     """
-    level = getattr(logging, log_level.upper(), logging.INFO)
+    level = sink_level(log_level)
     logger = logging.getLogger(service_name)
     logger.setLevel(level)
     root = logging.getLogger()
@@ -218,4 +219,9 @@ def failure_extra(exc: BaseException, **fields: object) -> dict[str, object]:
     return {**fields, TRACEBACK: redact_traceback(exc)}
 
 
-__all__ = ["TRACEBACK", "configure_service_logging", "failure_extra", "redact_traceback"]
+__all__ = [
+    "TRACEBACK",
+    "configure_service_logging",
+    "failure_extra",
+    "redact_traceback",
+]

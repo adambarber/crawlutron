@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import sys
 
+from scripts.env_knob_walk import DOC as ENV_KNOBS_MANIFEST
+from scripts.env_knob_walk import render as render_env_knobs
 from scripts.gen_gate_exemptions import render as render_exemptions
 from scripts.git_files import run_git
 from scripts.module_graph import build_graph, mermaid
@@ -17,6 +19,8 @@ from utils.paths import REPO_ROOT
 _RENDERERS = {
     "docs/gate-exemption-live.md": render_exemptions,
     "docs/module-graph.md": lambda: f"```mermaid\n{mermaid(build_graph()[0])}\n```\n",
+    # A committed module, not a document: production imports it, so it renders like one.
+    ENV_KNOBS_MANIFEST.relative_to(REPO_ROOT).as_posix(): render_env_knobs,
 }
 
 

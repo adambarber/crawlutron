@@ -47,16 +47,23 @@ graph LR
     admission_render_options --> models_numeric_knob
     admission_render_options --> models_render_options
     admission_render_options --> vocabulary_limits
+    config_env --> config_published_env
     config_env --> runtime_process_state
     config_pool_sizing --> runtime_pressure_sizing
     config_pool_sizing --> sensing_pressure_memory
+    config_published_env --> runtime_process_state
     config_settings --> config_env
+    config_settings --> config_env_reader_keys
+    config_settings --> config_published_env
     config_settings --> config_settings_retention
     config_settings --> config_settings_shapes
     config_settings --> models_crawl_policy_limits
     config_settings --> runtime_pressure_sizing
     config_settings --> runtime_resource_budget
     config_settings --> vocabulary_limits
+    config_settings --> vocabulary_log_levels
+    config_settings --> vocabulary_search_providers
+    config_settings --> url_redaction
     config_settings_cache --> config_settings
     config_settings_retention --> config_env
     config_settings_retention --> config_settings_shapes
@@ -449,6 +456,7 @@ graph LR
     runtime_capacity_sensing --> runtime_process_state
     runtime_capacity_sensing --> sensing_cgroup_sense
     runtime_logging_config --> safety_json_safe
+    runtime_logging_config --> vocabulary_log_levels
     runtime_logging_config --> secret_name_opinion
     runtime_logging_config --> url_redaction
     runtime_metrics --> models_crawl_result
@@ -498,6 +506,7 @@ graph LR
     search_providers --> transport_http_client_pool
     search_providers --> transport_timeouts
     search_providers --> transport_transport
+    search_providers --> vocabulary_search_providers
     search_providers --> httpx
     search_providers --> host_policy
     search_providers --> normalized_url
@@ -505,6 +514,7 @@ graph LR
     search_providers_api --> models_json_value
     search_providers_api --> search_providers
     search_providers_api --> search_providers_html
+    search_providers_api --> vocabulary_search_providers
     search_providers_api --> host_policy
     search_providers_html --> search_providers
     search_providers_html --> lxml

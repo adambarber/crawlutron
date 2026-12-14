@@ -9,7 +9,7 @@ from __future__ import annotations
 import pathlib
 import sys
 
-from scripts.walk_primitives import read_file_text
+from utils.generated_doc import run
 from utils.paths import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT))
@@ -110,24 +110,13 @@ def render() -> str:
 
 def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     """Print offenders vs the committed doc, or rewrite it with ``--render``."""
-    path = document or DOC
-    generated = render()
-    try:
-        committed = read_file_text(path)
-    except FileNotFoundError:
-        committed = ""
-    if "--render" in argv:
-        if committed != generated:
-            path.write_text(generated, encoding="utf-8")
-            print(f"rewrote {path.name}")
-        else:
-            print(f"{path.name} is already live")
-        return 0
-    if committed != generated:
-        print(f"{path.name}: {DRIFT_VERDICT}")
-        return 1
-    print(f"{path.name} matches the generated live inventory")
-    return 0
+    return run(
+        document or DOC,
+        render(),
+        argv,
+        verdict=DRIFT_VERDICT,
+        live="matches the generated live inventory",
+    )
 
 
 if __name__ == "__main__":

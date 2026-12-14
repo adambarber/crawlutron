@@ -17,6 +17,7 @@ from crawlutron.safety.json_safe import ParseRefused, parse_json
 from crawlutron.transport.http_client_pool import get_async_http_client
 from crawlutron.transport.timeouts import Timeouts
 from crawlutron.transport.transport import FetchRequest
+from crawlutron.vocabulary.search_providers import KEYED_PROVIDERS, KEYLESS_PROVIDER
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 
@@ -238,21 +239,13 @@ def configured_search_providers(settings: CrawlerSettings) -> list[str]:
 
     ``auto`` falls back to the keyless DuckDuckGo provider when this is empty.
     """
-    names: list[str] = []
-    for name, key in (
-        ("tavily", settings.tavily_api_key),
-        ("brave", settings.brave_api_key),
-        ("serper", settings.serper_api_key),
-    ):
-        if key:
-            names.append(name)
-    return names
+    return [name for name in KEYED_PROVIDERS if getattr(settings, f"{name}_api_key")]
 
 
 def active_search_provider_name(settings: CrawlerSettings) -> str:
     """The provider ``auto`` selection would pick for these settings."""
     providers = configured_search_providers(settings)
-    return providers[0] if providers else "duckduckgo"
+    return providers[0] if providers else KEYLESS_PROVIDER
 
 
 # get_search_provider moved to providers_api: the factory constructs
