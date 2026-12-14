@@ -1026,12 +1026,13 @@ none — the v1 plan declared it; v2 makes it a real Protocol member).
    commit (string-drift doctrine).
 6. **Ratchet + import-contract + source-scan + mutation gate work** (M6):
    - **New top-level root auto-enters the derived scan surface**:
-     `python_bearing_roots()` walks for python dirs;
+     `python_bearing_roots()` derives the python-bearing roots from git
+     membership in a checkout (a gitignored scratch venv is never scanned);
      `test_every_declared_scan_root_has_a_budget_row`
      (`test_file_size.py:97`) asserts `set(_BUDGETS) ==
      set(python_bearing_roots())`, and `test_scan_roots_equal_every_python_bearing_tree` (`test_scan_roots.py:21`) pins
-     `SCAN_ROOTS`, the derived 10-tuple of python-bearing trees under the four
-     roots `python_bearing_roots()` yields (`packages`, `scripts`, `tests`,
+     `SCAN_ROOTS`, the derived 13-tuple of python-bearing trees under the five
+     roots `python_bearing_roots()` yields (`apps`, `packages`, `scripts`, `tests`,
      `utils`). A new member auto-enters that surface; its ratchet row must land in
      the same commit (`test_file_size.py:18-23`).
      This is also
