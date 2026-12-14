@@ -64,23 +64,23 @@ async def _running_payload(name: str, job_store) -> JsonValue:
 
 @pytest.mark.parametrize("name", _REPLAY_TOOLS)
 async def test_every_running_answer_fits_its_declared_output_schema(name: str, job_store) -> None:
-    """Kills a success-only declaration: the running payload must satisfy the schema.
+    """Kills a success-only declaration, and a state that loses a declared field.
 
-    Mutants: declaring ``UnifiedCrawlResponse`` alone reds this row; dropping
-    ``crawl_status`` from the running state reds it too (#2238).
+    The expected shape is pinned here, not read from the model that builds the branch.
+    Mutants: a success-only declaration reds this row; so does dropping ``crawl_status``.
     """
     payload = await _running_payload(name, job_store)
     assert isinstance(payload, dict), payload
     assert RunningCrawlState.model_validate(payload).status == "running", payload
     branch = _running_branch(name)
     properties = branch["properties"]
-    assert isinstance(properties, dict)
-    assert set(properties) == set(RunningCrawlState.model_fields), branch
+    assert isinstance(properties, dict), branch
+    assert set(properties) == {"status", "request_id", "crawl_status"}, branch
+    status = properties["status"]
+    assert isinstance(status, dict) and status.get("const") == "running", branch
     required = branch["required"]
-    assert isinstance(required, list)
-    assert set(required) == {
-        field_name for field_name, field in RunningCrawlState.model_fields.items() if field.is_required()
-    }, branch
+    assert isinstance(required, list), branch
+    assert set(required) == {"request_id", "crawl_status"}, branch
     assert set(payload) <= set(properties), payload
 
 

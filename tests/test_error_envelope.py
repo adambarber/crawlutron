@@ -344,9 +344,16 @@ class TestCrossDoorErrorParity:
     def test_every_door_shares_one_status(self):
         assert {r.status for r in self._rendered().values()} == {429}
 
-    def test_mcp_structured_content_is_the_shared_envelope(self):
-        rendered = self._rendered()
-        assert rendered["mcp"].wire["structuredContent"] == rendered["rest"].wire
+    def test_mcp_error_wire_publishes_no_structured_content(self):
+        """The MCP door agrees with the tool-result invariant: an error shapes no data.
+
+        Killer mutant: restoring ``structuredContent`` to the MCP wire in
+        ``error_rendering``, the contradiction #2238 had to unpick twice.
+        """
+        wire = self._rendered()["mcp"].wire
+        assert "structuredContent" not in wire, wire
+        assert wire["isError"] is True, wire
+        assert wire["content"] == [{"type": "text", "text": wire["content"][0]["text"]}], wire
 
     def test_cli_and_sdk_wires_are_the_shared_envelope(self):
         rendered = self._rendered()
@@ -361,7 +368,7 @@ class TestCrossDoorErrorParity:
         assert response.status_code == rendered.status
         assert json.loads(bytes(response.body)) == rendered.wire
 
-    def test_mcp_tool_result_carries_code_and_details(self):
+    def test_mcp_tool_result_keeps_the_shared_envelope_off_the_wire(self):
         from crawlutron_mcp.handlers import tool_result
 
         async def _raise():
@@ -370,7 +377,8 @@ class TestCrossDoorErrorParity:
         result = asyncio.run(tool_result(_raise()))
         rendered = self._rendered()["mcp"]
         assert result.is_error is True
-        assert result.structured == rendered.wire["structuredContent"]
+        assert result.structured == rendered.envelope
+        assert result.wire_structured() is None
 
     def test_sdk_consumes_the_rendered_envelope_into_a_typed_error(self):
         from crawlutron_sdk.errors import error_from_response
