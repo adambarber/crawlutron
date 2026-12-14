@@ -1,12 +1,13 @@
-"""The one process-wide per-domain politeness table: one rate and one breaker per host.
+"""The one process-wide per-host politeness table: one fire chain per host.
 
-Pacing and breaker windows protect the HOST, so they belong to the host, not to
-whichever crawl touched it first; every stamp arrives as a caller's ``now``.
+Spacing, robots floor, cooldown and breaker protect the HOST, so they live here rather
+than on whichever crawl touched them first; the token bucket stays a caller's own knob.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 from crawlutron.runtime import process_state
 from crawlutron.transport.scheduler_pacing import MAX_COOLDOWN_WAIT
@@ -17,9 +18,9 @@ __all__ = [
     "politeness_registry",
 ]
 
-#: How long a learned stamp outlives its last observation: the longest window any
-#: caller may configure, so no caller knob decides when another crawl's state evicts.
-_RETENTION = MAX_COOLDOWN_WAIT
+#: How long a learned stamp outlives its last observation, in seconds: the longest nap any
+#: caller can be made to take, so a record idle longer owes nothing. Its own constant.
+_POLITENESS_RETENTION_SECONDS = MAX_COOLDOWN_WAIT
 
 
 class DomainPoliteness:
@@ -30,6 +31,8 @@ class DomainPoliteness:
     """
 
     def __init__(self) -> None:
+        #: The clock callable that stamped this record; None until a scheduler touches it.
+        self.clock: Callable[[], float] | None = None
         # Monotonic fire-time reservation; None = the domain owes no spacing.
         self.next_fire: float | None = None
         # Monotonic cooldown expiry (Retry-After); stamped by the caller's clock.
@@ -94,16 +97,16 @@ class DomainPoliteness:
             return 0.0
         return max(0.0, expiry - now)
 
-    def pending(self, *, now: float, horizon: float = _RETENTION) -> bool:
+    def pending(self, *, now: float, horizon: float = _POLITENESS_RETENTION_SECONDS) -> bool:
         """True while a timed window or an untripped failure still owes this host."""
         for expiry in (self.cooldown_until, self.circuit_open_until, self.next_fire):
             if expiry is not None and expiry > now:
                 return True
         return self.failures > 0 and self.last_stamp is not None and now - self.last_stamp <= horizon
 
-    def live(self, *, now: float, horizon: float = _RETENTION) -> bool:
+    def live(self, *, now: float, horizon: float = _POLITENESS_RETENTION_SECONDS) -> bool:
         """True while the record must be kept: a pending window, or a floor learned
-        inside the horizon -- in that order, so a stale floor never hides a window.
+        inside the horizon -- in either order, so neither hides the other.
         """
         if self.pending(now=now, horizon=horizon):
             return True
@@ -141,22 +144,40 @@ class PolitenessRegistry:
             self._domains[domain] = record
         return record
 
-    def purge(self, *, now: float, horizon: float = _RETENTION) -> None:
+    def purge(
+        self,
+        *,
+        now: float,
+        horizon: float = _POLITENESS_RETENTION_SECONDS,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
         """Drop every record that owes this host nothing at ``now``.
 
-        The horizon defaults to the table's own constant, never a caller's knob: a crawl
-        configured with a short window must not evict a floor another crawl obeys.
+        The horizon is the table's own constant, never a caller's knob; a record another
+        clock adopted is that clock's to reclaim, so a fake clock's purge keeps it.
         """
         self._domains = {
             domain: record
             for domain, record in self._domains.items()
-            if record.live(now=now, horizon=horizon)
+            if (record.clock is not None and record.clock is not clock)
+            or record.live(now=now, horizon=horizon)
         }
 
     def cooldowns(self) -> dict[str, float]:
         """Every host cooldown the table holds, keyed by domain."""
         rows = self._domains.items()
         return {domain: record.cooldown_until for domain, record in rows if record.cooldown_until}
+
+    def adopt(self, domain: str, clock: Callable[[], float]) -> DomainPoliteness:
+        """The record for ``domain``, adopted by ``clock`` on its first touch.
+
+        Adoption is what lets a purge tell whose stamps these are: only a clock that
+        has touched the record may reclaim it.
+        """
+        record = self.shared(domain)
+        if record.clock is None:
+            record.clock = clock
+        return record
 
     def domains(self) -> tuple[str, ...]:
         """Every host the table holds a record for, in first-sight order."""

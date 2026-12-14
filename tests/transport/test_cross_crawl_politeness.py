@@ -7,6 +7,7 @@ the trip or the floor from the first to the second is the shared table.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -29,6 +30,10 @@ ROBOTS_FLOOR = {
     "/next": (200, "<html>n</html>", "text/html"),
 }
 TRIP_BUDGET = 8
+#: The robots Crawl-delay this fixture serves, and the low edge of the pacing jitter
+#: band: a nap below their product means the second crawl never met the host floor.
+FLOOR = 5.0
+JITTER_LOW = 0.8
 
 
 def _shared(host: str) -> DomainPoliteness:
@@ -88,26 +93,25 @@ async def test_a_floor_learned_by_one_crawl_paces_the_next(monkeypatch):
     )
     naps.clear()
     await crawled_results(HEALTHY, url=f"http://{HOST}/")
-    # The floor is 5 s; adaptive spacing can add a term, so the band only excludes the
-    # settings default's 0.6 s ceiling and a runaway past the floor's own high edge.
+    # One-sided: a floor is a minimum and adaptive spacing adds an unpinned term, so the
+    # edge the mutant crosses is the only one asserted (a per-crawl default is 0.6 s).
     waited = max(naps, default=0.0)
-    assert 2.0 < waited < 12.0, f"the second crawl waited outside the floor's band: naps={naps}"
+    assert waited >= FLOOR * JITTER_LOW, f"the second crawl ignored the host floor: naps={naps}"
 
 
 def test_a_recovered_hosts_failure_recollection_expires():
     """A failure count is recollection, not a claim: past the horizon it is purgeable.
 
-    Killer mutant: ``pending`` returning ``failures > 0`` alone -- the record then
-    survives every purge and the second assertion reds.
+    Killer mutant: ``pending`` returning ``failures > 0`` alone -- the record then survives
+    every purge and the second assertion reds. Both horizon edges are pinned as literals.
     """
     record = DomainPoliteness()
     record.charge_failure(now=100.0, threshold=5, base=1.0, cooldown_max=4.0)
     assert record.failures == 1, record.failures
     assert record.circuit_open_until is None, "one failure below the threshold tripped"
 
-    edge = 100.0 + MAX_COOLDOWN_WAIT
-    assert record.live(now=edge), "a fresh failure was already purged"
-    assert not record.live(now=edge + 1e-6), "a stale failure kept the record"
+    assert record.live(now=400.0), "a fresh failure was already purged"
+    assert not record.live(now=400.001), "a stale failure kept the record"
 
 
 def test_a_learned_floor_survives_another_crawls_purge():
@@ -122,35 +126,22 @@ def test_a_learned_floor_survives_another_crawls_purge():
     keep.floor_stamp = 100.0
     registry.shared("idle.test")
 
-    registry.purge(now=100.0 + MAX_COOLDOWN_WAIT - 1.0)
+    # 100 + 300 (the pinned retention) - 1: inside the horizon, so the floor still holds.
+    registry.purge(now=399.0)
 
     assert registry.domains() == ("keep.test",), registry.domains()
 
 
-def test_one_crawls_knob_cannot_evict_another_crawls_floor(monkeypatch):
+def test_one_crawls_knob_cannot_evict_another_crawls_floor():
     """The table's horizon is its own constant, never the purging crawl's knob.
 
-    Killer mutant: passing this instance's short breaker cooldown as the horizon -- a
-    seconds-configured crawl evicts a 300 s floor a longer-lived crawl still obeys.
+    Killer mutant: ``purge_expired`` passing this instance's breaker cooldown as the
+    horizon -- a 5 s-configured crawl then evicts a floor a longer-lived crawl obeys.
     """
-    _stub_sleep(monkeypatch)
-    now = [0.0]
-    patient = DomainScheduler(
-        global_limit=4,
-        per_domain_limit=4,
-        delay_seconds=0.0,
-        circuit_cooldown=600.0,
-        clock=lambda: now[0],
-    )
-    impatient = DomainScheduler(
-        global_limit=4,
-        per_domain_limit=4,
-        delay_seconds=0.0,
-        circuit_cooldown=5.0,
-        clock=lambda: now[0],
-    )
-    patient.set_domain_min_delay(HOST, 300.0)
-    now[0] = 60.0
+    impatient = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, circuit_cooldown=5.0)
+    record = _shared(HOST)
+    record.min_delay = 300.0
+    record.floor_stamp = time.monotonic() - 200.0  # inside 300 s, outside the 5 s knob
 
     impatient.purge_expired()
 
@@ -159,11 +150,30 @@ def test_one_crawls_knob_cannot_evict_another_crawls_floor(monkeypatch):
     )
 
 
+def test_a_foreign_clock_cannot_purge_the_shared_table():
+    """A scheduler on its own clock reclaims only what its own clock stamped.
+
+    Killer mutant: dropping the clock filter from ``purge`` -- a fake clock reading far
+    ahead then sees the process clock's floor as ancient and empties the shared table.
+    """
+    process_clock = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0)
+    process_clock.set_domain_min_delay(HOST, 300.0)
+    ahead = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=lambda: 1e9)
+
+    ahead.purge_expired()
+
+    assert HOST in politeness_registry().domains(), "a fake-clock crawl emptied the shared table"
+
+    ahead.purge_expired()
+
+    assert HOST in politeness_registry().domains(), "a fake-clock crawl emptied the shared table"
+
+
 def test_a_stale_floor_never_hides_a_live_window():
     """A floor older than the window must not make a pending record look dead.
 
-    Killer mutant: the floor arm short-circuiting before ``pending()`` -- the record is
-    purged while it still owes an unexpired cooldown, breaker window, or fire slot.
+    Killer mutant: ``live`` dropping its ``pending()`` call -- the record is purged while
+    it still owes an unexpired cooldown, breaker window, or fire slot.
     """
     registry = PolitenessRegistry()
     record = registry.shared("busy.test")
@@ -175,6 +185,20 @@ def test_a_stale_floor_never_hides_a_live_window():
     registry.purge(now=1000.0)
 
     assert registry.domains() == ("busy.test",), registry.domains()
+
+
+def test_a_rival_clock_cannot_purge_a_record_it_did_not_stamp():
+    """The purge runs on ONE crawl's clock against a table every crawl stamps.
+
+    Killer mutant: purging on ``now`` alone -- a scheduler built with a fake or offset
+    clock (tests do exactly that) empties every live record another crawl is obeying.
+    """
+    registry = PolitenessRegistry()
+    registry.shared("future.test").cooldown_until = 1e6
+
+    registry.purge(now=0.0)
+
+    assert registry.domains() == ("future.test",), "a rival clock's purge emptied the table"
 
 
 def test_a_refused_robots_value_never_restamps_a_learned_floor():

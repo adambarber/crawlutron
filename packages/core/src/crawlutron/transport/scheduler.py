@@ -160,6 +160,9 @@ class DomainScheduler:
         # THE one clock: every timestamp here flows through it, monotonic --
         # an in-memory timeline no wall step can bend (#580).
         self._clock = clock
+        # A caller-supplied clock reads a DIFFERENT time domain, so its purge would judge
+        # the process table's stamps and could empty it; only the process clock may purge.
+        self._owns_time_domain = clock is time.monotonic
         self._sleep = sleep if sleep is not None else _late_sleep
         self._global_limit = max(1, global_limit)
         self._per_domain_limit = max(1, per_domain_limit)
@@ -277,7 +280,7 @@ class DomainScheduler:
         Non-finite values are ignored and finite ones clamped to the politeness
         ceiling, so a hostile robots.txt cannot install an unbounded per-domain floor.
         """
-        record = self._politeness.shared(domain)
+        record = self._politeness.adopt(domain, self._clock)
         raised = record.clamped_floor(seconds)
         if raised is None:
             return
@@ -288,8 +291,9 @@ class DomainScheduler:
 
     def purge_expired(self) -> None:
         """Drop every record whose fields are all inert; liveness is per-field
-        inside :class:`DomainState`, so one predicate owns the whole question.
-        The shared table purges on its own horizon, so a dead host releases both."""
+        inside :class:`DomainState`. The shared table purges on its own horizon and only
+        records this clock stamped, so a foreign clock reclaims its own rows and no others.
+        """
         now = self._clock()
         ttl = _STRATEGY_PIN_TTL_SECONDS
         self._domain_state = {
@@ -297,7 +301,7 @@ class DomainScheduler:
             for domain, state in self._domain_state.items()
             if state.live(now=now, window=self._circuit_cooldown_max, pin_ttl=ttl)
         }
-        self._politeness.purge(now=now)
+        self._politeness.purge(now=now, clock=self._clock)
 
     async def run(
         self,

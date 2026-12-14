@@ -6,22 +6,44 @@ another pass -- so a static "no browser worker" config requeued forever.
 
 from __future__ import annotations
 
+from crawlutron.models.crawl_result import CrawlResult
+from crawlutron.models.taxonomy import CrawlError
+from crawlutron.transport.results import terminal_attempt
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_HEADLESS, HTTP_DECLARED_CRAWLER
-from crawlutron.vocabulary.taxonomy import CrawlClassification, is_transient_classification
+from crawlutron.vocabulary.taxonomy import (
+    CrawlClassification,
+    is_transient_classification,
+    status_for_classification,
+)
 from tests._chain_policies import chain_policy
 from tests._crawl_runners import run_chain
 from tests._fetch_doubles import FetcherDouble
 
 
-def _raising_worker(error: Exception):
-    """A renderer double that dies the way the real one does: by raising.
+def _failed_worker(classification: CrawlClassification, error: CrawlError | None = None):
+    """The pooled worker's NORMAL failure shape: a failed result, never a raise.
 
-    The chain classifies the exception, so the message is part of the input.
+    ``PooledBrowserWorker`` catches every exception into a failed ``CrawlResult``, so a
+    row that only drives a raising double observes a path production does not take.
     """
 
-    def worker(_job):
-        raise error
+    def worker(job):
+        return CrawlResult(
+            url=job.url,
+            attempt=terminal_attempt(
+                strategy=None,
+                status="failed",
+                classification=classification,
+                elapsed_ms=0,
+                error=error,
+            ),
+            final_url=job.url,
+            html=None,
+            text="",
+            attempts=1,
+            domain="example.com",
+        )
 
     return worker
 
@@ -48,11 +70,13 @@ async def test_a_disabled_browser_config_never_requeues():
 
 
 async def test_a_real_browser_crash_stays_transient():
-    """If a renderer dies, its verdict is retried -- the roster says so, and the
-    producer in ``transport/browser.py`` is what gives this label a subject (the
-    sibling AST row guards it). Killer mutant: dropping this member from the roster.
+    """A renderer death is retried, and reports as a page failure, not exhaustion.
+
+    Killer mutant: dropping this member from the roster, or mapping the label to
+    ``retry_exhausted`` -- a transient verdict must never report a dead page.
     """
     assert is_transient_classification(CrawlClassification.browser_crash.value)
+    assert status_for_classification(CrawlClassification.browser_crash) == "failed"
 
 
 async def test_a_browser_pin_without_a_worker_falls_back_to_the_http_rung():
@@ -92,7 +116,7 @@ async def test_a_pin_survives_a_failure_that_is_not_its_fault():
         fetcher=unclimbed,
         scheduler=scheduler,
         policy=chain_policy(HTTP_DECLARED_CRAWLER, BROWSER_HEADLESS),
-        browser_worker=_raising_worker(RuntimeError("boom")),
+        browser_worker=_failed_worker(CrawlClassification.network_error, CrawlClassification.network_error),
     )
 
     # The pinned rung failed for a page reason, so the walk ends there: a cleared pin

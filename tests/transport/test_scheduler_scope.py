@@ -8,6 +8,7 @@ import pytest
 import crawlutron.transport.scheduler as scheduler_mod
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.transport.scheduler import DomainScheduler
+from crawlutron.transport.scheduler_politeness import PolitenessRegistry, politeness_registry
 from crawlutron.vocabulary.taxonomy import ResultStatus
 from tests._timing_harnesses import HANG_GUARD_SECONDS
 
@@ -47,8 +48,10 @@ def test_the_host_half_is_shared_and_the_crawl_half_is_not():
     assert a.current_delay(domain) >= 5.0
     assert b.current_delay(domain) >= 5.0
 
-    # The host half: a trip on one crawl opens the breaker for the other.
-    for _ in range(a.circuit_threshold - 1):
+    # The host half: a trip on one crawl opens the breaker for the other. The threshold
+    # is pinned from the documented default, not read off the object that enforces it.
+    assert a.circuit_threshold == 5, "the default breaker threshold moved; re-pin this row"
+    for _ in range(4):
         a.record_failure(domain)
     assert not b.is_circuit_open(domain)
     a.record_failure(domain)
@@ -63,6 +66,23 @@ def test_the_host_half_is_shared_and_the_crawl_half_is_not():
     # Instance identity of the one per-domain map -- the collapse (#577) made
     # nine maps one, so the nine identity asserts became this single one.
     assert a._domain_state is not b._domain_state
+
+
+def test_the_injected_table_is_the_only_one_a_scheduler_touches():
+    """The ``politeness`` seam binds what it is handed; it never falls back to the singleton.
+
+    Killer mutant: ignoring the argument and always resolving the process registry -- the
+    isolated floor then lands in the global table and this row reds.
+    """
+    isolated = PolitenessRegistry()
+    seamed = DomainScheduler(global_limit=2, per_domain_limit=2, delay_seconds=0.0, politeness=isolated)
+
+    seamed.set_domain_min_delay("seam.test", 5.0)
+
+    assert isolated.shared("seam.test").min_delay == pytest.approx(5.0)
+    assert "seam.test" not in politeness_registry().domains(), (
+        "an isolated scheduler wrote into the process table"
+    )
 
 
 def test_scheduler_class_docstring_declares_its_two_scopes():

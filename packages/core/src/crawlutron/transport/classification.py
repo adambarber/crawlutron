@@ -106,13 +106,13 @@ def classify_error_code(exc: BaseException) -> Classification:
     exception text can leak DNS paths, so these codes are safe to surface;
     strategy-neutral, every row a taxonomy member.
     """
-    if _is_renderer_death(exc):
-        # A renderer that died mid-page retries; a page that failed does not. The
-        # shape is a message, so it is checked before the type table's catch-alls.
-        return Classification.browser_crash
     for types, classification in CLASSIFICATION_BY_EXCEPTION:
         if isinstance(exc, types):
             return classification
+    if _is_renderer_death(exc):
+        # Only shapes no type row claims: checked after the table, so an HTTP client's
+        # "connection has been closed" keeps its named verdict, not "browser crash".
+        return Classification.browser_crash
     return Classification.network_error
 
 

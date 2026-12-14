@@ -21,8 +21,11 @@ class SerializedResponse(TypedDict):
     elapsed_ms: int
 
 
-#: Deletion table: ``str.translate`` is C-level, so the check is one pass, no loop.
-_B64_DELETE: Final[dict[int, int | None]] = str.maketrans("", "", string.ascii_letters + string.digits + "+/")
+#: Deletion table, pads included: one C-level ``translate`` pass over the whole text, so
+#: the body is scanned without a copy; a pad off the tail is caught by the count first.
+_B64_DELETE_WITH_PAD: Final[dict[int, int | None]] = str.maketrans(
+    "", "", string.ascii_letters + string.digits + "+/="
+)
 
 
 def _is_count(value: JsonValue) -> TypeGuard[int]:
@@ -34,16 +37,14 @@ def _is_base64_shaped(encoded: str) -> bool:
     """Alphabet, length and at most two pads -- shape, never trailing-bit canonicality.
 
     That last property needs a decode and changes the body, never the length read here.
-    One C-level ``translate`` pass: this runs on every cache read of a ~13 MiB text.
+    The pad count is bounded rather than sliced, so no full-copy of the body is made.
     """
     if len(encoded) % 4:
         return False
-    core = encoded.rstrip("=")
-    if len(encoded) - len(core) > 2:
-        return False
-    if not core:
-        return not encoded
-    return not core.translate(_B64_DELETE)
+    pad = 2 if encoded.endswith("==") else (1 if encoded.endswith("=") else 0)
+    if encoded.count("=", 0, len(encoded) - pad):
+        return False  # a pad before the tail: not base64 at all
+    return not encoded.translate(_B64_DELETE_WITH_PAD)
 
 
 def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
