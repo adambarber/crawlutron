@@ -27,6 +27,7 @@ KNOWN = (
     "crawlutron.transport.egress_proxy",
     "crawlutron.transport.egress_proxy_runtime",
     "crawlutron.transport.pooled_cffi",
+    "crawlutron.transport.scheduler_politeness",
     "crawlutron.service.webhooks",
     "crawlutron.storage.sqlite_store",
     "crawlutron.storage.url_admission_memo",

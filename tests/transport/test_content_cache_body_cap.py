@@ -37,6 +37,8 @@ class _CountingFetcher(FetcherDouble):
 
     def __init__(self, fetches: dict[str, int]) -> None:
         self._fetches = fetches
+        # The answer speaks the sanctioned mapping shape, so the base factory is the
+        # one place that turns it into ``HttpFetchResult`` -- not a pass-through arm.
         super().__init__(self._answer)
 
     async def _answer(self, url, sent, _timeout, cap):
@@ -182,6 +184,8 @@ def _admitted(_body_b64: str) -> SerializedResponse:
         pytest.param({**_ENVELOPE, "body_b64": "a Gk="}, id="body-not-base64"),
         pytest.param({**_ENVELOPE, "status_code": True}, id="status-not-an-int"),
         pytest.param({**_ENVELOPE, "elapsed_ms": "3"}, id="elapsed-not-an-int"),
+        pytest.param({**_ENVELOPE, "elapsed_ms": None}, id="elapsed-explicitly-null"),
+        pytest.param({**_ENVELOPE, "body_b64": "===="}, id="body-four-pads"),
         pytest.param({**_ENVELOPE, "headers": {"x": 1}}, id="header-not-text"),
         pytest.param([], id="not-a-mapping"),
         pytest.param(None, id="nothing"),
@@ -216,7 +220,7 @@ def test_an_envelope_without_an_elapsed_time_admits_with_zero():
 def test_a_truncated_body_is_refused_before_the_replay_decodes_it():
     """A truncated or unpadded body would raise at ``b64decode``; the door refuses it.
 
-    Killer mutant: dropping the canonical-encoding check -- ``"aGk"`` admits, and
+    Killer mutant: dropping the canonical-encoding match -- ``"aGk"`` admits, and
     the replay that promised not to raise does.
     """
     assert as_serialized_response({**_ENVELOPE, "body_b64": "aGk"}) is None

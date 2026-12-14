@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from crawlutron.models.cooldown_diagnostics import CooldownDiagnostics
 from crawlutron.models.crawl_strategy import CrawlStrategy
@@ -44,6 +44,10 @@ from crawlutron.vocabulary.taxonomy import (
 
 BLOCKED_CLASSIFICATIONS = HTTP_BLOCKED_CLASSIFICATIONS | BROWSER_BLOCKED_CLASSIFICATIONS
 
+# The refusal a pin gets when it names a renderer this config lacks. The producer
+# and the pin check below must agree, so both read this name.
+_BROWSER_WORKER_UNAVAILABLE: Final[CrawlError] = "browser_worker_unavailable"
+
 # Failures that mean the pinned strategy is no longer viable, so the chain must
 # unpin and fall back to the base ladder instead of looping on a dead pin.
 PIN_INVALIDATING_CLASSIFICATIONS = frozenset(
@@ -55,10 +59,11 @@ PIN_INVALIDATING_CLASSIFICATIONS = frozenset(
 
 
 def _invalidates_pin(result: EngineCrawlResult) -> bool:
-    """A capacity failure, or a pin naming a renderer this config does not have."""
+    """A pin this config cannot serve: a capacity/crash failure, or the
+    missing-renderer refusal this module raises itself."""
     if result.classification in PIN_INVALIDATING_CLASSIFICATIONS:
         return True
-    return result.error == "browser_worker_unavailable"
+    return result.error == _BROWSER_WORKER_UNAVAILABLE
 
 
 @dataclass(frozen=True)
@@ -188,10 +193,10 @@ class _ChainRun:
             return self.terminal_failure(
                 strategy,
                 classification=Classification.value_error,
-                error="browser_worker_unavailable",
+                error=_BROWSER_WORKER_UNAVAILABLE,
                 diagnostics={
                     "browser_profile": context.policy.browser_profile,
-                    "runtime": {"error": "browser_worker_unavailable"},
+                    "runtime": {"error": _BROWSER_WORKER_UNAVAILABLE},
                 },
             )
         return await browser_strategy_result(

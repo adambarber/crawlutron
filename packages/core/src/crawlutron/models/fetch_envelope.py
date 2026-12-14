@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import string
 from typing import TypedDict, TypeGuard
 
 from crawlutron.models.json_value import JsonValue
@@ -26,17 +25,20 @@ def _is_count(value: JsonValue) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-_B64_ALPHABET = frozenset(string.ascii_letters + string.digits + "+/")
-
-
 def _is_canonical_base64(encoded: str) -> bool:
-    """The writer's own encoding, checked structurally so no body is decoded here."""
+    """The writer's own encoding, checked structurally so no body is decoded here.
+
+    C-level str work only (``isalnum`` is ASCII-guarded): this runs on every cache
+    read, where a 10 MiB body is ~13 MiB of text.
+    """
     if len(encoded) % 4:
         return False
     core = encoded.rstrip("=")
     if len(encoded) - len(core) > 2:
         return False
-    return all(char in _B64_ALPHABET for char in core)
+    if not core:
+        return not encoded
+    return core.isascii() and core.replace("+", "").replace("/", "").isalnum()
 
 
 def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
@@ -61,9 +63,9 @@ def as_serialized_response(value: JsonValue) -> SerializedResponse | None:
     if len(headers) != len(raw_headers):
         return None
     elapsed_ms = value.get("elapsed_ms")
-    if elapsed_ms is None:
-        # An entry written before the field existed replays as 0; a wrong-typed one
-        # is corruption, not an older build, and refuses the whole entry.
+    if "elapsed_ms" not in value:
+        # An entry written before the field existed replays as 0; an explicit null or a
+        # wrong-typed value is corruption, not an older build, and refuses the entry.
         elapsed_ms = 0
     if not _is_count(elapsed_ms):
         return None

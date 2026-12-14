@@ -23,8 +23,8 @@ class _Result:
 
 def test_the_host_half_is_shared_and_the_crawl_half_is_not():
     """Two schedulers built from identical settings agree about the HOST and disagree
-    about their own crawl: cooldown, robots floor and breaker are shared; latency EMA,
-    token bucket and gate are not. Killing the shared table reds the first three.
+    about their own crawl: cooldown, robots floor and breaker are shared; the latency
+    EMA and the per-domain map are not -- the rendezvous pair below owns the gate.
     """
     settings = CrawlerSettings.from_mapping(
         {
@@ -48,8 +48,8 @@ def test_the_host_half_is_shared_and_the_crawl_half_is_not():
     assert b.current_delay(domain) >= 5.0
 
     # The host half: a trip on one crawl opens the breaker for the other.
-    for _ in range(4):
-        a.record_failure(domain)  # threshold=5, so four failures stay closed
+    for _ in range(a.circuit_threshold - 1):
+        a.record_failure(domain)
     assert not b.is_circuit_open(domain)
     a.record_failure(domain)
     assert a.is_circuit_open(domain)

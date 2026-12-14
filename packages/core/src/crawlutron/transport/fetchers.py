@@ -65,9 +65,9 @@ async def cffi_fetch(
     *,
     release_stream_noblock: Callable[[object], None] | None = None,
 ) -> HttpFetchResult | None:
-    """The curl_cffi transport behind impersonate=True. Returns None on
-    transport failure so the httpx fallback can serve. TLS-handshake failures
-    propagate -- impersonation never completed."""
+    """The curl_cffi transport behind impersonate=True. Returns None on transport
+    failure so the httpx fallback can serve. TLS-handshake failures and redirect loops
+    propagate: one never completed impersonation, the other only re-dials every hop."""
     # Release superseded clients before any fetch work (pin/DNS included), so
     # a failed pin never leaves a displaced session ownerless.
     await pooled_clients.drain_pending_client_closes()

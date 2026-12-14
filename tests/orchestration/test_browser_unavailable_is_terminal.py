@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_HEADLESS, HTTP_DECLARED_CRAWLER
-from crawlutron.vocabulary.taxonomy import is_transient_classification
+from crawlutron.vocabulary.taxonomy import CrawlClassification, is_transient_classification
 from tests._chain_policies import chain_policy
 from tests._crawl_runners import run_chain
 from tests._fetch_doubles import FetcherDouble
@@ -22,7 +22,7 @@ async def test_a_disabled_browser_config_never_requeues():
     """
     result = await run_chain(
         "http://example.com/page",
-        policy={"strategies": [BROWSER_HEADLESS], "extraction": "full", "headers": {}},
+        policy=chain_policy(BROWSER_HEADLESS),
         browser_worker=None,
     )
 
@@ -35,10 +35,10 @@ async def test_a_disabled_browser_config_never_requeues():
 async def test_a_real_browser_crash_stays_transient():
     """The crash label stays transient in the roster the SDK contract publishes.
 
-    Killer mutant: dropping browser_crash from the transient roster while fixing the
-    requeue -- the pin-fallback label then loses its retry meaning too.
+    Killer mutant: dropping the declared member from the transient roster while
+    fixing the requeue -- a renderer that died loses its retry meaning too.
     """
-    assert is_transient_classification("browser_crash")
+    assert is_transient_classification(CrawlClassification.browser_crash.value)
 
 
 async def test_a_browser_pin_without_a_worker_falls_back_to_the_http_rung():

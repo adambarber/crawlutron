@@ -10,6 +10,7 @@ import asyncio
 
 import pytest
 
+from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.transport.scheduler_politeness import (
     DomainPoliteness,
     PolitenessRegistry,
@@ -124,7 +125,39 @@ def test_a_learned_floor_survives_another_crawls_purge():
     assert registry.domains() == ("keep.test",), registry.domains()
 
 
-def test_a_stale_floor_stops_binding_the_host():
+def test_a_stale_floor_never_hides_a_live_window():
+    """A floor older than the window must not make a pending record look dead.
+
+    Killer mutant: the floor arm short-circuiting before ``pending()`` -- the record is
+    purged while it still owes an unexpired cooldown, breaker window, or fire slot.
+    """
+    registry = PolitenessRegistry()
+    record = registry.shared("busy.test")
+    record.min_delay = 5.0
+    record.floor_stamp = 100.0
+    record.cooldown_until = 1500.0
+
+    assert record.live(now=1000.0, window=600.0), "a live cooldown was reported dead"
+    registry.purge(now=1000.0, window=600.0)
+
+    assert registry.domains() == ("busy.test",), registry.domains()
+
+
+def test_a_re_committed_floor_restamps_instead_of_ageing_out():
+    """Every admitted batch re-commits robots; the stamp must follow each commit.
+
+    Killer mutant: stamping only when the floor rises -- an actively crawled host's
+    stamp ages out and the purge drops a floor the host still obeys.
+    """
+    now = [100.0]
+    scheduler = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=lambda: now[0])
+    scheduler.set_domain_min_delay(HOST, 5.0)
+    now[0] = 700.0
+    scheduler.set_domain_min_delay(HOST, 5.0)
+
+    record = _shared(HOST)
+    assert record.floor_stamp == 700.0, "the re-committed floor kept its first stamp"
+    assert record.live(now=1000.0, window=600.0), "a re-committed floor aged out anyway"
     """A floor learned before the window is stale: robots rules change, so it expires.
 
     Killer mutant: the floor arm ignoring ``floor_stamp`` (``min_delay > 0`` alone) --

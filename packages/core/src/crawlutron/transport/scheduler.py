@@ -94,6 +94,24 @@ async def _skip_if_breaker_open[Job: ScheduledJob, Result: SchedulerResult](
     return False
 
 
+def _apply_result_health(scheduler: DomainScheduler, domain: str, result: SchedulerResult) -> None:
+    """Apply a result's domain-health verdict. See DOMAIN_HEALTH_BY_STATUS.
+
+    One decision, kept out of ``run_one``'s ``async with`` so the loop stays readable.
+    """
+    accounting = DOMAIN_HEALTH_BY_STATUS.get(result.status, "none")
+    if accounting == "failure":
+        scheduler.record_failure(domain)
+        return
+    if accounting != "success":
+        return
+    scheduler.record_success(domain)
+    # One declared member satisfied by both result shapes reads the same on either
+    # pipeline: the observed latency is what the estimator is fed.
+    if result.elapsed_ms:
+        scheduler.record_latency(domain, result.elapsed_ms)
+
+
 class DomainScheduler:
     """The per-crawl scheduler: concurrency gates, adaptive delay, and strategy pins
     per instance, beside the one process-wide per-host politeness table it consults
@@ -193,22 +211,8 @@ class DomainScheduler:
             self.purge_expired()
 
     def _record_result_health(self, domain: str, result: SchedulerResult) -> None:
-        """Apply a result's domain-health verdict. See DOMAIN_HEALTH_BY_STATUS.
-        One decision, kept out of ``run_one``'s ``async with`` so the loop stays
-        readable; the verdict mapping is the whole question of a status's health.
-        """
-        accounting = DOMAIN_HEALTH_BY_STATUS.get(result.status, "none")
-        if accounting == "failure":
-            self.record_failure(domain)
-            return
-        if accounting != "success":
-            return
-        self.record_success(domain)
-        # Feed observed latency to the adaptive estimator; one declared member
-        # satisfied by both result shapes reads the same on either pipeline.
-        latency = result.elapsed_ms
-        if latency:
-            self.record_latency(domain, latency)
+        """A result's domain-health verdict, applied through the one module door."""
+        _apply_result_health(self, domain, result)
 
     def record_success(self, domain: str) -> None:
         """Reset the failure counter (and exponential backoff) for a domain."""
@@ -275,7 +279,9 @@ class DomainScheduler:
         """
         record = self._politeness.shared(domain)
         raised = record.clamped_floor(seconds)
-        if raised > record.min_delay:
+        # Every accepted commit restamps, not only a rise: an actively crawled host
+        # re-commits the same robots value, and an aging stamp would let purge drop it.
+        if raised > 0.0:
             record.min_delay = raised
             record.floor_stamp = self._clock()
 

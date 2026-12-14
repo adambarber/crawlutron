@@ -91,12 +91,11 @@ class DomainPoliteness:
 
     def live(self, *, now: float, window: float) -> bool:
         """True while the record must be kept: a pending window, or a floor learned
-        inside ``window``. An untripped failure count expires with ``window`` too,
-        so a host that recovered leaves nothing behind.
+        inside ``window`` -- in that order, so a stale floor never hides a window.
         """
-        if self.min_delay > 0 and self.floor_stamp is not None:
-            return now - self.floor_stamp <= window
-        return self.pending(now=now, window=window)
+        if self.pending(now=now, window=window):
+            return True
+        return self.min_delay > 0 and self.floor_stamp is not None and now - self.floor_stamp <= window
 
     def observation_copy(self) -> DomainPoliteness:
         """A detached record with the same scalars, the bounded floor included."""
