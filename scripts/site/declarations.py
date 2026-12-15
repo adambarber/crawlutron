@@ -28,7 +28,7 @@ def _head_text(path: pathlib.Path) -> str:
     """A bounded head of a tracked file, decoded leniently: a binary file declares nothing."""
     try:
         return read_head_text(path, HEAD_BYTES)
-    except OSError:
+    except FileNotFoundError:
         return ""
 
 

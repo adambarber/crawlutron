@@ -23,6 +23,7 @@ DOCUMENT_GLOB = "*.md"
 STATUSES = frozenset({"published", "internal"})
 UNCLASSIFIED = "unclassified"
 EMPTY_LEDGER = "the ledger declares no rows"
+MISSING_LEDGER = "no ledger to repair"
 MALFORMED_ROW = "a ledger row is not a table with a path"
 DRIFT_VERDICT = "the ledger names a document the tree does not hold"
 STALE_COUNT = "the ledger's summary line disagrees with the tree it describes"
@@ -74,7 +75,12 @@ def rows(root: pathlib.Path = REPO_ROOT) -> tuple[dict[str, str], ...]:
 
 
 def _parse(path: pathlib.Path) -> Mapping[str, object]:
-    """The ledger's TOML, with a syntax error reported as a verdict instead of a traceback."""
+    """The ledger's TOML, with a missing file or syntax error reported as a verdict."""
+    if not path.is_file():
+        raise LedgerRefusal(
+            MISSING_LEDGER,
+            f"{LEDGER}: {MISSING_LEDGER}; add one [[document]] row per tracked markdown file",
+        )
     try:
         return tomllib.loads(read_file_text(path))
     except tomllib.TOMLDecodeError as broken:

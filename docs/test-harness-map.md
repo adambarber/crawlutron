@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **207** support modules in **16** directories.
+The tree holds **211** support modules in **17** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -147,6 +147,14 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | --- | --- |
 | `_asgi_base` | The ASGI endpoint base: client + base_url fixtures shared across API tests. |
 
+## tests/ci/
+
+| Module | Purpose |
+| --- | --- |
+| `_egress_crawl` | The host-loopback crawl clients the runtime proof drives (#2285 split). |
+| `_egress_health` | Named states for the egress topology, decided without Docker and without a clock (#2285). |
+| `_egress_lock` | One egress stack at a time: the lock path, the wait, and the refusal that names the holder. |
+
 ## tests/cli/
 
 | Module | Purpose |
@@ -284,6 +292,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_registry` | Typed decision registration. |
 | `_rules` | Total rules over the typed workflow model; waivers are named and ratcheted. |
 | `_suite_reach` | Whether a CI step reaches pytest, resolved through the files that declare it. |
+| `_triggers` | Trigger readers shared by the workflow rules: one spelling of a cron list (#2285). |
 | `_weekly_rules` | Typed rules for the weekly workflow contract. |
 | `_workflow_rules` | Workflow-scoped rules and the registry that groups them. |
 

@@ -138,7 +138,7 @@ def read_head_text(path: pathlib.Path, limit: int, *, errors: str = "replace") -
     """Read at most ``limit`` bytes from the head of a file, through this same door.
 
     A head-line scan is bounded work: reading a whole corpus to keep five lines of each
-    file cost 14.6 MB per hook run, so the read itself is bounded here.
+    file cost 14.6 MB of bytes read per hook run, so the read itself is bounded here.
     """
     with path.open("rb") as handle:
         return handle.read(limit).decode("utf-8", errors=errors)

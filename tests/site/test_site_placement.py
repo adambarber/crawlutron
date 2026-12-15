@@ -64,6 +64,18 @@ def test_a_malformed_ledger_prints_its_verdict_instead_of_a_traceback(
     assert site_model.MALFORMED in printed, printed
 
 
+def test_a_missing_ledger_is_refused_with_a_named_verdict(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--render`` on a deleted ledger exits 2 with its verdict, never a traceback."""
+    missing = tmp_path / placement.LEDGER
+    assert placement.main(["--render"], missing) == 2
+    printed = capsys.readouterr().out
+    assert placement.LEDGER in printed
+    assert placement.MISSING_LEDGER in printed
+    assert "Traceback" not in printed
+
+
 def test_the_ledger_rows_are_exactly_the_tracked_documents() -> None:
     """The header's claim, measured as set equality rather than trusted as prose."""
     declared = {row["path"] for row in placement.rows(REPO_ROOT)}

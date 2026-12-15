@@ -28,16 +28,17 @@ from scripts.labels_manifest import (
     specs,
     sync_plan,
 )
-from scripts.labels_render import LABELER as DOC
 from scripts.labels_render import render_labeler
 from scripts.site.entry import run_as_program
 from scripts.walk_primitives import read_file_text
+from utils.paths import REPO_ROOT
 
 Runner = Callable[[Sequence[str]], str]
 #: The hidden marker that keys the one remedy comment the workflow owns.
 REMEDY_MARKER = "<!-- managed:label-remedy -->"
 #: The one line compare mode prints when the labeler config is stale.
 RENDER_VERDICT = "differs from the manifest render"
+DOC = REPO_ROOT / ".github" / "labeler.yml"
 _RETRIES = 3
 _BACKOFF_SECONDS = 0.2
 _TRANSIENT = (

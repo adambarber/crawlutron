@@ -21,6 +21,7 @@ HEADER = "## Symbol index"
 FENCE = "```"
 #: The one line its compare mode prints when a citation cannot resolve.
 DRIFT_VERDICT = "symbol index does not resolve against the live tree"
+INDEX_DRIFT = "the rendered symbol index differs from the committed index"
 _SOURCES = ("packages", "apps", "scripts", "tests")
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -267,7 +268,7 @@ def _content_pin_defects(body: str) -> list[str]:
     return out
 
 
-def defects(document: str) -> list[str]:
+def _symbol_defects(document: str) -> list[str]:
     """Every reason the doc's attributions cannot resolve to one file at the cited line."""
     body, problem = _fenced_body_safe(document)
     if problem is not None:
@@ -277,6 +278,27 @@ def defects(document: str) -> list[str]:
     offenders.extend(_content_pin_defects(body or document))
     for citation in citations(document):
         offenders.extend(_citation_defects(citation))
+    return offenders
+
+
+def _index_problem(document: str) -> str | None:
+    """Why the committed symbol index disagrees with its render, or None when it matches."""
+    if HEADER not in document:
+        return None
+    block = index_block(document)
+    if block is None:
+        return f"{DOC.name}: symbol-index block is missing"
+    if block != render_index(document):
+        return f"{DOC.name}: {INDEX_DRIFT}"
+    return None
+
+
+def defects(document: str) -> list[str]:
+    """Every reason the doc's citations or its committed symbol index are not live."""
+    offenders = _symbol_defects(document)
+    problem = _index_problem(document)
+    if problem is not None:
+        offenders.append(problem)
     return offenders
 
 
@@ -313,9 +335,10 @@ def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     text = read_file_text(path)
     offenders = defects(text)
     if "--render" in argv:
-        if offenders:
-            for offender in offenders:
-                print(offender)
+        blockers = _symbol_defects(text)
+        if blockers:
+            for blocker in blockers:
+                print(blocker)
             return 1
         rendered = render_into(text)
         if rendered is None:
@@ -328,7 +351,7 @@ def main(argv: list[str], document: pathlib.Path | None = None) -> int:
         if dropped:
             print(f"render would drop cited index rows: {sorted(dropped)}")
             return 1
-        if rendered == text:
+        if _index_problem(text) is None:
             print(f"{path.name} is already live")
             return 0
         path.write_text(rendered, encoding="utf-8")

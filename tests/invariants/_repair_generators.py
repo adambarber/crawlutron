@@ -37,13 +37,8 @@ def _gate_exemptions_stale(text: str) -> str:
 
 
 def _ssrf_index_stale(text: str) -> str:
-    """A mangled index row: citations stay valid, so only ``--render`` repairs it."""
+    """A mangled index row: the citations resolve, so compare mode must see the index drift."""
     return text.replace("| `classify` |", "| `classifx` |", 1)
-
-
-def _ssrf_index_rejected(text: str) -> str:
-    """A citation of a module that does not exist; compare mode must name the verdict."""
-    return text + "\n`classify` (`no_such_module.py:1`)\n"
 
 
 def _env_knob_stale(text: str) -> str:
@@ -118,7 +113,7 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "docs/architecture-ssrf.md",
         "symbol index does not resolve against the live tree",
         _ssrf_index_stale,
-        _ssrf_index_rejected,
+        _ssrf_index_stale,
     ),
     _RepairCase(
         "scripts.env_knob_walk",

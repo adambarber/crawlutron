@@ -141,6 +141,18 @@ def test_each_formerly_skipped_attribution_is_in_the_index(symbol: str) -> None:
     assert f"| `{symbol}` |" in block, symbol
 
 
+def test_compare_mode_reports_a_stale_symbol_index_with_status_one(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A mangled index row with valid citations is drift (status 1), never a match."""
+    stale = _document().replace("| `classify` |", "| `classifx` |", 1)
+    target = tmp_path / "architecture-ssrf.md"
+    target.write_text(stale, encoding="utf-8")
+    monkeypatch.setattr("scripts.gen_ssrf_symbol_index.DOC", target)
+    assert main([]) == 1
+    assert "symbol index does not resolve against the live tree" in capsys.readouterr().out
+
+
 def test_render_into_rewrites_a_stale_index() -> None:
     """The advertised repair path repairs: a mangled row is regenerated, not kept."""
     stale = _document().replace("| `classify` |", "| `classifx` |")
