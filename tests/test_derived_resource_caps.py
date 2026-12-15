@@ -6,7 +6,6 @@ width comes from the host, and that an out-of-range value is refused at the edge
 
 from __future__ import annotations
 
-import asyncio
 import importlib
 import re
 
@@ -213,37 +212,6 @@ def test_the_cpu_allowance_is_sensed_once_per_process(monkeypatch: pytest.Monkey
     assert rb.available_cpus() == 4.0
     assert rb.available_cpus() == 4.0, "a mid-process re-sense changed the allowance"
     assert len(senses) == 1, f"the allowance was sensed {len(senses)} times in one process"
-
-
-def test_a_second_live_loop_never_evicts_the_first_loops_holder(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two live loops at one width own two semaphores; neither is rebuilt under the other.
-
-    Killer mutant: key holders by width alone -- the second loop's request overwrites the
-    map entry, and the first loop's next call hands back a freshly built semaphore.
-    """
-    from crawlutron.service import async_crawl_runner as runner
-
-    host(monkeypatch, cpus=32.0, ram=64 * GIB)
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
-    narrow = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1"})
-
-    async def _slot() -> asyncio.Semaphore:
-        return runner.async_crawl_semaphore(narrow)
-
-    first = asyncio.new_event_loop()
-    second = asyncio.new_event_loop()
-    try:
-        first_slot = first.run_until_complete(_slot())
-        second_slot = second.run_until_complete(_slot())
-        assert second_slot is not first_slot, "two loops shared one width's semaphore"
-        again = first.run_until_complete(_slot())
-        assert again is first_slot, "another live loop's request evicted this loop's holder"
-    finally:
-        first.close()
-        second.close()
-
-    # A closed loop's holder can never wake a waiter: the next request on any loop prunes it.
-    assert asyncio.run(_slot()) is not first_slot
 
 
 def test_an_out_of_range_knob_warns_once_per_distinct_value(

@@ -12,8 +12,17 @@ import pytest
 
 from crawlutron.deployment import run_up
 from crawlutron_cli.__main__ import EXIT_SERVER_OR_TRANSPORT, EXIT_SUCCESS, EXIT_USAGE
-from tests._clocks import Timeline
-from tests.cli._up_harness import FakeProc, ScriptedRun, ScriptedSpawn
+from tests._clocks import Timeline, immediate_wait
+from tests.cli._up_harness import (
+    FakeProc,
+    ScriptedRun,
+    ScriptedSpawn,
+    assert_probe,
+    docker_present,
+    native_ok,
+    native_run,
+    scripted_doubles,
+)
 
 
 def test_docker_missing_auto_natives_from_the_service_entrypoint(monkeypatch, capsys):
@@ -21,9 +30,8 @@ def test_docker_missing_auto_natives_from_the_service_entrypoint(monkeypatch, ca
     monkeypatch.setattr(
         "crawlutron.deployment.shutil.which", lambda name: None if name == "docker" else f"/bin/{name}"
     )
-    run = ScriptedRun(curl_codes=(1, 0))
-    spawn = ScriptedSpawn()
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
+    immediate_wait(monkeypatch)
+    run, spawn = scripted_doubles(curl_codes=(1, 0))
     code = run_up(["--tag", "1.2.3", "--yes"], run=run, spawn=spawn)
     assert code == EXIT_SUCCESS
     assert len(spawn.argvs) == 1
@@ -36,11 +44,7 @@ def test_docker_missing_auto_natives_from_the_service_entrypoint(monkeypatch, ca
 
 def test_no_docker_flag_runs_the_service_natively(monkeypatch, capsys):
     """The explicit --no-docker spelling uses the native door even with docker present."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(curl_codes=(1, 0))
-    spawn = ScriptedSpawn()
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    code = run_up(["--no-docker"], run=run, spawn=spawn)
+    code, run, spawn = native_run(monkeypatch)
     assert code == EXIT_SUCCESS
     assert spawn.argvs and spawn.argvs[0][0] == "/bin/crawlutron-service"
     assert not any(c[0] == "docker" for c in run.calls), "--no-docker never touches docker"
@@ -48,10 +52,9 @@ def test_no_docker_flag_runs_the_service_natively(monkeypatch, capsys):
 
 def test_no_docker_on_an_occupied_port_is_a_typed_busy_refusal(monkeypatch, capsys):
     """Mutant killed: spawning the native service before the busy pre-check."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun()  # every curl answers 0: something is already healthy
-    spawn = ScriptedSpawn()
-    code = run_up(["--no-docker"], run=run, spawn=spawn)
+    code, run, spawn = native_run(
+        monkeypatch, curl_codes=(0,), sleep=False
+    )  # every curl answers 0: already healthy
     assert code == EXIT_SERVER_OR_TRANSPORT
     assert spawn.argvs == [], "a busy port must refuse before spawning a second service"
     assert "already answers" in capsys.readouterr().err
@@ -62,18 +65,17 @@ def test_native_entrypoint_missing_refuses_by_name(monkeypatch, capsys):
     monkeypatch.setattr(
         "crawlutron.deployment.shutil.which", lambda name: "/usr/bin/docker" if name == "docker" else None
     )
-    code = run_up(["--no-docker"], run=ScriptedRun(), spawn=ScriptedSpawn())
+    run, spawn = scripted_doubles()
+    code = run_up(["--no-docker"], run=run, spawn=spawn)
     assert code == EXIT_SERVER_OR_TRANSPORT
     assert "crawlutron-service is not on PATH" in capsys.readouterr().err
 
 
 def test_native_process_dying_during_startup_reports_the_exit(monkeypatch, capsys):
     """A spawned service that exits before health aborts the wait at once."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(curl_codes=(1,))
-    spawn = ScriptedSpawn(poll=1)
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    code = run_up(["--no-docker", "--health-timeout", "5"], run=run, spawn=spawn)
+    code, run, spawn = native_run(
+        monkeypatch, ("--no-docker", "--health-timeout", "5"), curl_codes=(1,), poll=1
+    )
     assert code == EXIT_SERVER_OR_TRANSPORT
     stderr = capsys.readouterr().err
     assert "exited while waiting for" in stderr and "exit 1" in stderr, stderr
@@ -82,8 +84,9 @@ def test_native_process_dying_during_startup_reports_the_exit(monkeypatch, capsy
 
 def test_no_docker_with_an_explicit_image_refuses(monkeypatch, capsys):
     """--no-docker ignores --image/--tag; the contradiction is a usage error."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    code = run_up(["--no-docker", "--tag", "1.2.3"], run=ScriptedRun(), spawn=ScriptedSpawn())
+    code, run, spawn = native_run(
+        monkeypatch, ("--no-docker", "--tag", "1.2.3"), curl_codes=(0,), sleep=False
+    )
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert "--no-docker" in stderr and "--tag" in stderr, stderr
@@ -91,10 +94,9 @@ def test_no_docker_with_an_explicit_image_refuses(monkeypatch, capsys):
 
 def test_native_start_without_waiting_returns_before_the_health_probe(monkeypatch, capsys):
     """--no-wait-for-health on the native door returns success and never curls health."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(curl_codes=(1,))
-    spawn = ScriptedSpawn()
-    code = run_up(["--no-docker", "--no-wait-for-health"], run=run, spawn=spawn)
+    code, run, spawn = native_run(
+        monkeypatch, ("--no-docker", "--no-wait-for-health"), curl_codes=(1,), sleep=False
+    )
     assert code == EXIT_SUCCESS
     assert len(spawn.argvs) == 1
     curls = [call for call in run.calls if call[0] == "curl"]
@@ -107,9 +109,8 @@ def test_native_service_alive_but_unhealthy_reports_the_url(monkeypatch, capsys)
     The clock is scripted, so the 30 s budget costs no wall time; the exact probe
     count pins the deadline arithmetic (one busy pre-check, then one per poll).
     """
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(curl_codes=(1,))
-    spawn = ScriptedSpawn(poll=None)
+    docker_present(monkeypatch)
+    run, spawn = scripted_doubles(curl_codes=(1,))
     timeline = Timeline()
     monkeypatch.setattr("crawlutron.deployment.time.monotonic", timeline)
     monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
@@ -122,7 +123,7 @@ def test_native_service_alive_but_unhealthy_reports_the_url(monkeypatch, capsys)
 
 def test_a_spawn_that_cannot_exec_is_a_typed_start_error(monkeypatch, capsys):
     """An OSError from exec surfaces as a typed start error, never a traceback."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    docker_present(monkeypatch)
 
     def failing_spawn(argv: list[str]) -> FakeProc:
         raise OSError("exec format error")
@@ -136,7 +137,7 @@ def test_a_spawn_that_cannot_exec_is_a_typed_start_error(monkeypatch, capsys):
 
 def test_native_start_uses_the_production_detached_spawn(monkeypatch, capsys):
     """No spawn= override: the real door detaches and silences the entrypoint process."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    docker_present(monkeypatch)
     seen: dict[str, object] = {}
 
     def fake_popen(argv: list[str], **kwargs: object) -> FakeProc:
@@ -145,7 +146,7 @@ def test_native_start_uses_the_production_detached_spawn(monkeypatch, capsys):
         return FakeProc()
 
     monkeypatch.setattr("crawlutron.deployment.subprocess.Popen", fake_popen)
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
+    immediate_wait(monkeypatch)
     code = run_up(["--no-docker"], run=ScriptedRun(curl_codes=(1, 0)))
     assert code == EXIT_SUCCESS
     assert seen["argv"] == ["/bin/crawlutron-service", "--host", "127.0.0.1", "--port", "8765"]
@@ -155,11 +156,7 @@ def test_native_start_uses_the_production_detached_spawn(monkeypatch, capsys):
 
 def test_a_native_child_that_dies_after_answering_health_fails_the_start(monkeypatch, capsys):
     """Mutant killed: reporting 'up and healthy' for a process that already exited."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(curl_codes=(1, 0))
-    spawn = ScriptedSpawn(polls=(None, 1))
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    code = run_up(["--no-docker"], run=run, spawn=spawn)
+    code, run, spawn = native_run(monkeypatch, polls=(None, 1))
     assert code == EXIT_SERVER_OR_TRANSPORT
     stderr = capsys.readouterr().err
     assert "exited after answering /health" in stderr, stderr
@@ -168,8 +165,9 @@ def test_a_native_child_that_dies_after_answering_health_fails_the_start(monkeyp
 @pytest.mark.parametrize("base_url", ["http://::1:8765", "http://user:secret@127.0.0.1:bad"])
 def test_malformed_base_url_is_a_usage_refusal_naming_a_usable_url(monkeypatch, capsys, base_url):
     """Mutant killed: letting a ValueError/typed start error escape as a crash or code 3."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    code = run_up(["--no-docker", "--base-url", base_url], run=ScriptedRun(), spawn=ScriptedSpawn())
+    code, run, spawn = native_run(
+        monkeypatch, ("--no-docker", "--base-url", base_url), curl_codes=(0,), sleep=False
+    )
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert "malformed base URL" in stderr and "http://127.0.0.1:8765" in stderr, stderr
@@ -178,9 +176,9 @@ def test_malformed_base_url_is_a_usage_refusal_naming_a_usable_url(monkeypatch, 
 
 def test_a_scheme_less_base_url_never_echoes_userinfo(monkeypatch, capsys):
     """A leading '//' authority is stripped too, not only a scheme-bearing URL."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    argv = ["--no-docker", "--base-url", "//user:secret@host:abc"]
-    code = run_up(argv, run=ScriptedRun(), spawn=ScriptedSpawn())
+    code, run, spawn = native_run(
+        monkeypatch, ("--no-docker", "--base-url", "//user:secret@host:abc"), curl_codes=(0,), sleep=False
+    )
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert "secret" not in stderr, stderr
@@ -189,7 +187,7 @@ def test_a_scheme_less_base_url_never_echoes_userinfo(monkeypatch, capsys):
 
 def test_a_missing_curl_binary_is_a_typed_transport_refusal(monkeypatch, capsys):
     """Mutant killed: an uncaught FileNotFoundError when curl is absent."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    docker_present(monkeypatch)
 
     def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError(2, "No such file or directory", "curl")
@@ -201,19 +199,14 @@ def test_a_missing_curl_binary_is_a_typed_transport_refusal(monkeypatch, capsys)
 
 def test_pull_with_no_docker_refuses(monkeypatch, capsys):
     """--pull is a docker operation, refused rather than silently ignored."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    code = run_up(["--no-docker", "--pull"], run=ScriptedRun(), spawn=ScriptedSpawn())
+    code, run, spawn = native_run(monkeypatch, ("--no-docker", "--pull"), curl_codes=(0,), sleep=False)
     assert code == EXIT_USAGE
     assert "--pull is a docker operation" in capsys.readouterr().err
 
 
 def test_a_port_less_base_url_probes_the_port_it_publishes(monkeypatch, capsys):
     """Mutant killed: publishing 8765 while probing the URL's implicit port 80."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(curl_codes=(1, 0))
-    spawn = ScriptedSpawn()
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    code = run_up(["--no-docker", "--base-url", "http://127.0.0.1"], run=run, spawn=spawn)
+    code, run, spawn = native_run(monkeypatch, ("--no-docker", "--base-url", "http://127.0.0.1"))
     assert code == EXIT_SUCCESS
     assert spawn.argvs[0][1:5] == ["--host", "127.0.0.1", "--port", "8765"]
     curls = [c for c in run.calls if c[0] == "curl"]
@@ -230,14 +223,8 @@ def test_a_port_less_base_url_probes_the_port_it_publishes(monkeypatch, capsys):
 )
 def test_a_bracketed_ipv6_base_url_keeps_its_brackets(monkeypatch, base_url, expected_probe, expected_host):
     """Mutant killed: rebuilding a parsed IPv6 host without its brackets."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(curl_codes=(1, 0))
-    spawn = ScriptedSpawn()
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    code = run_up(["--no-docker", "--base-url", base_url], run=run, spawn=spawn)
-    assert code == EXIT_SUCCESS
-    curls = [call for call in run.calls if call[0] == "curl"]
-    assert curls[0][-1] == expected_probe, curls[0]
+    run, spawn = native_ok(monkeypatch, ("--no-docker", "--base-url", base_url))
+    assert_probe(run, expected_probe)
     published_port = expected_probe.rsplit(":", 1)[1].split("/")[0]
     assert spawn.argvs[0][1:5] == ["--host", expected_host, "--port", published_port]
 
@@ -253,14 +240,8 @@ def test_a_base_url_credential_or_path_is_never_re_emitted(
     monkeypatch, capsys, base_url, expected_probe, expected_host
 ):
     """Mutant killed: returning the input verbatim whenever it already carries a port."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(curl_codes=(1, 0))
-    spawn = ScriptedSpawn()
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    code = run_up(["--no-docker", "--base-url", base_url], run=run, spawn=spawn)
-    assert code == EXIT_SUCCESS
-    curls = [call for call in run.calls if call[0] == "curl"]
-    assert curls[0][-1] == expected_probe, curls[0]
+    run, spawn = native_ok(monkeypatch, ("--no-docker", "--base-url", base_url))
+    assert_probe(run, expected_probe)
     assert spawn.argvs[0][2] == expected_host
     assert "secret" not in " ".join(" ".join(call) for call in run.calls)
 
@@ -274,12 +255,11 @@ def test_a_base_url_credential_or_path_is_never_re_emitted(
 )
 def test_a_non_loopback_native_bind_warns(monkeypatch, capsys, base_url, host, warns):
     """The loopback posture is the default; a wider bind is named on stderr."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    spawn = ScriptedSpawn()
-    code = run_up(
-        ["--no-docker", "--base-url", base_url, "--no-wait-for-health"],
-        run=ScriptedRun(curl_codes=(1,)),
-        spawn=spawn,
+    code, run, spawn = native_run(
+        monkeypatch,
+        ("--no-docker", "--base-url", base_url, "--no-wait-for-health"),
+        curl_codes=(1,),
+        sleep=False,
     )
     assert code == EXIT_SUCCESS
     assert spawn.argvs[0][2] == host
@@ -292,12 +272,7 @@ def test_a_non_loopback_native_bind_warns(monkeypatch, capsys, base_url, host, w
 
 def test_a_failed_health_wait_terminates_the_native_child(monkeypatch, capsys):
     """An unconfirmed start must not leave the detached child holding the port."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    spawn = ScriptedSpawn()
-    code = run_up(
-        ["--no-docker", "--health-timeout", "0.01"], run=ScriptedRun(curl_codes=(1, 1)), spawn=spawn
-    )
+    code, run, spawn = native_run(monkeypatch, ("--no-docker", "--health-timeout", "0.01"), curl_codes=(1, 1))
     assert code == EXIT_SERVER_OR_TRANSPORT
     assert spawn.procs[0].terminated == 1, "a child that never answered /health must be terminated"
     assert "did not become healthy" in capsys.readouterr().err
@@ -305,10 +280,7 @@ def test_a_failed_health_wait_terminates_the_native_child(monkeypatch, capsys):
 
 def test_a_confirmed_start_leaves_the_native_child_running(monkeypatch, capsys):
     """Control: the healthy detached service is the product, so it is never terminated."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    spawn = ScriptedSpawn()
-    code = run_up(["--no-docker"], run=ScriptedRun(curl_codes=(1, 0)), spawn=spawn)
+    code, run, spawn = native_run(monkeypatch)
     assert code == EXIT_SUCCESS
     assert spawn.procs[0].terminated == 0
     assert "service up and healthy" in capsys.readouterr().out
@@ -316,10 +288,11 @@ def test_a_confirmed_start_leaves_the_native_child_running(monkeypatch, capsys):
 
 def test_a_native_child_that_exits_before_health_confirm_is_terminated(monkeypatch, capsys):
     """The exited child is still cleaned up, and its exit code is reported."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
-    spawn = ScriptedSpawn(polls=(None, 7))
-    run = ScriptedRun(curl_codes=(1, 1))
-    code = run_up(["--no-docker", "--health-timeout", "0.01"], run=run, spawn=spawn)
+    code, run, spawn = native_run(
+        monkeypatch,
+        ("--no-docker", "--health-timeout", "0.01"),
+        curl_codes=(1, 1),
+        polls=(None, 7),
+    )
     assert code == EXIT_SERVER_OR_TRANSPORT
     assert spawn.procs[0].terminated == 1

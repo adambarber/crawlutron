@@ -249,14 +249,6 @@
     "tests/cli/test_up_docker_mode.py | tests/cli/test_up_docker_mode.py | 2f5d874f45319e61": 1,
     "tests/cli/test_up_docker_mode.py | tests/cli/test_up_docker_mode.py | 8fdc3ed059e14224": 1,
     "tests/cli/test_up_docker_mode.py | tests/cli/test_up_docker_mode.py | b5adf869c4c8064b": 1,
-    "tests/cli/test_up_docker_mode.py | tests/cli/test_up_no_docker.py | c8b1f6e0af672229": 1,
-    "tests/cli/test_up_no_docker.py | tests/cli/test_up_no_docker.py | 3946061adad05506": 1,
-    "tests/cli/test_up_no_docker.py | tests/cli/test_up_no_docker.py | 7cb74ffbdf32883d": 1,
-    "tests/cli/test_up_no_docker.py | tests/cli/test_up_no_docker.py | 9d3884b205b7ff0c": 1,
-    "tests/cli/test_up_no_docker.py | tests/cli/test_up_no_docker.py | a0baca1b762d4f2a": 2,
-    "tests/cli/test_up_no_docker.py | tests/cli/test_up_no_docker.py | a756c5ce29f3ed61": 3,
-    "tests/cli/test_up_no_docker.py | tests/cli/test_up_no_docker.py | bc1e41c9c2b70451": 1,
-    "tests/cli/test_up_no_docker.py | tests/cli/test_up_no_docker.py | cb37d21f22c808a5": 1,
     "tests/config/_bundle.py | tests/config/bites/test_rule_bites.py | 87ed44405a7bfb47": 1,
     "tests/config/_bundle.py | tests/makefile/_rules.py | d96b9f3df02f00a6": 1,
     "tests/config/_script_model.py | tests/invariants/test_contracts.py | f1b07ebd259d9ebe": 1,
@@ -558,8 +550,6 @@
     "tests/service/test_service_app_ownership.py | tests/service/test_service_app_ownership.py | acf33e01982f79a4": 1,
     "tests/service/test_service_app_ownership.py | tests/service/test_service_app_ownership.py | cd5bda4814023f3c": 1,
     "tests/service/test_service_app_ownership.py | utils/paths.py | c8034120990a95f9": 1,
-    "tests/storage/_numeric_corruption.py | tests/storage/test_frontier_depth_corruption.py | 0cb1c9a89e79b1f1": 1,
-    "tests/storage/_numeric_corruption.py | tests/storage/test_frontier_depth_corruption.py | 5e28f0baa2896adb": 1,
     "tests/storage/test_bool_door_verdicts.py | tests/storage/test_bool_door_verdicts.py | 2298cf4bab0d6238": 1,
     "tests/storage/test_bool_door_verdicts.py | tests/storage/test_numeric_read_totality.py | 077f71ba34530717": 1,
     "tests/storage/test_bool_door_verdicts.py | tests/storage/test_numeric_read_totality.py | 6f880044bfc2e235": 1,
@@ -654,9 +644,6 @@
     "tests/test_delivery_gate_owner_census.py | tests/test_delivery_gate_owner_census.py | 0806b3195c55b52d": 2,
     "tests/test_delivery_gate_owner_census.py | tests/test_delivery_gate_owner_census.py | 1c225efb72a7e83b": 1,
     "tests/test_delivery_gate_scripts.py | tests/test_delivery_gate_scripts.py | 68e5ba4d332febb8": 1,
-    "tests/test_derived_resource_caps.py | tests/test_webhook_crawl_semaphore.py | 5fcdf248a63e7b88": 2,
-    "tests/test_derived_resource_caps.py | tests/test_webhook_crawl_semaphore.py | 846ca8b616c7a5f6": 1,
-    "tests/test_derived_resource_caps.py | tests/test_webhook_crawl_semaphore.py | aae3bd833b179aec": 1,
     "tests/test_dockerfile_contract.py | tests/test_dockerfile_contract.py | fa5b17adc88df233": 1,
     "tests/test_double_fidelity.py | tests/test_double_fidelity.py | bfa23bc789d1a0b6": 1,
     "tests/test_egress_context_reset.py | tests/test_validation.py | 2aa7026a5e8f8734": 1,
@@ -863,5 +850,5 @@
     "scripts/release/_common.py | tests/release/_fake_run.py | 29d4e3a4a8230eba": 1,
     "tests/release/_fake_run.py | tests/release/test_image_multiarch.py | 0bd5553ebb48c793": 1
   },
-  "count": 961
+  "count": 944
 }

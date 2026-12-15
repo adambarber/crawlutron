@@ -151,6 +151,14 @@ async def await_until(
         await asyncio.sleep(0)
 
 
+def immediate_wait(monkeypatch) -> None:
+    """The health wait's inter-probe sleep returns at once.
+
+    The probe answers, not elapsed time, decide the row, so no test spends a real second.
+    """
+    monkeypatch.setattr("crawlutron.deployment.time.sleep", lambda *_args, **_kwargs: None)
+
+
 def _target_failure(task: asyncio.Task[None]) -> None:
     """Re-raise the target's own failure: ``asyncio.wait`` never retrieves it, so a crash would
     otherwise read as a clean join."""
@@ -304,6 +312,7 @@ __all__ = [
     "bounded_join",
     "clocked_cache",
     "cpu_seconds",
+    "immediate_wait",
     "lag_clock",
     "lagged_gate",
     "make_seeded_cache",

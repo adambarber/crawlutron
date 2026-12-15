@@ -8,35 +8,24 @@ from __future__ import annotations
 
 import json
 import logging
-import pathlib
 import sqlite3
 
 import pytest
 
 from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.models.json_value import JsonValue
 from crawlutron.storage.job_store_collections import FrontierEntry, normalize_frontier
 from crawlutron.storage.migrations.manifest import INT64_EXCLUSIVE_BOUND
 from safe_url.normalized_url import NormalizedUrl
-from tests._job_harnesses import loaded_job, make_job_store, raw_job_row
+from tests._job_harnesses import loaded_job, raw_job_row
 from tests._job_store_doubles import stored_frontier
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
+from tests.storage._numeric_corruption import _DEPTH, _ROOT, _store_and_job, _warnings
 
-_ROOT = "https://example.test/root"
 _CHILD = "https://example.test/child"
 _GOOD = "https://example.test/good"
 _OTHER = "https://example.test/other"
-_DEPTH = 4
 _HUGE = 10**400
 _WIDEST = 2**63 - 1
-
-#: A depth bound so a fallback is a policy value, not the default 0.
-_DEPTH_POLICY: dict[str, JsonValue] = {"limits": {"max_depth": _DEPTH}}
-
-
-def _store_and_job(tmp_path: pathlib.Path):
-    store = make_job_store(str(tmp_path))
-    return store, store.create(_ROOT, _DEPTH_POLICY)
 
 
 def _write_table_depth(store, job_id: str, depth: object) -> None:
@@ -60,15 +49,6 @@ def _write_in_flight_entries(store, job_id: str, entries: list[dict[str, object]
             "UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?",
             (json.dumps(entries), job_id),
         )
-
-
-def _warnings(caplog) -> list[str]:
-    """The storage layer's warnings: ambient deployment warnings are not this test's subject."""
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if record.levelno >= logging.WARNING and record.name.startswith("crawlutron.storage")
-    ]
 
 
 def _depths(entries) -> dict[NormalizedUrl, int]:

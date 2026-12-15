@@ -12,15 +12,25 @@ import pytest
 
 import crawlutron.runtime.resource_budget as rb
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.service import async_crawl_runner as runner
 from tests._resource_caps_harness import GIB, drained_width, host, semaphore_width
+
+
+def _wide_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 32-cpu host with the width escape hatch cleared: derivation decides the width."""
+    host(monkeypatch, cpus=32.0, ram=64 * GIB)
+    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+
+
+def _narrow_settings(monkeypatch: pytest.MonkeyPatch) -> CrawlerSettings:
+    """The one-width settings every holder-identity row works from."""
+    _wide_host(monkeypatch)
+    return CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1"})
 
 
 def test_the_async_crawl_semaphore_uses_the_derived_width(monkeypatch: pytest.MonkeyPatch) -> None:
     """The width must reach the live semaphore, not only the helper."""
-    from crawlutron.service import async_crawl_runner as runner
-
-    host(monkeypatch, cpus=32.0, ram=64 * GIB)
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+    _wide_host(monkeypatch)
     import types
 
     # Deliberate double: this row proves the width path reads the cached home, not the settings surface.
@@ -30,9 +40,7 @@ def test_the_async_crawl_semaphore_uses_the_derived_width(monkeypatch: pytest.Mo
 
 def test_an_explicit_webhook_width_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     """The escape hatch overrides the derivation, as documented."""
-    from crawlutron.service import async_crawl_runner as runner
-
-    host(monkeypatch, cpus=32.0, ram=64 * GIB)
+    _wide_host(monkeypatch)
     monkeypatch.setenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", "2")
     assert semaphore_width(runner) == 2
 
@@ -41,10 +49,7 @@ def test_a_held_settings_object_decides_the_semaphore_width(monkeypatch: pytest.
     """On one loop a held object gets its own width; the cache is only the fallback."""
     import types
 
-    from crawlutron.service import async_crawl_runner as runner
-
-    host(monkeypatch, cpus=32.0, ram=64 * GIB)
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
+    _wide_host(monkeypatch)
     # Deliberate double: the fallback arm must read the cached home, and no other field.
     monkeypatch.setattr(runner, "get_cached_settings", lambda: types.SimpleNamespace(global_concurrency=1))
     held = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "8"})
@@ -67,11 +72,7 @@ def test_two_widths_on_one_loop_never_over_admit_or_strand_a_waiter(
     Killer mutant: one holder rebuilt on a width change -- the second width abandons
     the first semaphore, a held permit is lost from the count and the waiter strands.
     """
-    from crawlutron.service import async_crawl_runner as runner
-
-    host(monkeypatch, cpus=32.0, ram=64 * GIB)
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
-    narrow = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1"})
+    narrow = _narrow_settings(monkeypatch)
     wide = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "4"})
 
     async def _two_widths() -> None:
@@ -95,7 +96,6 @@ def test_the_crawl_slot_hands_the_crawl_settings_to_the_semaphore(monkeypatch: p
     """The runner's slot door forwards the crawl's own settings, so a DI-injected
     width reaches admission instead of the process cache's stale one."""
     from crawlutron.models.crawl_request import CrawlRequest
-    from crawlutron.service import async_crawl_runner as runner
 
     seen: list[object] = []
 
@@ -123,11 +123,7 @@ def test_a_second_live_loop_never_evicts_the_first_loops_holder(monkeypatch: pyt
     Killer mutant: key holders by width alone -- the second loop's request overwrites the
     map entry, and the first loop's next call hands back a freshly built semaphore.
     """
-    from crawlutron.service import async_crawl_runner as runner
-
-    host(monkeypatch, cpus=32.0, ram=64 * GIB)
-    monkeypatch.delenv("CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY", raising=False)
-    narrow = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1"})
+    narrow = _narrow_settings(monkeypatch)
 
     async def _slot() -> asyncio.Semaphore:
         return runner.async_crawl_semaphore(narrow)
