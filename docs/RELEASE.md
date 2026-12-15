@@ -100,8 +100,14 @@ Every verdict it can print, and the repair each one asks for:
 
 - `ok` (exit 0): every published package resolved, installed and imported; nothing to repair.
 - `refused` (exit 2): the verifier could not read the roster state; fix the cause named on stderr.
-- `missing-from-index` (exit 3): the tag's own `release.yml` run concluded without delivering that package to the index; re-run that tag's release, and the failing line names the run.
-- `still-pending` (exit 4): when the whole wait ended the leg was not stalled — it held a runner, awaited an environment approval, or had not yet reached the 45-minute threshold — so nothing was wrong with it yet; approve or clear that run, then re-run the verifier.
+- `missing-from-index` (exit 3): the tag's own `release.yml` run concluded without delivering that package to the index, or no `release.yml` run exists at this commit and the tag was never dispatched — the line says which; re-run that tag's release when a run exists, and dispatch the tag when one does not.
+- `still-pending` (exit 4): when the whole wait ended a leg had not concluded and nothing about it was known to be wrong, so it is pending rather than stalled; the line names that leg's own reason, one of:
+  - `running`: a runner was executing or assigned to a job in it; wait for that job.
+  - `approval`: a job in it awaited an environment approval only a person can give; approve it.
+  - `young`: it was still inside its first 45 minutes, so no runner was late yet; wait for it.
+  - `unreadable-stamp`: its `created_at` could not be read, so its age is unknown; re-run the verifier.
+  - `unreadable-jobs`: its job list came back empty, so no queue could be read from it; open the run.
+  - `unknown-status`: its status was not one this verifier knows; open the run.
 - `import-broken` (exit 5): the wheel installed and its import raised; fix the package and cut a patch release, because the broken wheel is published for good.
 - `install-failed` (exit 6): the index offers every published spec and the graph will not install; fix or pin the dependency the line names.
 - `stalled` (exit 7): a leg passed its 45-minute threshold inside the wait and was still queued with no runner and no approval to give; unblock the runner pool or re-dispatch that tag.

@@ -13,6 +13,7 @@ from tests.release._verify_rows import (
     judged,
     observed,
     pending_reply,
+    pending_word,
     queued_door,
     running_jobs,
     stamp,
@@ -109,7 +110,7 @@ def test_a_leg_in_progress_with_a_runner_stays_pending_not_stalled(
     (code, lines), pauses = observed(tmp_path, monkeypatch, execute)
 
     assert code == module.EXIT_PENDING
-    assert lines[0].startswith("still-pending: one-v2.0.0 is in_progress")
+    assert lines[0].startswith("still-pending: running: one-v2.0.0 is in_progress")
     assert "a runner is assigned to Publish one to PyPI" in lines[0]
     assert len(pauses) == module.LEG_WAIT_READS - 1
 
@@ -119,12 +120,14 @@ def test_a_leg_blocked_on_its_environment_approval_names_the_job_a_person_must_a
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str
 ) -> None:
     """An approval gate waits for a person, never for a runner, so it is no stall."""
-    execute, _ = door(pending_reply(status=status), jobs_by_run={7: [job("Publish one to PyPI", "waiting")]})
-    code, lines = judged(tmp_path, monkeypatch, execute)
+    code, line = pending_word(
+        pending_reply(status=status), {7: [job("Publish one to PyPI", "waiting")]}, tmp_path, monkeypatch
+    )
 
     assert code == module.EXIT_PENDING
-    assert "awaiting environment approval for Publish one to PyPI" in lines[0]
-    assert "no runner" not in lines[0]
+    assert line.startswith("still-pending: approval: one-v2.0.0 is")
+    assert "awaiting environment approval for Publish one to PyPI" in line
+    assert "no runner" not in line
 
 
 def test_a_leg_queued_with_a_runner_assigned_is_distinguished_from_an_approval_wait(

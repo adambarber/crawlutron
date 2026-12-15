@@ -10,7 +10,6 @@ import itertools
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable
-from typing import TypeVar
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.runtime.pressure_sizing import ResourceGate
@@ -18,8 +17,6 @@ from crawlutron.transport.content_cache import CONTENT_CACHE_MAX_TOTAL_BYTES, Co
 
 #: The type of an injectable monotonic-shaped clock.
 Clock = Callable[[], float]
-
-T = TypeVar("T")
 
 #: Where every clock-like DEF in tests/** must live (the invariant's read).
 CLOCK_HOME = "tests/_clocks.py"

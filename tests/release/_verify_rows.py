@@ -55,6 +55,19 @@ def queued_door(created_at: str) -> Callable[[list[str]], subprocess.CompletedPr
     return execute
 
 
+def pending_word(
+    reply: object,
+    jobs_by_run: dict[int, list[dict[str, str]]] | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[int, str]:
+    """The verdict for one scripted reply, as its code and its one pending line."""
+    execute, _ = door(reply, jobs_by_run=jobs_by_run)
+    code, lines = judged(tmp_path, monkeypatch, execute)
+    assert len(lines) == 1, lines
+    return code, lines[0]
+
+
 def verdict_over_consecutive_minutes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execute, *, reads: int
 ) -> tuple[int, tuple[str, ...], list[float]]:

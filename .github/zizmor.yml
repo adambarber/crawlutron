@@ -20,12 +20,15 @@ rules:
       - release.yml
   dangerous-triggers:
     ignore:
-      # release-verify.yml fires on release.yml's completion (#2301): it reads the head SHA
-      # that run reports and re-reads sibling runs at that same SHA. A fork PR cannot reach
-      # this workflow at all, because release.yml fires only on a v* tag push or a
-      # workflow_dispatch, neither of which a PR can create. The job holds contents and
-      # actions read only, and it executes no code from the checked-out tree.
-      # Enforced by the trigger and scope rows in tests/release/test_verify_published_workflow.py.
+      # release-verify.yml fires on release.yml's completion (#2301): it reads that run's head SHA
+      # and re-reads sibling runs at that same SHA. A fork or a pull request can never reach it,
+      # because release.yml fires only on a v* tag push created by the release App token, or on
+      # an owner's workflow_dispatch. The job runs the repository's own
+      # scripts/release/verify_published.py from that head SHA, under contents and actions read
+      # only: a statement of PROVENANCE, which stays true, never of ABSENCE, which the next
+      # `run:` line falsifies -- so the job's exact three steps are pinned by a row instead.
+      # Enforced by the trigger, scope and three-step rows in
+      # tests/release/test_verify_published_workflow.py.
       - release-verify.yml
 # Read-only posture is enforced by the default excessive-permissions audit
 # and tests/test_release_contract.py; no posture override exists in zizmor.

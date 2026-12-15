@@ -6,8 +6,8 @@ name: Release
 # gates the admission control. Everything gate-shaped is reused instead: the
 # first job calls ci.yml, so the gates run on the exact tagged commit inside
 # THIS run and `needs` is the gate. That is the whole replacement for
-# workflow_run -- no cross-run conclusion lookup, no polling, no dangerous
-# trigger.
+# workflow_run in this workflow: this run performs no cross-run conclusion
+# lookup, polls nothing, and needs no dangerous trigger.
 #
 # Two entry points:
 #   - push of a v* tag, created by the release App token;

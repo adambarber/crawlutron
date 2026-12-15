@@ -9,7 +9,7 @@ from functools import lru_cache
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from scripts import module_graph
 from scripts.release._common import roster as _release_matrix
-from scripts.release.verify_published import LEG_WAIT_MINUTES, VERDICTS
+from scripts.release.verify_published import LEG_WAIT_MINUTES, NEVER_DISPATCHED, PENDING_REASONS, VERDICTS
 from tests.invariants._doc_source_scans import read_doc
 
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
@@ -17,6 +17,10 @@ _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
 _LEG_WAIT = re.compile(rf"\b{LEG_WAIT_MINUTES}\s+minutes?\b")
 _ROSTER_ANCHOR = "every project the release matrix publishes:"
 _BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
+#: The verdict table's own opening sentence; the table runs from there to the next heading.
+_TABLE_ANCHOR = "Every verdict it can print, and the repair each one asks for:"
+#: The runbook's claim shape: one backticked word, an optional ``(exit N)``, then its repair.
+_BULLET = re.compile(r"^\s*- `([^`]+)`(?: \(exit (\d+)\))?:", re.M)
 
 
 def _enforced_overall_floor() -> float:
@@ -104,13 +108,33 @@ def test_release_smoke_gate_bites_a_false_version_claim():
     assert any("claims __version__ is the root-version probe" in hit for hit in _release_offenders(planted))
 
 
+def _verdict_table(text: str) -> str:
+    """The runbook's verdict table, from its own opening sentence to the next heading."""
+    if _TABLE_ANCHOR not in text:
+        return ""
+    return text.split(_TABLE_ANCHOR, 1)[1].split("\n## ", 1)[0]
+
+
 def _verifier_offenders(text: str) -> list[str]:
-    """Every verdict the verifier can print, documented with its code, its wait and its workflow."""
+    """Both tables in both directions: every (code, word) and every pending reason is documented,
+    and every bullet the table carries is one the classifier can actually emit."""
+    table = _verdict_table(text)
     offenders = [
         f"docs/RELEASE.md: does not document verdict `{marker}` (exit {code})"
         for code, marker in VERDICTS
-        if f"`{marker}` (exit {code})" not in text
+        if f"`{marker}` (exit {code})" not in table
     ]
+    offenders.extend(
+        f"docs/RELEASE.md: does not document pending reason `{word}`"
+        for word in PENDING_REASONS
+        if not re.search(rf"^\s*- `{re.escape(word)}`(?: \(exit \d+\))?:", table, re.M)
+    )
+    for match in _BULLET.finditer(table):
+        word, code = match.group(1), match.group(2)
+        if code is None and word not in PENDING_REASONS:
+            offenders.append(f"docs/RELEASE.md: names `{word}`, which the verifier can never print")
+        elif code is not None and (int(code), word) not in VERDICTS:
+            offenders.append(f"docs/RELEASE.md: names `{word}` (exit {code}), which no verdict row has")
     if not _LEG_WAIT.search(text):
         offenders.append(f"docs/RELEASE.md: does not state the {LEG_WAIT_MINUTES}-minute leg wait")
     if ".github/workflows/release-verify.yml" not in text:
@@ -132,14 +156,61 @@ def test_the_verifier_verdict_gate_bites_an_undocumented_verdict():
 
 
 def test_the_verifier_verdict_gate_bites_a_stale_wait_length():
-    """The stated wait is the one the code implements: a stale number is what this prevents."""
+    """The stated wait is the one the code implements: a stale number is what this prevents.
+
+    Every statement of the wait is replaced, because the runbook names it twice and one stale
+    survivor would leave the planted document true.
+    """
     document = read_doc("docs/RELEASE.md")
-    planted = re.sub(rf"\b{LEG_WAIT_MINUTES}\s+minutes", "45 minutes", document, count=1)
+    planted = re.sub(rf"\b{LEG_WAIT_MINUTES}\s+minutes", "45 minutes", document)
     assert planted != document, "the planted wait never landed, so the bite is vacuous"
+    assert f"{LEG_WAIT_MINUTES} minutes" not in planted
     assert any(
         f"does not state the {LEG_WAIT_MINUTES}-minute leg wait" in hit
         for hit in _verifier_offenders(planted)
     )
+
+
+def _table_with_row(row: str) -> str:
+    """The live runbook with one extra bullet planted at the end of its verdict table."""
+    document = read_doc("docs/RELEASE.md")
+    table = _verdict_table(document)
+    assert table, "the runbook's verdict table has no anchor, so a plant could not land"
+    return document.replace(table, f"{table}{row}", 1)
+
+
+def test_the_runbook_gate_bites_a_deleted_pending_reason() -> None:
+    """A reason the classifier emits and the runbook stops naming is how a world goes undocumented."""
+    document = read_doc("docs/RELEASE.md")
+    planted = re.sub(r"^  - `unreadable-jobs`:.*\n", "", document, count=1, flags=re.M)
+    assert planted != document, "the planted omission never landed, so the bite is vacuous"
+    assert any(
+        "does not document pending reason `unreadable-jobs`" in hit for hit in _verifier_offenders(planted)
+    )
+
+
+def test_the_runbook_gate_bites_an_invented_pending_reason() -> None:
+    """The doc must not name a world the classifier cannot reach: throttled is nobody's exit 4."""
+    planted = _table_with_row("  - `throttled`: the index said slow down; wait for it.\n")
+    assert any(
+        "names `throttled`, which the verifier can never print" in hit for hit in _verifier_offenders(planted)
+    )
+
+
+def test_the_runbook_gate_bites_an_invented_verdict_row() -> None:
+    """The measured bypass: ``- `throttled` (exit 9): …`` passed the old one-way gate with zero offenders."""
+    planted = _table_with_row("- `throttled` (exit 9): the index slowed the probe; wait and retry.\n")
+    assert any(
+        "names `throttled` (exit 9), which no verdict row has" in hit for hit in _verifier_offenders(planted)
+    )
+
+
+def test_the_runbook_names_the_never_dispatched_world_under_exit_three() -> None:
+    """The exit-3 sentence an operator reads for a tag with no release.yml run at all."""
+    table = _verdict_table(read_doc("docs/RELEASE.md"))
+    exit_three = next(row for row in table.splitlines() if row.startswith("- `missing-from-index` (exit 3)"))
+
+    assert NEVER_DISPATCHED in exit_three
 
 
 def _matrix_names() -> tuple[str, ...]:

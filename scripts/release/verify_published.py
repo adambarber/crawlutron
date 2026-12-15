@@ -50,10 +50,32 @@ VERDICTS: tuple[tuple[int, str], ...] = (
     (EXIT_PROPAGATION, PROPAGATION_MARKER),
 )
 
+#: Every state the one classifier returns, one word each: docs/RELEASE.md names every row, and
+#: tests/invariants/test_doc_release_claims.py iterates this table in both directions.
+LEG_STATES: tuple[str, ...] = (
+    "done",
+    "running",
+    "approval",
+    "young",
+    "stalled",
+    "unreadable-stamp",
+    "unreadable-jobs",
+    "unknown-status",
+)
+
+#: The words a pending line can print, which is every leg state but the one a concluded leg is in.
+PENDING_REASONS = tuple(word for word in LEG_STATES if word != "done")
+
+#: The exit-3 clause for a tag with no release.yml run at all: the runbook quotes this sentence.
+NEVER_DISPATCHED = "the tag was never dispatched"
+
 RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml"  # the one workflow whose runs publish
 INDEX_ATTEMPTS = 6  # index probes for the whole published set before any spec is missing
 INDEX_PAUSE_SECONDS = 10  # between probes; this budget models propagation, never a queue
 STALL_THRESHOLD_MINUTES = 45  # a leg gets its 45 minutes; the next one with no runner is the stall
+#: Every status the API reports while a leg is unfinished; a completed run is the only finished one.
+PENDING_RUN_STATUSES = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
+
 LEG_WAIT_SECONDS = 60  # between roster re-reads while a sibling leg is still running
 LEG_WAIT_MINUTES = STALL_THRESHOLD_MINUTES + 1  # one past the threshold, so a leg born at t=0 stalls too
 #: A read at the start and one per minute after it, so the last read lands on LEG_WAIT_MINUTES.
@@ -212,15 +234,53 @@ def stalled_line(run: Run, jobs: tuple[Job, ...], age: float) -> str:
     return f"{STALLED_MARKER}: {published} queued with no runner for {int(age)} minutes ({queued})"
 
 
-def stalled_lines(runs: tuple[Run, ...], now: datetime) -> tuple[str, ...]:
-    """One line per leg past the threshold with no runner and no person still to answer it."""
-    lines: list[str] = []
+def _leg_state_and_age(run: Run, jobs: tuple[Job, ...], now: datetime) -> tuple[str, float | None]:
+    """The one classifier: a ``LEG_STATES`` word for this leg, and the age that decided it."""
+    age = _age_minutes(run["created_at"], now)
+    if run["status"] == "completed":
+        return "done", age
+    if run["status"] not in PENDING_RUN_STATUSES:
+        return "unknown-status", age
+    if age is None:
+        return "unreadable-stamp", age
+    if not jobs:
+        return "unreadable-jobs", age
+    if approval_blocked(jobs):
+        return "approval", age
+    if _holds_a_runner(jobs):
+        return "running", age
+    if age > STALL_THRESHOLD_MINUTES:
+        return "stalled", age
+    return "young", age
+
+
+def leg_state(run: Run, jobs: tuple[Job, ...], now: datetime) -> str:
+    """The one state this leg is in: every line the verifier prints reads it, never a copy."""
+    return _leg_state_and_age(run, jobs, now)[0]
+
+
+def _jobs_for(run: Run) -> tuple[Job, ...]:
+    """The run's jobs: read for a leg that has not concluded, because a done leg queues nothing."""
+    if run["status"] not in PENDING_RUN_STATUSES:
+        return ()
+    return parse_jobs(_fetch_jobs(int(run["id"] or 0)))
+
+
+def _legs(runs: tuple[Run, ...], now: datetime) -> tuple[tuple[Run, tuple[Job, ...], str], ...]:
+    """Every run with the jobs read for it and the state the one classifier gave it."""
+    legs: list[tuple[Run, tuple[Job, ...], str]] = []
     for run in runs:
+        jobs = _jobs_for(run)
+        legs.append((run, jobs, leg_state(run, jobs, now)))
+    return tuple(legs)
+
+
+def stalled_lines(legs: tuple[tuple[Run, tuple[Job, ...], str], ...], now: datetime) -> tuple[str, ...]:
+    """One line per leg the one classifier calls stalled, with the age that decided it."""
+    lines: list[str] = []
+    for run, jobs, state in legs:
         age = _age_minutes(run["created_at"], now)
-        if run["status"] not in {"queued", "in_progress"} or age is None or age <= STALL_THRESHOLD_MINUTES:
-            continue
-        jobs = parse_jobs(_fetch_jobs(int(run["id"] or 0)))
-        if jobs and not _holds_a_runner(jobs) and not approval_blocked(jobs):
+        if state == "stalled" and age is not None:
             lines.append(stalled_line(run, jobs, age))
     return tuple(lines)
 
@@ -264,36 +324,46 @@ def _owner(run: Run | None) -> str:
 def _why(run: Run | None) -> str:
     """Why nothing reached the index: a failed leg, an unstarted tag, or an unreadable one."""
     if run is None:
-        return "the tag was never dispatched"
+        return NEVER_DISPATCHED
     return f"its leg concluded {run['conclusion'] or 'nothing'}"
 
 
-def _pending_line(run: Run, jobs: tuple[Job, ...] = ()) -> str:
-    """One unconcluded run, named by its tag, its approval queue or its runner, and its url."""
+def _pending_clause(run: Run, jobs: tuple[Job, ...], state: str) -> str:
+    """The fact behind one pending state, in the words a reader acts on."""
+    if state == "approval":
+        return f"awaiting environment approval for {', '.join(approval_blocked(jobs))}"
+    if state == "running":
+        serving = tuple(job["name"] for job in jobs if job["runner_name"] or job["status"] == "in_progress")
+        return f"a runner is assigned to {', '.join(serving)}"
+    if state == "young":
+        return f"inside its first {STALL_THRESHOLD_MINUTES} minutes, so no runner is late yet"
+    if state == "unreadable-stamp":
+        return "its created_at cannot be read, so its age is unknown"
+    if state == "unreadable-jobs":
+        return "the job list is empty, so no queue can be read from it"
+    return f"a status this verifier does not know: {run['status']}"
+
+
+def _pending_line(run: Run, jobs: tuple[Job, ...], state: str) -> str:
+    """One unconcluded run: its tag, its own state, its url, and the fact behind that state."""
     tag = run["tag"] or "a release.yml run"
     where = f" at {run['url']}" if run["url"] else ""
-    blocked = approval_blocked(jobs)
-    if blocked:
-        return f"{tag} is {run['status']}{where}, awaiting environment approval for {', '.join(blocked)}"
-    assigned = tuple(job["name"] for job in jobs if job["runner_name"])
-    if assigned:
-        return f"{tag} is {run['status']}{where}, a runner is assigned to {', '.join(assigned)}"
-    return f"{tag} is {run['status']}{where}"
+    return f"{tag} is {run['status']}{where}, {_pending_clause(run, jobs, state)}"
 
 
-def pending_lines(runs: tuple[Run, ...]) -> tuple[str, ...]:
-    """One line per unconcluded run, naming the approval queue when a job awaits a person."""
-    lines: list[str] = []
-    for run in runs:
-        jobs = parse_jobs(_fetch_jobs(int(run["id"] or 0)))
-        lines.append(f"{PENDING_MARKER}: {_pending_line(run, jobs)}")
-    return tuple(lines)
+def pending_lines(runs: tuple[Run, ...], now: datetime) -> tuple[str, ...]:
+    """One line per unconcluded run, each naming its own state word from the one classifier."""
+    return tuple(
+        f"{PENDING_MARKER}: {state}: {_pending_line(run, jobs, state)}"
+        for run, jobs, state in _legs(runs, now)
+    )
 
 
 def wait_for_legs(head_sha: str, runs: tuple[Run, ...]) -> tuple[tuple[Run, ...], Verdict | None]:
     """Re-read the roster's legs until each concludes; every read asks the stall question first."""
     for read in range(LEG_WAIT_READS):
-        stalled = stalled_lines(runs, _now())
+        now = _now()
+        stalled = stalled_lines(_legs(runs, now), now)
         if stalled:
             return runs, (EXIT_STALLED, stalled)
         waiting = pending_runs(runs)
@@ -302,7 +372,7 @@ def wait_for_legs(head_sha: str, runs: tuple[Run, ...]) -> tuple[tuple[Run, ...]
         if read + 1 < LEG_WAIT_READS:
             _pause(LEG_WAIT_SECONDS)
             runs = parse_runs(_fetch_runs(head_sha))
-    return runs, (EXIT_PENDING, pending_lines(pending_runs(runs)))
+    return runs, (EXIT_PENDING, pending_lines(pending_runs(runs), now))
 
 
 def _create_venv(directory: Path) -> tuple[str, str]:
