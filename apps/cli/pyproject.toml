@@ -16,12 +16,12 @@ dependencies = [
     # rather than borrowing the SDK's copy, so the pin is declared here.
     "httpx==0.29.0",
     # The `crawlutron up` door and DEFAULT_BASE_URL live in core's deployment module.
-    "crawlutron-core>=0.6.1",
+    "crawlutron-core>=0.7.0",
     # The one wire-construction door: base-URL normalisation, the auth header and
     # the httpx clients live in `crawlutron_sdk.wire`, not in a second copy.
-    "crawlutron-sdk>=0.6.1",
+    "crawlutron-sdk>=0.6.2",
     # The one URL-redaction door: a refusal never echoes authority userinfo.
-    "crawlutron-safe-url>=0.6.1",
+    "crawlutron-safe-url>=0.6.2",
 ]
 
 [project.scripts]
