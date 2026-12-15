@@ -180,27 +180,24 @@ async def admit(
         yield active.caller_id
         return
     if concurrency_tracker is None:
+        # No register at all: this process counts rows alone, so every admit here sees them.
         active_count = (
             await job_store.aactive_count_for_caller(active.caller_id) if job_store is not None else 0
         )
         check_concurrency_quota(active, active_count)
         yield active.caller_id
         return
-    # One admit at a time per caller: the store's write lock (BEGIN IMMEDIATE)
-    # is the cross-worker mutex; the asyncio lock only serializes in-process.
+    # One admit at a time per caller in this process; the store's write lock (BEGIN
+    # IMMEDIATE) is the cross-worker mutex, and it now sees the whole count.
     async with concurrency_tracker.slot_lock(active.caller_id):
-        job_active = (
-            await job_store.aactive_count_for_caller(active.caller_id) if job_store is not None else 0
-        )
-        active_count = job_active + await concurrency_tracker.sync_in_flight(active.caller_id)
-        check_concurrency_quota(active, active_count)
-        # One durable reservation under BEGIN IMMEDIATE (store write lock =
-        # cross-worker mutex); asyncio lock never decides quota.
-        await concurrency_tracker.reserve(
-            active.caller_id,
-            max_concurrency=active.max_concurrency,
-            already_active=job_active,
-        )
+        if not concurrency_tracker.durable:
+            # A register with no coordination file exists only in a harness (main.py binds one), so
+            # the durable transaction decides the count; this lock guards the slots and rows read here.
+            active_count = await concurrency_tracker.sync_in_flight(active.caller_id)
+            if job_store is not None:
+                active_count += await job_store.aactive_count_for_caller(active.caller_id)
+            check_concurrency_quota(active, active_count)
+        await concurrency_tracker.reserve(active.caller_id, max_concurrency=active.max_concurrency)
     try:
         yield active.caller_id
     finally:

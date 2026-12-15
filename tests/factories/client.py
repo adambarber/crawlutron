@@ -11,7 +11,7 @@ from httpx import AsyncClient
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.storage import caller_key_store, job_store, result_store
-from tests._app_harnesses import harness_app
+from tests._app_harnesses import harness_app, mounted_app
 from tests._async_harnesses import serve
 from tests._quota_harness import keyed_client, keyed_overrides, stores
 
@@ -43,6 +43,8 @@ def isolation_app(
 def close_all(*stores_: object) -> None:
     """Close every store harness call sites opened; None entries are skipped."""
     for store_ in stores_:
+        if store_ is None:
+            continue
         close = getattr(store_, "close", None)
         if close is not None:
             close()
@@ -73,7 +75,12 @@ async def quota_client(
         try:
             yield client, store, results, keys
         finally:
-            close_all(store, results, keys)
+            close_all(
+                store,
+                results,
+                keys,
+                getattr(mounted_app(client).state, "concurrency_tracker", None),
+            )
 
 
 async def post_crawl(client: AsyncClient, *, max_pages: int | None = 0, key: str | None = None):

@@ -12,7 +12,7 @@ async def test_reset_clears_planted_concurrency_reservation():
 
     process_state.register("test-caller-concurrency-bite", tracker.reset, tracker.has_state)
     try:
-        await tracker.reserve("", max_concurrency=4, already_active=0)
+        await tracker.reserve("", max_concurrency=4)
         assert await tracker.sync_in_flight("") > 0
 
         process_state.reset_all_process_state()

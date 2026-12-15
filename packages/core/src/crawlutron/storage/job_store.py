@@ -223,11 +223,7 @@ class JobStore(JobReap, JobLease):
                 if not self._may_write(job):
                     return False
                 if admission is not None:
-                    admit_row(
-                        self._conn,
-                        owner=job.owner,
-                        max_concurrency=admission.max_concurrency,
-                    )
+                    admit_row(self._conn, admission, job.owner, job_id=job.job_id)
                 self._accumulators._seed_table_truth(job.job_id)
                 version = connection_data_version(self._conn)
                 job.updated_at = time.time()

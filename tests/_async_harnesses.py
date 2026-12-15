@@ -96,6 +96,28 @@ async def _running_crawl_ids() -> list[str]:
     return [row["job_id"] for row in rows if row["status"] not in terminal_codes]
 
 
+async def retire_non_terminal_rows() -> None:
+    """Mark every non-terminal row CANCELLED on the shared store's own file."""
+    import os
+    import sqlite3
+    import time
+
+    from crawlutron.storage.job_store import JobStatus
+    from tests._app_factory import service_app
+
+    # Its own connection, never a store worker: a test may have poisoned
+    # ``ThreadPoolExecutor.submit``, and a teardown queued behind it would error.
+    db_path = service_app().state.job_store.db_path
+    if not os.path.exists(db_path):
+        return
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            "UPDATE crawl_jobs SET status = ?, deleted_at = ? WHERE status IN (?, ?) AND deleted_at IS NULL",
+            (JobStatus.CANCELLED.value, time.time(), JobStatus.PENDING.value, JobStatus.RUNNING.value),
+        )
+        conn.commit()
+
+
 async def _drain_running_crawls() -> None:
     """Write every terminal row for the crawls still standing, then retire their tasks.
 
@@ -233,7 +255,14 @@ def collected_loop_failures() -> Generator[list[object], None, None]:
 async def serve(app: FastAPI) -> AsyncGenerator[AsyncClient]:
     """The one ASGI test-client bootstrap: mount the app and speak HTTP to it."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield client
+        try:
+            yield client
+        finally:
+            # One close for the register a harness wired on app.state: its own
+            # coordination connection would outlive the client otherwise (#2258).
+            tracker = getattr(app.state, "concurrency_tracker", None)
+            if tracker is not None:
+                tracker.close()
 
 
 async def issue_key(client: AsyncClient, *, max_pages: int = 0, max_concurrency: int = 0) -> str:

@@ -168,6 +168,15 @@ def _enable_loopback_for_test_suite():
     os.environ["CRAWLUTRON_ALLOW_PRIVATE_TARGETS"] = _INHERITED_ALLOW_PRIVATE
 
 
+@pytest.fixture(autouse=True)
+async def _retire_live_crawl_rows_between_tests():
+    """Retire non-terminal crawl rows so no test inherits another's quota (#2258)."""
+    from tests._async_harnesses import retire_non_terminal_rows
+
+    yield
+    await retire_non_terminal_rows()
+
+
 # No test may leak env or cwd state; the snapshot is the contract (#840).
 @pytest.fixture(autouse=True)
 def _snapshot_env_and_cwd_per_test():

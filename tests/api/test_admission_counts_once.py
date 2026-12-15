@@ -15,8 +15,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
+from crawlutron.service.job_recovery import recover_and_start_pending_jobs
 from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron.storage.job_store import CrawlJobState, JobStore
 from tests._admission_hooks import parked_insert
@@ -236,15 +238,23 @@ async def test_one_async_row_and_three_slots_fill_the_bound_for_the_sync_door(
 async def test_a_cancelled_async_accept_before_its_insert_reserves_nothing(
     tmp_path: Path, parked_runner, monkeypatch: pytest.MonkeyPatch
 ):
-    """Kills a reservation the runner would release: a cancelled accept leaks no capacity."""
+    """Kills reserving a slot beside the accept's own row: a spent slot leaks capacity."""
     async with _quota_client(tmp_path) as (client, store, tracker, _keys):
         entered = asyncio.Event()
+        reserved: list[str] = []
+        real_reserve = tracker.reserve
+
+        async def _counted(caller_id: str, *, max_concurrency: int | None = None) -> None:
+            """Record every slot the row-backed door takes, so a stray one is measurable."""
+            reserved.append(caller_id)
+            await real_reserve(caller_id, max_concurrency=max_concurrency)
 
         async def _hold() -> None:
             """Park the accept before its row lands, so cancelling it strands nothing."""
             entered.set()
             await asyncio.Event().wait()
 
+        monkeypatch.setattr(tracker, "reserve", _counted)
         monkeypatch.setattr(store, "acreate_single_shot", parked_insert(store, park=_hold))
         task = asyncio.create_task(post_crawl(client))
         await await_signalled(entered, "the accept to reach its insert")
@@ -253,9 +263,186 @@ async def test_a_cancelled_async_accept_before_its_insert_reserves_nothing(
             await task
 
         assert await store.aactive_count_for_caller(ANONYMOUS) == 0, "a cancelled accept left a job row"
-        assert await tracker.sync_in_flight(ANONYMOUS) == 0, "a cancelled accept stranded a slot"
-        assert _durable_slots(store) == 0, "a cancelled accept stranded a durable sync slot"
+        assert reserved == [], "the row-backed door took a slot beside its own row"
         assert len(parked_runner) == 0
+
+
+async def test_the_sync_door_decides_the_async_row_inside_its_transaction(
+    tmp_path: Path, engine, parked_runner, monkeypatch: pytest.MonkeyPatch
+):
+    """Kills a pre-read count: a sync admit on a stale row count over-admits past the bound."""
+    from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
+
+    async with _quota_client(tmp_path) as (client, store, _tracker, _keys):
+        await _sync_crawls(client, engine, BOUND - 1, parked=BOUND - 1)
+        at_the_write = asyncio.Event()
+        gate = asyncio.Event()
+        real_areserve = CoordinationSyncSlotsStore.areserve
+
+        async def _parked_write(
+            self: CoordinationSyncSlotsStore,
+            caller_id: str,
+            max_concurrency: int,
+            slot_id: str | None = None,
+            now: float | None = None,
+        ) -> str:
+            """Park before the durable decision, so the async row lands on a stale pre-read."""
+            at_the_write.set()
+            await gate.wait()
+            return await real_areserve(self, caller_id, max_concurrency, slot_id, now)
+
+        monkeypatch.setattr(CoordinationSyncSlotsStore, "areserve", _parked_write)
+        sync_tasks = [asyncio.create_task(client.post("/v1/crawl", json={"url": "http://example.com/"}))]
+        await await_signalled(at_the_write, "the sync door to reach its durable write")
+        accepted = await post_crawl(client)
+        assert accepted.status_code == 202, accepted.text
+        assert await store.aactive_count_for_caller(ANONYMOUS) == 1
+        gate.set()
+        await await_until(
+            lambda: engine.admitted == BOUND or any(task.done() for task in sync_tasks),
+            "the parked sync admit to decide",
+        )
+        assert engine.admitted == BOUND - 1, f"the sync door over-admitted: {engine.admitted} crawls ran"
+        expect_quota_refused(await _first_refusal(sync_tasks))
+
+
+async def test_a_replayed_create_is_not_refused_by_its_own_row(tmp_path: Path, parked_runner):
+    """Kills counting the row the upsert owns: a re-created request at the bound is admitted."""
+    from crawlutron.models.crawl_policy import CrawlPolicy
+    from crawlutron.storage.job_store_admission import RowAdmission
+
+    async with _quota_client(tmp_path) as (client, store, _tracker, _keys):
+        for index in range(1, BOUND + 1):
+            accepted = await _accept_parked(client, parked_runner, index)
+            assert accepted.status_code == 202, accepted.text
+        assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND
+        replayed = parked_runner[-1]
+        await store.acreate(
+            "http://example.com/",
+            CrawlPolicy(),
+            owner=ANONYMOUS,
+            job_id=replayed,
+            admission=RowAdmission(BOUND),
+        )
+        assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND, "the replay added a row"
+
+
+async def test_a_cancel_at_the_reserve_await_leaves_no_durable_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Kills appending the slot id after the durable write: a cancel strands the slot (#1964)."""
+    from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
+
+    async with _quota_client(tmp_path) as (client, store, tracker, _keys):
+        wrote = asyncio.Event()
+        gate = asyncio.Event()
+        real_areserve = CoordinationSyncSlotsStore.areserve
+
+        async def _park_after_write(
+            self: CoordinationSyncSlotsStore,
+            caller_id: str,
+            max_concurrency: int,
+            slot_id: str | None = None,
+            now: float | None = None,
+        ) -> str:
+            written = await real_areserve(self, caller_id, max_concurrency, slot_id, now)
+            wrote.set()
+            await gate.wait()
+            return written
+
+        monkeypatch.setattr(CoordinationSyncSlotsStore, "areserve", _park_after_write)
+        task = asyncio.create_task(client.post("/v1/crawl", json={"url": "http://example.com/"}))
+        await await_signalled(wrote, "the sync door to write its durable slot")
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await await_until(lambda: _durable_slots(store) == 0, "the discarded slot row to be deleted")
+        assert await tracker.sync_in_flight(ANONYMOUS) == 0
+
+
+async def test_a_cancel_whose_discard_fails_keeps_the_slot_for_a_later_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Kills holding the id only after the write: a failed discard must leave a retry handle."""
+    from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
+
+    async with _quota_client(tmp_path) as (client, store, tracker, _keys):
+        wrote = asyncio.Event()
+        gate = asyncio.Event()
+        failed = asyncio.Event()
+        deletes = 0
+        real_areserve = CoordinationSyncSlotsStore.areserve
+        real_arelease = CoordinationSyncSlotsStore.arelease
+
+        async def _park_after_write(
+            self: CoordinationSyncSlotsStore,
+            caller_id: str,
+            max_concurrency: int,
+            slot_id: str | None = None,
+            now: float | None = None,
+        ) -> str:
+            written = await real_areserve(self, caller_id, max_concurrency, slot_id, now)
+            wrote.set()
+            await gate.wait()
+            return written
+
+        async def _fails_once(self: CoordinationSyncSlotsStore, caller_id: str, slot_id: str) -> None:
+            nonlocal deletes
+            deletes += 1
+            if deletes == 1:
+                failed.set()
+                raise RuntimeError("the discard write failed")
+            await real_arelease(self, caller_id, slot_id)
+
+        monkeypatch.setattr(CoordinationSyncSlotsStore, "areserve", _park_after_write)
+        monkeypatch.setattr(CoordinationSyncSlotsStore, "arelease", _fails_once)
+        task = asyncio.create_task(client.post("/v1/crawl", json={"url": "http://example.com/"}))
+        await await_signalled(wrote, "the sync door to write its durable slot")
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await await_signalled(failed, "the discard task to fail its delete")
+        assert _durable_slots(store) == 1, "a failed discard left no durable row to retry"
+        await tracker.release(ANONYMOUS)
+        assert _durable_slots(store) == 0, "the held id did not delete the slot the discard left"
+
+
+async def test_a_cancel_after_the_insert_leaves_one_pending_row(
+    tmp_path: Path, parked_runner, monkeypatch: pytest.MonkeyPatch
+):
+    """Pins the reaper: a cancel after the insert leaves a PENDING row, owned by boot recovery."""
+    async with _quota_client(tmp_path) as (client, store, tracker, _keys):
+        entered = asyncio.Event()
+
+        async def _hold(job: CrawlJobState) -> None:
+            """Park the accept after its row lands, so the cancellation hits a live job."""
+            entered.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(store, "acreate_single_shot", parked_insert(store, after=_hold))
+        task = asyncio.create_task(post_crawl(client))
+        await await_signalled(entered, "the accept to hold its committed row")
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await await_until(lambda: len(parked_runner) == 0, "no runner to start")
+        assert await store.aactive_count_for_caller(ANONYMOUS) == 1, "the committed row is the request"
+        assert _durable_slots(store) == 0, "a row-backed accept reserved a slot"
+        assert await tracker.sync_in_flight(ANONYMOUS) == 0
+        # The reaper is boot recovery: it starts this PENDING row or retires it FAILED (#1673).
+        started: list[str] = []
+
+        def _start(job_id: str, *_: object) -> asyncio.Task[None]:
+            started.append(job_id)
+            return asyncio.create_task(asyncio.sleep(0))
+
+        recovered = await recover_and_start_pending_jobs(
+            store, CrawlerSettings.from_mapping({}), asyncio.Event(), _start
+        )
+        assert await store.aactive_count_for_caller(ANONYMOUS) == 0, (
+            "recovery left the cancelled request's row live: it started or retired it"
+        )
+        assert recovered == len(started), "recovery reported a start count it did not make"
 
 
 async def test_four_concurrent_jobs_posts_all_answer_200(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

@@ -1,59 +1,38 @@
-"""The row-backed admit: one transaction counts a caller's rows and slots, then inserts.
+"""The one admit decision that sees both representations of a live request.
 
-An async accept is its durable non-terminal row and a sync crawl is its slot; counting
-both inside the insert's own ``BEGIN IMMEDIATE`` counts each request exactly once.
+An async request is its durable row, a sync request its slot; both are counted inside the
+insert's ``BEGIN IMMEDIATE``, so neither is ever counted twice or zero times (#2258).
 """
 
 from __future__ import annotations
 
-import sqlite3
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from crawlutron.models.quota_count import validated_quota
-from crawlutron.service.errors import QuotaRefusal
-from crawlutron.storage import sync_slots
-from crawlutron.storage.job_store_collections import JobStatus
-from crawlutron.storage.safe_db import in_txn
+from crawlutron.storage import quota_terms
 
-__all__ = ["RowAdmission", "active_rows", "admit_row"]
+if TYPE_CHECKING:
+    import sqlite3
 
-_LIVE_ROWS_SQL = "SELECT COUNT(*) FROM crawl_jobs WHERE owner = ? AND status IN (?, ?) AND deleted_at IS NULL"
+__all__ = ["RowAdmission", "admit_row"]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RowAdmission:
-    """The concurrency bound a durable row insert must satisfy in its own transaction."""
+    """The policy bound a row-backed admit must honour, or 0 for no policy limit."""
 
-    max_concurrency: int
-
-
-def active_rows(conn: sqlite3.Connection, owner: str) -> int:
-    """Non-terminal, undeleted rows ``owner`` holds: the async half of one quota."""
-    with in_txn(conn):
-        row = conn.execute(
-            _LIVE_ROWS_SQL, (owner, JobStatus.PENDING.value, JobStatus.RUNNING.value)
-        ).fetchone()
-    return 0 if row is None else int(row[0])
+    max_concurrency: int = 0
 
 
-def admit_row(
-    conn: sqlite3.Connection,
-    *,
-    owner: str,
-    max_concurrency: int,
-    now: float | None = None,
-) -> None:
-    """Refuse when ``owner``'s live rows plus its sync slots fill the bound.
+def admit_row(conn: sqlite3.Connection, admission: RowAdmission, owner: str, *, job_id: str = "") -> None:
+    """Refuse the admit when the caller's live rows and slots fill the bound.
 
-    Called inside the insert's ``BEGIN IMMEDIATE``: the transaction that counts also
-    writes the row, so no window is left between the check and the insert.
+    ``job_id`` is the row this insert owns: a replay of an existing request rewrites that row
+    and must not be refused by counting it as a second live request.
     """
-    bound = validated_quota(max_concurrency)
+    bound = validated_quota(admission.max_concurrency)
     if bound == 0:
         return
-    stamp = time.time() if now is None else now
-    sync_slots.delete_stale(conn, stamp - sync_slots.STALENESS_SECONDS)
-    held = active_rows(conn, owner) + sync_slots.held_in_write(conn, owner, stamp)
-    if held >= bound:
-        raise QuotaRefusal(limit=bound, requested=held)
+    quota_terms.require_capacity(conn, owner, bound, time.time(), exclude_job_id=job_id)

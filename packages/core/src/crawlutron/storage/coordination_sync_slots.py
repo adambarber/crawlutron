@@ -22,16 +22,16 @@ class CoordinationSyncSlotsStore(CoordinationStore):
         self,
         caller_id: str,
         max_concurrency: int,
-        already_active: int = 0,
+        slot_id: str | None = None,
         now: float | None = None,
-    ) -> str | None:
-        """Reserve one slot atomically; ``None`` refuses an over-quota admit."""
+    ) -> str:
+        """Reserve one slot atomically; raises ``QuotaRefusal`` when the bound is full."""
         return sync_slots.reserve(
             self._conn,
             self._lock,
             caller_id,
             max_concurrency=max_concurrency,
-            already_active=already_active,
+            slot_id=slot_id,
             now=now,
         )
 

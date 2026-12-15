@@ -12,6 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from crawlutron.service.errors import QuotaRefusal
+from crawlutron.storage.sync_slots import new_slot_id
 
 __all__ = ["CallerConcurrencyTracker"]
 
@@ -31,16 +32,21 @@ class CallerConcurrencyTracker:
         self._in_flight: dict[str, int] = defaultdict(int)
         self._slot_locks: dict[str, asyncio.Lock] = {}
         self._held: dict[str, list[str]] = {}
+        self._discards: set[asyncio.Task[bool]] = set()
         self._coord: CoordinationHandle | None = None
         if coordination_db_path is not None:
             self._coord = CoordinationHandle(coordination_db_path)
+
+    @property
+    def durable(self) -> bool:
+        """True when slots are shared across workers, so the store's write decides."""
+        return self._coord is not None
 
     async def reserve(
         self,
         caller_id: str,
         *,
         max_concurrency: int | None = None,
-        already_active: int = 0,
     ) -> None:
         """Reserve one sync slot; the coordination store enforces the quota."""
         if self._coord is None:
@@ -48,10 +54,46 @@ class CallerConcurrencyTracker:
             return
         if max_concurrency is None:
             raise ValueError("max_concurrency required when using coordination")
-        slot_id = await self._coord.areserve(caller_id, max_concurrency, already_active)
-        if slot_id is None:
-            raise QuotaRefusal(limit=max_concurrency, requested=already_active)
+        slot_id = self._coord.new_slot_id(caller_id)
+        coord = self._coord
+        # Held before the durable write, so a cancellation can still name its row (#1964).
         self._held.setdefault(caller_id, []).append(slot_id)
+        try:
+            await coord.areserve(caller_id, max_concurrency, slot_id)
+        except QuotaRefusal:
+            # Refused before any row exists: the id is dead weight, drop it.
+            self._forget(caller_id, slot_id)
+            raise
+        except BaseException:
+            # A cancelled reserve may have written its row; the delete needs its own task (an await
+            # here is re-cancelled, #1964) and a strong ref (the loop's set is weak), or the slot strands.
+            discard = asyncio.ensure_future(self._discard(coord, caller_id, slot_id))
+            self._discards.add(discard)
+            discard.add_done_callback(self._discards.discard)
+            raise
+
+    async def _discard(self, coord: CoordinationHandle, caller_id: str, slot_id: str) -> bool:
+        """Delete the row a cut-short reservation may have written, by its own id.
+
+        True once the row is gone; False keeps the id held so a later release retries it.
+        """
+        try:
+            await coord.arelease(caller_id, slot_id)
+        except BaseException:
+            # The durable row may still exist: the held id is the retry handle.
+            return False
+        self._forget(caller_id, slot_id)
+        return True
+
+    def _forget(self, caller_id: str, slot_id: str) -> None:
+        """Drop a slot id this process no longer holds, and its emptied list (#2115)."""
+        held = self._held.get(caller_id)
+        if held is None:
+            return
+        if slot_id in held:
+            held.remove(slot_id)
+        if not held and self._held.get(caller_id) is held:
+            del self._held[caller_id]
 
     async def release(self, caller_id: str) -> None:
         """Release one sync slot for ``caller_id``."""
@@ -122,9 +164,13 @@ class CoordinationHandle:
 
         self._store = CoordinationSyncSlotsStore(db_path)
 
-    async def areserve(self, caller_id: str, max_concurrency: int, already_active: int) -> str | None:
-        """Reserve one slot at the current time; ``None`` refuses."""
-        return await self._store.areserve(caller_id, max_concurrency, already_active, time.time())
+    async def areserve(self, caller_id: str, max_concurrency: int, slot_id: str) -> str:
+        """Reserve one slot at the current time; raises ``QuotaRefusal`` when full."""
+        return await self._store.areserve(caller_id, max_concurrency, slot_id, time.time())
+
+    def new_slot_id(self, caller_id: str) -> str:
+        """Mint the id this process will hold across the durable write."""
+        return new_slot_id(caller_id)
 
     async def arelease(self, caller_id: str, slot_id: str) -> None:
         """Release one reserved slot."""

@@ -1,7 +1,7 @@
 """The sync-slot rows: one caller's durable in-flight crawls, shared by every worker.
 
-The job store and the standalone coordination store run this SQL over one table, so a
-row-backed admit can count slots inside the transaction that inserts the async job row.
+Both admit doors decide through ``quota_terms``, so a slot insert and a row insert count the
+same sum inside one write transaction (#2258).
 """
 
 from __future__ import annotations
@@ -11,48 +11,20 @@ import threading
 import time
 
 from crawlutron.models.quota_count import validated_quota
+from crawlutron.storage import quota_terms
 from crawlutron.storage.ids import new_sync_slot_id
-from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
+from crawlutron.storage.safe_db import txn_write
 
-__all__ = [
-    "STALENESS_SECONDS",
-    "count_active",
-    "delete_stale",
-    "held_in_write",
-    "purge_stale",
-    "release",
-    "reserve",
-]
+__all__ = ["count_active", "new_slot_id", "purge_stale", "release", "reserve"]
 
-#: Staleness bound in seconds: a slot older than this is assumed abandoned.
-#: Trade-off: a sync crawl running past the bound can be over-admitted once.
-STALENESS_SECONDS = 300.0
+_INSERT_SQL = (
+    "INSERT OR IGNORE INTO coordination_sync_slots (caller_id, slot_id, reserved_at) VALUES (?, ?, ?)"
+)
 
 
-_HELD_SQL = "SELECT COUNT(*) FROM coordination_sync_slots WHERE caller_id = ? AND reserved_at > ?"
-_PURGE_SQL = "DELETE FROM coordination_sync_slots WHERE reserved_at <= ?"
-
-
-def _count(row: tuple[int] | None) -> int:
-    """One COUNT(*) row as an int; an absent row is zero."""
-    return 0 if row is None else int(row[0])
-
-
-def held_in_write(conn: sqlite3.Connection, caller_id: str, stamp: float) -> int:
-    """Slots ``caller_id`` holds inside the staleness window, under its write transaction.
-
-    The caller owns the connection's lock and transaction: this read is one term of an
-    admit decision, never a standalone check preceding a separate write.
-    """
-    with in_txn(conn):
-        row = conn.execute(_HELD_SQL, (caller_id, stamp - STALENESS_SECONDS)).fetchone()
-        return _count(row)
-
-
-def delete_stale(conn: sqlite3.Connection, cutoff: float) -> None:
-    """Delete every slot older than ``cutoff`` under the caller's open transaction."""
-    with in_txn(conn):
-        conn.execute(_PURGE_SQL, (cutoff,))
+def new_slot_id(caller_id: str) -> str:
+    """Mint a slot id before the durable write, so a cancellation can still name it."""
+    return f"{caller_id}:{new_sync_slot_id()}"
 
 
 def reserve(
@@ -61,28 +33,23 @@ def reserve(
     caller_id: str,
     *,
     max_concurrency: int,
-    already_active: int = 0,
+    slot_id: str | None = None,
     now: float | None = None,
-) -> str | None:
-    """Reserve one slot atomically; ``None`` refuses an over-quota admit.
+) -> str:
+    """Reserve one slot atomically; raises ``QuotaRefusal`` when the bound is already full.
 
-    Count, purge and insert share one ``BEGIN IMMEDIATE``, so SQLite's write lock is
-    the cross-process admit mutex.
+    Count, purge and insert share one ``BEGIN IMMEDIATE``. A caller-minted id makes the
+    insert idempotent, so a retried reservation reuses its slot (#1964).
     """
     bound = validated_quota(max_concurrency)
     if bound == 0:
         return ""
     stamp = time.time() if now is None else now
-    slot_id = f"{caller_id}:{new_sync_slot_id()}"
+    reserved = slot_id if slot_id is not None else new_slot_id(caller_id)
     with lock, txn_write(conn, owner="sync_slots.reserve"):
-        delete_stale(conn, stamp - STALENESS_SECONDS)
-        if already_active + held_in_write(conn, caller_id, stamp) >= bound:
-            return None
-        conn.execute(
-            "INSERT INTO coordination_sync_slots (caller_id, slot_id, reserved_at) VALUES (?, ?, ?)",
-            (caller_id, slot_id, stamp),
-        )
-        return slot_id
+        quota_terms.require_capacity(conn, caller_id, bound, stamp)
+        conn.execute(_INSERT_SQL, (caller_id, reserved, stamp))
+    return reserved
 
 
 def release(conn: sqlite3.Connection, lock: threading.RLock, caller_id: str, slot_id: str) -> None:
@@ -104,12 +71,11 @@ def count_active(
 ) -> int:
     """Non-stale reserved slots for ``caller_id`` at ``now``."""
     stamp = time.time() if now is None else now
-    with lock, txn_read(conn, owner="sync_slots.count_active"):
-        row = conn.execute(_HELD_SQL, (caller_id, stamp - STALENESS_SECONDS)).fetchone()
-        return _count(row)
+    with lock:
+        return quota_terms.counted_slots(conn, caller_id, stamp)
 
 
 def purge_stale(conn: sqlite3.Connection, lock: threading.RLock, cutoff: float) -> int:
     """Delete slots older than ``cutoff``; return the count deleted."""
     with lock, txn_write(conn, owner="sync_slots.purge_stale"):
-        return conn.execute(_PURGE_SQL, (cutoff,)).rowcount
+        return quota_terms.purge_stale(conn, cutoff)

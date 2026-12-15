@@ -550,6 +550,7 @@ graph LR
     service_caller_auth --> transport_request_profile
     service_caller_concurrency --> service_errors
     service_caller_concurrency --> storage_coordination_sync_slots
+    service_caller_concurrency --> storage_sync_slots
     service_crawl_endpoint_cores --> delta
     service_crawl_endpoint_cores --> models_crawl_pending
     service_crawl_endpoint_cores --> models_crawl_request
@@ -880,10 +881,7 @@ graph LR
     storage_job_store_accumulators --> storage_sqlite_store
     storage_job_store_accumulators --> host_policy
     storage_job_store_admission --> models_quota_count
-    storage_job_store_admission --> service_errors
-    storage_job_store_admission --> storage_job_store_collections
-    storage_job_store_admission --> storage_safe_db
-    storage_job_store_admission --> storage_sync_slots
+    storage_job_store_admission --> storage_quota_terms
     storage_job_store_append --> safety_json_safe
     storage_job_store_append --> storage_safe_db
     storage_job_store_collections --> admission_policy
@@ -973,6 +971,9 @@ graph LR
     storage_migrations_runner --> storage_migrations_manifest
     storage_migrations_runner --> storage_sqlite_store
     storage_migrations_runner --> yoyo
+    storage_quota_terms --> service_errors
+    storage_quota_terms --> storage_job_store_collections
+    storage_quota_terms --> storage_safe_db
     storage_read_door_registry --> runtime_process_state
     storage_result_store --> models_crawl_result
     storage_result_store --> models_json_value
@@ -987,6 +988,7 @@ graph LR
     storage_sqlite_store --> runtime_process_state
     storage_sync_slots --> models_quota_count
     storage_sync_slots --> storage_ids
+    storage_sync_slots --> storage_quota_terms
     storage_sync_slots --> storage_safe_db
     storage_url_admission_memo --> runtime_process_state
     storage_url_admission_memo --> host_policy

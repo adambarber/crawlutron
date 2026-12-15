@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -45,15 +47,19 @@ async def test_release_allows_spare_reserve(tmp_path: Path) -> None:
 
 
 async def test_stale_slot_does_not_strand_forever(tmp_path: Path) -> None:
-    """A slot reserved long ago by a dead worker stops counting after the bound."""
+    """A slot reserved long ago by a dead worker stops counting after the bound — and is deleted."""
     db = tmp_path / "crawler.db"
     dead = CoordinationSyncSlotsStore(db)
-    assert await dead.areserve("ws-tenant", 1, 0, now=1.0) is not None
+    assert await dead.areserve("ws-tenant", 1, "dead-worker-slot", now=1.0) is not None
     dead.close()
     live = _tracker(db)
     await live.reserve("ws-tenant", max_concurrency=1)
     await live.release("ws-tenant")
     live.close()
+    # The deciding transaction deletes the stale row: dropping the purge leaves it here.
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        remaining = conn.execute("SELECT COUNT(*) FROM coordination_sync_slots").fetchone()
+    assert remaining == (0,), f"the stale slot row survived the admit: {remaining}"
 
 
 async def test_max_concurrency_zero_unbounded(tmp_path: Path) -> None:
