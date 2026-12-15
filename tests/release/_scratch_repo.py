@@ -60,6 +60,16 @@ def commit(root: Path, message: str) -> None:
     _git(root, "commit", "-qm", message)
 
 
+def head_commit(root: Path) -> str:
+    """The full commit id at ``root``'s HEAD."""
+    return _git(root, "rev-parse", "HEAD").stdout.decode().strip()
+
+
+def tags_pointing_at(root: Path, target: str) -> list[str]:
+    """The tag names git itself reports at ``target``."""
+    return _git(root, "tag", "--points-at", target).stdout.decode().split()
+
+
 def tag(root: Path, name: str) -> None:
     """Create ``name`` at ``root``'s HEAD."""
     _git(root, "tag", name)

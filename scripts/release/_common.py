@@ -172,17 +172,25 @@ def roster(root: Path = REPO_ROOT) -> list[dict[str, str]]:
     return entries
 
 
-def _tags_at_head(root: Path = REPO_ROOT) -> frozenset[str]:
-    """Tags pointing at ``root``'s HEAD through the hermetic git door."""
-    listing = run_git("tag", "--points-at", "HEAD", root=root)
+def _tags_at(root: Path = REPO_ROOT, target: str = "HEAD") -> frozenset[str]:
+    """Tags pointing at ``target`` (a commit id or HEAD) through the hermetic git door."""
+    listing = run_git("tag", "--points-at", target, root=root)
     if listing is None:
-        raise RuntimeError("could not read the tags at HEAD")
+        raise RuntimeError(f"could not read the tags at {target}")
     return frozenset(listing.decode().split())
 
 
-def released(root: Path = REPO_ROOT, tag: str | None = None) -> list[dict[str, str]]:
-    """Roster entries whose ``<name>-v<version>`` tag is released."""
-    tags = frozenset({tag}) if tag else _tags_at_head(root)
+def commit_at(head_sha: str, root: Path) -> str:
+    """Resolve ``head_sha`` to a commit in ``root``; a name that is not one is refused."""
+    resolved = run_git("rev-parse", "--verify", "--quiet", f"{head_sha}^{{commit}}", root=root)
+    if not resolved:
+        raise RuntimeError(f"HEAD_SHA {head_sha!r} names no commit in this checkout")
+    return resolved.decode().strip()
+
+
+def released(root: Path = REPO_ROOT, tag: str | None = None, at: str = "HEAD") -> list[dict[str, str]]:
+    """Roster entries whose ``<name>-v<version>`` tag is released at ``at``."""
+    tags = frozenset({tag}) if tag else _tags_at(root, at)
     entries = roster(root)
     return [entry for entry in entries if f"{entry['name']}-v{entry['version']}" in tags]
 

@@ -16,7 +16,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.release._common import _run, released
+from scripts.release._common import _run, commit_at, released
 from utils.paths import REPO_ROOT, member_import_names
 
 EXIT_OK = 0  # every published package resolved, installed and imported
@@ -188,11 +188,11 @@ def owning_run(tag: str, runs: tuple[Run, ...]) -> Run | None:
     return max(matching, key=_newest_first) if matching else None
 
 
-def released_packages(root: Path = REPO_ROOT) -> tuple[Package, ...]:
-    """The roster entries tagged at this checkout, components first and umbrella last."""
-    entries = released(root)
+def released_packages(root: Path = REPO_ROOT, *, at: str = "HEAD") -> tuple[Package, ...]:
+    """The roster entries tagged at ``at`` (a commit id or HEAD), components first, umbrella last."""
+    entries = released(root, at=at)
     if not entries:
-        raise Refusal(f"no roster tag points at this commit under {root}")
+        raise Refusal(f"no roster tag points at {at} under {root}")
     ordered = sorted(entries, key=lambda entry: entry["path"] == ".")
     return tuple(
         {"name": entry["name"], "version": entry["version"], "tag": entry["tag"]} for entry in ordered
@@ -419,7 +419,7 @@ def broken_imports(python: str, names: tuple[str, ...]) -> tuple[str, ...]:
 def verdict(root: Path = REPO_ROOT) -> Verdict:
     """Wait for every sibling leg, then gate on presence, one install, then every import."""
     head_sha = _environment("HEAD_SHA")
-    packages = released_packages(root)
+    packages = released_packages(root, at=commit_at(head_sha, root))
     runs, early = wait_for_legs(head_sha, parse_runs(_fetch_runs(head_sha)))
     if early is not None:
         return early

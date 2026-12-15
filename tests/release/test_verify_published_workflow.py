@@ -26,15 +26,24 @@ def test_the_workflow_fires_only_on_the_release_run_and_holds_read_scopes() -> N
     assert mapping(job["permissions"], "job permissions") == {"contents": "read", "actions": "read"}
 
 
-def test_the_checkout_is_the_released_commit_with_its_tags_and_no_credentials() -> None:
-    """A stale ref verifies another commit's roster; a kept credential outlives the job."""
-    checkout = runner_steps(jobs(VERIFY)["verify"])[0]
+def test_the_checkout_is_the_default_branch_with_full_history_tags_and_no_credentials() -> None:
+    """The event SHA is never checked out; full history and tags let the verifier read its tags."""
+    steps = runner_steps(jobs(VERIFY)["verify"])
+    checkout = steps[0]
     assert str(checkout["uses"]).startswith("actions/checkout@")
     with_ = mapping(checkout["with"], "checkout inputs")
-    assert with_["ref"] == "${{ github.event.workflow_run.head_sha }}"
-    assert with_["fetch-depth"] == 1
+    assert "ref" not in with_
+    assert with_["fetch-depth"] == 0
     assert with_["fetch-tags"] is True
     assert with_["persist-credentials"] is False
+    run = steps[2]
+    assert mapping(run["env"], "run env")["HEAD_SHA"] == "${{ github.event.workflow_run.head_sha }}"
+
+
+def test_the_job_refuses_a_run_whose_head_repository_is_not_this_repository() -> None:
+    """Defence in depth: a fork's workflow_run record never reaches the verify job."""
+    job = jobs(VERIFY)["verify"]
+    assert job["if"] == "${{ github.event.workflow_run.head_repository.full_name == github.repository }}"
 
 
 def test_the_job_runs_the_verifier_script_and_nothing_else() -> None:
@@ -92,3 +101,5 @@ def test_the_zizmor_justification_states_provenance_and_not_absence() -> None:
     assert "scripts/release/verify_published.py" in policy
     assert "head SHA" in policy
     assert "contents and actions read" in policy
+    assert "default branch" in policy
+    assert "git tag --points-at" in policy

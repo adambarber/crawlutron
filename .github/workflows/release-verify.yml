@@ -24,6 +24,7 @@ concurrency:
 jobs:
   verify:
     name: Verify every published package resolves and imports
+    if: ${{ github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-24.04
     # The verifier waits out its siblings (#2301), so the job must outlast LEG_WAIT_MINUTES
     # plus one install and import pass: a shorter timeout would kill a healthy release.
@@ -34,10 +35,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          # The roster resolves tags at HEAD, not history: one commit plus its tags
-          # is exactly what `git tag --points-at HEAD` needs.
-          fetch-depth: 1
+          # Verify the default branch, never the completed run's SHA: an untrusted tree
+          # must never execute the verifier. Full history and tags let the verifier resolve
+          # the released commit's own tags through `git tag --points-at <HEAD_SHA>`.
+          fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

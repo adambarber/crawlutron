@@ -21,13 +21,16 @@ rules:
   dangerous-triggers:
     ignore:
       # release-verify.yml fires on release.yml's completion (#2301): it reads that run's head SHA
-      # and re-reads sibling runs at that same SHA. A fork or a pull request can never reach it,
-      # because release.yml fires only on a v* tag push created by the release App token, or on
-      # an owner's workflow_dispatch. The job runs the repository's own
-      # scripts/release/verify_published.py from that head SHA, under contents and actions read
-      # only: a statement of PROVENANCE, which stays true, never of ABSENCE, which the next
-      # `run:` line falsifies -- so the job's exact three steps are pinned by a row instead.
-      # Enforced by the trigger, scope and three-step rows in
+      # as data and resolves that commit's own roster tags from a checkout of the default branch.
+      # No fork or pull request can reach it: release.yml fires only on a v* tag push created by the
+      # release App token, or on an owner's workflow_dispatch, and the verify job refuses any run whose
+      # head_repository is not this repository. The job runs the repository's own
+      # scripts/release/verify_published.py from the default branch, under contents and actions read
+      # only, never the completed run's tree: a statement of PROVENANCE, which stays true, never of
+      # ABSENCE, which the next `run:` line falsifies -- so the job's exact three steps, its
+      # default-branch checkout with no event ref and its fork guard are pinned by rows instead.
+      # The roster is resolved with `git tag --points-at <HEAD_SHA>`.
+      # Enforced by the trigger, scope, three-step, checkout and fork-guard rows in
       # tests/release/test_verify_published_workflow.py.
       - release-verify.yml
 # Read-only posture is enforced by the default excessive-permissions audit

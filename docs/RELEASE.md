@@ -89,8 +89,10 @@ can ship under a version it does not carry.
 ## What CI does once every release run concludes
 
 `.github/workflows/release-verify.yml` is the only whole-roster check. It fires when a
-`Release` run completes, with read-only scopes, no persisted credential and one `python3`
-step, and then re-reads the `release.yml` runs at the released commit: the umbrella finishes
+`Release` run completes, with read-only scopes, no persisted credential, a checkout of the
+default branch with full history and tags (never the completed run's SHA) and one `python3`
+step; its roster comes from `git tag --points-at <HEAD_SHA>`, and it re-reads the
+`release.yml` runs at the released commit: the umbrella finishes
 first while its dependencies are still queued behind it, so the verifier waits up to 46
 minutes — one past the 45-minute stall threshold, because a leg created at the instant the
 trigger fired must still reach its own verdict — for them to conclude before it judges

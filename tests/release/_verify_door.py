@@ -9,10 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.release._scratch_repo import commit, stand_up, tag, write
+from tests.release._scratch_repo import commit, head_commit, stand_up, tag, write
 
-#: A syntactically real commit id; built from characters so the tree holds no pin literal.
-HEAD_SHA = "a" * 40
 GITHUB_REPOSITORY = "adambarber/crawlutron"
 RUN_URL = "https://github.com/adambarber/crawlutron/actions/runs/49450857960"
 #: #2301's cli leg sat queued from this instant; 50 minutes later no runner had arrived.
@@ -118,9 +116,15 @@ def traceback_for(module: str) -> str:
     )
 
 
-def arrange(monkeypatch: pytest.MonkeyPatch, module, execute, pauses: list[float] | None = None) -> None:
-    """Point the module at the door, a recording pause and a fixed clock; no row sleeps."""
-    monkeypatch.setenv("HEAD_SHA", HEAD_SHA)
+def arrange(
+    monkeypatch: pytest.MonkeyPatch,
+    module,
+    execute,
+    root: Path,
+    pauses: list[float] | None = None,
+) -> None:
+    """Point the module at the door, a recording pause, a fixed clock and the root's HEAD."""
+    monkeypatch.setenv("HEAD_SHA", head_commit(root))
     monkeypatch.setenv("GITHUB_REPOSITORY", GITHUB_REPOSITORY)
     monkeypatch.setattr(module, "_execute", execute)
     monkeypatch.setattr(module, "_pause", (pauses if pauses is not None else []).append)

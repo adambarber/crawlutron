@@ -38,8 +38,9 @@ def running_jobs() -> dict[int, list[dict[str, str]]]:
 
 def judged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execute) -> tuple[int, tuple[str, ...]]:
     """Arrange one planted reply and read the verdict over that scratch root."""
-    arrange(monkeypatch, module, execute)
-    return module.verdict(workspace(tmp_path))
+    root = workspace(tmp_path)
+    arrange(monkeypatch, module, execute, root)
+    return module.verdict(root)
 
 
 def stamp(minutes_ago: int = 0) -> str:
@@ -72,11 +73,12 @@ def verdict_over_consecutive_minutes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execute, *, reads: int
 ) -> tuple[int, tuple[str, ...], list[float]]:
     """Read the verdict over a frozen clock that ticks one minute per roster read."""
+    root = workspace(tmp_path)
     pauses: list[float] = []
-    arrange(monkeypatch, module, execute, pauses)
+    arrange(monkeypatch, module, execute, root, pauses)
     minutes = (NOW + timedelta(minutes=minute) for minute in range(reads))
     monkeypatch.setattr(module, "_now", stepped_clock(minutes))
-    code, lines = module.verdict(workspace(tmp_path))
+    code, lines = module.verdict(root)
     return code, lines, pauses
 
 
@@ -84,9 +86,10 @@ def observed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execute
 ) -> tuple[tuple[int, tuple[str, ...]], list[float]]:
     """The verdict beside the pauses it took, so a row proves it waited without ever sleeping."""
+    root = workspace(tmp_path)
     pauses: list[float] = []
-    arrange(monkeypatch, module, execute, pauses)
-    return module.verdict(workspace(tmp_path)), pauses
+    arrange(monkeypatch, module, execute, root, pauses)
+    return module.verdict(root), pauses
 
 
 def absent_specs() -> tuple[str, ...]:
@@ -103,6 +106,6 @@ def absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: object) -> tu
 def main_over(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execute) -> None:
     """Arrange one reply and point ``main`` at a real verdict over the scratch root."""
     root = workspace(tmp_path)
-    arrange(monkeypatch, module, execute)
+    arrange(monkeypatch, module, execute, root)
     real_verdict = module.verdict
     monkeypatch.setattr(module, "verdict", lambda: real_verdict(root))

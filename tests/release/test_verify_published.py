@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from scripts.release import verify_published as module
-from tests.release._scratch_repo import stand_up
+from tests.release._scratch_repo import commit, head_commit, stand_up, tags_pointing_at, write
 from tests.release._verify_door import (
     GITHUB_REPOSITORY,
     NOW,
@@ -140,9 +140,10 @@ def test_the_probe_budget_is_bounded_and_never_waits_for_a_sibling(
             return result(1 if len(attempts) == 1 else 0)
         return execute(command)
 
-    arrange(monkeypatch, module, flaky)
+    root = workspace(tmp_path)
+    arrange(monkeypatch, module, flaky, root)
 
-    assert module.verdict(workspace(tmp_path))[0] == module.EXIT_OK
+    assert module.verdict(root)[0] == module.EXIT_OK
     assert len(attempts) == 2
 
 
@@ -154,7 +155,7 @@ def test_the_five_failure_classes_never_share_a_code_or_a_word(
 
     def one(reply, **kwargs) -> tuple[int, tuple[str, ...]]:
         execute, _ = door(reply, **kwargs)
-        arrange(monkeypatch, module, execute)
+        arrange(monkeypatch, module, execute, root)
         return module.verdict(root)
 
     verdicts = (
@@ -220,12 +221,13 @@ def test_an_unreadable_action_list_refuses_rather_than_calling_packages_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: subprocess.CompletedProcess[str]
 ) -> None:
     """No roster state means no verdict; exit 2 names the cause instead of blaming an index."""
-    monkeypatch.setenv("HEAD_SHA", "a" * 40)
+    root = workspace(tmp_path)
+    monkeypatch.setenv("HEAD_SHA", head_commit(root))
     monkeypatch.setenv("GITHUB_REPOSITORY", GITHUB_REPOSITORY)
     monkeypatch.setattr(module, "_execute", lambda command: reply)
 
     with pytest.raises(module.Refusal):
-        module.verdict(workspace(tmp_path))
+        module.verdict(root)
 
 
 def test_the_roster_comes_from_the_tags_never_a_hand_list(tmp_path: Path) -> None:
@@ -240,6 +242,53 @@ def test_a_commit_with_no_roster_tag_refuses(tmp_path: Path) -> None:
     """An untagged commit has nothing to verify; it is refused, not reported green."""
     with pytest.raises(module.Refusal, match="no roster tag"):
         module.released_packages(stand_up(tmp_path / "untagged"))
+
+
+def test_the_roster_resolves_at_the_head_sha_even_when_it_is_not_head(tmp_path: Path) -> None:
+    """The checkout is the default branch; a released older commit's tags still name its roster."""
+    root = workspace(tmp_path)
+    released_commit = head_commit(root)
+    write(root / "later.txt", "later\n")
+    commit(root, "later commit")
+    assert head_commit(root) != released_commit
+    assert [entry["tag"] for entry in module.released_packages(root, at=released_commit)] == [
+        "one-v2.0.0",
+        "crawlutron-v1.0.0",
+    ]
+    with pytest.raises(module.Refusal, match="no roster tag"):
+        module.released_packages(root)
+    with pytest.raises(module.Refusal, match="no roster tag"):
+        module.released_packages(root, at=head_commit(root))
+
+
+def test_the_commit_form_and_head_form_resolve_the_identical_tag_roster(tmp_path: Path) -> None:
+    """Parity proof: ``git tag --points-at <sha>`` and ``--points-at HEAD`` agree on one commit."""
+    root = workspace(tmp_path)
+    commit_sha = head_commit(root)
+    assert [entry["tag"] for entry in module.released_packages(root, at=commit_sha)] == [
+        entry["tag"] for entry in module.released_packages(root)
+    ]
+    assert sorted(tags_pointing_at(root, commit_sha)) == sorted(tags_pointing_at(root, "HEAD"))
+    assert set(tags_pointing_at(root, "HEAD")) == {"crawlutron-v1.0.0", "one-v2.0.0"}
+
+
+def test_a_head_sha_that_is_not_a_commit_refuses_by_name_before_any_action_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A bogus HEAD_SHA must not read as an empty roster or reach the Actions API."""
+    root = workspace(tmp_path)
+    execute, commands = door(concluded())
+    monkeypatch.setenv("HEAD_SHA", "0" * 40)
+    monkeypatch.setenv("GITHUB_REPOSITORY", GITHUB_REPOSITORY)
+    monkeypatch.setattr(module, "_execute", execute)
+
+    with pytest.raises(module.Refusal, match="HEAD_SHA"):
+        module.verdict(root)
+    assert commands == []
+    real_verdict = module.verdict
+    monkeypatch.setattr(module, "verdict", lambda: real_verdict(root))
+    assert module.main() == module.EXIT_USAGE
+    assert capsys.readouterr().err.startswith(f"{module.REFUSED_MARKER}: HEAD_SHA")
 
 
 def test_an_empty_member_roster_refuses_at_the_boundary_instead_of_a_traceback(
