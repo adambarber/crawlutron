@@ -18,5 +18,12 @@ rules:
       # password). Retained until an online zizmor run proves it redundant.
       - ci.yml
       - release.yml
+  dangerous-triggers:
+    ignore:
+      # release-verify.yml fires on release.yml's completion (#2301): it checks out
+      # that run's own head SHA, never a fork's commit, and the job holds contents
+      # and actions read only, so no untrusted code reaches a privileged step.
+      # Enforced by the trigger and scope rows in tests/release/test_verify_published_workflow.py.
+      - release-verify.yml
 # Read-only posture is enforced by the default excessive-permissions audit
 # and tests/test_release_contract.py; no posture override exists in zizmor.

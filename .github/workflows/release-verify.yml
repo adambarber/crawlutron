@@ -1,0 +1,49 @@
+name: release-verify
+
+# #2301: every package one release published is installed and imported here, once every
+# release.yml run at that commit has concluded. The umbrella's own run cannot judge the
+# roster: its dependencies publish in sibling runs queued behind it.
+#
+# Each verdict is its own exit code and its own word, so "the roster never published X"
+# (missing-from-index, 3) stays apart from "the index is slow" (propagation, 8), from
+# "a leg never got a runner" (stalled, 7) and from "the wheel imports badly" (5).
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-verify-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify every published package resolves and imports
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          # The roster resolves tags at HEAD, not history: one commit plus its tags
+          # is exactly what `git tag --points-at HEAD` needs.
+          fetch-depth: 1
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install every published package from the index and import it
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release.verify_published

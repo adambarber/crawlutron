@@ -1,0 +1,55 @@
+"""The post-release verifier's workflow contract: trigger, scopes, ownership, audit."""
+
+from __future__ import annotations
+
+from scripts.walk_primitives import read_file_text
+from tests._workflow_documents import jobs, mapping, runner_steps, triggers, workflow_document
+from tests.chokepoint_paths import REPO_ROOT
+
+WORKFLOWS = REPO_ROOT / ".github/workflows"
+RELEASE = workflow_document(WORKFLOWS / "release.yml")
+VERIFY = workflow_document(WORKFLOWS / "release-verify.yml")
+
+
+def test_the_workflow_fires_only_on_the_release_run_and_holds_read_scopes() -> None:
+    """A fork trigger or a write scope here would let untrusted code verify a roster."""
+    on = mapping(triggers(VERIFY), "the verify trigger")
+    assert set(on) == {"workflow_run"}
+    workflow_run = mapping(on["workflow_run"], "workflow_run")
+    assert workflow_run["types"] == ["completed"]
+    assert workflow_run["workflows"] == [RELEASE["name"]]
+    assert triggers(RELEASE).keys() == {"push", "workflow_dispatch"}
+
+    assert mapping(VERIFY["permissions"], "permissions") == {"contents": "read", "actions": "read"}
+    job = jobs(VERIFY)["verify"]
+    assert mapping(job["permissions"], "job permissions") == {"contents": "read", "actions": "read"}
+
+
+def test_the_checkout_is_the_released_commit_with_its_tags_and_no_credentials() -> None:
+    """A stale ref verifies another commit's roster; a kept credential outlives the job."""
+    checkout = runner_steps(jobs(VERIFY)["verify"])[0]
+    assert str(checkout["uses"]).startswith("actions/checkout@")
+    with_ = mapping(checkout["with"], "checkout inputs")
+    assert with_["ref"] == "${{ github.event.workflow_run.head_sha }}"
+    assert with_["fetch-depth"] == 1
+    assert with_["fetch-tags"] is True
+    assert with_["persist-credentials"] is False
+
+
+def test_the_job_runs_the_verifier_script_and_nothing_else() -> None:
+    """The logic lives in the script, so the workflow stays a thin door."""
+    steps = runner_steps(jobs(VERIFY)["verify"])
+    runs = [str(step.get("run", "")) for step in steps if step.get("run")]
+    assert runs == ["python3 -m scripts.release.verify_published"]
+    forbidden = ("twine", "pypi-publish", "gh release create", "uv publish", "docker push")
+    assert not any(word in run for run in runs for word in forbidden)
+
+
+def test_the_workflow_and_the_script_are_owned_and_zizmor_covers_the_trigger() -> None:
+    """A new workflow with no CODEOWNERS entry or no audit posture is an ownerless surface."""
+    codeowners = read_file_text(REPO_ROOT / ".github/CODEOWNERS")
+    assert ".github/workflows/release-verify.yml @adambarber" in codeowners
+    assert "scripts/release/verify_published.py @adambarber" in codeowners
+    policy = read_file_text(REPO_ROOT / ".github/zizmor.yml")
+    assert "dangerous-triggers:" in policy
+    assert "- release-verify.yml" in policy

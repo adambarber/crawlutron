@@ -20,6 +20,7 @@
 .github/workflows/rehearsal.yml @adambarber
 .github/workflows/released.yml @adambarber
 .github/workflows/release.yml @adambarber
+.github/workflows/release-verify.yml @adambarber
 .github/workflows/release-backfill.yml @adambarber
 .github/workflows/release-please.yml @adambarber
 .github/workflows/ci.yml @adambarber
@@ -43,6 +44,7 @@ scripts/release/attestation_bundle.py @adambarber
 scripts/release/image_smoke.py @adambarber
 scripts/release/publication_predicate.py @adambarber
 scripts/release/sign_image_digests.py @adambarber
+scripts/release/verify_published.py @adambarber
 .github/attestation/ @adambarber
 docs/RELEASE.md @adambarber
 # The image definition the release script resolves: the app's own Dockerfile sits on the
