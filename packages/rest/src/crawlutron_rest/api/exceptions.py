@@ -6,6 +6,7 @@ Extracted from ``crawlutron/main.py`` so the FastAPI app factory stays thin.
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import cast
 
 from fastapi import HTTPException, Request
@@ -41,6 +42,12 @@ _INTERNAL_ERROR_MESSAGE = "Unhandled exception in request handling"
 #: declared code, not http_<status>, so details carries the numeric status.
 MALFORMED_DETAIL_CODE = "malformed_error_detail"
 
+# The request the current handler is answering, as (redacted path, method): set
+# around the funnel call so the warning can name its subject without a signature change.
+_request_context: ContextVar[tuple[str, str] | None] = ContextVar(
+    "crawlutron_rest_malformed_detail_request", default=None
+)
+
 
 def _internal_error_response() -> JSONResponse:
     """The one last-resort 500: the internal-error envelope plus the static headers.
@@ -63,10 +70,11 @@ def error_envelope_from_detail(detail: object, status_code: int) -> ErrorEnvelop
     """
     if isinstance(detail, dict) and "code" in detail and "message" in detail:
         return error_envelope(str(detail["code"]), str(detail["message"]), detail.get("details"))
-    logger.warning(
-        "non_envelope_http_exception",
-        extra={"status_code": status_code, "detail_type": type(detail).__name__},
-    )
+    fields: dict[str, object] = {"status_code": status_code, "detail_type": type(detail).__name__}
+    context = _request_context.get()
+    if context is not None:
+        fields["path"], fields["method"] = context
+    logger.warning("non_envelope_http_exception", extra=fields)
     return error_envelope(MALFORMED_DETAIL_CODE, "Request failed", {"status_code": status_code})
 
 
@@ -121,13 +129,20 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
         return _internal_error_response()
     detail = getattr(exc, "detail", None)
     headers = getattr(exc, "headers", None)
-    content = error_envelope_from_detail(detail, exc.status_code)
     if exc.status_code == 404 and not (isinstance(detail, dict) and "code" in detail):
+        # The route miss (#2320): decided before laundering, so an expected unknown
+        # path never reaches the malformed-detail warning.
         from crawlutron.discovery.links import DISCOVERY_LINKS
 
-        # The anonymous throttle meters this path at the request stage; this
-        # branch only shapes the refusal surface.
         content = error_envelope("not_found", "Request path not found", dict(DISCOVERY_LINKS))
+    else:
+        # The warning's subject: redacted at the set site, so the record names the
+        # request without carrying its secrets.
+        token = _request_context.set((redact_urls_in_text(str(request.url.path)), request.method))
+        try:
+            content = error_envelope_from_detail(detail, exc.status_code)
+        finally:
+            _request_context.reset(token)
     return JSONResponse(status_code=exc.status_code, content=content, headers=headers)
 
 

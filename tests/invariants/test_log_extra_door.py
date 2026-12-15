@@ -113,7 +113,6 @@ EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
         "enum member",
     ),
     ("packages/core/src/crawlutron/transport/classification.py", "strategy", "strategy", "enum member"),
-    ("packages/rest/src/crawlutron_rest/api/exceptions.py", "status_code", "status_code", "int status"),
     ("packages/rest/src/crawlutron_rest/main.py", "TRACEBACK", "rendered", "already redact_traceback output"),
     ("packages/safe-url/src/safe_url/host_policy.py", "env_name", "env_name", "operator environment text"),
     ("packages/safe-url/src/safe_url/host_policy.py", "env_name", "env_name", "operator environment text"),

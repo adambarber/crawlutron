@@ -21,7 +21,9 @@ def _bare_request() -> Request:
     reads its request, so tests once used a ``SimpleNamespace`` -- a stand-in for a
     type the handler is registered to receive; a real one keeps that shape on the path.
     """
-    return Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})
+    from tests._error_requests import request_for
+
+    return request_for("/", "GET")
 
 
 class TestErrorEnvelope:
