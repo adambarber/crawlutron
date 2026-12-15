@@ -11,7 +11,13 @@ from starlette.responses import Response
 
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
-from tests._asgi_request import drain, draining_app, make_request, stalled_receive
+from tests._asgi_request import (
+    assert_body_deadline,
+    drain,
+    draining_app,
+    make_request,
+    stalled_receive,
+)
 from tests._clocks import Timeline
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -95,9 +101,7 @@ async def test_undeclared_dribbler_meets_the_aggregate_budget(monkeypatch):
 
     response = await _run_undeclared(receive, draining_app(), clock=timeline)
 
-    assert response.status_code == 413, response.status_code
-    envelope = json.loads(bytes(response.body))
-    assert envelope["code"] == "request_body_deadline", envelope
+    assert_body_deadline(response)
     assert delivered == 1, "the aggregate fired before the dribbler completed"
 
 
@@ -122,9 +126,7 @@ async def test_undeclared_read_past_the_total_is_reclassified_from_the_wait(monk
 
     response = await _run_undeclared(receive, call_next, clock=timeline)
 
-    assert response.status_code == 413, response.status_code
-    envelope = json.loads(bytes(response.body))
-    assert envelope["code"] == "request_body_deadline", envelope
+    assert_body_deadline(response)
     assert delivered == 0, "the expired budget must refuse before the read"
 
 
@@ -150,9 +152,7 @@ async def test_app_time_counts_toward_the_aggregate_contract(monkeypatch):
 
     response = await _run_undeclared(receive, slow_app, clock=timeline)
 
-    assert response.status_code == 413, response.status_code
-    envelope = json.loads(bytes(response.body))
-    assert envelope["code"] == "request_body_deadline", envelope
+    assert_body_deadline(response)
     assert delivered == 0, "the aggregate must fire before the continuing body is read"
 
 

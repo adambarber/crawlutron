@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import time
 
 import pytest
@@ -10,7 +9,7 @@ from starlette.responses import Response
 
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
-from tests._asgi_request import make_request, pass_through
+from tests._asgi_request import assert_body_deadline, make_request, pass_through
 from tests._clocks import Timeline
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -54,9 +53,7 @@ async def test_one_total_bounds_the_collect_and_capped_arms_together(monkeypatch
 
     response = await limit_request_body(request, call_next, max_bytes=MAX_BYTES, clock=timeline)
 
-    assert response.status_code == 413, response.status_code
-    envelope = json.loads(bytes(response.body))
-    assert envelope["code"] == "request_body_deadline", envelope
+    assert_body_deadline(response)
 
 
 @pytest.mark.parametrize("declared", [WINDOW + 1, 4], ids=["post-declaration-stream", "post-replay"])
@@ -90,9 +87,7 @@ async def test_a_post_declaration_read_shares_the_request_total(monkeypatch, dec
 
     response = await limit_request_body(request, call_next, max_bytes=MAX_BYTES, clock=timeline)
 
-    assert response.status_code == 413, response.status_code
-    envelope = json.loads(bytes(response.body))
-    assert envelope["code"] == "request_body_deadline", envelope
+    assert_body_deadline(response)
 
 
 async def test_the_conflicting_length_drain_shares_the_request_total(monkeypatch):

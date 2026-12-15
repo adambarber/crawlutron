@@ -10,7 +10,13 @@ from starlette.responses import Response
 
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
-from tests._asgi_request import drain, draining_app, make_request, stalled_receive
+from tests._asgi_request import (
+    assert_body_deadline,
+    drain,
+    draining_app,
+    make_request,
+    stalled_receive,
+)
 from tests._clocks import HANG_GUARD_SECONDS, Timeline
 
 DECLARED = 64 * 1024
@@ -153,9 +159,7 @@ async def test_a_dribbling_buffered_client_is_refused_by_the_total_budget(monkey
 
     response = await limit_request_body(request, draining_app(), max_bytes=MAX_BYTES, clock=timeline)
 
-    assert response.status_code == 413, response.status_code
-    envelope = json.loads(bytes(response.body))
-    assert envelope["code"] == "request_body_deadline", envelope
+    assert_body_deadline(response)
     assert delivered < 100, "the aggregate fired before the body completed"
 
 
@@ -179,9 +183,7 @@ async def test_a_pending_read_that_outlives_the_total_is_the_aggregate_refusal(m
         timeout=HANG_GUARD_SECONDS,
     )
 
-    assert response.status_code == 413, response.status_code
-    envelope = json.loads(bytes(response.body))
-    assert envelope["code"] == "request_body_deadline", envelope
+    assert_body_deadline(response)
 
 
 async def _captured_refusal(request, *, clock, reads: int = 1) -> Exception:

@@ -16,7 +16,7 @@ RATCHET_PATH = Path(__file__).with_name("_jscpd_ratchet.json")
 
 #: The most clones the ledger may ever declare: 974 when the blanket ``tests/**`` row was
 #: deleted (#2302). Nothing raises this literal back up; the gate's suite refuses a raise.
-RATCHET_CEILING = 974
+RATCHET_CEILING = 961
 
 
 def _digest(fragment: str) -> str:

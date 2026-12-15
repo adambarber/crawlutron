@@ -2,11 +2,24 @@
 same scope and receive-closure, and the copies drifted (jscpd clone-pairs).
 """
 
+import json
+
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import Message
 
 type _Messages = list[dict[str, object]]
+
+
+def assert_body_deadline(response: Response) -> None:
+    """The 413 envelope every shared-total arm answers: one clamp, one code.
+
+    Seven arrangement sites spelled this triple by hand and drifted into six clone
+    clusters (#2302); the verdict is the middleware's, so it is asserted here once.
+    """
+    assert response.status_code == 413, response.status_code
+    envelope = json.loads(bytes(response.body))
+    assert envelope["code"] == "request_body_deadline", envelope
 
 
 def body_reader_call_next(seen: dict[str, bytes], *, probe: bool = True):
