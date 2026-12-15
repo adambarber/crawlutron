@@ -15,6 +15,7 @@ from safe_url.host_policy import HostPolicy, allow_private_targets
 
 from .job_store_collections import (
     FrontierEntryDict,
+    _entry_priority,
     _finite_priority,
     _frontier_item,
     _FrontierPriorityRefused,
@@ -64,19 +65,25 @@ def _stored_frontier_table_item(row: sqlite3.Row, host_policy: HostPolicy) -> Fr
     from the live queue instead of crashing the save (the results branch's shape).
     """
     try:
-        return _stored_frontier_item(row, host_policy)
+        item = _stored_frontier_item(row, host_policy)
+        _entry_priority(item)
+        return item
     except _FrontierPriorityRefused as exc:
         _logger.warning("job_store_save_corrupt", extra={"error": str(exc)})
         return f"{row['url']!r} depth={row['depth']!r} priority={row['priority']!r}"
 
 
 def _stored_frontier_item(row: sqlite3.Row, host_policy: HostPolicy) -> FrontierEntryDict:
-    """One stored row as the shared item shape.
+    """One stored row as the shared item shape; a refused priority stays raw.
 
-    The URL is re-admitted through the same memoized door the load uses; a
-    refusal keeps the raw text so the load still drops and logs it.
+    The URL is re-admitted through the same memoized door the load uses, while
+    a refused priority reaches ``normalize_frontier``'s per-entry drop arm.
     """
     url = admit_url(row["url"], host_policy, allow_private_targets())
     if url is None:
         return {"url": row["url"], "depth": row["depth"]}
-    return _frontier_item(url, row["depth"], _finite_priority(row["priority"]))
+    try:
+        priority = _finite_priority(row["priority"])
+    except _FrontierPriorityRefused:
+        return {"url": url.raw, "depth": row["depth"], "priority": row["priority"]}
+    return _frontier_item(url, row["depth"], priority)

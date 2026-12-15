@@ -19,6 +19,7 @@ from crawlutron.storage.job_store import CrawlJobState, FrontierEntry
 from crawlutron.storage.job_store_collections import normalize_frontier
 from tests._job_drivers import raw_job_row
 from tests._job_harnesses import loaded_job, seed_frontier
+from tests._job_store_doubles import stored_frontier
 from tests._policy_factories import (
     UNRESTRICTED_HOST_POLICY,
     admit,
@@ -28,6 +29,15 @@ from tests._policy_factories import (
 from tests._policy_factories import job_store as store_on
 
 _ROOT = "https://example.test/root"
+_GOOD = "https://example.test/good"
+_BAD = "https://example.test/bad"
+_MALFORMED_PRIORITIES = [
+    pytest.param("high", id="text"),
+    pytest.param(float("inf"), id="inf"),
+    pytest.param(float("-inf"), id="-inf"),
+    pytest.param(b"high", id="blob"),
+    pytest.param(str(10**400), id="huge"),
+]
 
 
 @pytest.fixture
@@ -213,14 +223,72 @@ def test_a_non_finite_persisted_priority_is_refused_at_the_parse(store, bad, cap
     assert any(record.getMessage() == "job_store_column_corrupt" for record in caplog.records)
 
 
-def test_a_malformed_table_priority_is_refused_not_coerced(store):
-    job = store.create(_ROOT, CrawlPolicy())
+def _two_row_job(store):
+    return _job_with_queue(store, [_GOOD, _BAD], [0.9, 0.4])
+
+
+def _corrupt_table_priority(store, job_id: str, priority: object) -> None:
     with raw_job_row(store) as connection:
         connection.execute(
-            'UPDATE "crawl_job_frontier" SET priority = ? WHERE job_id = ?', ("high", job.job_id)
+            'UPDATE "crawl_job_frontier" SET priority = ? WHERE job_id = ? AND url = ?',
+            (priority, job_id, canonical(_BAD).raw),
         )
 
-    assert store.load(job.job_id) is None
+
+def _entry_corrupt_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage() == "frontier_entry_corrupt"]
+
+
+def _route_reader(store, route: str):
+    return store.load if route == "load" else store.reload_state
+
+
+@pytest.mark.parametrize("bad", _MALFORMED_PRIORITIES)
+@pytest.mark.parametrize("route", ["load", "reload-state"])
+def test_a_malformed_table_priority_drops_one_entry_not_the_job(store, bad, route, caplog):
+    """A corrupt table priority costs one entry, never the whole job or its sibling.
+
+    Killer mutant: validate the priority before ``normalize_frontier``'s refusal
+    arm -- the refusal reaches ``_read_row`` and both routes answer ``None``.
+    """
+    job = _two_row_job(store)
+    _corrupt_table_priority(store, job.job_id, bad)
+    read = _route_reader(store, route)
+
+    with caplog.at_level(logging.WARNING):
+        loaded = read(job.job_id)
+
+    assert loaded is not None, f"{route} answered no row: one corrupt entry lost the job"
+    entries = {entry.url: entry for entry in loaded.frontier}
+    assert set(entries) == {canonical(_GOOD)}, "the corrupt entry survived or took its sibling"
+    assert (entries[canonical(_GOOD)].depth, entries[canonical(_GOOD)].priority) == (1, 0.9)
+    assert _entry_corrupt_warnings(caplog) == ["frontier_entry_corrupt"]
+    assert [entry.raw for entry in loaded.frontier_removed] == [canonical(_BAD).raw]
+
+
+def test_valid_table_priorities_load_every_entry_quietly(store, caplog):
+    """All-valid rows are the quiet branch: nothing is dropped or warned."""
+    job = _two_row_job(store)
+
+    with caplog.at_level(logging.WARNING):
+        loaded = loaded_job(store, job.job_id)
+
+    entries = {entry.url: (entry.depth, entry.priority) for entry in loaded.frontier}
+    assert entries == {canonical(_GOOD): (1, 0.9), canonical(_BAD): (1, 0.4)}
+    assert _entry_corrupt_warnings(caplog) == []
+
+
+def test_the_corrupt_table_row_is_deleted_on_the_next_save(store, caplog):
+    """The dropped entry is queued for deletion, so the next save self-heals the row."""
+    job = _two_row_job(store)
+    _corrupt_table_priority(store, job.job_id, "high")
+    with caplog.at_level(logging.WARNING):
+        loaded = loaded_job(store, job.job_id)
+
+    store.save(loaded)
+
+    assert stored_frontier(store, job.job_id) == [canonical(_GOOD).raw]
+    assert [entry.url.raw for entry in loaded_job(store, job.job_id).frontier] == [canonical(_GOOD).raw]
 
 
 def test_an_absent_persisted_priority_reads_as_zero(store):
