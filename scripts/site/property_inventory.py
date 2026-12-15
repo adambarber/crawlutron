@@ -8,19 +8,20 @@ from __future__ import annotations
 
 import pathlib
 import re
-import sys
 import tomllib
 from collections.abc import Mapping
 from functools import cache
 
 from scripts.generated_document import checker
 from scripts.git_files import tracked_paths
+from scripts.site.entry import run_as_program
 from scripts.walk_primitives import files_on_disk, read_file_text
 from utils.paths import REPO_ROOT
 from utils.site_model import (
     InventoryRefusal,
     Prose,
     Table,
+    escape_cell,
     missing_keys,
     require_text,
     unknown_keys,
@@ -143,8 +144,8 @@ def blocks(root: pathlib.Path = REPO_ROOT) -> tuple[Prose | Table, ...]:
 
 
 def _cell(value: str) -> str:
-    """One table cell, with the pipe that would end the column escaped."""
-    return value.replace("|", "\\|")
+    """One table cell, escaped by the one helper every table on the site uses."""
+    return escape_cell(value)
 
 
 def _table(rows: tuple[dict[str, str], ...]) -> str:
@@ -160,8 +161,7 @@ def render(root: pathlib.Path = REPO_ROOT) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-main = checker(default=DOC, render=render, refusal=InventoryRefusal, verdict=DRIFT_VERDICT)
+main = checker(default=lambda: DOC, render=render, refusal=InventoryRefusal, verdict=DRIFT_VERDICT)
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+run_as_program(globals())

@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import sys
 
 from scripts.generated_document import checker
+from scripts.site.entry import run_as_program
 from scripts.walk_primitives import files_on_disk, read_file_text
 from utils.paths import REPO_ROOT
-from utils.site_model import HarnessMapRefusal
+from utils.site_model import HarnessMapRefusal, escape_cell
 
 DOCUMENT = "docs/test-harness-map.md"
 DOC = REPO_ROOT / DOCUMENT
@@ -53,7 +53,7 @@ def purpose(path: pathlib.Path) -> str:
         raise HarnessMapRefusal(
             MISSING_DOCSTRING, f"{path.name}: open the module with a one-line docstring saying what it is"
         )
-    return _first_sentence(text).replace("|", "\\|")
+    return escape_cell(_first_sentence(text))
 
 
 def _first_sentence(text: str) -> str:
@@ -106,8 +106,7 @@ def render(root: pathlib.Path = REPO_ROOT) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-main = checker(default=DOC, render=render, refusal=HarnessMapRefusal, verdict=DRIFT_VERDICT)
+main = checker(default=lambda: DOC, render=render, refusal=HarnessMapRefusal, verdict=DRIFT_VERDICT)
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+run_as_program(globals())

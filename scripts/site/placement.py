@@ -7,12 +7,12 @@ the rows; ``--render`` rewrites that line and leaves every hand-written row alon
 from __future__ import annotations
 
 import pathlib
-import sys
 import tomllib
 from collections.abc import Mapping
 
 from scripts.generated_document import compare_or_render
 from scripts.site.declarations import declaration
+from scripts.site.entry import run_as_program
 from scripts.walk_primitives import discovered_files, read_file_text
 from utils.paths import REPO_ROOT
 from utils.site_model import LedgerRefusal
@@ -170,5 +170,4 @@ def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+run_as_program(globals())

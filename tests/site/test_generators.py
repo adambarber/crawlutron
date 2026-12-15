@@ -209,6 +209,11 @@ INVENTORY_REFUSALS = (
     ),
     ("one property numbered twice", (row("A.1"), row("A.1")), property_inventory.DUPLICATE_ID),
     (
+        "a row that omits its rule",
+        (row("A.1").replace('rule = "One rule, stated as a rule."\n', ""),),
+        property_inventory.MISSING_FIELD,
+    ),
+    (
         "an unknown row key",
         (row("A.1").replace('owner = "the service"', 'ownr = "the service"'),),
         property_inventory.UNKNOWN_FIELD,
@@ -255,6 +260,41 @@ def test_a_bare_filename_the_tree_does_not_hold_is_refused(tmp_path: pathlib.Pat
         property_inventory.render(tmp_path)
     assert refused.value.verdict == property_inventory.DEAD_PATH
     assert "test_settings_fail_loud.py" in refused.value.detail
+
+
+def test_an_inventory_table_block_with_no_rows_is_refused(tmp_path: pathlib.Path) -> None:
+    """A table that declares no rows is a missing field, so it is refused instead of drawn empty."""
+    cited(tmp_path)
+    path = tmp_path / property_inventory.MODEL
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('[[block]]\nkind = "table"\n', encoding="utf-8")
+    with pytest.raises(property_inventory.InventoryRefusal) as refused:
+        property_inventory.render(tmp_path)
+    assert refused.value.verdict == property_inventory.MISSING_FIELD
+
+
+def test_the_registry_and_inventory_missing_field_verdicts_are_not_interchangeable() -> None:
+    """Two modules name a missing field; a census that matches by name would greenlight a collision."""
+    from scripts.site import model
+
+    assert property_inventory.MISSING_FIELD is not model.MISSING_FIELD
+    assert property_inventory.MISSING_FIELD != model.MISSING_FIELD
+
+
+def test_a_pipe_in_a_property_cell_is_escaped(tmp_path: pathlib.Path) -> None:
+    """A pipe inside a cell would end the column, so the rendered row carries it escaped."""
+    cited(tmp_path)
+    model(tmp_path, row("A.1").replace('owner = "the service"', 'owner = "the a | b service"'))
+    assert "the a \\| b service" in property_inventory.render(tmp_path)
+
+
+def test_a_pipe_free_cell_renders_byte_identical(tmp_path: pathlib.Path) -> None:
+    """The escape touches only a pipe: an ordinary cell is published exactly as authored."""
+    cited(tmp_path)
+    model(tmp_path, row("A.1"))
+    text = property_inventory.render(tmp_path)
+    assert "| the service |" in text
+    assert "the a \\| b" not in text
 
 
 def test_a_prose_block_is_published_verbatim(tmp_path: pathlib.Path) -> None:

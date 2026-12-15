@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import sys
 from collections.abc import Iterable, Iterator, Mapping
 
 from crawlutron.config import env as config_env
 from scripts.ast_scopes import is_body_owner
-from scripts.generated_doc import run
+from scripts.generated_document import checker
+from scripts.site.entry import run_as_program
 from scripts.walk_primitives import canonical_tree, discovered_files
 from utils.paths import APP_ROOTS, REPO_ROOT
+from utils.site_model import SiteRefusal
 
 #: Where the render lands by default: production imports it, so the walk cannot import tests.
 #: A reader monkeypatches this name, so ``main`` reads it at call time, never at import.
@@ -193,10 +194,7 @@ def render() -> str:
     )
 
 
-def main(argv: list[str], document: pathlib.Path | None = None) -> int:
-    """Rewrite the manifest with ``--render``, or report whether the given path is live."""
-    return run(document or DOC, render, argv, verdict=DRIFT_VERDICT, live="matches the generated reader walk")
+main = checker(default=lambda: DOC, render=render, refusal=SiteRefusal, verdict=DRIFT_VERDICT)
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+run_as_program(globals())

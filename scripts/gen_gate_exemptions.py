@@ -9,8 +9,10 @@ from __future__ import annotations
 import pathlib
 import sys
 
-from scripts.generated_doc import run
+from scripts.generated_document import checker
+from scripts.site.entry import run_as_program
 from utils.paths import REPO_ROOT
+from utils.site_model import SiteRefusal
 
 sys.path.insert(0, str(REPO_ROOT))
 from tests.invariants.test_rule_meta_gate import ADMITTED_NARROWING, _all_rules, _rule_named
@@ -108,12 +110,7 @@ def render() -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(argv: list[str], document: pathlib.Path | None = None) -> int:
-    """Print offenders vs the committed doc, or rewrite it with ``--render``."""
-    return run(
-        document or DOC, render, argv, verdict=DRIFT_VERDICT, live="matches the generated live inventory"
-    )
+main = checker(default=lambda: DOC, render=render, refusal=SiteRefusal, verdict=DRIFT_VERDICT)
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+run_as_program(globals())

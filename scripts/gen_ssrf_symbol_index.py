@@ -9,10 +9,10 @@ from __future__ import annotations
 import ast
 import pathlib
 import re
-import sys
 from functools import cache
 
 from scripts.doc_blocks import bounds_or_problem, fenced_body, replace_fenced_body
+from scripts.site.entry import run_as_program
 from scripts.walk_primitives import discovered_files, read_file_text
 from utils.paths import REPO_ROOT
 
@@ -328,6 +328,9 @@ def main(argv: list[str], document: pathlib.Path | None = None) -> int:
         if dropped:
             print(f"render would drop cited index rows: {sorted(dropped)}")
             return 1
+        if rendered == text:
+            print(f"{path.name} is already live")
+            return 0
         path.write_text(rendered, encoding="utf-8")
         print(f"rewrote {path}")
         return 0
@@ -340,5 +343,4 @@ def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+run_as_program(globals())

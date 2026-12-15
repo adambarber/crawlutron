@@ -39,13 +39,21 @@ def compare_or_render(argv: Sequence[str], *, path: pathlib.Path, generated: str
 
 
 def checker(
-    *, default: pathlib.Path, render: Callable[[], str], refusal: type[SiteRefusal], verdict: str
+    *,
+    default: pathlib.Path | Callable[[], pathlib.Path],
+    render: Callable[[], str],
+    refusal: type[SiteRefusal],
+    verdict: str,
 ) -> DocumentMain:
-    """The ``main`` a generator module exposes: one command line, one page, one pinned verdict."""
+    """The ``main`` a generator module exposes: one command line, one page, one pinned verdict.
+
+    ``default`` may be a callable, and every generator passes ``lambda: DOC``: the tracked
+    path is then resolved per call, so rebinding a module's ``DOC`` is honoured.
+    """
 
     def main(argv: Sequence[str], document: pathlib.Path | None = None) -> int:
         """Compare the committed page with its render, or rewrite it with ``--render``."""
-        path = document or default
+        path = document or (default() if callable(default) else default)
         try:
             generated = render()
         except refusal as refused:

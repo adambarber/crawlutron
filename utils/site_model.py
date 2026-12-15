@@ -100,6 +100,11 @@ def unknown_keys(raw: Mapping[str, object], allowed: Iterable[str]) -> list[str]
     return sorted(set(raw) - set(allowed))
 
 
+def escape_cell(text: str) -> str:
+    """One markdown table cell, with the pipe that would end the column escaped."""
+    return text.replace("|", "\\|")
+
+
 def missing_keys(raw: Mapping[str, object], required: Iterable[str]) -> list[str]:
     """The required keys ``raw`` omits, in declaration order so a message stays readable."""
     return [key for key in required if key not in raw]

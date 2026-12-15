@@ -13,8 +13,10 @@ import sys
 from collections import defaultdict
 from functools import cache
 
-from scripts.generated_document import compare_or_render
+from scripts.generated_document import checker
+from scripts.site.entry import run_as_program
 from utils.paths import REPO_ROOT
+from utils.site_model import SiteRefusal
 
 DOCUMENT = "docs/module-graph.md"
 DOC = REPO_ROOT / DOCUMENT
@@ -266,6 +268,9 @@ def render() -> str:
     return f"{DECLARATION}\n```mermaid\n{mermaid(modules)}\n```\n"
 
 
+_check = checker(default=lambda: DOC, render=render, refusal=SiteRefusal, verdict=DRIFT_VERDICT)
+
+
 def main(argv: list[str] | None = None, document: pathlib.Path | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mermaid", action="store_true", help="emit a mermaid diagram")
@@ -274,7 +279,7 @@ def main(argv: list[str] | None = None, document: pathlib.Path | None = None) ->
     args = parser.parse_args(argv)
 
     if args.render or document is not None:
-        return compare_or_render(argv or [], path=document or DOC, generated=render(), verdict=DRIFT_VERDICT)
+        return _check(["--render"] if args.render else [], document or DOC)
     modules, importers = build_graph()
     if args.mermaid:
         text = mermaid(modules)
@@ -289,5 +294,4 @@ def main(argv: list[str] | None = None, document: pathlib.Path | None = None) ->
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+run_as_program(globals())
