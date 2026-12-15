@@ -1,7 +1,7 @@
 """The one door a generated document's command line goes through: compare, or rewrite it.
 
-Each generator keeps its own pinned verdict string, so a drift report and a crash never read
-alike; the mechanics of the comparison live here once instead of in every generator.
+Drift exits 1 with the generator's pinned verdict, a refusal exits 2 with its verdict,
+and a crash exits 2 naming the exception type — told apart by output, never by exit alone.
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from scripts.walk_primitives import read_file_text
 from utils.site_model import SiteRefusal
 
 MATCH_VERDICT = "matches the generated live inventory"
+REFUSAL_STATUS = 2
+CRASH_STATUS = 2
 
 #: A generator's ``main``: arguments, plus the page to compare or rewrite. Left open on the
 #: argument shape so a caller may pass the path positionally or by keyword, as both doors do.
@@ -46,9 +48,12 @@ def checker(
         path = document or default
         try:
             generated = render()
-        except refusal as error:
-            print(f"{path.name}: {error}")
-            return 2
+        except refusal as refused:
+            print(f"{path.name}: {refused}")
+            return REFUSAL_STATUS
+        except Exception as crash:
+            print(f"{path.name}: {type(crash).__name__}: {crash}")
+            return CRASH_STATUS
         return compare_or_render(argv, path=path, generated=generated, verdict=verdict)
 
     return main

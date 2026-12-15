@@ -26,6 +26,7 @@ EXECUTION_CONTRADICTION = "requires_execution is false beside an sh fence"
 INDEX_NOT_EXPLANATION = "the index page is not in the explanation quadrant"
 REFERENCE_WITHOUT_BINDING = "a reference page declares neither a generator nor a source"
 NO_PAGES = "the site root publishes no pages"
+EMPTY_QUADRANT = "a page points at a quadrant that publishes nothing"
 
 #: The keys a page's ``binding`` table may declare, in the order the schema reads them.
 BINDING_KEYS = ("generator", "source", "allow_source_fallback")
@@ -140,6 +141,7 @@ class Page:
     entry_origin: str | None = None
     requires_execution: bool = False
     binding: Binding | None = None
+    promises: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

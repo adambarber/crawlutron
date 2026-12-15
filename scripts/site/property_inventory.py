@@ -7,11 +7,14 @@ vocabulary; prose blocks are authored, and only the tables are model-driven.
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 import tomllib
 from collections.abc import Mapping
+from functools import cache
 
 from scripts.generated_document import checker
+from scripts.git_files import tracked_paths
 from scripts.walk_primitives import files_on_disk, read_file_text
 from utils.paths import REPO_ROOT
 from utils.site_model import (
@@ -52,14 +55,31 @@ def _text(raw: Mapping[str, object], key: str, where: str) -> str:
     return require_text(raw, key, where, InventoryRefusal)
 
 
-def _cited_paths(cell: str) -> list[str]:
-    """Every repo-relative path a cell cites, read from its backticked spans."""
+CITATION_EXTENSIONS = ("py", "md", "toml", "json", "yml", "yaml", "sh", "txt")
+_BARE_CITATION = re.compile(rf"^[\w.-]+\.(?:{'|'.join(CITATION_EXTENSIONS)})$")
+
+
+def _cited_paths(cell: str, root: pathlib.Path) -> list[str]:
+    """Every path a cell cites: a full path as written, a bare filename via the tracked index.
+
+    A bare name the index does not hold comes back as itself, so the tree check refuses it:
+    a citation nobody can open is dead whether or not it carries a directory.
+    """
     cited: list[str] = []
+    names = _tracked_names(root)
     for span in cell.split("`")[1::2]:
         token = span.split("::")[0].split(":")[0].strip()
         if "/" in token and token.startswith(ROOTS):
             cited.append(token)
+        elif "/" not in token and _BARE_CITATION.match(token):
+            cited.append(names.get(token, token))
     return cited
+
+
+@cache
+def _tracked_names(root: pathlib.Path) -> dict[str, str]:
+    """Every tracked file's basename -> its repo-relative path, for a bare-name citation."""
+    return {name.rsplit("/", 1)[-1]: name for name in tracked_paths(root)}
 
 
 def _reaches_tree(root: pathlib.Path, token: str) -> bool:
@@ -80,7 +100,7 @@ def _property_row(raw: Mapping[str, object], where: str, root: pathlib.Path) -> 
             UNKNOWN_STATUS, f"{where}: status {row['status']!r} must start with one of {sorted(STATUSES)}"
         )
     for cell in row.values():
-        for token in _cited_paths(cell):
+        for token in _cited_paths(cell, root):
             if not _reaches_tree(root, token):
                 raise InventoryRefusal(
                     DEAD_PATH, f"{where}: {token} does not exist; correct the citation or retire the row"
@@ -122,10 +142,15 @@ def blocks(root: pathlib.Path = REPO_ROOT) -> tuple[Prose | Table, ...]:
     return tuple(resolved)
 
 
+def _cell(value: str) -> str:
+    """One table cell, with the pipe that would end the column escaped."""
+    return value.replace("|", "\\|")
+
+
 def _table(rows: tuple[dict[str, str], ...]) -> str:
     """One markdown table: the schema's header, then every row in model order."""
     lines = ["| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
-    lines.extend("| " + " | ".join(row[field] for field in FIELDS) + " |" for row in rows)
+    lines.extend("| " + " | ".join(_cell(row[field]) for field in FIELDS) + " |" for row in rows)
     return "\n".join(lines)
 
 

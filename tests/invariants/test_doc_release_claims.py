@@ -50,8 +50,8 @@ def _release_offenders(text: str) -> list[str]:
 
 @lru_cache(maxsize=1)
 def _expected_module_graph() -> str:
-    modules, _importers = module_graph.build_graph()
-    return f"```mermaid\n{module_graph.mermaid(modules)}\n```\n"
+    """The live document, read from the one generator that owns it."""
+    return module_graph.render()
 
 
 def _graph_offenders(text: str) -> list[str]:

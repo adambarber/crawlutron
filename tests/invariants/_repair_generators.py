@@ -83,6 +83,28 @@ def _inventory_rejected(text: str) -> str:
 
 # Verdicts are pinned literals, never the generators' own constants: reading the text
 # the module prints would compare the artifact against itself and could never red.
+def _module_graph_stale(text: str) -> str:
+    """An edge the live import graph no longer has; the render drops it, compare names it."""
+    return text.replace("```mermaid\n", "```mermaid\n  scripts_gone --> nothing\n", 1)
+
+
+def _module_graph_rejected(text: str) -> str:
+    """A declared import edge deleted by hand; the render still holds it."""
+    lines = [line for line in text.splitlines() if "-->" in line]
+    assert lines, "the diagram's shape changed; re-derive this row"
+    return text.replace(lines[0] + "\n", "", 1)
+
+
+def _ledger_stale(text: str) -> str:
+    """A hand-typed census; the derived one disagrees, so compare mode names the drift."""
+    return text.replace("# 68 tracked markdown documents", "# 1 tracked markdown document")
+
+
+def _ledger_rejected(text: str) -> str:
+    """A row naming a document nobody holds; the derived census cannot agree with it either."""
+    return text + '\n[[document]]\npath = "docs/vanished-in-a-rejected-copy.md"\nstatus = "internal"\n'
+
+
 GENERATORS: tuple[_RepairCase, ...] = (
     _RepairCase(
         "scripts.gen_gate_exemptions",
@@ -125,6 +147,20 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "differs from generated live inventory",
         _inventory_stale,
         _inventory_rejected,
+    ),
+    _RepairCase(
+        "scripts.module_graph",
+        "docs/module-graph.md",
+        "differs from generated live inventory",
+        _module_graph_stale,
+        _module_graph_rejected,
+    ),
+    _RepairCase(
+        "scripts.site.placement",
+        "docs/retirement-ledger.toml",
+        "the ledger names a document the tree does not hold",
+        _ledger_stale,
+        _ledger_rejected,
     ),
 )
 

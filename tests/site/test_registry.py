@@ -41,6 +41,11 @@ def landing(front: str = "") -> str:
     return GOOD.replace('"example"', '"index"').replace("order = 1", "order = 0") + front
 
 
+def reference(front: str = "") -> str:
+    """The front matter of a reference page named ``facts``, plus what the row appends."""
+    return GOOD.replace('"example"', '"facts"').replace("explanation", "reference") + front
+
+
 def test_every_page_under_the_site_root_is_published(tmp_path: pathlib.Path) -> None:
     """A well-formed site loads, in quadrant order, and the index is the landing page."""
     page(tmp_path, "site/index.md", landing(), "# Home\n")
@@ -117,7 +122,7 @@ def test_a_generator_that_does_not_import_is_refused(tmp_path: pathlib.Path) -> 
 
 def test_a_generator_without_render_is_refused(tmp_path: pathlib.Path) -> None:
     """A module that imports but declares no ``render(root)`` cannot produce a page."""
-    page(tmp_path, "site/index.md", landing('binding = { generator = "scripts.site.placement" }\n'))
+    page(tmp_path, "site/index.md", landing('binding = { generator = "json" }\n'))
     assert refusal(tmp_path).verdict == model.GENERATOR_WITHOUT_RENDER
 
 
@@ -136,7 +141,7 @@ def test_a_shell_listing_must_declare_execution(tmp_path: pathlib.Path) -> None:
 def test_a_reference_page_needs_a_source_of_truth(tmp_path: pathlib.Path) -> None:
     """A reference page with neither binding nor a named future generator is a future lie."""
     page(tmp_path, "site/index.md", landing())
-    page(tmp_path, "site/facts.md", GOOD.replace('"example"', '"facts"').replace("explanation", "reference"))
+    page(tmp_path, "site/facts.md", reference())
     refused = refusal(tmp_path)
     assert refused.verdict == model.REFERENCE_WITHOUT_BINDING
     assert "ungenerated" in refused.detail
@@ -148,8 +153,7 @@ def test_a_reference_page_may_name_the_generator_it_awaits(tmp_path: pathlib.Pat
     page(
         tmp_path,
         "site/facts.md",
-        GOOD.replace('"example"', '"facts"').replace("explanation", "reference")
-        + 'ungenerated = "scripts.site.property_inventory"\n',
+        reference('ungenerated = "scripts.site.property_inventory"\n'),
     )
     assert [published.slug for published in model.load_registry(tmp_path).pages] == ["facts", "index"]
     assert model.load_registry(tmp_path).by_slug["facts"].generated is False
@@ -195,3 +199,43 @@ def test_the_published_site_still_parses() -> None:
     """The real tree is the control row: the refusals above never quiet the live site."""
     registry = model.load_registry(REPO_ROOT)
     assert registry.by_slug["index"].quadrant == model.INDEX_QUADRANT
+
+
+def test_unparsable_front_matter_is_refused(tmp_path: pathlib.Path) -> None:
+    """Front matter that is not TOML is refused, never guessed at."""
+    page(tmp_path, "site/index.md", landing('unterminated = "\n'))
+    assert refusal(tmp_path).verdict == model.MALFORMED
+
+
+def test_a_field_of_the_wrong_shape_is_refused(tmp_path: pathlib.Path) -> None:
+    """A scalar where the schema wants a different type is refused by name, not coerced."""
+    page(tmp_path, "site/index.md", landing().replace("order = 0", 'order = "zero"'))
+    assert refusal(tmp_path).verdict == model.BAD_FIELD
+
+
+def test_an_unknown_quadrant_is_refused(tmp_path: pathlib.Path) -> None:
+    """A quadrant outside the four is refused, and the message lists the four."""
+    page(tmp_path, "site/index.md", landing().replace('"explanation"', '"howto"'))
+    refused = refusal(tmp_path)
+    assert refused.verdict == model.UNKNOWN_QUADRANT
+    assert "explanation" in refused.detail
+
+
+def test_a_site_with_no_pages_is_refused(tmp_path: pathlib.Path) -> None:
+    """An empty site root publishes nothing, which is a refusal rather than a green."""
+    (tmp_path / "site").mkdir()
+    assert refusal(tmp_path).verdict == model.NO_PAGES
+
+
+def test_a_page_cannot_promise_a_quadrant_that_publishes_nothing(tmp_path: pathlib.Path) -> None:
+    """The index may only send a reader where a page already is."""
+    page(tmp_path, "site/index.md", landing('promises = ["explanation", "reference"]\n'))
+    refused = refusal(tmp_path)
+    assert refused.verdict == model.EMPTY_QUADRANT
+    assert "reference" in refused.detail
+
+
+def test_a_promise_of_a_quadrant_with_a_page_is_accepted(tmp_path: pathlib.Path) -> None:
+    """The control row for the refusal above: a promise the site can keep loads clean."""
+    page(tmp_path, "site/index.md", landing('promises = ["explanation"]\n'))
+    assert model.load_registry(tmp_path).pages[0].promises == ("explanation",)

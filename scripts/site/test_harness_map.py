@@ -43,7 +43,11 @@ def support_modules(root: pathlib.Path = REPO_ROOT) -> tuple[pathlib.Path, ...]:
 
 def purpose(path: pathlib.Path) -> str:
     """The module docstring's first complete sentence, which is the only description this page trusts."""
-    document = ast.get_docstring(ast.parse(read_file_text(path))) or ""
+    try:
+        parsed = ast.parse(read_file_text(path))
+    except SyntaxError as broken:
+        raise SyntaxError(f"{path.name}: {broken}") from broken
+    document = ast.get_docstring(parsed) or ""
     text = " ".join(document.split())
     if not text:
         raise HarnessMapRefusal(

@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **206** support modules in **16** directories.
+The tree holds **207** support modules in **16** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -11,6 +11,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | Module | Purpose |
 | --- | --- |
 | `_admission_doubles` | Admission test doubles shared by the capacity, scaling and policy gates. |
+| `_admission_hooks` | The admission doors, held open: a store insert that reports and parks on demand. |
 | `_admission_policy` | One admitted waiver surface shared by the contract suites. |
 | `_admission_runs` | Recursive-crawl admission/task doubles shared across orchestration tests. |
 | `_api_harnesses` | API test harnesses shared across the api/ test modules. |

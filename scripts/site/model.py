@@ -20,6 +20,7 @@ from utils.site_model import (
     DATE_WITHOUT_HISTORY,
     DUPLICATE_ORDER,
     DUPLICATE_SLUG,
+    EMPTY_QUADRANT,
     EXECUTION_CONTRADICTION,
     GENERATOR_WITHOUT_RENDER,
     HISTORY_WITHOUT_DATE,
@@ -53,6 +54,7 @@ __all__ = [
     "DATE_WITHOUT_HISTORY",
     "DUPLICATE_ORDER",
     "DUPLICATE_SLUG",
+    "EMPTY_QUADRANT",
     "EXECUTION_CONTRADICTION",
     "FENCE",
     "GENERATOR_WITHOUT_RENDER",
@@ -93,6 +95,7 @@ _ALLOWED = frozenset(
         "binding",
         "requires_execution",
         "ungenerated",
+        "promises",
         "entry",
         "entry_origin",
     }
@@ -182,6 +185,21 @@ def _binding(raw: Mapping[str, object], where: str) -> Binding | None:
     return Binding(generator=generator, source=source, allow_source_fallback=fallback)
 
 
+def _promises(raw: Mapping[str, object], where: str) -> tuple[str, ...]:
+    """The quadrants a page sends its reader to; each must hold a page once the site is built."""
+    value = raw.get("promises")
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise RegistryRefusal(BAD_FIELD, f"{where}: promises must be a list of quadrant names")
+    unknown = sorted(set(value) - QUADRANT_KEYS)
+    if unknown:
+        raise RegistryRefusal(
+            UNKNOWN_QUADRANT, f"{where}: promises names {unknown}; use one of {sorted(QUADRANT_KEYS)}"
+        )
+    return tuple(value)
+
+
 def _page_fields(raw: Mapping[str, object], where: str) -> tuple[str, int | str, str, str]:
     """The four fields every page must carry, with their shapes checked."""
     unknown = unknown_keys(raw, _ALLOWED)
@@ -251,6 +269,7 @@ def _build_page(
         entry_origin=_optional_text(raw, "entry_origin", where),
         requires_execution=requires_execution,
         binding=binding,
+        promises=_promises(raw, where),
     )
 
 
@@ -304,6 +323,15 @@ def load_registry(root: pathlib.Path) -> Registry:
         pages.append(page)
     if not pages:
         raise RegistryRefusal(NO_PAGES, f"{site}: publish at least one page under the site root")
+    filled = {page.quadrant for page in pages}
+    for page in pages:
+        for promised in page.promises:
+            if promised not in filled:
+                raise RegistryRefusal(
+                    EMPTY_QUADRANT,
+                    f"{page.path}: promises {promised!r} but no page publishes there; "
+                    f"filled quadrants are {sorted(filled)}",
+                )
     ordered = tuple(sorted(pages, key=lambda page: (QUADRANT_ORDER[page.quadrant], page.order, page.slug)))
     return Registry(
         root=root,

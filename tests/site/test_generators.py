@@ -7,12 +7,16 @@ so every row here asserts the tracked file's bytes are unchanged after a run.
 from __future__ import annotations
 
 import pathlib
+from collections.abc import Callable
+from functools import partial
 
 import pytest
 
+from scripts.generated_document import checker
 from scripts.site import property_inventory, test_harness_map
 from scripts.walk_primitives import files_on_disk, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
+from tests.release._scratch_repo import write
 
 
 def cited(root: pathlib.Path) -> None:
@@ -128,6 +132,42 @@ def test_rendering_elsewhere_never_lists_drift_and_never_touches_the_tracked_pag
     assert read_file_text(REPO_ROOT / test_harness_map.DOC) == before
 
 
+def _door(tmp_path: pathlib.Path, root: pathlib.Path) -> Callable[[list[str]], int]:
+    """The shared door over the live generator, rendering the tree planted at ``root``."""
+    return checker(
+        default=tmp_path / "map.md",
+        render=partial(test_harness_map.render, root),
+        refusal=test_harness_map.HarnessMapRefusal,
+        verdict=test_harness_map.DRIFT_VERDICT,
+    )
+
+
+def test_a_planted_syntax_error_reaches_render_as_its_own_exception(tmp_path: pathlib.Path) -> None:
+    """A half-written module raises ``SyntaxError`` out of the render, unswallowed."""
+    write(tmp_path / "tests/_broken.py", "def broken(:\n")
+    with pytest.raises(SyntaxError):
+        test_harness_map.render(tmp_path)
+
+
+def test_a_crash_and_a_refusal_are_not_read_as_drift(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The three outcomes are told apart by what they print, never by their exit code alone."""
+    write(tmp_path / "tests/_broken.py", "def broken(:\n")
+    (tmp_path / "map.md").write_text("anything\n", encoding="utf-8")
+    assert _door(tmp_path, tmp_path)([]) == 2
+    crash = capsys.readouterr().out
+    assert "SyntaxError" in crash and "_broken.py" in crash, crash
+    assert test_harness_map.DRIFT_VERDICT not in crash, crash
+
+    silent = tmp_path / "silent"
+    write(silent / "tests/_silent.py", "VALUE = 1\n")
+    assert _door(tmp_path, silent)([]) == 2
+    refusal = capsys.readouterr().out
+    assert test_harness_map.MISSING_DOCSTRING in refusal, refusal
+    assert test_harness_map.DRIFT_VERDICT not in refusal, refusal
+
+
 def test_the_live_inventory_matches_its_generator() -> None:
     """The committed inventory page is the model's render, so a hand edit reds a gate."""
     assert property_inventory.render() == read_file_text(REPO_ROOT / property_inventory.DOC)
@@ -145,40 +185,76 @@ def test_a_stale_inventory_is_a_pinned_drift_verdict(
     assert read_file_text(REPO_ROOT / property_inventory.DOC) == before
 
 
-def test_a_citation_the_tree_does_not_hold_is_refused(tmp_path: pathlib.Path) -> None:
-    """A row citing a path nobody can open is a fact with no source of truth."""
+def test_an_unknown_block_kind_is_refused(tmp_path: pathlib.Path) -> None:
+    """A block kind the renderer does not know cannot be rendered, so it is refused by name."""
+    write(
+        tmp_path / property_inventory.MODEL,
+        '[[block]]\nkind = "diagram"\n',
+    )
+    with pytest.raises(property_inventory.InventoryRefusal) as refused:
+        property_inventory.render(tmp_path)
+    assert refused.value.verdict == property_inventory.UNKNOWN_BLOCK
+
+
+INVENTORY_REFUSALS = (
+    (
+        "a citation the tree does not hold",
+        (row("A.1", gate="`tests/invariants/_vanished.py`"),),
+        property_inventory.DEAD_PATH,
+    ),
+    (
+        "a status outside the vocabulary",
+        (row("A.1", status="MOSTLY GATED"),),
+        property_inventory.UNKNOWN_STATUS,
+    ),
+    ("one property numbered twice", (row("A.1"), row("A.1")), property_inventory.DUPLICATE_ID),
+    (
+        "an unknown row key",
+        (row("A.1").replace('owner = "the service"', 'ownr = "the service"'),),
+        property_inventory.UNKNOWN_FIELD,
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("rows", "verdict"),
+    [(planted, verdict) for _id, planted, verdict in INVENTORY_REFUSALS],
+    ids=[_id for _id, _planted, _verdict in INVENTORY_REFUSALS],
+)
+def test_the_inventory_refuses_a_row_it_cannot_check(
+    tmp_path: pathlib.Path, rows: tuple[str, ...], verdict: str
+) -> None:
+    """A row the model cannot check is refused by its own verdict, never dropped or guessed."""
     cited(tmp_path)
-    model(tmp_path, row("A.1", gate="`tests/invariants/_vanished.py`"))
+    model(tmp_path, *rows)
+    with pytest.raises(property_inventory.InventoryRefusal) as refused:
+        property_inventory.render(tmp_path)
+    assert refused.value.verdict == verdict
+
+
+@pytest.fixture
+def bare_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tracked-file index holding one basename, so a bare citation has something to resolve to."""
+    monkeypatch.setattr(
+        property_inventory, "_tracked_names", lambda root: {"_shared.py": "tests/invariants/_shared.py"}
+    )
+
+
+def test_a_citation_may_name_a_file_without_its_directory(tmp_path: pathlib.Path, bare_names: None) -> None:
+    """A bare filename resolves through the tracked index, so a real file cited that way is fine."""
+    cited(tmp_path)
+    model(tmp_path, row("A.1", gate="`_shared.py`"))
+    assert "A.1" in property_inventory.render(tmp_path)
+
+
+def test_a_bare_filename_the_tree_does_not_hold_is_refused(tmp_path: pathlib.Path, bare_names: None) -> None:
+    """A citation nobody can open is a dead one whether or not it carries a directory."""
+    cited(tmp_path)
+    model(tmp_path, row("A.1", gate="`test_settings_fail_loud.py`"))
     with pytest.raises(property_inventory.InventoryRefusal) as refused:
         property_inventory.render(tmp_path)
     assert refused.value.verdict == property_inventory.DEAD_PATH
-
-
-def test_a_status_outside_the_vocabulary_is_refused(tmp_path: pathlib.Path) -> None:
-    """A status the page's own legend does not define cannot be published."""
-    cited(tmp_path)
-    model(tmp_path, row("A.1", status="MOSTLY GATED"))
-    with pytest.raises(property_inventory.InventoryRefusal) as refused:
-        property_inventory.render(tmp_path)
-    assert refused.value.verdict == property_inventory.UNKNOWN_STATUS
-
-
-def test_one_property_cannot_be_numbered_twice(tmp_path: pathlib.Path) -> None:
-    """Two rows numbered alike make every cross-reference to the number ambiguous."""
-    cited(tmp_path)
-    model(tmp_path, row("A.1"), row("A.1"))
-    with pytest.raises(property_inventory.InventoryRefusal) as refused:
-        property_inventory.render(tmp_path)
-    assert refused.value.verdict == property_inventory.DUPLICATE_ID
-
-
-def test_an_unknown_row_key_is_refused(tmp_path: pathlib.Path) -> None:
-    """A misspelled row key would otherwise drop a field without telling anyone."""
-    cited(tmp_path)
-    model(tmp_path, row("A.1").replace('owner = "the service"', 'ownr = "the service"'))
-    with pytest.raises(property_inventory.InventoryRefusal) as refused:
-        property_inventory.render(tmp_path)
-    assert refused.value.verdict == property_inventory.UNKNOWN_FIELD
+    assert "test_settings_fail_loud.py" in refused.value.detail
 
 
 def test_a_prose_block_is_published_verbatim(tmp_path: pathlib.Path) -> None:

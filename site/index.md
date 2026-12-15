@@ -3,7 +3,8 @@ slug = "index"
 quadrant = "explanation"
 order = 0
 title = "crawlutron documentation"
-summary = "Why this site publishes only what a source of truth can produce, and where each kind of page lives."
+summary = "Why this site publishes only what a source of truth can produce, and what it holds today."
+promises = ["explanation"]
 +++
 
 # crawlutron documentation
@@ -14,30 +15,40 @@ the behaviour, the limits and the failures are written down in one place.
 
 ## What this site publishes
 
-Only what a source of truth can produce.
+Only what a source of truth can produce:
 
-- A **reference page** is rendered by a generator from the live tree or the live
-  model: the property inventory, the test-harness map, the gate roster. If the
-  generator cannot produce the page, the page is not published.
-- A **guide** is authored, and the commands it shows are executed on the tree
-  before a reader sees them.
-- An **explanation** page like this one states the reasoning once, so a reader does
+- A **reference page** is rendered by its generator from the live tree or the live
+  model, front matter included, and the render is parsed again by the same validator
+  that reads a hand-written page. A reference page with neither a generator nor a
+  source is a build error: a fact with no source of truth is a future lie.
+- An **explanation** page, like this one, states the reasoning once, so a reader does
   not have to reconstruct it from commit history.
 
-The published root is `site/`, and it is the only root the build reads. A document
-that lives anywhere else is not published, whatever it claims about itself: the
-fence is structural, not a list somebody maintains.
+There is no HTML renderer yet, and this page does not pretend otherwise: the registry
+(`scripts.site.model`) is what reads `site/`, validates each page and orders it. Nothing
+outside `site/` reaches it, whatever a document claims about itself.
 
-## How it is built
+The published root is `site/`, and it is the only root the registry reads. A document
+that lives anywhere else — `docs/` included — is not published, whatever it claims
+about itself: the fence is structural, not a list somebody maintains.
 
-The site root is discovered mechanically and every page's front matter is validated
-before a byte of HTML is produced. A page that names an unknown field, repeats a
-slug, collides on its quadrant order, carries a `date` without `history`, or points
-a binding at a module that does not import is a build error, not a warning. The
-registry refuses; nothing is repaired silently.
+That fence is the whole reason a document outside `site/` can say it is `published`
+in `docs/retirement-ledger.toml` without being published *here*. That ledger records
+a document's audience, so a reader of the repository knows which prose is for people
+using crawlutron and which is a process record; the ledger row publishes nothing.
 
-## Where to go next
+## What this site holds today
 
-- New here: read the tutorial, then the how-to for the thing you are trying to do.
-- Looking for a fact: use the reference pages; every table there is generated.
-- Looking for the why: use the explanation pages and the design notes.
+One explanation page: this one. The remaining quadrants — tutorials, how-to guides
+and reference — are empty, and a page that advertises one of them is refused against
+the site it ships with, so this page cannot promise a section that is not there.
+
+## How it is validated
+
+The site root is discovered mechanically, and every page's front matter is validated
+before any page is served. A page that names an unknown field, repeats a slug,
+collides on its `(quadrant, order)` slot, carries a `date` without `history`, points a
+binding at a module that does not import or whose `render` is missing, or declares a
+shell listing without `requires_execution` is a build error, not a warning. The
+registry refuses, names the file and says what to do instead; nothing is repaired
+silently.
