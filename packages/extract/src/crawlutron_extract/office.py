@@ -6,7 +6,6 @@ Regex-based XML parsing; DTD/DOCTYPE refused; outputs bounded by limits.
 from __future__ import annotations
 
 import io
-import lzma
 import zipfile
 from collections.abc import Callable, Iterator
 
@@ -79,14 +78,28 @@ class _ZipMemberRefused(Exception):
 #: header, and a method zipfile refuses before it ever picks a decompressor.
 _ZIP_FRAME_DAMAGE: tuple[type[Exception], ...] = (zipfile.BadZipFile, NotImplementedError)
 
-#: Each decompressor's own damage, keyed by the method zipfile picks per MEMBER:
+
+def _member_damage() -> dict[int, tuple[type[Exception], ...]]:
+    """Each codec's own damage, keyed by the method zipfile picks per MEMBER.
+
+    bzip2 raises ``OSError`` and lzma ``LZMAError`` (measured over blanked, truncated
+    and header-wiped members); lzma is optional, so its row exists only when importable.
+    """
+    damage: dict[int, tuple[type[Exception], ...]] = {
+        zipfile.ZIP_STORED: (),
+        zipfile.ZIP_DEFLATED: ZLIB_DAMAGE_ERRORS,
+        zipfile.ZIP_BZIP2: (OSError,),
+    }
+    try:
+        from lzma import LZMAError
+    except ImportError:  # a build without liblzma cannot dispatch ZIP_LZMA at all
+        return damage
+    damage[zipfile.ZIP_LZMA] = (LZMAError,)
+    return damage
+
+
 #: bzip2 raises OSError, lzma LZMAError -- one codec's tuple is the #1670 hole.
-_ZIP_MEMBER_DAMAGE: dict[int, tuple[type[Exception], ...]] = {
-    zipfile.ZIP_STORED: (),
-    zipfile.ZIP_DEFLATED: ZLIB_DAMAGE_ERRORS,
-    zipfile.ZIP_BZIP2: (OSError,),
-    zipfile.ZIP_LZMA: (lzma.LZMAError,),
-}
+_ZIP_MEMBER_DAMAGE = _member_damage()
 
 #: General-purpose flag bits that make zipfile refuse an entry: encrypted, strong encryption.
 _ZIP_ENCRYPTED_FLAGS = 0x1 | 0x40

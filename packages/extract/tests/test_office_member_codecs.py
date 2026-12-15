@@ -19,12 +19,13 @@ from tests._office_container_harnesses import (
 )
 
 
+@pytest.mark.parametrize("shape", ["blank", "truncate_half", "zero_header"])
 @pytest.mark.parametrize("method", _readable_zip_methods())
-def test_every_codec_zipfile_can_decode_is_fenced(method):
+def test_every_codec_zipfile_can_decode_is_fenced(method, shape):
     """The damaged member of one codec is flagged; the same codec intact is not.
 
-    Kills the narrowed tuple (M9): only deflate's damage is fenced, so bzip2 and lzma
-    raise out of ``extract``; kills a fence that refuses a healthy member (M10).
+    Three damage shapes per codec, so a type the fence misses (M9) or a refusal of the
+    healthy document (M10) reds rather than passing.
     """
     healthy = extract(_make_docx(compress_type=method), DOCX_TYPE)
     assert healthy.quality == Quality.MEDIUM
@@ -32,7 +33,7 @@ def test_every_codec_zipfile_can_decode_is_fenced(method):
     assert healthy.flags == []
 
     damaged = extract(
-        _corrupt_member(_make_docx(compress_type=method), "word/document.xml", "blank"), DOCX_TYPE
+        _corrupt_member(_make_docx(compress_type=method), "word/document.xml", shape), DOCX_TYPE
     )
     assert damaged.quality == Quality.FAILED
     assert damaged.flags == ["corrupt_container"]

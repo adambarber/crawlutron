@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import struct
 import zipfile
-from typing import cast
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -100,21 +99,26 @@ def _central_offset(zf: zipfile.ZipFile, name: str) -> int:
 
 
 def _corrupt_member(payload: bytes, name: str, how: str) -> bytes:
-    """Damage one member's stored bytes: its ``deflate`` block, its data as ``blank``,
-    the ``crc``, or the ``encrypted`` flag.
+    """Damage one member's bytes: its ``deflate`` block, its data ``blank``, truncated
+    ``truncate_half``, header wiped ``zero_header``, the ``crc``, or the ``encrypted`` flag.
     """
     raw = bytearray(payload)
     with zipfile.ZipFile(io.BytesIO(payload)) as zf:
         info = zf.getinfo(name)
         central = _central_offset(zf, name)
     data = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+    size = info.compress_size
     if how == "deflate":
         # Flip the block-header bits: the stream no longer describes the stored member.
         raw[data] ^= 0x06
     elif how == "blank":
         # Erase the whole stored stream: every decoder refuses its own missing header,
         # where a one-byte flip still decodes for lzma (its props survive).
-        raw[data : data + info.compress_size] = b"\x00" * info.compress_size
+        raw[data : data + size] = b"\x00" * size
+    elif how == "truncate_half":
+        raw[data + size // 2 : data + size] = b"\x00" * (size - size // 2)
+    elif how == "zero_header":
+        raw[data : data + 4] = b"\x00\x00\x00\x00"
     elif how == "crc":
         raw[central + _CENTRAL_CRC] ^= 0xFF
     elif how == "encrypted":
@@ -139,19 +143,25 @@ def _corrupt_member_method(payload: bytes, name: str) -> bytes:
 def _readable_zip_methods() -> tuple[int, ...]:
     """Every compression method this ``zipfile`` can decode, proven by decoding one.
 
-    Only a refused method is skipped; any other failure is the library changing shape
-    and must red rather than shrink the parametrization silently.
+    A writer refusal means this build cannot dispatch the method at all; a method that
+    writes and then fails to READ is a shrunken matrix and reds instead of vanishing.
     """
+    table = vars(zipfile).get("compressor_names")
+    if not isinstance(table, dict) or not table:
+        raise AssertionError("zipfile exposes no compressor_names table to derive codecs from")
     readable: list[int] = []
-    # typeshed omits ``compressor_names``; a hand-typed codec list is the drift to avoid.
-    names = cast("dict[int, str]", vars(zipfile)["compressor_names"])
-    for method in names:
+    for method in table:
         try:
             payload = _make_docx(compress_type=method)
-            with zipfile.ZipFile(io.BytesIO(payload)) as zf:
-                zf.read("word/document.xml")
         except NotImplementedError:
             continue
+        try:
+            with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+                zf.read("word/document.xml")
+        except NotImplementedError as refused:
+            raise AssertionError(
+                f"method {method} writes but cannot be read: the codec matrix shrank"
+            ) from refused
         readable.append(method)
     return tuple(readable)
 
