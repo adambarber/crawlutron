@@ -7,6 +7,7 @@ import tomllib
 
 import pytest
 
+from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from utils.paths import member_import_names
 
@@ -245,3 +246,141 @@ def test_egress_topology_contract(compose_path: pathlib.Path) -> None:
             assert (definition["internal"] is True) is (name == "internal"), (
                 f"{compose_path.name}: {name} carries the wrong internal flag"
             )
+
+
+AGENT_DOOR_OVERLAY_NAME = "docker-compose.agentdoor.yml"
+AGENT_DOOR_OVERLAY_PATH = REPO_ROOT / AGENT_DOOR_OVERLAY_NAME
+BASE_COMPOSE_PATH = REPO_ROOT / "docker-compose.yml"
+
+
+def _compose_document(path: pathlib.Path) -> dict[str, object]:
+    """Parse one compose file, refusing a missing or non-mapping document."""
+    import yaml
+
+    assert path.exists(), f"{path.name} does not exist"
+    document = yaml.safe_load(read_file_text(path))
+    assert isinstance(document, dict), f"{path.name} is not a compose document"
+    return {str(key): value for key, value in document.items()}
+
+
+def _mapping(value: object, where: str) -> dict[str, object]:
+    """One compose mapping with string keys, refusing a non-mapping."""
+    assert isinstance(value, dict), f"{where} must be a mapping"
+    return {str(key): item for key, item in value.items()}
+
+
+def _published_mappings(definition: object) -> list[str]:
+    """Published host mappings for one service, long syntax included."""
+    if not isinstance(definition, dict):
+        return []
+    mappings: list[str] = []
+    for entry in definition.get("ports") or []:
+        if isinstance(entry, str):
+            mappings.append(entry)
+        elif isinstance(entry, dict) and "published" in entry:
+            host = entry.get("host_ip")
+            mappings.append(f"{host}:{entry['published']}" if host else str(entry["published"]))
+    return mappings
+
+
+def _assert_loopback_mapping(mapping: str) -> None:
+    """One published mapping must be confined to host loopback, never all interfaces."""
+    if mapping.count(":") == 1:
+        raise AssertionError(f"bare host mapping publishes on every interface: {mapping!r}")
+    host = mapping.rsplit(":", 2)[0]
+    if host == "0.0.0.0":
+        raise AssertionError(f"published on 0.0.0.0, the door is loopback only: {mapping!r}")
+    assert host == "127.0.0.1", f"published on {host}, the door is loopback only: {mapping!r}"
+
+
+def assert_agent_door_overlay(overlay_path: pathlib.Path) -> None:
+    """The agent door overlay is ports-only and publishes egress-proxy on host loopback."""
+    overlay = _compose_document(overlay_path)
+    services = _mapping(overlay.get("services"), f"{overlay_path.name} services")
+    assert set(services) == {"egress-proxy"}, (
+        f"{overlay_path.name} must declare exactly the egress-proxy service, got {sorted(services)}"
+    )
+    definition = _mapping(services["egress-proxy"], f"{overlay_path.name} egress-proxy")
+    extra = set(definition) - {"ports"}
+    assert not extra, f"overlay must be ports-only; egress-proxy adds {sorted(extra)}"
+    assert "networks" not in overlay, (
+        "overlay must be ports-only; it must not declare a top-level networks key"
+    )
+    mappings = _published_mappings(definition)
+    assert mappings, f"{overlay_path.name}: egress-proxy declares no published port"
+    for mapping in mappings:
+        _assert_loopback_mapping(mapping)
+
+    base = _compose_document(BASE_COMPOSE_PATH)
+    base_services = _mapping(base.get("services"), "base compose services")
+    publishers = {name for name, service in base_services.items() if _published_mappings(service)}
+    assert publishers == {"api-ingress"}, (
+        f"base compose must publish only api-ingress ports, got {sorted(publishers)}"
+    )
+    base_mappings = _published_mappings(base_services["api-ingress"])
+    assert base_mappings == ["127.0.0.1:${COMPOSE_HOST_PORT-8765}:8765"], (
+        f"base api-ingress must publish loopback only, got {base_mappings}"
+    )
+
+
+def test_agent_door_overlay_publishes_loopback_only() -> None:
+    """The opt-in agent door is a ports-only overlay on host loopback; base stays loopback."""
+    assert_agent_door_overlay(AGENT_DOOR_OVERLAY_PATH)
+
+
+def test_agent_door_refuses_a_missing_overlay(tmp_path: pathlib.Path) -> None:
+    """A missing door overlay is the door gate's refusal; the base gate never asks for it."""
+    missing = tmp_path / AGENT_DOOR_OVERLAY_NAME
+    with pytest.raises(AssertionError) as raised:
+        assert_agent_door_overlay(missing)
+    assert "does not exist" in str(raised.value)
+
+
+def _overlay_with(tmp_path: pathlib.Path, body: str) -> pathlib.Path:
+    """Write a mutated agent door overlay into tmp_path, never the real file."""
+    path = tmp_path / AGENT_DOOR_OVERLAY_NAME
+    path.write_text(f"services:\n  egress-proxy:\n{body}", encoding="utf-8")
+    return path
+
+
+def test_agent_door_refuses_a_bare_host_mapping(tmp_path: pathlib.Path) -> None:
+    """`8888:8888` hands every interface an open relay into the egress network."""
+    overlay = _overlay_with(tmp_path, '    ports:\n      - "8888:8888"\n')
+    with pytest.raises(AssertionError) as raised:
+        assert_agent_door_overlay(overlay)
+    assert "bare host mapping publishes on every interface" in str(raised.value)
+
+
+def test_agent_door_refuses_the_all_interfaces_ip(tmp_path: pathlib.Path) -> None:
+    """`0.0.0.0:8888:8888` spells the same open relay without the bare form."""
+    overlay = _overlay_with(tmp_path, '    ports:\n      - "0.0.0.0:8888:8888"\n')
+    with pytest.raises(AssertionError) as raised:
+        assert_agent_door_overlay(overlay)
+    assert "published on 0.0.0.0, the door is loopback only" in str(raised.value)
+
+
+def test_agent_door_refuses_an_environment_key(tmp_path: pathlib.Path) -> None:
+    """The door carries no policy: an environment key belongs in the base file."""
+    overlay = _overlay_with(
+        tmp_path,
+        '    ports:\n      - "127.0.0.1:8888:8888"\n    environment:\n      FOO: "1"\n',
+    )
+    with pytest.raises(AssertionError) as raised:
+        assert_agent_door_overlay(overlay)
+    assert "overlay must be ports-only" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '    ports:\n      - "127.0.0.1:8888:8888"\n    networks:\n      - internal\n',
+        '    ports:\n      - "127.0.0.1:8888:8888"\nnetworks:\n  internal:\n    internal: true\n',
+    ],
+    ids=["service-networks", "top-level-networks"],
+)
+def test_agent_door_refuses_a_networks_key(tmp_path: pathlib.Path, body: str) -> None:
+    """A door that declares networks or an internal toggle is no longer a port overlay."""
+    overlay = _overlay_with(tmp_path, body)
+    with pytest.raises(AssertionError) as raised:
+        assert_agent_door_overlay(overlay)
+    assert "overlay must be ports-only" in str(raised.value)

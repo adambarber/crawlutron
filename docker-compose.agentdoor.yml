@@ -1,0 +1,13 @@
+# Agent door: opt-in publication of the stack's own egress proxy on host loopback.
+#
+# The base file's default-deny topology is the production posture, and it must not
+# inherit an open forward proxy by default: the door is an explicit extra layer.
+# The `127.0.0.1:` prefix is the confinement. A bare `8888:8888` would publish the
+# proxy on 0.0.0.0 and hand every interface an open relay into the egress network.
+#
+# Run with: docker compose -f docker-compose.yml -f docker-compose.agentdoor.yml up -d
+
+services:
+  egress-proxy:
+    ports:
+      - "127.0.0.1:${COMPOSE_AGENT_DOOR_PORT-8888}:8888"
