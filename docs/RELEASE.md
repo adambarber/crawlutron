@@ -101,7 +101,7 @@ Every verdict it can print, and the repair each one asks for:
 - `ok` (exit 0): every published package resolved, installed and imported; nothing to repair.
 - `refused` (exit 2): the verifier could not read the roster state; fix the cause named on stderr.
 - `missing-from-index` (exit 3): the tag's own `release.yml` run concluded without delivering that package to the index; re-run that tag's release, and the failing line names the run.
-- `still-pending` (exit 4): when the whole wait ended a leg still held a runner, or still awaited an environment approval, so nothing was wrong with it yet — approve or clear that run, then re-run the verifier.
+- `still-pending` (exit 4): when the whole wait ended the leg was not stalled — it held a runner, awaited an environment approval, or had not yet reached the 45-minute threshold — so nothing was wrong with it yet; approve or clear that run, then re-run the verifier.
 - `import-broken` (exit 5): the wheel installed and its import raised; fix the package and cut a patch release, because the broken wheel is published for good.
 - `install-failed` (exit 6): the index offers every published spec and the graph will not install; fix or pin the dependency the line names.
 - `stalled` (exit 7): a leg passed its 45-minute threshold inside the wait and was still queued with no runner and no approval to give; unblock the runner pool or re-dispatch that tag.
