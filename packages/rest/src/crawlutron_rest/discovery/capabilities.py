@@ -20,6 +20,7 @@ from crawlutron.vocabulary.limits import (
     LARGE_CRAWL_GUIDANCE,
 )
 from crawlutron.vocabulary.taxonomy import CrawlClassification
+from crawlutron_rest.api.dependencies import get_settings as api_get_settings
 
 OUTPUT_FIELDS = [
     "original_url",
@@ -172,9 +173,9 @@ def _crawl_timing_fields() -> CrawlTimingRecord:
 
 def create_capabilities_router() -> APIRouter:
     """Create capabilities router."""
-    from crawlutron_rest.api.dependencies import get_settings as api_get_settings
+    from crawlutron_rest.api.route_layer import public_router
 
-    router = APIRouter(tags=["Discovery"])
+    router = public_router(tags=["Discovery"])
 
     @router.get("/v1/capabilities", response_model=CapabilitiesResponse)
     async def capabilities(

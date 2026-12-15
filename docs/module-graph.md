@@ -1854,6 +1854,7 @@ graph LR
     api_mcp_router --> crawlutron_mcp_server
     api_mcp_router --> api_caller_auth
     api_mcp_router --> api_dependencies
+    api_mcp_router --> api_route_layer
     api_mcp_router --> fastapi
     api_metrics_router --> runtime_metrics
     api_metrics_router --> api_route_layer
@@ -1879,6 +1880,8 @@ graph LR
     api_route_layer --> api_route_policy
     api_route_layer --> api_throttle
     api_route_layer --> fastapi
+    api_route_postures --> api_route_layer
+    api_route_postures --> fastapi
     api_security_headers --> pydantic
     api_security_headers --> starlette
     api_throttle --> runtime_metrics
@@ -1927,6 +1930,7 @@ graph LR
     discovery_agent_hints --> vocabulary_limits
     discovery_agent_hints --> vocabulary_strategies
     discovery_agent_hints --> registry
+    discovery_agent_hints --> api_route_layer
     discovery_agent_hints --> fastapi
     discovery_capabilities --> config_settings
     discovery_capabilities --> discovery_links
@@ -1942,10 +1946,12 @@ graph LR
     discovery_capabilities --> vocabulary_taxonomy
     discovery_capabilities --> registry
     discovery_capabilities --> api_dependencies
+    discovery_capabilities --> api_route_layer
     discovery_capabilities --> fastapi
     discovery_health --> models_health_response
     discovery_health --> models_readiness_response
     discovery_health --> runtime_readiness_state
+    discovery_health --> api_route_layer
     discovery_health --> fastapi
     discovery_recommended --> discovery_recommended_surface
     discovery_recommended_surface --> api_router_identity
@@ -1956,6 +1962,7 @@ graph LR
     discovery_well_known --> models_discovery_response
     discovery_well_known --> models_service_identity
     discovery_well_known --> api_dependencies
+    discovery_well_known --> api_route_layer
     discovery_well_known --> discovery_recommended
     discovery_well_known --> fastapi
     main --> config_settings
@@ -1986,6 +1993,7 @@ graph LR
     main --> api_exempt_route_boot
     main --> api_mcp_router
     main --> api_middleware
+    main --> api_route_postures
     main --> api_router_registry
     main --> api_security_headers
     main --> api_throttle

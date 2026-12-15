@@ -183,7 +183,9 @@ def agent_hints_payload() -> AgentHintsPayload:
 
 def create_agent_hints_router() -> APIRouter:
     """Create agent hints router."""
-    router = APIRouter(tags=["Discovery"])
+    from crawlutron_rest.api.route_layer import public_router
+
+    router = public_router(tags=["Discovery"])
 
     @router.get("/v1/agent-hints", response_model=AgentHintsResponse)
     async def agent_hints() -> AgentHintsPayload:

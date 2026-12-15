@@ -110,11 +110,13 @@ class PosturedRouter(APIRouter):
 
 def _postured_router(policy: RoutePolicy, **kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
     """The one router-construction door: guard, refusal declaration and posture stamp."""
-    return PosturedRouter(
+    router = PosturedRouter(
         dependencies=list(_POLICY_DEPENDENCIES[policy]),
         responses=_POLICY_RESPONSES[policy],
         **kwargs,
     )
+    router.policy = policy
+    return router
 
 
 def public_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:

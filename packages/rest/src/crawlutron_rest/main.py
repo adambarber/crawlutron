@@ -159,6 +159,9 @@ def _build_app(
     )
     install_error_surface(app)
     _include_routers(app)
+    from crawlutron_rest.api.route_postures import build_route_postures
+
+    app.state.route_postures = build_route_postures(app)
     return app
 
 

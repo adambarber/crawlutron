@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from crawlutron.models.caller_identity import CallerIdentity
@@ -20,8 +20,9 @@ from crawlutron_mcp.protocol import error_response
 from crawlutron_mcp.server import handle_mcp_request
 from crawlutron_rest.api.caller_auth import get_caller_identity
 from crawlutron_rest.api.dependencies import get_concurrency_tracker, get_settings, get_shutdown_event
+from crawlutron_rest.api.route_layer import self_auth_router
 
-router = APIRouter(tags=["MCP"])
+router = self_auth_router(tags=["MCP"])
 
 
 def _refusal_data(machine: str) -> dict[str, JsonValue]:

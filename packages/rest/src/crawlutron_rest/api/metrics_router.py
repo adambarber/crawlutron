@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import Request, Response
 
 from crawlutron.runtime.metrics import get_metrics
-from crawlutron_rest.api.route_layer import operator_guard
+from crawlutron_rest.api.route_layer import operator_soft_router
 
-router = APIRouter(tags=["Health"], dependencies=[Depends(operator_guard)])
+router = operator_soft_router(tags=["Health"])
 
 
 @router.get(

@@ -6,6 +6,7 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.discovery.links import OPENAPI_DOCS_LINK
 from crawlutron.models.discovery_response import DiscoveryPayload, DiscoveryResponse
 from crawlutron.models.service_identity import SERVICE_IDENTITY
+from crawlutron_rest.api.dependencies import get_settings as api_get_settings
 from crawlutron_rest.discovery.recommended import recommended_endpoints
 
 
@@ -45,9 +46,9 @@ def discovery_payload(settings: CrawlerSettings) -> DiscoveryPayload:
 
 def create_well_known_router() -> APIRouter:
     """Create well-known discovery router."""
-    from crawlutron_rest.api.dependencies import get_settings as api_get_settings
+    from crawlutron_rest.api.route_layer import public_router
 
-    router = APIRouter(tags=["Discovery"])
+    router = public_router(tags=["Discovery"])
 
     @router.get("/.well-known/crawler-service", response_model=DiscoveryResponse)
     async def well_known_crawler_service(

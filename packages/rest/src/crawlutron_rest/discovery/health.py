@@ -15,7 +15,9 @@ __all__ = ["create_health_router"]
 
 def create_health_router() -> tuple[APIRouter, ReadinessState]:
     """Create health and readiness router (self-managed; no external config)."""
-    router = APIRouter(tags=["Health"])
+    from crawlutron_rest.api.route_layer import public_router
+
+    router = public_router(tags=["Health"])
     readiness_state = READINESS_STATE
 
     @router.get(
