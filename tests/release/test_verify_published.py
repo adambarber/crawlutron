@@ -368,6 +368,29 @@ def test_the_verdict_table_covers_every_exit_code_and_every_marker() -> None:
     assert sorted(dict(module.VERDICTS).values()) == markers
 
 
+def test_the_three_industrial_verdicts_stay_pinned_to_their_own_words() -> None:
+    """A swap between 3/7/8 is invisible to rows comparing our own constants: pin the literals."""
+    assert {(3, "missing-from-index"), (7, "stalled"), (8, "propagation")} <= set(module.VERDICTS)
+
+
+def test_a_run_created_with_fractional_seconds_outranks_the_whole_second_beside_it() -> None:
+    """A re-run created later is the owner even when its stamp sorts below as text."""
+    older, newer = module.parse_runs(
+        {
+            "workflow_runs": [
+                run_entry("one-v2.0.0", run_id=3, created_at="2026-12-15T04:00:00Z"),
+                run_entry("one-v2.0.0", run_id=8, created_at="2026-12-15T04:00:00.500000Z"),
+            ]
+        }
+    )
+
+    owner = module.owning_run("one-v2.0.0", (older, newer))
+    reversed_owner = module.owning_run("one-v2.0.0", (newer, older))
+
+    assert owner is not None and reversed_owner is not None
+    assert (owner["id"], reversed_owner["id"]) == ("8", "8")
+
+
 def test_the_age_reader_accepts_a_naive_stamp_and_rejects_a_bad_one() -> None:
     """A record without a zone is read as UTC; an unparseable one degrades to unknown."""
     assert module._age_minutes("2026-12-15T03:18:58", NOW) == 50

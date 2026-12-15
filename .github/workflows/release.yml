@@ -12,6 +12,10 @@ name: Release
 # Two entry points:
 #   - push of a v* tag, created by the release App token;
 #   - workflow_dispatch, for an owner to retry a release by hand.
+#
+# The install-graph wait lives outside this run, in release-verify.yml (#2301): that
+# workflow re-reads the sibling legs' runs after this one finishes, so it is the only
+# poller in the release surface, and it is triggered by this run's completion.
 # The tag is necessary but not sufficient: the roster only emits packages
 # actually tagged at this commit, so a dispatch at an untagged ref publishes
 # nothing.

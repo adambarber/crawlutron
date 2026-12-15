@@ -20,9 +20,11 @@ rules:
       - release.yml
   dangerous-triggers:
     ignore:
-      # release-verify.yml fires on release.yml's completion (#2301): it checks out
-      # that run's own head SHA, never a fork's commit, and the job holds contents
-      # and actions read only, so no untrusted code reaches a privileged step.
+      # release-verify.yml fires on release.yml's completion (#2301): it reads the head SHA
+      # that run reports and re-reads sibling runs at that same SHA. A fork PR cannot reach
+      # this workflow at all, because release.yml fires only on a v* tag push or a
+      # workflow_dispatch, neither of which a PR can create. The job holds contents and
+      # actions read only, and it executes no code from the checked-out tree.
       # Enforced by the trigger and scope rows in tests/release/test_verify_published_workflow.py.
       - release-verify.yml
 # Read-only posture is enforced by the default excessive-permissions audit

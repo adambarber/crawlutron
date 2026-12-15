@@ -55,8 +55,9 @@ INDEX_ATTEMPTS = 6  # index probes for the whole published set before any spec i
 INDEX_PAUSE_SECONDS = 10  # between probes; this budget models propagation, never a queue
 STALL_THRESHOLD_MINUTES = 45  # a leg gets its 45 minutes; the next one with no runner is the stall
 LEG_WAIT_SECONDS = 60  # between roster re-reads while a sibling leg is still running
-LEG_WAIT_MINUTES = STALL_THRESHOLD_MINUTES  # one number, one meaning: outliving the wait is a stall
-LEG_WAIT_PROBES = LEG_WAIT_MINUTES * 60 // LEG_WAIT_SECONDS  # that wait, in whole-minute probes
+LEG_WAIT_MINUTES = STALL_THRESHOLD_MINUTES + 1  # one past the threshold, so a leg born at t=0 stalls too
+#: A read at the start and one per minute after it, so the last read lands on LEG_WAIT_MINUTES.
+LEG_WAIT_READS = LEG_WAIT_MINUTES + 1
 
 #: One normalized API record, one roster package, and one verdict: scripts/ is sealed at
 #: zero classes (#419), so these stay plain maps and tuples rather than defined types.
@@ -160,7 +161,7 @@ def pending_runs(runs: tuple[Run, ...]) -> tuple[Run, ...]:
 def owning_run(tag: str, runs: tuple[Run, ...]) -> Run | None:
     """The newest run that published ``tag``: a re-run outranks the failed original it repeats."""
     matching = [run for run in runs if run["tag"] == tag]
-    return max(matching, key=lambda run: run["created_at"]) if matching else None
+    return max(matching, key=_newest_first) if matching else None
 
 
 def released_packages(root: Path = REPO_ROOT) -> tuple[Package, ...]:
@@ -174,15 +175,24 @@ def released_packages(root: Path = REPO_ROOT) -> tuple[Package, ...]:
     )
 
 
-def _age_minutes(created_at: str, now: datetime) -> float | None:
-    """Minutes since a run was created, or None when the record has no usable stamp."""
+def _created_at(created_at: str) -> datetime | None:
+    """The record's own instant, or None when it carries no usable stamp."""
     try:
         created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
     except ValueError:
         return None
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=UTC)
-    return (now - created).total_seconds() / 60
+    return created if created.tzinfo else created.replace(tzinfo=UTC)
+
+
+def _age_minutes(created_at: str, now: datetime) -> float | None:
+    """Minutes since a run was created, or None when the record has no usable stamp."""
+    created = _created_at(created_at)
+    return None if created is None else (now - created).total_seconds() / 60
+
+
+def _newest_first(run: Run) -> datetime:
+    """The run's own instant as a sort key: ordered by time, never by how its text happens to sort."""
+    return _created_at(run["created_at"]) or datetime.min.replace(tzinfo=UTC)
 
 
 def _holds_a_runner(jobs: tuple[Job, ...]) -> bool:
@@ -281,20 +291,18 @@ def pending_lines(runs: tuple[Run, ...]) -> tuple[str, ...]:
 
 
 def wait_for_legs(head_sha: str, runs: tuple[Run, ...]) -> tuple[tuple[Run, ...], Verdict | None]:
-    """Re-read the roster's legs until each concludes; a leg that outlives the wait is judged."""
-    probe = 0
-    while True:
+    """Re-read the roster's legs until each concludes; every read asks the stall question first."""
+    for read in range(LEG_WAIT_READS):
         stalled = stalled_lines(runs, _now())
         if stalled:
             return runs, (EXIT_STALLED, stalled)
         waiting = pending_runs(runs)
         if not waiting:
             return runs, None
-        probe += 1
-        if probe >= LEG_WAIT_PROBES:
-            return runs, (EXIT_PENDING, pending_lines(waiting))
-        _pause(LEG_WAIT_SECONDS)
-        runs = parse_runs(_fetch_runs(head_sha))
+        if read + 1 < LEG_WAIT_READS:
+            _pause(LEG_WAIT_SECONDS)
+            runs = parse_runs(_fetch_runs(head_sha))
+    return runs, (EXIT_PENDING, pending_lines(pending_runs(runs)))
 
 
 def _create_venv(directory: Path) -> tuple[str, str]:

@@ -13,6 +13,8 @@ from scripts.release.verify_published import LEG_WAIT_MINUTES, VERDICTS
 from tests.invariants._doc_source_scans import read_doc
 
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
+#: The runbook states the wait as prose, so the gate tolerates a wrap and the number's neighbours.
+_LEG_WAIT = re.compile(rf"\b{LEG_WAIT_MINUTES}\s+minutes?\b")
 _ROSTER_ANCHOR = "every project the release matrix publishes:"
 _BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
 
@@ -109,7 +111,7 @@ def _verifier_offenders(text: str) -> list[str]:
         for code, marker in VERDICTS
         if f"`{marker}` (exit {code})" not in text
     ]
-    if f"{LEG_WAIT_MINUTES} minutes" not in text:
+    if not _LEG_WAIT.search(text):
         offenders.append(f"docs/RELEASE.md: does not state the {LEG_WAIT_MINUTES}-minute leg wait")
     if ".github/workflows/release-verify.yml" not in text:
         offenders.append("docs/RELEASE.md: does not name the release-verify workflow")
@@ -127,6 +129,17 @@ def test_the_verifier_verdict_gate_bites_an_undocumented_verdict():
     planted = document.replace("`stalled` (exit 7)", "`stalled`", 1)
     assert planted != document, "the planted omission never landed, so the bite is vacuous"
     assert any("does not document verdict `stalled` (exit 7)" in hit for hit in _verifier_offenders(planted))
+
+
+def test_the_verifier_verdict_gate_bites_a_stale_wait_length():
+    """The stated wait is the one the code implements: a stale number is what this prevents."""
+    document = read_doc("docs/RELEASE.md")
+    planted = re.sub(rf"\b{LEG_WAIT_MINUTES}\s+minutes", "45 minutes", document, count=1)
+    assert planted != document, "the planted wait never landed, so the bite is vacuous"
+    assert any(
+        f"does not state the {LEG_WAIT_MINUTES}-minute leg wait" in hit
+        for hit in _verifier_offenders(planted)
+    )
 
 
 def _matrix_names() -> tuple[str, ...]:
