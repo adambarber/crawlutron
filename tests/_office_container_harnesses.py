@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import struct
 import zipfile
+from typing import cast
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -99,15 +100,21 @@ def _central_offset(zf: zipfile.ZipFile, name: str) -> int:
 
 
 def _corrupt_member(payload: bytes, name: str, how: str) -> bytes:
-    """Damage one member's stored bytes: a ``deflate`` block, the ``crc`` or the ``encrypted`` flag."""
+    """Damage one member's stored bytes: its ``deflate`` block, its data as ``blank``,
+    the ``crc``, or the ``encrypted`` flag.
+    """
     raw = bytearray(payload)
     with zipfile.ZipFile(io.BytesIO(payload)) as zf:
         info = zf.getinfo(name)
         central = _central_offset(zf, name)
+    data = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
     if how == "deflate":
-        data = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
         # Flip the block-header bits: the stream no longer describes the stored member.
         raw[data] ^= 0x06
+    elif how == "blank":
+        # Erase the whole stored stream: every decoder refuses its own missing header,
+        # where a one-byte flip still decodes for lzma (its props survive).
+        raw[data : data + info.compress_size] = b"\x00" * info.compress_size
     elif how == "crc":
         raw[central + _CENTRAL_CRC] ^= 0xFF
     elif how == "encrypted":
@@ -127,6 +134,26 @@ def _corrupt_member_method(payload: bytes, name: str) -> bytes:
     struct.pack_into("<H", raw, info.header_offset + 8, 99)
     struct.pack_into("<H", raw, central + _CENTRAL_METHOD, 99)
     return bytes(raw)
+
+
+def _readable_zip_methods() -> tuple[int, ...]:
+    """Every compression method this ``zipfile`` can decode, proven by decoding one.
+
+    Only a refused method is skipped; any other failure is the library changing shape
+    and must red rather than shrink the parametrization silently.
+    """
+    readable: list[int] = []
+    # typeshed omits ``compressor_names``; a hand-typed codec list is the drift to avoid.
+    names = cast("dict[int, str]", vars(zipfile)["compressor_names"])
+    for method in names:
+        try:
+            payload = _make_docx(compress_type=method)
+            with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+                zf.read("word/document.xml")
+        except NotImplementedError:
+            continue
+        readable.append(method)
+    return tuple(readable)
 
 
 def _make_pptx():

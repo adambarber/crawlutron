@@ -321,5 +321,6 @@ and `rowspan` carries it down, and the grid stays rectangular.
 ## Guarantees
 
 Bounded (every list capped, input size refused), deterministic (same bytes ⇒ same result),
-never raises (hostile input, including a damaged zip member, ⇒ `quality="failed"`), and closed
-(CSS and XPath subsets are refused outside, never silently extended).
+never raises (hostile input, including a damaged member of any compression method the reader
+can decode — store, deflate, bzip2 or lzma — ⇒ `quality="failed"`), and closed (CSS and
+XPath subsets are refused outside, never silently extended).
