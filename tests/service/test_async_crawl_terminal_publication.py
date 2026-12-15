@@ -14,7 +14,7 @@ from crawlutron.models.json_value import JsonValue as JsonPayload
 from crawlutron.service import async_crawl_runner
 from crawlutron.service.crawl_endpoint_cores import stored_response_payload
 from crawlutron.storage.job_store import JobStatus
-from crawlutron.storage.result_store import CrawlResultStore
+from crawlutron.storage.result_store import CrawlResultStore, PayloadTooLargeError
 from crawlutron.storage.safe_db import allow_on_loop
 from tests._api_harnesses import admitted_webhook
 from tests._job_harnesses import make_job_store
@@ -36,14 +36,15 @@ class _RecordingResultStore:
 
 
 class _RefusingResultStore:
-    """A result store whose every put is refused."""
+    """A result store whose every put is refused with the configured failure."""
 
-    def __init__(self) -> None:
+    def __init__(self, refusal: Exception) -> None:
+        self.refusal = refusal
         self.attempts = 0
 
     async def aput(self, _request_id: str, _payload: dict[str, object], *, owner: str = "") -> None:
         self.attempts += 1
-        raise RuntimeError("result store refused")
+        raise self.refusal
 
 
 def _envelope(request_id: str) -> dict[str, object]:
@@ -104,8 +105,16 @@ async def test_a_retired_single_shot_row_is_recovered_to_completed(tmp_path, mon
         store.close()
 
 
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        RuntimeError("result store refused"),
+        PayloadTooLargeError("result payload exceeds the result-store cap"),
+    ],
+    ids=["runtime-error", "payload-too-large"],
+)
 async def test_a_result_store_refusal_fails_the_job_and_skips_success_publication(
-    tmp_path, monkeypatch, caplog
+    tmp_path, monkeypatch, caplog, refusal
 ):
     """A refused result put must not leave COMPLETED or fire a success webhook."""
     request_id = "crawl_result_store_refused"
@@ -117,7 +126,7 @@ async def test_a_result_store_refusal_fails_the_job_and_skips_success_publicatio
         return _envelope(request_id)
 
     monkeypatch.setattr(async_crawl_runner, "execute_crawl", fake_crawl)
-    result_store = _RefusingResultStore()
+    result_store = _RefusingResultStore(refusal)
     success_payloads: list[dict[str, object]] = []
 
     async def record_delivery(target, payload):

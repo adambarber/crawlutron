@@ -44,6 +44,24 @@ def _collection(state, name):
     return state.frontier
 
 
+def _raw_connection_clear_collection(db, job_id: str, collection: str) -> None:
+    """Remove one child table's rows out of band without advancing the row fence."""
+    import sqlite3
+
+    from tests._store_leak_ledger import _forget_connection
+
+    tables = {
+        "results": "crawl_job_results",
+        "visited": "crawl_job_visited",
+        "frontier": "crawl_job_frontier",
+    }
+    conn = sqlite3.connect(db)
+    conn.execute(f'DELETE FROM "{tables[collection]}" WHERE job_id = ?', (job_id,))
+    conn.commit()
+    conn.close()
+    _forget_connection(conn)
+
+
 def _raw_connection_save(db, job_id):
     """One out-of-band writer: raw sqlite3, no store lock, no snapshot law."""
     import sqlite3
@@ -65,27 +83,19 @@ def _raw_connection_save(db, job_id):
 
 @pytest.mark.parametrize("collection", ["results", "visited", "frontier"])
 def test_a_stale_process_resyncs_out_of_band_collection_changes(tmp_path, collection):
-    """A's skip must not fire when the table holds different content.
+    """A's skip must not fire when the exposed table holds different content.
 
-    A saves [x, x]; a sibling store shrinks that collection's table to [y]; A
-    re-saves its unchanged state: the table must heal back to A's content."""
+    A saves [x, x]; an out-of-band writer clears that collection's table without
+    moving the row fence; A re-saves its unchanged state and heals the table."""
     db = tmp_path / "jobs.db"
     store_a = store_on(db)
     job = _job_holding(store_a, collection, _COLLECTION_URLS[collection])
     store_a.save(job)
 
-    store_b = store_on(db)
-    sibling = store_b.load(job.job_id)
-    assert sibling is not None
-    y = "https://example.com/y1"
-    sibling.results = [{"url": y, "status": "success"}]
-    sibling.visited = OrderedUrlSet([canonical(y)])
-    sibling.frontier = [FrontierEntry(url=canonical(y), depth=0)]
-    store_b.save(sibling)
+    _raw_connection_clear_collection(db, job.job_id, collection)
+    assert store_a.save(job) is True
 
-    store_a.save(job)  # unchanged in-memory collection, table holds [y1]
-
-    healed = store_b.load(job.job_id)
+    healed = store_a.load(job.job_id)
     assert healed is not None
     assert _collection(healed, collection) == _collection(job, collection), (
         f"{collection}: the out-of-band change was never healed"

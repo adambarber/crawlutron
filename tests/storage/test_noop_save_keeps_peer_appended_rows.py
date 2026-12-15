@@ -19,6 +19,23 @@ def _results_of(store, job_id: str) -> list[dict[str, object]]:
     return loaded.results
 
 
+def _raw_rewrite_result(db, job_id: str, seq: int, payload: dict[str, object]) -> None:
+    """One out-of-band table rewrite without touching the row generation."""
+    import json
+    import sqlite3
+
+    from tests._store_leak_ledger import _forget_connection
+
+    conn = sqlite3.connect(db)
+    conn.execute(
+        'UPDATE "crawl_job_results" SET payload = ? WHERE job_id = ? AND seq = ?',
+        (json.dumps(payload), job_id, seq),
+    )
+    conn.commit()
+    conn.close()
+    _forget_connection(conn)
+
+
 def _captured_deletes(store, job) -> int:
     """Run one save while capturing its statements; return the DELETE count."""
     captured: list[str] = []
@@ -59,17 +76,14 @@ def test_noop_save_keeps_peer_appended_row(tmp_path, existing, peer_url, expecte
 
 
 def test_head_divergence_still_resyncs(tmp_path):
-    """Boundary: a peer's rewritten row still triggers a resync; A's content wins."""
+    """Boundary: an out-of-band rewritten row still triggers a resync; A's content wins."""
     db = tmp_path / "jobs.db"
-    store_a, store_b = store_on(db), store_on(db)
+    store_a = store_on(db)
 
     job, expected = _seed_history(store_a, 20)
 
-    # Peer rewrites row 5 out of band.
-    peer = store_b.load(job.job_id)
-    assert peer is not None
-    peer.results[5] = {"url": "https://example.test/h5", "status": "rewritten-by-peer"}
-    store_b.save(peer)
+    # Another writer rewrites row 5 in the table without advancing the row fence.
+    _raw_rewrite_result(db, job.job_id, 5, {"url": "https://example.test/h5", "status": "rewritten-by-peer"})
 
     assert _captured_deletes(store_a, job) == 1, "head divergence must still resync"
 

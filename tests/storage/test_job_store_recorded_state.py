@@ -183,8 +183,8 @@ def test_set_status_with_claim_now_still_requires_the_owner(tmp_path):
 def test_a_refused_save_does_not_advance_the_in_memory_generation(tmp_path):
     """The generation is the in-memory half of a write the row fence refused.
 
-    The child tables reconcile on a refused row (healing a sibling's change); the
-    row does not, so the loser must stay refused rather than look like a landing.
+    The refused save leaves the row and child tables untouched, so the loser must
+    stay refused rather than look like a landing.
     """
     store = make_job_store(tmp_path)
     try:
@@ -199,6 +199,31 @@ def test_a_refused_save_does_not_advance_the_in_memory_generation(tmp_path):
         assert store.save(loser) is False
 
         assert loser.generation == before, "a refused save claimed the generation it never wrote"
+    finally:
+        store.close()
+
+
+def test_a_refused_stale_save_leaves_completed_results_untouched(tmp_path):
+    """A stale save refused by the fence must not overwrite the winner's results."""
+    store = make_job_store(tmp_path)
+    try:
+        created = store.create_single_shot("race", "https://example.test/", CrawlPolicy())
+        first = store.load(created.job_id)
+        stale = store.load(created.job_id)
+        if first is None or stale is None:
+            raise AssertionError("single-shot row or its snapshots did not load")
+        first.results = [{"url": "https://example.test/", "status": "success", "winner": True}]
+        first.stats["total_crawled"] = 1
+        assert store.save(first) is True
+        assert store.set_status(created.job_id, JobStatus.COMPLETED, expected=JobStatus.PENDING) is True
+        stale.results = [{"url": "https://example.test/", "status": "success", "loser": True}]
+        stale.stats["total_crawled"] = 99
+        assert store.save(stale) is False
+        final = store.load(created.job_id)
+        assert final is not None
+        assert final.status is JobStatus.COMPLETED
+        assert final.results == [{"url": "https://example.test/", "status": "success", "winner": True}]
+        assert final.stats["total_crawled"] == 1
     finally:
         store.close()
 

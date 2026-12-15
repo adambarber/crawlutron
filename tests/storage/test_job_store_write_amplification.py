@@ -283,20 +283,25 @@ def _sibling_adds_a_page(store_a, db_path, pages: int = 30):
 def test_a_second_processs_visited_pages_survive_the_watermark(job_db):
     """#140: a sibling process's pages must not be dropped by a growth save.
 
-    A holds 30 pages, B adds one, then A saves having added one: the reload
-    must show 32. The old count check skipped the write and lost A's page.
+    A holds 30 pages, B adds one; A's stale save is refused without touching
+    the child tables, then a fresh load adds A's page and the reload shows 32.
     """
     store_a, db_path = job_db
     with _sibling_adds_a_page(store_a, db_path) as (job, _store_b):
         assert _visited_rows(db_path, job.job_id) == 31
 
-        # A still holds its pre-B snapshot (the loaded `job`), and saves having
-        # added its own page: only a delta read past A's own writes sees B's page.
+        # A still holds its pre-B snapshot: the generation fence refuses the save,
+        # and the sibling's visited page is not disturbed.
         job.visited.add(canonical("https://example.com/from-a"))
-        store_a.save(job)
+        assert store_a.save(job) is False
+        assert _visited_rows(db_path, job.job_id) == 31, "a refused save touched the visited table"
 
+        a_fresh = loaded_job(store_a, job.job_id)
+        a_fresh.visited.add(canonical("https://example.com/from-a"))
+        assert store_a.save(a_fresh) is True
         reloaded = loaded_job(store_a, job.job_id)
         assert len(reloaded.visited) == 32
+        assert canonical("https://example.com/from-a") in reloaded.visited
         assert canonical("https://example.com/from-b") in reloaded.visited
 
 

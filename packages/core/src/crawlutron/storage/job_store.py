@@ -213,10 +213,9 @@ class JobStore(JobReap, JobLease):
             return self._persist(job)
 
     def _persist(self, job: CrawlJobState, *, admission: RowAdmission | None = None) -> bool:
-        """Write the row and the child tables; False means the fence refused the row.
+        """Write the row and child tables; False means the fence refused the row.
 
-        ``admission`` counts rows and slots inside this transaction, so a refused admit leaves
-        no row; the child tables still reconcile for a sibling's change.
+        Refused rows leave child tables untouched; admission counts inside this transaction.
         """
         with self._accumulators.transaction(job):
             with txn_write(self._conn, owner="job_store.save"):
@@ -228,10 +227,11 @@ class JobStore(JobReap, JobLease):
                 version = connection_data_version(self._conn)
                 job.updated_at = time.time()
                 applied = self._conn.execute(_UPSERT_JOB_ROW_SQL, _job_row_params(job)).rowcount == 1
-                self._accumulators.append(job)
-                # Seeded inside the commit: a refused commit drops it with the rest
-                # of the attempt, so a retry cannot read it as a landed write.
-                self._accumulators._seed_version(job.job_id, version)
+                if applied:
+                    self._accumulators.append(job)
+                    # Seeded inside the commit: a refused commit drops it with the rest
+                    # of the attempt, so a retry cannot read it as a landed write.
+                    self._accumulators._seed_version(job.job_id, version)
             # Reached only once the transaction committed: the generation is the
             # in-memory half of the row write, so a rollback leaves it untouched.
             if applied:
