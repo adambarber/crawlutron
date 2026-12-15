@@ -37,6 +37,7 @@ from crawlutron.service.request_identity import IDEMPOTENCY_HEADER, derive_reque
 from crawlutron.service.webhooks import admit_webhook_target
 from crawlutron.storage.ids import new_request_id
 from crawlutron.storage.job_store import FrontierEntry, JobStore
+from crawlutron.storage.job_store_admission import RowAdmission
 from crawlutron.storage.result_store import CrawlResultStore, CrawlSpillStore
 from crawlutron.vocabulary.limits import (
     MAX_HTTP_TIMEOUT_SECONDS,
@@ -175,6 +176,7 @@ async def _admitted_crawl(
         payload.policy.limits.max_pages,
         tracking=Tracking(job_store=job_store, concurrency_tracker=concurrency_tracker),
         payload=payload,
+        row_backed=async_door,
     ) as owner:
         if async_door:
             return await _accepted_async(
@@ -247,7 +249,12 @@ async def _accepted_async(
     # store's tier, and two tier sources drift apart the moment they differ.
     batch = [FrontierEntry(url=url, depth=0) for _, url in checked]
     await job_store.acreate_single_shot(
-        request_id, checked[0][0], payload.policy, owner=owner, frontier=batch
+        request_id,
+        checked[0][0],
+        payload.policy,
+        owner=owner,
+        frontier=batch,
+        admission=RowAdmission(caller.max_concurrency),
     )
     from crawlutron.service.async_crawl_runner import run_async_crawl
 

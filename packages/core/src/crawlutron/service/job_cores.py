@@ -27,6 +27,7 @@ from crawlutron.service.errors import AuthRefusal
 from crawlutron.service.job_control import control_job_core, raise_job_not_found
 from crawlutron.service.main_helpers import build_job_status
 from crawlutron.service.request_identity import derive_request_id
+from crawlutron.storage.job_store_admission import RowAdmission
 from crawlutron.transport.request_profile import cookie_namespace_for
 from crawlutron.vocabulary.limits import DEFAULT_JOB_LIST_LIMIT
 from safe_url.host_policy import HostPolicy
@@ -95,12 +96,16 @@ async def create_job_core(
         profile = dict(resolved_policy.request_profile)
         profile["cookie_namespace"] = namespace
         resolved_policy = resolved_policy.model_copy(update={"request_profile": profile})
-    # A whole-site job persists a durable row; admit reserves a slot across the
-    # check->insert window and hands it to the durable row at block exit.
+    # The durable row is the whole-site job's one representation: the insert
+    # counts rows and slots, so admit reserves no slot beside it.
     tracking = Tracking(job_store=job_store, concurrency_tracker=concurrency_tracker)
-    async with admit(caller, bound, tracking=tracking):
+    async with admit(caller, bound, tracking=tracking, row_backed=True):
         job = await job_store.acreate(
-            checked[0][0], resolved_policy, owner=caller.caller_id, job_id=request_id
+            checked[0][0],
+            resolved_policy,
+            owner=caller.caller_id,
+            job_id=request_id,
+            admission=RowAdmission(caller.max_concurrency),
         )
     job_runner.start_job(job.job_id, job_store, settings, shutdown_event)
     row = await job_store.astatus(job.job_id)

@@ -606,6 +606,7 @@ graph LR
     service_job_cores --> service_job_runner
     service_job_cores --> service_main_helpers
     service_job_cores --> service_request_identity
+    service_job_cores --> storage_job_store_admission
     service_job_cores --> transport_request_profile
     service_job_cores --> vocabulary_limits
     service_job_cores --> host_policy
@@ -856,11 +857,9 @@ graph LR
     storage_coordination_store --> runtime_resource_budget
     storage_coordination_store --> storage_migrations_manifest
     storage_coordination_store --> storage_sqlite_store
-    storage_coordination_sync_slots --> models_quota_count
     storage_coordination_sync_slots --> storage_coordination_store
-    storage_coordination_sync_slots --> storage_ids
     storage_coordination_sync_slots --> storage_migrations_manifest
-    storage_coordination_sync_slots --> storage_safe_db
+    storage_coordination_sync_slots --> storage_sync_slots
     storage_coordination_throttle_store --> storage_coordination_store
     storage_coordination_throttle_store --> storage_migrations_manifest
     storage_coordination_throttle_store --> storage_safe_db
@@ -869,6 +868,7 @@ graph LR
     storage_job_store --> service_effects
     storage_job_store --> storage_coordination_store
     storage_job_store --> storage_ids
+    storage_job_store --> storage_job_store_admission
     storage_job_store --> storage_safe_db
     storage_job_store --> storage_sqlite_store
     storage_job_store --> host_policy
@@ -879,6 +879,11 @@ graph LR
     storage_job_store_accumulators --> storage_safe_db
     storage_job_store_accumulators --> storage_sqlite_store
     storage_job_store_accumulators --> host_policy
+    storage_job_store_admission --> models_quota_count
+    storage_job_store_admission --> service_errors
+    storage_job_store_admission --> storage_job_store_collections
+    storage_job_store_admission --> storage_safe_db
+    storage_job_store_admission --> storage_sync_slots
     storage_job_store_append --> safety_json_safe
     storage_job_store_append --> storage_safe_db
     storage_job_store_collections --> admission_policy
@@ -980,6 +985,9 @@ graph LR
     storage_safe_db --> runtime_process_state
     storage_safe_db --> storage_read_door_registry
     storage_sqlite_store --> runtime_process_state
+    storage_sync_slots --> models_quota_count
+    storage_sync_slots --> storage_ids
+    storage_sync_slots --> storage_safe_db
     storage_url_admission_memo --> runtime_process_state
     storage_url_admission_memo --> host_policy
     storage_url_admission_memo --> normalized_url
@@ -1694,6 +1702,7 @@ graph LR
     api_crawl_endpoint --> service_webhooks
     api_crawl_endpoint --> storage_ids
     api_crawl_endpoint --> storage_job_store
+    api_crawl_endpoint --> storage_job_store_admission
     api_crawl_endpoint --> storage_result_store
     api_crawl_endpoint --> vocabulary_limits
     api_crawl_endpoint --> api_exceptions

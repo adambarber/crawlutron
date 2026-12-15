@@ -13,6 +13,7 @@ from crawlutron.safety.json_safe import ParseRefused
 from crawlutron.service.effects import EffectContainer
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.ids import new_job_id
+from crawlutron.storage.job_store_admission import RowAdmission, admit_row
 from crawlutron.storage.migrations import StoreSchema
 from crawlutron.storage.safe_db import (
     in_txn,
@@ -119,7 +120,11 @@ class JobStore(JobReap, JobLease):
         self._host_policy = policy
         self.tier = tier
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn, memory_name = connect_store(self.db_path, schema=StoreSchema.CRAWL_JOBS)
+        self._conn, memory_name = connect_store(
+            self.db_path,
+            schema=StoreSchema.CRAWL_JOBS,
+            companions=(StoreSchema.COORDINATION_SYNC_SLOTS,),
+        )
         # The lease predicates read a stamp through one SQL function, whose truth
         # the reader shares: an undatable stamp is infinitely old, never fresh.
         self._conn.create_function("claim_stamp", 1, claim_stamp, deterministic=True)
@@ -161,7 +166,13 @@ class JobStore(JobReap, JobLease):
         return self._read_collections(row, with_accumulators=with_accumulators)
 
     def create(
-        self, root_url: str, policy: PolicyLike, *, owner: str = "", job_id: str | None = None
+        self,
+        root_url: str,
+        policy: PolicyLike,
+        *,
+        owner: str = "",
+        job_id: str | None = None,
+        admission: RowAdmission | None = None,
     ) -> CrawlJobState:
         canonical_root = NormalizedUrl(root_url, policy=self._host_policy)
         return _create_job(
@@ -172,10 +183,18 @@ class JobStore(JobReap, JobLease):
             read_policy(policy, self.tier),
             frontier=[FrontierEntry(url=canonical_root, depth=0)],
             owner=owner,
+            admission=admission,
         )
 
     def create_single_shot(
-        self, job_id: str, root_url: str, policy: PolicyLike, *, owner: str = "", frontier: _Batch = None
+        self,
+        job_id: str,
+        root_url: str,
+        policy: PolicyLike,
+        *,
+        owner: str = "",
+        frontier: _Batch = None,
+        admission: RowAdmission | None = None,
     ) -> CrawlJobState:
         return _create_job(
             self,
@@ -185,6 +204,7 @@ class JobStore(JobReap, JobLease):
             read_policy(policy, self.tier),
             frontier=frontier,
             owner=owner,
+            admission=admission,
         )
 
     def save(self, job: CrawlJobState) -> bool:
@@ -192,16 +212,22 @@ class JobStore(JobReap, JobLease):
         with self._lock:
             return self._persist(job)
 
-    def _persist(self, job: CrawlJobState) -> bool:
+    def _persist(self, job: CrawlJobState, *, admission: RowAdmission | None = None) -> bool:
         """Write the row and the child tables; False means the fence refused the row.
 
-        The child tables reconcile even on a refused row (a sibling's change is
-        healed there); the row, the generation and the advanced marks do not.
+        ``admission`` counts rows and slots inside this transaction, so a refused admit leaves
+        no row; the child tables still reconcile for a sibling's change.
         """
         with self._accumulators.transaction(job):
             with txn_write(self._conn, owner="job_store.save"):
                 if not self._may_write(job):
                     return False
+                if admission is not None:
+                    admit_row(
+                        self._conn,
+                        owner=job.owner,
+                        max_concurrency=admission.max_concurrency,
+                    )
                 self._accumulators._seed_table_truth(job.job_id)
                 version = connection_data_version(self._conn)
                 job.updated_at = time.time()

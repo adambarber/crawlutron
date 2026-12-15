@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -156,10 +156,16 @@ def _has() -> bool:
 process_state.register(__name__, _reset, _has)
 
 
-def connect_store(db_path: str | Path, *, schema: StoreSchema) -> tuple[sqlite3.Connection, str | None]:
+def connect_store(
+    db_path: str | Path,
+    *,
+    schema: StoreSchema,
+    companions: Sequence[StoreSchema] = (),
+) -> tuple[sqlite3.Connection, str | None]:
     """Open and configure the long-lived store connection, then migrate its database.
 
-    The memory name is returned so the caller can lock on the identity the migration took.
+    ``companions`` are the other schemas this one file carries, so counting a companion
+    table inside a write transaction owns both; the memory name is returned for locking.
     """
     # Service PRAGMAs come from ``configure_store_connection``; the migration's own
     # connection carries the same PRAGMAs, which is why writes serialize on the file's lock.
@@ -168,7 +174,8 @@ def connect_store(db_path: str | Path, *, schema: StoreSchema) -> tuple[sqlite3.
         configure_store_connection(conn)
         from crawlutron.storage.migrations import migrate_store
 
-        migrate_store(db_path, schema, memory_name=memory_name)
+        for owned in (schema, *companions):
+            migrate_store(db_path, owned, memory_name=memory_name)
     except BaseException:
         conn.close()
         raise

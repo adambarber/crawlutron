@@ -214,13 +214,15 @@ def make_crawled_job_store(tmpdir: str, pages: int) -> tuple[JobStore, CrawlJobS
 class LoopGuardJobStore(JobStore):
     """The real store, with every sync entry point refusing to run on the loop."""
 
-    def create(self, root_url, policy, *, owner="", job_id=None):
+    def create(self, root_url, policy, *, owner="", job_id=None, admission=None):
         _refuse_on_loop("JobStore.create")
-        return super().create(root_url, policy, owner=owner, job_id=job_id)
+        return super().create(root_url, policy, owner=owner, job_id=job_id, admission=admission)
 
-    def create_single_shot(self, job_id, root_url, policy, *, owner="", frontier=None):
+    def create_single_shot(self, job_id, root_url, policy, *, owner="", frontier=None, admission=None):
         _refuse_on_loop("JobStore.create_single_shot")
-        return super().create_single_shot(job_id, root_url, policy, owner=owner, frontier=frontier)
+        return super().create_single_shot(
+            job_id, root_url, policy, owner=owner, frontier=frontier, admission=admission
+        )
 
     def save(self, job):
         _refuse_on_loop("JobStore.save")

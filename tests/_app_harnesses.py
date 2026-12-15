@@ -48,9 +48,12 @@ def admit_app(settings=None) -> FastAPI:
 
 
 def mount_concurrency_tracker(client):
-    """Attach the sync-door register to the client's app and return it."""
+    """Return the app's sync-door register, wiring a production-shaped one when absent."""
     from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 
-    tracker = CallerConcurrencyTracker()
-    mounted_app(client).state.concurrency_tracker = tracker
+    app = mounted_app(client)
+    tracker = getattr(app.state, "concurrency_tracker", None)
+    if tracker is None:
+        tracker = CallerConcurrencyTracker()
+        app.state.concurrency_tracker = tracker
     return tracker

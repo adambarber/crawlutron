@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from crawlutron.models.json_value import JsonValue
 
     from .job_store import JobStore
+    from .job_store_admission import RowAdmission
 
 _logger = logging.getLogger(__name__)
 
@@ -323,6 +324,7 @@ def _create_job(
     frontier: list[FrontierEntry] | None = None,
     *,
     owner: str = "",
+    admission: RowAdmission | None = None,
 ) -> CrawlJobState:
     """The one place a job is born, for both kinds, and the one place it is written.
     A module function so the row's content and the locked write are one decision;
@@ -340,7 +342,7 @@ def _create_job(
         tier=store.tier,
     )
     with store._lock:
-        store._persist(job)
+        store._persist(job, admission=admission)
     return job
 
 

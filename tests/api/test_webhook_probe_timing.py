@@ -1,40 +1,29 @@
-"""Ordering proof: the webhook probe runs before admission reserves the caller's slot.
+"""Ordering proof: the webhook probe runs before admission inserts the caller's row.
 
-A wall-clock assertion cannot state this: with spare concurrency nothing
-contends, and with none the second request is refused on quota.
+A wall-clock assertion cannot state this: with spare concurrency nothing contends, and
+with none the second request is refused on quota.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from typing import cast
-from unittest.mock import patch
 
-from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
+from crawlutron.storage.job_store import CrawlJobState
+from tests._admission_hooks import parked_insert
 from tests._clocks import await_signalled
 from tests.factories.client import quota_client
 
-_reserve = cast("Callable[..., Awaitable[object]]", CallerConcurrencyTracker.reserve)
 
-
-async def test_webhook_probe_completes_before_admission_is_entered(tmp_path, monkeypatch):
-    """The probe runs before admission reserves the slot, so it cannot hold the lock."""
+async def test_webhook_probe_completes_before_the_admit_insert(tmp_path, monkeypatch):
+    """The probe runs before the admit transaction, so it cannot hold the admit lock."""
     events: list[str] = []
     probe_entered = asyncio.Event()
     release_probe = asyncio.Event()
-    reserved_after: list[tuple[str, ...]] = []
+    inserted_after: list[tuple[str, ...]] = []
 
     async def parked_probe(webhook_url: str, *, host_policy: object = None) -> None:
         events.append("probe_entered")
         probe_entered.set()
         await release_probe.wait()
         events.append("probe_done")
-
-    async def recording_reserve(self: object, *args: object, **kwargs: object) -> object:
-        # Sampled inside the reserve call: the request coroutine reaches admission
-        # without yielding first, so this snapshot is the ordering, not a guess.
-        reserved_after.append(tuple(events))
-        events.append("reserve")
-        return await _reserve(self, *args, **kwargs)
 
     monkeypatch.setattr("crawlutron.service.webhooks.validate_webhook_url_async", parked_probe)
 
@@ -43,31 +32,39 @@ async def test_webhook_probe_completes_before_admission_is_entered(tmp_path, mon
         await await_signalled(probe_entered, "the webhook probe to be entered")
         release_probe.set()
 
-    with patch.object(CallerConcurrencyTracker, "reserve", recording_reserve):
-        async with quota_client(tmp_path) as (client, _store, _results, keys):
-            issued = await keys.aissue_key("agent-a", max_concurrency=2)
-            _released, response = await asyncio.gather(
-                release_when_parked(),
-                client.post(
-                    "/v1/crawl",
-                    json={
-                        "url": "http://example.com/",
-                        "async_mode": True,
-                        "policy": {"limits": {"max_pages": 10}},
-                        "webhook_url": "https://webhook.example.com/cb",
-                    },
-                    headers={"X-API-Key": issued.secret},
-                ),
-            )
+    async with quota_client(tmp_path) as (client, store, _results, keys):
 
-    assert reserved_after == [("probe_entered", "probe_done")], (
-        "admission reserved the caller's slot before the webhook probe finished; "
-        f"reserve entered with {reserved_after} recorded, full order: {events}"
+        def _sample(job: CrawlJobState) -> None:
+            events.append("insert")
+
+        monkeypatch.setattr(
+            store,
+            "acreate_single_shot",
+            parked_insert(store, before=lambda: inserted_after.append(tuple(events)), observe=_sample),
+        )
+        issued = await keys.aissue_key("agent-a", max_concurrency=2)
+        _released, response = await asyncio.gather(
+            release_when_parked(),
+            client.post(
+                "/v1/crawl",
+                json={
+                    "url": "http://example.com/",
+                    "async_mode": True,
+                    "policy": {"limits": {"max_pages": 10}},
+                    "webhook_url": "https://webhook.example.com/cb",
+                },
+                headers={"X-API-Key": issued.secret},
+            ),
+        )
+
+    assert inserted_after == [("probe_entered", "probe_done")], (
+        "admission inserted the caller's row before the webhook probe finished; "
+        f"insert entered with {inserted_after} recorded, full order: {events}"
     )
     assert response.status_code == 202, response.text
-    assert events[:3] == ["probe_entered", "probe_done", "reserve"], (
-        "the webhook probe must finish before admission reserves the caller's "
-        f"slot; observed order: {events[:4]}"
+    assert events[:3] == ["probe_entered", "probe_done", "insert"], (
+        "the webhook probe must finish before admission counts the caller's rows and "
+        f"slots; observed order: {events[:4]}"
     )
 
 

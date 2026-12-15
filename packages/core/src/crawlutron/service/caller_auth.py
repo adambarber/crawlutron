@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.models.caller_key import CallerKey
 from crawlutron.models.quota_count import validated_quota
-from crawlutron.service.errors import CookieNamespaceRefusal, QuotaRefusal
+from crawlutron.service.errors import CookieNamespaceRefusal, DomainError, QuotaRefusal
 from crawlutron.transport.cookie_jar import COOKIE_NAMESPACE
 from crawlutron.transport.request_profile import cookie_namespace_for
 
@@ -160,11 +160,12 @@ async def admit(
     *,
     tracking: Tracking,
     payload: PolicyCarrier | None = None,
+    row_backed: bool = False,
 ) -> AsyncGenerator[str]:
-    """Admit one request: resolve the page bound, the quotas, the cookie namespace.
+    """Admit one request: the page bound, the quotas, the cookie namespace.
 
-    One durable reservation under BEGIN IMMEDIATE (store write lock = cross-worker
-    mutex) for both doors; the asyncio lock serializes in-process callers only.
+    A slot door reserves one slot under BEGIN IMMEDIATE; ``row_backed`` is the door that
+    inserts its own row, whose transaction counts rows and slots instead.
     """
     active = caller if caller is not None else anonymous_caller()
     resolved = resolve_page_limit(active, requested_pages)
@@ -173,6 +174,11 @@ async def admit(
     check_page_quota(active, resolved)
     job_store = tracking.job_store
     concurrency_tracker = tracking.concurrency_tracker
+    if row_backed:
+        if job_store is None:
+            raise DomainError(500, "job_store_unwired", "A row-backed door admitted without a job store")
+        yield active.caller_id
+        return
     if concurrency_tracker is None:
         active_count = (
             await job_store.aactive_count_for_caller(active.caller_id) if job_store is not None else 0

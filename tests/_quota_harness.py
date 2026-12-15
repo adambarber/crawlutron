@@ -63,7 +63,12 @@ def keyed_overrides(
 
     ``job_store``/``result_store`` are optional because a keyed door may serve
     routes that need only the key plane; each named store is wired when given."""
-    app.state.concurrency_tracker = CallerConcurrencyTracker()
+    if job_store is not None or getattr(app.state, "concurrency_tracker", None) is None:
+        app.state.concurrency_tracker = (
+            CallerConcurrencyTracker(coordination_db_path=job_store.db_path)
+            if job_store is not None
+            else CallerConcurrencyTracker()
+        )
     app.state.caller_key_store = keys
     grant_test_admin_token(app)
     overrides: dict[Callable[[Request], object], Callable[[], object]] = {

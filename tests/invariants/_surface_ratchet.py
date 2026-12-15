@@ -213,6 +213,10 @@ DECLARED_SURFACE_RATCHET = {
     # #1649: the cap ledger and its row model are the two declared homes of the
     # derivation gate; surface is data (rows) plus the frozen literal ratchet.
     "packages/core/src/crawlutron/runtime/cap_inventory.py": (2, 0),
+    # #2258: the row-backed admit and the sync-slot rows it counts; the store's insert
+    # transaction is the one door that sees both representations of a live request.
+    "packages/core/src/crawlutron/storage/job_store_admission.py": (3, 2),
+    "packages/core/src/crawlutron/storage/sync_slots.py": (7, 6),
     # #1649: the row type and the three decisions a cap can carry.
     "packages/core/src/crawlutron/runtime/cap_inventory_model.py": (4, 0),
     # #664 raised 18,15 -> 19,16 (verify_admin_secret); #822 raised 21,18 -> 22,19

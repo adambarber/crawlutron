@@ -38,6 +38,8 @@ DOOR_TEST_FILES = frozenset(
         "tests/admission/test_task_scope_idempotent_release.py",
         "tests/admission/test_task_scope_exit_bound.py",
         "tests/api/test_async_crawl_cancel_double_landing.py",
+        # #2258: the async door's admit window is held open by raw tasks, by construction.
+        "tests/api/test_admission_counts_once.py",
         "tests/api/test_async_crawl_cancel_while_queued.py",
         "tests/service/test_job_runner_shutdown_grace.py",  # #1673 shutdown drain conformance
         "tests/service/test_resume_wedge_liveness.py",
