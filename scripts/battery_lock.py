@@ -103,10 +103,16 @@ def acquire_battery_lock(path: Path, wait: float) -> int | None:
         return fd
 
 
-def held_line(waited: float, budget: float, holder: int | None, prefix: str = "gate fanout") -> str:
-    """The refusal line: how long we waited, the budget, the holder, and the knob."""
+def held_line(
+    waited: float,
+    budget: float,
+    holder: int | None,
+    prefix: str = "gate fanout",
+    knob: str = BATTERY_WAIT_ENV,
+) -> str:
+    """The refusal line: how long we waited, the budget, the holder, and the caller's own knob."""
     return (
         f"{prefix}: battery {FAIL_HELD} waited={waited:.1f}s budget={budget:.0f}s "
         f"holder_pid={holder if holder is not None else 'none'} \u2014 the battery runs once per machine; "
-        f"retry later (set {BATTERY_WAIT_ENV}=<seconds> to hang up sooner)"
+        f"retry later (set {knob}=<seconds> to hang up sooner)"
     )

@@ -58,6 +58,7 @@ def test_a_held_lock_refuses_the_second_door_and_names_the_holder(tmp_path, monk
     refusal = capsys.readouterr().err
     assert "battery door: battery LOCK_HELD" in refusal
     assert f"holder_pid={os.getpid()}" in refusal
+    assert f"set {battery_door.WAIT_ENV}=" in refusal
 
 
 def test_the_door_runs_the_command_and_releases_the_lock_after_failure(tmp_path) -> None:

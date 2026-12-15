@@ -51,7 +51,11 @@ def run_locked(command: Sequence[str], lock_path: Path) -> int:
         holder = battery_lock.read_holder(lock_path)
         print(
             battery_lock.held_line(
-                time.monotonic() - started, _wait_seconds(), holder, prefix="battery door"
+                time.monotonic() - started,
+                _wait_seconds(),
+                holder,
+                prefix="battery door",
+                knob=WAIT_ENV,
             ),
             file=sys.stderr,
         )
