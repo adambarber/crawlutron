@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 import pathlib
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 
 from crawlutron.config import env as config_env
 from scripts.ast_scopes import is_body_owner
@@ -44,6 +44,14 @@ _RAW_MAPPING_NAMES = frozenset({"environ", "os.environ"})
 def _parent_map(root: ast.AST) -> dict[int, ast.AST]:
     """Every node's parent by identity, so a string literal can walk outward."""
     return {id(child): node for node in ast.walk(root) for child in ast.iter_child_nodes(node)}
+
+
+def _ancestors(node: ast.AST, parents: Mapping[int, ast.AST]) -> Iterator[ast.AST]:
+    """Every ancestor of ``node``, nearest first."""
+    current = parents.get(id(node))
+    while current is not None:
+        yield current
+        current = parents.get(id(current))
 
 
 def _aliases(tree: ast.AST) -> dict[str, str]:
@@ -92,15 +100,13 @@ def reader_reference(tree: ast.AST, node: ast.Constant) -> str | None:
     if isinstance(expression, ast.Expr) and expression.value is node and scope is not None:
         if _first_statement(scope) is expression:
             return None
-    current: ast.AST = node
-    while id(current) in parents:
-        current = parents[id(current)]
-        if isinstance(current, ast.Call) and _call_name(current, aliases) in READER_CALL_NAMES:
+    for ancestor in _ancestors(node, parents):
+        if isinstance(ancestor, ast.Call) and _call_name(ancestor, aliases) in READER_CALL_NAMES:
             return node.value
         if (
-            isinstance(current, ast.Subscript)
-            and current.slice is node
-            and ast.unparse(current.value) in _RAW_MAPPING_NAMES
+            isinstance(ancestor, ast.Subscript)
+            and ancestor.slice is node
+            and ast.unparse(ancestor.value) in _RAW_MAPPING_NAMES
         ):
             return node.value
     return None

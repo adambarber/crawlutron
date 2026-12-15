@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import ast
 import re
+from pathlib import Path
+
+import pytest
 
 from crawlutron.config.env_reader_keys import DRIFT_VERDICT, RECOGNIZED_ENV_NAMES
 from scripts import env_knob_walk
@@ -27,20 +30,24 @@ def test_the_manifest_names_only_knobs():
     assert all(name.startswith("CRAWLUTRON_") for name in RECOGNIZED_ENV_NAMES)
 
 
-def test_the_drift_compare_bites_a_stale_manifest(tmp_path, monkeypatch, capsys):
-    """Kills a compare that reads the file it guards: a stale copy must print the verdict."""
+def _stale_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A stale reader-keys copy repointed as the walker's DOC, returned for the caller."""
     stale = tmp_path / "env_reader_keys.py"
     stale.write_text("RECOGNIZED_ENV_NAMES = frozenset()\n", encoding="utf-8")
     monkeypatch.setattr(env_knob_walk, "DOC", stale)
+    return stale
+
+
+def test_the_drift_compare_bites_a_stale_manifest(tmp_path, monkeypatch, capsys):
+    """Kills a compare that reads the file it guards: a stale copy must print the verdict."""
+    _stale_manifest(tmp_path, monkeypatch)
     assert env_knob_walk.main([]) == 1
     assert DRIFT_VERDICT in capsys.readouterr().out
 
 
 def test_the_render_mode_repairs_the_manifest(tmp_path, monkeypatch):
     """Kills a repair mode that reports success without writing the live render."""
-    stale = tmp_path / "env_reader_keys.py"
-    stale.write_text("RECOGNIZED_ENV_NAMES = frozenset()\n", encoding="utf-8")
-    monkeypatch.setattr(env_knob_walk, "DOC", stale)
+    stale = _stale_manifest(tmp_path, monkeypatch)
     assert env_knob_walk.main(["--render"]) == 0
     assert read_file_text(stale) == render()
     assert env_knob_walk.main([]) == 0

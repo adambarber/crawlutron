@@ -25,20 +25,28 @@ def _event_names(records: list[logging.LogRecord], event: str) -> list[str]:
     ]
 
 
+def _settings_after_reading(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    key: str,
+    value: str,
+) -> CrawlerSettings:
+    """Set ``key`` to ``value`` and read the settings once, recording every warning."""
+    monkeypatch.setenv(key, value)
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        return CrawlerSettings.from_mapping()
+
+
 def test_a_typoed_environment_key_warns_without_raising(monkeypatch, caplog):
     """The production shape of D1: the value is ignored and the key is named, never a raise."""
-    monkeypatch.setenv("CRAWLUTRON_DEFAULT_TIMEOUT_SECOND", "7")
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
-        settings = CrawlerSettings.from_mapping()
+    settings = _settings_after_reading(monkeypatch, caplog, "CRAWLUTRON_DEFAULT_TIMEOUT_SECOND", "7")
     assert settings.default_timeout_seconds == 30
     assert _event_names(caplog.records, "unknown_env_key") == ["CRAWLUTRON_DEFAULT_TIMEOUT_SECOND"]
 
 
 def test_a_retired_key_warns_by_its_own_name(monkeypatch, caplog):
     """Kills a census built from the field roster, which calls a retired key recognized."""
-    monkeypatch.setenv("CRAWLUTRON_HTTP_MAX_CONNECTIONS", "8")
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
-        CrawlerSettings.from_mapping()
+    _settings_after_reading(monkeypatch, caplog, "CRAWLUTRON_HTTP_MAX_CONNECTIONS", "8")
     assert _event_names(caplog.records, "unknown_env_key") == ["CRAWLUTRON_HTTP_MAX_CONNECTIONS"]
 
 
@@ -62,9 +70,7 @@ def test_a_name_this_process_published_stays_quiet(caplog):
 
 def test_an_unpublished_name_warns_even_when_the_variable_is_set(caplog, monkeypatch):
     """The negative control for the row above: the same name without a publication reds."""
-    monkeypatch.setenv("CRAWLUTRON_TEST_ONLY_UNPUBLISHED", "4")
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
-        CrawlerSettings.from_mapping()
+    _settings_after_reading(monkeypatch, caplog, "CRAWLUTRON_TEST_ONLY_UNPUBLISHED", "4")
     assert _event_names(caplog.records, "unknown_env_key") == ["CRAWLUTRON_TEST_ONLY_UNPUBLISHED"]
 
 
