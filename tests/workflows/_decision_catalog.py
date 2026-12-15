@@ -22,7 +22,8 @@ def test_nightly_runs_the_full_marker_set(tmp_path: Path) -> None:
     assert {"test_browser_row", "test_slow_row"} <= selected_rows(tmp_path, marker=marker)
 
 
-@decision("release", Decision.TRUSTED_AT_PUBLISH, jobs=("publish", "testpypi"))
+@decision("release", Decision.TRUSTED_AT_PUBLISH, jobs=("publish",))
+@decision("ci", Decision.TRUSTED_AT_PUBLISH, jobs=("testpypi",))
 def test_publish_authenticates_with_trusted_publishing_and_no_token() -> None:
     release = workflow("release")
     publish = release.jobs["publish"]
@@ -150,9 +151,47 @@ def test_the_post_release_verifier_holds_read_scopes_only() -> None:
     assert PermissionLevel.WRITE not in scopes
 
 
-@decision("weekly", Decision.MUTATION_RETIRED, jobs=())
-def test_weekly_has_no_mutation_testing_job() -> None:
-    assert "mutation-testing" not in workflow("weekly").jobs
+@decision("weekly", Decision.MUTATION_BOUNDED, jobs=("mutation-probe",))
+def test_the_mutation_probe_is_bounded_and_floor_gated() -> None:
+    """The job runs the probe module: a bare mutmut cannot see this layout, and a score
+    below the module's pinned floor is the only way the job fails on mutation."""
+    job = workflow("weekly").jobs["mutation-probe"]
+    step = job.step_named("Run the bounded weekly mutation probe")
+    assert (step.run or "").strip() == ".venv/bin/python -m scripts.mutation_probe"
+    assert job.timeout_minutes == 30, (
+        "the measured run is 110s at 13.5 mutations/s; the ceiling is its own budget"
+    )
+    assert all(step.continue_on_error is None for step in job.steps), "a masked probe is not a probe"
+    assert all("mutmut run" not in (item.run or "") for item in job.steps), (
+        "a bare mutmut run has no [tool.mutmut] section and cannot name this tree's mutants"
+    )
+
+
+@decision("weekly", Decision.MANIFEST_FETCH_DISTINCT, jobs=("manifest-drift-guard",))
+def test_the_manifest_guard_keeps_drift_as_the_git_diff_verdict() -> None:
+    """The fetch reports misses; only the snapshot diff decides drift, after the roster check."""
+    job = workflow("weekly").jobs["manifest-drift-guard"]
+    refresh = job.step_named("Re-fetch every pinned action manifest and vendor snapshots")
+    assert "scripts.vendor_action_snapshots" in (refresh.run or "")
+    assert refresh.env.get("GH_TOKEN") == "${{ github.token }}", (
+        "an unauthenticated gh fetch is rate limited on a shared runner"
+    )
+    roster = job.step_named("Fail if a pin or its vendored snapshot is absent from the snapshot tree")
+    assert "scripts.pin_verify check" in (roster.run or "")
+    verdict = job.step_named("Fail if any vendored snapshot drifted from its pinned manifest")
+    assert (verdict.run or "").strip() == "git diff --exit-code -- .github/action-snapshots"
+    untracked = job.step_named("Fail if the vendorer left any untracked file in the snapshot tree")
+    untracked_run = untracked.run or ""
+    assert "git status --porcelain --untracked-files=all -- .github/action-snapshots" in untracked_run
+    assert "exit 1" in untracked_run, "printing git status without failing leaves untracked drift quiet"
+    order = [step.name for step in job.steps]
+    assert (
+        order.index(refresh.name)
+        < order.index(roster.name)
+        < order.index(verdict.name)
+        < order.index(untracked.name)
+    ), "the fetch must create a missing snapshot before the roster and both drift checks judge it"
+    assert all(step.continue_on_error is None for step in job.steps), "a masked guard is not a guard"
 
 
 @decision("release-backfill", Decision.ATTEST_EXISTING_ASSETS, jobs=("attest",))

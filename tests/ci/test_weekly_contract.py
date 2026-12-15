@@ -208,29 +208,54 @@ def _mutmut_argument_lists(document: object) -> Iterator[list[str]]:
                         yield tokens[position + 1 :]
 
 
+def _flag_offenders(args: list[str], commands: frozenset[str], flags: dict[str, frozenset[str]]) -> list[str]:
+    """Every mutmut argument vector the pinned CLI cannot satisfy, named by refusal."""
+    offenders: list[str] = []
+    command = next((arg for arg in args if not arg.startswith("-")), None)
+    if command not in commands:
+        offenders.append(f"unknown mutmut command {command!r}; supported: {sorted(commands)}")
+        return offenders
+    unsupported = [arg for arg in args if arg.startswith("-") and arg.split("=")[0] not in flags[command]]
+    if unsupported:
+        offenders.append(f"flags absent from pinned mutmut {command}: {unsupported}")
+    return offenders
+
+
 def _mutmut_flag_offenders(
     document: object, commands: frozenset[str], flags: dict[str, frozenset[str]]
 ) -> list[str]:
     """Every workflow mutmut call the pinned CLI cannot satisfy, named by refusal."""
-    offenders: list[str] = []
-    for args in _mutmut_argument_lists(document):
-        command = next((arg for arg in args if not arg.startswith("-")), None)
-        if command not in commands:
-            offenders.append(f"unknown mutmut command {command!r}; supported: {sorted(commands)}")
-            continue
-        unsupported = [arg for arg in args if arg.startswith("-") and arg.split("=")[0] not in flags[command]]
-        if unsupported:
-            offenders.append(f"flags absent from pinned mutmut {command}: {unsupported}")
-    return offenders
+    return [
+        offender
+        for args in _mutmut_argument_lists(document)
+        for offender in _flag_offenders(args, commands, flags)
+    ]
 
 
-def test_weekly_invokes_only_flags_from_the_pinned_mutmut_cli(tmp_path: Path) -> None:
-    """No mutmut call in weekly.yml may use a flag or command the pin lacks."""
+def test_the_probe_invokes_only_flags_from_the_pinned_mutmut_cli() -> None:
+    """The probe's own mutmut argv must stay inside the pinned CLI's run surface."""
+    import scripts.mutation_probe as probe
+
     commands, flags = _pinned_mutmut_surface()
-    document = workflow_document()
-    assert list(_mutmut_argument_lists(document)), "weekly.yml must invoke mutmut (non-empty set)"
-    offenders = _mutmut_flag_offenders(document, commands, flags)
+    offenders = _flag_offenders(list(probe.MUTMUT_RUN_ARGS), commands, flags)
     assert not offenders, offenders
+
+
+def test_the_stats_command_uses_only_the_pinned_mutmut_cli_surface() -> None:
+    """The stats export argv is a contract surface too, not only the run argv."""
+    import scripts.mutation_probe as probe
+
+    commands, flags = _pinned_mutmut_surface()
+    offenders = _flag_offenders(list(probe.MUTMUT_STATS_ARGS), commands, flags)
+    assert not offenders, offenders
+
+
+def test_the_probe_flag_guard_bites_a_reintroduced_two_x_flag() -> None:
+    """Bite: a planted 2.x flag in the probe's argv is refused by name against the pin."""
+    commands, flags = _pinned_mutmut_surface()
+    offenders = _flag_offenders(["run", "--paths-to-mutate", "tests/invariants"], commands, flags)
+    assert len(offenders) == 1, offenders
+    assert "--paths-to-mutate" in offenders[0], offenders
 
 
 def test_mutmut_guard_names_a_reintroduced_two_x_flag_and_command(tmp_path: Path) -> None:

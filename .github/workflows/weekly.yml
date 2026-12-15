@@ -109,13 +109,13 @@ jobs:
           UV_PYTHON_PREFERENCE: only-system
         shell: bash
 
-      - name: Run weekly mutmut mutation probe
-        run: .venv/bin/mutmut run --max-children 4
+      - name: Run the bounded weekly mutation probe
+        run: .venv/bin/python -m scripts.mutation_probe
 
   manifest-drift-guard:
     name: Action-manifest snapshot drift guard
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 35
     permissions:
       contents: read
     steps:
@@ -138,5 +138,18 @@ jobs:
           UV_PYTHON_PREFERENCE: only-system
       - name: Re-fetch every pinned action manifest and vendor snapshots
         run: .venv/bin/python -m scripts.vendor_action_snapshots
+        env:
+          # The fetch is a read without a write scope: the runner token only stops
+          # the anonymous quota from making the guard red for a network reason.
+          GH_TOKEN: ${{ github.token }}
+      - name: Fail if a pin or its vendored snapshot is absent from the snapshot tree
+        run: .venv/bin/python -m scripts.pin_verify check
       - name: Fail if any vendored snapshot drifted from its pinned manifest
         run: git diff --exit-code -- .github/action-snapshots
+      - name: Fail if the vendorer left any untracked file in the snapshot tree
+        run: |
+          status="$(git status --porcelain --untracked-files=all -- .github/action-snapshots)"
+          if [ -n "$status" ]; then
+            printf '%s\n' "$status"
+            exit 1
+          fi

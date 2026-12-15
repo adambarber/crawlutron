@@ -23,7 +23,8 @@ class Decision(StrEnum):
     DISPATCH_ONLY = "dispatch-only"
     SECURITY_EVENTS_WRITE = "security-events-write"
     SCHEDULED_ANALYSIS = "scheduled-analysis"
-    MUTATION_RETIRED = "mutation-retired"
+    MUTATION_BOUNDED = "mutation-bounded"
+    MANIFEST_FETCH_DISTINCT = "manifest-fetch-distinct"
     ATTEST_EXISTING_ASSETS = "attest-existing-assets"
     ISSUE_TAGGING = "issue-tagging"
 
@@ -42,7 +43,11 @@ CATALOG: dict[str, set[CatalogEntry]] = {}
 
 @validate_call
 def decision(workflow: WorkflowRef, kind: Decision, *, jobs: tuple[str, ...] = ()) -> Callable[[_F], _F]:
-    """Bind a named decision to a workflow; both axes are validated at import."""
+    """Bind a named decision to a workflow; every named job must exist in it."""
+    known = {job for item in WORKFLOWS if item.stem == workflow for job in item.jobs}
+    unknown = sorted(set(jobs) - known)
+    if unknown:
+        raise ValueError(f"unknown job(s) {unknown} for workflow {workflow!r}; known: {sorted(known)}")
 
     def register(function: _F) -> _F:
         CATALOG.setdefault(workflow, set()).add((kind, jobs))

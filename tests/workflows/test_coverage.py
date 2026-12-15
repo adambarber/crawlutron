@@ -25,6 +25,11 @@ def test_a_workflow_with_no_decision_is_detected() -> None:
     assert missing_decisions(stems=("ghost-workflow",)) == {"ghost-workflow"}
 
 
+def test_a_ghost_job_name_cannot_be_registered() -> None:
+    with pytest.raises(ValueError, match="unknown job"):
+        decision("weekly", Decision.MUTATION_BOUNDED, jobs=("ghost-job",))
+
+
 def test_decision_ids_are_distinct_within_a_workflow() -> None:
     for stem, entries in CATALOG.items():
         ids = [kind for kind, _ in entries]

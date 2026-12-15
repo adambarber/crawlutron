@@ -11,25 +11,60 @@ import shutil
 import subprocess
 
 from scripts.pin_grammar import SHA, latest_stable_tag
+from utils.upstream_failures import NOT_FOUND, RATE_LIMITED, UNAVAILABLE, UpstreamError
+
+GH_API_TIMEOUT_SECONDS = 30
+
+
+def _classify(stderr: str) -> str:
+    """Map gh's stderr to the outcome it represents, never to a verdict about data."""
+    lowered = stderr.lower()
+    if "rate limit" in lowered or "abuse detection" in lowered:
+        return RATE_LIMITED
+    if "http 404" in lowered or "not found" in lowered:
+        return NOT_FOUND
+    return UNAVAILABLE
+
+
+def _excerpt(stderr: str) -> str:
+    """The first line of gh's stderr, so a 4 KB auth banner cannot bury the report."""
+    return stderr.strip().splitlines()[0] if stderr.strip() else "no stderr"
+
+
+def gh_api(endpoint: str) -> object | None:
+    """One `gh api` response; raises UpstreamError when the call produced no answer.
+
+    The distinction matters at the call site: a missing manifest (None) is a fact
+    about the pinned repository, while a failed fetch is a fact about this run.
+    """
+    executable = shutil.which("gh")
+    if executable is None:
+        raise UpstreamError(UNAVAILABLE, "gh is not on PATH")
+    try:
+        result = subprocess.run(
+            [executable, "api", endpoint],
+            capture_output=True,
+            text=True,
+            timeout=GH_API_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise UpstreamError(
+            UNAVAILABLE, f"gh api {endpoint} timed out after {GH_API_TIMEOUT_SECONDS}s"
+        ) from None
+    if result.returncode != 0:
+        raise UpstreamError(_classify(result.stderr), _excerpt(result.stderr))
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise UpstreamError(UNAVAILABLE, f"gh api {endpoint} returned non-JSON") from None
 
 
 def gh_value(endpoint: str) -> object | None:
     """One `gh api` response, or None when gh is absent or the call failed."""
-    executable = shutil.which("gh")
-    if executable is None:
-        return None
-    result = subprocess.run(
-        [executable, "api", endpoint],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    if result.returncode != 0:
-        return None
     try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError:
+        return gh_api(endpoint)
+    except UpstreamError:
         return None
 
 
