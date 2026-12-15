@@ -39,6 +39,18 @@ TRACE_TEMPLATE = LINKS["trace"]
 HEALTH_PATH = LINKS["liveness"]
 
 
+def skewed_version() -> str:
+    """A service version guaranteed to differ from the one this build serves.
+
+    A literal cannot stand in for one: it stops being a skew the day a release
+    reaches it, and then no discovery document disagrees at all.
+    """
+    major, _, _ = VERSION.partition(".")
+    skewed = f"{int(major) + 1}.0.0"
+    assert skewed != VERSION, f"the skew helper collided with the served version {VERSION}"
+    return skewed
+
+
 def _advertised_crawl_path() -> str:
     """The POST door whose terminal segment names the crawl operation."""
     for endpoint in WELL_KNOWN["recommended_endpoints"]:

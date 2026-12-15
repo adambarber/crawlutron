@@ -36,6 +36,7 @@ from tests.cli._contract_fixture import (
     VERSION,
     WELL_KNOWN,
     discovery,
+    skewed_version,
 )
 from tests.cli._contract_fixture import (
     client_for as _client,
@@ -141,9 +142,15 @@ def test_offering_an_extraction_the_service_lacks_refuses_before_dialing(capsys)
 
 def test_identity_skew_between_discovery_documents_refuses(capsys):
     """Mutant killed: mixing doors from two builds behind one URL."""
-    capabilities = dict(CAPABILITIES, version="0.7.0")
+    skewed = skewed_version()
+    capabilities = dict(CAPABILITIES, version=skewed)
     stderr = _refused(_outcome(capsys, capabilities=capabilities))
-    assert "identity skew" in stderr and VERSION in stderr and "0.7.0" in stderr, stderr
+    assert "identity skew" in stderr and VERSION in stderr and skewed in stderr, stderr
+
+
+def test_the_skew_helper_cannot_collide_with_the_served_version():
+    """Mutant killed: a skew literal that stops being a skew at its own release."""
+    assert skewed_version() != VERSION
 
 
 def test_a_well_known_without_a_required_link_refuses_by_name(capsys):
