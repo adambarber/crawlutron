@@ -134,6 +134,16 @@ def read_file_text(path: pathlib.Path, *, errors: str = "strict") -> str:
     return path.read_text(encoding="utf-8", errors=errors)
 
 
+def read_head_text(path: pathlib.Path, limit: int, *, errors: str = "replace") -> str:
+    """Read at most ``limit`` bytes from the head of a file, through this same door.
+
+    A head-line scan is bounded work: reading a whole corpus to keep five lines of each
+    file cost 14.6 MB per hook run, so the read itself is bounded here.
+    """
+    with path.open("rb") as handle:
+        return handle.read(limit).decode("utf-8", errors=errors)
+
+
 # One canonical AST per (path, source digest); keyed on content, never (mtime, size).
 # Rewrite preserving size/mtime re-parses from fresh bytes.
 _PARSE_CACHE: dict[tuple[str, str], tuple[ast.Module, dict[str, str]]] = {}

@@ -27,6 +27,7 @@ _OPEN_DOORS = frozenset(
     {
         ("scripts/dependency_audit.py", "read_text"),
         ("scripts/battery_lock.py", "acquire_battery_lock"),
+        ("scripts/walk_primitives.py", "read_head_text"),
     }
 )
 

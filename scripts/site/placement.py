@@ -15,7 +15,7 @@ from scripts.site.declarations import declaration
 from scripts.site.entry import run_as_program
 from scripts.walk_primitives import discovered_files, read_file_text
 from utils.paths import REPO_ROOT
-from utils.site_model import LedgerRefusal
+from utils.site_model import MALFORMED, LedgerRefusal
 
 LEDGER = "docs/retirement-ledger.toml"
 DOC = REPO_ROOT / LEDGER
@@ -73,9 +73,17 @@ def rows(root: pathlib.Path = REPO_ROOT) -> tuple[dict[str, str], ...]:
     return _read_rows(root / LEDGER)
 
 
+def _parse(path: pathlib.Path) -> Mapping[str, object]:
+    """The ledger's TOML, with a syntax error reported as a verdict instead of a traceback."""
+    try:
+        return tomllib.loads(read_file_text(path))
+    except tomllib.TOMLDecodeError as broken:
+        raise LedgerRefusal(MALFORMED, f"{LEDGER}: {broken}") from broken
+
+
 def _read_rows(path: pathlib.Path) -> tuple[dict[str, str], ...]:
     """Every validated row of the ledger at ``path``; a row is refused, never guessed."""
-    raw = tomllib.loads(read_file_text(path))
+    raw = _parse(path)
     declared = raw.get("document")
     if not isinstance(declared, list) or not declared:
         raise LedgerRefusal(EMPTY_LEDGER, f"{LEDGER}: add a [[document]] row for each tracked markdown file")
@@ -155,10 +163,10 @@ def _repo_of(ledger: pathlib.Path) -> pathlib.Path:
 def main(argv: list[str], document: pathlib.Path | None = None) -> int:
     """Audit the repository, or compare/rewrite one ledger handed in as a document."""
     path = document or REPO_ROOT / LEDGER
-    if document is not None or _RENDER_VERB in argv:
-        generated = render_for(path, _repo_of(path))
-        return compare_or_render([*argv], path=path, generated=generated, verdict=DRIFT_VERDICT)
     try:
+        if document is not None or _RENDER_VERB in argv:
+            generated = render_for(path, _repo_of(path))
+            return compare_or_render([*argv], path=path, generated=generated, verdict=DRIFT_VERDICT)
         offenders = placement_offenders()
     except LedgerRefusal as refusal:
         print(f"{LEDGER}: {refusal}")

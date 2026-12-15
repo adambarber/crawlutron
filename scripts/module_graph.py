@@ -275,23 +275,25 @@ def main(argv: list[str] | None = None, document: pathlib.Path | None = None) ->
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mermaid", action="store_true", help="emit a mermaid diagram")
     parser.add_argument("-o", "--output", type=pathlib.Path, help="write to this file")
+    parser.add_argument("--report", action="store_true", help="print the fan-in/fan-out census")
     parser.add_argument("--render", action="store_true", help=f"rewrite {DOCUMENT}")
     args = parser.parse_args(argv)
 
     if args.render or document is not None:
         return _check(["--render"] if args.render else [], document or DOC)
-    modules, importers = build_graph()
     if args.mermaid:
-        text = mermaid(modules)
+        text = mermaid(build_graph()[0])
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(f"```mermaid\n{text}\n```\n", encoding="utf-8")
             print(f"wrote {args.output}")
         else:
             print(text)
-    else:
-        report(modules, importers)
-    return 0
+        return 0
+    if args.report:
+        report(*build_graph())
+        return 0
+    return _check([], document or DOC)
 
 
 run_as_program(globals())

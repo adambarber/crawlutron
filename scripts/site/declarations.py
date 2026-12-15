@@ -10,7 +10,7 @@ import pathlib
 import re
 
 from scripts.git_files import tracked_paths
-from scripts.walk_primitives import read_file_text
+from scripts.walk_primitives import read_head_text
 from utils.paths import REPO_ROOT
 
 DECLARATION = re.compile(r"python -m (scripts[\w.]*) --render")
@@ -25,12 +25,11 @@ def declaration(module: str) -> str:
 
 
 def _head_text(path: pathlib.Path) -> str:
-    """The head of a tracked file, decoded leniently: a binary file carries no declaration."""
+    """A bounded head of a tracked file, decoded leniently: a binary file declares nothing."""
     try:
-        text = read_file_text(path)
-    except UnicodeDecodeError:
+        return read_head_text(path, HEAD_BYTES)
+    except OSError:
         return ""
-    return text[:HEAD_BYTES]
 
 
 def declared_documents(root: pathlib.Path | None = None) -> dict[str, str]:

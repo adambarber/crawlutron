@@ -308,7 +308,7 @@ def render_into(document: str) -> str | None:
 
 
 def main(argv: list[str], document: pathlib.Path | None = None) -> int:
-    """Print the rendered index and the defects, or rewrite the doc with ``--render``."""
+    """Print the rendered index (``--print``) and the defects, or rewrite the doc on ``--render``."""
     path = document or DOC
     text = read_file_text(path)
     offenders = defects(text)
@@ -334,12 +334,15 @@ def main(argv: list[str], document: pathlib.Path | None = None) -> int:
         path.write_text(rendered, encoding="utf-8")
         print(f"rewrote {path}")
         return 0
-    print(render_index(text))
+    if "--print" in argv:
+        print(render_index(text))
+        return 0
     if offenders:
         print(f"{path.name}: {DRIFT_VERDICT}")
         for offender in offenders:
             print(offender)
         return 1
+    print(f"{path.name} matches the generated symbol index")
     return 0
 
 

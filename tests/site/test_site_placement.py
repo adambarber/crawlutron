@@ -15,6 +15,7 @@ from scripts.site import placement
 from scripts.walk_primitives import clear_discovery_cache, discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._scratch_repo import commit, stand_up, write
+from utils import site_model
 
 
 def _raw_ledger(root: pathlib.Path, body: str) -> pathlib.Path:
@@ -48,6 +49,19 @@ def scratch(tmp_path: pathlib.Path) -> pathlib.Path:
 def test_the_live_tree_has_one_row_for_every_document() -> None:
     """The control row: the real tree is classified, so the refusals below are real refusals."""
     assert placement.placement_offenders(REPO_ROOT) == []
+
+
+def test_a_malformed_ledger_prints_its_verdict_instead_of_a_traceback(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--render`` must reach the refusal arm: a traceback is not a verdict a hook can read."""
+    body = '[[document]]\npath = "kept"\nstatus = "published"\n\n[[document]]\nbroken\n'
+    ledger_path = tmp_path / placement.LEDGER
+    write(ledger_path, body)
+    assert placement.main(["--render"], ledger_path) == 2
+    printed = capsys.readouterr().out
+    assert placement.LEDGER in printed
+    assert site_model.MALFORMED in printed, printed
 
 
 def test_the_ledger_rows_are_exactly_the_tracked_documents() -> None:

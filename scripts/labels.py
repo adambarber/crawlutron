@@ -16,6 +16,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from scripts.generated_document import compare_or_render
 from scripts.labels_classify import missing_fields, plan_issue
 from scripts.labels_manifest import (
     Manifest,
@@ -29,6 +30,7 @@ from scripts.labels_manifest import (
 )
 from scripts.labels_render import LABELER as DOC
 from scripts.labels_render import render_labeler
+from scripts.site.entry import run_as_program
 from scripts.walk_primitives import read_file_text
 
 Runner = Callable[[Sequence[str]], str]
@@ -296,9 +298,7 @@ def _render(manifest: Manifest, dry_run: bool, write: bool, document: Path) -> i
     if dry_run:
         print(f"would rewrite {document.name}")
         return 1
-    document.write_text(rendered, encoding="utf-8")
-    print(f"rewrote {document.name}")
-    return 0
+    return compare_or_render(["--render"], path=document, generated=rendered, verdict=RENDER_VERDICT)
 
 
 def _comments(runner: Runner, number: int) -> list[dict[str, object]]:
@@ -422,5 +422,4 @@ def main(
     return guarded(lambda: _dispatch(args, runner or run_gh, document or DOC))
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+run_as_program(globals())

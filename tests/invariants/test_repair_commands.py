@@ -34,21 +34,31 @@ def _declared_documents() -> dict[str, str]:
     return declared_documents()
 
 
+def _scripts_modules_source() -> dict[str, str]:
+    """Every tracked ``scripts/*.py`` module by dotted name, with its source, read once."""
+    return {
+        name.removesuffix(".py").replace("/", "."): read_file_text(REPO_ROOT / name)
+        for name in tracked_paths()
+        if name.startswith("scripts/") and name.endswith(".py") and (REPO_ROOT / name).is_file()
+    }
+
+
 def _document_generator_modules() -> set[str]:
     """Every tracked generator under ``scripts/``: it binds a document and exposes ``main``.
 
     The enumeration is the tracked index, so a generator that reaches the shared door without
     ever quoting ``--render`` is still found (``scripts.site.property_inventory`` is one).
     """
-    found: set[str] = set()
-    for name in tracked_paths():
-        if not name.startswith("scripts/") or not name.endswith(".py"):
-            continue
-        path = REPO_ROOT / name
-        if not path.is_file() or not binds_a_document(read_file_text(path)):
-            continue
-        found.add(name.removesuffix(".py").replace("/", "."))
-    return found
+    return {module for module, source in _scripts_modules_source().items() if binds_a_document(source)}
+
+
+def _shared_guard_modules() -> set[str]:
+    """Every tracked scripts module ending in the shared ``run_as_program`` entry guard."""
+    return {
+        module
+        for module, source in _scripts_modules_source().items()
+        if (lines := source.rstrip().splitlines()) and lines[-1].strip() == "run_as_program(globals())"
+    }
 
 
 def _tracked_under(root: pathlib.Path) -> Callable[..., list[str]]:
@@ -112,14 +122,24 @@ def test_every_module_with_a_renderer_owns_a_document() -> None:
     )
 
 
+def test_the_sweep_classifies_by_the_write_not_by_a_variable_name() -> None:
+    """Kills a name-keyed sweep in both directions, measured on planted sources, no tree writes.
+
+    Mutant: a ``{"DOC", "DOCUMENT"}`` allow-list misses a renderer calling its target ``PAGE``
+    and credits ``DOC = []`` beside a ``main`` that writes nothing.
+    """
+    assert binds_a_document(
+        'import pathlib\nPAGE = pathlib.Path("docs/x.md")\ndef main():\n    PAGE.write_text("x")\n'
+    ), "a renderer that names its target PAGE is invisible to a name-keyed sweep"
+    assert not binds_a_document('DOC = []\ndef main():\n    print("nothing written")\n'), (
+        "an empty placeholder beside a main that writes nothing is not a generator"
+    )
+
+
 def test_the_sweep_sees_a_generator_that_never_quotes_the_verb(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Kills a prose-literal sweep: a door-built generator with no ``--render`` literal is found.
-
-    Mutant: gate the sweep on ``"--render" in source`` and the planted module disappears while
-    the computed-only module (a ``DOC = []`` placeholder and no entry point) stays quiet.
-    """
+    """Kills a prose-literal sweep: a door-built generator with no ``--render`` literal is found."""
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     (scripts / "_planted_renderer.py").write_text(
@@ -132,6 +152,16 @@ def test_the_sweep_sees_a_generator_that_never_quotes_the_verb(
     monkeypatch.setattr(f"{__name__}.REPO_ROOT", tmp_path)
     monkeypatch.setattr(f"{__name__}.tracked_paths", lambda: names)
     assert _document_generator_modules() == {"scripts._planted_renderer"}
+
+
+def test_every_generator_leaves_through_the_shared_entry_guard() -> None:
+    """A module run as ``python -m`` must exit with its own status, from the one shared guard."""
+    guarded = _shared_guard_modules()
+    owners = _document_generator_modules()
+    assert not sorted(owners - guarded), (
+        f"generators without `run_as_program(globals())`: {sorted(owners - guarded)}; "
+        "a bare `if __name__` block silences the exit status that hook depends on"
+    )
 
 
 def test_the_repair_table_declares_every_generated_document() -> None:
@@ -171,11 +201,18 @@ def test_each_documented_render_verb_repairs_a_stale_copy(case: _RepairCase, tmp
 
 @pytest.mark.parametrize("case", GENERATORS, ids=lambda case: case.module)
 def test_the_cli_default_document_is_the_documented_one(case: _RepairCase) -> None:
-    """The no-argument CLI must read the document the roster names, and find it current."""
+    """The no-argument CLI must read the document the roster names, and find it current.
+
+    The assert is on the verdict, not the status: an arm that prints a census and never opens
+    ``DOC`` also exits 0, so a status-only row is satisfied by a deleted document.
+    """
     module = import_module(case.module)
     assert module.DOC == REPO_ROOT / case.document
     status, output = run_default(case.module, [])
     assert status == 0, output
+    assert pathlib.Path(case.document).name in output, (
+        f"-m {case.module} with no arguments never named its document: {output}"
+    )
 
 
 @pytest.mark.parametrize("case", GENERATORS, ids=lambda case: case.module)
