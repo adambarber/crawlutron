@@ -356,7 +356,11 @@ def _remedy_calls(number: int, marked: Sequence[tuple[int, str]], desired: str |
 
 
 def _remedy_comment(manifest: Manifest, dry_run: bool, runner: Runner, number: int) -> int:
-    """Upsert the one marker-keyed remedy comment on one issue; idempotent by body."""
+    """Upsert the one marker-keyed remedy comment on one issue; idempotent by body.
+
+    An applied write is success, so the workflow step that calls this exits zero. Only a
+    dry run that found work answers 1, which keeps the drift verdict a separate signal.
+    """
     payload = gh_payload(runner, ["api", f"repos/{{owner}}/{{repo}}/issues/{number}"])
     number, title, body, labels, is_open = _issue(payload)
     if not is_open:
@@ -370,7 +374,7 @@ def _remedy_comment(manifest: Manifest, dry_run: bool, runner: Runner, number: i
         print(f"#{number} remedy: {'would ' if dry_run else ''}write {argv[2]} {argv[3]}")
         if not dry_run:
             gh_call(runner, argv)
-    return 1
+    return 1 if dry_run else 0
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:

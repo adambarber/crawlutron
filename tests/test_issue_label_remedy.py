@@ -46,17 +46,27 @@ def _remedy_issue() -> dict[str, object]:
 def test_the_remedy_comment_is_created_when_absent() -> None:
     """Kills a mutant that computes the remedies and writes nothing."""
     stub = Stub(issues=[_remedy_issue()])
-    assert main(["--remedy", "7"], runner=stub) == 1
+    assert main(["--remedy", "7"], runner=stub) == 0
     [write] = stub.rest_writes
     assert write[:4] == ["api", "-X", "POST", "repos/{owner}/{repo}/issues/7/comments"]
     assert REMEDY_MARKER in write[-1]
     assert "no severity: field" in write[-1], "the body names every missing family"
 
 
+def test_an_applied_remedy_write_is_success_and_a_dry_run_plan_is_not() -> None:
+    """Kills a mutant whose applied write exits 1, reddening the workflow on its own success."""
+    stub = Stub(issues=[_remedy_issue()])
+    assert main(["--remedy", "7"], runner=stub) == 0
+    assert len(stub.rest_writes) == 1, "the applied run really wrote"
+    dry = Stub(issues=[_remedy_issue()])
+    assert main(["--remedy", "7", "--dry-run"], runner=dry) == 1, "a plan is drift, not success"
+    assert dry.rest_writes == []
+
+
 def test_a_rerun_on_an_unchanged_issue_writes_no_comment() -> None:
     """Kills a mutant that patches the comment on every event, spamming the issue."""
     stub = Stub(issues=[_remedy_issue()])
-    assert main(["--remedy", "7"], runner=stub) == 1
+    assert main(["--remedy", "7"], runner=stub) == 0
     body = stub.rest_writes[0][-1].removeprefix("body=")
     settled = Stub(issues=[_remedy_issue()], comments=[{"id": 5, "body": body}])
     assert main(["--remedy", "7"], runner=settled) == 0
@@ -69,7 +79,7 @@ def test_a_changed_remedy_patches_the_one_marked_comment() -> None:
         issues=[_remedy_issue()],
         comments=[{"id": 5, "body": f"{REMEDY_MARKER}\n\n- old remedy"}],
     )
-    assert main(["--remedy", "7"], runner=stub) == 1
+    assert main(["--remedy", "7"], runner=stub) == 0
     [write] = stub.rest_writes
     assert write[:4] == ["api", "-X", "PATCH", "repos/{owner}/{repo}/issues/comments/5"]
 
@@ -87,14 +97,14 @@ def test_a_resolved_issue_deletes_the_marked_comment() -> None:
         ],
         comments=[{"id": 5, "body": f"{REMEDY_MARKER}\n\n- old remedy"}],
     )
-    assert main(["--remedy", "7"], runner=stub) == 1
+    assert main(["--remedy", "7"], runner=stub) == 0
     assert stub.rest_writes == [["api", "-X", "DELETE", "repos/{owner}/{repo}/issues/comments/5"]]
 
 
 def test_an_unmarked_comment_is_never_touched() -> None:
     """Kills a mutant that patches the first comment rather than the one it owns."""
     stub = Stub(issues=[_remedy_issue()], comments=[{"id": 5, "body": "a human wrote this"}])
-    assert main(["--remedy", "7"], runner=stub) == 1
+    assert main(["--remedy", "7"], runner=stub) == 0
     assert all("issues/comments/5" not in argv for argv in stub.calls)
 
 
@@ -159,7 +169,7 @@ def test_the_remedy_names_a_label_the_issue_already_carries() -> None:
     """Kills a mutant whose comment ignores the labels the issue carries (#733)."""
     issue = {"number": 7, "title": "chore: tidy", "body": "", "labels": [{"name": "area:release"}]}
     stub = Stub(issues=[issue])
-    assert main(["--remedy", "7"], runner=stub) == 1
+    assert main(["--remedy", "7"], runner=stub) == 0
     [write] = stub.rest_writes
     assert "area:release" in write[-1]
 
@@ -173,7 +183,7 @@ def test_duplicate_marked_comments_collapse_to_the_lowest_id() -> None:
             {"id": 5, "body": f"{REMEDY_MARKER}\n\n- old"},
         ],
     )
-    assert main(["--remedy", "7"], runner=stub) == 1
+    assert main(["--remedy", "7"], runner=stub) == 0
     writes = stub.rest_writes
     assert ["api", "-X", "DELETE", "repos/{owner}/{repo}/issues/comments/9"] in writes
     assert any(
@@ -184,11 +194,11 @@ def test_duplicate_marked_comments_collapse_to_the_lowest_id() -> None:
 def test_a_duplicate_is_deleted_even_when_the_primary_is_current() -> None:
     """Kills a mutant that collapses duplicates only when it also rewrites the body."""
     stub = Stub(issues=[_remedy_issue()])
-    assert main(["--remedy", "7"], runner=stub) == 1
+    assert main(["--remedy", "7"], runner=stub) == 0
     body = stub.rest_writes[0][-1].removeprefix("body=")
     duplicate = Stub(
         issues=[_remedy_issue()],
         comments=[{"id": 5, "body": body}, {"id": 9, "body": body}],
     )
-    assert main(["--remedy", "7"], runner=duplicate) == 1
+    assert main(["--remedy", "7"], runner=duplicate) == 0
     assert duplicate.rest_writes == [["api", "-X", "DELETE", "repos/{owner}/{repo}/issues/comments/9"]]
