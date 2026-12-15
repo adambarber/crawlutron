@@ -529,6 +529,16 @@ graph LR
     service_admit_endpoint --> transport_robots
     service_admit_endpoint --> host_policy
     service_admit_endpoint --> normalized_url
+    service_async_crawl_publication --> models_json_value
+    service_async_crawl_publication --> models_webhook_target
+    service_async_crawl_publication --> service_effects
+    service_async_crawl_publication --> service_response_shaping
+    service_async_crawl_publication --> service_unified_shaping
+    service_async_crawl_publication --> service_webhooks
+    service_async_crawl_publication --> storage_job_store
+    service_async_crawl_publication --> storage_result_store
+    service_async_crawl_publication --> transport_timeouts
+    service_async_crawl_publication --> url_redaction
     service_async_crawl_runner --> config_settings
     service_async_crawl_runner --> config_settings_cache
     service_async_crawl_runner --> delta
@@ -537,6 +547,7 @@ graph LR
     service_async_crawl_runner --> models_webhook_target
     service_async_crawl_runner --> runtime_process_state
     service_async_crawl_runner --> runtime_resource_budget
+    service_async_crawl_runner --> service_async_crawl_publication
     service_async_crawl_runner --> service_crawl_executor
     service_async_crawl_runner --> service_effects
     service_async_crawl_runner --> service_job_frontier
@@ -546,10 +557,8 @@ graph LR
     service_async_crawl_runner --> service_main_helpers
     service_async_crawl_runner --> service_response_shaping
     service_async_crawl_runner --> service_unified_shaping
-    service_async_crawl_runner --> service_webhooks
     service_async_crawl_runner --> storage_job_store
     service_async_crawl_runner --> storage_result_store
-    service_async_crawl_runner --> transport_timeouts
     service_async_crawl_runner --> vocabulary_taxonomy
     service_async_crawl_runner --> normalized_url
     service_async_crawl_runner --> url_redaction

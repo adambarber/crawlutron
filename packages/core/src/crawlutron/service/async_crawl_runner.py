@@ -21,8 +21,12 @@ from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.runtime import process_state
 from crawlutron.runtime.resource_budget import webhook_crawl_width
+from crawlutron.service.async_crawl_publication import (
+    deliver_failure_webhook,
+    publish_async_crawl_success,
+)
 from crawlutron.service.crawl_executor import execute_crawl
-from crawlutron.service.effects import EffectBounds, EffectContainer
+from crawlutron.service.effects import EffectContainer
 from crawlutron.service.job_frontier import job_batch_timeout_seconds
 from crawlutron.service.job_lease_keeper import LeaseKeeper
 from crawlutron.service.job_lifecycle import shielded_with_naming
@@ -33,14 +37,12 @@ from crawlutron.service.response_shaping import (
     abuild_unified_crawl_response,
 )
 from crawlutron.service.unified_shaping import build_unified_result
-from crawlutron.service.webhooks import webhook_drain_deadline_seconds
 from crawlutron.storage.job_store import (
     DEFAULT_JOB_CLAIM_SECONDS,
     CrawlJobState,
     JobStatus,
 )
 from crawlutron.storage.result_store import CrawlSpillStore
-from crawlutron.transport.timeouts import Timeouts
 from crawlutron.vocabulary.taxonomy import is_failure_status
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import redact_urls_in_text
@@ -145,11 +147,12 @@ async def run_async_crawl(
         if crawled is None:
             return
         job, response_payload = crawled
-        await _publish_success(
+        await publish_async_crawl_success(
             request_id,
             job_store=job_store,
             result_store=result_store,
             response_payload=response_payload,
+            job=job,
             owner=job.owner,
             webhook_url=webhook_url,
             claim_token=claim_token,
@@ -340,69 +343,6 @@ def _persist_unified_job_results(job, response_model: UnifiedCrawlResponse) -> N
     }
 
 
-async def _publish_success(
-    request_id: str,
-    *,
-    job_store,
-    result_store,
-    response_payload: dict[str, object],
-    owner,
-    webhook_url: WebhookTarget | None,
-    claim_token: str,
-    container: EffectContainer,
-) -> None:
-    """CAS COMPLETED, store the payload, POST the webhook. Bounded by the container."""
-    published = await job_store.aset_status(
-        request_id,
-        JobStatus.COMPLETED,
-        expected=JobStatus.RUNNING,
-        claimed_by=claim_token,
-        require_owner=True,
-        clear_claim=True,
-    )
-    if not published:
-        # A completed crawl that lost its terminal CAS must leave a trace: the row and
-        # the webhook are the only remaining evidence, and silence loses both.
-        logger.warning("crawl_completion_cas_lost", extra={"request_id": redact_urls_in_text(request_id)})
-        return
-    try:
-        await result_store.aput(request_id, response_payload, owner=owner)
-    except Exception as exc:
-        logger.warning(
-            "crawl_result_store_failed",
-            extra={"request_id": request_id, "error_type": type(exc).__name__},
-        )
-    await _deliver_webhook(webhook_url, response_payload, container)
-
-
-async def _deliver_webhook(
-    webhook_url: WebhookTarget | None, payload: dict[str, object], container: EffectContainer
-) -> None:
-    """One bounded delivery of the admitted target; admission lived at the door."""
-    if webhook_url is None:
-        return
-    from crawlutron.service.webhooks import post_webhook_guarded
-
-    read_timeout = Timeouts.defaults().read
-
-    async def _webhook_op() -> None:
-        await post_webhook_guarded(webhook_url, payload)
-
-    await container.webhook_post(
-        target=webhook_url,
-        payload=payload,
-        op=_webhook_op,
-        timeout_seconds=read_timeout,
-        caller_timeout_seconds=read_timeout,
-        bounds=EffectBounds(
-            timeout_seconds=0.0,
-            caller_timeout_seconds=read_timeout,
-            floor_seconds=read_timeout,
-            min_seconds=webhook_drain_deadline_seconds(),
-        ),
-    )
-
-
 def _failure_log_text(error: str) -> str:
     """The log form of one failure: a crawl target's path can be its credential.
 
@@ -437,22 +377,7 @@ async def _record_shutdown_cancel(
         _name_lost,
     )
     if recorded and webhook_url is not None:
-        await _deliver_failure_webhook(webhook_url, request_id, container)
-
-
-async def _deliver_failure_webhook(
-    webhook_url: WebhookTarget, request_id: str, container: EffectContainer
-) -> None:
-    """POST the failure envelope, never at the cost of the terminal write."""
-    with contextlib.suppress(Exception):
-        error_payload = (
-            await abuild_unified_crawl_response(
-                [],
-                options=EnvelopeOptions(request_id=request_id, success=False),
-                adapt=build_unified_result,
-            )
-        ).model_dump()
-        await _deliver_webhook(webhook_url, error_payload, container)
+        await deliver_failure_webhook(webhook_url, request_id, container)
 
 
 async def _record_failure(
@@ -481,4 +406,4 @@ async def _record_failure(
             arecord_terminal_failure(job_store, request_id, error, claimed_by=claim_token)
         )
     if recorded and webhook_url is not None:
-        await _deliver_failure_webhook(webhook_url, request_id, container)
+        await deliver_failure_webhook(webhook_url, request_id, container)

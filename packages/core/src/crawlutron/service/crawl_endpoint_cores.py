@@ -19,7 +19,7 @@ from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.trace_response import TraceResponse
 from crawlutron.service.errors import RequestNotFound
-from crawlutron.storage.job_store import TERMINAL_STATUSES, JobKind
+from crawlutron.storage.job_store import TERMINAL_STATUSES, JobKind, JobStatus
 
 if TYPE_CHECKING:
     from crawlutron.storage.job_store import JobStore
@@ -80,6 +80,10 @@ async def stored_response_payload(
         # Typed, not an HTTP status: REST converts it to the 202 below, and the
         # MCP read door answers the running state as a poll-again result.
         raise CrawlPendingError(request_id, view["status"])
+    if view is not None and view["status"] != JobStatus.COMPLETED.value:
+        # FAILED/CANCELLED is terminal but not a success: a leftover payload row
+        # on either side must never answer a completed crawl's success body.
+        return None
     # The MCP read door passes no store when the app has none wired; the job
     # row below is then the only source, which is the durable copy anyway.
     stored = None if result_store is None else await result_store.aget_for_caller(request_id, caller_id)
@@ -88,7 +92,7 @@ async def stored_response_payload(
     if view is None or view["kind"] != JobKind.SINGLE_SHOT.value:
         return None
     job = await job_store.aload_for_caller(request_id, caller_id)
-    if job is not None and job.results:
+    if job is not None and job.status is JobStatus.COMPLETED and job.results:
         # Same wire payload, written by the runner to the job's results. It is
         # also the durable copy: the result cache expires, the job row does not.
         return job.results[0]

@@ -1,5 +1,5 @@
 {
-  "count": 925,
+  "count": 924,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -311,7 +311,6 @@
     "tests/invariants/test_layer_exempt_ratchet.py | tests/invariants/test_layer_exempt_ratchet.py | 3c755ae5ab7a9051": 1,
     "tests/invariants/test_layer_exempt_ratchet.py | tests/invariants/test_layer_exempt_ratchet.py | 76fb4ea352bffdba": 1,
     "tests/invariants/test_log_extra_door.py | tests/invariants/test_log_extra_door.py | 479f6f330e1277d8": 1,
-    "tests/invariants/test_log_extra_door.py | tests/invariants/test_log_extra_door.py | cc8768a005ea1e41": 1,
     "tests/invariants/test_log_extra_door.py | tests/invariants/test_log_extra_door.py | d06c5c5965989408": 1,
     "tests/invariants/test_log_traceback_barrier.py | tests/invariants/test_one_clock.py | 993e536925bafe98": 1,
     "tests/invariants/test_log_traceback_barrier.py | tests/invariants/test_ownership.py | f51cc47fe22d4c88": 1,

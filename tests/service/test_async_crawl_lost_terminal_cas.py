@@ -85,6 +85,10 @@ async def test_a_lost_terminal_cas_is_logged_and_stores_no_result(tmp_path, monk
         assert "async_crawl_results_write_refused" in traces, (
             "the refused results save must name itself, not only fail the later CAS"
         )
+        lost = next(r for r in caplog.records if r.message == "crawl_completion_cas_lost")
+        assert lost.reason == "row_status_completed", (
+            "the lost trace must name the row as a finished foreign row, not a retired row"
+        )
         assert result_store.puts == [], "a lost claim must never store the payload"
     finally:
         store.close()

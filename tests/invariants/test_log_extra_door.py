@@ -39,41 +39,14 @@ EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("packages/core/src/crawlutron/config/settings.py", "env_name", "key", "fixed setting key literal"),
     ("packages/core/src/crawlutron/config/settings.py", "fallback", "default", "declared fallback default"),
     ("packages/core/src/crawlutron/runtime/resource_lifecycle.py", "pending", "pending", "int count"),
-    (
-        "packages/core/src/crawlutron/service/async_crawl_runner.py",
-        "request_id",
-        "request_id",
-        "minted handle",
-    ),
-    (
-        "packages/core/src/crawlutron/service/async_crawl_runner.py",
-        "request_id",
-        "request_id",
-        "minted handle",
-    ),
-    (
-        "packages/core/src/crawlutron/service/async_crawl_runner.py",
-        "request_id",
-        "request_id",
-        "minted handle",
-    ),
-    (
-        "packages/core/src/crawlutron/service/async_crawl_runner.py",
-        "request_id",
-        "request_id",
-        "minted handle",
-    ),
-    (
-        "packages/core/src/crawlutron/service/async_crawl_runner.py",
-        "request_id",
-        "request_id",
-        "minted handle",
-    ),
-    (
-        "packages/core/src/crawlutron/service/async_crawl_runner.py",
-        "request_id",
-        "request_id",
-        "minted handle",
+    *(
+        (
+            "packages/core/src/crawlutron/service/async_crawl_runner.py",
+            "request_id",
+            "request_id",
+            "minted handle",
+        )
+        for _ in range(5)
     ),
     ("packages/core/src/crawlutron/service/job_recovery.py", "job_id", "job_id", "stored row id (minted)"),
     ("packages/core/src/crawlutron/service/job_recovery.py", "limit", "limit", "int limit"),
