@@ -6,6 +6,7 @@ column; a zero priority is omitted so no-focus jobs keep their historical bytes.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -17,8 +18,9 @@ from crawlutron.service.job_batch import absorb_batch
 from crawlutron.service.job_frontier import pop_frontier
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry
 from crawlutron.storage.job_store_collections import normalize_frontier
+from crawlutron.storage.safe_db import allow_on_loop
 from tests._job_drivers import raw_job_row
-from tests._job_harnesses import loaded_job, seed_frontier
+from tests._job_harnesses import keyed_jobs_client, loaded_job, seed_frontier
 from tests._job_store_doubles import stored_frontier
 from tests._policy_factories import (
     UNRESTRICTED_HOST_POLICY,
@@ -239,6 +241,10 @@ def _entry_corrupt_warnings(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.getMessage() == "frontier_entry_corrupt"]
 
 
+def _storage_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name.split(".")[:2] == ["crawlutron", "storage"]]
+
+
 def _route_reader(store, route: str):
     return store.load if route == "load" else store.reload_state
 
@@ -264,6 +270,48 @@ def test_a_malformed_table_priority_drops_one_entry_not_the_job(store, bad, rout
     assert (entries[canonical(_GOOD)].depth, entries[canonical(_GOOD)].priority) == (1, 0.9)
     assert _entry_corrupt_warnings(caplog) == ["frontier_entry_corrupt"]
     assert [entry.raw for entry in loaded.frontier_removed] == [canonical(_BAD).raw]
+
+
+def test_a_job_whose_only_frontier_row_is_corrupt_loads_with_an_empty_frontier(store, caplog):
+    """Only corrupt row: the job still loads as an empty frontier, one warning, queued deletion."""
+    job = _job_with_queue(store, [_BAD], [0.4])
+    _corrupt_table_priority(store, job.job_id, "high")
+
+    with caplog.at_level(logging.WARNING):
+        loaded = store.load(job.job_id)
+    assert loaded is not None
+    assert loaded.frontier == []
+    assert [entry.raw for entry in loaded.frontier_removed] == [canonical(_BAD).raw]
+    assert _entry_corrupt_warnings(caplog) == ["frontier_entry_corrupt"]
+
+
+async def test_get_job_status_ignores_a_corrupt_frontier_priority_and_stays_quiet(store, caplog):
+    """GET /v1/jobs/{id} reads the status plane; a corrupt table priority stays its own entry's cost."""
+    with allow_on_loop():
+        job = store.create(_ROOT, CrawlPolicy(), owner="key_a")
+        seed_frontier(job, [_entry(_GOOD, priority=0.9), _entry(_BAD, priority=0.4)])
+        store.save(job)
+        _corrupt_table_priority(store, job.job_id, "high")
+
+    async with keyed_jobs_client(store) as client:
+        with caplog.at_level(logging.WARNING):
+            caplog.clear()
+            before = await client.get(f"/v1/jobs/{job.job_id}")
+        assert before.status_code == 200, before.text
+        body = before.json()
+        assert (body["job_id"], body["status"], body["frontier_size"]) == (job.job_id, "pending", 2)
+        assert _storage_warnings(caplog) == []
+
+        loaded = await asyncio.to_thread(loaded_job, store, job.job_id)
+        await asyncio.to_thread(store.save, loaded)
+
+        with caplog.at_level(logging.WARNING):
+            caplog.clear()
+            after = await client.get(f"/v1/jobs/{job.job_id}")
+        assert after.status_code == 200, after.text
+        healed = after.json()
+        assert (healed["job_id"], healed["status"], healed["frontier_size"]) == (job.job_id, "pending", 1)
+        assert _storage_warnings(caplog) == []
 
 
 def test_valid_table_priorities_load_every_entry_quietly(store, caplog):
