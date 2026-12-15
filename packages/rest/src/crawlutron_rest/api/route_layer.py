@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import TypedDict, Unpack
+from typing import Any, TypedDict, Unpack
 
 from fastapi import APIRouter, Depends, Request
 
@@ -22,6 +22,7 @@ from crawlutron_rest.api.caller_auth import (
 )
 from crawlutron_rest.api.credentials import remote_host
 from crawlutron_rest.api.dependencies import CallerDep
+from crawlutron_rest.api.route_policy import RoutePolicy
 from crawlutron_rest.api.throttle import shared_throttle
 
 #: The layer's guards by what each does to a credential-free caller: refuse it,
@@ -77,14 +78,83 @@ async def operator_guard(request: Request) -> bool:
     return matched
 
 
-def guarded_router(**kwargs: Unpack[_RouterKwargs]) -> APIRouter:
-    """A feature router with the layer guard and the 401 declaration wired."""
-    return APIRouter(dependencies=[Depends(guard_request)], responses=auth_denials(), **kwargs)
+#: The guard each posture mounts; Depends instances, keyed by posture.
+_POLICY_DEPENDENCIES: dict[RoutePolicy, tuple[Any, ...]] = {
+    RoutePolicy.PUBLIC: (),
+    RoutePolicy.CALLER_READ: (Depends(guard_request),),
+    RoutePolicy.CALLER_WORK: (Depends(guard_request),),
+    RoutePolicy.OPERATOR: (Depends(guard_admin_request),),
+    RoutePolicy.OPERATOR_SOFT: (Depends(operator_guard),),
+    RoutePolicy.SELF_AUTH: (),
+}
+
+_POLICY_RESPONSES: dict[RoutePolicy, dict[int | str, dict[str, object]]] = {
+    RoutePolicy.PUBLIC: {},
+    RoutePolicy.CALLER_READ: auth_denials(),
+    RoutePolicy.CALLER_WORK: auth_denials(),
+    RoutePolicy.OPERATOR: auth_denials(),
+    RoutePolicy.OPERATOR_SOFT: {},
+    RoutePolicy.SELF_AUTH: {},
+}
 
 
-def admin_guarded_router(**kwargs: Unpack[_RouterKwargs]) -> APIRouter:
-    """The operator trust plane's router: the admin guard, fail closed."""
-    return APIRouter(dependencies=[Depends(guard_admin_request)], responses=auth_denials(), **kwargs)
+class PosturedRouter(APIRouter):
+    """An ``APIRouter`` carrying exactly one declared posture (#915).
+
+    The boot checks read the stamp through ``include_router``'s
+    ``original_router``; a routes-copied mount drops it and refuses to boot.
+    """
+
+    policy: RoutePolicy
+
+
+def _postured_router(policy: RoutePolicy, **kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """The one router-construction door: guard, refusal declaration and posture stamp."""
+    return PosturedRouter(
+        dependencies=list(_POLICY_DEPENDENCIES[policy]),
+        responses=_POLICY_RESPONSES[policy],
+        **kwargs,
+    )
+
+
+def public_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """A PUBLIC router: answers a credential-free caller, IP-metered."""
+    return _postured_router(RoutePolicy.PUBLIC, **kwargs)
+
+
+def caller_read_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """A CALLER_READ router: identity resolved, reads only, no quota spent."""
+    return _postured_router(RoutePolicy.CALLER_READ, **kwargs)
+
+
+def caller_work_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """A CALLER_WORK router: identity resolved, quota spent, readiness gate opened."""
+    return _postured_router(RoutePolicy.CALLER_WORK, **kwargs)
+
+
+def operator_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """An OPERATOR router: the operator trust plane, fail closed, never IP-metered."""
+    return _postured_router(RoutePolicy.OPERATOR, **kwargs)
+
+
+def operator_soft_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """An OPERATOR_SOFT router: meter-only gate, verdict read in-handler."""
+    return _postured_router(RoutePolicy.OPERATOR_SOFT, **kwargs)
+
+
+def self_auth_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """A SELF_AUTH router: the handler resolves identity itself."""
+    return _postured_router(RoutePolicy.SELF_AUTH, **kwargs)
+
+
+def guarded_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """Deprecated alias of :func:`caller_work_router` while routers migrate."""
+    return caller_work_router(**kwargs)
+
+
+def admin_guarded_router(**kwargs: Unpack[_RouterKwargs]) -> PosturedRouter:
+    """Deprecated alias of :func:`operator_router` while routers migrate."""
+    return operator_router(**kwargs)
 
 
 @dataclass(frozen=True)
@@ -324,9 +394,16 @@ __all__ = [
     "LAYER_GUARDS",
     "METER_ONLY_GUARDS",
     "RefusalRow",
+    "RoutePolicy",
     "admin_guarded_router",
+    "caller_read_router",
+    "caller_work_router",
     "guard_admin_request",
     "guard_request",
     "guarded_router",
     "operator_guard",
+    "operator_router",
+    "operator_soft_router",
+    "public_router",
+    "self_auth_router",
 ]

@@ -1876,6 +1876,7 @@ graph LR
     api_route_layer --> api_caller_auth
     api_route_layer --> api_credentials
     api_route_layer --> api_dependencies
+    api_route_layer --> api_route_policy
     api_route_layer --> api_throttle
     api_route_layer --> fastapi
     api_security_headers --> pydantic
