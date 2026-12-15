@@ -35,6 +35,9 @@
 .github/zizmor.yml @adambarber
 .github/versions.toml @adambarber
 scripts/release/_common.py @adambarber
+scripts/release/_replay_report.py @adambarber
+scripts/release/_replay_selection.py @adambarber
+scripts/release/version_replay.py @adambarber
 scripts/release/image.py @adambarber
 scripts/release/attestation_bundle.py @adambarber
 scripts/release/image_smoke.py @adambarber

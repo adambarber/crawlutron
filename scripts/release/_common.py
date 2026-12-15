@@ -36,11 +36,12 @@ def _run(
     check: bool = False,
     env: dict[str, str] | None = None,
     input: str | None = None,
+    cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a command in the repo root, optionally feeding ``input`` on stdin."""
+    """Run a command in the repo root, or in ``cwd`` when a caller replays a scratch copy."""
     return subprocess.run(
         cmd,
-        cwd=str(REPO_ROOT),
+        cwd=str(cwd or REPO_ROOT),
         capture_output=capture,
         text=True,
         check=check,

@@ -72,6 +72,37 @@ jobs:
     permissions:
       contents: read
 
+  # A release must not reach a registry while a test's verdict still depends on the
+  # version it ships (#2298): replay the tree one minor and one major ahead and judge
+  # only the tests the AST says can see a version literal. Plain ``run:`` steps, no
+  # action of its own, so ``publish`` waits on a verdict instead of on a pin.
+  version-replay:
+    name: Replay the next minor and the next major before publishing
+    needs: [released, ci]
+    if: ${{ needs.released.outputs.selected != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+          # The replay copies the tree and commits the copy; it reads no history.
+          fetch-depth: 1
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install the workspace the replay copies
+        run: uv sync --all-packages --all-extras
+      - name: Replay the bounded AST selection at both horizons
+        run: .venv/bin/python -m scripts.release.version_replay
+
   # Build with no OIDC in scope: a build backend executes arbitrary code, and
   # any step in a job holding id-token can mint the publish credential. The
   # publish job below does nothing but download and upload verified artifacts.
@@ -147,7 +178,7 @@ jobs:
 
   publish:
     name: Publish ${{ matrix.package.name }} to PyPI
-    needs: [released, publish-build, validate-all]
+    needs: [released, publish-build, validate-all, version-replay]
     if: ${{ needs.released.outputs.selected != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
