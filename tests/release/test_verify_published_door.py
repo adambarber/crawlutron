@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+from collections.abc import Callable
 
 import pytest
 
@@ -15,7 +16,30 @@ _SUBPROCESS_SPAWN = frozenset(
 )
 #: The spawn family of the other two modules, which also expose helpers that spawn nothing.
 _OS_SPAWN = frozenset(
-    {"system", "popen", "spawnv", "spawnl", "spawnvp", "spawnlp", "execv", "execvp", "execve", "posix_spawn"}
+    {
+        "system",
+        "popen",
+        "spawnv",
+        "spawnl",
+        "spawnvp",
+        "spawnlp",
+        "spawnve",
+        "spawnle",
+        "spawnlpe",
+        "spawnvpe",
+        "execv",
+        "execvp",
+        "execve",
+        "execl",
+        "execle",
+        "execlp",
+        "execlpe",
+        "execvpe",
+        "posix_spawn",
+        "posix_spawnp",
+        "fork",
+        "forkpty",
+    }
 )
 _ASYNCIO_SPAWN = frozenset({"create_subprocess_exec", "create_subprocess_shell"})
 _SPAWN = {"subprocess": _SUBPROCESS_SPAWN, "os": _OS_SPAWN, "asyncio": _ASYNCIO_SPAWN}
@@ -66,44 +90,67 @@ def _assigned(node: ast.AST) -> tuple[list[ast.expr], ast.expr | None]:
     return [], None
 
 
+def _single_assignment(node: ast.AST) -> tuple[str, ast.expr] | None:
+    """The lone simple-name target and value of an assignment, if it has exactly one."""
+    targets, value = _assigned(node)
+    if value is None or len(targets) != 1 or not isinstance(targets[0], ast.Name):
+        return None
+    return targets[0].id, value
+
+
+def _close_bindings(
+    statements: list[ast.AST],
+    bindings: dict[str, str],
+    resolve: Callable[[ast.expr], str | None],
+) -> dict[str, str]:
+    """Extend a binding map until a pass adds nothing, following aliases across hops."""
+    changed = True
+    while changed:
+        changed = False
+        for statement in statements:
+            assigned = _single_assignment(statement)
+            if assigned is None:
+                continue
+            target, value = assigned
+            resolved = resolve(value)
+            if resolved and bindings.get(target) != resolved:
+                bindings[target] = resolved
+                changed = True
+    return bindings
+
+
 def _module_aliases(tree: ast.Module) -> dict[str, str]:
-    """Local names bound to a spawn-capable module: an aliased import or ``sp = subprocess``."""
+    """Local names bound to a spawn-capable module, following aliases across hops."""
     aliases: dict[str, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name in _SPAWN and alias.asname:
                     aliases[alias.asname] = alias.name
-            continue
-        targets, value = _assigned(node)
-        if value is not None and len(targets) == 1 and isinstance(targets[0], ast.Name):
-            name = _module_name(value, aliases)
-            if name is not None:
-                aliases[targets[0].id] = name
-    return aliases
+    return _close_bindings(list(ast.walk(tree)), aliases, lambda value: _module_name(value, aliases))
 
 
 def _bound_members(tree: ast.Module, aliases: dict[str, str]) -> dict[str, str]:
-    """Local names bound to one spawn member: ``from subprocess import run``, ``runner = subprocess.run``
-    and their renamed forms."""
+    """Local names bound to one spawn member through imports, bindings, star imports and aliases."""
     found: dict[str, str] = {}
     for node in (item for item in ast.walk(tree) if isinstance(item, ast.ImportFrom)):
         module = node.module
         if module not in _SPAWN:
             continue
         for alias in node.names:
-            if alias.name in _SPAWN[module]:
+            if alias.name == "*":
+                for star_member in _SPAWN[module]:
+                    found[star_member] = f"{module}.{star_member}"
+            elif alias.name in _SPAWN[module]:
                 found[alias.asname or alias.name] = f"{module}.{alias.name}"
-    for statement in ast.walk(tree):
-        targets, value = _assigned(statement)
-        if value is None or len(targets) != 1 or not isinstance(targets[0], ast.Name):
-            continue
+
+    def resolve(value: ast.expr) -> str | None:
         member = _command_member(value, aliases)
-        if member is None and isinstance(value, ast.Name) and value.id == "_run":
-            member = "_run"
-        if member:
-            found[targets[0].id] = member
-    return found
+        if member is None and isinstance(value, ast.Name):
+            member = "_run" if value.id == "_run" else found.get(value.id)
+        return member
+
+    return _close_bindings(list(ast.walk(tree)), found, resolve)
 
 
 def _named_member(func: ast.expr, bound: dict[str, str]) -> str | None:
@@ -120,7 +167,11 @@ def _command_calls(source: str) -> list[str]:
     ``getattr`` spelling are named; a data member or a same-sounding local function stays quiet.
     """
     tree = ast.parse(source)
-    doors = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_execute"]
+    doors = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_execute"
+    ]
     inside = {id(inner) for door in doors for inner in ast.walk(door)}
     aliases = _module_aliases(tree)
     bound = _bound_members(tree, aliases)
@@ -155,6 +206,39 @@ def test_the_only_way_a_command_runs_is_inside_the_one_execute_door() -> None:
         ("sp = subprocess\n    return sp.run(command)", "subprocess.run"),
         ('return getattr(subprocess, "run")(command)', "subprocess.run"),
         ("import subprocess as sp\n    return sp.run(command)", "subprocess.run"),
+        ("return os.execl(command, command)", "os.execl"),
+        ("return os.execle(command, command, {})", "os.execle"),
+        ("return os.execlp(command, command)", "os.execlp"),
+        ("return os.execlpe(command, command, {})", "os.execlpe"),
+        ("return os.execvpe(command, [], {})", "os.execvpe"),
+        ("return os.spawnve(0, command, [], {})", "os.spawnve"),
+        ("return os.spawnle(0, command, [], {})", "os.spawnle"),
+        ("return os.spawnvpe(0, command, [], {})", "os.spawnvpe"),
+        ("return os.spawnlpe(0, command, [], {})", "os.spawnlpe"),
+        ("return os.posix_spawnp(command, [], {})", "os.posix_spawnp"),
+        ("return os.fork()", "os.fork"),
+        ("return os.forkpty()", "os.forkpty"),
+        ("from os import execl\n    return execl(command, command)", "os.execl"),
+        ("from subprocess import *\n    return run(command)", "subprocess.run"),
+        (
+            "runner = subprocess.run\n    r2 = runner\n    return r2(command)",
+            "subprocess.run",
+        ),
+        (
+            "from subprocess import run\n    r1 = run\n    r2 = r1\n    return r2(command)",
+            "subprocess.run",
+        ),
+        (
+            "def outer():\n        def _execute(command):\n"
+            "            return subprocess.run(command)\n"
+            "        return _execute(command)",
+            "subprocess.run",
+        ),
+        (
+            "class Second:\n        def _execute(self, command):\n"
+            "            return subprocess.run(command)\n    return Second",
+            "subprocess.run",
+        ),
     ],
     ids=[
         "raw-subprocess",
@@ -166,6 +250,24 @@ def test_the_only_way_a_command_runs_is_inside_the_one_execute_door() -> None:
         "module-alias",
         "getattr-member",
         "import-alias",
+        "os-execl",
+        "os-execle",
+        "os-execlp",
+        "os-execlpe",
+        "os-execvpe",
+        "os-spawnve",
+        "os-spawnle",
+        "os-spawnvpe",
+        "os-spawnlpe",
+        "os-posix-spawnp",
+        "os-fork",
+        "os-forkpty",
+        "from-os-import-execl",
+        "star-import-run",
+        "multi-hop-runner",
+        "multi-hop-bound",
+        "nested-execute",
+        "class-method-execute",
     ],
 )
 def test_the_one_door_row_bites_a_second_door(body: str, named: str) -> None:
@@ -191,4 +293,27 @@ def test_the_one_door_row_stays_quiet_about_subprocess_data_members() -> None:
         "    text = subprocess.list2cmdline(command)\n"
         '    return getattr(subprocess, "PIPE"), done, text\n'
     )
+    assert _command_calls(planted) == []
+
+
+@pytest.mark.parametrize("member", sorted(_OS_SPAWN))
+def test_the_one_door_row_bites_every_os_spawn_member(member: str) -> None:
+    """Every declared os spawn spelling is detected through the os module."""
+    planted = f'"""planted."""\n\n\ndef leak(command):\n    return os.{member}(command)\n'
+    assert _command_calls(planted) == [f"os.{member}"]
+
+
+@pytest.mark.parametrize("module", sorted(_SPAWN))
+def test_the_one_door_row_bites_a_star_import(module: str) -> None:
+    """A star import of a spawn-capable module binds every declared spawn member bare."""
+    member = sorted(_SPAWN[module])[0]
+    planted = (
+        f'"""planted."""\n\n\ndef leak(command):\n    from {module} import *\n    return {member}(command)\n'
+    )
+    assert _command_calls(planted) == [f"{module}.{member}"]
+
+
+def test_the_one_door_row_exempts_only_the_module_level_execute_door() -> None:
+    """A module-level _execute is the sanctioned door; nested or method spellings are not exempt."""
+    planted = "def _execute(command):\n    return subprocess.run(command)\n"
     assert _command_calls(planted) == []

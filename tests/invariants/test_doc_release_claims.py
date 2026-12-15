@@ -6,6 +6,8 @@ import json
 import re
 from functools import lru_cache
 
+import pytest
+
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from scripts import module_graph
 from scripts.release._common import roster as _release_matrix
@@ -25,8 +27,14 @@ _ROSTER_ANCHOR = "every project the release matrix publishes:"
 _BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
 #: The verdict table's own opening sentence; the table runs from there to the next heading.
 _TABLE_ANCHOR = "Every verdict it can print, and the repair each one asks for:"
-#: The runbook's bullet shape: optional indent, one backticked word, an optional ``(exit N)``, colon.
-_BULLET = re.compile(r"^(?P<indent> *)- `(?P<word>[^`]+)`(?: \(exit (?P<code>\d+)\))?:", re.M)
+#: The runbook's bullet shape: any list marker, a backticked word, an optional ``(exit N)``, colon.
+_LIST_MARKER = r"[-*+]|\d+[.)]"
+_LIST_ITEM = re.compile(rf"^(?P<indent>[ \t]*)(?:{_LIST_MARKER})[ \t]+")
+_BULLET = re.compile(
+    rf"^(?P<indent>[ \t]*)(?:{_LIST_MARKER})[ \t]+`(?P<word>[^`]+)`"
+    r"[ \t]*(?:\([ \t]*exit[ \t]+(?P<code>\d+)[ \t]*\))?[ \t]*:",
+    re.M,
+)
 
 
 def _enforced_overall_floor() -> float:
@@ -123,36 +131,56 @@ def _verdict_table(text: str) -> str:
 
 def _reason_region(table: str) -> str:
     """The exit-4 verdict section: its bullet plus the indented reason list under it."""
-    anchor = f"- `{dict(VERDICTS)[EXIT_PENDING]}` (exit {EXIT_PENDING}):"
+    pending_word = dict(VERDICTS)[EXIT_PENDING]
     lines = table.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.startswith(anchor)), None)
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if (hit := _BULLET.match(line)) is not None
+            and not hit.group("indent")
+            and hit.group("word") == pending_word
+            and hit.group("code") == str(EXIT_PENDING)
+        ),
+        None,
+    )
     if start is None:
         return ""
     region = [lines[start]]
     for line in lines[start + 1 :]:
-        if line.startswith("- "):
+        marker = _LIST_ITEM.match(line)
+        if marker is not None and not marker.group("indent"):
             break
         region.append(line)
     return "\n".join(region)
+
+
+def _bullets(table: str) -> list[tuple[str, str, str | None]]:
+    """Every list-shaped table line normalized to its indent, backticked word and optional code."""
+    return [(hit.group("indent"), hit.group("word"), hit.group("code")) for hit in _BULLET.finditer(table)]
 
 
 def _verifier_offenders(text: str) -> list[str]:
     """Both tables in both directions: every (code, word) and every pending reason is documented,
     and every bullet the table carries is one the classifier can actually emit."""
     table = _verdict_table(text)
+    bullets = _bullets(table)
+    documented_verdicts = {
+        (int(code), word) for indent, word, code in bullets if not indent and code is not None
+    }
     offenders = [
         f"docs/RELEASE.md: does not document verdict `{marker}` (exit {code})"
         for code, marker in VERDICTS
-        if f"`{marker}` (exit {code})" not in table
+        if (code, marker) not in documented_verdicts
     ]
     reasons = _reason_region(table)
+    documented_reasons = {word for indent, word, code in _bullets(reasons) if indent and code is None}
     offenders.extend(
         f"docs/RELEASE.md: does not document pending reason `{word}`"
         for word in PENDING_REASONS
-        if not re.search(rf"^ +- `{re.escape(word)}`:", reasons, re.M)
+        if word not in documented_reasons
     )
-    for match in _BULLET.finditer(table):
-        indent, word, code = match.group("indent"), match.group("word"), match.group("code")
+    for indent, word, code in bullets:
         if code is None:
             if not indent or word not in PENDING_REASONS:
                 offenders.append(f"docs/RELEASE.md: names `{word}`, which the verifier can never print")
@@ -246,6 +274,70 @@ def test_the_runbook_gate_bites_an_invented_pending_reason() -> None:
     assert any(
         "names `throttled`, which the verifier can never print" in hit for hit in _verifier_offenders(planted)
     )
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (
+            "  * `throttled`: invented pending reason\n",
+            "names `throttled`, which the verifier can never print",
+        ),
+        (
+            "  - `throttled` : invented pending reason\n",
+            "names `throttled`, which the verifier can never print",
+        ),
+        (
+            "  -  `throttled`: invented pending reason\n",
+            "names `throttled`, which the verifier can never print",
+        ),
+        (
+            "  1. `throttled`: invented pending reason\n",
+            "names `throttled`, which the verifier can never print",
+        ),
+        (
+            "  + `throttled`: invented pending reason\n",
+            "names `throttled`, which the verifier can never print",
+        ),
+        (
+            "  2) `throttled`: invented pending reason\n",
+            "names `throttled`, which the verifier can never print",
+        ),
+        (
+            "  - `throttled` (exit 9) : invented pending reason\n",
+            "names `throttled` (exit 9) as a reason, not a verdict",
+        ),
+    ],
+    ids=[
+        "asterisk-bullet",
+        "spaced-colon",
+        "two-spaces-after-marker",
+        "ordered-dot",
+        "plus-bullet",
+        "ordered-paren",
+        "spaced-exit-colon",
+    ],
+)
+def test_the_runbook_gate_bites_normalized_list_shapes(row: str, expected: str) -> None:
+    """Every Markdown list spelling is classified, so punctuation cannot hide an invented word."""
+    planted = _table_with_row(row)
+    assert any(expected in hit for hit in _verifier_offenders(planted))
+
+
+@pytest.mark.parametrize(
+    ("canonical", "normalized"),
+    [
+        ("  - `running`:", "  * `running` :"),
+        ("  - `approval`:", "  2) `approval`:"),
+    ],
+    ids=["asterisk-spaced-colon", "ordered-paren"],
+)
+def test_the_runbook_gate_accepts_a_normalized_reason_bullet(canonical: str, normalized: str) -> None:
+    """The forward reason check sees the same normalized shape the backward check classifies."""
+    document = read_doc("docs/RELEASE.md")
+    planted = document.replace(canonical, normalized, 1)
+    assert planted != document, "the normalized plant never landed, so the bite is vacuous"
+    assert not (failures := _verifier_offenders(planted)), "; ".join(failures)
 
 
 def test_the_runbook_gate_bites_an_invented_verdict_row() -> None:
