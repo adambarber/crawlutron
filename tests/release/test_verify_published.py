@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import subprocess
 from pathlib import Path
 
@@ -10,9 +12,9 @@ import pytest
 from scripts.release import verify_published as module
 from tests.release._scratch_repo import stand_up
 from tests.release._verify_door import (
+    GITHUB_REPOSITORY,
     NOW,
     RUN_URL,
-    RUNNER,
     arrange,
     door,
     job,
@@ -20,129 +22,61 @@ from tests.release._verify_door import (
     run_entry,
     workspace,
 )
-
-CONCLUSION_TAGS = ("crawlutron-v1.0.0", "one-v2.0.0")
-
-
-def concluded(**kwargs) -> dict[str, object]:
-    """Both roster legs at this commit, both concluded successfully."""
-    return {"workflow_runs": [run_entry(tag, **kwargs) for tag in CONCLUSION_TAGS]}
-
-
-def verdict_of(root: Path) -> tuple[int, tuple[str, ...]]:
-    """The verdict as ``(code, lines)``, so a row reads the two halves by name."""
-    return module.verdict(root)
-
-
-def test_a_leg_queued_with_no_runner_past_the_threshold_is_named_stalled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#2301's cli leg sat fifty minutes with runner_name null and empty steps."""
-    runs = {
-        "workflow_runs": [
-            run_entry("crawlutron-v1.0.0"),
-            run_entry("one-v2.0.0", "queued", run_id=7, url=f"{RUN_URL}/7"),
-        ]
-    }
-    execute, commands = door(runs, jobs_by_run={7: [job("Publish one to PyPI"), job("Run CI suite")]})
-    arrange(monkeypatch, module, execute)
-
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_STALLED
-    assert code not in {0, module.EXIT_PENDING, module.EXIT_MISSING}
-    assert lines == (
-        "stalled: one-v2.0.0 queued with no runner for 50 minutes (Publish one to PyPI, Run CI suite)",
-    )
-    assert [command[0] for command in commands] == ["gh", "gh"]
-    assert not any("--dry-run" in command for command in commands)
-
-
-def test_a_leg_in_progress_with_a_runner_stays_pending_not_stalled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Quiet for a stall: the threshold passed but a runner is serving the leg."""
-    runs = {
-        "workflow_runs": [
-            run_entry("crawlutron-v1.0.0"),
-            run_entry("one-v2.0.0", "in_progress", run_id=7),
-        ]
-    }
-    execute, commands = door(runs, jobs_by_run={7: [job("Publish one to PyPI", "in_progress", RUNNER)]})
-    arrange(monkeypatch, module, execute)
-
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_PENDING
-    assert lines[0].startswith("still-pending: one-v2.0.0 is in_progress")
-    assert not any("--dry-run" in command for command in commands)
-
-
-def test_a_leg_waiting_on_its_environment_approval_is_pending_not_stalled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An approval gate waits for a person, never for a runner, so it is no stall."""
-    runs = {"workflow_runs": [run_entry("one-v2.0.0", "waiting", run_id=7)]}
-    execute, _ = door(runs, jobs_by_run={7: [job("Publish one to PyPI", "waiting")]})
-    arrange(monkeypatch, module, execute)
-
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_PENDING
-    assert "one-v2.0.0 is waiting" in lines[0]
-
-
-def test_a_leg_younger_than_the_threshold_with_no_runner_is_only_pending(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Quiet for a stall: a run created minutes ago has no runner yet, and that is normal."""
-    fresh = "2026-12-15T04:03:58Z"
-    runs = {"workflow_runs": [run_entry("one-v2.0.0", "queued", run_id=7, created_at=fresh)]}
-    execute, _ = door(runs, jobs_by_run={7: [job("Publish one to PyPI")]})
-    arrange(monkeypatch, module, execute)
-
-    code, _lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_PENDING
-    assert code != module.EXIT_STALLED
+from tests.release._verify_rows import (
+    absent,
+    absent_specs,
+    concluded,
+    judged,
+    main_over,
+    observed,
+    pending_reply,
+)
 
 
 def test_a_package_absent_from_the_index_names_it_and_the_leg_that_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A concluded leg that failed never delivered its package: a publication defect."""
-    runs = {
-        "workflow_runs": [
-            run_entry("crawlutron-v1.0.0"),
-            run_entry("one-v2.0.0", conclusion="failure", url=f"{RUN_URL}/7"),
-        ]
-    }
-    execute, commands = door(runs, absent=("one==2.0.0",))
-    pauses: list[float] = []
-    arrange(monkeypatch, module, execute, pauses)
+    execute, commands = door(pending_reply(status="completed", conclusion="failure"), absent=absent_specs())
+    (code, lines), pauses = observed(tmp_path, monkeypatch, execute)
 
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_MISSING
-    assert lines == (
-        f"missing-from-index: one==2.0.0 (tag one-v2.0.0, run {RUN_URL}/7, its leg concluded failure)",
+    assert (code, lines) == (
+        module.EXIT_MISSING,
+        (f"missing-from-index: one==2.0.0 (tag one-v2.0.0, run {RUN_URL}, its leg concluded failure)",),
     )
     assert len(pauses) == module.INDEX_ATTEMPTS - 1
     assert not any(command[1] == "install" and "--dry-run" not in command for command in commands)
+
+
+def test_a_re_run_of_one_tag_is_judged_by_its_newest_run_not_the_failed_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two runs for one tag: an older failure must not turn a fresh success into a missing package."""
+    older = run_entry(
+        "one-v2.0.0", conclusion="failure", created_at="2026-12-15T03:00:00Z", url=f"{RUN_URL}/1"
+    )
+    newer = run_entry(
+        "one-v2.0.0", conclusion="success", created_at="2026-12-15T03:30:00Z", url=f"{RUN_URL}/2"
+    )
+    code, lines = absent(
+        tmp_path, monkeypatch, {"workflow_runs": [older, newer, run_entry("crawlutron-v1.0.0")]}
+    )
+
+    assert (code, lines) == (
+        module.EXIT_PROPAGATION,
+        (f"propagation: index has not offered one==2.0.0 yet (tag one-v2.0.0, run {RUN_URL}/2)",),
+    )
 
 
 def test_a_tag_the_roster_never_dispatched_is_distinguishable_from_a_failed_leg(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No run at this commit names the tag: the tag was never dispatched, and that is said."""
-    execute, _ = door({"workflow_runs": [run_entry("crawlutron-v1.0.0")]}, absent=("one==2.0.0",))
-    arrange(monkeypatch, module, execute)
+    code, lines = absent(tmp_path, monkeypatch, {"workflow_runs": [run_entry("crawlutron-v1.0.0")]})
 
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_MISSING
-    assert lines == (
-        "missing-from-index: one==2.0.0 (no release.yml run at this commit, the tag was never dispatched)",
+    assert (code, lines) == (
+        module.EXIT_MISSING,
+        ("missing-from-index: one==2.0.0 (no release.yml run at this commit, the tag was never dispatched)",),
     )
 
 
@@ -150,25 +84,23 @@ def test_a_package_its_leg_published_is_propagation_not_a_missing_publication(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The leg concluded success and the index still lacks it: wait, do not blame the roster."""
-    runs = {"workflow_runs": [run_entry("crawlutron-v1.0.0"), run_entry("one-v2.0.0", url=f"{RUN_URL}/7")]}
-    execute, _ = door(runs, absent=("one==2.0.0",))
-    arrange(monkeypatch, module, execute)
+    code, lines = absent(tmp_path, monkeypatch, pending_reply(status="completed"))
 
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_PROPAGATION
-    assert lines == (f"propagation: index has not offered one==2.0.0 yet (tag one-v2.0.0, run {RUN_URL}/7)",)
+    assert (code, lines) == (
+        module.EXIT_PROPAGATION,
+        (f"propagation: index has not offered one==2.0.0 yet (tag one-v2.0.0, run {RUN_URL})",),
+    )
 
 
 def test_an_import_that_raises_is_its_own_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Published and installable is not importable; that failure carries its own code."""
+    """Published and installable is not importable; the line names the exception, not the traceback."""
     execute, commands = door(concluded(), broken=("one_mod",))
-    arrange(monkeypatch, module, execute)
+    code, lines = judged(tmp_path, monkeypatch, execute)
 
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_IMPORT
-    assert lines == ("import-broken: one_mod: ModuleNotFoundError: No module named 'one_mod'",)
+    assert (code, lines) == (
+        module.EXIT_IMPORT,
+        ("import-broken: one_mod: ModuleNotFoundError: No module named 'one_mod'",),
+    )
     assert any(command[1] == "install" and "--dry-run" not in command for command in commands)
 
 
@@ -177,12 +109,12 @@ def test_an_install_the_index_cannot_satisfy_is_its_own_verdict(
 ) -> None:
     """Every spec exists and one dependency does not: the graph, not the roster, failed."""
     execute, _ = door(concluded(), install_error="ERROR: No matching distribution found for idna==99")
-    arrange(monkeypatch, module, execute)
+    code, lines = judged(tmp_path, monkeypatch, execute)
 
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_INSTALL
-    assert lines == ("install-failed: ERROR: No matching distribution found for idna==99",)
+    assert (code, lines) == (
+        module.EXIT_INSTALL,
+        ("install-failed: ERROR: No matching distribution found for idna==99",),
+    )
 
 
 def test_every_package_published_and_importable_is_one_line_each(
@@ -190,12 +122,9 @@ def test_every_package_published_and_importable_is_one_line_each(
 ) -> None:
     """The quiet row: components first, the umbrella last, one line per published package."""
     execute, commands = door(concluded())
-    arrange(monkeypatch, module, execute)
+    code, lines = judged(tmp_path, monkeypatch, execute)
 
-    code, lines = verdict_of(workspace(tmp_path))
-
-    assert code == module.EXIT_OK
-    assert lines == ("ok: one==2.0.0", "ok: crawlutron==1.0.0")
+    assert (code, lines) == (module.EXIT_OK, ("ok: one==2.0.0", "ok: crawlutron==1.0.0"))
     installs = [command for command in commands if command[1] == "install" and "--dry-run" not in command]
     assert [command[3:] for command in installs] == [["one==2.0.0", "crawlutron==1.0.0"]]
 
@@ -215,7 +144,7 @@ def test_the_probe_budget_is_bounded_and_never_waits_for_a_sibling(
 
     arrange(monkeypatch, module, flaky)
 
-    assert verdict_of(workspace(tmp_path))[0] == module.EXIT_OK
+    assert module.verdict(workspace(tmp_path))[0] == module.EXIT_OK
     assert len(attempts) == 2
 
 
@@ -228,15 +157,12 @@ def test_the_five_failure_classes_never_share_a_code_or_a_word(
     def one(reply, **kwargs) -> tuple[int, tuple[str, ...]]:
         execute, _ = door(reply, **kwargs)
         arrange(monkeypatch, module, execute)
-        return verdict_of(root)
+        return module.verdict(root)
 
     verdicts = (
-        one(
-            {"workflow_runs": [run_entry("one-v2.0.0", "queued", run_id=7)]},
-            jobs_by_run={7: [job("Publish one to PyPI")]},
-        ),
-        one({"workflow_runs": [run_entry("crawlutron-v1.0.0")]}, absent=("one==2.0.0",)),
-        one(concluded(), absent=("one==2.0.0",)),
+        one(pending_reply(status="queued"), jobs_by_run={7: [job("Publish one to PyPI")]}),
+        one({"workflow_runs": [run_entry("crawlutron-v1.0.0")]}, absent=absent_specs()),
+        one(concluded(), absent=absent_specs()),
         one(concluded(), broken=("one_mod",)),
         one(concluded(), install_error="ERROR: conflict"),
     )
@@ -260,25 +186,31 @@ def test_a_run_the_api_describes_oddly_is_pending_not_ignored(
     entry = run_entry("one-v2.0.0", "queued", run_id=7)
     entry.pop(missing_field)
     execute, commands = door({"workflow_runs": [entry]}, jobs_by_run={7: [job("Publish one to PyPI")]})
-    arrange(monkeypatch, module, execute)
-
-    code, _lines = verdict_of(workspace(tmp_path))
+    code, _lines = judged(tmp_path, monkeypatch, execute)
 
     assert code == module.EXIT_PENDING
     assert code != module.EXIT_STALLED
     assert commands[0][0] == "gh"
 
 
+@pytest.mark.parametrize("name", ["ci.yml", "pre-release.yml"])
 def test_a_reply_from_another_workflow_is_not_a_release_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    """Reading ci.yml's runs as the roster's would report a queue that publishes nothing."""
-    entry = run_entry("one-v2.0.0", path=".github/workflows/ci.yml")
-    execute, _ = door({"workflow_runs": [entry]})
-    arrange(monkeypatch, module, execute)
+    """Reading ci.yml's or pre-release.yml's runs as the roster's would report a queue publishing nothing."""
+    execute, _ = door({"workflow_runs": [run_entry("one-v2.0.0", path=f".github/workflows/{name}")]})
 
     with pytest.raises(module.Refusal, match="no release.yml run"):
-        verdict_of(workspace(tmp_path))
+        judged(tmp_path, monkeypatch, execute)
+
+
+def test_a_run_record_with_no_workflow_path_refuses_rather_than_guessing() -> None:
+    """An empty path names no workflow; guessing its owner turns a queue wait into a missing package."""
+    entry = run_entry("one-v2.0.0")
+    entry["path"] = ""
+
+    with pytest.raises(module.Refusal, match="carries no path"):
+        module.parse_runs({"workflow_runs": [entry]})
 
 
 @pytest.mark.parametrize(
@@ -291,11 +223,11 @@ def test_an_unreadable_action_list_refuses_rather_than_calling_packages_missing(
 ) -> None:
     """No roster state means no verdict; exit 2 names the cause instead of blaming an index."""
     monkeypatch.setenv("HEAD_SHA", "a" * 40)
-    monkeypatch.setenv("GITHUB_REPOSITORY", "adambarber/crawlutron")
+    monkeypatch.setenv("GITHUB_REPOSITORY", GITHUB_REPOSITORY)
     monkeypatch.setattr(module, "_execute", lambda command: reply)
 
     with pytest.raises(module.Refusal):
-        verdict_of(workspace(tmp_path))
+        module.verdict(workspace(tmp_path))
 
 
 def test_the_roster_comes_from_the_tags_never_a_hand_list(tmp_path: Path) -> None:
@@ -312,15 +244,37 @@ def test_a_commit_with_no_roster_tag_refuses(tmp_path: Path) -> None:
         module.released_packages(stand_up(tmp_path / "untagged"))
 
 
+def test_an_empty_member_roster_refuses_at_the_boundary_instead_of_a_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """utils.paths raises AssertionError for an empty roster: it must leave as ``refused:``, exit 2."""
+    monkeypatch.setattr(
+        module,
+        "member_import_names",
+        lambda root: (_ for _ in ()).throw(AssertionError("members declare no import names")),
+    )
+
+    with pytest.raises(module.Refusal, match="ships no importable package"):
+        module.import_names(Path("/nowhere"))
+
+
+def test_a_missing_head_sha_refuses_with_the_suites_exit_two_spelling(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The shared helper exits 2 while printing ERROR:; this verifier owes the suite's ``refused:``."""
+    monkeypatch.delenv("HEAD_SHA", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", GITHUB_REPOSITORY)
+
+    assert module.main() == module.EXIT_USAGE
+    assert capsys.readouterr().err.startswith(f"{module.REFUSED_MARKER}: HEAD_SHA")
+
+
 def test_main_prints_annotations_and_exits_with_the_verdict_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A pass is a notice per package, a failure an error, and a refusal exit 2."""
-    root = workspace(tmp_path)
+    """A pass is a notice per package, a failure a warning, and a refusal exit 2."""
     execute, _ = door(concluded())
-    arrange(monkeypatch, module, execute)
-    real_verdict = module.verdict
-    monkeypatch.setattr(module, "verdict", lambda: real_verdict(root))
+    main_over(tmp_path, monkeypatch, execute)
 
     assert module.main() == module.EXIT_OK
     assert capsys.readouterr().out.splitlines() == [
@@ -328,7 +282,7 @@ def test_main_prints_annotations_and_exits_with_the_verdict_code(
         "::notice::ok: crawlutron==1.0.0",
     ]
 
-    execute, _ = door(concluded(), absent=("one==2.0.0",))
+    execute, _ = door(concluded(), absent=absent_specs())
     monkeypatch.setattr(module, "_execute", execute)
     assert module.main() == module.EXIT_PROPAGATION
     assert (
@@ -346,12 +300,8 @@ def test_a_stalled_leg_is_annotated_as_an_error_never_a_notice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The annotation level carries the verdict class, so a stall is never a quiet notice."""
-    root = workspace(tmp_path)
-    runs = {"workflow_runs": [run_entry("one-v2.0.0", "queued", run_id=7)]}
-    execute, _ = door(runs, jobs_by_run={7: [job("Publish one to PyPI")]})
-    arrange(monkeypatch, module, execute)
-    real_verdict = module.verdict
-    monkeypatch.setattr(module, "verdict", lambda: real_verdict(root))
+    execute, _ = door(pending_reply(status="queued"), jobs_by_run={7: [job("Publish one to PyPI")]})
+    main_over(tmp_path, monkeypatch, execute)
 
     assert module.main() == module.EXIT_STALLED
     assert capsys.readouterr().out.startswith("::error::stalled: one-v2.0.0 queued with no runner")
@@ -362,14 +312,60 @@ def test_the_verifier_never_writes_to_a_registry_tag_or_release(
 ) -> None:
     """Read-only against the index: no publish, upload, tag or release-creation command."""
     execute, commands = door(concluded(), broken=("one_mod",), install_error="ERROR: boom")
-    arrange(monkeypatch, module, execute)
-
-    verdict_of(workspace(tmp_path))
+    judged(tmp_path, monkeypatch, execute)
 
     written = " ".join(" ".join(command) for command in commands)
     for verb in ("publish", "upload", "twine", "git tag", "release create", "docker"):
         assert verb not in written
     assert commands[0][0] == "gh"
+
+
+def _command_calls(source: str) -> list[str]:
+    """Every command-running call in this source that is not inside the one ``_execute`` door."""
+    tree = ast.parse(source)
+    doors = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_execute"]
+    inside = {id(inner) for door in doors for inner in ast.walk(door)}
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and id(node) not in inside]
+
+    found: list[str] = []
+    for node in calls:
+        callee = node.func
+        if isinstance(callee, ast.Name) and callee.id == "_run":
+            found.append("_run")
+        elif isinstance(callee, ast.Attribute) and isinstance(callee.value, ast.Name):
+            if callee.value.id == "subprocess":
+                found.append(f"subprocess.{callee.attr}")
+    return found
+
+
+def test_the_only_way_a_command_runs_is_inside_the_one_execute_door() -> None:
+    """A second door is invisible to the read-only row: assert the shape of the whole module."""
+    source = inspect.getsource(module)
+    calls = _command_calls(source)
+
+    assert "def _execute(" in source, "the module declares no _execute door, so this gate guards nothing"
+    assert calls == [], f"{module.__file__} runs commands outside _execute: {calls}"
+
+
+@pytest.mark.parametrize(
+    ("call", "named"),
+    [("subprocess.run(command)", "subprocess.run"), ("_run(command)", "_run")],
+    ids=["raw-subprocess", "shared-runner"],
+)
+def test_the_one_door_row_bites_a_second_door(call: str, named: str) -> None:
+    """A planted second door must be named, or the row above is green for the wrong reason."""
+    planted = f'"""planted."""\n\n\ndef leak(command):\n    return {call}\n'
+
+    assert _command_calls(planted) == [named]
+
+
+def test_the_verdict_table_covers_every_exit_code_and_every_marker() -> None:
+    """A verdict added to one half and not the table would go undocumented: pin both directions."""
+    codes = sorted(value for name, value in vars(module).items() if name.startswith("EXIT_"))
+    markers = sorted(value for name, value in vars(module).items() if name.endswith("_MARKER"))
+
+    assert sorted(dict(module.VERDICTS)) == codes
+    assert sorted(dict(module.VERDICTS).values()) == markers
 
 
 def test_the_age_reader_accepts_a_naive_stamp_and_rejects_a_bad_one() -> None:

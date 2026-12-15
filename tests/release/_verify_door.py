@@ -80,6 +80,11 @@ def door(
     """An ``_execute`` double keyed by command shape; a command never meant to run aborts."""
     commands: list[list[str]] = []
     per_run = jobs_by_run or {}
+    queue = list(runs) if isinstance(runs, list) else [runs]
+
+    def reply() -> object:
+        """The next run reply, holding the last one once a short sequence is spent."""
+        return queue.pop(0) if len(queue) > 1 else queue[0]
 
     def execute(command: list[str]) -> subprocess.CompletedProcess[str]:
         commands.append(list(command))
@@ -88,7 +93,7 @@ def door(
             if "/jobs" in path:
                 run_id = int(path.split("/runs/")[1].split("/jobs")[0])
                 return result(0, stdout=json.dumps({"jobs": per_run.get(run_id, [])}))
-            return result(0, stdout=json.dumps(runs))
+            return result(0, stdout=json.dumps(reply()))
         if "venv" in command:
             return result(0)
         if "--dry-run" in command:
@@ -98,14 +103,19 @@ def door(
             return result(1, install_error) if install_error else result(0)
         if command[1] == "-c":
             module = command[2].removeprefix("import ")
-            return (
-                result(1, f"ModuleNotFoundError: No module named '{module}'")
-                if module in broken
-                else result(0)
-            )
+            return result(1, traceback_for(module)) if module in broken else result(0)
         raise AssertionError(f"command the verifier should not run: {command}")
 
     return execute, commands
+
+
+def traceback_for(module: str) -> str:
+    """The three lines CPython prints for a failed ``python -c "import x"``, in that order."""
+    return (
+        "Traceback (most recent call last):\n"
+        f'  File "<string>", line 1, in <module>\n'
+        f"ModuleNotFoundError: No module named '{module}'"
+    )
 
 
 def arrange(monkeypatch: pytest.MonkeyPatch, module, execute, pauses: list[float] | None = None) -> None:

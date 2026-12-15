@@ -9,6 +9,7 @@ from functools import lru_cache
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from scripts import module_graph
 from scripts.release._common import roster as _release_matrix
+from scripts.release.verify_published import LEG_WAIT_MINUTES, VERDICTS
 from tests.invariants._doc_source_scans import read_doc
 
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
@@ -99,6 +100,33 @@ def test_release_smoke_names_the_live_version_probe():
 def test_release_smoke_gate_bites_a_false_version_claim():
     planted = "asserting the baked `crawlutron.__version__` equals the root version"
     assert any("claims __version__ is the root-version probe" in hit for hit in _release_offenders(planted))
+
+
+def _verifier_offenders(text: str) -> list[str]:
+    """Every verdict the verifier can print, documented with its code, its wait and its workflow."""
+    offenders = [
+        f"docs/RELEASE.md: does not document verdict `{marker}` (exit {code})"
+        for code, marker in VERDICTS
+        if f"`{marker}` (exit {code})" not in text
+    ]
+    if f"{LEG_WAIT_MINUTES} minutes" not in text:
+        offenders.append(f"docs/RELEASE.md: does not state the {LEG_WAIT_MINUTES}-minute leg wait")
+    if ".github/workflows/release-verify.yml" not in text:
+        offenders.append("docs/RELEASE.md: does not name the release-verify workflow")
+    return offenders
+
+
+def test_the_release_runbook_documents_every_verifier_verdict():
+    """A release engineer must find "release-verify is red with exit 7" answered in the runbook."""
+    assert not (failures := _verifier_offenders(read_doc("docs/RELEASE.md"))), "; ".join(failures)
+
+
+def test_the_verifier_verdict_gate_bites_an_undocumented_verdict():
+    """Every marker and its code must be named; a silently dropped verdict is what this prevents."""
+    document = read_doc("docs/RELEASE.md")
+    planted = document.replace("`stalled` (exit 7)", "`stalled`", 1)
+    assert planted != document, "the planted omission never landed, so the bite is vacuous"
+    assert any("does not document verdict `stalled` (exit 7)" in hit for hit in _verifier_offenders(planted))
 
 
 def _matrix_names() -> tuple[str, ...]:

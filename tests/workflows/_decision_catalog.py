@@ -146,9 +146,8 @@ def test_the_post_release_verifier_holds_read_scopes_only() -> None:
     """The verifier reads the index and the Actions API; it writes to neither."""
     item = workflow("release-verify")
     assert set(item.on_) == {"workflow_run"}
-    job = item.jobs["verify"]
-    assert all(level != PermissionLevel.WRITE for level in item.permissions.values())
-    assert all(level != PermissionLevel.WRITE for level in job.permissions.values())
+    scopes = [*item.permissions.values(), *item.jobs["verify"].permissions.values()]
+    assert PermissionLevel.WRITE not in scopes
 
 
 @decision("weekly", Decision.MUTATION_RETIRED, jobs=())

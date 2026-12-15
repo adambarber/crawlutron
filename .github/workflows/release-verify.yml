@@ -25,7 +25,9 @@ jobs:
   verify:
     name: Verify every published package resolves and imports
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # The verifier waits out its siblings (#2301), so the job must outlast LEG_WAIT_MINUTES
+    # plus one install and import pass: a shorter timeout would kill a healthy release.
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read

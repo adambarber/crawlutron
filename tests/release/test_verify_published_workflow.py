@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release.verify_published import LEG_WAIT_MINUTES
 from scripts.walk_primitives import read_file_text
 from tests._workflow_documents import jobs, mapping, runner_steps, triggers, workflow_document
 from tests.chokepoint_paths import REPO_ROOT
@@ -43,6 +44,15 @@ def test_the_job_runs_the_verifier_script_and_nothing_else() -> None:
     assert runs == ["python3 -m scripts.release.verify_published"]
     forbidden = ("twine", "pypi-publish", "gh release create", "uv publish", "docker push")
     assert not any(word in run for run in runs for word in forbidden)
+
+
+def test_the_trigger_stays_the_one_release_completion_and_the_job_outlives_the_wait() -> None:
+    """The wait lives in the module: no second trigger, no continue-on-error, a job that outlasts it."""
+    assert set(mapping(triggers(VERIFY), "the verify trigger")) == {"workflow_run"}
+    job = jobs(VERIFY)["verify"]
+    timeout = int(str(job["timeout-minutes"]))
+    assert timeout >= LEG_WAIT_MINUTES + 10, timeout
+    assert "continue-on-error" not in job
 
 
 def test_the_workflow_and_the_script_are_owned_and_zizmor_covers_the_trigger() -> None:

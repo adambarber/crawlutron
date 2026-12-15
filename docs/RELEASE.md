@@ -86,6 +86,27 @@ A tag that names a version the tree does not declare releases nothing, and a
 wheel whose version disagrees with its tag fails before upload, so no artifact
 can ship under a version it does not carry.
 
+## What CI does once every release run concludes
+
+`.github/workflows/release-verify.yml` is the only whole-roster check. It fires when a
+`Release` run completes, with read-only scopes, no persisted credential and one `python3`
+step, and then re-reads the `release.yml` runs at the released commit: the umbrella finishes
+first while its dependencies are still queued behind it, so the verifier waits up to 45
+minutes (`LEG_WAIT_MINUTES`, the same number as `STALL_THRESHOLD_MINUTES`) for them to
+conclude before it judges anything. It installs every package the commit's tags name from
+PyPI and imports each one.
+
+Every verdict it can print, and the repair each one asks for:
+
+- `ok` (exit 0): every published package resolved, installed and imported; nothing to repair.
+- `refused` (exit 2): the verifier could not read the roster state; fix the cause named on stderr.
+- `missing-from-index` (exit 3): the tag's own `release.yml` run concluded without delivering that package to the index; re-run that tag's release, and the failing line names the run.
+- `still-pending` (exit 4): a leg had a runner, or was waiting on an environment approval, when the whole wait ended; approve or clear that run, then re-run the verifier.
+- `import-broken` (exit 5): the wheel installed and its import raised; fix the package and cut a patch release, because the broken wheel is published for good.
+- `install-failed` (exit 6): the index offers every published spec and the graph will not install; fix or pin the dependency the line names.
+- `stalled` (exit 7): a leg sat queued with no runner for more than 45 minutes, or never concluded inside the wait and never got one; unblock the runner pool or re-dispatch that tag.
+- `propagation` (exit 8): the owning leg published it and the index has not offered it; wait a few minutes and re-run the verifier.
+
 ## Packaging is checked on every commit
 
 `.github/workflows/packaging.yml` runs on push and pull request and publishes
