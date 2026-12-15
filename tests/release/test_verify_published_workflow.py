@@ -52,7 +52,9 @@ def test_the_verify_job_is_checkout_setup_and_our_module_and_no_fourth_step() ->
     A fourth step -- a downloaded artifact, an upload, a shell script -- would quietly make
     that sentence less true.
     """
-    steps = runner_steps(jobs(VERIFY)["verify"])
+    verify_jobs = jobs(VERIFY)
+    assert set(verify_jobs) == {"verify"}
+    steps = runner_steps(verify_jobs["verify"])
     uses = [str(step["uses"]).split("@", 1)[0] for step in steps if "uses" in step]
     runs = [str(step["run"]) for step in steps if "run" in step]
 

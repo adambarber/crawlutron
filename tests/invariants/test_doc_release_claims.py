@@ -9,7 +9,13 @@ from functools import lru_cache
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from scripts import module_graph
 from scripts.release._common import roster as _release_matrix
-from scripts.release.verify_published import LEG_WAIT_MINUTES, NEVER_DISPATCHED, PENDING_REASONS, VERDICTS
+from scripts.release.verify_published import (
+    EXIT_PENDING,
+    LEG_WAIT_MINUTES,
+    NEVER_DISPATCHED,
+    PENDING_REASONS,
+    VERDICTS,
+)
 from tests.invariants._doc_source_scans import read_doc
 
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
@@ -19,8 +25,8 @@ _ROSTER_ANCHOR = "every project the release matrix publishes:"
 _BACKTICK_NAME = re.compile(r"`([a-z0-9][a-z0-9-]*)`")
 #: The verdict table's own opening sentence; the table runs from there to the next heading.
 _TABLE_ANCHOR = "Every verdict it can print, and the repair each one asks for:"
-#: The runbook's claim shape: one backticked word, an optional ``(exit N)``, then its repair.
-_BULLET = re.compile(r"^\s*- `([^`]+)`(?: \(exit (\d+)\))?:", re.M)
+#: The runbook's bullet shape: optional indent, one backticked word, an optional ``(exit N)``, colon.
+_BULLET = re.compile(r"^(?P<indent> *)- `(?P<word>[^`]+)`(?: \(exit (?P<code>\d+)\))?:", re.M)
 
 
 def _enforced_overall_floor() -> float:
@@ -115,6 +121,21 @@ def _verdict_table(text: str) -> str:
     return text.split(_TABLE_ANCHOR, 1)[1].split("\n## ", 1)[0]
 
 
+def _reason_region(table: str) -> str:
+    """The exit-4 verdict section: its bullet plus the indented reason list under it."""
+    anchor = f"- `{dict(VERDICTS)[EXIT_PENDING]}` (exit {EXIT_PENDING}):"
+    lines = table.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith(anchor)), None)
+    if start is None:
+        return ""
+    region = [lines[start]]
+    for line in lines[start + 1 :]:
+        if line.startswith("- "):
+            break
+        region.append(line)
+    return "\n".join(region)
+
+
 def _verifier_offenders(text: str) -> list[str]:
     """Both tables in both directions: every (code, word) and every pending reason is documented,
     and every bullet the table carries is one the classifier can actually emit."""
@@ -124,16 +145,20 @@ def _verifier_offenders(text: str) -> list[str]:
         for code, marker in VERDICTS
         if f"`{marker}` (exit {code})" not in table
     ]
+    reasons = _reason_region(table)
     offenders.extend(
         f"docs/RELEASE.md: does not document pending reason `{word}`"
         for word in PENDING_REASONS
-        if not re.search(rf"^\s*- `{re.escape(word)}`(?: \(exit \d+\))?:", table, re.M)
+        if not re.search(rf"^ +- `{re.escape(word)}`:", reasons, re.M)
     )
     for match in _BULLET.finditer(table):
-        word, code = match.group(1), match.group(2)
-        if code is None and word not in PENDING_REASONS:
-            offenders.append(f"docs/RELEASE.md: names `{word}`, which the verifier can never print")
-        elif code is not None and (int(code), word) not in VERDICTS:
+        indent, word, code = match.group("indent"), match.group("word"), match.group("code")
+        if code is None:
+            if not indent or word not in PENDING_REASONS:
+                offenders.append(f"docs/RELEASE.md: names `{word}`, which the verifier can never print")
+        elif indent:
+            offenders.append(f"docs/RELEASE.md: names `{word}` (exit {code}) as a reason, not a verdict")
+        elif (int(code), word) not in VERDICTS:
             offenders.append(f"docs/RELEASE.md: names `{word}` (exit {code}), which no verdict row has")
     if not _LEG_WAIT.search(text):
         offenders.append(f"docs/RELEASE.md: does not state the {LEG_WAIT_MINUTES}-minute leg wait")
@@ -184,6 +209,32 @@ def test_the_runbook_gate_bites_a_deleted_pending_reason() -> None:
     document = read_doc("docs/RELEASE.md")
     planted = re.sub(r"^  - `unreadable-jobs`:.*\n", "", document, count=1, flags=re.M)
     assert planted != document, "the planted omission never landed, so the bite is vacuous"
+    assert any(
+        "does not document pending reason `unreadable-jobs`" in hit for hit in _verifier_offenders(planted)
+    )
+
+
+def test_the_runbook_gate_bites_a_reason_documented_only_as_a_verdict() -> None:
+    """A reason is documented as a reason only in its indented, code-free form."""
+    document = read_doc("docs/RELEASE.md")
+    planted = document.replace("  - `unreadable-jobs`:", "  - `unreadable-jobs` (exit 7):", 1)
+    assert planted != document, "the planted reason-as-verdict never landed, so the bite is vacuous"
+    assert any(
+        "does not document pending reason `unreadable-jobs`" in hit for hit in _verifier_offenders(planted)
+    )
+
+
+def test_the_runbook_gate_bites_an_indented_reason_outside_the_pending_list() -> None:
+    """A reason bullet parked under another verdict does not document the exit-4 list."""
+    document = read_doc("docs/RELEASE.md")
+    dropped = next(
+        (line for line in document.splitlines() if line.startswith("  - `unreadable-jobs`:")),
+        None,
+    )
+    assert dropped is not None, "the reason bullet to move never landed"
+    heading = "\n## Packaging is checked on every commit"
+    assert heading in document, "the verdict table's closing heading never landed"
+    planted = document.replace(dropped + "\n", "", 1).replace(heading, "\n" + dropped + heading, 1)
     assert any(
         "does not document pending reason `unreadable-jobs`" in hit for hit in _verifier_offenders(planted)
     )

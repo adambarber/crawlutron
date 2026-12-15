@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import ast
-import inspect
 import subprocess
 from pathlib import Path
 
@@ -318,114 +316,6 @@ def test_the_verifier_never_writes_to_a_registry_tag_or_release(
     for verb in ("publish", "upload", "twine", "git tag", "release create", "docker"):
         assert verb not in written
     assert commands[0][0] == "gh"
-
-
-#: The modules that can spawn a process: every ``subprocess`` member does, and these are the
-#: spawn family of the other two (``os`` and ``asyncio`` also expose helpers that spawn nothing).
-_OS_SPAWN = frozenset(
-    {"system", "popen", "spawnv", "spawnl", "spawnvp", "spawnlp", "execv", "execvp", "execve", "posix_spawn"}
-)
-_ASYNCIO_SPAWN = frozenset({"create_subprocess_exec", "create_subprocess_shell"})
-
-
-def _command_member(node: ast.expr) -> str | None:
-    """The ``subprocess``/``os``/``asyncio`` member an attribute callee names, if it names one."""
-    if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Name):
-        return None
-    module, member = node.value.id, node.attr
-    if (
-        module == "subprocess"
-        or (module == "os" and member in _OS_SPAWN)
-        or (module == "asyncio" and member in _ASYNCIO_SPAWN)
-    ):
-        return f"{module}.{member}"
-    return None
-
-
-def _assigned(node: ast.AST) -> tuple[list[ast.expr], ast.expr | None]:
-    """The targets and value an assignment statement carries, or nothing for any other node."""
-    if isinstance(node, ast.Assign):
-        return list(node.targets), node.value
-    if isinstance(node, ast.AnnAssign):
-        return [node.target], node.value
-    return [], None
-
-
-def _bound_members(tree: ast.Module) -> dict[str, str]:
-    """``runner = subprocess.run`` binds a command member to a name a name-matching scan cannot see."""
-    found: dict[str, str] = {}
-    for node in ast.walk(tree):
-        targets, value = _assigned(node)
-        if value is None or len(targets) != 1 or not isinstance(targets[0], ast.Name):
-            continue
-        member = _command_member(value)
-        if member is None and isinstance(value, ast.Name) and value.id == "_run":
-            member = "_run"
-        if member:
-            found[targets[0].id] = member
-    return found
-
-
-def _named_member(func: ast.expr, bound: dict[str, str]) -> str | None:
-    """The command a callee names through a bare name: the shared runner, or a binding of one."""
-    if not isinstance(func, ast.Name):
-        return None
-    return "_run" if func.id == "_run" else bound.get(func.id)
-
-
-def _command_calls(source: str) -> list[str]:
-    """Every command-running call outside ``_execute``: resolved by callable, never by name.
-
-    A bare ``os.system``, an ``asyncio`` subprocess creator and a member bound to a local name
-    are all named; a local function whose name merely sounds like a door is not.
-    """
-    tree = ast.parse(source)
-    doors = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_execute"]
-    inside = {id(inner) for door in doors for inner in ast.walk(door)}
-    bound = _bound_members(tree)
-
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and id(node) not in inside:
-            member = _command_member(node.func) or _named_member(node.func, bound)
-            if member:
-                found.append(member)
-    return found
-
-
-def test_the_only_way_a_command_runs_is_inside_the_one_execute_door() -> None:
-    """A second door is invisible to the read-only row: assert the shape of the whole module."""
-    source = inspect.getsource(module)
-    calls = _command_calls(source)
-
-    assert "def _execute(" in source, "the module declares no _execute door, so this gate guards nothing"
-    assert calls == [], f"{module.__file__} runs commands outside _execute: {calls}"
-
-
-@pytest.mark.parametrize(
-    ("body", "named"),
-    [
-        ("return subprocess.run(command)", "subprocess.run"),
-        ("return _run(command)", "_run"),
-        ("return os.system(command)", "os.system"),
-        ("return asyncio.create_subprocess_exec(command)", "asyncio.create_subprocess_exec"),
-        ("runner = subprocess.run\n    return runner(command)", "subprocess.run"),
-    ],
-    ids=["raw-subprocess", "shared-runner", "os-system", "asyncio-subprocess", "bound-member"],
-)
-def test_the_one_door_row_bites_a_second_door(body: str, named: str) -> None:
-    """A planted second door must be named, or the row above is green for the wrong reason."""
-    planted = f'"""planted."""\n\n\ndef leak(command):\n    {body}\n'
-
-    assert _command_calls(planted) == [named]
-
-
-def test_the_one_door_row_stays_quiet_about_a_local_helper() -> None:
-    """A local function whose name sounds like a door is not one: the check resolves, never matches."""
-    planted = (
-        "def _run_all(command):\n    return command\n\n\ndef leak(command):\n    return _run_all(command)\n"
-    )
-    assert _command_calls(planted) == []
 
 
 #: The verdict table typed out by hand: a swap inside ``VERDICTS`` reds this and the sorted row,

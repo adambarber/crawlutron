@@ -6,12 +6,14 @@ three exit-4 worlds matched no clause of the runbook: each row here names its ow
 
 from __future__ import annotations
 
+import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from scripts.release import verify_published as module
-from tests.release._verify_door import CREATED, NOW, RUNNER, door, job, run_entry
+from tests.release._verify_door import CREATED, NOW, RUNNER, door, job, result, run_entry
 from tests.release._verify_rows import judged, pending_reply, pending_word, running_jobs
 
 #: A stamp the API cannot be asked to produce: the leg's age is unknown, never zero.
@@ -125,17 +127,44 @@ def test_every_word_the_classifier_can_return_has_a_shape_that_returns_it() -> N
     assert set(words) == set(module.LEG_STATES)
 
 
-def test_the_stall_and_pending_readers_never_disagree_about_a_leg(
-    monkeypatch: pytest.MonkeyPatch,
+def test_one_roster_read_decides_the_stall_and_the_printed_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Both readers take the word from the one classifier, so neither skips what the other names."""
-    monkeypatch.setattr(module, "_fetch_jobs", lambda run_id: [job("one")])
-    run = module.parse_runs([run_entry("one-v2.0.0", "queued", run_id=7)])[0]
-    state = module.leg_state(run, (job("one"),), NOW)
-    stall_lines = module.stalled_lines(((run, (job("one"),), state),), NOW)
-    pending_words = [line.split(": ")[1] for line in module.pending_lines((run,), NOW)]
+    """A leg that requeues between reads must still be judged once: one read, one sentence."""
+    serving = [job("one", "in_progress", RUNNER)]
+    requeued = [job("one", "queued")]
+    replies = [json.dumps({"jobs": serving})] * 47 + [json.dumps({"jobs": requeued})]
+    paths: list[str] = []
 
-    assert (state, len(stall_lines), pending_words) == ("stalled", 1, ["stalled"])
+    def execute(command: list[str]) -> subprocess.CompletedProcess[str]:
+        paths.append(command[2])
+        if "/jobs" in command[2]:
+            return result(0, stdout=replies.pop(0))
+        return result(0, stdout=json.dumps(_one_leg()))
+
+    code, lines = judged(tmp_path, monkeypatch, execute)
+
+    read_paths = [path for path in paths if "/jobs" in path]
+    assert code == module.EXIT_PENDING, lines
+    assert len(read_paths) == module.LEG_WAIT_READS
+    assert lines == (
+        "still-pending: running: one-v2.0.0 is queued at "
+        "https://github.com/adambarber/crawlutron/actions/runs/49450857960, "
+        "a runner is assigned to one",
+    )
+
+
+def test_a_stalled_leg_has_no_pending_line_only_its_stall_line() -> None:
+    """The exit-4 vocabulary is closed: the stalled shape renders at exit 7 and nowhere in it."""
+    assert "stalled" not in module.PENDING_REASONS
+    assert set(module.PENDING_REASONS) == set(module.LEG_STATES) - {"done", "stalled"}
+    run = module.parse_runs([run_entry("one-v2.0.0", "queued", run_id=7)])[0]
+    leg = (run, (job("one"),), "stalled", 50.0)
+
+    assert module.stalled_lines((leg,)) == ("stalled: one-v2.0.0 queued with no runner for 50 minutes (one)",)
+    assert module.pending_lines((leg,)) == ()
+    with pytest.raises(module.Refusal, match="has no pending reason line"):
+        module._pending_clause(run, (job("one"),), "stalled")
 
 
 def test_a_pending_line_names_the_word_the_classifier_returned(
