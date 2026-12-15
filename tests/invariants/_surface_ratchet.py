@@ -427,9 +427,9 @@ DECLARED_SURFACE_RATCHET = {
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/body.py": (5, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),
-    # #1543 Wave 2 runtime contract; #1925 RAISED to (8, 3) for resolve_workers;
-    # #2275 RAISED to (9, 4) for runtime_log_level, the uvicorn-spelling seam.
-    "apps/service/src/crawlutron_service/runtime.py": (9, 4),
+    # #1543 Wave 2: the service runtime contract and console script; #1925 RAISED to
+    # (8, 3): resolve_workers is the one fleet-size rule the entry point publishes.
+    "apps/service/src/crawlutron_service/runtime.py": (8, 3),
     "apps/service/src/crawlutron_service/__main__.py": (1, 1),
     # #1543 Stage 2 Wave 3: the MCP app's relay surface -- the port, the dispatcher,
     # the host/script pair, and the service-URL resolution. One door each.

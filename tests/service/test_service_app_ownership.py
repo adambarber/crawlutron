@@ -210,6 +210,42 @@ def test_a_fatal_alias_names_the_substitution_when_it_reaches_the_consumer(caplo
         runtime = runtime_from(settings, log_level="fatal")
     assert runtime.log_level == "critical"
     assert "fatal" in caplog.text and "critical" in caplog.text
+    # Our own normalisation is not a refusal: uvicorn holds the name we send it.
+    assert _level_events(caplog, "log_level_unaccepted") == []
+
+
+def _level_events(caplog: pytest.LogCaptureFixture, event: str) -> list[str]:
+    """The message of every captured record reporting ``event``."""
+    return [record.getMessage() for record in caplog.records if record.getMessage().startswith(event)]
+
+
+def _resolved_log_level(caplog: pytest.LogCaptureFixture, level: str) -> str:
+    """The spelling uvicorn receives for ``level``, with every level event captured."""
+    import logging
+
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    with caplog.at_level(logging.DEBUG):
+        return runtime_from(CrawlerSettings.from_mapping({}), log_level=level).log_level
+
+
+def test_a_spelling_uvicorn_dropped_falls_back_to_info_and_names_itself(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Kills a guard that compares our vocabulary against itself: uvicorn's own table decides."""
+    import uvicorn.config
+
+    monkeypatch.setattr(uvicorn.config, "LOG_LEVELS", {"debug", "info", "error"})
+    assert _resolved_log_level(caplog, "critical") == "info"
+    events = _level_events(caplog, "log_level_unaccepted")
+    assert [event.split(":")[0] for event in events] == ["log_level_unaccepted for critical"], caplog.text
+
+
+def test_a_spelling_both_tables_hold_passes_through_quietly(caplog: pytest.LogCaptureFixture) -> None:
+    """Kills a guard that reports an error for a level uvicorn accepts."""
+    assert _resolved_log_level(caplog, "warning") == "warning"
+    assert _level_events(caplog, "log_level_unaccepted") == []
 
 
 def test_development_reload_pins_one_worker_and_debug_logging() -> None:
