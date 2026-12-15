@@ -3,54 +3,90 @@
 from __future__ import annotations
 
 import ast
-import http.client
 import inspect
 import json
+import os
+import re
 import subprocess
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
+import yaml
 
+from scripts.walk_primitives import read_file_text
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
+from tests.ci._egress_crawl import (
+    CrawlArtifact,
+    HTTPResult,
+    crawl_via_api,
+    extract_crawl_artifact,
+    http_request,
+    poll_crawl_result,
+    validate_rest_contract,
+)
+from tests.ci._egress_health import (
+    DeadlineDerivationError,
+    DockerSource,
+    StackState,
+    derive_setup_deadline,
+    healthcheck_timing,
+    merge_compose_layers,
+    require_verdict,
+    serving_wait,
+    with_probe_output,
+)
 
-# One compose stack for the whole module: nightly runs --dist loadgroup, which
-# pins this group to a single worker (under worksteal up to seven ran at once).
+# One stack per module: `--dist loadgroup` pins this group to one worker.
 _SERIALIZED = pytest.mark.xdist_group(name="egress-topology")
 
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 TEST_COMPOSE_FILE = REPO_ROOT / "docker-compose.test.yml"
 
-# Total deadline for the test run (well under pytest.ini's 120s ceiling)
+# Total window for the crawl after the stack is up.
 TOTAL_DEADLINE_SECONDS = 90
-POLL_INTERVAL_SECONDS = 2
-MAX_POLL_ATTEMPTS = TOTAL_DEADLINE_SECONDS // POLL_INTERVAL_SECONDS
+# Seconds of the pytest clock reserved for image build and `up` before the setup window.
+SETUP_RESERVE_SECONDS = 20
+# The readiness probe is one request per poll: it must not eat the setup window.
+INGRESS_PROBE_TIMEOUT_SECONDS = 2
+# The ingress port the topology publishes on host loopback.
+INGRESS_SERVICE_PORT = "8765/tcp"
+
+_STACK_SERVICES = ("crawlutron", "egress-proxy", "api-ingress", "origin")
+DIAGNOSTICS_DIR = REPO_ROOT / "tmp" / "egress-diagnostics"
 
 
-# API response validation uses dict.get() for runtime validation to avoid
-# mirroring production field shapes (which triggers the harness doubles gate).
+def bounded_pytest_timeout(ini_path: Path | None = None) -> float:
+    """The global pytest timeout the module must fit inside, read from the declared config."""
+    path = ini_path or REPO_ROOT / "pytest.ini"
+    for line in read_file_text(path).splitlines():
+        match = re.fullmatch(r"\s*timeout\s*=\s*(\d+)\s*", line)
+        if match:
+            return float(match.group(1))
+    raise DeadlineDerivationError(f"{path} declares no timeout")
 
 
-@dataclass
-class _HTTPResult:
-    """Subprocess-shaped result from a bounded host loopback HTTP call."""
+def merged_compose_document(
+    base_path: Path = COMPOSE_FILE, override_path: Path = TEST_COMPOSE_FILE
+) -> dict[str, object]:
+    """The document the fixture's own `-f base -f test` argv resolves to."""
+    base = yaml.safe_load(read_file_text(base_path))
+    override = yaml.safe_load(read_file_text(override_path))
+    assert isinstance(base, dict) and isinstance(override, dict), "compose layers must be mappings"
+    return merge_compose_layers(base, override)
 
-    returncode: int
-    stdout: str
-    stderr: str
 
+def setup_deadline_seconds() -> float:
+    """The setup window, derived from the TEST topology's own healthcheck schedule.
 
-@dataclass
-class CrawlArtifact:
-    """Single crawl artifact shared by both success tests."""
-
-    request_id: str
-    result_url: str
-    content: str
-    host_header: str
-    success_marker: str
+    Read from the merged document rather than a literal: the base 30s interval is right for
+    production and wrong for a test that owns a 120s clock, so the override is the authority.
+    """
+    ceiling = bounded_pytest_timeout() - SETUP_RESERVE_SECONDS
+    return derive_setup_deadline(healthcheck_timing(merged_compose_document()), ceiling_seconds=ceiling)
 
 
 def _docker_compose_base_argv(project_name: str) -> list[str]:
@@ -73,49 +109,40 @@ def _docker_compose(project_name: str, cmd: list[str], **kwargs) -> subprocess.C
     return run_cmd(base_cmd + cmd, **kwargs)
 
 
-def _wait_for_service_healthy(project_name: str, service_name: str, deadline: float) -> bool:
-    """Wait for a service to be healthy using project-scoped docker compose."""
-    while time.monotonic() < deadline:
-        result = _docker_compose(project_name, ["ps", "--format", "json", service_name])
-        if result.returncode == 0 and result.stdout.strip():
-            for line in result.stdout.strip().split("\n"):
-                try:
-                    info = json.loads(line)
-                    if info.get("Health") == "healthy":
-                        return True
-                except json.JSONDecodeError:
-                    pass
-        time.sleep(1)
-    return False
-
-
-def _wait_for_container_running(project_name: str, service_name: str, deadline: float) -> bool:
-    """Wait for a container to be running (for services without healthcheck)."""
-    while time.monotonic() < deadline:
-        result = _docker_compose(project_name, ["ps", "--format", "json", service_name])
-        if result.returncode == 0 and result.stdout.strip():
-            for line in result.stdout.strip().split("\n"):
-                try:
-                    info = json.loads(line)
-                    if info.get("State") == "running":
-                        return True
-                except json.JSONDecodeError:
-                    pass
-        time.sleep(1)
-    return False
+def _compose_ps_all(project_name: str) -> subprocess.CompletedProcess[str]:
+    """One project-scoped ps read; ``--all`` makes an exited container visible as a state."""
+    return _docker_compose(project_name, ["ps", "--all", "--format", "json"])
 
 
 def _get_container_name(project_name: str, service_name: str) -> str:
     """Get the actual container name for a service in the project."""
-    result = _docker_compose(project_name, ["ps", "--format", "json", service_name])
+    result = _docker_compose(project_name, ["ps", "--all", "--format", "json", service_name])
     if result.returncode == 0 and result.stdout.strip():
         for line in result.stdout.strip().split("\n"):
             try:
                 info = json.loads(line)
-                return info.get("Name", "")
+                return str(info.get("Name", ""))
             except json.JSONDecodeError:
                 pass
     return ""
+
+
+def _published_port_or_zero(project_name: str, service_name: str) -> int:
+    """The loopback host port a service publishes, or 0 while there is none to read yet."""
+    container = _get_container_name(project_name, service_name)
+    if not container:
+        return 0
+    result = run_cmd(["docker", "inspect", container, "--format", "{{json .NetworkSettings.Ports}}"])
+    if result.returncode != 0 or not result.stdout.strip():
+        return 0
+    try:
+        ports = json.loads(result.stdout)
+        bindings = ports.get(INGRESS_SERVICE_PORT) if isinstance(ports, dict) else None
+    except json.JSONDecodeError:
+        return 0
+    if not bindings:
+        return 0
+    return int(bindings[0].get("HostPort", "0") or 0)
 
 
 def _host_port_for(project_name: str, service_name: str) -> int:
@@ -124,8 +151,8 @@ def _host_port_for(project_name: str, service_name: str) -> int:
     result = run_cmd(["docker", "inspect", container, "--format", "{{json .NetworkSettings.Ports}}"])
     assert result.returncode == 0, f"Failed to inspect {service_name}: {result.stderr}"
     ports = json.loads(result.stdout.strip())
-    bindings = ports.get("8765/tcp")
-    assert bindings and len(bindings) == 1, f"Expected one 8765/tcp binding, got: {ports}"
+    bindings = ports.get(INGRESS_SERVICE_PORT)
+    assert bindings and len(bindings) == 1, f"Expected one {INGRESS_SERVICE_PORT} binding, got: {ports}"
     binding = bindings[0]
     assert binding.get("HostIp") == "127.0.0.1", f"Expected loopback bind, got: {binding}"
     host_port = int(binding.get("HostPort", "0"))
@@ -133,98 +160,63 @@ def _host_port_for(project_name: str, service_name: str) -> int:
     return host_port
 
 
-def _http_request(host_port: int, path: str, payload: dict[str, object] | None = None) -> _HTTPResult:
-    """Issue one bounded host-loopback request through the API ingress relay."""
-    body = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Content-Type": "application/json"} if body is not None else {}
-    connection = http.client.HTTPConnection("127.0.0.1", host_port, timeout=10)
+def _ingress_health(project_name: str) -> HTTPResult | None:
+    """One bounded /health request through the ingress, or None before its port exists."""
+    host_port = _published_port_or_zero(project_name, "api-ingress")
+    if host_port <= 0:
+        return None
+    return http_request(host_port, "/health", timeout=INGRESS_PROBE_TIMEOUT_SECONDS)
+
+
+def _health_probe_output(project_name: str, service_name: str) -> str:
+    """The last health probe's own words: the discriminator a bare Health string hides."""
+    container = _get_container_name(project_name, service_name)
+    if not container:
+        return ""
+    result = run_cmd(["docker", "inspect", container, "--format", "{{json .State}}"])
+    if result.returncode != 0:
+        return result.stderr.strip()
     try:
-        connection.request("POST" if body is not None else "GET", path, body=body, headers=headers)
-        response = connection.getresponse()
-        status = response.status
-        return _HTTPResult(0 if 200 <= status < 300 else status, response.read().decode("utf-8"), "")
-    except OSError as exc:
-        return _HTTPResult(1, "", str(exc))
-    finally:
-        connection.close()
+        health = json.loads(result.stdout).get("Health") or {}
+    except json.JSONDecodeError:
+        return result.stdout.strip()
+    log = health.get("Log") if isinstance(health, dict) else None
+    return str(log[-1].get("Output", "")) if isinstance(log, list) and log else ""
 
 
-def _crawl_via_api(host_port: int, url: str) -> _HTTPResult:
-    """Submit an async crawl through the real host loopback ingress path."""
-    # async_mode makes the POST return 202 CrawlAccepted with a status_url.
-    return _http_request(host_port, "/v1/crawl", {"url": url, "async_mode": True})
+def _wait_for_serving(
+    project_name: str,
+    deadline: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> StackState:
+    """Wait until the ingress serves the app; name the state when it does not.
+
+    The ingress answer is the routing claim itself, so it decides "healthy". Container state
+    contributes only the failure vocabulary (never started, crash loop, unhealthy probe).
+    """
+    return serving_wait(
+        lambda: _compose_ps_all(project_name),
+        lambda: _ingress_health(project_name),
+        deadline_at=deadline,
+        clock=clock,
+        sleep=sleep,
+        enrich=lambda state: with_probe_output(state, _health_probe_output(project_name, "crawlutron")),
+    )
 
 
-def _poll_crawl_result(host_port: int, request_id: str, deadline: float) -> dict[str, object] | None:
-    """Poll for crawl job completion until deadline. Returns result dict or None if timeout."""
-    while time.monotonic() < deadline:
-        status_result = _http_request(host_port, f"/v1/crawl/{request_id}")
-        if status_result.returncode == 0:
-            try:
-                raw_data = json.loads(status_result.stdout.strip())
-            except json.JSONDecodeError:
-                time.sleep(POLL_INTERVAL_SECONDS)
-                continue
-            # Validate actual REST contract fields
-            if "results" in raw_data and raw_data["results"]:
-                return raw_data
-            # Terminal failure/refusal - raise immediately with full payload
-            if raw_data.get("success") is False and "error" in raw_data:
-                raise AssertionError(f"Crawl job failed: {raw_data}")
-        time.sleep(POLL_INTERVAL_SECONDS)
-    return None
+def _inspect_state_of(container: str) -> subprocess.CompletedProcess[str]:
+    """One container's `docker inspect` State document, as JSON."""
+    return run_cmd(["docker", "inspect", container, "--format", "{{json .State}}"])
 
 
-def _validate_rest_contract(response_data: dict[str, object]) -> None:
-    """Validate the actual REST contract for crawl submission response."""
-    request_id = response_data.get("request_id")
-    assert request_id, f"No request_id in response: {response_data}"
-    assert isinstance(request_id, str) and request_id, "request_id must be a nonempty string"
-    status = response_data.get("status")
-    assert status == "accepted", f"Expected status 'accepted', got: {status}"
-    status_url = response_data.get("status_url")
-    assert status_url, f"No status_url in response: {response_data}"
-    # HTTP failures fail with the response body; terminal job failure raises immediately with the payload
-
-
-def _extract_crawl_artifact(status_data: dict[str, object]) -> CrawlArtifact:
-    """Extract and validate the crawl artifact from completed status data."""
-    assert "results" in status_data and status_data["results"], "No results in status data"
-    results = status_data["results"]
-    assert isinstance(results, list), "results must be a list"
-    result = results[0]
-    assert isinstance(result, dict), "result must be a dict"
-
-    # Validate result fields have expected types
-    result_url = result.get("original_url", "")
-    assert isinstance(result_url, str), "result.original_url must be a string"
-    content = result.get("markdown", "") or result.get("text", "") or result.get("html", "")
-    assert isinstance(content, str), "result content must be a string"
-
-    # Production renders the origin body as plain "key: value" lines in result.text.
-    content_data: dict[str, str] = {}
-    for line in content.splitlines():
-        key, separator, value = line.partition(":")
-        if separator:
-            content_data[key.strip()] = value.strip()
-
-    success_marker = content_data.get("success_marker", "")
-    assert success_marker, f"No success_marker in content: {content_data}"
-    assert isinstance(success_marker, str), "success_marker must be a string"
-
-    host_header = content_data.get("host_header", "")
-    assert isinstance(host_header, str), "host_header must be a string"
-
-    request_id = status_data.get("request_id", "")
-    assert isinstance(request_id, str), "request_id must be a string"
-    assert request_id, "No request_id in status data"
-
-    return CrawlArtifact(
-        request_id=request_id,
-        result_url=result_url,
-        content=content,
-        host_header=host_header,
-        success_marker=success_marker,
+def _diagnostics_source(project_name: str) -> DockerSource:
+    """The live reads a failure dump makes, one callable per file it writes."""
+    return DockerSource(
+        ps=lambda: _compose_ps_all(project_name),
+        inspect=_inspect_state_of,
+        logs=lambda: _docker_compose(project_name, ["logs", "--no-color", "crawlutron"]),
     )
 
 
@@ -244,7 +236,14 @@ def test_egress_stack_build_does_not_force_builder_backend() -> None:
 
 def test_extract_crawl_artifact_parses_observed_plain_text_contract() -> None:
     """Production returns the origin body as plain key: value lines in result.text."""
-    observed_text = "success_marker: CRAWLUTRON_EGRESS_PROOF_2624e4daba214411\nhost_header: origin\npath: /\n"
+    observed_text = "\n".join(
+        [
+            "success_marker: CRAWLUTRON_EGRESS_PROOF_2624e4daba214411",
+            "host_header: origin",
+            "path: /",
+            "",
+        ]
+    )
     status_data: dict[str, object] = {
         "request_id": "crawl_observed_contract",
         "results": [
@@ -257,7 +256,7 @@ def test_extract_crawl_artifact_parses_observed_plain_text_contract() -> None:
         ],
     }
 
-    artifact = _extract_crawl_artifact(status_data)
+    artifact = extract_crawl_artifact(status_data)
 
     assert artifact.success_marker == "CRAWLUTRON_EGRESS_PROOF_2624e4daba214411"
     assert artifact.host_header == "origin"
@@ -266,12 +265,17 @@ def test_extract_crawl_artifact_parses_observed_plain_text_contract() -> None:
 
 @pytest.fixture(scope="module")
 def egress_stack():
-    """Bring up the egress topology stack for testing with unique project name."""
-    import os
-
+    """Bring up the egress topology stack with a setup window derived from its healthcheck."""
     project_name = f"crawlutron-egress-test-{uuid.uuid4().hex[:8]}"
     # Empty host port = Docker auto-allocates; merge env for subprocess PATH
     env = {**os.environ, "COMPOSE_HOST_PORT": ""}
+    setup_seconds = setup_deadline_seconds()
+    out_dir = DIAGNOSTICS_DIR / project_name
+    # Written before the build so the artifact is non-empty on every run: an upload
+    # that may carry nothing cannot refuse a green lie about the stack (#2285).
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "state.txt").write_text("the egress stack: setup started\n", encoding="utf-8")
+    source = _diagnostics_source(project_name)
 
     # Build images (uses cached base images by default)
     print("Building egress test images...")
@@ -281,28 +285,19 @@ def egress_stack():
 
     # Bring up the stack with --pull missing on the up command only: the app images
     # are local builds, while the pinned origin fixture image may need fetching.
-    print("Bringing up egress topology stack...")
+    print(f"Bringing up egress topology stack (setup window {setup_seconds:.0f}s)...")
     up_result = _docker_compose(project_name, ["up", "-d", "--pull", "missing"], capture=False, env=env)
     assert up_result.returncode == 0, "Failed to bring up stack"
 
-    # Shared deadline for all setup waits (well under 120s global ceiling)
-    setup_deadline = time.monotonic() + 60
+    # One derived deadline for the whole stack, so a slow service exhausts it once.
+    setup_deadline = time.monotonic() + setup_seconds
 
     try:
-        # Wait for services to be healthy with bounded waits
-        print("Waiting for crawlutron to be healthy...")
-        healthy = _wait_for_service_healthy(project_name, "crawlutron", setup_deadline)
-        assert healthy, "crawlutron did not become healthy within setup deadline"
-        print("Waiting for egress-proxy to be ready...")
-        ready = _wait_for_container_running(project_name, "egress-proxy", setup_deadline)
-        assert ready, "egress-proxy did not become ready within setup deadline"
-        print("Waiting for origin to be ready...")
-        ready = _wait_for_container_running(project_name, "origin", setup_deadline)
-        assert ready, "origin did not become ready within setup deadline"
-        print("Waiting for api-ingress to be ready...")
-        ready = _wait_for_container_running(project_name, "api-ingress", setup_deadline)
-        assert ready, "api-ingress did not become ready within setup deadline"
-
+        print("Waiting for the ingress to serve the app...")
+        state = _wait_for_serving(project_name, setup_deadline)
+        # The failure line names the state and carries the evidence; "did not become
+        # healthy" told a reader nothing about which of four things went wrong.
+        require_verdict(state, out_dir=out_dir, services=_STACK_SERVICES, source=source)
         yield project_name
     finally:
         # Teardown - always clean up with bounded wait
@@ -325,7 +320,7 @@ def crawled_origin(egress_stack) -> CrawlArtifact:
     deadline = time.monotonic() + TOTAL_DEADLINE_SECONDS
 
     # Submit crawl job via production API
-    result = _crawl_via_api(host_port, "http://origin:80/")
+    result = crawl_via_api(host_port, "http://origin:80/")
     assert result.returncode == 0, f"Crawl API call failed: {result.stderr}"
 
     try:
@@ -333,12 +328,12 @@ def crawled_origin(egress_stack) -> CrawlArtifact:
     except json.JSONDecodeError as e:
         raise AssertionError(f"Invalid JSON response from crawl API: {result.stdout[:200]}") from e
 
-    _validate_rest_contract(response_data)
+    validate_rest_contract(response_data)
     request_id = response_data["request_id"]
     print(f"Crawl request submitted: {request_id}")
 
     # Poll for job completion with bounded monotonic deadline
-    status_data = _poll_crawl_result(host_port, request_id, deadline)
+    status_data = poll_crawl_result(host_port, request_id, deadline)
     assert status_data is not None, f"Crawl job did not complete within {TOTAL_DEADLINE_SECONDS}s deadline"
 
     # Validate the returned request_id matches submission
@@ -347,7 +342,7 @@ def crawled_origin(egress_stack) -> CrawlArtifact:
     )
 
     # Extract and validate the crawl artifact
-    artifact = _extract_crawl_artifact(status_data)
+    artifact = extract_crawl_artifact(status_data)
     print(f"Crawl completed: request_id={artifact.request_id}, url={artifact.result_url}")
     print(f"Success marker: {artifact.success_marker}")
     print(f"Host header observed by origin: {artifact.host_header}")
@@ -428,7 +423,7 @@ def test_loopback_only_published_port(egress_stack) -> None:
 def test_host_loopback_health_via_ingress(egress_stack) -> None:
     """A real host loopback GET reaches the internal app through the relay."""
     host_port = _host_port_for(egress_stack, "api-ingress")
-    result = _http_request(host_port, "/health")
+    result = http_request(host_port, "/health")
     assert result.returncode == 0, f"Host loopback /health failed: {result.stderr}"
     payload = json.loads(result.stdout)
     assert payload.get("status") == "ok", f"Unexpected /health payload: {payload}"

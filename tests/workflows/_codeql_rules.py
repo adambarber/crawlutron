@@ -2,31 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 
 import scripts.pin_verify as pv
 from tests.workflows._model import Job, PermissionScope, Workflow
 from tests.workflows._policy import Finding, RuleId
-
-
-def _trigger_branches(on: Mapping[str, object], trigger: str) -> list[str] | None:
-    value = on.get(trigger)
-    if isinstance(value, dict):
-        branches = value.get("branches")
-        if isinstance(branches, list):
-            return [str(branch) for branch in branches]
-    return None
-
-
-def _schedule_crons(on: Mapping[str, object]) -> list[str]:
-    schedule = on.get("schedule")
-    if isinstance(schedule, list):
-        crons: list[str] = []
-        for entry in schedule:
-            if isinstance(entry, dict) and isinstance(entry.get("cron"), str):
-                crons.append(entry["cron"])
-        return crons
-    return []
+from tests.workflows._triggers import schedule_crons, trigger_branches
 
 
 def _codeql_pin() -> str:
@@ -37,7 +18,7 @@ def codeql_triggers(workflow: Workflow) -> Iterator[Finding]:
     if workflow.stem != "codeql":
         return
     on = workflow.on_
-    if _trigger_branches(on, "pull_request") != ["main"]:
+    if trigger_branches(on, "pull_request") != ["main"]:
         yield Finding(
             RuleId.CODEQL_TRIGGERS.value,
             workflow.stem,
@@ -45,7 +26,7 @@ def codeql_triggers(workflow: Workflow) -> Iterator[Finding]:
             1,
             f"{workflow.path}: codeql pull_request must target main",
         )
-    if _trigger_branches(on, "push") != ["main"]:
+    if trigger_branches(on, "push") != ["main"]:
         yield Finding(
             RuleId.CODEQL_TRIGGERS.value,
             workflow.stem,
@@ -53,7 +34,7 @@ def codeql_triggers(workflow: Workflow) -> Iterator[Finding]:
             1,
             f"{workflow.path}: codeql push must target main",
         )
-    if _schedule_crons(on) != ["0 2 * * 1"]:
+    if schedule_crons(on) != ["0 2 * * 1"]:
         yield Finding(
             RuleId.CODEQL_TRIGGERS.value,
             workflow.stem,

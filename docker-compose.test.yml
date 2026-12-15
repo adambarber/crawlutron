@@ -9,6 +9,14 @@ services:
   crawlutron:
     environment:
       CRAWLUTRON_CONTENT_CACHE_ENABLED: "false"
+    # The base schedule is right for production and too slow for a test that owns a
+    # 120s clock: 30s intervals leave one health evaluation inside a minute. Two
+    # intervals still have to fail before `unhealthy`, so a boot that never serves
+    # cannot be masked as healthy, and the setup window is derived from these numbers
+    # (tests/ci/_egress_health.py) rather than typed as a literal.
+    healthcheck:
+      interval: 5s
+      start_period: 10s
 
   # Isolated origin: only on egress network, not reachable from internal.
   # Uses a test-only HTTP fixture that returns a unique success marker AND the received Host header.

@@ -2,28 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 
 from tests.workflows._model import Job, Workflow
 from tests.workflows._policy import Finding, RuleId
-
-
-def _schedule_crons(on: Mapping[str, object]) -> list[str]:
-    schedule = on.get("schedule")
-    if isinstance(schedule, list):
-        crons: list[str] = []
-        for entry in schedule:
-            if isinstance(entry, dict) and isinstance(entry.get("cron"), str):
-                crons.append(entry["cron"])
-        return crons
-    return []
+from tests.workflows._triggers import schedule_crons
 
 
 def weekly_triggers(workflow: Workflow) -> Iterator[Finding]:
     if workflow.stem != "weekly":
         return
     on = workflow.on_
-    if _schedule_crons(on) != ["0 4 * * 0"]:
+    if schedule_crons(on) != ["0 4 * * 0"]:
         yield Finding(
             RuleId.WEEKLY_TRIGGERS.value,
             workflow.stem,

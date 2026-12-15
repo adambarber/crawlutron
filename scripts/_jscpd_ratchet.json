@@ -1,4 +1,5 @@
 {
+  "count": 941,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -69,6 +70,7 @@
     "packages/safe-url/tests/test_safe_regex.py | packages/safe-url/tests/test_safe_regex.py | f3b42dfcf8f8684f": 1,
     "scripts/extract_comments.py | tests/test_extract_comments.py | 4ca4cc3ce5be148e": 1,
     "scripts/merge_durations.py | tests/_duration_store_guard.py | edbe3bef9325eed5": 1,
+    "scripts/release/_common.py | tests/release/_fake_run.py | 29d4e3a4a8230eba": 1,
     "tests/_admission_hooks.py | tests/_admission_hooks.py | 1bca137b88a68a9b": 1,
     "tests/_admission_hooks.py | tests/_admission_hooks.py | 9ef055c5ff96b387": 1,
     "tests/_cffi_doubles.py | tests/transport/test_cffi_streaming.py | 11cd8924131f37d9": 1,
@@ -226,9 +228,7 @@
     "tests/ci/test_dependency_review_base_ref.py | tests/invariants/test_forwarded_header_authority.py | f8660be5ed889b83": 1,
     "tests/ci/test_e2e_verify_validation_contract.py | tests/ci/test_e2e_verify_validation_contract.py | 5065fc2f8fc1acc3": 1,
     "tests/ci/test_e2e_verify_validation_contract.py | tests/ci/test_e2e_verify_validation_contract.py | 90aa59090bcebb32": 1,
-    "tests/ci/test_egress_runtime_proof.py | tests/ci/test_egress_runtime_proof.py | 5771e9ac6cf1655b": 1,
     "tests/ci/test_egress_runtime_proof.py | tests/ci/test_egress_runtime_proof.py | c5db0f085af9b2b8": 2,
-    "tests/ci/test_egress_runtime_proof.py | tests/ci/test_egress_runtime_proof.py | d86774933bbba08b": 1,
     "tests/ci/test_egress_runtime_proof.py | tests/ci/test_egress_runtime_proof.py | fdc18b770f230282": 1,
     "tests/ci/test_nightly_contract.py | tests/ci/test_weekly_contract.py | d487adeb91102a51": 1,
     "tests/ci/test_release_attestations.py | tests/ci/test_release_attestations.py | 4e68734b9d8d851f": 2,
@@ -424,6 +424,7 @@
     "tests/orchestration/test_watch_store.py | tests/orchestration/test_watch_store.py | 7e0c83981eeff9d8": 1,
     "tests/packaging_bites/test_script_target_gate.py | tests/release_bites/conftest.py | 428f8dfab602e90a": 1,
     "tests/packaging_bites/test_script_target_gate.py | tests/release_bites/conftest.py | 7302619932ea94b4": 1,
+    "tests/release/_fake_run.py | tests/release/test_image_multiarch.py | 0bd5553ebb48c793": 1,
     "tests/release/_fake_run.py | tests/release/test_image_multiarch.py | 1c5015ccbffc32a2": 1,
     "tests/release/test_attestation_bundle.py | tests/release/test_release_artifacts.py | 8a24c464f5a7cffd": 1,
     "tests/release/test_build_assert_behavior.py | tests/release/test_build_assert_behavior.py | 027421c877f224df": 1,
@@ -812,13 +813,12 @@
     "tests/workflows/_ci_rules.py | tests/workflows/_ci_rules.py | d94169663552d4f5": 1,
     "tests/workflows/_codeql_rules.py | tests/workflows/_codeql_rules.py | ae3735cba5a89a54": 1,
     "tests/workflows/_codeql_rules.py | tests/workflows/_codeql_rules.py | e5800c3ef4726e5b": 4,
-    "tests/workflows/_codeql_rules.py | tests/workflows/_nightly_rules.py | 62861df5bd25e0ae": 1,
     "tests/workflows/_facts.py | tests/workflows/_facts.py | 1e982e7a6d04968b": 1,
     "tests/workflows/_facts.py | tests/workflows/_policy.py | b452802a8960db4b": 1,
     "tests/workflows/_model.py | tests/workflows/_model.py | 11ae9882695a4b92": 2,
     "tests/workflows/_model.py | tests/workflows/_model.py | f579b0a21dbc20fe": 1,
-    "tests/workflows/_nightly_rules.py | tests/workflows/_weekly_rules.py | 3f482b29ebb213e7": 1,
-    "tests/workflows/_nightly_rules.py | tests/workflows/_weekly_rules.py | 957f8744212746fc": 1,
+    "tests/workflows/_nightly_rules.py | tests/workflows/_weekly_rules.py | 19aa04eec42d6817": 1,
+    "tests/workflows/_nightly_rules.py | tests/workflows/_weekly_rules.py | 5224399d4e33498b": 1,
     "tests/workflows/bites/_assertions.py | tests/workflows/bites/test_rule_bites.py | 279261c78679a5a6": 1,
     "tests/workflows/bites/test_ci_guard_bites.py | tests/workflows/bites/test_ci_guard_bites.py | 56fa233dc566afa6": 2,
     "tests/workflows/bites/test_ci_guard_bites.py | tests/workflows/bites/test_ci_guard_bites.py | 950e5e9df371d514": 1,
@@ -846,9 +846,6 @@
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | 2359b0a33318d9f8": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | db7a414dc02a9e1d": 3,
-    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | e2cba089b0e61f6f": 1,
-    "scripts/release/_common.py | tests/release/_fake_run.py | 29d4e3a4a8230eba": 1,
-    "tests/release/_fake_run.py | tests/release/test_image_multiarch.py | 0bd5553ebb48c793": 1
-  },
-  "count": 944
+    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | e2cba089b0e61f6f": 1
+  }
 }

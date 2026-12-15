@@ -75,6 +75,17 @@ jobs:
           path: junit-test-*.xml
           if-no-files-found: error
 
+      # The egress topology fixture writes the state it reached before it asserts, so a red
+      # run carries the state name the old boolean discarded. always() because that record
+      # only exists when the stack rows ran at all.
+      - name: Upload egress diagnostics artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: egress-diagnostics-nightly
+          path: tmp/egress-diagnostics
+          if-no-files-found: error
+
   coverage:
     name: Coverage (nightly)
     runs-on: ubuntu-24.04

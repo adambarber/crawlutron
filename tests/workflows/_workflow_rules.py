@@ -73,7 +73,7 @@ WORKFLOW_RULES = (
     ),
     WorkflowRule(
         RuleId.NIGHTLY_ARTIFACTS.value,
-        "nightly uploads coverage and junit artifacts across jobs",
+        "nightly uploads coverage, junit and egress diagnostics artifacts across jobs",
         nightly_artifacts,
     ),
     WorkflowRule(
