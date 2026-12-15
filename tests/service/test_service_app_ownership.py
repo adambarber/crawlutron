@@ -187,6 +187,31 @@ def test_the_host_flag_comes_from_the_command_line_or_the_settings_home() -> Non
     assert runtime_from(settings).host == "127.0.0.1"
 
 
+def test_an_alias_level_reaches_uvicorn_as_the_spelling_it_accepts() -> None:
+    """Kills a passthrough: `warn` in Runtime.log_level crashed uvicorn before it served."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    settings = CrawlerSettings.from_mapping({"CRAWLUTRON_LOG_LEVEL": "warn"})
+    runtime = runtime_from(settings)
+    assert runtime.log_level == "warning"
+    assert runtime_from(settings, log_level="fatal").log_level == "critical"
+
+
+def test_a_fatal_alias_names_the_substitution_when_it_reaches_the_consumer(caplog) -> None:
+    """Kills a silent lossy rename: `fatal` reaches uvicorn as `critical` and says so."""
+    import logging
+
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service.runtime import runtime_from
+
+    settings = CrawlerSettings.from_mapping({})
+    with caplog.at_level(logging.WARNING):
+        runtime = runtime_from(settings, log_level="fatal")
+    assert runtime.log_level == "critical"
+    assert "fatal" in caplog.text and "critical" in caplog.text
+
+
 def test_development_reload_pins_one_worker_and_debug_logging() -> None:
     """The dev stage's `--reload --log-level debug` survives: reload cannot fork workers."""
     from crawlutron.config.settings import CrawlerSettings

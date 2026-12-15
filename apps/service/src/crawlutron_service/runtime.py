@@ -5,11 +5,16 @@ Knobs come from CrawlerSettings (the one env home); explicit flags from the cont
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
+
+from uvicorn.config import LOG_LEVELS
 
 from crawlutron.config.env import get_env_int
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.vocabulary.log_levels import consumer_log_level
 
 __all__ = [
     "DEFAULT_LOG_LEVEL",
@@ -20,7 +25,13 @@ __all__ = [
     "default_log_config",
     "resolve_workers",
     "runtime_from",
+    "runtime_log_level",
 ]
+
+_LOGGER = logging.getLogger(__name__)
+
+#: The spellings ``uvicorn.Config`` accepts, read from its own table rather than retyped.
+_UVICORN_ACCEPTED: Final[frozenset[str]] = frozenset(LOG_LEVELS)
 
 #: The ASGI application this app serves. The library owns the FastAPI app; the
 #: deployable unit owns the address it is served under.
@@ -93,6 +104,30 @@ def resolve_workers(workers: int | None, *, reload: bool = False) -> int:
     return get_env_int("CRAWLUTRON_WORKERS", 1, lo=1)
 
 
+def runtime_log_level(name: str) -> str:
+    """The spelling uvicorn's own table holds for ``name``, naming any substitution.
+
+    The accepted set is read from ``uvicorn.config.LOG_LEVELS`` rather than retyped, so a
+    vocabulary spelling uvicorn dropped falls back to ``info`` with an error that names it.
+    """
+    honoured = name.strip().lower()
+    spelling = consumer_log_level(honoured)
+    if spelling not in _UVICORN_ACCEPTED:
+        _LOGGER.error(
+            "log_level_unaccepted for %s: uvicorn accepts %s, so info is used",
+            honoured,
+            sorted(_UVICORN_ACCEPTED),
+        )
+        return "info"
+    if spelling != honoured:
+        _LOGGER.warning(
+            "log_level_alias for %s: reached uvicorn as %s",
+            honoured,
+            spelling,
+        )
+    return spelling
+
+
 def runtime_from(
     settings: CrawlerSettings,
     *,
@@ -113,6 +148,8 @@ def runtime_from(
         port=port,
         workers=resolved_workers,
         log_config=_resolve_log_config(log_config),
-        log_level=_resolve_string(log_level, _resolve_string(settings.log_level, DEFAULT_LOG_LEVEL)),
+        log_level=runtime_log_level(
+            _resolve_string(log_level, _resolve_string(settings.log_level, DEFAULT_LOG_LEVEL))
+        ),
         reload=reload,
     )

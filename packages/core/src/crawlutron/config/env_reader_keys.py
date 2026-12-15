@@ -9,6 +9,9 @@ from __future__ import annotations
 #: The drift gate quotes this text when the committed render is stale (#2275).
 DRIFT_VERDICT = "committed manifest differs from the generated reader walk"
 
+#: The one prefix every knob shares: the census and the render agree by construction.
+ENV_KEY_PREFIX = "CRAWLUTRON_"
+
 #: Every ``CRAWLUTRON_*`` name a production reader passes to an environment door.
 RECOGNIZED_ENV_NAMES: frozenset[str] = frozenset(
     {
@@ -19,6 +22,7 @@ RECOGNIZED_ENV_NAMES: frozenset[str] = frozenset(
         "CRAWLUTRON_API_KEY",
         "CRAWLUTRON_BASE_URL",
         "CRAWLUTRON_BRAVE_API_KEY",
+        "CRAWLUTRON_BROWSER_ARCH",
         "CRAWLUTRON_CACHE_DIR",
         "CRAWLUTRON_CACHE_TTL_SECONDS",
         "CRAWLUTRON_CHALLENGE_WAIT_SECONDS",

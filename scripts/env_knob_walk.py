@@ -34,9 +34,11 @@ def _declared_env_doors() -> frozenset[str]:
     return frozenset(config_env.__all__) - _NON_READER_DOORS
 
 
-#: Every call whose arguments name the knob it reads: the env module's declared readers,
-#: plus ``Mapping.get`` and the settings closed-set parse, which live elsewhere.
-READER_CALL_NAMES = frozenset({*_declared_env_doors(), "get", "_setting_choice"})
+#: Every call whose arguments name the knob it reads, including the raw ``os.getenv`` form
+READER_CALL_NAMES = frozenset({*_declared_env_doors(), "get", "getenv", "_setting_choice"})
+
+#: The raw mapping forms that name their knob as a subscript key, not a call argument.
+_RAW_MAPPING_NAMES = frozenset({"environ", "os.environ"})
 
 
 def _parent_map(root: ast.AST) -> dict[int, ast.AST]:
@@ -76,10 +78,9 @@ def _call_name(call: ast.Call, aliases: Mapping[str, str]) -> str | None:
 
 
 def reader_reference(tree: ast.AST, node: ast.Constant) -> str | None:
-    """The knob name ``node`` reaches through a reader call, or None.
+    """The knob name ``node`` reaches through a reader call or subscript, or None.
 
-    A bare string that opens a block is a docstring or a first-position event label,
-    never a read; only a literal inside a reader call names a knob.
+    A bare string that opens a block is a docstring or an event label, never a read.
     """
     # The cheap prefix test comes first: a literal that is not a knob builds no index.
     if not isinstance(node.value, str) or not node.value.startswith(PREFIX):
@@ -95,6 +96,12 @@ def reader_reference(tree: ast.AST, node: ast.Constant) -> str | None:
     while id(current) in parents:
         current = parents[id(current)]
         if isinstance(current, ast.Call) and _call_name(current, aliases) in READER_CALL_NAMES:
+            return node.value
+        if (
+            isinstance(current, ast.Subscript)
+            and current.slice is node
+            and ast.unparse(current.value) in _RAW_MAPPING_NAMES
+        ):
             return node.value
     return None
 
@@ -112,19 +119,30 @@ def consumed_names(trees: Iterable[tuple[pathlib.Path, ast.Module]]) -> frozense
 
 
 def app_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """``(path, tree)`` for every module under the uv workspace's app roots.
-
-    One glob over :data:`utils.paths.APP_ROOTS`: a hand-typed root list here would be
-    the second derivation of one fact.
-    """
+    """``(path, tree)`` for every module under the uv workspace's app roots."""
     return tuple(
         (path, canonical_tree(path)) for root in APP_ROOTS for path in discovered_files(root, "*.py")
     )
 
 
+def script_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
+    """``(path, tree)`` for ``scripts``: the image-build readers that export a knob."""
+    scripts = REPO_ROOT / "scripts"
+    return tuple((path, canonical_tree(path)) for path in discovered_files(scripts, "*.py"))
+
+
 def app_consumed_names() -> frozenset[str]:
     """Every knob name the app surface reads; an empty walk is a refusal, not a set."""
-    names = consumed_names(app_trees())
+    return _refuse_empty(consumed_names(app_trees()))
+
+
+def script_consumed_names() -> frozenset[str]:
+    """Every knob name a build-time script reads, which is honoured but not served."""
+    return _refuse_empty(consumed_names(script_trees()))
+
+
+def _refuse_empty(names: frozenset[str]) -> frozenset[str]:
+    """Refuse an empty walk: with no name, every key would look unknown."""
     if not names:
         raise RuntimeError("the reader walk found no knob: every key would look unknown")
     return names
@@ -148,7 +166,7 @@ def _quoted(text: str) -> str:
 
 def render() -> str:
     """The manifest module text: the sorted reader set plus the gate's own verdict line."""
-    rows = "\n".join(f'        "{name}",' for name in sorted(app_consumed_names()))
+    rows = "\n".join(f'        "{name}",' for name in sorted(app_consumed_names() | script_consumed_names()))
     return (
         f'"""{_manifest_doc()}"""\n'
         "\n"
@@ -156,6 +174,9 @@ def render() -> str:
         "\n"
         "#: The drift gate quotes this text when the committed render is stale (#2275).\n"
         f"DRIFT_VERDICT = {_quoted(DRIFT_VERDICT)}\n"
+        "\n"
+        "#: The one prefix every knob shares: the census and the render agree by construction.\n"
+        f"ENV_KEY_PREFIX = {_quoted(PREFIX)}\n"
         "\n"
         "#: Every ``CRAWLUTRON_*`` name a production reader passes to an environment door.\n"
         "RECOGNIZED_ENV_NAMES: frozenset[str] = frozenset(\n"

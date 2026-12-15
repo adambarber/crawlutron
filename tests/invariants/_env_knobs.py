@@ -10,10 +10,9 @@ import ast
 import pathlib
 import re
 
-from scripts.env_knob_walk import app_consumed_names, reader_reference
+from scripts.env_knob_walk import app_consumed_names, reader_reference, script_consumed_names
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import string_literals, trees_under
 
 __all__ = ["_KNOB_PATTERN", "_consumed_knobs", "_dockerfile_knobs", "_image_dockerfiles"]
 
@@ -46,12 +45,7 @@ def _dockerfile_knobs(dockerfiles: tuple[pathlib.Path, ...]) -> set[str]:
 
 def _consumed_knobs_script_wide() -> set[str]:
     """The same walk including scripts/ and tracked Dockerfile consumption."""
-    names = _consumed_knobs()
-    for _path, tree in trees_under(REPO_ROOT / "scripts"):
-        for node in string_literals(tree):
-            if isinstance(node.value, str) and node.value.startswith("CRAWLUTRON_"):
-                names.add(node.value)
-    return names | _dockerfile_knobs(_image_dockerfiles())
+    return _consumed_knobs() | set(script_consumed_names()) | _dockerfile_knobs(_image_dockerfiles())
 
 
 def _image_dockerfiles(root: pathlib.Path = REPO_ROOT) -> tuple[pathlib.Path, ...]:

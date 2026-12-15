@@ -13,6 +13,7 @@ import time
 
 import httpx
 
+from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.console import SafeArgumentParser, masked_text, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
@@ -440,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     a crawl URL only when it parses as one; anything else is a usage error.
     """
     argv = list(sys.argv[1:] if argv is None else argv)
+    warn_unknown_env_names()
     if not argv:
         _print_help()
         return EXIT_USAGE

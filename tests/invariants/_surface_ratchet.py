@@ -23,6 +23,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #1925 RAISED to (10, 8): set_env_int, the one write face a forked worker re-reads;
     # #2228 RAISED to (11, 9): get_env_text, the raw-value door a decision memo keys on.
     "packages/core/src/crawlutron/config/env.py": (11, 9),
+    "packages/core/src/crawlutron/config/env_census.py": (1, 1),
     # #1462: the one typed sidecar admission door (SidecarConfig + parse_port).
     "packages/core/src/crawlutron/config/sidecar.py": (2, 2),
     # RAISED to (7, 6): failed_unified_result is the single failure projection.
@@ -426,9 +427,9 @@ DECLARED_SURFACE_RATCHET = {
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/body.py": (5, 1),
     "apps/cli/src/crawlutron_cli/output.py": (1, 1),
-    # #1543 Wave 2: the service runtime contract and console script; #1925 RAISED to
-    # (8, 3): resolve_workers is the one fleet-size rule the entry point publishes.
-    "apps/service/src/crawlutron_service/runtime.py": (8, 3),
+    # #1543 Wave 2 runtime contract; #1925 RAISED to (8, 3) for resolve_workers;
+    # #2275 RAISED to (9, 4) for runtime_log_level, the uvicorn-spelling seam.
+    "apps/service/src/crawlutron_service/runtime.py": (9, 4),
     "apps/service/src/crawlutron_service/__main__.py": (1, 1),
     # #1543 Stage 2 Wave 3: the MCP app's relay surface -- the port, the dispatcher,
     # the host/script pair, and the service-URL resolution. One door each.

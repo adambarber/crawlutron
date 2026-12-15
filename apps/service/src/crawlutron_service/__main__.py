@@ -12,6 +12,7 @@ from collections.abc import Sequence
 import uvicorn
 
 from crawlutron.config.env import set_env_int
+from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.console import Flag, console_parser
 
@@ -42,6 +43,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Resolve the runtime, start uvicorn, and return its exit code."""
+    warn_unknown_env_names()
     arguments = _parser().parse_args(argv)
     try:
         # One rule: `resolve_workers` refuses a non-positive fleet, and this caller

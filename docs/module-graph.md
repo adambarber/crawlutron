@@ -49,12 +49,15 @@ graph LR
     admission_render_options --> vocabulary_limits
     config_env --> config_published_env
     config_env --> runtime_process_state
+    config_env_census --> config_env_reader_keys
+    config_env_census --> config_published_env
+    config_env_census --> runtime_process_state
     config_pool_sizing --> runtime_pressure_sizing
     config_pool_sizing --> sensing_pressure_memory
     config_published_env --> runtime_process_state
     config_settings --> config_env
+    config_settings --> config_env_census
     config_settings --> config_env_reader_keys
-    config_settings --> config_published_env
     config_settings --> config_settings_retention
     config_settings --> config_settings_shapes
     config_settings --> models_crawl_policy_limits
@@ -1441,6 +1444,7 @@ graph LR
     sensing_pressure_probes --> log_traceback
     sensing_pressure_probes --> sensing_cgroup_sense
     task_scope --> values
+    crawlutron_cli___main__ --> config_env_census
     crawlutron_cli___main__ --> console
     crawlutron_cli___main__ --> deployment
     crawlutron_cli___main__ --> models_crawl_extraction_method
@@ -1651,6 +1655,7 @@ graph LR
     tool_results --> pydantic
     crawlutron_mcp_transport --> models_json_value
     crawlutron_mcp_app --> http_transport
+    crawlutron_mcp_app___main__ --> config_env_census
     crawlutron_mcp_app___main__ --> console
     crawlutron_mcp_app___main__ --> deployment
     crawlutron_mcp_app___main__ --> models_json_value
@@ -1977,12 +1982,15 @@ graph LR
     crawlutron_sdk_models --> pydantic
     wire --> httpx
     crawlutron_service___main__ --> config_env
+    crawlutron_service___main__ --> config_env_census
     crawlutron_service___main__ --> config_settings_cache
     crawlutron_service___main__ --> console
     crawlutron_service___main__ --> bind_posture
     crawlutron_service___main__ --> uvicorn
     crawlutron_service_runtime --> config_env
     crawlutron_service_runtime --> config_settings
+    crawlutron_service_runtime --> vocabulary_log_levels
+    crawlutron_service_runtime --> uvicorn
     safe_url --> address_class
     safe_url --> egress_context
     safe_url --> host_canonical

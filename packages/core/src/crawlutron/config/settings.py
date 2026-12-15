@@ -12,8 +12,8 @@ from crawlutron.config.env import (
     in_range,
     parse_bool_value,
 )
-from crawlutron.config.env_reader_keys import RECOGNIZED_ENV_NAMES
-from crawlutron.config.published_env import published_env_names
+from crawlutron.config.env_census import warn_unknown_env_names
+from crawlutron.config.env_reader_keys import ENV_KEY_PREFIX, RECOGNIZED_ENV_NAMES
 from crawlutron.config.settings_retention import retention_fields
 from crawlutron.config.settings_shapes import (
     BrowserFields,
@@ -44,7 +44,7 @@ from crawlutron.vocabulary.search_providers import SELECTABLE_PROVIDERS
 from safe_url.url_redaction import redact_urls_in_text
 
 #: The one prefix every knob shares: the environment census and the reader render agree by it.
-_KEY_PREFIX = "CRAWLUTRON_"
+_KEY_PREFIX = ENV_KEY_PREFIX
 
 
 def recognized_setting_keys() -> set[str]:
@@ -126,7 +126,7 @@ class CrawlerSettings:
         """Build settings from a mapping (os.environ by default); explicit mapping refuses unknown keys."""
         source = os.environ if values is None else values
         if values is None:
-            _warn_unknown_env_names()
+            warn_unknown_env_names()
         else:
             refused = sorted(set(values) - recognized_setting_keys())
             if refused:
@@ -140,22 +140,6 @@ class CrawlerSettings:
             **_search_fields(cls, source),
             **retention_fields(cls, source),
             **_ops_fields(cls, source),
-        )
-
-
-def _warn_unknown_env_names() -> None:
-    """Warn for every ``CRAWLUTRON_*`` name in this process's environment it cannot honour.
-
-    The environment path never raises (a stray variable must not refuse a service start),
-    and the names this process published itself are excluded so a forked fleet size stays quiet.
-    """
-    known = recognized_setting_keys() | published_env_names()
-    unknown = sorted(name for name in os.environ if name.startswith(_KEY_PREFIX) and name not in known)
-    for name in unknown:
-        logging.getLogger(__name__).warning(
-            "unknown_env_key for %s: no reader consumes it, so the value is ignored",
-            name,
-            extra={"env_name": name},
         )
 
 

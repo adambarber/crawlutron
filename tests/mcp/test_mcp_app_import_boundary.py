@@ -32,6 +32,9 @@ _PERMITTED_CRAWLUTRON_MODULES = frozenset(
         # endpoint/key ladder -- values, not service implementation.
         "crawlutron.console",
         "crawlutron.deployment",
+        # #2275: the one environment census every entry point runs before it serves;
+        # a manifest reader, not a service implementation.
+        "crawlutron.config.env_census",
         "crawlutron.models.json_value",
         "crawlutron.safety.json_safe",
     }

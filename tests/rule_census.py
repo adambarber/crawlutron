@@ -42,6 +42,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_dynamic_regex.py",
         "tests/invariants/test_encoding_bounds.py",
         "tests/invariants/test_engine_import_seam.py",
+        "tests/invariants/test_entry_point_census.py",
         "tests/invariants/test_env_documentation.py",
         "tests/invariants/test_env_knob_manifest.py",
         "tests/invariants/test_env_pool_bound.py",
@@ -128,8 +129,8 @@ PLAIN_ASSERTION_SET = frozenset(
 )
 
 #: Class-B census: down only, except a new module's named row (latest: the #2275
-#: env-knob manifest). tests/test_rules.py pins the ceiling to the measured tree.
-PLAIN_ASSERTION_CEILING = 107
+#: entry-point census and env-knob manifest). tests/test_rules.py pins the ceiling.
+PLAIN_ASSERTION_CEILING = 108
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

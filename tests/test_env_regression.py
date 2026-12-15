@@ -179,6 +179,9 @@ _ENV_READ_ALLOWANCES: dict[str, int] = {
     "packages/core/src/crawlutron/console.py": 2,
     # safe_url is standalone (no core dependency); its SSRF escape hatch stays local.
     "packages/safe-url/src/safe_url/host_policy.py": 1,
+    # #2275: the census is the one reader that must see EVERY name, including the one no
+    # field consumes, so it is a named whole-environment read rather than a knob read.
+    "packages/core/src/crawlutron/config/env_census.py": 1,
 }
 
 

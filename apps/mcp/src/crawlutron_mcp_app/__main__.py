@@ -11,6 +11,7 @@ import asyncio
 import sys
 from collections.abc import Sequence
 
+from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.console import CLIENT_FLAGS, console_parser, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL
 from crawlutron.models.json_value import JsonValue
@@ -79,6 +80,7 @@ async def _start(arguments: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Resolve the service address and run the app; the exit code is the verdict."""
+    warn_unknown_env_names()
     return asyncio.run(_start(_parser().parse_args(argv)))
 
 
