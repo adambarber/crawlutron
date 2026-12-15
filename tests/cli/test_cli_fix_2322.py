@@ -29,6 +29,16 @@ def _ok_crawl(argv: list[str], seen: list[httpx.Request]) -> int:
         return run_crawl(argv, client=client)
 
 
+def _refusal_stderr(argv: list[str], capsys) -> str:
+    """Run a usage refusal that never dials and return its stderr."""
+    seen: list[httpx.Request] = []
+    code = _ok_crawl(argv, seen)
+    stderr = capsys.readouterr().err
+    assert code == EXIT_USAGE, stderr
+    assert seen == [], "the refusal happens before dialing"
+    return stderr
+
+
 def test_wait_with_trace_prints_trace_after_polled_result(capsys):
     """Mutant killed: honouring --trace only on the synchronous 200 arm."""
     seen: list[tuple[str, str]] = []
@@ -93,13 +103,9 @@ def test_a_non_finite_changed_since_is_a_usage_error(capsys, value):
 @pytest.mark.parametrize("base_url", ["notaurl", "http://", "ftp://example.com", "user:s3cret@host:bad"])
 def test_a_malformed_base_url_is_refused_at_the_usage_door(capsys, base_url):
     """Mutant killed: httpx.URL accepting a hostless or non-http base URL past the usage door."""
-    seen: list[httpx.Request] = []
-    code = _ok_crawl([DEFAULT_URL, "--base-url", base_url], seen)
-    stderr = capsys.readouterr().err
-    assert code == EXIT_USAGE, stderr
+    stderr = _refusal_stderr([DEFAULT_URL, "--base-url", base_url], capsys)
     assert "invalid base URL" in stderr and "http://127.0.0.1:8765" in stderr, stderr
     assert "s3cret" not in stderr, stderr
-    assert seen == []
 
 
 def test_a_valid_loopback_base_url_stays_quiet(capsys):
@@ -113,12 +119,8 @@ def test_a_valid_loopback_base_url_stays_quiet(capsys):
 @pytest.mark.parametrize("webhook", ["", "   "])
 def test_a_blank_webhook_is_refused_by_name(capsys, webhook):
     """Mutant killed: an empty webhook silently dropped instead of refused."""
-    seen: list[httpx.Request] = []
-    code = _ok_crawl([DEFAULT_URL, "--webhook", webhook], seen)
-    stderr = capsys.readouterr().err
-    assert code == EXIT_USAGE, stderr
+    stderr = _refusal_stderr([DEFAULT_URL, "--webhook", webhook], capsys)
     assert "--webhook" in stderr and "non-empty" in stderr, stderr
-    assert seen == []
 
 
 def test_a_unusable_accepted_body_on_stderr_is_masked(capsys):
@@ -130,3 +132,19 @@ def test_a_unusable_accepted_body_on_stderr_is_masked(capsys):
     assert code == EXIT_PROTOCOL, stderr
     assert "s3cret" not in stderr, stderr
     assert "[REDACTED]" in stderr, stderr
+
+
+@pytest.mark.parametrize("base_url", ["\udcff", "http://\udcff"])
+def test_a_surrogate_base_url_is_refused_at_the_usage_door(capsys, base_url):
+    """Mutant killed: letting httpx.URL's UnicodeEncodeError escape main as a crash."""
+    stderr = _refusal_stderr([DEFAULT_URL, "--base-url", base_url], capsys)
+    assert "invalid base URL" in stderr and "http://127.0.0.1:8765" in stderr, stderr
+    assert "internal error" not in stderr, stderr
+
+
+@pytest.mark.parametrize("webhook", ["\udcff", "https://hook.example/\udcff"])
+def test_a_non_utf8_webhook_is_refused_at_the_usage_door(capsys, webhook):
+    """Mutant killed: a non-UTF-8 webhook becoming an exit-70 internal error."""
+    stderr = _refusal_stderr([DEFAULT_URL, "--webhook", webhook], capsys)
+    assert "--webhook" in stderr and "UTF-8" in stderr, stderr
+    assert "internal error" not in stderr, stderr

@@ -32,11 +32,11 @@ __all__ = [
 #: The oldest service build the CLI's discovery contract was written against.
 MIN_SUPPORTED_SERVICE_VERSION = "0.6.0"
 
-#: Links the CLI dials (liveness, result retrieval, trace) plus the caps door.
+#: Links the discovery contract requires (liveness, result retrieval, trace) plus the caps door.
 _REQUIRED_LINKS = ("liveness", "capabilities", "result_retrieval", "trace")
 
-#: The operation the crawl command performs; matched by terminal segment so a
-#: service that moves the path is followed rather than refused.
+#: The operation the crawl command performs; the advertised path must end in it and
+#: be admitted as /v<digits>/crawl (one trailing slash allowed).
 _CRAWL_OPERATION = "crawl"
 
 
@@ -55,7 +55,6 @@ class ServiceContract:
     crawl_path: str
     result_template: str
     trace_template: str
-    health_path: str
 
 
 #: The documented routes an older service serves without a discovery record.
@@ -63,7 +62,6 @@ DEFAULT_CONTRACT = ServiceContract(
     crawl_path="/v1/crawl",
     result_template="/v1/crawl/{request_id}",
     trace_template="/v1/crawl/{request_id}/trace",
-    health_path="/health",
 )
 
 
@@ -231,5 +229,4 @@ def prove_contract(client: httpx.Client, base_url: str) -> ServiceContract:
         crawl_path=_crawl_path(well_known),
         result_template=_template(links, "result_retrieval"),
         trace_template=_template(links, "trace"),
-        health_path=links["liveness"],
     )

@@ -10,7 +10,14 @@ from urllib.parse import ParseResult, urlparse
 
 from crawlutron.console import masked_text
 
-__all__ = ["SUBCOMMANDS", "closest_command", "crawl_url", "looks_like_url", "usage_error"]
+__all__ = [
+    "SUBCOMMANDS",
+    "closest_command",
+    "crawl_url",
+    "looks_like_url",
+    "url_advice",
+    "usage_error",
+]
 
 #: The top-level subcommands `crawlutron` answers to; ``crawl`` is the explicit
 #: spelling of the bare-URL convenience.
@@ -50,7 +57,7 @@ def looks_like_url(token: str) -> bool:
     return True
 
 
-def _url_advice(token: str) -> str | None:
+def url_advice(token: str) -> str | None:
     """The userinfo refusal line with its --key remedy, or None for any other token."""
     try:
         crawl_url(token)

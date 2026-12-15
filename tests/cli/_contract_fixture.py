@@ -36,7 +36,6 @@ CAPABILITIES_PATH = LINKS["capabilities"]
 
 RESULT_TEMPLATE = LINKS["result_retrieval"]
 TRACE_TEMPLATE = LINKS["trace"]
-HEALTH_PATH = LINKS["liveness"]
 
 
 def skewed_version() -> str:
@@ -66,7 +65,6 @@ CONTRACT = ServiceContract(
     crawl_path=CRAWL_PATH,
     result_template=RESULT_TEMPLATE,
     trace_template=TRACE_TEMPLATE,
-    health_path=HEALTH_PATH,
 )
 
 

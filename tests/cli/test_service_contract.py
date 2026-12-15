@@ -105,13 +105,6 @@ def test_the_capabilities_door_comes_from_the_advertised_links():
     assert [request.url.path for request in record if request.url.path == "/v9/capabilities"]
 
 
-def test_the_health_door_comes_from_the_advertised_liveness_link():
-    """Mutant killed: a hardcoded /health when the service advertises /livez."""
-    moved = dict(WELL_KNOWN, links=dict(LINKS, liveness="/livez"))
-    with _client(discovery(_crawl_answer, well_known=moved), contract=None) as client:
-        assert client.prove_contract().health_path == "/livez"
-
-
 def test_contract_is_proven_once_per_client():
     """Mutant killed: re-fetching discovery on every call (a hidden round trip)."""
     record: list[httpx.Request] = []
@@ -258,9 +251,7 @@ def test_a_retrieval_get_that_cannot_connect_is_a_transport_error():
 
 
 #: The one admitted endpoint table: the documented defaults for a pre-discovery service.
-_FALLBACK_ROUTES = frozenset(
-    {"/v1/crawl", "/v1/crawl/{request_id}", "/v1/crawl/{request_id}/trace", "/health"}
-)
+_FALLBACK_ROUTES = frozenset({"/v1/crawl", "/v1/crawl/{request_id}", "/v1/crawl/{request_id}/trace"})
 
 
 def test_the_fallback_contract_is_the_one_admitted_table():
@@ -269,7 +260,6 @@ def test_the_fallback_contract_is_the_one_admitted_table():
         DEFAULT_CONTRACT.crawl_path,
         DEFAULT_CONTRACT.result_template,
         DEFAULT_CONTRACT.trace_template,
-        DEFAULT_CONTRACT.health_path,
     } == _FALLBACK_ROUTES
 
 

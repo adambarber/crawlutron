@@ -20,7 +20,7 @@ from crawlutron.service.error_rendering import mask_urls_for_display, redact_url
 from .body import ServiceBody
 from .client import CrawlClient, CrawlClientError
 from .contract import ContractMismatch
-from .dispatch import _url_advice, crawl_url, looks_like_url, usage_error
+from .dispatch import crawl_url, looks_like_url, url_advice, usage_error
 from .output import _BufferlessSinkError, write_bytes
 from .preflight import async_door_payload, base_url_refusal, flag_refusal, unusable_accepted_report
 
@@ -471,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
         # Flags belong to the crawl parser (--help, --exit-on, ...); a bare
         # token that parses as a URL is the documented convenience form.
         return run_crawl(argv)
-    advice = _url_advice(head)
+    advice = url_advice(head)
     if advice is not None:
         _report(f"crawlutron: {advice}".encode())
         return EXIT_USAGE

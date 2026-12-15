@@ -418,9 +418,11 @@ DECLARED_SURFACE_RATCHET = {
     # Issue #710: crawl CLI facade. Counts derived by running the gate, not
     # predicted. #1947 keeps the sink code and error class private: 10/2 unchanged.
     "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
-    # The dispatch rule: the subcommand table and the URL/usage deciders; the
-    # host.tld shape check stays private. #2080 adds crawl_url.
-    "apps/cli/src/crawlutron_cli/dispatch.py": (5, 4),
+    # The dispatch rule: subcommand table and URL/usage deciders; host.tld shape stays private.
+    # #2080 adds crawl_url; #2322 publishes url_advice so the CLI's top-level door imports a public name.
+    "apps/cli/src/crawlutron_cli/dispatch.py": (6, 5),
+    # #2322: the local usage-door checks before dialing, one public helper each.
+    "apps/cli/src/crawlutron_cli/preflight.py": (4, 4),
     # #2080: the discovery contract -- the bootstrap path, the typed refusal, the
     # derived route value, the documented fallback, and prove_contract, its one door.
     "apps/cli/src/crawlutron_cli/contract.py": (6, 1),
