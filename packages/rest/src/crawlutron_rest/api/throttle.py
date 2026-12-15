@@ -20,9 +20,7 @@ from crawlutron.service.meter_ledger import MeterLedger, register_shared_meter
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.coordination_throttle_store import CoordinationThrottleStore
 from crawlutron.transport.freshness import default_clock
-from crawlutron_rest.api.client_identity import metered_peer
-from crawlutron_rest.api.credentials import is_operator, presented_key
-from crawlutron_rest.api.throttle_refusal import refuse
+from crawlutron_rest.api.route_policy import RoutePolicy
 from crawlutron_rest.api.throttle_store_ownership import admit_bound, drop_bound
 
 __all__ = [
@@ -30,7 +28,6 @@ __all__ = [
     "Throttle",
     "Throttled",
     "shared_throttle",
-    "throttle_anonymous_surfaces",
 ]
 
 # Anonymous: 120 req / 60s per IP, batch 8.
@@ -430,6 +427,13 @@ class Throttle(MeterLedger):
     aresidence = atwin(residence)
 
 
+_UNMETERED_POSTURES = frozenset(
+    (
+        RoutePolicy.OPERATOR,
+        RoutePolicy.OPERATOR_SOFT,
+    )
+)
+
 _SHARED = Throttle()
 
 
@@ -442,42 +446,6 @@ def shared_throttle() -> Throttle:
 # The closing doors live in throttle_store_ownership.py, registered at import.
 register_shared_meter(__name__, _SHARED)
 
-# -- anonymous middleware ----------------------------------------------------
-
-METERED_PREFIXES = ("/docs", "/redoc")
-METERED_EXACT = ("/mcp",)
-_OPERATOR_METERED_EXACT = ("/metrics",)
-
-
-async def throttle_anonymous_surfaces(request, call_next):
-    path = request.url.path
-    if await _verified(request):
-        return await call_next(request)
-    if path in _OPERATOR_METERED_EXACT and is_operator(request):
-        return await call_next(request)
-    try:
-        await shared_throttle().acheck_anon(metered_peer(request))
-    except Throttled as t:
-        return refuse(t, metered=path in METERED_EXACT)
-    return await call_next(request)
-
-
-def _request_state(request) -> object | None:
-    """Return request.app.state, or None when unavailable."""
-    app = request.scope.get("app")
-    if app is None:
-        return None
-    return getattr(app, "state", None)
-
-
-async def _verified(request) -> bool:
-    """Whether the request presents a verified key body, cheaply.
-    A verified body skips the bucket; a live id with a wrong body still consumes it.
-    """
-    state = _request_state(request)
-    if state is None:
-        return False
-    store = getattr(state, "caller_key_store", None)
-    if store is None:
-        return False
-    return await store.akey_body_proven(presented_key(request) or "")
+"""The anonymous meter middleware and its constants moved to
+anonymous_meter_middleware.py (#915).
+"""

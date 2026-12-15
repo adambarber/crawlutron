@@ -1719,6 +1719,12 @@ graph LR
     api_admit_router --> api_dependencies
     api_admit_router --> api_route_layer
     api_admit_router --> fastapi
+    api_anonymous_meter_middleware --> api_client_identity
+    api_anonymous_meter_middleware --> api_credentials
+    api_anonymous_meter_middleware --> api_route_policy
+    api_anonymous_meter_middleware --> api_throttle
+    api_anonymous_meter_middleware --> api_throttle_refusal
+    api_anonymous_meter_middleware --> starlette
     api_caller_auth --> models_caller_identity
     api_caller_auth --> models_error_response
     api_caller_auth --> runtime_metrics
@@ -1890,9 +1896,7 @@ graph LR
     api_throttle --> storage_coordination_store
     api_throttle --> storage_coordination_throttle_store
     api_throttle --> transport_freshness
-    api_throttle --> api_client_identity
-    api_throttle --> api_credentials
-    api_throttle --> api_throttle_refusal
+    api_throttle --> api_route_policy
     api_throttle --> api_throttle_store_ownership
     api_throttle_refusal --> service_error_rendering
     api_throttle_refusal --> constants
@@ -1989,6 +1993,7 @@ graph LR
     main --> transport_http_client_pool
     main --> vocabulary_identity
     main --> vocabulary_limits
+    main --> api_anonymous_meter_middleware
     main --> api_exceptions
     main --> api_exempt_route_boot
     main --> api_mcp_router

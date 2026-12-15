@@ -286,7 +286,10 @@ DECLARED_SURFACE_RATCHET = {
     # #677: known_reasons is the public door the producer->table loop gate reads.
     "packages/core/src/crawlutron/service/admit_endpoint.py": (3, 2),
     # #941: merged key-verify and anonymous throttle into one rest chokepoint.
-    "packages/rest/src/crawlutron_rest/api/throttle.py": (7, 4),
+    # #915 lowers (7, 4) -> (4, 3): the middleware moved to its own module.
+    "packages/rest/src/crawlutron_rest/api/throttle.py": (4, 3),
+    # #915: the anonymous meter middleware over the derived posture map.
+    "packages/rest/src/crawlutron_rest/api/anonymous_meter_middleware.py": (3, 1),
     # #1481: shared-store ownership split out at the 500-line ceiling.
     "packages/rest/src/crawlutron_rest/api/throttle_store_ownership.py": (2, 2),
     "packages/core/src/crawlutron/service/policy_defaults.py": (2, 0),

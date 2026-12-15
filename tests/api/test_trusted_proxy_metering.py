@@ -12,14 +12,12 @@ from collections.abc import Iterator
 import httpx
 import pytest
 from starlette.requests import Request
+from starlette.responses import Response
 
 from crawlutron.config.env import get_env_count
 from crawlutron.runtime import process_state
-from crawlutron_rest.api.throttle import (
-    ANON_MAX_REQUESTS,
-    shared_throttle,
-    throttle_anonymous_surfaces,
-)
+from crawlutron_rest.api.anonymous_meter_middleware import throttle_anonymous_surfaces
+from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, shared_throttle
 
 _HOPS = "CRAWLUTRON_TRUSTED_PROXY_HOPS"
 _PEER = "10.0.0.9"
@@ -58,11 +56,11 @@ def _request(headers: dict[str, str] | None = None) -> Request:
 async def _meter(headers: dict[str, str] | None = None) -> int:
     """Drive the anonymous middleware once: the admitted status, or the refusal's."""
 
-    async def call_next(_request: Request) -> int:
-        return _ADMITTED
+    async def call_next(_request: Request) -> Response:
+        return Response(status_code=_ADMITTED)
 
     response = await throttle_anonymous_surfaces(_request(headers), call_next)
-    return response if isinstance(response, int) else response.status_code
+    return response.status_code
 
 
 async def _burst(header_sets: list[dict[str, str] | None]) -> list[int]:

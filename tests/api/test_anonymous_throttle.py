@@ -13,14 +13,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from starlette.requests import Request
+from starlette.responses import Response
 
 from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron_mcp.constants import THROTTLED
-from crawlutron_rest.api.throttle import (
-    ANON_MAX_REQUESTS,
-    shared_throttle,
-    throttle_anonymous_surfaces,
-)
+from crawlutron_rest.api.anonymous_meter_middleware import throttle_anonymous_surfaces
+from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, Throttle, shared_throttle
 
 
 def _app_client() -> httpx.AsyncClient:
@@ -283,11 +281,11 @@ async def test_credentialed_mcp_burns_anonymous_ip_bucket():
     process_state_reset()
     request = _built_request("/mcp", {"x-api-key": "any-key"})
 
-    async def call_next(_request: Request) -> str:
-        return "passed"
+    async def call_next(_request: Request) -> Response:
+        return Response(status_code=200)
 
     for _ in range(ANON_MAX_REQUESTS):
-        assert await throttle_anonymous_surfaces(request, call_next) == "passed"
+        assert (await throttle_anonymous_surfaces(request, call_next)).status_code == 200
     refused = await throttle_anonymous_surfaces(request, call_next)
     assert refused.status_code == 429
 
@@ -320,14 +318,15 @@ async def test_operator_token_metrics_never_ip_throttled():
         assert (await client.get("/metrics", headers={"x-api-key": "test-admin-token"})).status_code == 200
 
 
-async def test_anonymous_metrics_still_meters():
-    """#914 row 2: a genuine anonymous /metrics (no token) stays on the IP bucket."""
+async def test_anonymous_metrics_never_meters_under_the_posture_map():
+    """#915 step 3 (supersedes #914 row 2): /metrics is an OPERATOR_SOFT route on
+    the derived map, so an anonymous scrape consumes no anonymous IP unit --
+    the bucket stays empty and the scrape answers 200 past the old budget."""
     process_state_reset()
     async with _admin_app_client() as (client, _):
         await _spend_metrics_budget(client)
-        refused = await client.get("/metrics")
-        assert refused.status_code == 429, refused.text
-        assert refused.json()["code"] == "anonymous_throttled"
+        assert (await client.get("/metrics")).status_code == 200
+        assert shared_throttle().residence() == 0
 
 
 async def test_operator_token_health_still_meters():
@@ -364,15 +363,15 @@ async def test_valid_key_does_not_burn_anonymous_ip_bucket():
     async def proven(_key: str) -> bool:
         return True
 
-    async def call_next(_request: Request) -> str:
-        return "passed"
+    async def call_next(_request: Request) -> Response:
+        return Response(status_code=200)
 
     for index in range(3):
         request = _built_request("/v1/jobs", {"x-api-key": "test-key"}, remote=f"10.0.0.{index + 1}")
         request.scope["app"] = SimpleNamespace(
             state=SimpleNamespace(caller_key_store=SimpleNamespace(akey_body_proven=proven))
         )
-        assert await throttle_anonymous_surfaces(request, call_next) == "passed"
+        assert (await throttle_anonymous_surfaces(request, call_next)).status_code == 200
     burned = throttle.residence() - before
     assert burned == 0, f"a verified key burned {burned} anonymous buckets"
 
@@ -399,10 +398,10 @@ async def _call_through(path: str, headers: dict[str, str]) -> None:
     """Drive the anonymous middleware with a built request and a pass-through tail."""
     request = _built_request(path, headers)
 
-    async def call_next(_request: Request) -> str:
-        return "passed"
+    async def call_next(_request: Request) -> Response:
+        return Response(status_code=200)
 
-    assert await throttle_anonymous_surfaces(request, call_next) == "passed"
+    assert (await throttle_anonymous_surfaces(request, call_next)).status_code == 200
 
 
 async def test_garbage_key_still_burns_anonymous_ip_bucket():
@@ -417,12 +416,12 @@ async def test_garbage_key_still_burns_anonymous_ip_bucket():
     # where a stored caller is waved through; the store must actually be consulted.
     request.scope["app"] = SimpleNamespace(state=SimpleNamespace(caller_key_store=_UnprovenStore()))
 
-    async def call_next(_request: Request) -> str:
-        return "passed"
+    async def call_next(_request: Request) -> Response:
+        return Response(status_code=200)
 
     for _ in range(ANON_MAX_REQUESTS):
         result = await throttle_anonymous_surfaces(request, call_next)
-        assert result == "passed"
+        assert result.status_code == 200
     refused = await throttle_anonymous_surfaces(request, call_next)
     assert refused.status_code == 429
 
@@ -432,3 +431,45 @@ class _UnprovenStore:
 
     async def akey_body_proven(self, key: str) -> bool:
         return False
+
+
+async def test_posture_map_gates_the_anonymous_meter():
+    """#915 step 3: the meter consults app.state.route_postures; an OPERATOR or
+    OPERATOR_SOFT route never consumes an anonymous IP unit, whatever the
+    middleware's prefix tables say."""
+    from fastapi import FastAPI
+
+    from crawlutron_rest.api.route_policy import RoutePolicy
+
+    app = FastAPI()
+    app.state.route_postures = {("get", "/stub"): RoutePolicy.OPERATOR}
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/stub",
+        "headers": [(b"host", b"test"), (b"x-forwarded-for", b"203.0.113.9")],
+        "query_string": b"",
+        "app": app,
+    }
+    request = Request(scope)
+    consumed: list[str] = []
+
+    async def call_next(req: Request) -> Response:
+        consumed.append(req.url.path)
+        return Response(status_code=200)
+
+    from crawlutron_rest.api import anonymous_meter_middleware as mw
+
+    metered: list[str] = []
+
+    async def spy(peer: str | None) -> None:
+        metered.append(str(peer))
+
+    class _StubThrottle(Throttle):
+        async def acheck_anon(self, remote: str | None) -> None:
+            await spy(remote)
+
+    await mw.throttle_anonymous_surfaces(request, call_next, meter=_StubThrottle())
+    assert consumed == ["/stub"]  # the request proceeds
+    assert metered == []  # but the meter is never consulted on an OPERATOR route
