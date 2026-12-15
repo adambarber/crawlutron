@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **211** support modules in **17** directories.
+The tree holds **212** support modules in **17** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -44,6 +44,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_duration_store_guard` | Degrade a corrupt pytest-split duration store to a named verdict, not a crash. pytest-split 0.11.0 reads the store at configure and catches only FileNotFoundError; the root conftest's hook runs first and quarantines anything it could not… |
 | `_egress_harness` | Shared arrangement for the loopback egress-proxy tests: origins, dials, tunnels. |
 | `_error_door_trees` | Every error door's production tree for the cross-door invariant gates. |
+| `_error_requests` | Request scopes for REST handler tests: a real Starlette Request, no stand-ins. |
 | `_extract_admission_harness` | The shared document-admission harness: a gate a test can saturate, and named waits. |
 | `_extract_stubs` | Parse stand-ins shared by the document-extraction bound tests. |
 | `_extraction_helpers` | Test helpers for the extraction pipeline (post-cutover). |
