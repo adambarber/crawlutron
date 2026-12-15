@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.2](https://github.com/adambarber/crawlutron/compare/crawlutron-admit-v0.2.1...crawlutron-admit-v0.2.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **admission:** a measured loop lag reaches the kernel, and one gate carries the probe ([#1145](https://github.com/adambarber/crawlutron/issues/1145)) ([c6d7ae6](https://github.com/adambarber/crawlutron/commit/c6d7ae66db731e77a8a6b2ea641f3668507562e6))
+* **admission:** robots-drain stall progress and the gauge thread-safety contract ([#983](https://github.com/adambarber/crawlutron/issues/983), [#938](https://github.com/adambarber/crawlutron/issues/938)) ([#2198](https://github.com/adambarber/crawlutron/issues/2198)) ([4ad31b2](https://github.com/adambarber/crawlutron/commit/4ad31b21a910d30a71de98d9071c360e541cbf80))
+* **admit,safe-url:** a refused exit keeps the lease, and a query encoding survives redaction ([#1988](https://github.com/adambarber/crawlutron/issues/1988), [#1989](https://github.com/adambarber/crawlutron/issues/1989)) ([a3331ab](https://github.com/adambarber/crawlutron/commit/a3331ab0a4654949d84f8c31a0ad035ecc094fb1))
+
 ## [0.2.1](https://github.com/adambarber/crawlutron/compare/crawlutron-admit-v0.2.0...crawlutron-admit-v0.2.1) (2026-12-07)
 
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.7.0](https://github.com/adambarber/crawlutron/compare/crawlutron-rest-v0.6.1...crawlutron-rest-v0.7.0) (2026-12-15)
+
+
+### Features
+
+* **extract:** a request's css/xpath selection reaches the extractor, and the inert dom method is retired ([#2220](https://github.com/adambarber/crawlutron/issues/2220)) ([#2249](https://github.com/adambarber/crawlutron/issues/2249)) ([7b23b27](https://github.com/adambarber/crawlutron/commit/7b23b273b7e209134839967a758777ba0ae02d34))
+* **mcp:** the initialize/ping handshake, optional tool arguments, and no invented error codes ([#2238](https://github.com/adambarber/crawlutron/issues/2238)) ([#2262](https://github.com/adambarber/crawlutron/issues/2262)) ([96de85c](https://github.com/adambarber/crawlutron/commit/96de85c34903c26cfc40daf30ed6b7881640286b))
+
+
+### Bug Fixes
+
+* **admission:** a measured loop lag reaches the kernel, and one gate carries the probe ([#1145](https://github.com/adambarber/crawlutron/issues/1145)) ([c6d7ae6](https://github.com/adambarber/crawlutron/commit/c6d7ae66db731e77a8a6b2ea641f3668507562e6))
+* **admission:** robots chunk deadlines keep completed decisions ([#1161](https://github.com/adambarber/crawlutron/issues/1161)) ([#2209](https://github.com/adambarber/crawlutron/issues/2209)) ([6905dae](https://github.com/adambarber/crawlutron/commit/6905daecfa2b4aa9b97802b91f1a21f5b93c8a08))
+* **crawl:** one-shot webhook delivery requires an authenticated caller ([#1151](https://github.com/adambarber/crawlutron/issues/1151)) ([7493f61](https://github.com/adambarber/crawlutron/commit/7493f61314428da75993a706ab175bf9e48fd87c))
+* ownership survives failure paths - bound stores close or report, atomic writes close their fds ([#1135](https://github.com/adambarber/crawlutron/issues/1135),[#2087](https://github.com/adambarber/crawlutron/issues/2087)) ([#2204](https://github.com/adambarber/crawlutron/issues/2204)) ([ae8baf7](https://github.com/adambarber/crawlutron/commit/ae8baf7c82a4dac75dc4fe5a0a46251f91f45584))
+* **rest:** a response perimeter carries the three static headers and no store on a secret ([#2217](https://github.com/adambarber/crawlutron/issues/2217)) ([#2247](https://github.com/adambarber/crawlutron/issues/2247)) ([1c624d3](https://github.com/adambarber/crawlutron/commit/1c624d3faa2135f9b68d9baa04408c2f664e9f62))
+* **rest:** hand the terminating body message through the capped receive ([#2118](https://github.com/adambarber/crawlutron/issues/2118)) ([#2121](https://github.com/adambarber/crawlutron/issues/2121)) ([17db9ca](https://github.com/adambarber/crawlutron/commit/17db9caed4eb46845c328f1dffa92f62f78ae9d0))
+* **rest:** one aggregate body budget per request beside the per-read idle window ([#2118](https://github.com/adambarber/crawlutron/issues/2118)) ([#2197](https://github.com/adambarber/crawlutron/issues/2197)) ([bb5f7bf](https://github.com/adambarber/crawlutron/commit/bb5f7bf08fa964ed61baefa230b47a5ee3426be5))
+* **service,mcp:** oldest-issue batch - credential masking, suggestions pacing pin, bounded queue wait, MCP echo bounds ([#747](https://github.com/adambarber/crawlutron/issues/747) [#755](https://github.com/adambarber/crawlutron/issues/755) [#761](https://github.com/adambarber/crawlutron/issues/761) [#749](https://github.com/adambarber/crawlutron/issues/749)) ([#2120](https://github.com/adambarber/crawlutron/issues/2120)) ([bf31caf](https://github.com/adambarber/crawlutron/commit/bf31caf8b3a6d80e29b46e8a51d555c8035948e5))
+* **service:** make the graceful-pause shutdown path reachable ([#1673](https://github.com/adambarber/crawlutron/issues/1673)) ([#2111](https://github.com/adambarber/crawlutron/issues/2111)) ([c034a8c](https://github.com/adambarber/crawlutron/commit/c034a8c16ddaa2aac12f8b4c66ffd858c6c2d2bc))
+* **watches:** close the anonymous watch relay at delivery and refuse before admission ([#1151](https://github.com/adambarber/crawlutron/issues/1151)) ([b0c809d](https://github.com/adambarber/crawlutron/commit/b0c809d30da7675516ee74c423e8a5c5067d9c80))
+
 ## [0.6.1](https://github.com/adambarber/crawlutron/compare/crawlutron-rest-v0.6.0...crawlutron-rest-v0.6.1) (2026-12-07)
 
 

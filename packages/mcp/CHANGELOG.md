@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.8.0](https://github.com/adambarber/crawlutron/compare/crawlutron-mcp-sdk-v0.7.0...crawlutron-mcp-sdk-v0.8.0) (2026-12-15)
+
+
+### Features
+
+* **extract:** a request's css/xpath selection reaches the extractor, and the inert dom method is retired ([#2220](https://github.com/adambarber/crawlutron/issues/2220)) ([#2249](https://github.com/adambarber/crawlutron/issues/2249)) ([7b23b27](https://github.com/adambarber/crawlutron/commit/7b23b273b7e209134839967a758777ba0ae02d34))
+* **mcp:** the initialize/ping handshake, optional tool arguments, and no invented error codes ([#2238](https://github.com/adambarber/crawlutron/issues/2238)) ([#2262](https://github.com/adambarber/crawlutron/issues/2262)) ([96de85c](https://github.com/adambarber/crawlutron/commit/96de85c34903c26cfc40daf30ed6b7881640286b))
+
+
+### Bug Fixes
+
+* **emission:** one dump_json door, allow_nan always refused ([de22a87](https://github.com/adambarber/crawlutron/commit/de22a8709c39cf5d846b6c2d839af76c082621d1))
+* **emission:** one dump_json door, allow_nan always refused ([#2143](https://github.com/adambarber/crawlutron/issues/2143)) ([#2165](https://github.com/adambarber/crawlutron/issues/2165)) ([de22a87](https://github.com/adambarber/crawlutron/commit/de22a8709c39cf5d846b6c2d839af76c082621d1))
+* **robots,errors:** RFC 9309 group semantics, and an error wire that redacts keys ([#2094](https://github.com/adambarber/crawlutron/issues/2094), [#1962](https://github.com/adambarber/crawlutron/issues/1962)) ([0cfaecd](https://github.com/adambarber/crawlutron/commit/0cfaecdc8d5f352b0c1558eb7f2906d73c129024))
+* **service,mcp:** oldest-issue batch - credential masking, suggestions pacing pin, bounded queue wait, MCP echo bounds ([#747](https://github.com/adambarber/crawlutron/issues/747) [#755](https://github.com/adambarber/crawlutron/issues/755) [#761](https://github.com/adambarber/crawlutron/issues/761) [#749](https://github.com/adambarber/crawlutron/issues/749)) ([#2120](https://github.com/adambarber/crawlutron/issues/2120)) ([bf31caf](https://github.com/adambarber/crawlutron/commit/bf31caf8b3a6d80e29b46e8a51d555c8035948e5))
+
 ## [0.7.0](https://github.com/adambarber/crawlutron/compare/crawlutron-mcp-sdk-v0.6.0...crawlutron-mcp-sdk-v0.7.0) (2026-12-07)
 
 

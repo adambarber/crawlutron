@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/adambarber/crawlutron/compare/crawlutron-mcp-v0.3.0...crawlutron-mcp-v0.4.0) (2026-12-15)
+
+
+### Features
+
+* **mcp:** the initialize/ping handshake, optional tool arguments, and no invented error codes ([#2238](https://github.com/adambarber/crawlutron/issues/2238)) ([#2262](https://github.com/adambarber/crawlutron/issues/2262)) ([96de85c](https://github.com/adambarber/crawlutron/commit/96de85c34903c26cfc40daf30ed6b7881640286b))
+
+
+### Bug Fixes
+
+* **emission:** one dump_json door, allow_nan always refused ([de22a87](https://github.com/adambarber/crawlutron/commit/de22a8709c39cf5d846b6c2d839af76c082621d1))
+* **emission:** one dump_json door, allow_nan always refused ([#2143](https://github.com/adambarber/crawlutron/issues/2143)) ([#2165](https://github.com/adambarber/crawlutron/issues/2165)) ([de22a87](https://github.com/adambarber/crawlutron/commit/de22a8709c39cf5d846b6c2d839af76c082621d1))
+
 ## [0.3.0](https://github.com/adambarber/crawlutron/compare/crawlutron-mcp-v0.2.0...crawlutron-mcp-v0.3.0) (2026-12-07)
 
 

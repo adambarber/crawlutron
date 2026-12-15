@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.1](https://github.com/adambarber/crawlutron/compare/crawlutron-api-v0.3.0...crawlutron-api-v0.3.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **image:** one platform's browser in the image, and the size artifact proves it ([#2259](https://github.com/adambarber/crawlutron/issues/2259)) ([2183391](https://github.com/adambarber/crawlutron/commit/21833915f9e397e46372bb307448cbf550c0a7c3)), refs [#2226](https://github.com/adambarber/crawlutron/issues/2226)
+* **release:** a container that renders, and artifacts that are signed ([910865e](https://github.com/adambarber/crawlutron/commit/910865ed928382cda6268eea07abedd7e853da5e))
+* **transport,image:** a tunnel expiry ends quietly and every container's liveness probe answers ([#2252](https://github.com/adambarber/crawlutron/issues/2252)) ([74490af](https://github.com/adambarber/crawlutron/commit/74490af7661622753b4ec437562b42e56eb20d5b))
+
+
+### Performance Improvements
+
+* **ci:** cut the PR-to-merge critical path toward five minutes ([#1751](https://github.com/adambarber/crawlutron/issues/1751)) ([#2124](https://github.com/adambarber/crawlutron/issues/2124)) ([6ed3c67](https://github.com/adambarber/crawlutron/commit/6ed3c67d8cf56a4f3345637a37f0fdb06bc92b4e))
+
+
+### Documentation
+
+* NOTICE describes the shipped runtime, not the dev toolchain ([#1175](https://github.com/adambarber/crawlutron/issues/1175)) ([#2205](https://github.com/adambarber/crawlutron/issues/2205)) ([80f96b1](https://github.com/adambarber/crawlutron/commit/80f96b1d71592c8f73f42a718a757cdf4ec4aecb))
+
 ## [0.3.0](https://github.com/adambarber/crawlutron/compare/crawlutron-api-v0.2.0...crawlutron-api-v0.3.0) (2026-12-07)
 
 

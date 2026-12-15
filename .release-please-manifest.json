@@ -1,13 +1,13 @@
 {
-  ".": "0.6.2",
-  "packages/core": "0.6.1",
-  "packages/crawlutron-admit": "0.2.1",
-  "packages/extract": "0.6.1",
-  "packages/mcp": "0.7.0",
-  "packages/rest": "0.6.1",
-  "packages/safe-url": "0.6.1",
-  "packages/sdk": "0.6.1",
-  "apps/cli": "0.3.0",
-  "apps/mcp": "0.3.0",
-  "apps/service": "0.3.0"
+  ".": "0.7.0",
+  "packages/core": "0.7.0",
+  "packages/crawlutron-admit": "0.2.2",
+  "packages/extract": "0.7.0",
+  "packages/mcp": "0.8.0",
+  "packages/rest": "0.7.0",
+  "packages/safe-url": "0.6.2",
+  "packages/sdk": "0.6.2",
+  "apps/cli": "0.4.0",
+  "apps/mcp": "0.4.0",
+  "apps/service": "0.3.1"
 }

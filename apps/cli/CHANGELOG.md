@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0](https://github.com/adambarber/crawlutron/compare/crawlutron-cli-v0.3.0...crawlutron-cli-v0.4.0) (2026-12-15)
+
+
+### Features
+
+* **cli:** refuse unknown subcommands, no-Docker mode, typed Docker verdicts ([#2079](https://github.com/adambarber/crawlutron/issues/2079), [#2080](https://github.com/adambarber/crawlutron/issues/2080)) ([#2131](https://github.com/adambarber/crawlutron/issues/2131)) ([40be4e3](https://github.com/adambarber/crawlutron/commit/40be4e3bd2451a4c39f963f028ce7797f0659203))
+
+
+### Bug Fixes
+
+* **cli,core:** a 200 body is parsed once and a console line is masked in one pass ([#2144](https://github.com/adambarber/crawlutron/issues/2144), [#2130](https://github.com/adambarber/crawlutron/issues/2130)) ([#2242](https://github.com/adambarber/crawlutron/issues/2242)) ([2ad98fc](https://github.com/adambarber/crawlutron/commit/2ad98fc26db853b3dfc6e2d349b80635518953d1))
+* **emission:** one dump_json door, allow_nan always refused ([de22a87](https://github.com/adambarber/crawlutron/commit/de22a8709c39cf5d846b6c2d839af76c082621d1))
+* **emission:** one dump_json door, allow_nan always refused ([#2143](https://github.com/adambarber/crawlutron/issues/2143)) ([#2165](https://github.com/adambarber/crawlutron/issues/2165)) ([de22a87](https://github.com/adambarber/crawlutron/commit/de22a8709c39cf5d846b6c2d839af76c082621d1))
+
 ## [0.3.0](https://github.com/adambarber/crawlutron/compare/crawlutron-cli-v0.2.0...crawlutron-cli-v0.3.0) (2026-12-07)
 
 

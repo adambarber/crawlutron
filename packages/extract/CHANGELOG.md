@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.7.0](https://github.com/adambarber/crawlutron/compare/crawlutron-extract-v0.6.1...crawlutron-extract-v0.7.0) (2026-12-15)
+
+
+### Features
+
+* **extract:** a request's css/xpath selection reaches the extractor, and the inert dom method is retired ([#2220](https://github.com/adambarber/crawlutron/issues/2220)) ([#2249](https://github.com/adambarber/crawlutron/issues/2249)) ([7b23b27](https://github.com/adambarber/crawlutron/commit/7b23b273b7e209134839967a758777ba0ae02d34))
+
+
+### Bug Fixes
+
+* **extract:** a sitemap loc is entity-decoded, a charset is honest, and HTML depth is bounded ([#2095](https://github.com/adambarber/crawlutron/issues/2095), [#2097](https://github.com/adambarber/crawlutron/issues/2097), [#1671](https://github.com/adambarber/crawlutron/issues/1671)) ([d8a195a](https://github.com/adambarber/crawlutron/commit/d8a195a2968c4a842c2eec5d49806df298c8b53b))
+* **extract:** the PDF inflate cap bounds its allocation, ATTR serves masked URLs, and srcdoc masks as a document ([#920](https://github.com/adambarber/crawlutron/issues/920)) ([ee2d29c](https://github.com/adambarber/crawlutron/commit/ee2d29c410a450d2daf1dd658d0cd536511dc6e7))
+* **json:** refuse non-finite constants and oversized int literals at the wire doors ([#2136](https://github.com/adambarber/crawlutron/issues/2136)) ([#2154](https://github.com/adambarber/crawlutron/issues/2154)) ([4080904](https://github.com/adambarber/crawlutron/commit/40809043bc79767927af5c3f9b20b272c425d72e))
+
 ## [0.6.1](https://github.com/adambarber/crawlutron/compare/crawlutron-extract-v0.6.0...crawlutron-extract-v0.6.1) (2026-12-07)
 
 

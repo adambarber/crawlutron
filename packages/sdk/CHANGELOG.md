@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.2](https://github.com/adambarber/crawlutron/compare/crawlutron-sdk-v0.6.1...crawlutron-sdk-v0.6.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **models,sdk:** a boolean stops reaching a numeric request field ([#2245](https://github.com/adambarber/crawlutron/issues/2245)) ([5a6a9d0](https://github.com/adambarber/crawlutron/commit/5a6a9d0158b36c4bc4f0b300e6842119328b42ec))
+* **watch:** a refused webhook counts on the watch row instead of vanishing ([#744](https://github.com/adambarber/crawlutron/issues/744)) ([#2248](https://github.com/adambarber/crawlutron/issues/2248)) ([748d416](https://github.com/adambarber/crawlutron/commit/748d416243463ccab16a066a3c36660ea9e00b1b))
+
 ## [0.6.1](https://github.com/adambarber/crawlutron/compare/crawlutron-sdk-v0.6.0...crawlutron-sdk-v0.6.1) (2026-12-07)
 
 

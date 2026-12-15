@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.2](https://github.com/adambarber/crawlutron/compare/crawlutron-safe-url-v0.6.1...crawlutron-safe-url-v0.6.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **admit,safe-url:** a refused exit keeps the lease, and a query encoding survives redaction ([#1988](https://github.com/adambarber/crawlutron/issues/1988), [#1989](https://github.com/adambarber/crawlutron/issues/1989)) ([a3331ab](https://github.com/adambarber/crawlutron/commit/a3331ab0a4654949d84f8c31a0ad035ecc094fb1))
+* **service,mcp:** oldest-issue batch - credential masking, suggestions pacing pin, bounded queue wait, MCP echo bounds ([#747](https://github.com/adambarber/crawlutron/issues/747) [#755](https://github.com/adambarber/crawlutron/issues/755) [#761](https://github.com/adambarber/crawlutron/issues/761) [#749](https://github.com/adambarber/crawlutron/issues/749)) ([#2120](https://github.com/adambarber/crawlutron/issues/2120)) ([bf31caf](https://github.com/adambarber/crawlutron/commit/bf31caf8b3a6d80e29b46e8a51d555c8035948e5))
+* **service:** route caller-shaped log values through the redaction door ([#2126](https://github.com/adambarber/crawlutron/issues/2126)) ([#2129](https://github.com/adambarber/crawlutron/issues/2129)) ([cc248cd](https://github.com/adambarber/crawlutron/commit/cc248cdf9f82ab33c53680099666e46a2aa46634))
+
 ## [0.6.1](https://github.com/adambarber/crawlutron/compare/crawlutron-safe-url-v0.6.0...crawlutron-safe-url-v0.6.1) (2026-12-07)
 
 
