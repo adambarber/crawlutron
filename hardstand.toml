@@ -152,15 +152,12 @@ run = 'git commit -F "$(git rev-parse --git-dir)/commit-message"'
 name = "pytest"
 kind = "exec"
 env = ["PATH", "PYTHONPATH"]
-timeout = "240s"
-run = ".venv/bin/python -m pytest"
-
-[[actions]]
-name = "pytest-fast"
-kind = "exec"
-env = ["PATH", "PYTHONPATH"]
-timeout = "240s"
-run = ".venv/bin/python -m pytest -q"
+timeout = "1200s"
+# The battery is eight xdist workers, so the host runs ONE at a time: the door
+# takes scripts.battery_lock and waits its budget (BATTERY_DOOR_WAIT_SECONDS).
+# The budget is above one battery (measured 351-366s) plus a queued hold, and the
+# lock -- not this number -- is what bounds concurrency.
+run = ".venv/bin/python -m scripts.battery_door .venv/bin/python -m pytest"
 
 [[actions]]
 name = "ruff"

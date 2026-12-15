@@ -220,18 +220,8 @@ def _alive(pid: int) -> bool:
 
 
 def _recorded_pid(path: Path) -> int | None:
-    """The pid a child recorded, or None while absent, empty or unusable.
-
-    One contract for every reader: anything that is not a positive decimal is
-    "no child of ours", so a stale or foreign pidfile can never name a live group."""
-    if not path.is_file():
-        return None
-    text = path.read_text().strip()
-    # Length-bounded ASCII digits also keeps int() clear of Python's digit guard.
-    if not (text.isascii() and text.isdigit() and len(text) <= 10):
-        return None
-    pid = int(text)
-    return pid if pid > 0 else None
+    """The pid a child recorded; one reader for every pidfile in this engine."""
+    return battery_lock.read_holder(path)
 
 
 def _purge(status_dir: Path, entry_start: float) -> None:
