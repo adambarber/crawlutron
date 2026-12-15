@@ -121,16 +121,17 @@ def test_source_floor_fails_on_thin_scan(monkeypatch, capsys) -> None:
 
 
 def test_a_declared_row_that_hides_nothing_is_refused(monkeypatch, capsys) -> None:
-    """Bites: a row whose glob no longer hides a declared root reds the gate by name.
+    """Bites: a row whose glob no longer hides its sources reds the gate by name.
 
-    ``tests/**`` hiding nothing is exactly the shape a stale exemption wears: the
-    gate would still claim its scope while the row excluded nothing at all.
+    A pinned row hiding nothing is exactly the shape a stale exemption wears: the gate
+    would still claim its scope while the row excluded nothing at all.
     """
-    _stub_report(monkeypatch, [], sources=200, hidden={"tests/**": 0})
+    stale_glob, _reason, _minimum = res.declared_hiding_rules()[0]
+    _stub_report(monkeypatch, [], sources=200, hidden={stale_glob: 0})
 
     assert gate._run(_args()) == 1
     refused = capsys.readouterr().err
-    assert "'tests/**'" in refused, "the refusal must name the stale row's own glob"
+    assert repr(stale_glob) in refused, "the refusal must name the stale row's own glob"
     assert "hides 0 source(s), below its pinned minimum" in refused
 
 
@@ -262,7 +263,6 @@ def test_a_foreign_glob_measured_at_zero_is_named_not_crashed() -> None:
 @pytest.mark.parametrize(
     ("glob", "pinned"),
     [
-        ("tests/**", 1100),
         ("**/packages/core/src/crawlutron/storage/migrations/**", 25),
     ],
 )

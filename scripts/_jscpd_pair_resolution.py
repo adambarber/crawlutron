@@ -49,6 +49,15 @@ TREE_ROOTS = {
 # `.jscpd.json` decides which files this gate never sees; one added glob hides a clone.
 # The gate holds this table, so each suppressed glob carries its reason and a pinned minimum.
 PROFILE_PATHS = {"all": tuple(root for roots in TREE_ROOTS.values() for root in roots)}
+
+#: Captured corpora, not code. A recorded page shares markup with another by nature, so
+#: deduplicating it would falsify the fixture. The blanket ``tests/**`` row is gone (#2302).
+FIXTURE_CORPUS_GLOBS = (
+    "tests/fixtures/**/*.html",
+    "tests/fixtures/**/*.json",
+    "tests/fixtures/**/*.txt",
+)
+
 #: glob -> (reason, least sources it must hide). Each pin is a floor under a measured
 #: count (2026-12-12, floor 2/30); a pin above the tree's real count reds as stale scope.
 IGNORE_RULES: dict[str, tuple[str, int]] = {
@@ -57,8 +66,9 @@ IGNORE_RULES: dict[str, tuple[str, int]] = {
     "**/node_modules/**": ("vendored third-party tree, not source", 0),
     "**/.git/**": ("git metadata, not source", 0),
     "**/packages/core/src/crawlutron/storage/migrations/**": ("generated DDL snapshots", 25),
-    # The debt #1757 U1b burns. Until it does, the row must show what it hides.
-    "tests/**": ("test boilerplate duplicates at floor 2/30", 1100),
+    "tests/fixtures/**/*.html": ("captured pages share markup, not source", 0),
+    "tests/fixtures/**/*.json": ("captured payloads, not source", 0),
+    "tests/fixtures/**/*.txt": ("captured bodies, not source", 0),
 }
 
 SANCTIONED_IGNORE_GLOBS = tuple(IGNORE_RULES)
@@ -128,11 +138,18 @@ def _scanned_roots(profile: str) -> tuple[str, ...]:
 
 
 def _resolve_roots(name: str, profile: str) -> tuple[str, ...]:
-    """Which scan root a multi-path report's name belongs to, resolved against the
-    filesystem because jscpd strips roots when handed several paths. Returns every root
-    that could hold the name -- a name in two roots is undecidable, kept over guessed.
+    """Which scan roots a multi-path report's name could belong to, resolved on disk.
+
+    jscpd strips a root when handed several paths, but a one-segment root (``tests``)
+    keeps its prefix; every root that could hold the name is returned, never one guessed.
     """
-    return tuple(root for root in _scanned_roots(profile) if _IS_FILE(SERVICE_ROOT / root / name))
+
+    def _holds(root: str) -> bool:
+        if name == root or name.startswith(root + "/"):
+            return _IS_FILE(SERVICE_ROOT / name)
+        return _IS_FILE(SERVICE_ROOT / root / name)
+
+    return tuple(root for root in _scanned_roots(profile) if _holds(root))
 
 
 def _pair_id(duplicate: JscpdDuplicate, root: str) -> LocationPair:
@@ -355,16 +372,19 @@ def _pair_for(duplicate: JscpdDuplicate, profile: str) -> LocationPair:
 
 
 def _cross_pair_id(duplicate: JscpdDuplicate, profile: str) -> LocationPair:
-    """A cross-tree pair's location, re-prefixed so both sides name their root; ``_scoped``
-    cannot do it because a multi-path invocation's name has had its root stripped. A name in
-    several roots is reported under each -- and declared locations use the same rule.
+    """A cross-tree pair's location, each side re-prefixed by the root holding it.
+
+    ``_scoped`` cannot be skipped: a multi-path name may have lost its root entirely.
     """
     sides = [
         [
-            (
-                f"{root}/{duplicate[side]['name']}",
-                int(duplicate[side]["start"]),
-                int(duplicate[side]["end"]),
+            _scoped(
+                root,
+                (
+                    str(duplicate[side]["name"]),
+                    int(duplicate[side]["start"]),
+                    int(duplicate[side]["end"]),
+                ),
             )
             for root in _resolve_roots(duplicate[side]["name"], profile)
         ]

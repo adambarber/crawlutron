@@ -137,6 +137,16 @@ def _sources_found(sources: int | dict[str, int], roots: list[str]) -> int:
     return sources
 
 
+def _ledger_door(monkeypatch, ledger: dict[str, int] | None) -> None:
+    """Hand the gate a ledger, and a test-tree census that a stub owns.
+
+    The real census is a walk of the live tree, so a sandbox with fewer files would
+    read as a scan that saw nothing; a stub keeps this file's rows about the stub.
+    """
+    monkeypatch.setattr(gate, "_load_ledger", lambda: dict(ledger or {}))
+    monkeypatch.setattr(gate, "_test_tree_source_count", lambda: 1)
+
+
 def _stub_report(
     monkeypatch,
     duplicates: list[JscpdDuplicate],
@@ -145,6 +155,7 @@ def _stub_report(
     hidden: dict[str, int] | None = None,
     extra: int = 0,
     seen: list[set[str]] | None = None,
+    ledger: dict[str, int] | None = None,
 ) -> list[list[str]]:
     """Model jscpd over the declared scope: ``sources`` verdicts, pins as their hiding.
 
@@ -156,6 +167,7 @@ def _stub_report(
     commands: list[list[str]] = []
     _intercept_declared_files(monkeypatch, duplicates)
     stub_resolver_probe(monkeypatch)
+    _ledger_door(monkeypatch, ledger)
 
     def seen_sources(command, roots) -> int | None:
         """``None`` for the verdict scan, which falls back to the caller's count; the

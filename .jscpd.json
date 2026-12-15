@@ -5,6 +5,8 @@
     "**/node_modules/**",
     "**/.git/**",
     "**/packages/core/src/crawlutron/storage/migrations/**",
-    "tests/**"
+    "tests/fixtures/**/*.html",
+    "tests/fixtures/**/*.json",
+    "tests/fixtures/**/*.txt"
   ]
 }
