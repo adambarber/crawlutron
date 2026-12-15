@@ -306,15 +306,18 @@ def egress_stack():
         require_verdict(state, out_dir=out_dir, services=_STACK_SERVICES, source=source)
         yield project_name
     finally:
-        # Teardown - always clean up with bounded wait, and release the stack last
-        print("Tearing down egress topology stack...")
-        down_result = _docker_compose(
-            project_name, ["down", "-v", "--remove-orphans"], capture=False, env=env
-        )
-        # Don't assert on teardown - best effort cleanup
-        if down_result.returncode != 0:
-            print(f"Teardown warning: down returned {down_result.returncode}: {down_result.stderr}")
-        os.close(lock_fd)
+        try:
+            # Teardown - always clean up with bounded wait
+            print("Tearing down egress topology stack...")
+            down_result = _docker_compose(
+                project_name, ["down", "-v", "--remove-orphans"], capture=False, env=env
+            )
+            # Don't assert on teardown - best effort cleanup
+            if down_result.returncode != 0:
+                print(f"Teardown warning: down returned {down_result.returncode}: {down_result.stderr}")
+        finally:
+            # The lock is released even if teardown itself raises.
+            os.close(lock_fd)
 
 
 @pytest.fixture(scope="module")

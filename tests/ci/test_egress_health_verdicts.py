@@ -276,7 +276,7 @@ def test_a_timeout_with_no_observation_names_the_probe_not_the_deadline() -> Non
 
 
 def test_the_setup_window_is_derived_from_the_test_topologys_own_healthcheck() -> None:
-    """Killer mutant: reading only the base compose file reds this row (30s interval, 80s window)."""
+    """Killer mutant: reading only the base compose file reds this row (30s interval, 85s window)."""
     timing = healthcheck_timing(merged_compose_document())
     derived = setup_deadline_seconds()
 

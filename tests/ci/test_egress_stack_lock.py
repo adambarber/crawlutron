@@ -6,9 +6,11 @@ file lock: a peer process asking for it gets ``None`` while the stack holder has
 
 from __future__ import annotations
 
+import ast
 import inspect
 import os
 import sys
+import textwrap
 from pathlib import Path
 
 from tests._subprocess_helpers import run_cmd
@@ -68,16 +70,41 @@ def test_a_second_process_cannot_take_the_stack_lock(tmp_path: Path) -> None:
     assert after_release[0].isdigit(), f"the released lock was not acquireable again: {after_release}"
 
 
-def test_the_stack_fixture_cannot_build_before_taking_the_lock() -> None:
-    """Killer mutant: a fixture that builds first reds this row (two stacks, one machine)."""
+def _fixture_source() -> str:
+    """The ``egress_stack`` fixture's own source, dedented so ``ast.parse`` reads it as a module."""
     from tests.ci import test_egress_runtime_proof as proof
 
-    source = inspect.getsource(proof.egress_stack)
-    body = source[source.index('"""', source.index('"""') + 3) + 3 :]
+    return textwrap.dedent(inspect.getsource(proof.egress_stack))
+
+
+def test_the_stack_fixture_cannot_build_before_taking_the_lock() -> None:
+    """Killer mutant: a fixture that builds first reds this row (two stacks, one machine)."""
+    body = _fixture_source()
 
     lock_at = body.index("acquire_battery_lock(")
     build_at = body.index('"build"')
     assert lock_at < build_at, "docker compose build runs before the fixture holds the stack lock"
+
+
+def test_the_stack_fixture_locks_the_shared_common_dir_path() -> None:
+    """Killer mutant: a fixture lock under tmp_path reds this row (two runs lock two files)."""
+    tree = ast.parse(_fixture_source())
+    bound = {
+        ast.unparse(target): ast.unparse(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+    }
+    passed = [
+        ast.unparse(node.args[0])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "battery_lock.acquire_battery_lock"
+    ]
+
+    assert len(passed) == 1, f"the fixture must take the stack lock once, took it via {passed}"
+    assert bound.get(passed[0]) == "stack_lock_path()", (
+        f"the fixture locks {passed[0]} = {bound.get(passed[0])!r}, not the shared stack_lock_path()"
+    )
 
 
 def test_every_worker_and_worktree_resolves_one_lock_path() -> None:
