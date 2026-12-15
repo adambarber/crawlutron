@@ -13,7 +13,7 @@ import subprocess
 from scripts.pin_grammar import SHA, latest_stable_tag
 from utils.upstream_failures import NOT_FOUND, RATE_LIMITED, UNAVAILABLE, UpstreamError
 
-GH_API_TIMEOUT_SECONDS = 30
+GH_API_TIMEOUT_SECONDS = 8
 
 
 def _classify(stderr: str) -> str:

@@ -115,7 +115,7 @@ jobs:
   manifest-drift-guard:
     name: Action-manifest snapshot drift guard
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

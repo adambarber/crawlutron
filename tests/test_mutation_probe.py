@@ -182,6 +182,31 @@ def test_a_failed_stats_export_never_reports_a_score(
     assert "mutmut stats export failed: mutmut wrote no stats file; no score was measured" in error, error
 
 
+@pytest.mark.parametrize(
+    ("malformed", "needle"),
+    [
+        ({}, "mutation stats carry no integer 'total'"),
+        ({"total": 10, "no_tests": 0, "skipped": 0}, "mutation stats carry no integer 'killed'"),
+    ],
+)
+def test_malformed_stats_never_report_a_score(
+    staged: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    malformed: dict[str, object],
+    needle: str,
+) -> None:
+    def returns_malformed(_staging: Path) -> dict[str, object]:
+        return malformed
+
+    assert staged.is_dir()
+    monkeypatch.setattr(probe, "_stats", returns_malformed)
+    assert probe.main([]) == 1
+    error = capsys.readouterr().err
+    assert f"mutmut stats rejected: {needle}" in error, error
+    assert "no score was measured" in error, error
+
+
 @pytest.mark.parametrize(("measured", "code"), [(100.0, 0), (49.0, 1), (50.0, 0)])
 def test_the_floor_comparison_is_numeric_not_lexical(
     measured: float,

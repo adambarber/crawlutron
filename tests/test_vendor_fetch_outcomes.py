@@ -19,6 +19,8 @@ from scripts.walk_primitives import read_file_text
 _ACTION = "owner/action"
 _SHA = "a" * 40
 _MANIFEST = "action.yml"
+_MANIFEST_JOB_TIMEOUT_MINUTES = 10
+_MANIFEST_JOB_OVERHEAD_SECONDS = 120
 
 
 @pytest.fixture
@@ -144,7 +146,7 @@ def test_a_failed_gh_call_raises_its_kind_instead_of_returning_none(
         stderr = "gh: API rate limit exceeded (HTTP 403)"
 
     monkeypatch.setattr(pins.shutil, "which", lambda _name: "/usr/bin/gh")
-    monkeypatch.setattr(pins.subprocess, "run", lambda *args, **kwargs: Completed)
+    monkeypatch.setattr(pins.subprocess, "run", lambda *_args, **_kwargs: Completed)
     with pytest.raises(UpstreamError) as caught:
         pins.gh_api("repos/x/y/tags")
     assert caught.value.kind == RATE_LIMITED
@@ -161,6 +163,12 @@ def test_the_manifest_guard_timeout_covers_every_pinned_fetch() -> None:
     pinned = len(dict.fromkeys(pinned_sites()))
     # Each pin costs two gh requests at the transport's own timeout: tree, then manifest blob.
     worst_case_seconds = pinned * 2 * pins.GH_API_TIMEOUT_SECONDS
-    assert worst_case_seconds < timeout_minutes * 60, (
-        f"{pinned} pins can spend {worst_case_seconds}s in gh timeouts against a {timeout_minutes}-minute job"
+    budget_seconds = timeout_minutes * 60
+    assert worst_case_seconds + _MANIFEST_JOB_OVERHEAD_SECONDS <= budget_seconds, (
+        f"{pinned} pins x 2 x {pins.GH_API_TIMEOUT_SECONDS}s = {worst_case_seconds}s worst case "
+        f"plus {_MANIFEST_JOB_OVERHEAD_SECONDS}s overhead exceeds the {timeout_minutes}-minute job"
+    )
+    assert timeout_minutes == _MANIFEST_JOB_TIMEOUT_MINUTES, (
+        f"manifest-drift-guard declares {timeout_minutes} minutes; "
+        f"the {_MANIFEST_JOB_TIMEOUT_MINUTES}-minute envelope is the acceptance bound"
     )

@@ -206,11 +206,6 @@ def prune_orphan_snapshots() -> list[str]:
     return snapshots.prune_orphans(ROOT, pinned_snapshot_set())
 
 
-def _gh_value(endpoint: str) -> object | None:
-    """One upstream API response; the gh door lives in scripts.upstream_pins."""
-    return upstream.gh_value(endpoint)
-
-
 def peel_to_commit(dependency: str, version: str) -> str | None:
     """The commit a v<version> tag resolves to; delegated to the upstream door."""
     return upstream.peel_to_commit(dependency, version)

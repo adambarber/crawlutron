@@ -8,8 +8,6 @@ NOT_FOUND = "not-found"
 RATE_LIMITED = "rate-limited"
 UNAVAILABLE = "unavailable"
 
-KINDS = frozenset({NOT_FOUND, RATE_LIMITED, UNAVAILABLE})
-
 
 class UpstreamError(RuntimeError):
     """A fetch that did not answer: a 404, an exhausted quota, or a bad response."""

@@ -162,9 +162,9 @@ def considered_mutants(stats: Mapping[str, object]) -> int:
 
 
 def score(stats: Mapping[str, object]) -> float:
-    """Killed mutants as a percentage of the mutants the selection can see.
+    """Killed mutants over the tested denominator: killed / (total - no_tests - skipped).
 
-    Stricter than mutmut's (killed+timeout)/(total-skipped): uncovered mutants count as misses.
+    Against mutmut's (killed + timeout) / (total - skipped): stricter on timeouts, more lenient on uncovered.
     (Measured 56.34 here vs mutmut's 51.58 on the same stats.)
     """
     considered = considered_mutants(stats)
@@ -205,7 +205,11 @@ def _measured(staging: Path) -> int:
     except Exception as failure:  # any CLI refusal or unreadable stats is a failed probe
         print(f"mutmut stats export failed: {failure}; no score was measured", file=sys.stderr)
         return 1
-    measured = score(stats)
+    try:
+        measured = score(stats)
+    except ValueError as failure:
+        print(f"mutmut stats rejected: {failure}; no score was measured", file=sys.stderr)
+        return 1
     print(_summary(stats, measured))
     return _verdict(measured)
 
