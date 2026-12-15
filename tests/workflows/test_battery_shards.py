@@ -224,7 +224,7 @@ def test_collect_and_run_carry_the_same_marker_under_all(tmp_path: Path) -> None
 
 
 def test_the_door_forwards_a_dist_mode(tmp_path: Path) -> None:
-    """Nightly asks for loadgroup so the docker rows with one xdist_group share a worker."""
+    """A caller's --dist mode reaches the door verbatim; the value is opaque to it."""
     calls = door_calls(tmp_path, dist="loadgroup")
     assert calls
     assert all("--dist" in call and call[call.index("--dist") + 1] == "loadgroup" for call in calls)

@@ -87,8 +87,8 @@ runs:
           .venv/bin/python -m pytest -m "$MARKER" --collect-only -q > "$COLLECT_OUT"
         fi
         set --
-        # A caller that needs xdist_group pinning asks for loadgroup; the command
-        # line wins over pytest.ini's --dist in addopts.
+        # A caller may forward --dist; the command line wins over pytest.ini's
+        # --dist in addopts.
         if [ -n "$DIST" ]; then set -- --dist "$DIST"; fi
         suffix=""
         if [ -n "$SHARD" ]; then

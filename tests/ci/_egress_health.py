@@ -144,8 +144,12 @@ def _classify_ingress(ingress: ProcessResult) -> StackState:
 
 
 def _app_reports_healthy(records: Sequence[Mapping[str, object]]) -> bool:
-    """Whether every service that declares health currently reports healthy."""
-    healths = [record.get("Health") for record in records if record.get("Health") is not None]
+    """Whether every service that declares health currently reports healthy.
+
+    Compose prints ``"Health": ""`` for a service with no healthcheck, which is the absence
+    of a claim rather than an unhealthy one; only a non-empty health string is evidence.
+    """
+    healths = [record.get("Health") for record in records if record.get("Health") not in (None, "")]
     return bool(healths) and all(health == "healthy" for health in healths)
 
 
@@ -203,8 +207,11 @@ def _state_listing(states: Mapping[str, str]) -> str:
 
 
 def with_probe_output(state: StackState, output: str) -> StackState:
-    """The unhealthy state carrying the container's own probe words, not a generic sentence."""
-    return StackState(state.state, output.strip() or "<inspect reported no probe output>")
+    """The same state carrying the container's own probe words beside the evidence it arrived with."""
+    probed = output.strip()
+    if not probed:
+        return StackState(state.state, state.detail or "<inspect reported no probe output>")
+    return StackState(state.state, f"{state.detail}; {probed}" if state.detail else probed)
 
 
 def resolve_timeout(

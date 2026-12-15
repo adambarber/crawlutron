@@ -1,0 +1,90 @@
+"""One egress stack at a time, enforced across processes by the fixture's flock (#2285).
+
+The scheduler marker this replaces was inert on pytest 9 + xdist 3, so the pin is a real
+file lock: a peer process asking for it gets ``None`` while the stack holder has it.
+"""
+
+from __future__ import annotations
+
+import inspect
+import os
+import sys
+from pathlib import Path
+
+from tests._subprocess_helpers import run_cmd
+from tests.chokepoint_paths import REPO_ROOT
+from tests.ci._egress_lock import STACK_LOCK_NAME, git_common_dir, stack_lock_path
+
+_HOLDER = """\
+import sys
+from pathlib import Path
+
+from scripts.battery_lock import acquire_battery_lock
+from tests._subprocess_helpers import run_cmd
+
+lock = Path(sys.argv[1])
+print("held" if acquire_battery_lock(lock, 0) is not None else "none")
+print(run_cmd([sys.executable, sys.argv[2], str(lock)]).stdout.strip())
+"""
+
+_PEER = """\
+import sys
+from pathlib import Path
+
+from scripts.battery_lock import acquire_battery_lock
+
+print(acquire_battery_lock(Path(sys.argv[1]), 0))
+"""
+
+
+def _child_env() -> dict[str, str]:
+    """The environment a child interpreter needs to import this repo's own packages."""
+    return {**os.environ, "PYTHONPATH": f"{REPO_ROOT}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"}
+
+
+def _run_program(program: Path, *arguments: Path) -> list[str]:
+    """Run one program in its own process and read back the lines it printed."""
+    done = run_cmd(
+        [sys.executable, str(program), *(str(argument) for argument in arguments)],
+        cwd=REPO_ROOT,
+        env=_child_env(),
+    )
+    assert done.returncode == 0, done.stderr
+    return [line for line in done.stdout.splitlines() if line.strip()]
+
+
+def test_a_second_process_cannot_take_the_stack_lock(tmp_path: Path) -> None:
+    """Killer mutant: a lock that is a flag rather than a flock reds this row (peer prints an int)."""
+    holder = tmp_path / "holder.py"
+    peer = tmp_path / "peer.py"
+    holder.write_text(_HOLDER, encoding="utf-8")
+    peer.write_text(_PEER, encoding="utf-8")
+    lock = tmp_path / "egress-stack.lock"
+
+    while_held = _run_program(holder, lock, peer)
+    after_release = _run_program(peer, lock)
+
+    assert while_held == ["held", "None"], f"the peer was not refused while the holder held: {while_held}"
+    assert after_release[0].isdigit(), f"the released lock was not acquireable again: {after_release}"
+
+
+def test_the_stack_fixture_cannot_build_before_taking_the_lock() -> None:
+    """Killer mutant: a fixture that builds first reds this row (two stacks, one machine)."""
+    from tests.ci import test_egress_runtime_proof as proof
+
+    source = inspect.getsource(proof.egress_stack)
+    body = source[source.index('"""', source.index('"""') + 3) + 3 :]
+
+    lock_at = body.index("acquire_battery_lock(")
+    build_at = body.index('"build"')
+    assert lock_at < build_at, "docker compose build runs before the fixture holds the stack lock"
+
+
+def test_every_worker_and_worktree_resolves_one_lock_path() -> None:
+    """Killer mutant: a lock under a worker's tmp dir reds this row (one lock per worker)."""
+    path = stack_lock_path()
+
+    assert path.is_absolute()
+    assert path == stack_lock_path()
+    assert path.parent == Path(git_common_dir(["rev-parse", "--path-format=absolute", "--git-common-dir"]))
+    assert path.name == STACK_LOCK_NAME

@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts import battery_lock
 from scripts.walk_primitives import read_file_text
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
@@ -39,9 +40,7 @@ from tests.ci._egress_health import (
     serving_wait,
     with_probe_output,
 )
-
-# One stack per module: `--dist loadgroup` pins this group to one worker.
-_SERIALIZED = pytest.mark.xdist_group(name="egress-topology")
+from tests.ci._egress_lock import STACK_LOCK_WAIT_SECONDS, refuse_held_stack, stack_lock_path
 
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 TEST_COMPOSE_FILE = REPO_ROOT / "docker-compose.test.yml"
@@ -265,34 +264,41 @@ def test_extract_crawl_artifact_parses_observed_plain_text_contract() -> None:
 
 @pytest.fixture(scope="module")
 def egress_stack():
-    """Bring up the egress topology stack with a setup window derived from its healthcheck."""
+    """Bring up the egress topology stack, holding the one stack lock while it is up.
+
+    The lock is the serialization: a scheduler group cannot pin these rows on pytest 9 + xdist 3.
+    """
+    lock_path = stack_lock_path()
     project_name = f"crawlutron-egress-test-{uuid.uuid4().hex[:8]}"
     # Empty host port = Docker auto-allocates; merge env for subprocess PATH
     env = {**os.environ, "COMPOSE_HOST_PORT": ""}
-    setup_seconds = setup_deadline_seconds()
-    out_dir = DIAGNOSTICS_DIR / project_name
-    # Written before the build so the artifact is non-empty on every run: an upload
-    # that may carry nothing cannot refuse a green lie about the stack (#2285).
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "state.txt").write_text("the egress stack: setup started\n", encoding="utf-8")
-    source = _diagnostics_source(project_name)
-
-    # Build images (uses cached base images by default)
-    print("Building egress test images...")
-    build_cmd = ["build", "crawlutron", "egress-proxy", "api-ingress"]
-    build_result = _docker_compose(project_name, build_cmd, capture=False, env=env)
-    assert build_result.returncode == 0, "Failed to build images"
-
-    # Bring up the stack with --pull missing on the up command only: the app images
-    # are local builds, while the pinned origin fixture image may need fetching.
-    print(f"Bringing up egress topology stack (setup window {setup_seconds:.0f}s)...")
-    up_result = _docker_compose(project_name, ["up", "-d", "--pull", "missing"], capture=False, env=env)
-    assert up_result.returncode == 0, "Failed to bring up stack"
-
-    # One derived deadline for the whole stack, so a slow service exhausts it once.
-    setup_deadline = time.monotonic() + setup_seconds
-
+    lock_fd = battery_lock.acquire_battery_lock(lock_path, STACK_LOCK_WAIT_SECONDS)
+    if lock_fd is None:
+        raise refuse_held_stack(lock_path)
     try:
+        setup_seconds = setup_deadline_seconds()
+        out_dir = DIAGNOSTICS_DIR / project_name
+        # Written before the build so the artifact is non-empty on every run: an upload
+        # that may carry nothing cannot refuse a green lie about the stack (#2285).
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "state.txt").write_text("the egress stack: setup started\n", encoding="utf-8")
+        source = _diagnostics_source(project_name)
+
+        # Build images (uses cached base images by default)
+        print("Building egress test images...")
+        build_cmd = ["build", "crawlutron", "egress-proxy", "api-ingress"]
+        build_result = _docker_compose(project_name, build_cmd, capture=False, env=env)
+        assert build_result.returncode == 0, "Failed to build images"
+
+        # Bring up the stack with --pull missing on the up command only: the app images
+        # are local builds, while the pinned origin fixture image may need fetching.
+        print(f"Bringing up egress topology stack (setup window {setup_seconds:.0f}s)...")
+        up_result = _docker_compose(project_name, ["up", "-d", "--pull", "missing"], capture=False, env=env)
+        assert up_result.returncode == 0, "Failed to bring up stack"
+
+        # One derived deadline for the whole stack, so a slow service exhausts it once.
+        setup_deadline = time.monotonic() + setup_seconds
+
         print("Waiting for the ingress to serve the app...")
         state = _wait_for_serving(project_name, setup_deadline)
         # The failure line names the state and carries the evidence; "did not become
@@ -300,7 +306,7 @@ def egress_stack():
         require_verdict(state, out_dir=out_dir, services=_STACK_SERVICES, source=source)
         yield project_name
     finally:
-        # Teardown - always clean up with bounded wait
+        # Teardown - always clean up with bounded wait, and release the stack last
         print("Tearing down egress topology stack...")
         down_result = _docker_compose(
             project_name, ["down", "-v", "--remove-orphans"], capture=False, env=env
@@ -308,6 +314,7 @@ def egress_stack():
         # Don't assert on teardown - best effort cleanup
         if down_result.returncode != 0:
             print(f"Teardown warning: down returned {down_result.returncode}: {down_result.stderr}")
+        os.close(lock_fd)
 
 
 @pytest.fixture(scope="module")
@@ -351,7 +358,6 @@ def crawled_origin(egress_stack) -> CrawlArtifact:
 
 
 @pytest.mark.slow
-@_SERIALIZED
 def test_direct_app_to_origin_fails(egress_stack) -> None:
     """Direct app→origin must fail (no direct network path)."""
     project_name = egress_stack
@@ -365,7 +371,6 @@ def test_direct_app_to_origin_fails(egress_stack) -> None:
 
 
 @pytest.mark.slow
-@_SERIALIZED
 def test_app_via_proxy_to_origin_succeeds(crawled_origin: CrawlArtifact) -> None:
     """App→proxy→origin succeeds using production proxy configuration via crawl API.
     Asserts: isolated origin content reached through the proxy (success marker present).
@@ -383,7 +388,6 @@ def test_app_via_proxy_to_origin_succeeds(crawled_origin: CrawlArtifact) -> None
 
 
 @pytest.mark.slow
-@_SERIALIZED
 def test_logical_host_header_preserved(crawled_origin: CrawlArtifact) -> None:
     """Logical URL/Host identity preserved through proxy via production crawl API.
     Asserts: the origin-observed Host header matches the logical hostname.
@@ -403,7 +407,6 @@ def test_logical_host_header_preserved(crawled_origin: CrawlArtifact) -> None:
 
 
 @pytest.mark.slow
-@_SERIALIZED
 def test_loopback_only_published_port(egress_stack) -> None:
     """Only the ingress relay publishes a loopback host port; the app publishes none."""
     project_name = egress_stack
@@ -419,7 +422,6 @@ def test_loopback_only_published_port(egress_stack) -> None:
 
 
 @pytest.mark.slow
-@_SERIALIZED
 def test_host_loopback_health_via_ingress(egress_stack) -> None:
     """A real host loopback GET reaches the internal app through the relay."""
     host_port = _host_port_for(egress_stack, "api-ingress")
@@ -431,7 +433,6 @@ def test_host_loopback_health_via_ingress(egress_stack) -> None:
 
 
 @pytest.mark.slow
-@_SERIALIZED
 def test_compose_config_parses(egress_stack) -> None:
     """Contract test: the generated Compose argv parses through `config --quiet`."""
     project_name = egress_stack
@@ -443,7 +444,6 @@ def test_compose_config_parses(egress_stack) -> None:
 
 
 @pytest.mark.slow
-@_SERIALIZED
 def test_network_topology(egress_stack) -> None:
     """Verify network topology: app internal only, proxy dual-homed, origin egress only."""
     project_name = egress_stack

@@ -276,12 +276,23 @@ def test_a_timeout_with_no_observation_names_the_probe_not_the_deadline() -> Non
 
 
 def test_the_setup_window_is_derived_from_the_test_topologys_own_healthcheck() -> None:
-    """Killer mutant: reading only the base compose file reds this row (30s interval, 75s window)."""
+    """Killer mutant: reading only the base compose file reds this row (30s interval, 80s window)."""
     timing = healthcheck_timing(merged_compose_document())
     derived = setup_deadline_seconds()
 
     assert derived == timing.start_period_seconds + 2 * timing.interval_seconds + timing.timeout_seconds
+    assert derived == 30.0, f"the test layer's 10s start + 2x5s + 10s is a 30s window, not {derived}"
     assert derived < 60, f"the artifact showed the stack still starting at 60s; derived {derived}"
+
+
+@pytest.mark.parametrize(
+    ("timing", "deadline"),
+    [(HealthTiming(5.0, 10.0, 10.0), 30.0), (HealthTiming(20.0, 10.0, 10.0), 60.0)],
+    ids=["5s-interval", "20s-interval"],
+)
+def test_the_window_formula_matches_its_numbers(timing: HealthTiming, deadline: float) -> None:
+    """Killer mutant: 2 intervals -> 3 in the formula reds the 20s row (80.0, not 60.0)."""
+    assert derive_setup_deadline(timing, ceiling_seconds=100.0) == deadline
 
 
 def test_the_test_layer_is_what_tightens_the_healthcheck() -> None:
@@ -295,7 +306,7 @@ def test_the_test_layer_is_what_tightens_the_healthcheck() -> None:
 
 
 def test_a_healthcheck_the_test_clock_cannot_hold_is_refused_at_derivation() -> None:
-    """Killer mutant: dropping the ceiling check reds this row by returning 135.0."""
+    """Killer mutant: dropping the ceiling check reds this row by returning 145.0."""
     timing = HealthTiming(interval_seconds=60.0, start_period_seconds=15.0, timeout_seconds=10.0)
 
     with pytest.raises(DeadlineDerivationError, match="145s.*exceeds"):
@@ -456,21 +467,3 @@ def test_the_production_wait_names_its_state(
 
     assert state.state is expected, state.report()
     assert said in state.detail
-
-
-def test_every_stack_row_is_pinned_to_one_worker() -> None:
-    """Killer mutant: dropping one ``_SERIALIZED`` reds this row (four stacks, one run)."""
-    import inspect
-
-    from tests.ci import test_egress_runtime_proof as proof
-
-    unpinned = []
-    for name, member in inspect.getmembers(proof, inspect.isfunction):
-        if not name.startswith("test_"):
-            continue
-        taken = inspect.signature(member).parameters
-        if not {"egress_stack", "crawled_origin"} & set(taken):
-            continue
-        if "xdist_group" not in {mark.name for mark in getattr(member, "pytestmark", [])}:
-            unpinned.append(name)
-    assert unpinned == [], f"these rows build their own stack beside the grouped one: {unpinned}"
