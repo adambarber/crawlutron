@@ -104,7 +104,7 @@ def _links(well_known: dict[str, JsonValue]) -> dict[str, str]:
 
 
 def _crawl_path(well_known: dict[str, JsonValue]) -> str:
-    """The advertised POST door whose terminal segment names the crawl operation."""
+    """The advertised /v<digits>/crawl door, with an optional trailing slash."""
     advertised = well_known.get("recommended_endpoints")
     if not isinstance(advertised, list):
         raise ContractMismatch(f"{WELL_KNOWN_LINK} does not advertise recommended_endpoints")
@@ -112,11 +112,25 @@ def _crawl_path(well_known: dict[str, JsonValue]) -> str:
         if not isinstance(entry, str):
             continue
         method, _, path = entry.partition(" ")
-        if method == "POST" and path.rstrip("/").rsplit("/", 1)[-1] == _CRAWL_OPERATION:
-            return _dialable_path(path, what="advertised crawl path")
+        if method != "POST" or path.rstrip("/").rsplit("/", 1)[-1] != _CRAWL_OPERATION:
+            continue
+        candidate = _dialable_path(path, what="advertised crawl path")
+        if _is_admitted_crawl_route(candidate):
+            return candidate
     raise ContractMismatch(
         f"{WELL_KNOWN_LINK} advertises no POST {_CRAWL_OPERATION} endpoint; advertised: {advertised!r}"
     )
+
+
+def _is_admitted_crawl_route(path: str) -> bool:
+    """True only for /v<digits>/crawl with at most one trailing slash."""
+    segments = path[1:].split("/")
+    if segments and segments[-1] == "":
+        segments.pop()
+    if len(segments) != 2:
+        return False
+    version, operation = segments
+    return version.startswith("v") and version[1:].isdigit() and operation == _CRAWL_OPERATION
 
 
 def _dialable_path(path: str, *, what: str) -> str:

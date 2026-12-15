@@ -49,7 +49,8 @@ defaults.
 
 `--extraction` names one method from `CrawlExtractionMethod`, `--changed-since EPOCH`
 and `--baseline-request-id ID` make the request a delta crawl, and `--trace` prints the
-crawl trace after the result.
+crawl trace after the result. `--trace` works on a blocking crawl or with `--wait`; with
+`--async` or `--webhook` alone there is no result to trace, so it is refused with exit `2`.
 
 ## Waiting for a crawl
 
@@ -58,14 +59,14 @@ prints the result when the service answers.
 
 `--async` asks for a `202` acceptance and returns immediately, printing the acceptance
 body. `--wait` asks for async and then polls the result endpoint every
-`--poll-interval` seconds (1.0 by default) until the crawl reaches a terminal state;
-the poll loop has no overall time bound, so a long crawl keeps polling. `--webhook URL`
-delivers the result to a URL instead, implies async, and returns after the `202`
-unless `--wait` is also given.
+`--poll-interval` seconds (1.0 by default, and it must be a finite positive number) until
+the crawl reaches a terminal state; the poll loop has no overall time bound, so a long
+crawl keeps polling. `--webhook URL` delivers the result to a URL instead, implies async,
+and returns after the `202` unless `--wait` is also given; `--webhook` must be non-empty.
 
 The base URL resolves as `--base-url`, then `CRAWLUTRON_BASE_URL`, then
-`http://127.0.0.1:8765`. The key resolves as `--key`, then `CRAWLUTRON_API_KEY`;
-with neither, the request is anonymous.
+`http://127.0.0.1:8765`; a base URL must be an `http` or `https` URL with a host. The key
+resolves as `--key`, then `CRAWLUTRON_API_KEY`; with neither, the request is anonymous.
 
 ## Exit codes
 
@@ -88,11 +89,11 @@ results, so a script can tell the two apart.
 
 ## Refusals and limits
 
-- Nothing is validated locally. A private target, a denied host, a robots refusal, or a
-  bad field is the service's 4xx, echoed verbatim on stderr and reported as exit `2`.
+- No crawl target is validated locally. A private target, a denied host, a robots refusal,
+  or a bad field is the service's 4xx, echoed verbatim on stderr and reported as exit `2`.
   An unreachable service is exit `3`.
 - One service body is capped at 16 MiB while it is buffered, so a hostile payload is
-  refused instead of held in memory.
+  refused as a protocol error (exit `4`) instead of held in memory.
 - The report echo redacts URL spans, so a credential embedded in a URL never reaches the
   terminal.
 - `crawlutron up` needs an explicit `--tag` and a docker binary on `PATH` in docker mode; without

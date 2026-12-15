@@ -23,8 +23,12 @@ from crawlutron_cli.__main__ import (
     EXIT_SUCCESS,
     run_crawl,
 )
-from crawlutron_cli.client import CrawlClient, CrawlClientError, TransportError
-from crawlutron_cli.contract import DEFAULT_CONTRACT, MIN_SUPPORTED_SERVICE_VERSION
+from crawlutron_cli.client import CrawlClient, TransportError
+from crawlutron_cli.contract import (
+    DEFAULT_CONTRACT,
+    MIN_SUPPORTED_SERVICE_VERSION,
+    ContractMismatch,
+)
 from tests._walk_primitives import discovered_files
 from tests.cli._contract_fixture import (
     BASE,
@@ -104,17 +108,8 @@ def test_the_capabilities_door_comes_from_the_advertised_links():
 def test_the_health_door_comes_from_the_advertised_liveness_link():
     """Mutant killed: a hardcoded /health when the service advertises /livez."""
     moved = dict(WELL_KNOWN, links=dict(LINKS, liveness="/livez"))
-    record: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/livez":
-            record.append(request)
-            return httpx.Response(200, json={"status": "ok"})
-        return httpx.Response(404)
-
-    with _client(discovery(handler, well_known=moved), contract=None) as client:
-        assert client.health().status_code == 200
-    assert [request.url.path for request in record] == ["/livez"]
+    with _client(discovery(_crawl_answer, well_known=moved), contract=None) as client:
+        assert client.prove_contract().health_path == "/livez"
 
 
 def test_contract_is_proven_once_per_client():
@@ -357,16 +352,17 @@ def test_a_non_numeric_declared_length_falls_back_to_the_streaming_cap(capsys):
     assert code == EXIT_SUCCESS, stderr
 
 
-def test_a_crawl_body_over_the_cap_is_a_client_error(monkeypatch):
-    """Mutant killed: buffering an oversized service body past the cap at the client door."""
+def test_a_crawl_body_over_the_cap_is_a_protocol_error(monkeypatch, capsys):
+    """Mutant killed: an oversized 2xx crawl body mapped to a transport exit instead of protocol."""
     monkeypatch.setattr(body, "BODY_CAP", 32)
-    http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=b"x" * 64)))
-    client = CrawlClient(base_url=BASE, api_key=None, timeout=5.0, client=http, contract=CONTRACT)
-    try:
-        with pytest.raises(CrawlClientError, match="32-byte cap"):
+    oversized = httpx.MockTransport(lambda _r: httpx.Response(200, content=b"x" * 64))
+    with CrawlClient(
+        base_url=BASE, api_key=None, timeout=5.0, client=httpx.Client(transport=oversized), contract=CONTRACT
+    ) as client:
+        with pytest.raises(ContractMismatch, match="32-byte cap"):
             client.result("r1")
-    finally:
-        client.close()
+        assert run_crawl([URL], client=client) == EXIT_PROTOCOL
+    assert "32-byte cap" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

@@ -99,3 +99,21 @@ def test_an_invalid_url_while_proving_the_contract_is_a_contract_refusal(capsys)
     code, stderr = _served(capsys, _invalid_url)
     assert code == EXIT_PROTOCOL
     assert "service contract mismatch" in stderr
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["POST /evil/crawl", "POST /crawl", "POST /v1/crawl/extra/crawl"],
+)
+def test_a_crawl_endpoint_with_an_unadmitted_prefix_refuses(capsys, endpoint):
+    """Mutant killed: matching the crawl door by its terminal segment alone."""
+    well_known = dict(WELL_KNOWN, recommended_endpoints=[endpoint])
+    assert "no POST crawl endpoint" in _refused(_outcome(capsys, well_known=well_known))
+
+
+@pytest.mark.parametrize("endpoint", ["POST /v1/crawl", "POST /v1/crawl/", "POST /v2/crawl"])
+def test_the_admitted_crawl_endpoint_accepts_an_optional_trailing_slash(capsys, endpoint):
+    """The tightened matcher keeps the advertised versioned door and its slash form."""
+    well_known = dict(WELL_KNOWN, recommended_endpoints=[endpoint])
+    code, stderr = _outcome(capsys, well_known=well_known)
+    assert code == EXIT_SUCCESS, stderr

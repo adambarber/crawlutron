@@ -381,9 +381,10 @@ def test_a_malformed_base_url_is_a_usage_refusal(capsys):
 
 
 def test_a_schemeless_credential_bearing_base_url_is_masked(capsys):
-    """The connection-error line masks userinfo even with no URL span to redact."""
+    """A hostless base URL is a usage refusal whose line masks userinfo."""
     code = run_crawl([DEFAULT_URL, "--base-url", "user:secret@host:bad"])
-    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert "secret" not in stderr, stderr
     assert "[REDACTED]@host:bad" in stderr, stderr
+    assert "http://127.0.0.1:8765" in stderr, stderr

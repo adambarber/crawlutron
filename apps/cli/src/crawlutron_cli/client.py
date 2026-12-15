@@ -78,7 +78,7 @@ class CrawlClient:
         except httpx.InvalidURL as exc:
             raise ContractMismatch(f"service route is not dialable: {exc}") from exc
         except BodyTooLarge as exc:
-            raise CrawlClientError(str(exc)) from exc
+            raise ContractMismatch(str(exc)) from exc
         return ServiceBody(status_code=status, body=content)
 
     def crawl(self, payload: dict[str, object]) -> ServiceBody:
@@ -94,7 +94,3 @@ class CrawlClient:
         """Fetch the strategy trace for ``request_id`` at the advertised door."""
         template = self.prove_contract().trace_template
         return self._get(template.format(request_id=request_id))
-
-    def health(self) -> ServiceBody:
-        """GET the liveness door the service advertises."""
-        return self._get(self.prove_contract().health_path)

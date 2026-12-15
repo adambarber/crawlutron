@@ -33,8 +33,8 @@ def crawl_url(token: str) -> str:
     parsed = urlparse(token if explicit else f"https://{token}")
     if explicit and parsed.scheme.lower() not in _URL_SCHEMES:
         raise _refusal(token, "pass http(s)://host")
-    host = _checked_hostname(parsed, token)
     _refuse_userinfo(parsed, token)
+    host = _checked_hostname(parsed, token)
     _checked_port(parsed, token)
     if not explicit and not _has_host_tld_shape(host):
         raise _refusal(token, "pass http(s)://host or a bare host.tld")
@@ -48,6 +48,17 @@ def looks_like_url(token: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _url_advice(token: str) -> str | None:
+    """The userinfo refusal line with its --key remedy, or None for any other token."""
+    try:
+        crawl_url(token)
+    except ValueError as error:
+        line = str(error)
+        if "--key" in line:
+            return line
+    return None
 
 
 def _refusal(token: str, reason: str) -> ValueError:

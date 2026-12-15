@@ -46,6 +46,17 @@ def _refusing_transport(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("refused", request=request)
 
 
+def _ok_crawl(base_url: str, api_key: str | None) -> tuple[int, list[httpx.Request]]:
+    """Dial one crawl with a recording transport and return its status and requests."""
+    capture: list[httpx.Request] = []
+    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
+    with CrawlClient(
+        base_url=base_url, api_key=api_key, timeout=5.0, client=httpx.Client(transport=transport)
+    ) as client:
+        status = client.crawl({}).status_code
+    return status, capture
+
+
 def test_the_cli_client_normalises_the_base_url_through_the_wire_door(monkeypatch):
     """A trailing slash is wire's to strip: the CLI must call the door, not re-derive the rule."""
     calls: list[str] = []
@@ -56,14 +67,10 @@ def test_the_cli_client_normalises_the_base_url_through_the_wire_door(monkeypatc
         return real(base_url)
 
     monkeypatch.setattr(wire, "normalized_base_url", recording)
-    capture: list[httpx.Request] = []
-    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
-    with CrawlClient(
-        base_url=SERVICE_BASE + "/", api_key=None, timeout=5.0, client=httpx.Client(transport=transport)
-    ) as client:
-        client.health()
+    status, capture = _ok_crawl(SERVICE_BASE + "/", None)
+    assert status == 200
     assert calls == [SERVICE_BASE + "/"]
-    assert str(capture[0].url) == f"{SERVICE_BASE}/health"
+    assert str(capture[0].url) == f"{SERVICE_BASE}/v1/crawl"
 
 
 def test_the_cli_client_sends_the_wire_auth_map(monkeypatch):
@@ -76,24 +83,16 @@ def test_the_cli_client_sends_the_wire_auth_map(monkeypatch):
         return real(api_key)
 
     monkeypatch.setattr(wire, "api_key_headers", recording)
-    capture: list[httpx.Request] = []
-    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
-    with CrawlClient(
-        base_url=SERVICE_BASE, api_key="k3y", timeout=5.0, client=httpx.Client(transport=transport)
-    ) as client:
-        client.health()
+    status, capture = _ok_crawl(SERVICE_BASE, "k3y")
+    assert status == 200
     assert calls == ["k3y"]
     assert capture[0].headers["x-api-key"] == "k3y"
 
 
 def test_the_cli_client_keeps_an_empty_key_unset():
     """An empty key stays anonymous on the CLI edge, as it did before the wire door."""
-    capture: list[httpx.Request] = []
-    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
-    with CrawlClient(
-        base_url=SERVICE_BASE, api_key="", timeout=5.0, client=httpx.Client(transport=transport)
-    ) as client:
-        client.health()
+    status, capture = _ok_crawl(SERVICE_BASE, "")
+    assert status == 200
     assert "x-api-key" not in capture[0].headers
 
 
@@ -120,16 +119,21 @@ def test_the_cli_transport_error_is_the_sdk_transport_error():
         base_url=SERVICE_BASE, api_key=None, timeout=5.0, client=httpx.Client(transport=transport)
     ) as client:
         with pytest.raises(TransportError) as caught:
-            client.health()
+            client.crawl({"url": DEFAULT_URL})
     assert isinstance(caught.value, CrawlutronTransportError)
+
+
+def test_the_client_exposes_no_dead_health_door():
+    """Mutant killed: keeping a liveness method only tests and nothing in the CLI calls."""
+    assert not hasattr(CrawlClient, "health")
 
 
 @pytest.mark.parametrize(
     ("method", "arguments"),
-    [("crawl", ({"url": DEFAULT_URL},)), ("result", ("r1",)), ("trace", ("r1",)), ("health", ())],
+    [("crawl", ({"url": DEFAULT_URL},)), ("result", ("r1",)), ("trace", ("r1",))],
 )
 def test_every_cli_method_maps_a_transport_refusal(method, arguments):
-    """Each of the four doors maps httpx's refusal onto the one SDK error type."""
+    """Each of the three live doors maps httpx's refusal onto the one SDK error type."""
     transport = httpx.MockTransport(_refusing_transport)
     with CrawlClient(
         base_url=SERVICE_BASE, api_key=None, timeout=5.0, client=httpx.Client(transport=transport)

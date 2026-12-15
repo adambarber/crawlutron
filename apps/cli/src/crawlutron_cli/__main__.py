@@ -11,8 +11,6 @@ import json
 import sys
 import time
 
-import httpx
-
 from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.console import SafeArgumentParser, masked_text, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
@@ -22,8 +20,9 @@ from crawlutron.service.error_rendering import mask_urls_for_display, redact_url
 from .body import ServiceBody
 from .client import CrawlClient, CrawlClientError
 from .contract import ContractMismatch
-from .dispatch import crawl_url, looks_like_url, usage_error
+from .dispatch import _url_advice, crawl_url, looks_like_url, usage_error
 from .output import _BufferlessSinkError, write_bytes
+from .preflight import async_door_payload, base_url_refusal, flag_refusal, unusable_accepted_report
 
 __all__ = ["main"]
 
@@ -335,13 +334,28 @@ def _render_200(response: ServiceBody, args: argparse.Namespace) -> tuple[int, o
     return _exit_code_from_body(data, args.exit_on), data
 
 
+def _trace_after_result(client: CrawlClient, request_id: str) -> int | None:
+    """Print the trace for a completed result; return a refusal code or None."""
+    trace_response = client.trace(request_id)
+    if trace_response.status_code == 200:
+        write_bytes(sys.stdout, b"\n")
+        write_bytes(sys.stdout, trace_response.body)
+        return None
+    return _handle_status(trace_response.status_code, trace_response)
+
+
 def _wait_and_print(client: CrawlClient, request_id: str, args: argparse.Namespace) -> int:
     """Poll the advertised retrieval door until terminal, then render and exit."""
     while True:
         response = client.result(request_id)
         rendered = _render_200(response, args)
         if rendered is not None:
-            return rendered[0]
+            exit_code, data = rendered
+            if args.trace:
+                refusal = _trace_after_result(client, _request_id(data) or request_id)
+                if refusal is not None:
+                    return refusal
+            return exit_code
         if response.status_code == 202:
             time.sleep(args.poll_interval)
             continue
@@ -356,12 +370,9 @@ def _handle_sync(client: CrawlClient, response: ServiceBody, args: argparse.Name
     if args.trace:
         request_id = _request_id(data)
         if request_id:
-            trace_response = client.trace(request_id)
-            if trace_response.status_code == 200:
-                write_bytes(sys.stdout, b"\n")
-                write_bytes(sys.stdout, trace_response.body)
-            else:
-                return _handle_status(trace_response.status_code, trace_response)
+            refusal = _trace_after_result(client, request_id)
+            if refusal is not None:
+                return refusal
     return exit_code
 
 
@@ -376,12 +387,15 @@ def run_crawl(
         return parsed
     args = parsed
 
+    refusal = flag_refusal(args)
+    if refusal is not None:
+        _report(f"crawlutron: {refusal}".encode("utf-8", errors="backslashreplace"))
+        return EXIT_USAGE
     api_key = resolve_api_key(args.key)
     base_url = resolve_base_url(DEFAULT_BASE_URL, args.base_url)
-    try:
-        httpx.URL(base_url)
-    except httpx.InvalidURL as exc:
-        _report(_error_message(f"invalid base URL {base_url!r}: {exc}"))
+    base_refusal = base_url_refusal(base_url)
+    if base_refusal is not None:
+        _report(_error_message(base_refusal))
         return EXIT_USAGE
     payload = _build_payload(args)
 
@@ -390,21 +404,19 @@ def run_crawl(
         if client is None:
             owned = CrawlClient(base_url=base_url, api_key=api_key, timeout=_DEFAULT_HTTP_TIMEOUT)
             client = owned
-        async_door = args.wait or args.async_mode or bool(args.webhook)
-        if async_door:
-            payload = dict(payload)
-            payload["async_mode"] = True
+        payload = async_door_payload(args, payload)
         response = client.crawl(payload)
-        if async_door and response.status_code == 202:
+        if args.wait and response.status_code == 202:
             body = response.body
             write_bytes(sys.stdout, body)
-            if not args.wait:
-                return EXIT_SUCCESS
             request_id = _request_id(_parsed_body(body))
             if request_id is None:
-                sys.stderr.write(body.decode("utf-8", errors="replace") + "\n")
+                _report(unusable_accepted_report(body))
                 return EXIT_PROTOCOL
             return _wait_and_print(client, request_id, args)
+        if (args.async_mode or args.webhook) and response.status_code == 202:
+            write_bytes(sys.stdout, response.body)
+            return EXIT_SUCCESS
         return _handle_sync(client, response, args)
     except _BufferlessSinkError:
         return _report_bufferless_sink()
@@ -459,6 +471,10 @@ def main(argv: list[str] | None = None) -> int:
         # Flags belong to the crawl parser (--help, --exit-on, ...); a bare
         # token that parses as a URL is the documented convenience form.
         return run_crawl(argv)
+    advice = _url_advice(head)
+    if advice is not None:
+        _report(f"crawlutron: {advice}".encode())
+        return EXIT_USAGE
     _report(usage_error(head).encode("utf-8"))
     return EXIT_USAGE
 

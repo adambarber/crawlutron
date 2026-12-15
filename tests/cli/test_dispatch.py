@@ -134,6 +134,23 @@ def test_uppercase_token_is_neither_subcommand_nor_url(monkeypatch, capsys):
     assert requests == []
 
 
+def test_top_level_userinfo_url_names_the_key_remedy_without_a_credential(capsys):
+    """Mutant killed: masking a userinfo refusal as an unknown command with no remedy."""
+    assert main(["https://user:s3cret@example.com"]) == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "URLs carrying userinfo are refused; pass credentials with --key" in stderr, stderr
+    assert "unknown command" not in stderr, stderr
+    assert "s3cret" not in stderr, stderr
+
+
+def test_a_non_url_token_at_top_level_still_names_unknown_command(capsys):
+    """The userinfo remedy does not turn a plain non-URL token into a URL refusal."""
+    assert main(["notaurl"]) == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "unknown command 'notaurl'" in stderr, stderr
+    assert "--key" not in stderr, stderr
+
+
 def test_other_schemes_are_not_crawl_urls(monkeypatch, capsys):
     """ftp:/ file:/ javascript:/ tokens are not bare crawl URLs."""
     code, _stderr, requests = _refused(["ftp://example.com/file"], monkeypatch, capsys)

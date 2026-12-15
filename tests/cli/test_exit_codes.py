@@ -353,10 +353,11 @@ def test_wait_refuses_an_unusable_accepted_body(raw_body, capsys):
     assert raw_body.decode() in capsys.readouterr().err
 
 
-def test_wait_polls_a_usable_accepted_body_and_returns_the_result():
+def test_wait_polls_a_usable_accepted_body_and_returns_the_result(monkeypatch):
     """A 202 carrying a request_id still polls through to the completed 200."""
+    monkeypatch.setattr("crawlutron_cli.__main__.time.sleep", lambda _seconds: None)
     accepted = json.dumps({"request_id": "r9"}).encode()
-    code = _run([DEFAULT_URL, "--wait", "--poll-interval", "0"], _accepted_then_polled(accepted))
+    code = _run([DEFAULT_URL, "--wait", "--poll-interval", "0.5"], _accepted_then_polled(accepted))
     assert code == EXIT_SUCCESS
 
 
