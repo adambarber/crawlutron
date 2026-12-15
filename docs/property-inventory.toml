@@ -1,0 +1,1071 @@
+[[block]]
+kind = "prose"
+text = '''
+# Safety property inventory'''
+
+[[block]]
+kind = "prose"
+text = '''
+**Generated.** Every table below is rendered from `docs/property-inventory.toml`, and every path a row cites is resolved against the live tree before this page is published. Re-render with `.venv/bin/python -m scripts.site.property_inventory --render`; edit the model, not this page.'''
+
+[[block]]
+kind = "prose"
+text = '''
+**Purpose.** This codebase kept rediscovering the same defect *classes* because
+gates were written after incidents. This file inverts that: every safety
+property the service has is named here, with its owner, the seam its
+enforcement lives at, and the gate that fails when it is violated. A property
+with no gate is not an oversight waiting to be discovered — it is the next
+incident, already knowable.'''
+
+[[block]]
+kind = "prose"
+text = '''
+**How to use it.** The remaining work waves do not ask "what broke this time?"
+They ask "which entry on the priority list does this wave close?" New code that
+implements a policy must name the property it belongs to; a module that
+implements a property without inheriting its gate is a review finding by
+construction. When a property's status below is wrong, fixing the inventory is
+part of fixing the code — a gate that is weaker than its claim makes the claim
+worthless.'''
+
+[[block]]
+kind = "prose"
+text = '''
+**Status vocabulary.**'''
+
+[[block]]
+kind = "prose"
+text = '''
+- `GATED` — a gate exists and covers the property's whole surface.
+- `PARTIAL` — a gate exists but covers only part of the surface; the uncovered
+  part is named.
+- `UNGATED` — no gate. The property is enforced only by reviewer attention.'''
+
+[[block]]
+kind = "prose"
+text = '''
+**Seam vocabulary** (strongest first). A gate at a *runtime construction* seam
+cannot be bypassed by a caller at all; a *signature/type* gate fails to
+type-check when omitted; an *AST route* gate fails CI when a known route is
+violated; a *config* gate is a bound or a pinned value. The recurring failure in
+this codebase is a property owned at a construction seam but policed by an AST
+route gate, which is why the same defect keeps reappearing at a new call site.'''
+
+[[block]]
+kind = "prose"
+text = '''
+---'''
+
+[[block]]
+kind = "prose"
+text = '''
+## A. Network boundary and page identity'''
+
+[[block]]
+kind = "table"
+
+[[block.property]]
+
+id = "A1"
+
+rule = "Canonical page identity is computed by one function, and every frontier key, visited entry, cache key and fetch target derives from it — never from a raw submitted string"
+
+owner = "`packages/safe-url/src/safe_url/normalized_url.py:NormalizedUrl` (constructor; `.raw` is the durable identity), storage-read admission in `packages/core/src/crawlutron/storage/job_store.py`"
+
+seam = "runtime construction"
+
+gate = "`test_page_identity_fallback_is_not_written_out_at_call_sites` (AST, tree-wide, with a bite proof) + the owner's contract test; `test_batch_dedup_keys_on_admitted_identity` (AST, tree-wide); job-store normalization tests"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "A2"
+
+rule = "The public-address verdict (private / loopback / link-local / reserved / CGNAT / NAT64 / ULA / multicast) has exactly one implementation"
+
+owner = "`packages/safe-url/src/safe_url/address_class.py:classify`"
+
+seam = "runtime construction"
+
+gate = "property registry `public-target` + reserved-range corpus test + classification table + bite proof"
+
+status = "`GATED`, weak seam (see W1)"
+
+
+
+[[block.property]]
+
+id = "A3"
+
+rule = "The host allow/deny policy cannot be omitted by any path that normalizes or admits a URL"
+
+owner = "`packages/core/src/crawlutron/safety/validation.py:_host_policy_reason`"
+
+seam = "**signature (required argument)** + runtime refusal"
+
+gate = "`tests/transport/test_ssrf.py::TestFrontierIdentityRefusesRejectedTargets` — asserts every entry shape yields no identity on refusal, for both refusal reasons, and that a public target still gets one"
+
+status = "`GATED` — corrected 2026-09-30. The admission decision itself was already fail-closed: `_candidate_stream:131` and `normalize_sitemap_candidates:415` both drop on `None`. The earlier note claiming a denied target was \"persisted, scheduled and reported as accepted (202)\" overstated it — that path never reached the accept branch. What was real: `_frontier_identity:114` returned `identity or raw_url`, so a refused target still got a string back. Its only production caller uses it to build a dedupe reservation set, so the consequence was an inert reservation rather than an SSRF — but it made a refusal indistinguishable from an acceptance, which is the defect the property forbids. Fixed; the raw string is no longer returned"
+
+
+
+[[block.property]]
+
+id = "A3b"
+
+rule = "**Every** URL entry point applies the private-target refusal, not only the fetch path"
+
+owner = "`packages/core/src/crawlutron/safety/validation.py` (`admit_or_none`, `filter_js_endpoints`)"
+
+seam = "signature"
+
+gate = "`tests/transport/test_ssrf.py::TestFrontierIdentityRefusesRejectedTargets` for the admission seam; **no gate yet for the egress doors**"
+
+status = "`PARTIAL` — corrected 2026-09-30. The earlier claim, that these \"pass private URLs even with an allow-list configured\", is **refuted**: measured 0 of 6 private targets surviving `public_url_or_none` under `allowed_hosts=(\"example.com\",)`, and `filter_js_endpoints` dropped all 6. The chain `public_url_or_none` -> `safe_public_url_or_none` -> `normalize_public_http_url:180` applies the refusal, and the `packages/safe-url/src/safe_url/address_class.py` extraction (881bdc7) is what closed it. Bare hostnames (`metadata.google.internal`) deliberately pass `public_url_or_none` — a name cannot be classified without DNS, and that refusal belongs to the pin layer (A4, gated). What remains true is that the egress doors are correct **by discipline only**: no gate would notice a new door added without the refusal"
+
+
+
+[[block.property]]
+
+id = "A3c"
+
+rule = "A URL the service DISCLOSES has been through the same policy as a URL it FETCHES"
+
+owner = "frame / form-action / feed extraction"
+
+seam = "signature"
+
+gate = "none — these accept `host_policy` and never use it, and the values reach the wire"
+
+status = "`UNGATED` — frames, form actions and feed URLs were emitted unvalidated, including private targets"
+
+
+
+[[block.property]]
+
+id = "A4"
+
+rule = "`resolve_and_pin_host` always pins the resolved address: fresh resolve on every call, fails closed on every OS resolver fault and on any non-public or mixed public/private answer, returns the exact IP the connection must dial — an unpinned plain-HTTP request is unrepresentable (no pin switch to leave off); refusal is an ordinary `ValueError`"
+
+owner = "`packages/core/src/crawlutron/transport/pinned_dns.py:187 resolve_and_pin_host`"
+
+seam = "runtime construction"
+
+gate = "`tests/transport/test_ssrf.py` (pinning contract: fresh resolve, fail-closed on resolver fault, private/mixed refusal, first-public-IP pin, local-dev escape hatch) + `tests/transport/test_pinned_transport.py` (tombstone: asserts `build_pinned_request` is absent)"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "A5"
+
+rule = "Robots rules are fetched, parsed, cached and served by one owner, with one cache, one TTL policy, one failure semantic and per-origin single-flight"
+
+owner = "`packages/core/src/crawlutron/transport/robots.py:load_robots_rules`"
+
+seam = "runtime construction"
+
+gate = "property registry `robots-policy` + consolidation tests"
+
+status = "`GATED`, weak seam (see W1)"
+
+
+
+[[block.property]]
+
+id = "A6"
+
+rule = "A domain's politeness floor may only be installed through the scheduler setter, which clamps it to the service ceiling"
+
+owner = "`packages/core/src/crawlutron/transport/scheduler.py:set_domain_min_delay`"
+
+seam = "runtime construction"
+
+gate = "`test_domain_politeness_floor_is_committed_only_via_the_setter` (AST)"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "A7"
+
+rule = "Every redirect hop re-validates through the value's own `resolve` rather than composing a new target; a refused hop raises instead of being read as the page"
+
+owner = "`packages/core/src/crawlutron/transport/pinned_transport.py:redirect_target`"
+
+seam = "runtime construction"
+
+gate = "`tests/transport/test_redirect_target.py` (per-hop decisions, origin-boundary header scrub) + `tests/transport/test_http_redirect_ssrf.py` (unsafe hop refused before any second request)"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "A8"
+
+rule = "Caller credentials never cross a host boundary, and the six header names that would defeat SSRF or spoof a client address are refused at validation"
+
+owner = "`packages/core/src/crawlutron/admission/credentials.py`, `packages/core/src/crawlutron/models/crawl_policy.py` policy validator"
+
+seam = "runtime construction"
+
+gate = "policy-validator tests; hop scrub"
+
+status = "`GATED`"
+
+
+
+[[block]]
+kind = "prose"
+text = '''
+## B. Bounds and bounded computation'''
+
+[[block]]
+kind = "table"
+
+[[block.property]]
+
+id = "B1"
+
+rule = "Attacker-influenced regex is compiled and executed through the bounded primitive with a native timeout, never through bare `re`"
+
+owner = "`packages/core/src/crawlutron/safety/safe_regex.py`"
+
+seam = "runtime construction"
+
+gate = "dynamic-pattern + direct-import + bare-compile AST detectors; timing-contract tests"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "B2"
+
+rule = "Robots wildcard matching is linear-time in the input, not backtracking"
+
+owner = "`packages/core/src/crawlutron/transport/robots_parse.py` (line scanner)"
+
+seam = "implementation"
+
+gate = "timing-contract tests"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "B3"
+
+rule = "Decompression is bounded **and fails closed**: no branch may expand the body before the cap is checked"
+
+owner = "`packages/core/src/crawlutron/transport/decompression.py`"
+
+seam = "runtime construction"
+
+gate = "AST requires a cap at every call site; behavioral bomb tests"
+
+status = "`PARTIAL` — the no-streaming-API fallback expands before rejecting"
+
+
+
+[[block.property]]
+
+id = "B4"
+
+rule = "Response bodies are read only through the bounded reader; no bare `.read()` / `.content` on an unbounded path"
+
+owner = "`packages/core/src/crawlutron/safety/bounded_io.py`"
+
+seam = "AST route"
+
+gate = "bare-body-read detector"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "B5"
+
+rule = "Caller policy bounds (page count, depth, rps, content length, volume) are **rejected** when out of range, never silently clamped into a different contract"
+
+owner = "`packages/core/src/crawlutron/models/crawl_policy.py` + `packages/core/src/crawlutron/admission/payload_helpers.py:payload_policy`"
+
+seam = "runtime construction"
+
+gate = "validation tests for each field"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "B6"
+
+rule = "Sitemap `lastmod` cannot place a seed in the future beyond the configured skew — future-dated freshness always re-fetches"
+
+owner = "`packages/core/src/crawlutron/orchestration/engine.py:parse_lastmod`"
+
+seam = "runtime construction"
+
+gate = "sitemap tests"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "B7"
+
+rule = "Browser screenshot output is bounded in both count and bytes"
+
+owner = "`packages/core/src/crawlutron/transport/browser.py`"
+
+seam = "—"
+
+gate = "none"
+
+status = "`UNGATED`"
+
+
+
+[[block.property]]
+
+id = "B8"
+
+rule = "A browser action chain has a total budget and a rejected action count, not only a per-action ceiling"
+
+owner = "`packages/core/src/crawlutron/transport/browser_driver.py:BrowserDriver.run_action_chain`"
+
+seam = "runtime construction"
+
+gate = "`test_the_action_chain_is_always_invoked_with_a_budget` (AST, tree-wide) + paired bites; budget-exhaustion behavior test"
+
+status = "`PARTIAL` — the total budget is gated now and its exhaustion is logged with the URL; the rejected-action COUNT is still not produced (each swallowed failure is logged on its own, so 50 failed actions leave 50 lines and no tally)"
+
+
+
+[[block.property]]
+
+id = "B9"
+
+rule = "Profile knobs have ceilings, not floors only"
+
+owner = "browser profile parsers"
+
+seam = "—"
+
+gate = "floor-only today"
+
+status = "`PARTIAL`"
+
+
+
+[[block.property]]
+
+id = "B10"
+
+rule = "A durable job's results do not grow one SQLite row without bound"
+
+owner = "`packages/core/src/crawlutron/storage/job_store.py`"
+
+seam = "—"
+
+gate = "none (known unsolved; the growth route is a separate results store)"
+
+status = "`UNGATED`"
+
+
+
+[[block]]
+kind = "prose"
+text = '''
+## C. Result and wire contract'''
+
+[[block]]
+kind = "table"
+
+[[block.property]]
+
+id = "C1"
+
+rule = "Every result's `classification`, `strategy`, `error` and `status` is a member of its declared type at the moment of construction"
+
+owner = "`packages/core/src/crawlutron/models/literal_checked.py:check_literal_fields`"
+
+seam = "**runtime construction**"
+
+gate = "inherited `__post_init__` from `packages/core/src/crawlutron/models/literal_checked.py:LiteralChecked` — every taxonomy dataclass inherits it, so a result dataclass added tomorrow is checked on arrival rather than by remembering to add a trampoline + membership-gate AST detector + taxonomy drift tests"
+
+status = "`GATED` — the strongest gate in the repo"
+
+
+
+[[block.property]]
+
+id = "C1b"
+
+rule = "A validated input is resolved exactly once and the resolved value is what everything downstream sees"
+
+owner = "`packages/core/src/crawlutron/transport/request_profile.py`"
+
+seam = "runtime construction"
+
+gate = "none — a stateful Mapping is iterated twice (snapshot for diagnostics, re-validated for headers), so headers and diagnostics can disagree"
+
+status = "`UNGATED`"
+
+
+
+[[block.property]]
+
+id = "C2"
+
+rule = "Terminal and failure result shapes are built by the shared builders, never restated per path"
+
+owner = "`packages/core/src/crawlutron/transport/results.py`"
+
+seam = "runtime construction"
+
+gate = "construction-site AST detectors (primitive set is hand-maintained)"
+
+status = "`GATED`, registry of primitives is hand-maintained"
+
+
+
+[[block.property]]
+
+id = "C3"
+
+rule = "A terminal result's status agrees with the status its classification maps to"
+
+owner = "`packages/core/src/crawlutron/transport/results.py`"
+
+seam = "runtime construction"
+
+gate = "completeness test pinning every enum member"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "C4"
+
+rule = "`None` strategy means \"no strategy was attempted\" — no path invents a strategy label"
+
+owner = "`packages/core/src/crawlutron/transport/results.py`"
+
+seam = "runtime construction"
+
+gate = "strategy-value detector + construction gate"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "C5"
+
+rule = "The unified crawl response is constructed only by the response shaper"
+
+owner = "`packages/core/src/crawlutron/service/response_shaping.py`"
+
+seam = "runtime construction"
+
+gate = "AST construction detector"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "C6"
+
+rule = "Wire-visible payloads are model-derived: a field that is not on the response model cannot reach the wire, and MCP input schemas are derived from the same models the handlers use"
+
+owner = "`packages/core/src/crawlutron/discovery/*`, `packages/mcp/src/crawlutron_mcp/registry.py`"
+
+seam = "config"
+
+gate = "endpoint-level contract tests"
+
+status = "`GATED` — MCP **input** schemas derive from `ToolSpec.request_model` (AST rule `every-mcp-tool-declares-the-model-that-validates-its-arguments`)"
+
+
+
+[[block.property]]
+
+id = "C7"
+
+rule = "Diagnostics report what actually happened: a check that was skipped, served from cache, or never performed is distinguishable from one that was evaluated"
+
+owner = "`packages/core/src/crawlutron/transport/fetch_policy.py:discovery_diagnostics`, engine call sites"
+
+seam = "runtime construction"
+
+gate = "metadata tests"
+
+status = "`PARTIAL` — a second call site defaulted the flag and claimed an evaluation (being fixed)"
+
+
+
+[[block]]
+kind = "prose"
+text = '''
+## D. Durable state and the control plane'''
+
+[[block]]
+kind = "table"
+
+[[block.property]]
+
+id = "D1"
+
+rule = "Job status changes only through a compare-and-set transition; a data-plane save never writes status"
+
+owner = "`packages/core/src/crawlutron/storage/job_store.py:set_status`"
+
+seam = "runtime construction"
+
+gate = "control-plane mutation AST detector + store tests"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "D2"
+
+rule = "Schema changes only through the migration ledger, and a migrated database matches the declared schema"
+
+owner = "`packages/core/src/crawlutron/storage/migrations/`"
+
+seam = "AST route + runtime"
+
+gate = "DDL confinement detector + fresh/legacy/drift tests"
+
+status = "`PARTIAL` — the drift helper has NO production caller: `migrate_store` returns early when nothing is pending and never verifies, so an out-of-band change is accepted at startup and fails later at query time. The tests proved the helper, not the seam"
+
+
+
+[[block.property]]
+
+id = "D3"
+
+rule = "SQLite durability configuration is set in one place"
+
+owner = "`packages/core/src/crawlutron/storage/sqlite_store.py:connect_store`"
+
+seam = "config"
+
+gate = "`test_store_pragma_chokepoint`"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "D4"
+
+rule = "Persisted collections hold canonical identity, and a legacy row is normalized once at the storage boundary"
+
+owner = "`packages/core/src/crawlutron/storage/job_store.py:from_json`"
+
+seam = "runtime construction"
+
+gate = "store tests incl. legacy row shape"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "D5"
+
+rule = "Job and result persistence never blocks the event loop: the store owns the offload, so no async frame can reach a blocking store call at all"
+
+owner = "`packages/core/src/crawlutron/storage/job_store.py`, `packages/core/src/crawlutron/storage/result_store.py` (every public method has an `a`-twin)"
+
+seam = "runtime construction"
+
+gate = "`test_no_sync_store_method_is_called_from_an_async_frame` (AST, tree-wide) + paired bites; four loop-guard tests that drive real store operations on a loop and fail if one runs on it"
+
+status = "`GATED` — was per-call-site `to_thread` wrappers, which is the shape the next method added without one; the gate is now the seam"
+
+
+
+[[block.property]]
+
+id = "D6"
+
+rule = "A job's frontier is never mutated outside the admission chokepoint"
+
+owner = "`packages/core/src/crawlutron/admission/admission.py`"
+
+seam = "AST route"
+
+gate = "frontier-growth detector"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "D7"
+
+rule = "Recursive admission has exactly one owner for identity, filters, robots, delay and the cap predicate"
+
+owner = "`packages/core/src/crawlutron/admission/admission.py`"
+
+seam = "runtime construction"
+
+gate = "payload-confinement + filter re-inline detectors"
+
+status = "`GATED` — new this cycle"
+
+
+
+[[block.property]]
+
+id = "D8"
+
+rule = "A result-callback failure is never reported as a work failure, and a raising sink is always logged"
+
+owner = "`packages/core/src/crawlutron/transport/scheduler.py:DomainScheduler.run` (the `deliver` closure)"
+
+seam = "runtime construction"
+
+gate = "delivery-is-outside-the-worker-try drift test (AST, tree-wide) + paired bites; a behavior test driving a raising sink"
+
+status = "`GATED` — new this cycle"
+
+
+
+[[block]]
+kind = "prose"
+text = '''
+## E. Resources, concurrency and the event loop'''
+
+[[block]]
+kind = "table"
+
+[[block.property]]
+
+id = "E1"
+
+rule = "Blocking I/O never runs on the event loop"
+
+owner = "the store family owns it (D5); other callers"
+
+seam = "AST route + spy"
+
+gate = "await-inside-lock detector; `test_no_sync_store_method_is_called_from_an_async_frame`"
+
+status = "`PARTIAL` — the two SQLite stores are now gated at the seam rather than per call site, but the property is wider than that family and the remaining blocking calls (decompress, file writes) are not swept tree-wide"
+
+
+
+[[block.property]]
+
+id = "E2"
+
+rule = "No lock is held across blocking disk I/O"
+
+owner = "`packages/core/src/crawlutron/transport/content_cache.py`"
+
+seam = "runtime construction"
+
+gate = "AST detector + race tests"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "E3"
+
+rule = "Loop-bound primitives are rebound when the loop changes"
+
+owner = "`packages/core/src/crawlutron/transport/http_client_pool.py:_LoopBoundPooledClient`, async runner semaphore"
+
+seam = "runtime construction"
+
+gate = "loop-bound detector"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "E4"
+
+rule = "Remote politeness directives cannot install an unbounded sleep"
+
+owner = "`packages/core/src/crawlutron/transport/scheduler.py`"
+
+seam = "runtime construction"
+
+gate = "clamp tests"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "E5"
+
+rule = "Work submitted to a closing loop cannot raise into a completed task"
+
+owner = "`packages/core/src/crawlutron/transport/http_client_pool.py` close helpers"
+
+seam = "runtime construction"
+
+gate = "deterministic close-race tests"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "E6"
+
+rule = "A worker handed to the pipeline is a coroutine function or a plain function returning a result — never a plain function returning a coroutine"
+
+owner = "`packages/core/src/crawlutron/runtime/worker_dispatch.py:call_worker`"
+
+seam = "runtime construction"
+
+gate = "the seam raises `TypeError` naming the worker; `test_a_sync_worker_returning_a_coroutine_is_named_at_the_seam`"
+
+status = "`GATED` — new this cycle; before it, the mistake surfaced ~100 lines downstream as a browser `network_error`"
+
+
+
+[[block.property]]
+
+id = "E7"
+
+rule = "A pooled browser slot is held for one deadline, not one per action"
+
+owner = "`packages/core/src/crawlutron/transport/browser_driver.py:BrowserDriver.run_action_chain`"
+
+seam = "runtime construction"
+
+gate = "`test_the_action_chain_is_always_invoked_with_a_budget` (AST, tree-wide) + paired bites; budget-exhaustion behavior test"
+
+status = "`GATED` — new this cycle; the deadline is an optional argument so a test can drive the raw executor, and the sweep is what keeps production honest"
+
+
+
+[[block]]
+kind = "prose"
+text = '''
+## F. Configuration ownership'''
+
+[[block]]
+kind = "table"
+
+[[block.property]]
+
+id = "F1"
+
+rule = "An environment boolean has one spelling policy, in either polarity, wherever it is read"
+
+owner = "`packages/core/src/crawlutron/config/env.py:parse_bool_value`"
+
+seam = "runtime construction"
+
+gate = "property registry `bool-env` + decision-path tests"
+
+status = "`GATED` — `CRAWLUTRON_LOOP_LAG_PROBE` and every other env boolean now resolve through the shared reader (`packages/core/src/crawlutron/config/env.py`); no `== \"1\"` readers remain in production code"
+
+
+
+[[block.property]]
+
+id = "F2"
+
+rule = "Every documented `CRAWLUTRON_*` knob has a real production consumer, and each field's env name is its conventional `CRAWLUTRON_<FIELD>` (no alias table)"
+
+owner = "`packages/core/src/crawlutron/config/settings.py`"
+
+seam = "runtime construction"
+
+gate = "documented-knob detector + `test_settings_fail_loud.py` source-form refusal"
+
+status = "`GATED` — the alias table is deleted; one name per field, and a second spelling is an unknown key"
+
+
+
+[[block.property]]
+
+id = "F3"
+
+rule = "Two documented knobs cannot silently collapse onto one settings field"
+
+owner = "`packages/core/src/crawlutron/config/settings.py:CrawlerSettings.from_mapping`"
+
+seam = "runtime construction"
+
+gate = "conventional-name derivation in the readers + `test_field_typed_spelling_refused`"
+
+status = "`GATED` — with no alias table two fields cannot share a name; collapse is impossible by construction"
+
+
+
+[[block.property]]
+
+id = "F4"
+
+rule = "Numeric settings are read through never-raise readers that warn and fall back; there is one int face and one float face"
+
+owner = "`packages/core/src/crawlutron/safety/validation.py:_mapping_number`"
+
+seam = "runtime construction"
+
+gate = "differential tests over bounds, garbage, non-finite"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "F5"
+
+rule = "The process bind port is owned by the process invocation, not duplicated into application settings"
+
+owner = "`apps/service/src/crawlutron_service/runtime.py:SERVICE_PORT` (the app resolves the bind; compose names it)"
+
+seam = "config"
+
+gate = "documented-knob detector (field removed)"
+
+status = "`GATED`"
+
+
+
+[[block.property]]
+
+id = "F6"
+
+rule = "A settings default that DEPENDS on the machine is derived when the settings are constructed, never evaluated once at import"
+
+owner = "`packages/core/src/crawlutron/config/settings.py` (the two httpx pool fields)"
+
+seam = "runtime construction"
+
+gate = "`test_the_pool_default_is_derived_per_construction_not_frozen_at_import` — patches the memory read and asserts a freshly built instance follows it"
+
+status = "`GATED` — new this cycle; a call in the class body froze the cgroup read (and its 4 GiB failure fallback) for the process lifetime, and nothing in the config could explain the resulting number"
+
+
+
+[[block]]
+kind = "prose"
+text = '''
+## G. Process level'''
+
+[[block]]
+kind = "table"
+
+[[block.property]]
+
+id = "G1"
+
+rule = "The service sends no telemetry, and no dependency may introduce one"
+
+owner = "dependency configuration"
+
+seam = "config"
+
+gate = "`docs/references/crawlutron-telemetry.md` documents the posture; no mechanical gate"
+
+status = "`PARTIAL` — documentation, not enforcement"
+
+
+
+[[block.property]]
+
+id = "G2"
+
+rule = "Custom safety predicates have exactly one owner and one exit path; a standard linter must not reimplement them"
+
+owner = "`tests/invariants/`"
+
+seam = "config"
+
+gate = "architecture convention; registry integrity for properties"
+
+status = "`PARTIAL` — not mechanically enforced"
+
+
+
+[[block.property]]
+
+id = "G3"
+
+rule = "No inline suppression of the style gate"
+
+owner = "ruff config"
+
+seam = "config"
+
+gate = "`RUF100` is selected, so a `# noqa` that suppresses nothing is a lint error; the tree holds zero `# noqa` comments"
+
+status = "`ENFORCED`"
+
+
+
+[[block]]
+kind = "prose"
+text = '''
+---'''
+
+[[block]]
+kind = "prose"
+text = '''
+## Weak seams'''
+
+[[block]]
+kind = "prose"
+text = '''
+The recurring failure is a gate expressed as a **call shape** when the property
+is about **value or ownership**. Each of these was demonstrated, not suspected:'''
+
+[[block]]
+kind = "prose"
+text = '''
+- **W1 — helper-scoped extraction.** All three registered properties are
+  detected by fingerprints evaluated within a function body. Moving the second
+  implementation into a helper defeats all three. The property is "this
+  capability has one implementation anywhere in `packages/core/src/crawlutron/`"; the gate asks "does this
+  function body contain this call shape". **Confirmed by an evasion matrix: zero
+  offenders for bool normalization split into a helper or testing membership via
+  `dict`/`.keys`, public-address logic split into a helper or reached through
+  dynamic `getattr`, a robots parser split into a helper or built by an
+  arbitrary parser returning a dict.**
+- **W2 — constructed strings.** The robots-URL fingerprint matches a contiguous
+  `robots.txt` literal; a URL assembled with `.format`, `str.join`, or an
+  f-string is missed. Confirmed.
+- **W3 — configuration self-editing.** Deleting a fingerprint from the property
+  registry previously left every test green. Now closed: required fingerprints
+  are hardcoded and each must be observed in the tree, so dead configuration
+  fails.
+- **W4 — reference counted as use.** The documented-knob detector accepted a
+  docstring mention as a production consumer. A consumer must be a resolved
+  read, not a reference.
+- **W5 — a required argument mistaken for enforcement.** A signature detector
+  proves the argument is *present*, not that the function *uses* it. A class
+  annotated with the policy type exempts every method, including ones that never
+  read it, and a resolved-name pattern misses a real dotted import
+  (`urllib.parse.urljoin`) while flagging nothing about the two functions that
+  actually ignore the policy. Key on the property — does this function return or
+  forward a URL without the policy in scope — and prove it with the producer and
+  the consumer in DIFFERENT modules, because a proof that puts both in one
+  synthetic module cannot see a cross-module split.
+- **W6 — resolution scoped to one file.** The property detectors resolve a helper
+  only within the same module, so splitting an implementation across two modules
+  evades all three. The proofs cannot see it because both halves live in one
+  synthetic module.'''
+
+[[block]]
+kind = "prose"
+text = '''
+**The family lesson.** Fixing the next instance individually is a treadmill.
+When a gate is evaded, the fix belongs in the shared matching machinery, and
+the audit question is which other properties share the weakness — W1 and W2
+apply to every registered property simultaneously.'''
+
+[[block]]
+kind = "prose"
+text = '''
+## Priority list'''
+
+[[block]]
+kind = "prose"
+text = '''
+Ordered by what a violation costs. This is the budget the remaining waves spend.'''
+
+[[block]]
+kind = "prose"
+text = '''
+1. **A3 host policy cannot be omitted** — a confirmed bypass: a crawl with an
+   allow-list fetched a blocked host through the discovery path. Security.
+   *Gate: a signature detector that fails if any URL-normalizing entry point
+   makes the policy optional.*
+2. **A3b a URL path that applies no SSRF policy at all** — `public_url_or_none`
+   and the JS-endpoint filter accept private URLs even when the policy would
+   refuse them, and take no policy argument. This is the same defect class as A3
+   in a second location, and it predates this cycle. Security. *Gate: one rule —
+   no URL-returning helper may lack the policy — plus a private-URL case per
+   entry point.*
+2. **B10 unbounded job result growth** — a whole-site job's results grow one row
+   and one in-memory list forever. Silent resource exhaustion. *Gate: none
+   feasible without the results-store design; treat as a product decision with a
+   documented bound.*
+3. **B3 decompression fails closed** — one branch expands before the cap is
+   checked. Memory exhaustion under a hostile response. *Gate: a detector on the
+   owner's internal dataflow, not only on its call sites.*
+4. **C6 wire schemas are model-derived** — MCP input schemas are hand-written
+   and have already drifted from the models the handlers use. *Gate: direct
+   schema equality against the models.*
+5. **B7 / B8 browser output bounds** — B8's total budget is now gated (this
+   cycle: one deadline per chain, tree-wide enforced); what remains is the
+   rejected-action COUNT and B7's unbounded screenshots. Resource exhaustion.
+   *Gate: behavioral caps with a count and byte ceiling.*
+6. **E1 blocking I/O on the loop** — the two SQLite stores now own their
+   offload and a tree-wide AST rule fails on any async frame reaching a
+   blocking store call (this cycle), but the property is wider than that
+   family: decompress and file writes are still unswept. *Gate: the same AST
+   rule widened to the remaining known blocking callees.*
+7. **G1 telemetry** — currently a document. *Gate: a dependency-allowlist check
+   at install time.*
+8. **W1 / W2 property fingerprints** — every registered property shares the
+   weakness. *Fix in the shared matcher, once, family-wide.*
+9. **C7 diagnostics honesty** — being fixed this wave; verify no other call site
+   defaults an evaluation flag.
+10. **F2 / F3 configuration ownership** — closed with the alias table: one
+    conventional env name per settings field, and a second spelling is refused.'''
+
+[[block]]
+kind = "prose"
+text = '''
+## What this file owes the next wave'''
+
+[[block]]
+kind = "prose"
+text = '''
+A property moves off `UNGATED` when a gate exists **and** a proof exists that
+the gate fails when the property is violated. A property is not "covered"
+because a reviewer believes the code is correct. When a wave closes an entry, it
+moves the row and names the gate — in the same commit, so the inventory cannot
+drift from the code it describes.'''

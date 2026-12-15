@@ -1,3 +1,5 @@
+"""Job-driver doubles: frontier and typed-state fakes for runner tests."""
+
 import asyncio
 import sqlite3
 from collections.abc import Callable, Collection

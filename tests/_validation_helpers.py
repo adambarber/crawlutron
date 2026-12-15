@@ -1,3 +1,5 @@
+"""Admit-or-None validation helpers for policy and model tests."""
+
 import pytest
 from pydantic import ValidationError
 

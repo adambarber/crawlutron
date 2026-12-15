@@ -1,3 +1,5 @@
+"""The clone-funnel funnel table (FUNNELS rows) the sweep clones."""
+
 FUNNELS = [
     (
         "webhook-delivery",

@@ -1,3 +1,5 @@
+"""Small served-app helpers (tracker/settings wiring) for HTTP-door tests."""
+
 from fastapi import FastAPI
 from starlette.requests import Request
 

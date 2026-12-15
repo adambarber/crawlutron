@@ -1,3 +1,5 @@
+"""Browser-page doubles for the render phases."""
+
 from collections.abc import Callable
 
 from crawlutron.transport.render_page import GuardContext

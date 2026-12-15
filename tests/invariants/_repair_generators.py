@@ -61,6 +61,26 @@ def _labeler_rejected(text: str) -> str:
     return text.replace("- '/(?:", "- '/(?:hand|", 1)
 
 
+def _harness_map_stale(text: str) -> str:
+    """A row the tree no longer holds: the render drops it, compare mode names the drift."""
+    return text + "\n| `_long_gone_doubles` | a module nobody owns |\n"
+
+
+def _harness_map_rejected(text: str) -> str:
+    """A vanished module's row deleted by hand; the render still holds it."""
+    return "\n".join(line for line in text.splitlines() if "`_assertions`" not in line)
+
+
+def _inventory_stale(text: str) -> str:
+    """A hand-typed property row the model has no record of."""
+    return text + "\n| Z1 | a rule the model never declared | `nowhere.py` | none | none | `GATED` |\n"
+
+
+def _inventory_rejected(text: str) -> str:
+    """A changed status cell: the model, not the page, is the owner of that value."""
+    return text.replace("| `UNGATED` |", "| `GATED` |", 1)
+
+
 # Verdicts are pinned literals, never the generators' own constants: reading the text
 # the module prints would compare the artifact against itself and could never red.
 GENERATORS: tuple[_RepairCase, ...] = (
@@ -91,6 +111,20 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "differs from the manifest render",
         _labeler_stale,
         _labeler_rejected,
+    ),
+    _RepairCase(
+        "scripts.site.test_harness_map",
+        "docs/test-harness-map.md",
+        "differs from generated live inventory",
+        _harness_map_stale,
+        _harness_map_rejected,
+    ),
+    _RepairCase(
+        "scripts.site.property_inventory",
+        "docs/property-inventory.md",
+        "differs from generated live inventory",
+        _inventory_stale,
+        _inventory_rejected,
     ),
 )
 

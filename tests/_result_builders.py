@@ -1,3 +1,5 @@
+"""TypedDict/Unpack result builders for engine-result shapes."""
+
 from dataclasses import replace
 from typing import TypedDict, Unpack
 from urllib.parse import urljoin

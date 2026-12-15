@@ -1,3 +1,5 @@
+"""AST detectors behind the clone-funnel sweep."""
+
 import ast
 
 from tests.chokepoint_walks import local_nodes, nodes_of

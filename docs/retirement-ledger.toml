@@ -1,0 +1,289 @@
+# The documentation retirement ledger.
+#
+# Every git-tracked markdown document in this repository has exactly one row here. The gate
+# (`scripts/site/placement.py`) derives the document set from the tree and reads this file; a
+# document without a row is the red named `unclassified`, and a row whose document has been
+# deleted is a red that names the vanished path.
+#
+# `status` is what the document is, not what it will become:
+#
+# - `published` — a document that ships to people using crawlutron: the front page, the package
+#   and app READMEs, the security and contribution policies, the architecture and testing
+#   references. These are the documents the documentation site publishes.
+# - `internal` — a process record: review history, gate bookkeeping, design deliberation,
+#   workflow configuration, issue and pull-request templates. Kept in the repository for the
+#   people maintaining it, never published.
+#
+# A new document lands with its row in the same commit. A row whose document is gone is a red,
+# so retiring a document means deleting its row in the same commit that deletes the file.
+[[document]]
+path = ".github/ISSUE_TEMPLATE/bug_report.md"
+status = "internal"
+
+[[document]]
+path = ".github/ISSUE_TEMPLATE/feature_request.md"
+status = "internal"
+
+[[document]]
+path = ".github/PULL_REQUEST_TEMPLATE.md"
+status = "internal"
+
+[[document]]
+path = "CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "CODE_OF_CONDUCT.md"
+status = "internal"
+
+[[document]]
+path = "CONTRIBUTING.md"
+status = "published"
+
+[[document]]
+path = "FUNDING.md"
+status = "internal"
+
+[[document]]
+path = "GLOSSARY.md"
+status = "published"
+
+[[document]]
+path = "GOVERNANCE.md"
+status = "internal"
+
+[[document]]
+path = "README.md"
+status = "published"
+
+[[document]]
+path = "SECURITY.md"
+status = "published"
+
+[[document]]
+path = "SUPPORT.md"
+status = "internal"
+
+[[document]]
+path = "apps/cli/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "apps/cli/README.md"
+status = "published"
+
+[[document]]
+path = "apps/mcp/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "apps/mcp/README.md"
+status = "published"
+
+[[document]]
+path = "apps/service/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "apps/service/README.md"
+status = "published"
+
+[[document]]
+path = "docs/2026-09-15-performance-review.md"
+status = "internal"
+
+[[document]]
+path = "docs/REHEARSAL-SPEC.md"
+status = "internal"
+
+[[document]]
+path = "docs/REHEARSAL.md"
+status = "internal"
+
+[[document]]
+path = "docs/RELEASE.md"
+status = "internal"
+
+[[document]]
+path = "docs/architecture-governance.md"
+status = "published"
+
+[[document]]
+path = "docs/architecture-ssrf.md"
+status = "published"
+
+[[document]]
+path = "docs/ci-workflow-decisions.md"
+status = "internal"
+
+[[document]]
+path = "docs/delivery-speed.md"
+status = "internal"
+
+[[document]]
+path = "docs/design/admission-library-v2.md"
+status = "internal"
+
+[[document]]
+path = "docs/gate-exemption-history.md"
+status = "internal"
+
+[[document]]
+path = "docs/gate-exemption-live.md"
+status = "internal"
+
+[[document]]
+path = "docs/gate-helper.md"
+status = "internal"
+
+[[document]]
+path = "docs/module-graph.md"
+status = "published"
+
+[[document]]
+path = "docs/property-inventory.md"
+status = "published"
+
+[[document]]
+path = "docs/references/agents-md-discovery.md"
+status = "internal"
+
+[[document]]
+path = "docs/references/crawlutron-agent-contract.md"
+status = "published"
+
+[[document]]
+path = "docs/references/crawlutron-manual-test-plan.md"
+status = "internal"
+
+[[document]]
+path = "docs/references/crawlutron-telemetry.md"
+status = "published"
+
+[[document]]
+path = "docs/review-and-refactoring-plan.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/ADVERSARIAL_REVIEW_BROWSER_CRAWLER.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round10.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round11.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round12.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round3.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round4.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round5.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round6.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round7.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round8.md"
+status = "internal"
+
+[[document]]
+path = "docs/reviews/admission-library-review-round9.md"
+status = "internal"
+
+[[document]]
+path = "docs/test-harness-map.md"
+status = "published"
+
+[[document]]
+path = "docs/testing.md"
+status = "published"
+
+[[document]]
+path = "docs/typing-budget-roadmap.md"
+status = "internal"
+
+[[document]]
+path = "packages/core/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "packages/core/README.md"
+status = "published"
+
+[[document]]
+path = "packages/crawlutron-admit/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "packages/crawlutron-admit/README.md"
+status = "published"
+
+[[document]]
+path = "packages/extract/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "packages/extract/README.md"
+status = "published"
+
+[[document]]
+path = "packages/extract/bench/RESULTS.md"
+status = "internal"
+
+[[document]]
+path = "packages/extract/tests/golden/LICENSES.md"
+status = "internal"
+
+[[document]]
+path = "packages/mcp/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "packages/mcp/README.md"
+status = "published"
+
+[[document]]
+path = "packages/rest/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "packages/rest/README.md"
+status = "published"
+
+[[document]]
+path = "packages/safe-url/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "packages/safe-url/README.md"
+status = "published"
+
+[[document]]
+path = "packages/sdk/CHANGELOG.md"
+status = "internal"
+
+[[document]]
+path = "packages/sdk/README.md"
+status = "published"
+
+[[document]]
+path = "site/index.md"
+status = "published"

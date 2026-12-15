@@ -1,3 +1,5 @@
+"""Job-store doubles whose subscription precedes the first read."""
+
 from __future__ import annotations
 
 import asyncio

@@ -1,3 +1,5 @@
+"""DNS-resolver assertion helpers for the resolution and pinning tests."""
+
 import asyncio
 import functools
 import inspect

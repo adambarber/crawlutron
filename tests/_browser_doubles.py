@@ -1,3 +1,5 @@
+"""One browser object replacing the ten once-rebound private methods."""
+
 from dataclasses import dataclass
 
 from crawlutron.models.intercepted_xhr_record import InterceptedXhrRecord

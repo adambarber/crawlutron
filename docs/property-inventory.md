@@ -1,5 +1,7 @@
 # Safety property inventory
 
+**Generated.** Every table below is rendered from `docs/property-inventory.toml`, and every path a row cites is resolved against the live tree before this page is published. Re-render with `.venv/bin/python -m scripts.site.property_inventory --render`; edit the model, not this page.
+
 **Purpose.** This codebase kept rediscovering the same defect *classes* because
 gates were written after incidents. This file inverts that: every safety
 property the service has is named here, with its owner, the seam its
@@ -48,7 +50,7 @@ route gate, which is why the same defect keeps reappearing at a new call site.
 
 ## B. Bounds and bounded computation
 
-| # | Property | Owner | Seam | Gate | Status |
+| # | Property (stated as a rule) | Owner | Seam | Gate | Status |
 |---|---|---|---|---|---|
 | B1 | Attacker-influenced regex is compiled and executed through the bounded primitive with a native timeout, never through bare `re` | `packages/core/src/crawlutron/safety/safe_regex.py` | runtime construction | dynamic-pattern + direct-import + bare-compile AST detectors; timing-contract tests | `GATED` |
 | B2 | Robots wildcard matching is linear-time in the input, not backtracking | `packages/core/src/crawlutron/transport/robots_parse.py` (line scanner) | implementation | timing-contract tests | `GATED` |
@@ -63,7 +65,7 @@ route gate, which is why the same defect keeps reappearing at a new call site.
 
 ## C. Result and wire contract
 
-| # | Property | Owner | Seam | Gate | Status |
+| # | Property (stated as a rule) | Owner | Seam | Gate | Status |
 |---|---|---|---|---|---|
 | C1 | Every result's `classification`, `strategy`, `error` and `status` is a member of its declared type at the moment of construction | `packages/core/src/crawlutron/models/literal_checked.py:check_literal_fields` | **runtime construction** | inherited `__post_init__` from `packages/core/src/crawlutron/models/literal_checked.py:LiteralChecked` — every taxonomy dataclass inherits it, so a result dataclass added tomorrow is checked on arrival rather than by remembering to add a trampoline + membership-gate AST detector + taxonomy drift tests | `GATED` — the strongest gate in the repo |
 | C1b | A validated input is resolved exactly once and the resolved value is what everything downstream sees | `packages/core/src/crawlutron/transport/request_profile.py` | runtime construction | none — a stateful Mapping is iterated twice (snapshot for diagnostics, re-validated for headers), so headers and diagnostics can disagree | `UNGATED` |
@@ -76,7 +78,7 @@ route gate, which is why the same defect keeps reappearing at a new call site.
 
 ## D. Durable state and the control plane
 
-| # | Property | Owner | Seam | Gate | Status |
+| # | Property (stated as a rule) | Owner | Seam | Gate | Status |
 |---|---|---|---|---|---|
 | D1 | Job status changes only through a compare-and-set transition; a data-plane save never writes status | `packages/core/src/crawlutron/storage/job_store.py:set_status` | runtime construction | control-plane mutation AST detector + store tests | `GATED` |
 | D2 | Schema changes only through the migration ledger, and a migrated database matches the declared schema | `packages/core/src/crawlutron/storage/migrations/` | AST route + runtime | DDL confinement detector + fresh/legacy/drift tests | `PARTIAL` — the drift helper has NO production caller: `migrate_store` returns early when nothing is pending and never verifies, so an out-of-band change is accepted at startup and fails later at query time. The tests proved the helper, not the seam |
@@ -89,7 +91,7 @@ route gate, which is why the same defect keeps reappearing at a new call site.
 
 ## E. Resources, concurrency and the event loop
 
-| # | Property | Owner | Seam | Gate | Status |
+| # | Property (stated as a rule) | Owner | Seam | Gate | Status |
 |---|---|---|---|---|---|
 | E1 | Blocking I/O never runs on the event loop | the store family owns it (D5); other callers | AST route + spy | await-inside-lock detector; `test_no_sync_store_method_is_called_from_an_async_frame` | `PARTIAL` — the two SQLite stores are now gated at the seam rather than per call site, but the property is wider than that family and the remaining blocking calls (decompress, file writes) are not swept tree-wide |
 | E2 | No lock is held across blocking disk I/O | `packages/core/src/crawlutron/transport/content_cache.py` | runtime construction | AST detector + race tests | `GATED` |
@@ -101,7 +103,7 @@ route gate, which is why the same defect keeps reappearing at a new call site.
 
 ## F. Configuration ownership
 
-| # | Property | Owner | Seam | Gate | Status |
+| # | Property (stated as a rule) | Owner | Seam | Gate | Status |
 |---|---|---|---|---|---|
 | F1 | An environment boolean has one spelling policy, in either polarity, wherever it is read | `packages/core/src/crawlutron/config/env.py:parse_bool_value` | runtime construction | property registry `bool-env` + decision-path tests | `GATED` — `CRAWLUTRON_LOOP_LAG_PROBE` and every other env boolean now resolve through the shared reader (`packages/core/src/crawlutron/config/env.py`); no `== "1"` readers remain in production code |
 | F2 | Every documented `CRAWLUTRON_*` knob has a real production consumer, and each field's env name is its conventional `CRAWLUTRON_<FIELD>` (no alias table) | `packages/core/src/crawlutron/config/settings.py` | runtime construction | documented-knob detector + `test_settings_fail_loud.py` source-form refusal | `GATED` — the alias table is deleted; one name per field, and a second spelling is an unknown key |
@@ -112,7 +114,7 @@ route gate, which is why the same defect keeps reappearing at a new call site.
 
 ## G. Process level
 
-| # | Property | Owner | Seam | Gate | Status |
+| # | Property (stated as a rule) | Owner | Seam | Gate | Status |
 |---|---|---|---|---|---|
 | G1 | The service sends no telemetry, and no dependency may introduce one | dependency configuration | config | `docs/references/crawlutron-telemetry.md` documents the posture; no mechanical gate | `PARTIAL` — documentation, not enforcement |
 | G2 | Custom safety predicates have exactly one owner and one exit path; a standard linter must not reimplement them | `tests/invariants/` | config | architecture convention; registry integrity for properties | `PARTIAL` — not mechanically enforced |
