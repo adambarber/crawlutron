@@ -19,7 +19,7 @@ from safe_url.normalized_url import NormalizedUrl
 from tests._job_harnesses import loaded_job, raw_job_row
 from tests._job_store_doubles import stored_frontier
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
-from tests.storage._numeric_corruption import _DEPTH, _ROOT, _store_and_job, _warnings
+from tests.storage._numeric_corruption import _DEPTH, _ROOT, _load_corrupt, _store_and_job, _warnings
 
 _CHILD = "https://example.test/child"
 _GOOD = "https://example.test/good"
@@ -55,17 +55,63 @@ def _depths(entries) -> dict[NormalizedUrl, int]:
     return {entry.url: entry.depth for entry in entries}
 
 
-@pytest.mark.parametrize("depth", [float("inf"), float("-inf")], ids=["inf", "-inf"])
-def test_a_non_finite_table_depth_is_dropped_not_raised(tmp_path, caplog, depth):
+def _load_in_flight_depth_corrupt(tmp_path, caplog, depth_json: str):
+    store, job = _store_and_job(tmp_path)
+    _write_in_flight_depth(store, job.job_id, depth_json)
+    with caplog.at_level(logging.WARNING):
+        return loaded_job(store, job.job_id)
+
+
+def _assert_table_entry_dropped(tmp_path, caplog, depth) -> None:
     store, job = _store_and_job(tmp_path)
     _write_table_depth(store, job.job_id, depth)
-
     with caplog.at_level(logging.WARNING):
         loaded = store.load(job.job_id)
-
     assert loaded is not None
     assert canonical(_CHILD) not in {entry.url for entry in loaded.frontier}
     assert _warnings(caplog) == ["frontier_entry_corrupt"]
+
+
+def _load_priority_mix(tmp_path, caplog, *, route: str = "loaded_job", extra=None):
+    store, job = _store_and_job(tmp_path)
+    entries = [
+        {"url": _GOOD, "depth": 2, "priority": 1.5},
+        {"url": _CHILD, "depth": 3, "priority": "not-a-number"},
+    ]
+    if extra is not None:
+        entries.append(extra)
+    _write_in_flight_entries(store, job.job_id, entries)
+    with caplog.at_level(logging.WARNING):
+        if route == "load":
+            loaded = store.load(job.job_id)
+        elif route == "reload":
+            loaded = store.reload_state(job.job_id)
+        else:
+            loaded = loaded_job(store, job.job_id)
+    return loaded
+
+
+def _normalize_middle_depth(depth):
+    return normalize_frontier(
+        [
+            {"url": "https://example.test/a", "depth": 1},
+            {"url": "https://example.test/b", "depth": depth},
+            {"url": "https://example.test/c", "depth": 2},
+        ],
+        root_url=None,
+        policy=CrawlPolicy(),
+        host_policy=UNRESTRICTED_HOST_POLICY,
+    )
+
+
+def _assert_middle_dropped(entries, dropped, bad: str) -> None:
+    assert [entry.depth for entry in entries] == [1, 2]
+    assert dropped == [bad]
+
+
+@pytest.mark.parametrize("depth", [float("inf"), float("-inf")], ids=["inf", "-inf"])
+def test_a_non_finite_table_depth_is_dropped_not_raised(tmp_path, caplog, depth):
+    _assert_table_entry_dropped(tmp_path, caplog, depth)
 
 
 @pytest.mark.parametrize("route", ["load", "reload"], ids=["load", "reload-state"])
@@ -75,18 +121,7 @@ def test_a_non_numeric_priority_drops_one_entry_not_the_job(tmp_path, caplog, ro
     Killer mutant: move ``_entry_priority`` outside the arm -- the refusal
     escapes ``normalize_frontier`` and both read routes answer ``None``.
     """
-    store, job = _store_and_job(tmp_path)
-    _write_in_flight_entries(
-        store,
-        job.job_id,
-        [
-            {"url": _GOOD, "depth": 2, "priority": 1.5},
-            {"url": _CHILD, "depth": 3, "priority": "not-a-number"},
-        ],
-    )
-
-    with caplog.at_level(logging.WARNING):
-        loaded = store.load(job.job_id) if route == "load" else store.reload_state(job.job_id)
+    loaded = _load_priority_mix(tmp_path, caplog, route=route)
 
     assert loaded is not None, f"{route} answered no row: the whole job was unreadable"
     entries = {entry.url: entry for entry in loaded.in_flight}
@@ -119,19 +154,7 @@ def test_the_two_refusals_and_a_corrupt_document_stay_distinct(tmp_path, caplog)
     Killer mutant: catch only the depth refusal -- the priority refusal escapes
     the arm, the whole job reads as no row, and ``loaded_job`` reds.
     """
-    store, job = _store_and_job(tmp_path)
-    _write_in_flight_entries(
-        store,
-        job.job_id,
-        [
-            {"url": _GOOD, "depth": 2, "priority": 1.5},
-            {"url": _CHILD, "depth": 3, "priority": "not-a-number"},
-            {"url": _OTHER, "depth": 10**30, "priority": 0.5},
-        ],
-    )
-
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
+    loaded = _load_priority_mix(tmp_path, caplog, extra={"url": _OTHER, "depth": 10**30, "priority": 0.5})
 
     entries = {entry.url: entry for entry in loaded.in_flight}
     assert set(entries) == {canonical(_GOOD)}
@@ -146,24 +169,14 @@ def test_a_genuinely_corrupt_in_flight_document_is_refused_at_the_column(tmp_pat
     a half-read list instead of the column's named refusal.
     """
     store, job = _store_and_job(tmp_path)
-    with raw_job_row(store) as connection:
-        connection.execute(
-            "UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?", ("not a document", job.job_id)
-        )
-
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
+    loaded, warnings = _load_corrupt(store, job.job_id, caplog, "in_flight", "not a document")
 
     assert loaded.in_flight == []
-    assert _warnings(caplog) == ["job_store_column_corrupt"]
+    assert warnings == ["job_store_column_corrupt"]
 
 
 def test_a_non_finite_in_flight_depth_is_refused_at_the_parse(tmp_path, caplog):
-    store, job = _store_and_job(tmp_path)
-    _write_in_flight_depth(store, job.job_id, "Infinity")
-
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
+    loaded = _load_in_flight_depth_corrupt(tmp_path, caplog, "Infinity")
 
     assert loaded.in_flight == []
     assert _warnings(caplog) == ["job_store_column_corrupt"]
@@ -205,11 +218,7 @@ def test_every_other_depth_keeps_its_existing_path(tmp_path, caplog, depth_json,
 
     Killer mutant: make the ceiling exclusive at ``_WIDEST`` -- the widest
     storable depth is the off-by-one this row pins and must stay quiet."""
-    store, job = _store_and_job(tmp_path)
-    _write_in_flight_depth(store, job.job_id, depth_json)
-
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
+    loaded = _load_in_flight_depth_corrupt(tmp_path, caplog, depth_json)
 
     assert _depths(loaded.in_flight)[canonical(_CHILD)] == expected
     assert _warnings(caplog) == []
@@ -246,11 +255,7 @@ def test_a_null_table_depth_is_refused_by_the_not_null_column(tmp_path, depth):
 
 def test_an_overflowing_in_flight_depth_is_refused_at_the_parse(tmp_path, caplog):
     """1e400 is a non-finite literal: the shared hook refuses the document by name."""
-    store, job = _store_and_job(tmp_path)
-    _write_in_flight_depth(store, job.job_id, "1e400")
-
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
+    loaded = _load_in_flight_depth_corrupt(tmp_path, caplog, "1e400")
 
     assert loaded.in_flight == []
     assert _warnings(caplog) == ["job_store_column_corrupt"]
@@ -258,19 +263,8 @@ def test_an_overflowing_in_flight_depth_is_refused_at_the_parse(tmp_path, caplog
 
 def test_a_normalize_call_refuses_infinity_by_name_and_still_keeps_the_siblings():
     """The refusal is per entry: the two usable rows survive it."""
-    entries, dropped = normalize_frontier(
-        [
-            {"url": "https://example.test/a", "depth": 1},
-            {"url": "https://example.test/b", "depth": float("inf")},
-            {"url": "https://example.test/c", "depth": 2},
-        ],
-        root_url=None,
-        policy=CrawlPolicy(),
-        host_policy=UNRESTRICTED_HOST_POLICY,
-    )
-
-    assert [entry.depth for entry in entries] == [1, 2]
-    assert dropped == ["https://example.test/b"]
+    entries, dropped = _normalize_middle_depth(float("inf"))
+    _assert_middle_dropped(entries, dropped, "https://example.test/b")
 
 
 @pytest.mark.parametrize(
@@ -284,11 +278,7 @@ def test_an_in_flight_depth_past_the_column_is_refused_by_name(tmp_path, caplog,
     Killer mutant: clamp at the ceiling -- the entry survives at depth
     9223372036854775807 and ``assert loaded.in_flight == []`` reds.
     """
-    store, job = _store_and_job(tmp_path)
-    _write_in_flight_depth(store, job.job_id, depth_json)
-
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
+    loaded = _load_in_flight_depth_corrupt(tmp_path, caplog, depth_json)
 
     assert loaded.in_flight == []
     assert _warnings(caplog) == ["frontier_entry_corrupt"]
@@ -320,15 +310,7 @@ def test_the_table_depth_at_the_column_bound_is_dropped(tmp_path, caplog):
     Killer mutant: move the ceiling to ``>`` -- the bound-depth row survives the
     table read and this row reds.
     """
-    store, job = _store_and_job(tmp_path)
-    _write_table_depth(store, job.job_id, float(INT64_EXCLUSIVE_BOUND))
-
-    with caplog.at_level(logging.WARNING):
-        loaded = store.load(job.job_id)
-
-    assert loaded is not None
-    assert canonical(_CHILD) not in {entry.url for entry in loaded.frontier}
-    assert _warnings(caplog) == ["frontier_entry_corrupt"]
+    _assert_table_entry_dropped(tmp_path, caplog, float(INT64_EXCLUSIVE_BOUND))
 
 
 def test_the_widest_storable_table_depth_loads_unchanged(tmp_path, caplog):
@@ -399,16 +381,5 @@ def test_a_live_entry_at_a_storable_depth_is_kept(depth):
 @pytest.mark.parametrize("depth", [10**30, 2**63], ids=["big-int", "first-unstorable"])
 def test_a_normalize_call_refuses_a_depth_past_the_column_by_name(depth):
     """The refusal is per entry: the two usable rows survive a huge sibling."""
-    entries, dropped = normalize_frontier(
-        [
-            {"url": "https://example.test/a", "depth": 1},
-            {"url": "https://example.test/b", "depth": depth},
-            {"url": "https://example.test/c", "depth": 2},
-        ],
-        root_url=None,
-        policy=CrawlPolicy(),
-        host_policy=UNRESTRICTED_HOST_POLICY,
-    )
-
-    assert [entry.depth for entry in entries] == [1, 2]
-    assert dropped == ["https://example.test/b"]
+    entries, dropped = _normalize_middle_depth(depth)
+    _assert_middle_dropped(entries, dropped, "https://example.test/b")

@@ -29,6 +29,7 @@ from tests._policy_factories import (
     deployment_tier,
 )
 from tests._policy_factories import job_store as store_on
+from tests.storage._numeric_corruption import _load_corrupt
 
 _ROOT = "https://example.test/root"
 _GOOD = "https://example.test/good"
@@ -64,6 +65,43 @@ def _job_with_queue(store, urls: list[str], priorities: list[float]):
     return job
 
 
+def _reloaded_pair(store):
+    first, second = "https://example.test/first", "https://example.test/second"
+    job = _job_with_queue(store, [first, second], [0.0, 0.0])
+    return first, second, job, loaded_job(store, job.job_id)
+
+
+def _priorities(store, job) -> list[float]:
+    return [entry.priority for entry in loaded_job(store, job.job_id).frontier]
+
+
+def _save_and_priorities(store, job, reloaded) -> list[float]:
+    store.save(reloaded)
+    return _priorities(store, job)
+
+
+def _depths_priorities(entries) -> list[tuple[int, float]]:
+    return [(item.depth, item.priority) for item in entries]
+
+
+def _retry_case(job_id: str):
+    entry = _entry("https://example.test/page", depth=2, priority=0.9)
+    live = CrawlJobState(job_id=job_id, policy=CrawlPolicy())
+    return entry, live, JobAdmissionContext.create(live.policy, deployment_tier(), None)
+
+
+def _load_bad_in_flight(store, caplog, bad):
+    job = store.create(_ROOT, CrawlPolicy())
+    payload = f'[{{"url": "https://example.test/child", "depth": 1, "priority": {bad}}}]'
+    loaded, _ = _load_corrupt(store, job.job_id, caplog, "in_flight", payload)
+    return loaded
+
+
+def _assert_in_flight_dropped(loaded, caplog, event: str) -> None:
+    assert loaded.in_flight == []
+    assert any(record.getMessage() == event for record in caplog.records)
+
+
 def test_a_shallower_duplicate_keeps_the_replacing_priority():
     """The record that wins the slot supplies its own priority; a deeper repeat drops."""
     url = "https://example.test/page"
@@ -78,57 +116,38 @@ def test_a_shallower_duplicate_keeps_the_replacing_priority():
         host_policy=UNRESTRICTED_HOST_POLICY,
     )
 
-    assert [(entry.depth, entry.priority) for entry in entries] == [(1, 0.9)]
+    assert _depths_priorities(entries) == [(1, 0.9)]
     assert dropped == [url]
 
 
 def test_a_mid_queue_priority_change_survives_the_reload(store):
     """The changed entry is not the last one: a suffix digest cannot see it."""
-    first, second = "https://example.test/first", "https://example.test/second"
-    job = _job_with_queue(store, [first, second], [0.0, 0.0])
-
-    reloaded = loaded_job(store, job.job_id)
+    first, second, job, reloaded = _reloaded_pair(store)
     reloaded.frontier[0] = _entry(first, priority=0.9)
-    store.save(reloaded)
-
-    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+    assert _save_and_priorities(store, job, reloaded) == [0.9, 0.0]
 
 
 def test_a_mid_queue_priority_change_survives_a_growing_queue(store):
     """A changed prefix entry plus an appended tail: the tail delta must not hide it."""
-    first, second = "https://example.test/first", "https://example.test/second"
-    job = _job_with_queue(store, [first, second], [0.0, 0.0])
-
-    reloaded = loaded_job(store, job.job_id)
+    first, second, job, reloaded = _reloaded_pair(store)
     reloaded.frontier[0] = _entry(first, priority=0.9)
     reloaded.frontier.append(_entry("https://example.test/third"))
     store.save(reloaded)
-
-    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0, 0.0]
+    assert _priorities(store, job) == [0.9, 0.0, 0.0]
 
 
 def test_a_frontier_rebind_is_a_mutation(store):
     """A wholesale rebind of the queue cannot look unchanged from a suffix."""
-    first, second = "https://example.test/first", "https://example.test/second"
-    job = _job_with_queue(store, [first, second], [0.0, 0.0])
-
-    reloaded = loaded_job(store, job.job_id)
+    first, second, job, reloaded = _reloaded_pair(store)
     reloaded.frontier = [_entry(first, priority=0.9), _entry(second)]
-    store.save(reloaded)
-
-    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+    assert _save_and_priorities(store, job, reloaded) == [0.9, 0.0]
 
 
 def test_an_untracked_frontier_list_never_skips_its_save(store):
     """object.__setattr__ bypasses the queue door; the persist must not trust it."""
-    first, second = "https://example.test/first", "https://example.test/second"
-    job = _job_with_queue(store, [first, second], [0.0, 0.0])
-
-    reloaded = loaded_job(store, job.job_id)
+    first, second, job, reloaded = _reloaded_pair(store)
     object.__setattr__(reloaded, "frontier", [_entry(first, priority=0.9), _entry(second)])
-    store.save(reloaded)
-
-    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9, 0.0]
+    assert _save_and_priorities(store, job, reloaded) == [0.9, 0.0]
 
 
 def test_a_changed_priority_survives_the_reload(store):
@@ -138,12 +157,9 @@ def test_a_changed_priority_survives_the_reload(store):
     branch, so the table kept 0.0 and the reload returned it.
     """
     job = _job_with_queue(store, ["https://example.test/child"], [0.0])
-
     reloaded = loaded_job(store, job.job_id)
     reloaded.frontier[0] = _entry("https://example.test/child", priority=0.9)
-    store.save(reloaded)
-
-    assert [entry.priority for entry in loaded_job(store, job.job_id).frontier] == [0.9]
+    assert _save_and_priorities(store, job, reloaded) == [0.9]
 
 
 def test_an_in_flight_priority_survives_the_reload(store):
@@ -198,31 +214,15 @@ def test_a_malformed_persisted_priority_is_refused_not_coerced(store, bad, caplo
     Killer mutant: read the priority outside the refusal arm -- the refusal
     escapes ``normalize_frontier`` and ``store.load`` answers ``None``.
     """
-    job = store.create(_ROOT, CrawlPolicy())
-    payload = f'[{{"url": "https://example.test/child", "depth": 1, "priority": {bad}}}]'
-    with raw_job_row(store) as connection:
-        connection.execute("UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?", (payload, job.job_id))
-
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
-
-    assert loaded.in_flight == []
-    assert any(record.getMessage() == "frontier_entry_corrupt" for record in caplog.records)
+    loaded = _load_bad_in_flight(store, caplog, bad)
+    _assert_in_flight_dropped(loaded, caplog, "frontier_entry_corrupt")
 
 
 @pytest.mark.parametrize("bad", ["NaN", "Infinity"])
 def test_a_non_finite_persisted_priority_is_refused_at_the_parse(store, bad, caplog):
     """A non-finite number never reaches the priority reader: the stored parse refuses it."""
-    job = store.create(_ROOT, CrawlPolicy())
-    payload = f'[{{"url": "https://example.test/child", "depth": 1, "priority": {bad}}}]'
-    with raw_job_row(store) as connection:
-        connection.execute("UPDATE crawl_jobs SET in_flight = ? WHERE job_id = ?", (payload, job.job_id))
-
-    with caplog.at_level(logging.WARNING):
-        loaded = loaded_job(store, job.job_id)
-
-    assert loaded.in_flight == []
-    assert any(record.getMessage() == "job_store_column_corrupt" for record in caplog.records)
+    loaded = _load_bad_in_flight(store, caplog, bad)
+    _assert_in_flight_dropped(loaded, caplog, "job_store_column_corrupt")
 
 
 def _two_row_job(store):
@@ -412,7 +412,7 @@ def test_the_root_fold_keeps_the_entry_priority(store):
     seed_frontier(job, [_entry(_ROOT, depth=3, priority=0.7)])
     store.save(job)
 
-    assert [(entry.depth, entry.priority) for entry in loaded_job(store, job.job_id).frontier] == [(0, 0.7)]
+    assert _depths_priorities(loaded_job(store, job.job_id).frontier) == [(0, 0.7)]
 
 
 def test_the_in_flight_fold_keeps_the_entry_priority(store):
@@ -424,28 +424,24 @@ def test_the_in_flight_fold_keeps_the_entry_priority(store):
 
     loaded = loaded_job(store, job.job_id)
 
-    assert [(entry.depth, entry.priority) for entry in loaded.in_flight] == [(1, 0.8)]
+    assert _depths_priorities(loaded.in_flight) == [(1, 0.8)]
     assert loaded.frontier == []
 
 
 def test_a_requeued_entry_keeps_its_priority():
-    entry = _entry("https://example.test/page", depth=2, priority=0.9)
-    live = CrawlJobState(job_id="requeue", policy=CrawlPolicy())
-    context = JobAdmissionContext.create(live.policy, deployment_tier(), None)
+    entry, live, context = _retry_case("requeue")
 
     requeue_admitted_pages(live, [entry], context)
 
-    assert [(item.depth, item.priority) for item in live.frontier] == [(2, 0.9)]
+    assert _depths_priorities(live.frontier) == [(2, 0.9)]
 
 
 async def test_a_transient_retry_requeues_with_its_priority():
-    entry = _entry("https://example.test/page", depth=2, priority=0.9)
-    live = CrawlJobState(job_id="transient", policy=CrawlPolicy())
-    context = JobAdmissionContext.create(live.policy, deployment_tier(), None)
+    entry, live, context = _retry_case("transient")
 
     await absorb_batch(live, [entry], {}, context, {entry.url})
 
-    assert [(item.depth, item.priority) for item in live.frontier] == [(2, 0.9)]
+    assert _depths_priorities(live.frontier) == [(2, 0.9)]
 
 
 async def test_a_newly_admitted_link_gets_no_priority():
@@ -458,4 +454,4 @@ async def test_a_newly_admitted_link_gets_no_priority():
         make_entry=lambda link: FrontierEntry(link.normalized_url, link.depth),
     )
 
-    assert [(entry.depth, entry.priority) for entry in frontier] == [(1, 0.0)]
+    assert _depths_priorities(frontier) == [(1, 0.0)]
