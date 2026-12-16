@@ -12,6 +12,34 @@ from tests._job_harnesses import make_crawled_job_store, make_job_store, raw_job
 from tests._log_sink import ESCAPED_FIELD, HOSTILE_FIELD
 
 
+def _insert_corrupt_job(connection, job_id: str, status: str) -> None:
+    connection.execute(
+        """
+        INSERT INTO crawl_jobs
+        (job_id, root_url, policy, status,
+         created_at, updated_at, error, stats)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (job_id, "http://example.com/", "{}", status, 0.0, 0.0, None, "{}"),
+    )
+
+
+def _save_and_heal(tmp_path, caplog, table: str, column: str, value: object, field: str) -> None:
+    store, job = make_crawled_job_store(tmp_path, 1)
+    try:
+        with raw_job_row(store) as connection:
+            connection.execute(
+                f'UPDATE "{table}" SET {column} = ? WHERE job_id = ?',
+                (value, job.job_id),
+            )
+        with caplog.at_level(logging.WARNING):
+            store.save(job)
+        healed = store.load(job.job_id)
+        assert healed is not None and getattr(healed, field) == getattr(job, field)
+    finally:
+        store.close()
+
+
 class TestJobStoreCorruptRow:
     def test_job_store_load_corrupt_row(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -73,15 +101,7 @@ def test_load_corruption_escapes_the_requested_id_and_error(tmp_path, caplog):
     """Kills the mutant that logs the malformed row's id and parse error raw."""
     store = make_job_store(tmp_path)
     with raw_job_row(store) as connection:
-        connection.execute(
-            """
-            INSERT INTO crawl_jobs
-            (job_id, root_url, policy, status,
-             created_at, updated_at, error, stats)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (HOSTILE_FIELD, "http://example.com/", "{}", "bad-status\nFORGED", 0.0, 0.0, None, "{}"),
-        )
+        _insert_corrupt_job(connection, HOSTILE_FIELD, "bad-status\nFORGED")
     with caplog.at_level(logging.WARNING):
         assert store.load(HOSTILE_FIELD) is None
     record = next(r for r in caplog.records if r.getMessage() == "job_store_load_corrupt")
@@ -96,19 +116,7 @@ def test_a_nonfinite_table_row_does_not_escape_save_and_the_table_resyncs(tmp_pa
     Base admitted the row, the digest mismatched and the table resynced; the JSON
     door refuses it now, so the save logs the refusal and still resyncs from live.
     """
-    store, job = make_crawled_job_store(tmp_path, 1)
-    try:
-        with raw_job_row(store) as connection:
-            connection.execute(
-                'UPDATE "crawl_job_results" SET payload = ? WHERE job_id = ?',
-                ('{"n": Infinity}', job.job_id),
-            )
-        with caplog.at_level(logging.WARNING):
-            store.save(job)
-        healed = store.load(job.job_id)
-        assert healed is not None and healed.results == job.results
-    finally:
-        store.close()
+    _save_and_heal(tmp_path, caplog, "crawl_job_results", "payload", '{"n": Infinity}', "results")
     assert any("job_store_save_corrupt" in r.message for r in caplog.records)
 
 
@@ -118,18 +126,6 @@ def test_a_nonfinite_frontier_row_does_not_escape_save_and_the_table_resyncs(tmp
     The priority refusal escaped ``save()``; netted, the raw text digests unlike
     any live entry and the mismatch resyncs the frontier from the live queue.
     """
-    store, job = make_crawled_job_store(tmp_path, 1)
-    try:
-        with raw_job_row(store) as connection:
-            connection.execute(
-                'UPDATE "crawl_job_frontier" SET priority = ? WHERE job_id = ?',
-                ("x", job.job_id),
-            )
-        with caplog.at_level(logging.WARNING):
-            store.save(job)
-        healed = store.load(job.job_id)
-        assert healed is not None and healed.frontier == job.frontier
-    finally:
-        store.close()
+    _save_and_heal(tmp_path, caplog, "crawl_job_frontier", "priority", "x", "frontier")
     refusal = next(r for r in caplog.records if r.getMessage() == "job_store_save_corrupt")
     assert "priority" in refusal.__dict__["error"]

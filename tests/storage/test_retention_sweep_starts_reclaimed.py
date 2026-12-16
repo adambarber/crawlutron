@@ -7,6 +7,7 @@ nothing claimed PENDING, so the row waited for a human. One tick, one door.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 
 import pytest
 
@@ -24,6 +25,7 @@ from tests._job_harnesses import (
     ScriptedExecute,
     _next_store_edge,
     _wait_status,
+    arm_claim_then_shutdown,
     make_job_store,
 )
 from tests._result_builders import engine_result
@@ -49,6 +51,38 @@ def _wedged(store, *, claimed_at: float | None = None, token: str = DEAD):
         with allow_on_loop():
             assert store.claim_running(job.job_id, token, now=claimed_at, claim_seconds=CLAIM_SECONDS)
     return job
+
+
+@asynccontextmanager
+async def _sweep_scope(tmp_path):
+    """A fake-clock store pair with the hanging runner always shut down on exit."""
+    state, clock = arrange_clock(NOW)
+    store, result_store = _stores(tmp_path, clock)
+    try:
+        yield state, clock, store, result_store
+    finally:
+        await job_runner.shutdown_job_runner()
+        store.close()
+        result_store.close()
+
+
+def _assert_pending_unclaimed(row) -> None:
+    assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
+
+
+@asynccontextmanager
+async def _claimed_scope(tmp_path, *, seconds: float, token: str = DEAD):
+    async with _sweep_scope(tmp_path) as (state, clock, store, result_store):
+        job = _wedged(store, claimed_at=clock() - seconds, token=token)
+        yield state, clock, store, result_store, job
+
+
+async def _started_tick(monkeypatch, store, result_store, clock, job, message: str) -> None:
+    entered = asyncio.Event()
+    _install_hanging_engine(entered)
+    started = await _sweep_one_tick(monkeypatch, store, result_store, clock=clock)
+    assert started, message
+    await _await_runner_parked(store, job.job_id, entered)
 
 
 def _quiet_pass():
@@ -168,91 +202,68 @@ async def _await_runner_parked(
 class TestFastRestartLeavesNoPENDINGOrphan:
     async def test_a_pending_row_left_by_a_finished_boot_is_claimed_by_the_tick(self, tmp_path, monkeypatch):
         """The #1673 dead state: boot already ran, a PENDING resumable row waits."""
-        _state, clock = arrange_clock(NOW)
-        store, result_store = _stores(tmp_path, clock)
-        job = _wedged(store)
-        entered = asyncio.Event()
-        _install_hanging_engine(entered)
-        try:
-            started = await _sweep_one_tick(monkeypatch, store, result_store, clock=clock)
-            assert started, (
+        async with _sweep_scope(tmp_path) as (_state, clock, store, result_store):
+            job = _wedged(store)
+            await _started_tick(
+                monkeypatch,
+                store,
+                result_store,
+                clock,
+                job,
                 "the tick left the PENDING row with no runner: boot already ran, so only a "
-                "manual resume could ever pick it up again"
+                "manual resume could ever pick it up again",
             )
-            await _await_runner_parked(store, job.job_id, entered)
-        finally:
-            await job_runner.shutdown_job_runner()
-            store.close()
-            result_store.close()
 
     async def test_a_stop_set_during_the_pass_starts_no_runner_and_leaves_the_row_pending(
         self, tmp_path, monkeypatch
     ):
         """Kills the mutant that drops the spawn guard: the stop is not a start order."""
-        _state, clock = arrange_clock(NOW)
-        store, result_store = _stores(tmp_path, clock)
-        job = _wedged(store)
-        _install_hanging_engine()
-        try:
+        async with _sweep_scope(tmp_path) as (_state, clock, store, result_store):
+            job = _wedged(store)
+            _install_hanging_engine()
             started = await _sweep_one_tick(monkeypatch, store, result_store, clock=clock, stop_in_pass=True)
             assert started == [], "a runner was started after the sweep stopped"
-            row = await store.aload(job.job_id)
-            assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
-        finally:
-            await job_runner.shutdown_job_runner()
-            store.close()
-            result_store.close()
+            _assert_pending_unclaimed(await store.aload(job.job_id))
 
     async def test_a_rewound_row_is_claimed_before_the_tick_returns(self, tmp_path, monkeypatch):
         """A stale RUNNING row is rewound and claimed in one pass, not left PENDING."""
-        _state, clock = arrange_clock(NOW)
-        store, result_store = _stores(tmp_path, clock)
-        job = _wedged(store, claimed_at=clock() - 3600.0)
-        entered = asyncio.Event()
-        _install_hanging_engine(entered)
-        try:
-            started = await _sweep_one_tick(monkeypatch, store, result_store, clock=clock)
-            assert started, "the tick rewound the row and never claimed it"
-            await _await_runner_parked(store, job.job_id, entered)
-        finally:
-            await job_runner.shutdown_job_runner()
-            store.close()
-            result_store.close()
+        async with _claimed_scope(tmp_path, seconds=3600.0) as (_state, clock, store, result_store, job):
+            await _started_tick(
+                monkeypatch,
+                store,
+                result_store,
+                clock,
+                job,
+                "the tick rewound the row and never claimed it",
+            )
 
     async def test_a_live_worker_claiming_fresh_is_never_stolen(self, tmp_path, monkeypatch):
         """A claim inside its window belongs to a possible live worker: hands off."""
-        _state, clock = arrange_clock(NOW)
-        store, result_store = _stores(tmp_path, clock)
-        job = _wedged(store, claimed_at=clock() - 1.0, token=LIVE)
-        _install_hanging_engine()
-        try:
+        async with _claimed_scope(tmp_path, seconds=1.0, token=LIVE) as (
+            _state,
+            clock,
+            store,
+            result_store,
+            job,
+        ):
+            _install_hanging_engine()
             started = await _sweep_one_tick(monkeypatch, store, result_store, clock=clock)
             assert not started, "a fresh foreign claim was stolen"
             row = await store.aload(job.job_id)
             assert row is not None and row.claimed_by == LIVE and row.status is JobStatus.RUNNING
-        finally:
-            await job_runner.shutdown_job_runner()
-            store.close()
-            result_store.close()
 
     async def test_a_restart_inside_the_window_resumes_once_the_window_passes(self, tmp_path, monkeypatch):
         """No manual resume: the first tick after the lease expires claims it."""
-        state, clock = arrange_clock(NOW)
-        store, result_store = _stores(tmp_path, clock)
-        job = _wedged(store, claimed_at=clock() - 1.0)
-        entered = asyncio.Event()
-        _install_hanging_engine(entered)
-        try:
+        async with _claimed_scope(tmp_path, seconds=1.0) as (state, clock, store, result_store, job):
+            _install_hanging_engine()
             started = await _sweep_one_tick(monkeypatch, store, result_store, clock=clock)
             assert not started, "the fresh claim must survive the first tick"
             advance_clock(state, CLAIM_SECONDS + 1.0)
+            entered = asyncio.Event()
+            _install_hanging_engine(entered)
             started = await _sweep_one_tick(monkeypatch, store, result_store, clock=clock)
             assert started, "the lease expired and no tick claimed the row: it needed a manual resume"
             await _await_runner_parked(store, job.job_id, entered)
-        finally:
-            await job_runner.shutdown_job_runner()
-            store.close()
-            result_store.close()
 
 
 class TestRecoveryPassContract:
@@ -460,14 +471,7 @@ class TestTheClaimSiteOwnsTheShutdownInvariant:
         store = make_job_store(tmp_path)
         job = _wedged(store)
         shutdown = asyncio.Event()
-        real_status = store.aset_status
-
-        async def claim_then_shutdown(*args, **kwargs):
-            claimed = await real_status(*args, **kwargs)
-            shutdown.set()
-            return claimed
-
-        monkeypatch.setattr(store, "aset_status", claim_then_shutdown)
+        arm_claim_then_shutdown(monkeypatch, store, shutdown)
         try:
             await job_runner.start_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)
             row = await store.aload(job.job_id)

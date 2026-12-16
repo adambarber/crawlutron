@@ -41,21 +41,28 @@ def _sweep(job_store, result_store, *, now=NOW, **kwargs):
     return retention_maintenance_once(job_store, result_store, now=now, **kwargs)
 
 
-@pytest.mark.parametrize("status", TERMINAL_STATES)
-def test_every_terminal_status_past_retention_is_deleted(tmp_path, status):
-    """Every declared terminal state ages out together; none is a special case."""
+def _sweep_aged_job(tmp_path, status, updated_at: float, **kwargs):
     job_store, result_store = stores(tmp_path)
     try:
         job = _job(job_store, status)
-        _backdate(job_store, job.job_id, NOW - RETENTION - 1.0)
-
-        reclaimed = _sweep(job_store, result_store, terminal_retention_seconds=RETENTION)
-
-        assert reclaimed == 1
-        assert job_store.load(job.job_id) is None
+        _backdate(job_store, job.job_id, updated_at)
+        reclaimed = _sweep(job_store, result_store, **kwargs)
+        loaded = job_store.load(job.job_id)
+        return reclaimed, loaded
     finally:
         job_store.close()
         result_store.close()
+
+
+@pytest.mark.parametrize("status", TERMINAL_STATES)
+def test_every_terminal_status_past_retention_is_deleted(tmp_path, status):
+    """Every declared terminal state ages out together; none is a special case."""
+    reclaimed, loaded = _sweep_aged_job(
+        tmp_path, status, NOW - RETENTION - 1.0, terminal_retention_seconds=RETENTION
+    )
+
+    assert reclaimed == 1
+    assert loaded is None
 
 
 def test_the_lowest_accepted_window_still_has_a_boundary(tmp_path):
@@ -100,30 +107,20 @@ def test_the_terminal_set_is_read_from_the_declaration(tmp_path, monkeypatch):
 
 def test_a_terminal_row_inside_retention_survives(tmp_path):
     """The boundary is crossed from both sides, not only from far past it."""
-    job_store, result_store = stores(tmp_path)
-    try:
-        job = _job(job_store, JobStatus.COMPLETED)
-        _backdate(job_store, job.job_id, NOW - RETENTION + 1.0)
+    reclaimed, loaded = _sweep_aged_job(
+        tmp_path, JobStatus.COMPLETED, NOW - RETENTION + 1.0, terminal_retention_seconds=RETENTION
+    )
 
-        assert _sweep(job_store, result_store, terminal_retention_seconds=RETENTION) == 0
-        assert job_store.load(job.job_id) is not None
-    finally:
-        job_store.close()
-        result_store.close()
+    assert reclaimed == 0
+    assert loaded is not None
 
 
 @pytest.mark.parametrize("status", [JobStatus.PENDING, JobStatus.RUNNING])
 def test_a_live_row_of_any_age_is_never_deleted(tmp_path, status):
-    job_store, result_store = stores(tmp_path)
-    try:
-        job = _job(job_store, status)
-        _backdate(job_store, job.job_id, 0.0)
+    reclaimed, loaded = _sweep_aged_job(tmp_path, status, 0.0, terminal_retention_seconds=RETENTION)
 
-        assert _sweep(job_store, result_store, terminal_retention_seconds=RETENTION) == 0
-        assert job_store.load(job.job_id) is not None
-    finally:
-        job_store.close()
-        result_store.close()
+    assert reclaimed == 0
+    assert loaded is not None
 
 
 def test_the_operator_knob_sets_the_retention_window() -> None:
@@ -135,18 +132,12 @@ def test_the_operator_knob_sets_the_retention_window() -> None:
 def test_the_derived_default_applies_when_no_retention_is_given(tmp_path):
     """Unset retention is the declared default -- one window with the tombstone grace."""
     assert CrawlerSettings.from_mapping({}).retention_seconds == 86_400, "the 24h default moved"
-    job_store, result_store = stores(tmp_path)
-    try:
-        job = _job(job_store, JobStatus.COMPLETED)
-        _backdate(job_store, job.job_id, 0.0)
+    reclaimed, loaded = _sweep_aged_job(
+        tmp_path, JobStatus.COMPLETED, 0.0, now=float(DEFAULT_RETENTION_SECONDS) + 1.0
+    )
 
-        reclaimed = _sweep(job_store, result_store, now=float(DEFAULT_RETENTION_SECONDS) + 1.0)
-
-        assert reclaimed == 1
-        assert job_store.load(job.job_id) is None
-    finally:
-        job_store.close()
-        result_store.close()
+    assert reclaimed == 1
+    assert loaded is None
 
 
 def test_the_schema_cannot_hold_a_terminal_row_without_a_timestamp(tmp_path):

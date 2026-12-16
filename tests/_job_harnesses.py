@@ -302,6 +302,18 @@ def _execution_policy(policy: PolicyLike | None) -> PolicyLike:
     return effective
 
 
+def arm_claim_then_shutdown(monkeypatch, store, shutdown) -> None:
+    """Wrap the store's status write so a successful claim immediately sets shutdown."""
+    real_status = store.aset_status
+
+    async def claim_then_shutdown(*args, **kwargs):
+        claimed = await real_status(*args, **kwargs)
+        shutdown.set()
+        return claimed
+
+    monkeypatch.setattr(store, "aset_status", claim_then_shutdown)
+
+
 __all__ = [
     "ScriptedExecute",
     "_create_api_job",
@@ -312,6 +324,7 @@ __all__ = [
     "_seed_job",
     "_wait_status",
     "_wait_until",
+    "arm_claim_then_shutdown",
     "assert_settled",
     "drive_job",
     "frontier",

@@ -29,7 +29,7 @@ _RATCHET = {
     "spawn.load_bearing": 10,
     "spawn.removable": 67,
     "retire.load_bearing": 12,
-    "retire.removable": 77,
+    "retire.removable": 73,
     "substitution.load_bearing": 0,
     # #1404: five blanket closer no-ops became recording, resource-releasing doubles.
     "substitution.removable": 1,

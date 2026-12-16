@@ -46,6 +46,30 @@ def test_creating_a_job_on_a_tombstoned_id_raises_the_row_refusal(tmp_path):
         store.close()
 
 
+def _stale_pair(store):
+    job = store.create("http://example.com/", CrawlPolicy())
+    stale = store.load(job.job_id)
+    assert stale is not None
+    return job, stale
+
+
+def _reaped_pair(store):
+    job, stale = _stale_pair(store)
+    assert store.delete(job.job_id) is True
+    assert store.reap_tombstones(grace_seconds=0.0, now=_now_past()) == 1
+    return job, stale
+
+
+def _winner_and_loser(store):
+    job = store.create("http://example.com/", CrawlPolicy())
+    winner = store.load(job.job_id)
+    loser = store.load(job.job_id)
+    assert winner is not None and loser is not None
+    winner.stats["total_crawled"] = 1
+    assert store.save(winner) is True
+    return job, loser
+
+
 def test_a_reaped_job_is_not_resurrected_by_a_stale_save(tmp_path):
     """A delete that silently un-deletes is worse than a delete that fails.
 
@@ -54,11 +78,7 @@ def test_a_reaped_job_is_not_resurrected_by_a_stale_save(tmp_path):
     """
     store = make_job_store(tmp_path)
     try:
-        job = store.create("http://example.com/", CrawlPolicy())
-        stale = store.load(job.job_id)
-        assert stale is not None
-        assert store.delete(job.job_id) is True
-        assert store.reap_tombstones(grace_seconds=0.0, now=_now_past()) == 1
+        job, stale = _reaped_pair(store)
 
         assert store.save(stale) is False
 
@@ -72,9 +92,7 @@ def test_a_tombstoned_row_refuses_a_stale_save_visibly(tmp_path):
     """Before the reap the fence holds; the caller still learns the save was refused."""
     store = make_job_store(tmp_path)
     try:
-        job = store.create("http://example.com/", CrawlPolicy())
-        stale = store.load(job.job_id)
-        assert stale is not None
+        job, stale = _stale_pair(store)
         stale.results = [{"url": "http://example.com/a", "status": "success"}]
         assert store.delete(job.job_id) is True
 
@@ -100,9 +118,7 @@ def test_the_statement_itself_refuses_a_tombstoned_row(tmp_path, monkeypatch):
     """
     store = make_job_store(tmp_path)
     try:
-        job = store.create("http://example.com/", CrawlPolicy())
-        stale = store.load(job.job_id)
-        assert stale is not None
+        job, stale = _stale_pair(store)
         assert store.delete(job.job_id) is True
         monkeypatch.setattr(type(store), "_may_write", lambda _self, _job: True)
 
@@ -117,13 +133,7 @@ def test_a_rejected_save_reports_that_it_did_not_land(tmp_path):
     """The CAS verdict was computed and thrown away: a lost write looked accepted."""
     store = make_job_store(tmp_path)
     try:
-        job = store.create("http://example.com/", CrawlPolicy())
-        winner = store.load(job.job_id)
-        loser = store.load(job.job_id)
-        assert winner is not None and loser is not None
-        winner.stats["total_crawled"] = 1
-        assert store.save(winner) is True
-
+        job, loser = _winner_and_loser(store)
         loser.stats["total_crawled"] = 99
         assert store.save(loser) is False, "a stale generation must report its loss"
 
@@ -213,12 +223,7 @@ def test_a_refused_save_does_not_advance_the_in_memory_generation(tmp_path):
     """
     store = make_job_store(tmp_path)
     try:
-        job = store.create("http://example.com/", CrawlPolicy())
-        winner = store.load(job.job_id)
-        loser = store.load(job.job_id)
-        assert winner is not None and loser is not None
-        winner.stats["total_crawled"] = 1
-        assert store.save(winner) is True
+        job, loser = _winner_and_loser(store)
         before = loser.generation
 
         assert store.save(loser) is False

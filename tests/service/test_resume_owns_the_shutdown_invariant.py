@@ -11,7 +11,7 @@ from crawlutron.service.job_liveness import revert_to_paused
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import allow_on_loop
 from tests._job_drivers import _seed_job
-from tests._job_harnesses import make_job_store
+from tests._job_harnesses import arm_claim_then_shutdown, make_job_store
 
 ROOT = "http://example.test/root"
 POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 0, "respect_robots": False}}
@@ -68,14 +68,7 @@ class TestResumeOwnsTheShutdownInvariant:
         store = make_job_store(tmp_path)
         job = _paused_row(store)
         shutdown = asyncio.Event()
-        real_status = store.aset_status
-
-        async def claim_then_shutdown(*args, **kwargs):
-            claimed = await real_status(*args, **kwargs)
-            shutdown.set()
-            return claimed
-
-        monkeypatch.setattr(store, "aset_status", claim_then_shutdown)
+        arm_claim_then_shutdown(monkeypatch, store, shutdown)
         try:
             outcome = await job_runner.resume_job(
                 job.job_id, store, CrawlerSettings.from_mapping({}), shutdown
