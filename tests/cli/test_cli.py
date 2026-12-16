@@ -22,33 +22,11 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
+from tests.cli._cli_harness import _failing_handler, _json_handler, _trace_handler, _transport
 from tests.cli._contract_fixture import CONTRACT
 
 SERVICE_BASE = "http://service.example"
 DEFAULT_URL = "http://127.0.0.1/page"
-
-
-def _transport(handler):
-    return httpx.MockTransport(handler)
-
-
-def _json_handler(status_code: int, payload: object, capture: list[httpx.Request] | None = None):
-    """Return a MockTransport handler that answers ``status_code`` with ``payload``."""
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        if capture is not None:
-            capture.append(request)
-        body = json.dumps(payload).encode("utf-8") if not isinstance(payload, bytes) else payload
-        return httpx.Response(status_code, content=body, headers={"content-type": "application/json"})
-
-    return handle
-
-
-def _failing_handler(exc: BaseException):
-    def handle(request: httpx.Request) -> httpx.Response:
-        raise exc
-
-    return handle
 
 
 def _default_transport(capture: list[httpx.Request]):
@@ -304,16 +282,13 @@ def test_the_trace_separator_is_a_buffer_write_that_precedes_the_body(monkeypatc
     """The blank-line separator precedes the trace body as bytes, never via the text encoder."""
     crawl_body = b'{"request_id":"r1","success":true,"results":[]}'
     trace_body = b'{"strategies":[{"name":"x"}]}'
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        body = trace_body if "/trace" in request.url.path else crawl_body
-        return httpx.Response(200, content=body, headers={"content-type": "application/json"})
+    transport = _transport(_trace_handler(crawl_body, trace_body))
 
     raw = io.BytesIO()
     sink = _RecordingTextSink(raw)
     monkeypatch.setattr(sys, "stdout", sink)
     try:
-        with _crawl_client(_transport(handle)) as client:
+        with _crawl_client(transport) as client:
             code = run_crawl([DEFAULT_URL, "--trace"], client=client)
         sys.stdout.flush()
         written = raw.getvalue()

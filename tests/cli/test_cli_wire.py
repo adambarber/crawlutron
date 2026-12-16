@@ -5,6 +5,8 @@ The CLI is a thin client; these tests pin that it reuses ``crawlutron_sdk.wire``
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import httpx
 import pytest
 
@@ -44,6 +46,22 @@ def _inject_mock_transport(monkeypatch, transport: httpx.MockTransport) -> None:
 
 def _refusing_transport(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("refused", request=request)
+
+
+@contextmanager
+def _transport_client(transport: httpx.BaseTransport):
+    with CrawlClient(
+        base_url=SERVICE_BASE, api_key=None, timeout=5.0, client=httpx.Client(transport=transport)
+    ) as client:
+        yield client
+
+
+def _run_captured(monkeypatch, argv: list[str]) -> tuple[int, list[httpx.Request]]:
+    capture: list[httpx.Request] = []
+    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
+    _inject_mock_transport(monkeypatch, transport)
+    code = run_crawl(argv, client=None)
+    return code, capture
 
 
 def _ok_crawl(base_url: str, api_key: str | None) -> tuple[int, list[httpx.Request]]:
@@ -115,9 +133,7 @@ def test_the_built_cli_client_comes_from_the_wire_door(monkeypatch, api_key, exp
 def test_the_cli_transport_error_is_the_sdk_transport_error():
     """One refusal vocabulary: the CLI error maps onto CrawlutronTransportError."""
     transport = httpx.MockTransport(_refusing_transport)
-    with CrawlClient(
-        base_url=SERVICE_BASE, api_key=None, timeout=5.0, client=httpx.Client(transport=transport)
-    ) as client:
+    with _transport_client(transport) as client:
         with pytest.raises(TransportError) as caught:
             client.crawl({"url": DEFAULT_URL})
     assert isinstance(caught.value, CrawlutronTransportError)
@@ -140,9 +156,7 @@ def test_the_client_exposes_no_dead_health_door():
 def test_every_cli_method_maps_a_transport_refusal(method, arguments):
     """Each of the four live doors maps httpx's refusal onto the one SDK error type."""
     transport = httpx.MockTransport(_refusing_transport)
-    with CrawlClient(
-        base_url=SERVICE_BASE, api_key=None, timeout=5.0, client=httpx.Client(transport=transport)
-    ) as client:
+    with _transport_client(transport) as client:
         with pytest.raises(TransportError) as caught:
             getattr(client, method)(*arguments)
     assert isinstance(caught.value, CrawlutronTransportError)
@@ -151,10 +165,7 @@ def test_every_cli_method_maps_a_transport_refusal(method, arguments):
 def test_api_key_sent_as_x_api_key_header(monkeypatch):
     """The --key flag is the only header source: run_crawl reads it and the
     constructed client sends X-API-Key; nothing is preset on the client."""
-    capture: list[httpx.Request] = []
-    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
-    _inject_mock_transport(monkeypatch, transport)
-    code = run_crawl([DEFAULT_URL, "--key", "secret-key"], client=None)
+    code, capture = _run_captured(monkeypatch, [DEFAULT_URL, "--key", "secret-key"])
     assert code == EXIT_SUCCESS
     assert capture[0].headers.get("x-api-key") == "secret-key"
 
@@ -163,10 +174,7 @@ def test_api_key_from_env(monkeypatch):
     """CRAWLUTRON_API_KEY is the only header source: run_crawl reads it from the
     env and the constructed client sends X-API-Key; nothing is preset."""
     monkeypatch.setenv("CRAWLUTRON_API_KEY", "env-key")
-    capture: list[httpx.Request] = []
-    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
-    _inject_mock_transport(monkeypatch, transport)
-    code = run_crawl([DEFAULT_URL], client=None)
+    code, capture = _run_captured(monkeypatch, [DEFAULT_URL])
     assert code == EXIT_SUCCESS
     assert capture[0].headers.get("x-api-key") == "env-key"
 
@@ -175,10 +183,7 @@ def test_api_key_empty_sends_no_header(monkeypatch):
     """--key "" sends no X-API-Key header: the empty key is falsy, so the
     request proceeds unauthenticated and the service answers 401."""
     monkeypatch.setenv("CRAWLUTRON_API_KEY", "")
-    capture: list[httpx.Request] = []
-    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
-    _inject_mock_transport(monkeypatch, transport)
-    code = run_crawl([DEFAULT_URL, "--key", ""], client=None)
+    code, capture = _run_captured(monkeypatch, [DEFAULT_URL, "--key", ""])
     assert code == EXIT_SUCCESS
     assert "x-api-key" not in capture[0].headers
 
@@ -186,10 +191,7 @@ def test_api_key_empty_sends_no_header(monkeypatch):
 def test_api_key_whitespace_is_unset(monkeypatch):
     """--key " " is unset: it falls back to the env key, never an empty header."""
     monkeypatch.delenv("CRAWLUTRON_API_KEY", raising=False)
-    capture: list[httpx.Request] = []
-    transport = httpx.MockTransport(lambda request: _capture_response(request, capture))
-    _inject_mock_transport(monkeypatch, transport)
-    code = run_crawl([DEFAULT_URL, "--key", " "], client=None)
+    code, capture = _run_captured(monkeypatch, [DEFAULT_URL, "--key", " "])
     assert code == EXIT_SUCCESS
     assert "x-api-key" not in capture[0].headers
     monkeypatch.setenv("CRAWLUTRON_API_KEY", "env-key")

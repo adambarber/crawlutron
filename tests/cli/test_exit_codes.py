@@ -20,29 +20,10 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
+from tests.cli._cli_harness import _json_handler, _trace_handler, _transport
 from tests.cli._contract_fixture import CONTRACT
 
 DEFAULT_URL = "http://127.0.0.1/page"
-
-
-def _transport(handler):
-    return httpx.MockTransport(handler)
-
-
-def _json_handler(
-    status_code: int,
-    payload: object,
-    capture: list[httpx.Request] | None = None,
-):
-    """Return a MockTransport handler that answers ``status_code`` with ``payload``."""
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        if capture is not None:
-            capture.append(request)
-        body = json.dumps(payload).encode("utf-8") if not isinstance(payload, bytes) else payload
-        return httpx.Response(status_code, content=body, headers={"content-type": "application/json"})
-
-    return handle
 
 
 def _run(argv: list[str], transport) -> int:
@@ -119,13 +100,7 @@ def test_trace_on_a_completed_body_with_an_id_prints_the_trace(capsys):
     crawl_body = b'{"request_id": "r7", "success": true, "results": []}'
     trace_body = b'{"strategies": []}'
     requested: list[str] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        requested.append(str(request.url))
-        body = trace_body if "/trace" in request.url.path else crawl_body
-        return httpx.Response(200, content=body, headers={"content-type": "application/json"})
-
-    code = _run([DEFAULT_URL, "--trace"], _transport(handle))
+    code = _run([DEFAULT_URL, "--trace"], _transport(_trace_handler(crawl_body, trace_body, requested)))
     assert code == EXIT_SUCCESS
     assert requested[1] == "http://service.example/v1/crawl/r7/trace"
     assert trace_body.decode() in capsys.readouterr().out

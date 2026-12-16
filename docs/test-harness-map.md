@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **219** support modules in **18** directories.
+The tree holds **220** support modules in **18** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -169,6 +169,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 
 | Module | Purpose |
 | --- | --- |
+| `_cli_harness` | Shared hermetic httpx handlers for the CLI behavior suites. |
 | `_contract_fixture` | The discovery documents a healthy service serves, plus the transport doors. |
 | `_up_harness` | Shared doubles for the ``crawlutron up`` tests: scripted subprocess and spawn. |
 

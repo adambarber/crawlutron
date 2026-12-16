@@ -20,6 +20,25 @@ from crawlutron_cli.__main__ import EXIT_SERVER_OR_TRANSPORT, EXIT_SUCCESS, EXIT
 from tests.cli._up_harness import ScriptedRun, ScriptedSpawn
 
 
+def _docker_repo(monkeypatch, tmp_path: Path) -> None:
+    (tmp_path / "apps" / "service").mkdir(parents=True)
+    (tmp_path / "apps" / "service" / "Dockerfile").write_text("# context\n")
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+
+
+def _inspect_failure(monkeypatch, detail: str) -> ScriptedRun:
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    return ScriptedRun(
+        exits={("docker", "image", "inspect"): 1},
+        details={("docker", "image", "inspect"): detail},
+    )
+
+
+def _assert_never_pulls(code: int, run: ScriptedRun, message: str) -> None:
+    assert code == EXIT_SERVER_OR_TRANSPORT
+    assert not any(c[1] == "pull" for c in run.calls), message
+
+
 def test_daemon_unreachable_error_is_distinct_from_image_absent():
     """The docker failure modes are distinct types, not one message."""
     assert not issubclass(DockerDaemonUnreachable, ImageMissing)
@@ -45,8 +64,7 @@ def test_daemon_unreachable_never_pulls(capsys):
     """Mutant killed: treating any docker failure as image absence and pulling."""
     run = ScriptedRun({("docker", "info"): 1, ("docker", "image"): 1, ("docker", "pull"): 1})
     code = run_up(["--image", "img", "--tag", "1.2.3", "--yes"], run=run)
-    assert code == EXIT_SERVER_OR_TRANSPORT
-    assert not any(c[1] == "pull" for c in run.calls), "a dead daemon is not an image absence"
+    _assert_never_pulls(code, run, "a dead daemon is not an image absence")
     stderr = capsys.readouterr().err
     assert "daemon unreachable" in stderr, stderr
 
@@ -63,9 +81,7 @@ def test_docker_missing_with_build_intent_is_a_typed_binary_error(monkeypatch, c
 
 def test_build_flag_builds_the_local_image_without_pulling(monkeypatch, capsys, tmp_path):
     """--build runs docker build with the service Dockerfile; pull never runs."""
-    (tmp_path / "apps" / "service").mkdir(parents=True)
-    (tmp_path / "apps" / "service" / "Dockerfile").write_text("# context\n")
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    _docker_repo(monkeypatch, tmp_path)
     run = ScriptedRun()
     code = run_up(
         ["--image", "local/img", "--tag", "9.9.9", "--build", "--no-wait-for-health"],
@@ -94,9 +110,7 @@ def test_build_without_a_repo_context_refuses_typed(monkeypatch, capsys, tmp_pat
 
 def test_build_failure_surfaces_the_builder_output(monkeypatch, capsys, tmp_path):
     """A failing docker build names its cause and exits as a transport error."""
-    (tmp_path / "apps" / "service").mkdir(parents=True)
-    (tmp_path / "apps" / "service" / "Dockerfile").write_text("# context\n")
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    _docker_repo(monkeypatch, tmp_path)
     run = ScriptedRun({("docker", "build"): 1})
     code = run_up(["--image", "img", "--tag", "1.2.3", "--build"], run=run, cwd=tmp_path)
     assert code == EXIT_SERVER_OR_TRANSPORT
@@ -141,31 +155,16 @@ def test_build_and_pull_together_refuse(monkeypatch, capsys):
 
 def test_image_inspect_failing_for_any_other_reason_never_pulls(monkeypatch, capsys):
     """Mutant killed: reading every inspect failure as absence and pulling on a dead daemon."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(
-        exits={("docker", "image", "inspect"): 1},
-        details={
-            (
-                "docker",
-                "image",
-                "inspect",
-            ): "Cannot connect to the Docker daemon at unix:///var/run/docker.sock"
-        },
-    )
+    run = _inspect_failure(monkeypatch, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock")
     code = run_up(["--image", "img", "--tag", "1.2.3", "--pull"], run=run)
-    assert code == EXIT_SERVER_OR_TRANSPORT
-    assert not any(c[1] == "pull" for c in run.calls), "an inspect failure is not an image absence"
+    _assert_never_pulls(code, run, "an inspect failure is not an image absence")
     stderr = capsys.readouterr().err
     assert "docker image inspect failed" in stderr and "Cannot connect" in stderr, stderr
 
 
 def test_a_genuinely_absent_image_still_offers_the_pull(monkeypatch, capsys):
     """Control for the classifier: a real 'No such image' answer still pulls."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
-    run = ScriptedRun(
-        exits={("docker", "image", "inspect"): 1},
-        details={("docker", "image", "inspect"): "Error response from daemon: No such image: img:1.2.3"},
-    )
+    run = _inspect_failure(monkeypatch, "Error response from daemon: No such image: img:1.2.3")
     code = run_up(["--image", "img", "--tag", "1.2.3", "--pull", "--no-wait-for-health"], run=run)
     assert code == EXIT_SUCCESS
     assert any(c[1] == "pull" for c in run.calls), "a genuinely absent image is pullable"
