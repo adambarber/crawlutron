@@ -33,7 +33,7 @@ exists for local runs.
 | `--host` | `CRAWLUTRON_HOST`, default `127.0.0.1` | Bind interface. |
 | `--port` | `SERVICE_PORT`, `8765` | Listen port, local runs only. |
 | `--workers N` | `CRAWLUTRON_WORKERS`, default `1` | Worker processes to serve. |
-| `--log-level` | `CRAWLUTRON_LOG_LEVEL`, default `info` | uvicorn log level. |
+| `--log-level` | `CRAWLUTRON_LOG_LEVEL`, default `info` | Log level for uvicorn and the service; the flag is published to `CRAWLUTRON_LOG_LEVEL`. |
 | `--log-config PATH` | the image's `/app/uvicorn-log-config.json` | JSON logging configuration; absent outside the image, so a plain checkout uses uvicorn's own. |
 | `--reload` | off | Hot reload for development. |
 
@@ -55,8 +55,8 @@ by the worker count. Two consequences that surprise people:
 
 - Raising `--workers` does not raise browser concurrency. It splits the same fleet budget,
   so four workers get a quarter each. Scale with more containers instead.
-- `CRAWLUTRON_BROWSER_POOL_SIZE` is an explicit *fleet* total, not a per-process number,
-  and it is refused when it is smaller than the worker count.
+- Browser pool size is derived from the container's memory limit and CPU allowance,
+  then divided by the worker count; no environment variable overrides it.
 
 ## Refusals and limits
 

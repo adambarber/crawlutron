@@ -22,6 +22,7 @@ __all__ = [
     "SERVICE_APP",
     "SERVICE_PORT",
     "default_log_config",
+    "resolve_port",
     "resolve_workers",
     "runtime_from",
 ]
@@ -86,6 +87,19 @@ def _require_positive_fleet(workers: int) -> int:
     return workers
 
 
+def resolve_port(port: int) -> int:
+    """The listen port: an integer in 1..65535, refused rather than clamped.
+
+    A value outside the TCP range can never bind, so the usage door names the
+    accepted range and a working example instead of failing inside uvicorn.
+    """
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError(
+            f"--port must be an integer between 1 and 65535, not {port!r} (for example --port {SERVICE_PORT})"
+        )
+    return port
+
+
 def resolve_workers(workers: int | None, *, reload: bool = False) -> int:
     """The fleet size to serve: one under ``reload``, else the flag, else the env home.
 
@@ -138,10 +152,11 @@ def runtime_from(
     ``reload`` pins one worker: uvicorn refuses to reload a forked worker.
     """
     resolved_workers = resolve_workers(workers, reload=reload)
+    resolved_port = resolve_port(port)
     return Runtime(
         app=SERVICE_APP,
         host=_resolve_string(settings.host, "127.0.0.1"),
-        port=port,
+        port=resolved_port,
         workers=resolved_workers,
         log_config=_resolve_log_config(log_config),
         log_level=_runtime_log_level(

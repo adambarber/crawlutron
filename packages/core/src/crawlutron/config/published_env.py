@@ -1,7 +1,7 @@
 """The knob names this process published into its own environment (#2275).
 
-``config.env.set_env_int`` records every name it writes, so the settings census
-excludes a name the process itself created without a hand-typed list.
+``config.env.set_env_int`` and ``config.env.set_env_text`` record every name they write, so the
+settings census excludes a name the process itself created without a hand-typed list.
 """
 
 from __future__ import annotations

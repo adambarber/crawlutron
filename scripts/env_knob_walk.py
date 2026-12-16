@@ -27,7 +27,7 @@ DRIFT_VERDICT = "committed manifest differs from the generated reader walk"
 PREFIX = "CRAWLUTRON_"
 
 #: Doors on the env surface that take no knob name: the bounds check and the write face.
-_NON_READER_DOORS = frozenset({"in_range", "set_env_int"})
+_NON_READER_DOORS = frozenset({"in_range", "set_env_int", "set_env_text"})
 
 
 def _declared_env_doors() -> frozenset[str]:

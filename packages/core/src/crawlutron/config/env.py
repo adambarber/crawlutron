@@ -303,10 +303,20 @@ get_env_float = partial(get_mapping_float, os.environ)
 def set_env_int(name: str, value: int) -> None:
     """Publish a resolved knob to the process environment, recording its name.
 
-    The one write face: env is the only channel a forked worker re-reads, so the census
+    The integer write face: env is the only channel a forked worker re-reads, so the census
     of unknown names reads ``config.published_env`` instead of a hand-typed exclusion list.
     """
     os.environ[name] = str(value)
+    record_published(name)
+
+
+def set_env_text(name: str, value: str) -> None:
+    """Publish a resolved text knob to the process environment, recording its name.
+
+    The text twin of ``set_env_int``: a forked worker re-reads env, so the flag the
+    entry point resolved is the value the served app sees.
+    """
+    os.environ[name] = value
     record_published(name)
 
 
@@ -330,4 +340,5 @@ __all__ = [
     "parse_bool_env",
     "parse_bool_value",
     "set_env_int",
+    "set_env_text",
 ]

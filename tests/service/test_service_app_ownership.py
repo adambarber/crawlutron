@@ -23,6 +23,14 @@ EXPECTED_TARGET = "crawlutron_service.__main__:main"
 IMPORT_NAME = "crawlutron_service"
 
 
+def _enable_hatch(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """Set the private-target hatch and clear the memo so the next boot reads it."""
+    from safe_url.host_policy import default_egress_context, reset_private_target_memo
+
+    monkeypatch.setenv(default_egress_context().private_target_env, value)
+    reset_private_target_memo()
+
+
 def _service_import_root() -> str:
     """The service app's wheel import root, derived from every member manifest."""
     roots = [root for root in import_roots() if root.rsplit("/", 1)[-1] == IMPORT_NAME]
@@ -179,7 +187,7 @@ def test_the_workers_knob_defaults_to_one() -> None:
 
 
 def test_the_host_flag_comes_from_the_command_line_or_the_settings_home() -> None:
-    """`--host` reaches the bind through the one settings field the app replaces."""
+    """`--host` reaches the bind through the settings home the app shares."""
     from crawlutron.config.settings import CrawlerSettings
     from crawlutron_service.runtime import runtime_from
 
@@ -317,20 +325,22 @@ def test_an_explicit_host_flag_overrides_the_settings_host(monkeypatch: pytest.M
     assert recorded["port"] == 9999
 
 
-def test_the_entry_point_refuses_the_hatch_on_a_public_bind(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`--host 0.0.0.0` with the global hatch on must refuse to start, never serve anonymously."""
+def test_the_entry_point_refuses_the_hatch_on_a_public_bind(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--host 0.0.0.0` with the global hatch on refuses with a named line, exit 2."""
     import uvicorn
 
     from crawlutron_service import __main__ as service_main
-    from safe_url.host_policy import default_egress_context, reset_private_target_memo
 
-    monkeypatch.setenv(default_egress_context().private_target_env, "1")
-    reset_private_target_memo()
+    _enable_hatch(monkeypatch, "1")
     started: list[str] = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: started.append(app))
-    with pytest.raises(RuntimeError, match="private-target"):
-        service_main.main(["--host", "0.0.0.0"])
+    assert service_main.main(["--host", "0.0.0.0"]) == 2
     assert started == []
+    error = capsys.readouterr().err
+    assert error.startswith("crawlutron-service: CRAWLUTRON_ALLOW_PRIVATE_TARGETS")
+    assert "Traceback" not in error
 
 
 def test_the_entry_point_serves_loopback_with_the_hatch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -338,14 +348,12 @@ def test_the_entry_point_serves_loopback_with_the_hatch(monkeypatch: pytest.Monk
     import uvicorn
 
     from crawlutron_service import __main__ as service_main
-    from safe_url.host_policy import default_egress_context, reset_private_target_memo
 
-    monkeypatch.setenv(default_egress_context().private_target_env, "1")
-    reset_private_target_memo()
-    recorded: dict[str, object] = {}
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: recorded.update(kwargs, app=app))
+    _enable_hatch(monkeypatch, "1")
+    observed: list[dict[str, object]] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: observed.append(kwargs))
     assert service_main.main([]) == 0
-    assert recorded["host"] == "127.0.0.1"
+    assert observed[0]["host"] == "127.0.0.1"
 
 
 def test_the_module_runs_as_a_script(monkeypatch: pytest.MonkeyPatch) -> None:

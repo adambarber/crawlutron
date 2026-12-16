@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from crawlutron.config.env import set_env_int
+from crawlutron.config.env import set_env_int, set_env_text
 from crawlutron.config.settings import CrawlerSettings, recognized_setting_keys
 
 _LOGGER = "crawlutron.config.settings"
@@ -66,6 +66,15 @@ def test_a_name_this_process_published_stays_quiet(caplog):
         CrawlerSettings.from_mapping()
     assert "CRAWLUTRON_TEST_ONLY_PUBLISHED" not in _event_names(caplog.records, "unknown_env_key")
     assert "CRAWLUTRON_TEST_ONLY_PUBLISHED" in os.environ
+
+
+def test_a_text_name_this_process_published_stays_quiet(caplog):
+    """The text write face records its published name exactly as the integer face does."""
+    set_env_text("CRAWLUTRON_TEST_ONLY_PUBLISHED_TEXT", "debug")
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        CrawlerSettings.from_mapping()
+    assert "CRAWLUTRON_TEST_ONLY_PUBLISHED_TEXT" not in _event_names(caplog.records, "unknown_env_key")
+    assert os.environ["CRAWLUTRON_TEST_ONLY_PUBLISHED_TEXT"] == "debug"
 
 
 def test_an_unpublished_name_warns_even_when_the_variable_is_set(caplog, monkeypatch):
