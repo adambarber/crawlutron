@@ -180,7 +180,12 @@ class SharedCookieStore(CoordinationStore):
         The version byte is authenticated inside the tag, never compared before
         it: a foreign layout can only fail the MAC, and that reads ``corrupt``.
         """
-        text = payload.lstrip()
+        raw: object = payload
+        if not isinstance(raw, str):
+            if note:
+                self._note_rejection(CORRUPT)
+            return {}
+        text = raw.lstrip()
         if text.startswith("{"):
             return self._decode_legacy(text, note=note)
         box = self._box

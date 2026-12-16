@@ -5,6 +5,7 @@ Red-first per chokepoint: a mutant that drops the audit write at one chokepoint 
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from contextlib import closing
 
@@ -181,3 +182,59 @@ async def test_the_401_raiser_records_the_audit_event(tmp_path):
     await caller_auth.record_operator_auth_failure(audit, actor="anonymous")
 
     assert [event.action for event in await audit.alist_events()] == ["operator_auth_failure"]
+
+
+async def _seed_audit_trail(tmp_path, *, events: int) -> AdminAuditStore:
+    audit = _audit(tmp_path)
+    for index, action in enumerate(("key_mint", "key_revoke")[:events], start=1):
+        await audit.arecord_event(
+            actor="admin", action=action, target_key_id=f"key_{index}", outcome="granted"
+        )
+    return audit
+
+
+def _corrupt_audit_rows(tmp_path, *, first_only: bool) -> None:
+    statement = "UPDATE key_admin_events SET recorded_at = 'not-a-number'"
+    if first_only:
+        statement += " WHERE sequence = 1"
+    with closing(sqlite3.connect(tmp_path / "audit.db")) as conn:
+        conn.execute(statement)
+        conn.commit()
+
+
+async def _read_audit_with_warnings(audit, caplog):
+    with caplog.at_level(logging.WARNING):
+        return await audit.alist_events()
+
+
+async def test_a_corrupt_audit_row_is_skipped_beside_a_good_sibling(tmp_path, caplog):
+    """Kills the mutants that let one bad row raise or drop the whole listing."""
+    audit = await _seed_audit_trail(tmp_path, events=2)
+    _corrupt_audit_rows(tmp_path, first_only=True)
+
+    events = await _read_audit_with_warnings(audit, caplog)
+
+    assert [event.target_key_id for event in events] == ["key_2"]
+    warnings = [r for r in caplog.records if r.getMessage() == "admin_audit_event_corrupt"]
+    assert len(warnings) == 1
+
+
+async def test_an_only_corrupt_audit_trail_is_empty_with_one_warning(tmp_path, caplog):
+    """Kills the mutant that returns None or raises when every row is damaged."""
+    audit = await _seed_audit_trail(tmp_path, events=1)
+    _corrupt_audit_rows(tmp_path, first_only=False)
+
+    events = await _read_audit_with_warnings(audit, caplog)
+
+    assert events == []
+    assert [r.getMessage() for r in caplog.records if r.getMessage() == "admin_audit_event_corrupt"] == [
+        "admin_audit_event_corrupt"
+    ]
+
+
+async def test_a_valid_audit_trail_warns_nothing(tmp_path, caplog):
+    """The quiet direction: a healthy trail emits no corrupt-row warning."""
+    audit = await _seed_audit_trail(tmp_path, events=1)
+    events = await _read_audit_with_warnings(audit, caplog)
+    assert [event.target_key_id for event in events] == ["key_1"]
+    assert not any(r.getMessage() == "admin_audit_event_corrupt" for r in caplog.records)

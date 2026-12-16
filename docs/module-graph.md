@@ -872,6 +872,7 @@ graph LR
     storage_admin_audit_store --> storage_migrations_manifest
     storage_admin_audit_store --> storage_safe_db
     storage_admin_audit_store --> pydantic
+    storage_admin_audit_store --> url_redaction
     storage_at_rest --> storage_safe_db
     storage_caller_key_store --> models_caller_key
     storage_caller_key_store --> models_issued_key
@@ -915,6 +916,7 @@ graph LR
     storage_job_store_accumulators --> storage_safe_db
     storage_job_store_accumulators --> storage_sqlite_store
     storage_job_store_accumulators --> host_policy
+    storage_job_store_accumulators --> url_redaction
     storage_job_store_admission --> models_quota_count
     storage_job_store_admission --> storage_quota_terms
     storage_job_store_append --> safety_json_safe
@@ -1024,6 +1026,7 @@ graph LR
     storage_result_store --> storage_safe_db
     storage_result_store --> transport_freshness
     storage_result_store --> host_policy
+    storage_result_store --> url_redaction
     storage_safe_db --> runtime_process_state
     storage_safe_db --> storage_read_door_registry
     storage_sqlite_store --> runtime_process_state

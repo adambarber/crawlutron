@@ -1,5 +1,6 @@
 """Result retrieval by request_id (fixes dead status_url + lost sync results)."""
 
+import logging
 import sqlite3
 from contextlib import closing
 
@@ -128,15 +129,21 @@ def test_retained_count_is_the_ttl_window_size():
     assert store.retained_count() == 1
 
 
-def _store_with_corrupt_payload(tmp_path) -> CrawlResultStore:
-    """A real store whose one retained payload was overwritten with a bare Infinity."""
+def _result_store(tmp_path, name: str = "corrupt.db") -> CrawlResultStore:
     _state, clock = arrange_clock()
-    store = CrawlResultStore(tmp_path / "corrupt.db", ttl_seconds=3600, max_entries=10, clock=clock)
+    return CrawlResultStore(tmp_path / name, ttl_seconds=3600, max_entries=10, clock=clock)
+
+
+def _store_with_corrupt_payload(tmp_path, *, good: bool = False) -> CrawlResultStore:
+    """A real store whose corrupt Infinity row sits alone or beside a good row."""
+    store = _result_store(tmp_path)
+    if good:
+        store.put("crawl_good", _payload("good"))
     store.put("crawl_corrupt", _payload("corrupt"))
     with closing(sqlite3.connect(tmp_path / "corrupt.db")) as conn:
         conn.execute(
             "UPDATE results SET payload = ? WHERE request_id = ?",
-            ('{"request_id": "crawl_corrupt", "n": Infinity}', "crawl_corrupt"),
+            ('{"n": Infinity}', "crawl_corrupt"),
         )
         conn.commit()
     return store
@@ -150,9 +157,62 @@ def test_a_nonfinite_payload_is_refused_by_the_json_door_on_get(tmp_path):
         store.get("crawl_corrupt")
 
 
-def test_a_nonfinite_payload_is_refused_by_the_json_door_on_page(tmp_path):
-    """The page door parses the same column, so the refusal must hold there too."""
-    store = _store_with_corrupt_payload(tmp_path)
+def _page_payloads(page) -> list[JsonValue]:
+    return [payload for _, payload in page]
 
-    with pytest.raises(ParseRefused):
-        store.payloads_page(limit=10)
+
+def _page_while_closing(store, caplog) -> list[tuple[tuple[float, str], JsonValue]]:
+    try:
+        with caplog.at_level(logging.WARNING):
+            return store.payloads_page(limit=10)
+    finally:
+        store.close()
+
+
+def test_a_corrupt_page_row_is_skipped_and_logged_beside_a_good_sibling(tmp_path, caplog):
+    """Kills the mutants that let ParseRefused escape the page or drop the good sibling."""
+    store = _store_with_corrupt_payload(tmp_path, good=True)
+    page = _page_while_closing(store, caplog)
+
+    assert _page_payloads(page) == [_payload("good")]
+    warnings = [r for r in caplog.records if r.getMessage() == "result_entry_corrupt"]
+    assert len(warnings) == 1
+    assert warnings[0].__dict__["request_id"] == "crawl_corrupt"
+
+
+def test_a_corrupt_page_warning_redacts_and_escapes_the_request_id(tmp_path, caplog):
+    """Kills the mutant that logs the corrupt row's request id raw."""
+    store = _store_with_corrupt_payload(tmp_path)
+    hostile = "https://user:secret@example.test/x?token=abc\nFORGED"
+    try:
+        with closing(sqlite3.connect(tmp_path / "corrupt.db")) as conn:
+            conn.execute(
+                "UPDATE results SET request_id = ? WHERE request_id = ?",
+                (hostile, "crawl_corrupt"),
+            )
+            conn.commit()
+        with caplog.at_level(logging.WARNING):
+            assert store.payloads_page(limit=10) == []
+    finally:
+        store.close()
+
+    record = next(r for r in caplog.records if r.getMessage() == "result_entry_corrupt")
+    logged = record.__dict__["request_id"]
+    assert "secret" not in logged
+    assert "token=abc" not in logged
+    assert "\n" not in logged
+    assert "\\n" in logged
+
+
+def test_valid_and_empty_pages_warn_nothing(tmp_path, caplog):
+    """The quiet direction: good rows and an empty store stay silent."""
+    store = _result_store(tmp_path, "ok.db")
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert store.payloads_page(limit=10) == []
+            store.put("crawl_ok", _payload("ok"))
+            page = store.payloads_page(limit=10)
+    finally:
+        store.close()
+    assert _page_payloads(page) == [_payload("ok")]
+    assert not any(r.getMessage() == "result_entry_corrupt" for r in caplog.records)

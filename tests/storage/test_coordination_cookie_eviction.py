@@ -304,14 +304,14 @@ def test_the_second_ingest_door_refuses_identically_and_a_keyed_store_does_not(
         assert keyed.last_refusal is None
 
 
-def _plant_raw_row(path: Path, payload: str) -> None:
+def _plant_raw_row(path: Path, payload: object, host: str = "example.com") -> None:
     """Build the schema with a real store, then write one row behind its back."""
     with closing(SharedCookieStore(path)):
         pass
     with closing(sqlite3.connect(path)) as conn:
         conn.execute(
             "INSERT INTO coordination_cookies (namespace, host, payload, touched_at) VALUES (?, ?, ?, ?)",
-            ("", "example.com", payload, 1000.0),
+            ("", host, payload, 1000.0),
         )
         conn.commit()
 
@@ -356,3 +356,18 @@ def test_a_nonfinite_legacy_slot_is_counted_corrupt(tmp_path: Path) -> None:
         assert store.load("", "example.com") == {}
         assert store.last_read_rejection == "corrupt"
         assert store.rejected_reads["corrupt"] == 1
+
+
+@pytest.mark.parametrize("payload", [42, b"\x00\xff"], ids=["number-text", "blob"])
+def test_a_non_text_cookie_payload_costs_one_slot_not_the_namespace(tmp_path: Path, payload: object) -> None:
+    """Kills the mutant that crashes on a blob payload instead of costing one slot."""
+    path = tmp_path / "cookies.db"
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as writer:
+        writer.merge("", "good.example", {"sid": "ok"})
+    _plant_raw_row(path, payload, host="corrupt.example")
+
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as reader:
+        slots = reader.slots_for_namespace("")
+        assert slots == {"good.example": {"sid": "ok"}, "corrupt.example": {}}
+        assert reader.rejected_reads["corrupt"] == 1
+        assert reader.load("", "corrupt.example") == {}

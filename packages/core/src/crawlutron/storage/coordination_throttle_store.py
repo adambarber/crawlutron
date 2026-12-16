@@ -214,9 +214,9 @@ class CoordinationThrottleStore(CoordinationStore):
             ).fetchone()
         if row is None:
             return 0, now, 0.0
-        failures = int(row[0] or 0)
-        window_started = float(row[1] or now)
-        cooldown_until = float(row[2] or 0.0)
+        failures = 0 if row[0] is None else stored_number(row[0], "failures", int)
+        window_started = now if row[1] is None else stored_number(row[1], "window_started", float)
+        cooldown_until = 0.0 if row[2] is None else stored_number(row[2], "cooldown_until", float)
         if cooldown_until and cooldown_until <= now:
             return 0, now, 0.0
         return failures, window_started, cooldown_until

@@ -102,3 +102,61 @@ class TestTheLedgerReadsRefuseInsteadOfGuessing:
             assert (granted, window_started, grant) == (True, _WINDOW + 1.0, 1)
         finally:
             store.close()
+
+
+def _seed_key_bucket(
+    store: CoordinationThrottleStore,
+    bucket_key: str,
+    *,
+    failures: object = 0,
+    window_started: object = 0.0,
+    cooldown_until: object = 0.0,
+) -> None:
+    """Write one key-verify bucket row around the store."""
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        conn.execute(
+            "INSERT INTO coordination_throttle_buckets (kind, bucket_key, window_started, "
+            "count, failures, cooldown_until, max_failures, touched_at) "
+            "VALUES ('key_verify', ?, ?, 0, ?, ?, 0, 0.0)",
+            (bucket_key, window_started, failures, cooldown_until),
+        )
+        conn.commit()
+
+
+@pytest.mark.parametrize(
+    ("failures", "window_started", "cooldown_until", "column"),
+    [
+        ("not-a-number", 0.0, 0.0, "failures"),
+        (0, b"\x00\xff", 0.0, "window_started"),
+        (0, 0.0, "nan", "cooldown_until"),
+    ],
+    ids=["failures-text", "window-blob", "cooldown-nan"],
+)
+def test_a_corrupt_key_bucket_scalar_refuses_by_column_name(
+    tmp_path: Path,
+    failures: object,
+    window_started: object,
+    cooldown_until: object,
+    column: str,
+) -> None:
+    """Kills the mutants that keep bare int()/float() on the key-failure columns."""
+    store = _store(tmp_path)
+    try:
+        _seed_key_bucket(
+            store,
+            "corrupt-key",
+            failures=failures,
+            window_started=window_started,
+            cooldown_until=cooldown_until,
+        )
+        with pytest.raises(ValueError, match=column):
+            store.record_key_failure(
+                "corrupt-key",
+                now=100.0,
+                max_failures=3,
+                failure_window_seconds=60.0,
+                cooldown_seconds=30.0,
+                bucket_capacity=8,
+            )
+    finally:
+        store.close()

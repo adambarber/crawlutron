@@ -7,6 +7,7 @@ table-trust seam lives here: a skip compares against what the TABLE holds.
 from __future__ import annotations
 
 import hashlib
+import logging
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -14,10 +15,11 @@ from itertools import islice
 from typing import TYPE_CHECKING
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import dump_json
+from crawlutron.safety.json_safe import ParseRefused, dump_json
 from crawlutron.storage.safe_db import in_txn, txn_read
 from crawlutron.storage.sqlite_store import connection_data_version
 from safe_url.host_policy import HostPolicy
+from safe_url.url_redaction import redact_urls_in_text
 
 from .job_store_append import append_results, append_visited
 from .job_store_collections import FrontierEntryDict, FrontierQueue, _entry_priority
@@ -27,6 +29,8 @@ if TYPE_CHECKING:
     from .job_store_state import CrawlJobState
 
 __all__ = ["JobAccumulators"]
+
+_logger = logging.getLogger(__name__)
 
 # Full-table read SQL per collection for the post-growth no-op tie-break
 # when stored full_digest is None (no prior load). Same item shape as live.
@@ -188,7 +192,18 @@ class JobAccumulators:
             rows = self._conn.execute(
                 'SELECT payload FROM "crawl_job_results" WHERE job_id = ? ORDER BY seq', (job_id,)
             ).fetchall()
-        payloads = [_stored_object(row["payload"], "results") for row in rows]
+        payloads: list[dict[str, JsonValue]] = []
+        for row in rows:
+            try:
+                payloads.append(_stored_object(row["payload"], "results"))
+            except (ParseRefused, ValueError) as exc:
+                _logger.warning(
+                    "job_store_load_corrupt",
+                    extra={
+                        "job_id": redact_urls_in_text(job_id),
+                        "error": redact_urls_in_text(str(exc)),
+                    },
+                )
         # The loaded page history is already persisted: remember its identity so a
         # fresh process's first save is a no-op instead of a resync.
         self._record_content(job_id, "results", len(payloads), self._digest([]), self._digest(payloads))

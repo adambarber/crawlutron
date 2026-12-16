@@ -5,6 +5,8 @@ import pathlib
 import sqlite3
 import tempfile
 
+import pytest
+
 from crawlutron.models.crawl_policy import CrawlPolicy
 from tests._job_harnesses import make_crawled_job_store, make_job_store, raw_job_row
 from tests._log_sink import ESCAPED_FIELD, HOSTILE_FIELD
@@ -32,36 +34,39 @@ def test_load_missing_returns_none_no_warning(tmp_path, caplog):
     assert not any("job_store_load_corrupt" in r.message for r in caplog.records)
 
 
-def test_load_logs_warning_on_corruption(tmp_path, caplog):
-    store = make_job_store(tmp_path)
-    # A job whose stored page history is not valid JSON, written directly to
-    # the store's own file (the validated API refuses this shape).
+def _corrupt_result_row(store, job_id: str, seq: int, payload: object) -> None:
+    """Overwrite one persisted page-history row behind the store's back."""
     with raw_job_row(store) as connection:
         connection.execute(
-            """
-            INSERT INTO crawl_jobs
-            (job_id, root_url, policy, status,
-             created_at, updated_at, error, stats)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                "corrupt-id",
-                "http://example.com/",
-                "{}",
-                "pending",
-                0.0,
-                0.0,
-                None,
-                "{}",
-            ),
+            'UPDATE "crawl_job_results" SET payload = ? WHERE job_id = ? AND seq = ?',
+            (payload, job_id, seq),
         )
-        connection.execute(
-            'INSERT INTO "crawl_job_results" (job_id, seq, payload) VALUES (?, ?, ?)',
-            ("corrupt-id", 0, "{not valid json"),
-        )
-    with caplog.at_level(logging.WARNING):
-        assert store.load("corrupt-id") is None
-    assert any("job_store_load_corrupt" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("pages", "bad_payload", "empty_history"),
+    [
+        (2, "{not valid json", False),
+        (2, "[1, 2]", False),
+        (2, '{"url": "http://example.com/", "n": Infinity}', False),
+        (1, "{not valid json", True),
+    ],
+    ids=["json-sibling", "non-object-sibling", "non-finite-sibling", "corrupt-only"],
+)
+def test_a_corrupt_result_payload_is_skipped_and_the_job_still_loads(
+    tmp_path, caplog, pages, bad_payload, empty_history
+):
+    """Kills the whole-job None sentinel and the mutants that drop a good sibling."""
+    store, job = make_crawled_job_store(tmp_path, pages)
+    try:
+        _corrupt_result_row(store, job.job_id, 0, bad_payload)
+        with caplog.at_level(logging.WARNING):
+            loaded = store.load(job.job_id)
+        assert loaded is not None
+        assert loaded.results == ([] if empty_history else [job.results[1]])
+    finally:
+        store.close()
+    assert [r.getMessage() for r in caplog.records].count("job_store_load_corrupt") == 1
 
 
 def test_load_corruption_escapes_the_requested_id_and_error(tmp_path, caplog):
@@ -128,38 +133,3 @@ def test_a_nonfinite_frontier_row_does_not_escape_save_and_the_table_resyncs(tmp
         store.close()
     refusal = next(r for r in caplog.records if r.getMessage() == "job_store_save_corrupt")
     assert "priority" in refusal.__dict__["error"]
-
-
-def test_a_nonobject_result_payload_loads_none(tmp_path, caplog):
-    """Kills the mutant that drops the object guard: a list row would load as history."""
-    store = make_job_store(tmp_path)
-    try:
-        job = store.create("http://example.com/", CrawlPolicy())
-        with raw_job_row(store) as connection:
-            connection.execute(
-                'INSERT INTO "crawl_job_results" (job_id, seq, payload) VALUES (?, ?, ?)',
-                (job.job_id, 0, "[1, 2]"),
-            )
-        with caplog.at_level(logging.WARNING):
-            assert store.load(job.job_id) is None
-    finally:
-        store.close()
-    assert any("job_store_load_corrupt" in r.message for r in caplog.records)
-
-
-def test_a_nonfinite_result_payload_is_refused_by_the_json_door(tmp_path, caplog):
-    """Kills the mutant that keeps bare json.loads (Infinity admitted) and the one
-    that drops the ParseRefused arm (the refusal escapes instead of loading None)."""
-    store = make_job_store(tmp_path)
-    try:
-        job = store.create("http://example.com/", CrawlPolicy())
-        with raw_job_row(store) as connection:
-            connection.execute(
-                'INSERT INTO "crawl_job_results" (job_id, seq, payload) VALUES (?, ?, ?)',
-                (job.job_id, 0, '{"url": "http://example.com/", "n": Infinity}'),
-            )
-        with caplog.at_level(logging.WARNING):
-            assert store.load(job.job_id) is None
-    finally:
-        store.close()
-    assert any("job_store_load_corrupt" in r.message for r in caplog.records)

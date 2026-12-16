@@ -5,18 +5,22 @@ connection. Payloads store keyed by ``request_id`` with TTL + count + byte guard
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.serialization import from_wire, to_dict
-from crawlutron.safety.json_safe import dump_json, parse_stored_json
+from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.migrations import StoreSchema
 from crawlutron.storage.safe_db import StorageError, txn_read, txn_write
 from crawlutron.transport.freshness import default_clock
 from safe_url.host_policy import HostPolicy
+from safe_url.url_redaction import redact_urls_in_text
+
+_logger = logging.getLogger(__name__)
 
 # The write-edge byte cap: one retained row is a whole crawl response, so
 # without a byte bound the entry cap bounds rows, never retained bytes.
@@ -205,9 +209,21 @@ class CrawlResultStore(_PayloadStoreGuardrails):
                             " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
                             (cutoff, owner, at, at, request_id, limit),
                         ).fetchall()
-        return [
-            ((stored_at, request_id), parse_stored_json(payload)) for stored_at, request_id, payload in rows
-        ]
+        page: list[tuple[tuple[float, str], JsonValue]] = []
+        for stored_at, request_id, payload in rows:
+            try:
+                value = parse_stored_json(payload)
+            except ParseRefused as exc:
+                _logger.warning(
+                    "result_entry_corrupt",
+                    extra={
+                        "request_id": redact_urls_in_text(request_id),
+                        "error": redact_urls_in_text(str(exc)),
+                    },
+                )
+                continue
+            page.append(((stored_at, request_id), value))
+        return page
 
     def retained_count(self, *, owner: str | None = None) -> int:
         """Rows the TTL window still retains -- the rollup's honest denominator.

@@ -6,15 +6,19 @@ ever enters a row (#660). Rows are never rewritten; retention is a bounded roll.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
+from safe_url.url_redaction import redact_urls_in_text
+
+_logger = logging.getLogger(__name__)
 
 #: The trail's size bound. Key-admin actions are operator-paced, so the
 #: population is bounded by admin activity; 10k rows is under a megabyte.
@@ -81,7 +85,13 @@ class AdminAuditStore(CoordinationStore):
                     else self._conn.execute(query)
                 )
                 rows = cursor.fetchall()
-        return [AdminAuditEvent(**dict(zip(_COLUMNS, row, strict=False))) for row in rows]
+        events: list[AdminAuditEvent] = []
+        for row in rows:
+            try:
+                events.append(AdminAuditEvent(**dict(zip(_COLUMNS, row, strict=False))))
+            except ValidationError as exc:
+                _logger.warning("admin_audit_event_corrupt", extra={"error": redact_urls_in_text(str(exc))})
+        return events
 
     def _roll(self) -> None:
         """Drop rows past the age window or beyond the cap, inside the append."""
