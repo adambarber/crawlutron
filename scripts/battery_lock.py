@@ -95,10 +95,14 @@ def holder_pid(path: Path, slots: int = BATTERY_SLOTS) -> int | None:
 
 
 def _alive(pid: int) -> bool:
-    """True while a process named by ``pid`` exists; signal 0 probes and never sends."""
+    """True while a process named by ``pid`` exists; signal 0 probes and never sends.
+
+    An unrepresentable pid overflows the syscall and a process owned by another
+    user answers EPERM: neither is a holder of ours, so both read as not alive.
+    """
     try:
         os.kill(pid, 0)
-    except OSError:
+    except (OSError, OverflowError):
         return False
     return True
 

@@ -211,6 +211,15 @@ def test_holder_pid_reads_an_exclusive_admission_too(tmp_path) -> None:
         os.close(holder)
 
 
+def test_an_unrepresentable_holder_record_stays_quiet(tmp_path) -> None:
+    """read_holder admits ten digits; a pid beyond pid_t must not crash the refusal path."""
+    path = tmp_path / battery_lock.LOCK_NAME
+    slots = battery_lock.slot_paths(path, battery_lock.BATTERY_SLOTS)
+    slots[0].write_text("9999999999", encoding="utf-8")
+    assert battery_lock.read_holder(slots[0]) == 9_999_999_999
+    assert battery_lock.holder_pid(path) is None
+
+
 def test_a_zero_budget_tries_once_and_refuses(tmp_path, monkeypatch) -> None:
     """Kills the sleep-then-refuse mutant: budget 0 means one attempt, no poll."""
     path = tmp_path / battery_lock.LOCK_NAME
