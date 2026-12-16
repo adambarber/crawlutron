@@ -42,15 +42,41 @@ def _lane_gate(database: Path) -> subprocess.CompletedProcess[str]:
     return run_gate(LANE_GATE, cwd=REPO_ROOT, OPENCODE_DB=str(database), LANE_TARGET="8")
 
 
+def _ledger_gate(tmp_path: Path, records: dict[str, dict[str, object]]) -> subprocess.CompletedProcess[str]:
+    return _lane_gate(_ledger(tmp_path / "opencode.db", records))
+
+
+def _store_gate(tmp_path: Path, entries: dict[str, dict[str, object]]) -> subprocess.CompletedProcess[str]:
+    return _lane_gate(_store(tmp_path / "opencode.db", entries))
+
+
+def _active_records(column: str, state: str = "active") -> dict[str, dict[str, object]]:
+    return {f"ses_{index}": {column: state, "agentLabel": f"agent-{index}"} for index in range(8)}
+
+
+def _assert_failed_code(completed: subprocess.CompletedProcess[str]) -> None:
+    assert completed.returncode == 1, completed.stdout
+
+
+def _assert_failed(completed: subprocess.CompletedProcess[str]) -> None:
+    _assert_failed_code(completed)
+    assert "FAILED" in completed.stdout, completed.stdout
+
+
+def _assert_passed(completed: subprocess.CompletedProcess[str], active: str) -> None:
+    assert completed.returncode == 0, completed.stdout
+    assert f"{active}/8 active" in completed.stdout, completed.stdout
+
+
+def _assert_single_active(completed: subprocess.CompletedProcess[str]) -> None:
+    assert "1/8 active" in completed.stdout, completed.stdout
+    assert "FAILED" not in completed.stdout, completed.stdout
+
+
 def test_lane_gate_names_a_renamed_lifecycle_column(tmp_path: Path) -> None:
     """A store renamed ``state`` to ``status`` must red naming both, not report zero agents."""
-    database = _ledger(
-        tmp_path / "opencode.db",
-        {f"ses_{index}": {"status": "active", "agentLabel": f"agent-{index}"} for index in range(8)},
-    )
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
-    assert "FAILED" in completed.stdout, completed.stdout
+    completed = _ledger_gate(tmp_path, _active_records("status"))
+    _assert_failed(completed)
     assert "'state'" in completed.stdout, completed.stdout
     assert "status" in completed.stdout, completed.stdout
     assert "0/8" not in completed.stdout, completed.stdout
@@ -58,21 +84,15 @@ def test_lane_gate_names_a_renamed_lifecycle_column(tmp_path: Path) -> None:
 
 def test_lane_gate_counts_active_agents_once_the_schema_matches(tmp_path: Path) -> None:
     """Eight active records on the expected schema read as ``8/8 active`` and pass."""
-    database = _ledger(
-        tmp_path / "opencode.db",
-        {f"ses_{index}": {"state": "active", "agentLabel": f"agent-{index}"} for index in range(8)},
-    )
-    completed = _lane_gate(database)
-    assert completed.returncode == 0, completed.stdout
-    assert "8/8 active" in completed.stdout, completed.stdout
+    completed = _ledger_gate(tmp_path, _active_records("state"))
+    _assert_passed(completed, "8")
     assert "schema verified: kv[key, value]" in completed.stdout, completed.stdout
 
 
 def test_lane_gate_reports_zero_active_only_from_a_verified_schema(tmp_path: Path) -> None:
     """Zero rows is a free-slot verdict only after the schema was verified, and says so."""
-    database = _ledger(tmp_path / "opencode.db", {})
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
+    completed = _ledger_gate(tmp_path, {})
+    _assert_failed_code(completed)
     assert "0/8 active" in completed.stdout, completed.stdout
     assert "schema verified: kv[key, value]" in completed.stdout, completed.stdout
     assert "0 ledger rows" in completed.stdout, completed.stdout
@@ -81,12 +101,11 @@ def test_lane_gate_reports_zero_active_only_from_a_verified_schema(tmp_path: Pat
 def test_lane_gate_reads_a_delivered_only_store_as_idle_not_broken(tmp_path: Path) -> None:
     """Delivered tokens are not tasks: an idle store reports idle, never a schema fault."""
     suffix = f"delivered/ses_delivered/{'b' * 64}"
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {f"v3/{suffix}": {"at": 1, "token": "t"}, f"v4/{'a' * 64}/{suffix}": {"at": 2, "token": "u"}},
     )
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
+    _assert_failed_code(completed)
     assert "0/8 active" in completed.stdout, completed.stdout
     assert "schema verified: kv[key, value]" in completed.stdout, completed.stdout
     assert "FAILED" not in completed.stdout, completed.stdout
@@ -101,20 +120,18 @@ def test_lane_gate_counts_active_tasks_alongside_delivered_records(tmp_path: Pat
     active: dict[str, dict[str, object]] = {
         f"v4/{'a' * 64}/active/ses_{i}": {"state": "active", "agentLabel": f"a{i}"} for i in range(3)
     }
-    completed = _lane_gate(_store(tmp_path / "opencode.db", {**delivered, **active}))
+    completed = _store_gate(tmp_path, {**delivered, **active})
     assert "3/8 active" in completed.stdout, completed.stdout
     assert "FAILED" not in completed.stdout, completed.stdout
 
 
 def test_lane_gate_names_the_kind_of_a_stateless_non_delivered_record(tmp_path: Path) -> None:
     """A renamed column reds naming the record kind and its actual columns."""
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {f"v4/{'a' * 64}/retained/ses_x": {"status": "active", "agentLabel": "x"}},
     )
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
-    assert "FAILED" in completed.stdout, completed.stdout
+    _assert_failed(completed)
     assert "'retained'" in completed.stdout, completed.stdout
     assert "status" in completed.stdout, completed.stdout
     assert "is not an active task" in completed.stdout, completed.stdout
@@ -123,36 +140,27 @@ def test_lane_gate_names_the_kind_of_a_stateless_non_delivered_record(tmp_path: 
 
 def test_lane_gate_reds_a_state_two_near_miss(tmp_path: Path) -> None:
     """``state_two`` is not a lifecycle column, so it must red rather than read as idle."""
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {f"v4/{'a' * 64}/active/ses_x": {"state_two": "active", "agentLabel": "x"}},
     )
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
-    assert "FAILED" in completed.stdout, completed.stdout
+    _assert_failed(completed)
     assert "state_two" in completed.stdout, completed.stdout
 
 
 def test_lane_gate_counts_uppercase_state_values_as_active(tmp_path: Path) -> None:
     """An enum spelling change to ``ACTIVE`` still reads as an active agent."""
-    database = _ledger(
-        tmp_path / "opencode.db",
-        {f"ses_{i}": {"state": "ACTIVE", "agentLabel": f"a{i}"} for i in range(8)},
-    )
-    completed = _lane_gate(database)
-    assert completed.returncode == 0, completed.stdout
-    assert "8/8 active" in completed.stdout, completed.stdout
+    completed = _ledger_gate(tmp_path, _active_records("state", "ACTIVE"))
+    _assert_passed(completed, "8")
 
 
 def test_lane_gate_does_not_read_state_in_a_non_terminal_segment(tmp_path: Path) -> None:
     """A key segment spelled ``state`` is not a lifecycle kind, so it never counts active."""
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {f"v4/{'a' * 64}/state/ses_x": {"state": "active", "agentLabel": "x"}},
     )
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
-    assert "FAILED" in completed.stdout, completed.stdout
+    _assert_failed(completed)
     assert "is not an active task" in completed.stdout, completed.stdout
     assert "0/8 active" not in completed.stdout, completed.stdout
     assert "1/8 active" not in completed.stdout, completed.stdout
@@ -166,71 +174,63 @@ def test_lane_gate_names_a_missing_ledger_table(tmp_path: Path) -> None:
         connection.execute("create table event (id integer primary key)")
     connection.close()
     completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
+    _assert_failed(completed)
     assert "'kv'" in completed.stdout, completed.stdout
     assert "missing" in completed.stdout, completed.stdout
 
 
 def test_lane_gate_classifies_a_short_non_hex_id_segment(tmp_path: Path) -> None:
     """A v4 key whose id segment is short and non-hex names its kind, never the id."""
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {"v4/ses_ab12/active/ses_x": {"state": "active", "agentLabel": "x"}},
     )
-    completed = _lane_gate(database)
-    assert "1/8 active" in completed.stdout, completed.stdout
-    assert "FAILED" not in completed.stdout, completed.stdout
+    _assert_single_active(completed)
 
 
 def test_lane_gate_classifies_an_id_segment_carrying_separators(tmp_path: Path) -> None:
     """An id segment holding ``-`` or ``_`` is still not mistaken for the record kind."""
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {"v4/run-42_a/active/ses_x": {"state": "active", "agentLabel": "x"}},
     )
-    completed = _lane_gate(database)
-    assert "1/8 active" in completed.stdout, completed.stdout
-    assert "FAILED" not in completed.stdout, completed.stdout
+    _assert_single_active(completed)
 
 
 def test_lane_gate_reds_a_genuinely_unknown_kind(tmp_path: Path) -> None:
     """A kind outside the gate's vocabulary is a schema fault and must be named as one."""
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {f"v4/{'a' * 64}/queued/ses_x": {"state": "queued", "agentLabel": "x"}},
     )
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
+    _assert_failed(completed)
     assert "unrecognised record kind 'queued'" in completed.stdout, completed.stdout
 
 
 def test_lane_gate_ignores_a_unicode_digit_version_segment(tmp_path: Path) -> None:
     """Non-ASCII digits do not make a version segment, so the first segment is the kind slot."""
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {f"v\u0664/{'a' * 64}/queued/ses_x": {"state": "queued", "agentLabel": "x"}},
     )
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
+    _assert_failed(completed)
     assert "unrecognised record kind 'v\u0664'" in completed.stdout, completed.stdout
     assert "record kind 'queued'" not in completed.stdout, completed.stdout
 
 
 def test_lane_gate_names_a_key_with_no_kind_segment(tmp_path: Path) -> None:
     """A key too short to hold a kind is reported by the label that says exactly that."""
-    database = _store(tmp_path / "opencode.db", {"v4/ses_x": {"state": "active"}})
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
+    completed = _store_gate(tmp_path, {"v4/ses_x": {"state": "active"}})
+    _assert_failed(completed)
     assert "unrecognised record kind '<no kind segment>'" in completed.stdout, completed.stdout
 
 
 def test_lane_gate_names_an_active_task_that_carries_no_label(tmp_path: Path) -> None:
     """An unlabelled active record reads by a named placeholder, never a bare ``?``."""
-    database = _store(
-        tmp_path / "opencode.db",
+    completed = _store_gate(
+        tmp_path,
         {f"v4/{'a' * 64}/active/ses_x": {"state": "active"}},
     )
-    completed = _lane_gate(database)
-    assert completed.returncode == 1, completed.stdout
+    _assert_failed_code(completed)
     assert "FREE SLOTS — <unlabelled active task>" in completed.stdout, completed.stdout
     assert "none active" not in completed.stdout, completed.stdout
