@@ -121,7 +121,8 @@ def _discovered_files(
                 )
             selected = tuple(sorted(p for p in keep if p.relative_to(root).as_posix() in tracked))
     if content:
-        return {path: path.read_text(encoding="utf-8") for path in selected}
+        # Content sweeps survive undecodable bytes: the read door replaces them.
+        return {path: read_file_text(path, errors="replace") for path in selected}
     return selected
 
 
