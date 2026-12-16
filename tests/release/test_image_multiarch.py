@@ -13,14 +13,14 @@ from scripts.browser_render_smoke import MARKER as _RENDER_MARKER
 from scripts.release import image_smoke
 from tests._walk_primitives import read_file_text
 from tests.release._fake_run import FakeRun
+from tests.release._recorded_runner import RecordedRunner
 from tests.release._script_loader import load_script
 
 PLATFORMS = ("linux/amd64", "linux/arm64")
 _VERSION = "0.5.2"
-_MISSING = object()
 
 
-class _Docker:
+class _Docker(RecordedRunner):
     """A docker CLI double: records commands, answers index reads, fails named verbs."""
 
     def __init__(
@@ -29,16 +29,13 @@ class _Docker:
         fail: tuple[str, ...] = (),
         silent_render: bool = False,
     ) -> None:
+        super().__init__()
         self.served = served
         self.fail = fail
         self.silent_render = silent_render
         self.version = _VERSION
-        self.commands: list[list[str]] = []
-        self.timeouts: list[object] = []
 
-    def __call__(self, command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        self.commands.append(list(command))
-        self.timeouts.append(kwargs.get("timeout", _MISSING))
+    def answer(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         if command[:3] == ["docker", "buildx", "imagetools"]:
             return self._index(command)
         if command[1] in self.fail:
@@ -100,6 +97,22 @@ def _arrange(
     else:
         monkeypatch.setattr(image, "_generate_sbom", lambda *args, **kwargs: None)
     return image, recorded
+
+
+def _refusing_image(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, docker: _Docker):
+    image, recorded = _arrange(monkeypatch, tmp_path, docker)
+    with pytest.raises(SystemExit) as refusal:
+        image.main()
+    return refusal, recorded
+
+
+def _publish_case(monkeypatch: pytest.MonkeyPatch, targets: tuple[str, ...]):
+    image = load_script("image")
+    docker = _Docker()
+    monkeypatch.setattr(image, "_run", docker)
+    local = {platform: image._local_image(_VERSION, platform) for platform in PLATFORMS}
+    image._publish(targets, local)
+    return image, docker, local
 
 
 def test_the_declared_platform_inventory_is_pinned() -> None:
@@ -170,10 +183,7 @@ def test_a_probe_that_exits_zero_without_the_marker_fails_the_smoke(
 ) -> None:
     """Kills the exit-code-only mutant: rc 0 with no marker never passes as a render."""
     docker = _Docker(silent_render=True)
-    image, _ = _arrange(monkeypatch, tmp_path, docker)
-
-    with pytest.raises(SystemExit) as refusal:
-        image.main()
+    refusal, _ = _refusing_image(monkeypatch, tmp_path, docker)
 
     assert refusal.value.code == 3
     assert "did not render a page" in capsys.readouterr().err
@@ -185,10 +195,7 @@ def test_nothing_is_pushed_when_a_platform_smoke_fails(
 ) -> None:
     """A failing container run refuses the release before any registry write."""
     docker = _Docker(fail=("run",))
-    image, recorded = _arrange(monkeypatch, tmp_path, docker)
-
-    with pytest.raises(SystemExit) as refusal:
-        image.main()
+    refusal, recorded = _refusing_image(monkeypatch, tmp_path, docker)
 
     assert refusal.value.code == 3
     assert "Docker run failed" in capsys.readouterr().err
@@ -202,10 +209,7 @@ def test_nothing_is_pushed_when_the_render_exec_fails(
 ) -> None:
     """Kills the exec-failure-ignored double: a refused browser launch stops the release."""
     docker = _Docker(fail=("exec",))
-    image, recorded = _arrange(monkeypatch, tmp_path, docker)
-
-    with pytest.raises(SystemExit) as refusal:
-        image.main()
+    refusal, recorded = _refusing_image(monkeypatch, tmp_path, docker)
 
     assert refusal.value.code != 0
     assert docker.matching("push") == []
@@ -217,10 +221,7 @@ def test_a_published_index_missing_arm64_reds_naming_the_arch(
 ) -> None:
     """A registry serving amd64 only refuses the release, naming linux/arm64."""
     docker = _Docker(served=("linux/amd64",))
-    image, recorded = _arrange(monkeypatch, tmp_path, docker)
-
-    with pytest.raises(SystemExit) as refusal:
-        image.main()
+    refusal, recorded = _refusing_image(monkeypatch, tmp_path, docker)
 
     assert refusal.value.code == 4
     err = capsys.readouterr().err
@@ -254,16 +255,11 @@ def test_each_index_assembles_sources_from_its_own_registry(monkeypatch: pytest.
     Every assembled source is pushed, and tagged from its own platform's local image,
     so a skipped push or a swapped pairing cannot hide behind a correct create.
     """
-    image = load_script("image")
-    docker = _Docker()
-    monkeypatch.setattr(image, "_run", docker)
     targets = (
         "ghcr.io/owner/crawlutron:0.5.2",
         "docker.io/hub-user/crawlutron:0.5.2",
     )
-    local = {platform: image._local_image(_VERSION, platform) for platform in PLATFORMS}
-
-    image._publish(targets, local)
+    _, docker, local = _publish_case(monkeypatch, targets)
 
     creates = docker.matching("manifest", "create")
     assert len(creates) == len(targets)
@@ -285,13 +281,8 @@ def test_each_index_assembles_sources_from_its_own_registry(monkeypatch: pytest.
 
 def test_two_tags_of_one_registry_do_not_share_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     """The :latest index names its own staging refs, never the version tag's."""
-    image = load_script("image")
-    docker = _Docker()
-    monkeypatch.setattr(image, "_run", docker)
     targets = ("ghcr.io/owner/crawlutron:0.5.2", "ghcr.io/owner/crawlutron:latest")
-    local = {platform: image._local_image(_VERSION, platform) for platform in PLATFORMS}
-
-    image._publish(targets, local)
+    _, docker, _ = _publish_case(monkeypatch, targets)
 
     creates = docker.matching("manifest", "create")
     version_sources = creates[0][creates[0].index("--amend") + 2 :]
@@ -321,10 +312,7 @@ def test_a_failed_platform_push_fails_without_publishing_a_manifest(
 ) -> None:
     """A partial push exits 4 and never creates or pushes an index."""
     docker = _Docker(fail=("push",))
-    image, _ = _arrange(monkeypatch, tmp_path, docker)
-
-    with pytest.raises(SystemExit) as refusal:
-        image.main()
+    refusal, _ = _refusing_image(monkeypatch, tmp_path, docker)
 
     assert refusal.value.code == 4
     assert "Docker push failed" in capsys.readouterr().err

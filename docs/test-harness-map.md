@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **218** support modules in **18** directories.
+The tree holds **219** support modules in **18** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -259,6 +259,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | --- | --- |
 | `_fake_run` | A subprocess double that records release-script command construction. |
 | `_install_graph_doubles` | Run doubles and report fixtures shared by the install-graph wait suites. |
+| `_recorded_runner` | A recording subprocess double shared by the release script test suites. |
 | `_scratch_repo` | Real scratch git repositories for release roster tests, never the live tree. |
 | `_script_loader` | Load release entrypoints as modules for behavioral tests. |
 | `_script_run_harness` | Shared arrangement for release scripts wired to a FakeRun and a scratch root. |
