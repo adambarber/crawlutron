@@ -305,13 +305,7 @@ class ContentCache:
             if self.max_entry_bytes is not None and size > self.max_entry_bytes:
                 return
         self.write_data(path, data)
-        with self._lock:
-            # The prior size is read here (not before the check) so a concurrent
-            # commit cannot leave the byte total off by a stale delta.
-            self._commit_entry_locked(key, path, size)
-            self._index_cached_at[key] = (expires, envelope["cached_at"])
-            self._remember_memory_locked(key, value, expires, size)
-        self._enforce_limits()
+        self._finish_write(key, path, size, envelope, value, expires)
 
     async def aget(self, key: str) -> JsonValue | None:
         """Async ``get``: the envelope read + parse go off the loop and off the lock."""
@@ -337,17 +331,22 @@ class ContentCache:
                 # Refuse before any disk write: the payload never hits
                 # disk and any still-valid older entry is kept.
                 return
-        try:
-            await asyncio.to_thread(self.write_data, path, data)
-        except BaseException:
-            # Nothing above mutated on failure and atomic_write_text leaves the
-            # prior file intact: the pre-write state is consistent. Just propagate.
-            raise
+        await asyncio.to_thread(self.write_data, path, data)
+        self._finish_write(key, path, size, envelope, value, expires)
+
+    def _finish_write(
+        self,
+        key: str,
+        path: Path,
+        size: int,
+        envelope: CacheEnvelope,
+        value: JsonValue,
+        expires: float | None,
+    ) -> None:
+        """Publish a committed write to the index, freshness mirror and RAM mirror, then enforce limits."""
         with self._lock:
-            # The prior size is read here (not before the check) so a concurrent
-            # commit cannot leave the byte total off by a stale delta.
             self._commit_entry_locked(key, path, size)
-            # Mirror only after the write commits, under the shared gate.
+            self._index_cached_at[key] = (expires, envelope["cached_at"])
             self._remember_memory_locked(key, value, expires, size)
         self._enforce_limits()
 
