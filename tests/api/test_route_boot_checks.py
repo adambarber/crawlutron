@@ -66,3 +66,21 @@ def test_every_posture_factory_stamps_its_routes(factory: _Factory) -> None:
 
     app = harness_app(router)
     validate_route_postures(app)
+
+
+def test_a_route_mounted_through_a_sub_app_refuses_boot() -> None:
+    """Checks 1: a Starlette mount is walked too - its routes cannot hide from boot."""
+    from fastapi import FastAPI
+
+    sub = FastAPI()
+
+    @sub.get("/sub")
+    async def sub_route() -> None:
+        """A route body with no behavior; the mount is the subject."""
+
+    app = FastAPI()
+    app.mount("/sub", sub)
+    with pytest.raises(RuntimeError) as excinfo:
+        validate_route_postures(app)
+    assert _UNDECLARED in str(excinfo.value)
+    assert "/sub" in str(excinfo.value)

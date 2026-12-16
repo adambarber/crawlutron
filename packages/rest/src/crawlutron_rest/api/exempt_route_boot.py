@@ -29,6 +29,10 @@ def collect_mounted(
             if inner is not None:
                 collect_mounted(getattr(inner, "routes", ()), mounted, owners, inner)
             continue
+        mounted_routes = getattr(route, "routes", None)
+        if mounted_routes is not None and not isinstance(route, APIRoute):
+            collect_mounted(mounted_routes, mounted, owners, None)
+            continue
         if not isinstance(route, APIRoute):
             continue
         if owners is not None:
