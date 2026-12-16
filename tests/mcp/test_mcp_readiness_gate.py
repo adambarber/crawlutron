@@ -35,50 +35,41 @@ _Stub = Callable[..., Awaitable[object]]
 _StubFactory = Callable[[_Active, list[int]], _Stub]
 
 
-def _map_stub(active: _Active, held: list[int]) -> _Stub:
-    """A map executor that records the readiness count alive during its run."""
+def _recording_stub(active: _Active, held: list[int], build):
+    """A door executor that records the readiness count alive during its run."""
 
     async def _run(*args: object, **kwargs: object) -> object:
         del args, kwargs
         held.append(active())
-        return {"all_urls": []}
+        return build()
 
     return _run
+
+
+def _map_stub(active: _Active, held: list[int]) -> _Stub:
+    """A map executor that records the readiness count alive during its run."""
+    return _recording_stub(active, held, lambda: {"all_urls": []})
 
 
 def _crawl_stub(active: _Active, held: list[int]) -> _Stub:
     """A crawl executor that records the readiness count alive during its run."""
 
-    async def _run(*args: object, **kwargs: object) -> object:
-        del args, kwargs
-        held.append(active())
-        envelope: dict[str, object] = {"results": [], "request_id": "req-1", "submitted_count": 0}
-        envelope["policy_schema_version"] = ""
-        return envelope
+    def envelope() -> dict[str, object]:
+        result: dict[str, object] = {"results": [], "request_id": "req-1", "submitted_count": 0}
+        result["policy_schema_version"] = ""
+        return result
 
-    return _run
+    return _recording_stub(active, held, envelope)
 
 
 def _render_stub(active: _Active, held: list[int]) -> _Stub:
     """A render executor that records the readiness count alive during its run."""
-
-    async def _run(*args: object, **kwargs: object) -> object:
-        del args, kwargs
-        held.append(active())
-        return {"results": [], "request_id": "req-1", "submitted_count": 0}
-
-    return _run
+    return _recording_stub(active, held, lambda: {"results": [], "request_id": "req-1", "submitted_count": 0})
 
 
 def _search_stub(active: _Active, held: list[int]) -> _Stub:
     """A search executor that records the readiness count alive during its run."""
-
-    async def _run(*args: object, **kwargs: object) -> object:
-        del args, kwargs
-        held.append(active())
-        return {"success": True, "data": []}
-
-    return _run
+    return _recording_stub(active, held, lambda: {"success": True, "data": []})
 
 
 def _read_stub(active: _Active, held: list[int]) -> _Stub:

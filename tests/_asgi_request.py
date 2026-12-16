@@ -3,6 +3,7 @@ same scope and receive-closure, and the copies drifted (jscpd clone-pairs).
 """
 
 import json
+from typing import cast
 
 from starlette.requests import Request
 from starlette.responses import Response
@@ -20,6 +21,28 @@ def assert_body_deadline(response: Response) -> None:
     assert response.status_code == 413, response.status_code
     envelope = json.loads(bytes(response.body))
     assert envelope["code"] == "request_body_deadline", envelope
+
+
+def assert_deadline_envelope(response: Response, *, status: int, code: str) -> dict[str, object]:
+    """One body refusal envelope: status, close header and named code."""
+    assert response.status_code == status, response.status_code
+    assert response.headers["Connection"] == "close"
+    envelope = cast(dict[str, object], json.loads(bytes(response.body)))
+    assert envelope["code"] == code, envelope
+    return envelope
+
+
+def assert_stalled_refusal(response: Response) -> dict[str, object]:
+    """The stalled-read refusal, named as the stall and never the byte cap."""
+    envelope = assert_deadline_envelope(response, status=408, code="request_timeout")
+    message = envelope["message"]
+    assert isinstance(message, str) and "stall" in message.lower(), envelope
+    return envelope
+
+
+def assert_no_max_bytes_detail(envelope: dict[str, object]) -> None:
+    details = envelope.get("details")
+    assert details is None or not (isinstance(details, dict) and "max_bytes" in details), envelope
 
 
 def body_reader_call_next(seen: dict[str, bytes], *, probe: bool = True):

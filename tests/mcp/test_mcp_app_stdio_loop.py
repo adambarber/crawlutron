@@ -50,6 +50,12 @@ _CEREMONY: dict[str, JsonValue] = {
 }
 
 
+async def _serve_script(monkeypatch, script: str) -> list[str]:
+    out = _scripted(monkeypatch, script)
+    assert await serve(_EchoTransport()) == 0
+    return out.getvalue().splitlines()
+
+
 async def test_the_loop_answers_every_non_empty_line_and_skips_blanks(monkeypatch) -> None:
     """One response per non-empty line: a valid call, a broken body, and EOF."""
     script = (
@@ -62,9 +68,7 @@ async def test_the_loop_answers_every_non_empty_line_and_skips_blanks(monkeypatc
         '{"jsonrpc": "2.0", "id": 2, \n'
         "[1, 2, 3]\n"
     )
-    out = _scripted(monkeypatch, script)
-    assert await serve(_EchoTransport()) == 0
-    lines = out.getvalue().splitlines()
+    lines = await _serve_script(monkeypatch, script)
     assert len(lines) == 3
     assert '"id": 1' in lines[0]
     assert str(INVALID_REQUEST) in lines[1]
@@ -116,9 +120,7 @@ async def test_the_loop_writes_nothing_for_a_notification(monkeypatch) -> None:
         '{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {}}\n'
         '{"jsonrpc": "2.0", "id": 7, "method": "tools/list"}\n'
     )
-    out = _scripted(monkeypatch, script)
-    assert await serve(_EchoTransport()) == 0
-    lines = out.getvalue().splitlines()
+    lines = await _serve_script(monkeypatch, script)
     assert len(lines) == 1, f"a notification was answered: {lines}"
     assert '"id": 7' in lines[0]
 

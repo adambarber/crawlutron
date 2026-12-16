@@ -5,7 +5,6 @@ aggregate budget (#2118)."""
 from __future__ import annotations
 
 import asyncio
-import json
 
 from starlette.responses import Response
 
@@ -13,6 +12,7 @@ import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
 from tests._asgi_request import (
     assert_body_deadline,
+    assert_stalled_refusal,
     drain,
     draining_app,
     make_request,
@@ -38,11 +38,7 @@ async def test_undeclared_stalled_receive_is_a_named_refusal(monkeypatch):
 
     response = await _run_undeclared(stalled_receive(stalled), draining_app(), clock=Timeline())
 
-    assert response.status_code == 408, response.status_code
-    assert response.headers["Connection"] == "close"
-    envelope = json.loads(bytes(response.body))
-    assert envelope["code"] == "request_timeout", envelope
-    assert "stall" in envelope["message"].lower(), envelope
+    assert_stalled_refusal(response)
 
 
 async def test_undeclared_slow_but_complete_delivery_succeeds(monkeypatch):
