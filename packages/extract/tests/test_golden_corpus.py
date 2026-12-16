@@ -135,11 +135,11 @@ def test_golden_xlsx_pins_korean_body() -> None:
 
 
 def test_golden_pptx_pins_slide_title() -> None:
-    """PPTX yields the slide title with the slide boundary marker."""
+    """PPTX yields the title plus its real notes slide, whose only text is the slide number."""
     result = _extract(
         "49386-null_dates.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     )
-    assert result.text == "[Slide 1]\nTitle"
+    assert result.text == "[Slide 1]\nTitle\n[Notes] 1"
     assert result.quality == Quality.MEDIUM
 
 

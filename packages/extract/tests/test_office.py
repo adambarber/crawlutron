@@ -285,7 +285,7 @@ def test_pptx_slide_boundaries_and_speaker_notes():
         content_types,
         rels,
         slide,
-        extra=[("ppt/slides/notesSlide1-notes.xml", notes_xml)],
+        extra=[("ppt/notesSlides/notesSlide1.xml", notes_xml)],
         main_path="ppt/slides/slide1.xml",
     )
     result = extract(pptx, PPTX_TYPE)

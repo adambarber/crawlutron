@@ -83,9 +83,76 @@ def _make_pptx_with_notes(notes: bytes) -> bytes:
         _content_types_xml([(b"/ppt/slides/slide1.xml", b"slide+xml")]),
         b"",
         slide,
-        extra=[("ppt/slides/notesSlide1-notes.xml", notes)],
+        extra=[("ppt/notesSlides/notesSlide1.xml", notes)],
         main_path="ppt/slides/slide1.xml",
     )
+
+
+def _pptx_with_slides(slides: list[tuple[str, str | None]]) -> bytes:
+    """Build slides with optional real OPC speaker notes at ppt/notesSlides."""
+    overrides = []
+    extras: list[tuple[str, bytes]] = []
+    main_xml = b""
+    for index, (body, notes) in enumerate(slides, start=1):
+        slide_path = f"ppt/slides/slide{index}.xml"
+        overrides.append((b"/" + slide_path.encode(), b"slide+xml"))
+        if body:
+            slide_xml = f"<p:sld><p:cSld><p:sp><a:t>{body}</a:t></p:sp></p:cSld></p:sld>".encode()
+        else:
+            slide_xml = b"<p:sld><p:cSld/></p:sld>"
+        if index == 1:
+            main_xml = slide_xml
+        else:
+            extras.append((slide_path, slide_xml))
+        if notes is not None:
+            notes_xml = (
+                '<?xml version="1.0"?><p:notes xmlns:a="http://schemas.openxmlformats.org/'
+                f'drawingml/2006/main"><a:t>{notes}</a:t></p:notes>'
+            ).encode()
+            extras.append((f"ppt/notesSlides/notesSlide{index}.xml", notes_xml))
+    return _make_zip(
+        _content_types_xml(overrides), b"", main_xml, extra=extras, main_path="ppt/slides/slide1.xml"
+    )
+
+
+def test_real_layout_notes_are_attributed_to_their_slide():
+    """Kills the wrong-path mutant and the mutant that attaches notes to slide 1."""
+    pptx = _pptx_with_slides([("First body", None), ("Second body", "Notes on second")])
+    result = extract(pptx, PPTX_TYPE)
+    assert result.text == ("[Slide 1]\nFirst body\n[Slide 2]\nSecond body\n[Notes] Notes on second")
+
+
+def test_a_notes_only_slide_with_an_empty_body_still_extracts_its_notes():
+    """Kills the mutant that only opens the notes member when the slide has body text."""
+    result = extract(_pptx_with_slides([("", "Only notes")]), PPTX_TYPE)
+    assert result.text == "[Slide 1]\n[Notes] Only notes"
+
+
+def test_a_slide_without_a_notes_member_emits_no_notes_marker():
+    """Kills the mutant that reports the slide body itself as notes."""
+    result = extract(_pptx_with_slides([("Body only", None)]), PPTX_TYPE)
+    assert result.text == "[Slide 1]\nBody only"
+
+
+def test_empty_notes_emit_no_notes_marker():
+    """Kills the mutant that emits an empty [Notes] line."""
+    result = extract(_pptx_with_slides([("Body", "")]), PPTX_TYPE)
+    assert result.text == "[Slide 1]\nBody"
+
+
+def test_the_old_wrong_notes_path_is_ignored():
+    """Kills the mutant that keeps reading the non-existent ppt/slides/notesSlide path."""
+    slide = b"<p:sld><p:cSld><p:sp><a:t>Body</a:t></p:sp></p:cSld></p:sld>"
+    legacy_notes = b'<?xml version="1.0"?><p:notes><a:t>Legacy notes</a:t></p:notes>'
+    pptx = _make_zip(
+        _content_types_xml([(b"/ppt/slides/slide1.xml", b"slide+xml")]),
+        b"",
+        slide,
+        extra=[("ppt/slides/notesSlide1-notes.xml", legacy_notes)],
+        main_path="ppt/slides/slide1.xml",
+    )
+    result = extract(pptx, PPTX_TYPE)
+    assert result.text == "[Slide 1]\nBody"
 
 
 @pytest.mark.parametrize("name", sorted(STRIP_GOLDEN))
