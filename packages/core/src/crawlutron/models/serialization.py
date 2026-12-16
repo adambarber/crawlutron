@@ -5,6 +5,7 @@ from_wire reads the same annotations, so a changed field moves both at once.
 
 from __future__ import annotations
 
+import math
 import types
 from collections.abc import Callable, Mapping
 from dataclasses import MISSING, fields, is_dataclass
@@ -99,35 +100,63 @@ def from_wire[ResultT: object](
     return cast(ResultT, _rebuild_dataclass(cls, payload, policy=policy))
 
 
-def _rebuild_value(annotation: object, value: object, *, policy: HostPolicy) -> object:
+def _refuse_non_finite(value: object, field: str) -> None:
+    """Refuse a stored non-finite float anywhere in a leaf, naming its field path."""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{field} must be finite, not {value!r}")
+        return
+    if isinstance(value, Mapping):
+        for key, item in cast(Mapping[object, object], value).items():
+            _refuse_non_finite(item, f"{field}.{key}")
+        return
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(cast(list[object], value)):
+            _refuse_non_finite(item, f"{field}[{index}]")
+
+
+def _rebuild_value(annotation: object, value: object, *, policy: HostPolicy, field: str) -> object:
     """One value from a serialized record, put back to its declared shape -- only
     structure is rebuilt (nested dataclasses, lists of them). Taxonomy members
     are NOT re-checked here: the real constructor does that in LiteralChecked.
     """
+    _refuse_non_finite(value, field)
     if annotation is NormalizedUrl:
         # The wire value for a NormalizedUrl is its raw string.
         return NormalizedUrl(cast(str, value), policy=policy)
     if is_dataclass(annotation) and isinstance(annotation, type):
-        return _rebuild_dataclass(annotation, value, policy=policy) if isinstance(value, Mapping) else value
+        return (
+            _rebuild_dataclass(annotation, value, policy=policy, path=field)
+            if isinstance(value, Mapping)
+            else value
+        )
     origin = get_origin(annotation)
     if origin is list and isinstance(value, list):
         args = get_args(annotation)
         (item,) = args if len(args) == 1 else (object,)
-        return [_rebuild_value(item, element, policy=policy) for element in value]
+        return [
+            _rebuild_value(item, element, policy=policy, field=f"{field}[{index}]")
+            for index, element in enumerate(value)
+        ]
     if origin is tuple and isinstance(value, (list, tuple)):
         args = get_args(annotation)
         if len(args) == 2 and args[1] is Ellipsis:
             (item,) = (args[0],)
-            return tuple(_rebuild_value(item, element, policy=policy) for element in value)
+            return tuple(
+                _rebuild_value(item, element, policy=policy, field=f"{field}[{index}]")
+                for index, element in enumerate(value)
+            )
         return value
     if origin in (Union, types.UnionType) and value is not None:
         members = [member for member in get_args(annotation) if member is not type(None)]
         if len(members) == 1:
-            return _rebuild_value(members[0], value, policy=policy)
+            return _rebuild_value(members[0], value, policy=policy, field=field)
     return value
 
 
-def _rebuild_dataclass(cls: type, payload: Mapping[str, object], *, policy: HostPolicy) -> object:
+def _rebuild_dataclass(
+    cls: type, payload: Mapping[str, object], *, policy: HostPolicy, path: str = ""
+) -> object:
     """The walk itself, untyped because the recursion cannot be.
     from_wire is the typed door; ``is_dataclass`` narrows to a class object
     without a type argument, so the recursive arm calls back into here.
@@ -142,7 +171,8 @@ def _rebuild_dataclass(cls: type, payload: Mapping[str, object], *, policy: Host
                     f"does not carry; the record was not written by to_dict for this class"
                 )
             continue
+        field_path = f"{path}.{declared.name}" if path else declared.name
         values[declared.name] = _rebuild_value(
-            annotations.get(declared.name), payload[declared.name], policy=policy
+            annotations.get(declared.name), payload[declared.name], policy=policy, field=field_path
         )
     return cls(**values)

@@ -174,3 +174,22 @@ def test_a_taxonomy_value_outside_the_literals_is_refused():
 
     with pytest.raises(ValueError):
         from_wire(EngineCrawlResult, payload, policy=UNRESTRICTED_HOST_POLICY)
+
+
+@pytest.mark.parametrize("number", [float("nan"), float("inf"), float("-inf")], ids=["nan", "inf", "-inf"])
+def test_a_non_finite_stored_leaf_is_refused_naming_the_field(number: float):
+    """Kills a rebuild that returns a stored non-finite float unchanged."""
+    payload = to_dict(engine_result("https://example.test/a", "rendered"))
+    payload["quality_score"] = number
+
+    with pytest.raises(ValueError, match="quality_score.*finite"):
+        from_wire(EngineCrawlResult, payload, policy=UNRESTRICTED_HOST_POLICY)
+
+
+def test_a_non_finite_value_nested_in_metadata_names_its_field():
+    """Refusal names the path through free-form JSON containers, not only top-level fields."""
+    payload = to_dict(engine_result("https://example.test/a", "rendered"))
+    payload["llm_metadata"] = {"title": "T", "score": float("nan")}
+
+    with pytest.raises(ValueError, match="llm_metadata.score.*finite"):
+        from_wire(EngineCrawlResult, payload, policy=UNRESTRICTED_HOST_POLICY)
