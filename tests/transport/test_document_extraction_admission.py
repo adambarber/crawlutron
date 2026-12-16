@@ -220,8 +220,8 @@ async def _time_out_capacity(capacity: int) -> list[str]:
     return list(await finish(submitted, "the timed-out documents"))
 
 
-async def _assert_the_slots_stay_spent(capacity: int) -> None:
-    """The in-flight count names the stranded parses; a refunded slot would fetch."""
+async def _assert_no_new_submission_while_threads_run(capacity: int) -> None:
+    """The in-flight count names the live threads; abandoned ones refuse new work."""
     await await_until(
         lambda: offload_mod.document_extraction_in_flight() == capacity,
         "the timed-out parses are not still running on their worker threads",
@@ -232,13 +232,11 @@ async def _assert_the_slots_stay_spent(capacity: int) -> None:
         parked = asyncio.gather(doc_mod.extract_document_text(canonical(URL)))
         fetch_release.set()
         assert list(await finish(parked, "the parked submission")) == [""]
-        assert entered == [], (
-            "a timed-out parse refunded its admission slot while its worker thread was still parsing"
-        )
+        assert entered == [], "a new document was admitted while abandoned parse threads were still alive"
 
 
-async def test_a_timed_out_document_keeps_its_slot_until_its_thread_ends(monkeypatch):
-    """The deadline frees the waiter: capacity stays spent until each thread ends."""
+async def test_a_timed_out_document_blocks_new_work_until_its_thread_ends(monkeypatch):
+    """The deadline frees the waiter and slot: abandoned threads block new admissions."""
     refuse_app_dns(monkeypatch)
     monkeypatch.setattr(doc_mod, "DEFAULT_EXTRACTION_DOC_TIMEOUT", BREACHED_DEADLINE)
     monkeypatch.setattr(offload_mod, "DEFAULT_EXTRACTION_DOC_TIMEOUT", BREACHED_DEADLINE)
@@ -247,7 +245,7 @@ async def test_a_timed_out_document_keeps_its_slot_until_its_thread_ends(monkeyp
     with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", stalled_parse(release)):
         try:
             assert await _time_out_capacity(capacity) == [""] * capacity, "a breach must refuse"
-            await _assert_the_slots_stay_spent(capacity)
+            await _assert_no_new_submission_while_threads_run(capacity)
         finally:
             release.set()
         await await_extraction_quiescence("the abandoned parses never refunded their admission slots")

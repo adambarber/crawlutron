@@ -1,7 +1,7 @@
 """The one offloop door for crawlutron_extract.extract(): a bounded, deadline-cut hop.
 
-A timed-out parse keeps its capacity until its thread ends; wall-consumer, the
-acquire ceiling is a monotonic bound, not domain-pressure state (#1672).
+A parse past its deadline releases its slot and abandons its thread (capped at one,
+refusing new admissions); wall-consumer, one operator can still overrun its deadline.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import crawlutron_extract
 from crawlutron.runtime import process_state
 from crawlutron.runtime.pool import ThreadPool, bounded_executor
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
+from crawlutron.transport.extraction_gate import ExtractionGate, ParseLease
 from crawlutron.vocabulary.limits import (
     DEFAULT_EXTRACTION_DOC_TIMEOUT,
     document_admission_ceiling,
@@ -48,69 +49,11 @@ EXTRACTION_DEADLINE_FLAG = "extraction_deadline_exceeded"
 _ADMISSION_POLL_SECONDS = 0.02
 
 
-class _Gate:
-    """Counting admission over parses, plus how many parses are live right now."""
-
-    def __init__(self, capacity: int) -> None:
-        self._condition = threading.Condition()
-        self._capacity = capacity
-        self._free = capacity
-        self._in_flight = 0
-
-    def try_acquire(self) -> bool:
-        """Take one slot if the gate has one free; ``False`` took nothing."""
-        with self._condition:
-            if self._free == 0:
-                return False
-            self._free -= 1
-            return True
-
-    def acquire_within(self, ceiling: float) -> bool:
-        """Take one slot, giving up once ``ceiling`` seconds pass without one."""
-        with self._condition:
-            if not self._condition.wait_for(lambda: self._free > 0, timeout=max(ceiling, 0.0)):
-                return False
-            self._free -= 1
-            return True
-
-    def release(self) -> None:
-        """Return one slot, never more than the gate handed out."""
-        with self._condition:
-            self._free = min(self._capacity, self._free + 1)
-            self._condition.notify()
-
-    def begin_parse(self) -> None:
-        """Record one parse running on a worker thread."""
-        with self._condition:
-            self._in_flight += 1
-
-    def end_parse(self) -> None:
-        """Record one parse's thread reaching its end or its refusal."""
-        with self._condition:
-            self._in_flight = max(0, self._in_flight - 1)
-
-    def in_flight(self) -> int:
-        """Parses running now, whether or not their awaiter is still waiting."""
-        with self._condition:
-            return self._in_flight
-
-    def has_state(self) -> bool:
-        """Whether any slot is spent or any parse is live."""
-        with self._condition:
-            return self._free != self._capacity or self._in_flight > 0
-
-    def reset(self) -> None:
-        """Drop counters between scenarios; a running thread may still end later."""
-        with self._condition:
-            self._free = self._capacity
-            self._in_flight = 0
-
-
 #: Parses at once: the one derivation the gate and its pool are sized from.
 _CONCURRENCY = document_extraction_concurrency()
 
 #: One admission slot per concurrent parse.
-_GATE = _Gate(_CONCURRENCY)
+_GATE = ExtractionGate(_CONCURRENCY)
 
 #: The parse pool, so an abandoned parse never starves the shared default executor.
 _EXECUTOR = bounded_executor(_CONCURRENCY, thread_name_prefix="doc-parse")
@@ -135,13 +78,12 @@ process_state.register(__name__, _registered_reset, _registered_has_state)
 class DocumentSlot:
     """One admission slot whose release is owned exactly once.
 
-    The slot carries the instant its whole budget ends, so a holder that waited
-    for it cannot hand the parse a fresh one; the worker releases it in ``finally``.
+    It carries the budget's end instant; the worker or an abandoned deadline releases it.
     """
 
     __slots__ = ("_expires", "_gate", "_lock", "_released")
 
-    def __init__(self, gate: _Gate, expires: float) -> None:
+    def __init__(self, gate: ExtractionGate, expires: float) -> None:
         self._gate = gate
         self._expires = expires
         self._lock = threading.Lock()
@@ -174,9 +116,15 @@ async def reserve_document_slot(
 
 async def _reserve_slot_until(expires: float, ceiling: float | None = None) -> DocumentSlot | None:
     """The admission wait for one budget: the ceiling capped by the time it has left."""
+    if _GATE.abandoned_blocks():
+        _abandoned_denied()
+        return None
     allowance = _admission_allowance(expires, ceiling)
     end = time.monotonic() + allowance
     while not _GATE.try_acquire():
+        if _GATE.abandoned_blocks():
+            _abandoned_denied()
+            return None
         left = end - time.monotonic()
         if left <= 0:
             _admission_denied(allowance)
@@ -187,9 +135,15 @@ async def _reserve_slot_until(expires: float, ceiling: float | None = None) -> D
 
 def _reserve_slot_blocking(expires: float, ceiling: float | None = None) -> DocumentSlot | None:
     """The same reservation for a caller already off the loop, bounded the same way."""
+    if _GATE.abandoned_blocks():
+        _abandoned_denied()
+        return None
     allowance = _admission_allowance(expires, ceiling)
     if not _GATE.acquire_within(allowance):
-        _admission_denied(allowance)
+        if _GATE.abandoned_blocks():
+            _abandoned_denied()
+        else:
+            _admission_denied(allowance)
         return None
     return DocumentSlot(_GATE, expires)
 
@@ -231,6 +185,11 @@ def _admission_denied(allowance: float) -> None:
     _logger.warning("%s: no document slot within %.3g s", EXTRACTION_ADMISSION_FLAG, allowance)
 
 
+def _abandoned_denied() -> None:
+    """Declare the refusal while an abandoned parse thread still holds capacity."""
+    _logger.warning("%s: an abandoned document parse still holds capacity", EXTRACTION_ADMISSION_FLAG)
+
+
 def _refusal(flag: str) -> Extraction:
     """The refusal a breached bound yields: empty, failed, and named by its flag."""
     return Extraction(quality=Quality.FAILED, flags=[flag], metadata={"refusal": flag})
@@ -252,8 +211,8 @@ def _budget_spent() -> Extraction:
     return _admission_refusal()
 
 
-def _parse_inputs(limits: ExtractLimits, slot: DocumentSlot) -> tuple[ExtractLimits, threading.Event] | None:
-    """The parse's inputs: limits stamped with the slot's deadline, and its started event.
+def _parse_inputs(limits: ExtractLimits, slot: DocumentSlot) -> tuple[ExtractLimits, ParseLease] | None:
+    """The parse's inputs: limits stamped with the slot's deadline, and its lease.
 
     ``None`` when nothing is left of the slot's budget; the slot is released here so
     the caller only returns the refusal.
@@ -261,7 +220,35 @@ def _parse_inputs(limits: ExtractLimits, slot: DocumentSlot) -> tuple[ExtractLim
     if slot.remaining() <= 0:
         slot.release()
         return None
-    return replace(limits, deadline=slot.deadline), threading.Event()
+    return replace(limits, deadline=slot.deadline), ParseLease()
+
+
+def _finish_parse(lease: ParseLease, slot: DocumentSlot | None) -> None:
+    """End one worker parse: finish state, slot refund, and abandoned accounting."""
+    with lease.lock:
+        lease.finished = True
+        abandoned = lease.abandoned
+    _GATE.end_parse()
+    if slot is not None:
+        slot.release()
+    if abandoned:
+        _GATE.end_abandoned()
+
+
+def _abandon_if_alive(lease: ParseLease, slot: DocumentSlot | None) -> None:
+    """Detach a still-running parse at its deadline, bounded by the abandoned cap."""
+    with lease.lock:
+        if lease.finished or lease.abandoned:
+            return
+        if not _GATE.begin_abandoned():
+            _logger.warning(
+                "%s: abandoned-thread cap reached; the still-running parse keeps its slot",
+                EXTRACTION_ADMISSION_FLAG,
+            )
+            return
+        lease.abandoned = True
+        if slot is not None:
+            slot.release()
 
 
 def _parse_owned(
@@ -270,18 +257,16 @@ def _parse_owned(
     url: str | None,
     limits: ExtractLimits,
     slot: DocumentSlot | None,
-    started: threading.Event,
+    lease: ParseLease,
     selectors: Selectors | None = None,
 ) -> Extraction:
-    """The worker body: the parse and its slot both end when this thread ends."""
-    started.set()
+    """The worker body: the parse and its lease both end when this thread ends."""
     _GATE.begin_parse()
+    lease.started.set()
     try:
         return crawlutron_extract.extract(payload, content_type, url=url, limits=limits, selectors=selectors)
     finally:
-        _GATE.end_parse()
-        if slot is not None:
-            slot.release()
+        _finish_parse(lease, slot)
 
 
 class _Settled(Protocol):
@@ -306,18 +291,23 @@ def _worker_timeout(future: _Settled) -> TimeoutError | None:
     return error if isinstance(error, TimeoutError) else None
 
 
-def _bounded_outcome(future: _Settled, started: threading.Event | None = None) -> Extraction:
+def _bounded_outcome(
+    future: _Settled,
+    lease: ParseLease | None = None,
+    slot: DocumentSlot | None = None,
+) -> Extraction:
     """A timeout is the worker's own when it raised it; otherwise it is our bound.
 
     A worker that never reached its body was never admitted, so its refusal names
-    the saturated gate; only a started parse breached a deadline.
+    the saturated gate; only a started parse breached a deadline and is abandoned.
     """
     worker_failure = _worker_timeout(future)
     if worker_failure is not None:
         raise worker_failure
-    if started is not None and not started.is_set():
+    if lease is None or not lease.started.is_set():
         _logger.warning("%s: a queued document never reached its parse", EXTRACTION_ADMISSION_FLAG)
         return _admission_refusal()
+    _abandon_if_alive(lease, slot)
     _logger.warning("document extraction breached its deadline; refusing the parse")
     return _deadline_refusal()
 
@@ -357,7 +347,7 @@ async def extract_off_loop(
     inputs = _parse_inputs(limits, slot)
     if inputs is None:
         return _budget_spent()
-    limits, started = inputs
+    limits, lease = inputs
     remaining = slot.remaining()
     loop = asyncio.get_running_loop()
     try:
@@ -369,7 +359,7 @@ async def extract_off_loop(
             url,
             limits,
             slot,
-            started,
+            lease,
             selectors,
         )
     except BaseException:
@@ -379,7 +369,7 @@ async def extract_off_loop(
     try:
         return await asyncio.wait_for(asyncio.shield(future), timeout=remaining)
     except TimeoutError:
-        return _bounded_outcome(future, started)
+        return _bounded_outcome(future, lease, slot)
 
 
 def _metadata_parse(
@@ -399,7 +389,7 @@ def _submit_bounded(
     *,
     timeout: float | None,
     slot: DocumentSlot | None = None,
-    started: threading.Event | None = None,
+    lease: ParseLease | None = None,
 ) -> Extraction:
     """Submit one parse off the loop and wait at most ``timeout``; a slot releases on failure."""
     try:
@@ -411,7 +401,7 @@ def _submit_bounded(
     try:
         return future.result(timeout=timeout)
     except TimeoutError:
-        return _bounded_outcome(future, started)
+        return _bounded_outcome(future, lease, slot)
 
 
 def extract_metadata_off_loop_sync(
@@ -456,11 +446,11 @@ def extract_off_loop_sync(
     inputs = _parse_inputs(limits, slot)
     if inputs is None:
         return _budget_spent()
-    limits, started = inputs
+    limits, lease = inputs
     return _submit_bounded(
         _EXECUTOR,
-        lambda: _parse_owned(payload, content_type, url, limits, slot, started, selectors),
+        lambda: _parse_owned(payload, content_type, url, limits, slot, lease, selectors),
         timeout=remaining,
         slot=slot,
-        started=started,
+        lease=lease,
     )

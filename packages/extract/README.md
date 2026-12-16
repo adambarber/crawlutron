@@ -195,8 +195,12 @@ PDF page ceiling, refused frames, and refused containers. A limit that does not 
 a given path is inert on that path.
 
 `deadline` (default `None`) is the one time-shaped field, not a size cap: a monotonic
-instant past which the PDF sweep and both tier-2 walks stop, flagged
-`pdf_deadline_exceeded`. The offloop document door fills it from the slot's budget; the
+instant past which the PDF sweep and the tier-2 walk stop, flagged
+`pdf_deadline_exceeded`. Tier 2 checks it before document open, between pages, and
+before each pdfminer operator on a page; one operator or layout pass can still overrun
+its deadline inside a worker thread, which the offloop document door bounds by
+abandoning that thread after releasing the slot (refusing new admissions while it is
+alive). The offloop document door fills the deadline from the slot's budget; the
 table below lists the size caps.
 
 | Limit | Default | Meaning |

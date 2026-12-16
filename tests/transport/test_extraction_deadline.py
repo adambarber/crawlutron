@@ -6,6 +6,7 @@ caller instead of silently clamping output or pinning a shared executor thread.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
@@ -14,7 +15,9 @@ import pytest
 
 import crawlutron_extract
 from crawlutron.transport import extraction_offload as offload_mod
+from crawlutron.transport.extraction_gate import ExtractionGate
 from crawlutron.transport.extraction_offload import (
+    EXTRACTION_ADMISSION_FLAG,
     EXTRACTION_DEADLINE_FLAG,
     extract_off_loop,
     extract_off_loop_sync,
@@ -22,6 +25,7 @@ from crawlutron.transport.extraction_offload import (
 )
 from crawlutron_extract import Extraction, ExtractLimits, Quality
 from tests._clocks import HANG_GUARD_SECONDS, arrange_clock
+from tests._extract_admission_harness import await_extraction_quiescence
 from tests._extract_stubs import fast_parse, stalled_parse
 
 #: A deadline short enough to be crossed by a parse the test is still holding open.
@@ -124,6 +128,116 @@ async def test_a_breach_is_a_refusal_never_mistaken_for_a_worker_timeout(monkeyp
 
     assert result.flags == [EXTRACTION_DEADLINE_FLAG]
     assert result.quality is Quality.FAILED
+
+
+def _record_slot_releases(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[offload_mod.DocumentSlot]:
+    """Patch DocumentSlot.release to record every released slot before the original."""
+    released: list[offload_mod.DocumentSlot] = []
+    original_release = offload_mod.DocumentSlot.release
+
+    def recording_release(slot: offload_mod.DocumentSlot) -> None:
+        released.append(slot)
+        original_release(slot)
+
+    monkeypatch.setattr(offload_mod.DocumentSlot, "release", recording_release)
+    return released
+
+
+def _recording_stalled_parse(release: threading.Event, calls: list[bytes]):
+    """A stalled parse that records each payload it was asked to parse."""
+    stalled = stalled_parse(release, ceiling=None)
+
+    def parse(payload: bytes, *args: object, **kwargs: object) -> Extraction:
+        calls.append(payload)
+        return stalled(payload, *args, **kwargs)
+
+    return parse
+
+
+async def test_a_breached_parse_releases_its_slot_before_its_thread_ends(monkeypatch):
+    """A parse blocking past the deadline must not keep holding its gate slot."""
+    release = threading.Event()
+    monkeypatch.setattr(crawlutron_extract, "extract", stalled_parse(release, ceiling=None))
+    released = _record_slot_releases(monkeypatch)
+    try:
+        result = await extract_off_loop(
+            b"%PDF-1.4 stalled", "application/pdf", deadline_seconds=_BREACHED_DEADLINE
+        )
+        assert result.flags == [EXTRACTION_DEADLINE_FLAG]
+        assert offload_mod.document_extraction_in_flight() == 1, "the parse thread ended early"
+        assert len(released) == 1, "the stalled parse still held its gate slot past the deadline"
+    finally:
+        release.set()
+    await await_extraction_quiescence("the abandoned parse thread never ended")
+
+
+@pytest.mark.parametrize("second_door", ["async", "sync"])
+async def test_a_new_parse_is_refused_while_an_abandoned_parse_is_alive(monkeypatch, second_door):
+    """An abandoned parse thread blocks new admissions on both doors."""
+    release = threading.Event()
+    calls: list[bytes] = []
+    monkeypatch.setattr(crawlutron_extract, "extract", _recording_stalled_parse(release, calls))
+    try:
+        first = await extract_off_loop(
+            b"%PDF-1.4 first", "application/pdf", deadline_seconds=_BREACHED_DEADLINE
+        )
+        assert first.flags == [EXTRACTION_DEADLINE_FLAG]
+        assert offload_mod.document_extraction_in_flight() == 1
+        if second_door == "sync":
+            second = extract_off_loop_sync(
+                b"%PDF-1.4 second", "application/pdf", deadline_seconds=_BREACHED_DEADLINE
+            )
+        else:
+            second = await extract_off_loop(
+                b"%PDF-1.4 second", "application/pdf", deadline_seconds=_BREACHED_DEADLINE
+            )
+    finally:
+        release.set()
+    await await_extraction_quiescence("the abandoned parse thread never ended")
+    assert second.flags == [EXTRACTION_ADMISSION_FLAG]
+    assert second.quality is Quality.FAILED
+    assert calls == [b"%PDF-1.4 first"], "a new parse was admitted while an abandoned thread was alive"
+
+
+def test_the_gate_refuses_while_an_abandoned_thread_is_active():
+    """The gate's own admission checks refuse while its abandoned cap is spent."""
+    gate = ExtractionGate(1)
+    assert gate.try_acquire()
+    assert gate.begin_abandoned()
+    assert gate.abandoned_blocks() and gate.has_state()
+    assert not gate.try_acquire()
+    assert not gate.acquire_within(0.0)
+    gate.release()
+    gate.end_abandoned()
+    assert not gate.abandoned_blocks()
+    assert gate.try_acquire()
+    gate.reset()
+    assert not gate.has_state()
+
+
+async def test_abandoned_parses_are_capped_while_their_threads_are_alive(monkeypatch):
+    """Two concurrent breaches abandon at most the explicit cap, never both."""
+    release = threading.Event()
+    monkeypatch.setattr(crawlutron_extract, "extract", stalled_parse(release, ceiling=None))
+    released_slots = _record_slot_releases(monkeypatch)
+    try:
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                extract_off_loop(b"%PDF-1.4 one", "application/pdf", deadline_seconds=_BREACHED_DEADLINE),
+                extract_off_loop(b"%PDF-1.4 two", "application/pdf", deadline_seconds=_BREACHED_DEADLINE),
+            ),
+            HANG_GUARD_SECONDS,
+        )
+        assert [result.flags for result in results] == [[EXTRACTION_DEADLINE_FLAG]] * 2
+        assert offload_mod.document_extraction_in_flight() == 2, "a breached thread ended early"
+        assert len(released_slots) == 1, (
+            "the abandoned-thread count is uncapped: more than one slot was abandoned while threads lived"
+        )
+    finally:
+        release.set()
+    await await_extraction_quiescence("the abandoned parse threads never ended")
 
 
 async def test_the_held_ceiling_reaches_the_async_admission_door(monkeypatch):

@@ -187,6 +187,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
 # Former #215 exemptions: their __all__ deliberately does not enumerate every public
 # symbol, so these are counts-only rows pinned at measured counts; only-down from here.
 DECLARED_SURFACE_RATCHET = {
+    # #2220 residual: the admission gate and parse lease split off extraction_offload
+    # at the 500-line ceiling; they are the shared state its door hands between threads.
+    "packages/core/src/crawlutron/transport/extraction_gate.py": (2, 2),
     # #643: the registry's public door set; core's module re-binds safe_url's
     # contract, so it defines no entry point of its own -- counts are 0/0.
     "packages/core/src/crawlutron/runtime/process_state.py": (0, 0),

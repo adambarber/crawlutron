@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from pdfminer.converter import PDFPageAggregator
+from pdfminer.pdfcolor import PDFColorSpace
+from pdfminer.pdfdevice import PDFTextSeq
+from pdfminer.pdfinterp import PDFGraphicState, PDFTextState
+
 import crawlutron_extract.pdf_pass as pdf_pass
 import crawlutron_extract.pdf_tables as pdf_tables
 from crawlutron_extract import ExtractLimits, Quality, extract
@@ -25,7 +30,7 @@ def _assert_below_floor(result) -> None:
 
 def test_pdf_tier2_capped_rescue_reports_truncation(monkeypatch):
     """A capped tier-2 rescue with text keeps the page verdict, not just the flag."""
-    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object(), object()]))
+    monkeypatch.setattr(pdf_pass, "_page_layouts", lambda *a, **k: iter([object(), object()]))
     monkeypatch.setattr(pdf_pass, "_tier2_page", lambda page, cap: ("readable page text", [], False, False))
     result = extract(_pdf("jo.pdf"), "application/pdf", limits=ExtractLimits(max_pdf_pages=1))
     assert result.truncated is True
@@ -136,7 +141,7 @@ def test_pdf_tier2_at_page_cap_is_not_flagged():
 
 def test_pdf_tier2_text_cap_is_flagged(monkeypatch):
     """Tier-2 text over max_text_chars is truncated, flagged, and reported truncated."""
-    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object()]))
+    monkeypatch.setattr(pdf_pass, "_page_layouts", lambda *a, **k: iter([object()]))
     monkeypatch.setattr(pdf_pass, "_tier2_page", lambda page, cap: ("z" * 400, [], False, False))
     result = extract(_blank_pdf(1), "application/pdf", limits=ExtractLimits(max_text_chars=100))
     assert len(result.text) == 100
@@ -245,7 +250,7 @@ def test_pdf_tier2_is_not_launched_past_the_deadline(monkeypatch):
         launched.append(args)
         return pages
 
-    monkeypatch.setattr(pdf_pass, "extract_pages", launching)
+    monkeypatch.setattr(pdf_pass, "_page_layouts", launching)
     result = extract(b"no streams here", "application/pdf", limits=ExtractLimits(deadline=state["now"] - 1.0))
     assert launched == [], "tier 2 was launched past the deadline"
     assert "pdf_deadline_exceeded" in result.flags
@@ -264,7 +269,7 @@ def test_pdf_tier2_page_walk_stops_past_the_deadline(monkeypatch):
             yield object()
             advance_clock(state, 100.0)
 
-    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: pages_advancing())
+    monkeypatch.setattr(pdf_pass, "_page_layouts", lambda *a, **k: pages_advancing())
     result = extract(_blank_pdf(3), "application/pdf", limits=ExtractLimits(deadline=state["now"] + 50.0))
     assert pulled == [0, 1], "the walk kept pulling pages past the deadline"
     assert "pdf_deadline_exceeded" in result.flags
@@ -284,7 +289,7 @@ def test_pdf_tier2_stops_analysing_pages_past_the_deadline(monkeypatch):
         return out
 
     monkeypatch.setattr(pdf_pass, "_tier2_page", analysing)
-    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object(), object(), object()]))
+    monkeypatch.setattr(pdf_pass, "_page_layouts", lambda *a, **k: iter([object(), object(), object()]))
     result = extract(_blank_pdf(3), "application/pdf", limits=ExtractLimits(deadline=state["now"] + 50.0))
     assert len(analysed) == 1, "a page past the deadline was still analysed"
     assert "pdf_deadline_exceeded" in result.flags
@@ -310,12 +315,61 @@ def test_pdf_tier2_keeps_the_page_text_gathered_before_the_deadline(monkeypatch)
         return "readable page text", [], False, False
 
     monkeypatch.setattr(pdf_pass, "_tier2_page", analysing)
-    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object(), object()]))
+    monkeypatch.setattr(pdf_pass, "_page_layouts", lambda *a, **k: iter([object(), object()]))
     result = extract(_blank_pdf(2), "application/pdf", limits=ExtractLimits(deadline=state["now"] + 50.0))
     assert len(analysed) == 1, "a page past the deadline was still analysed"
     assert "readable page text" in result.text
     assert "pdf_deadline_exceeded" in result.flags
     assert result.truncated is True
+
+
+def test_pdf_tier2_never_opens_the_document_on_a_spent_deadline(monkeypatch):
+    """The document open is behind the deadline: a spent deadline opens nothing."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    opened: list[tuple[object, ...]] = []
+
+    def recording(*args: object, **kwargs: object) -> object:
+        opened.append(args)
+        return iter(())
+
+    monkeypatch.setattr(pdf_pass, "_page_layouts", recording, raising=False)
+    monkeypatch.setattr(pdf_pass, "_page_layouts", recording, raising=False)
+    _text, _quality, flags, _tables, _degraded, truncated = pdf_pass._tier2_extract(
+        _blank_pdf(1), ExtractLimits(deadline=state["now"] - 1.0)
+    )
+    assert opened == [], "the document was opened after its deadline was spent"
+    assert "pdf_deadline_exceeded" in flags
+    assert truncated is True
+
+
+def test_pdf_tier2_checks_the_deadline_per_operator_inside_one_page(monkeypatch):
+    """Between operators on one page the deadline is consulted, not only between pages."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    rendered: list[object] = []
+
+    class AdvancingAggregator(PDFPageAggregator):
+        """A device that spends the deadline on the first rendered operator."""
+
+        def render_string(
+            self,
+            textstate: PDFTextState,
+            seq: PDFTextSeq,
+            ncs: PDFColorSpace,
+            graphicstate: PDFGraphicState,
+        ) -> None:
+            rendered.append(textstate)
+            super().render_string(textstate, seq, ncs, graphicstate)
+            advance_clock(state, 100.0)
+
+    monkeypatch.setattr(pdf_pass, "PDFPageAggregator", AdvancingAggregator, raising=False)
+    _text, _quality, flags, _tables, _degraded, truncated = pdf_pass._tier2_extract(
+        _pdf("sample_table.pdf"), ExtractLimits(deadline=state["now"] + 50.0)
+    )
+    assert len(rendered) == 1, "the operator loop ran past the deadline spent inside one page"
+    assert "pdf_deadline_exceeded" in flags
+    assert truncated is True
 
 
 def test_a_textless_truncated_rescue_still_discloses_the_deadline(monkeypatch):

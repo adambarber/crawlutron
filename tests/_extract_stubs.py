@@ -11,11 +11,13 @@ from crawlutron_extract import Extraction, Quality
 STUB_CEILING_SECONDS = 5.0
 
 
-def stalled_parse(gate: threading.Event) -> Callable[..., Extraction]:
+def stalled_parse(
+    gate: threading.Event, *, ceiling: float | None = STUB_CEILING_SECONDS
+) -> Callable[..., Extraction]:
     """A parse that blocks its worker thread until the test releases it."""
 
     def parse(*args, **kwargs) -> Extraction:
-        gate.wait(STUB_CEILING_SECONDS)
+        gate.wait(ceiling)
         return Extraction(text="late text", quality=Quality.MEDIUM)
 
     return parse

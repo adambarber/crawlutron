@@ -1255,6 +1255,7 @@ graph LR
     transport_extraction_offload --> runtime_pool
     transport_extraction_offload --> runtime_process_state
     transport_extraction_offload --> runtime_resource_budget
+    transport_extraction_offload --> transport_extraction_gate
     transport_extraction_offload --> vocabulary_limits
     transport_extraction_offload --> crawlutron_extract
     transport_extraction_offload --> limits
@@ -1581,8 +1582,10 @@ graph LR
     office_notes --> safe_regex
     pagination --> _html_common
     pdf_inflate --> limits
+    pdf_interpreter --> pdfminer
     pdf_pass --> limits
     pdf_pass --> pdf_inflate
+    pdf_pass --> pdf_interpreter
     pdf_pass --> pdf_tables
     pdf_pass --> pdfminer
     pdf_pass --> safe_regex

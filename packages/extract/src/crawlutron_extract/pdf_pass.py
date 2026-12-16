@@ -9,11 +9,14 @@ import io
 import time
 from itertools import islice
 
-from pdfminer.high_level import extract_pages
+from pdfminer.converter import PDFPageAggregator
 from pdfminer.layout import LAParams, LTChar
+from pdfminer.pdfinterp import PDFResourceManager
+from pdfminer.pdfpage import PDFPage
 
 from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
 from crawlutron_extract.pdf_inflate import PdfInflatedRefused, inflate_bounded
+from crawlutron_extract.pdf_interpreter import DeadlineInterpreter, DeadlineStop
 from crawlutron_extract.pdf_tables import reconstruct_tables, tables_to_markdown
 from safe_url.safe_regex import compile_bounded, match_bounded
 
@@ -307,21 +310,50 @@ def _text_from_stream(decompressed: str, limits) -> tuple[str, bool]:
     return "".join(parts), False
 
 
+def _page_layouts(content: bytes, limits):
+    """Yield pdfminer page layouts, consulting the deadline before open, page and operator."""
+    if _deadline_spent(limits):
+        raise DeadlineStop
+    resource_manager = PDFResourceManager(caching=True)
+    device = PDFPageAggregator(resource_manager, laparams=LAParams())
+    interpreter = DeadlineInterpreter(resource_manager, device, lambda: _deadline_spent(limits))
+    document = PDFPage.get_pages(io.BytesIO(content))
+    while True:
+        if _deadline_spent(limits):
+            raise DeadlineStop
+        try:
+            page = next(document)
+        except StopIteration:
+            return
+        if _deadline_spent(limits):
+            raise DeadlineStop
+        interpreter.process_page(page)
+        yield device.get_result()
+
+
 def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, bool, bool]:
     """pdfminer.six tier 2: layout-aware text + table reconstruction. Never raises.
 
-    Both dimensions are bounded (max_pdf_pages, max_pdf_page_chars) and the
-    deadline stops both page walks between pages.
+    Deadline stops before document open, each page pull and each operator inside a page.
     """
     deadline_hit = False
     walked: list[object] = []
     try:
-        page_walk = extract_pages(io.BytesIO(content), laparams=LAParams())
-        for candidate in islice(page_walk, limits.max_pdf_pages + 1):
+        if _deadline_spent(limits):
+            raise DeadlineStop
+        page_walk = iter(_page_layouts(content, limits))
+        while len(walked) < limits.max_pdf_pages + 1:
             if _deadline_spent(limits):
-                deadline_hit = True
+                raise DeadlineStop
+            try:
+                candidate = next(page_walk)
+            except StopIteration:
                 break
+            if _deadline_spent(limits):
+                raise DeadlineStop
             walked.append(candidate)
+    except DeadlineStop:
+        deadline_hit = True
     except Exception:
         return "", "low", [], [], False, False
     pages_truncated = len(walked) > limits.max_pdf_pages
