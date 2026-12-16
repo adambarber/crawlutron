@@ -43,15 +43,15 @@ class LinkRecord:
     rel: tuple[str, ...]
     is_same_host: bool
     #: True when the anchor carried no text child of its own: the display text
-    #: came from an ``alt``/``title``/``aria-label`` attribute, or is absent.
+    #: came from the shared attribute fallback, or is absent.
     no_text: bool = False
 
 
 def _anchor_display_text(text_body: str, fallback: str) -> tuple[str, bool]:
     """Display text and whether the anchor had a text child of its own.
 
-    Admitted on ``href`` alone; without a text child the display text falls back
-    to ``alt``/``title``/``aria-label`` and ``no_text`` is True.
+    Admitted on ``href`` alone; without a text child the display text is the
+    attribute fallback and ``no_text`` is True.
     """
     text = text_body or fallback
     return text, not bool(text_body)
@@ -95,6 +95,21 @@ def _admit_link(
     return current_base, refused_delta
 
 
+def _tree_fallback(node) -> str:
+    """The anchor's display fallback over its subtree, in document order.
+
+    The same two rules as the tokenizer path, through the same helpers: the
+    anchor's own aria-label/title, then the first image's alt/title.
+    """
+    fallback = AnchorScanner.own_fallback(node.attrs)
+    stack = list(reversed(node.children))
+    while stack and not fallback:
+        child = stack.pop()
+        fallback = AnchorScanner.image_fallback(child.tag, child.attrs, fallback)
+        stack.extend(reversed(child.children))
+    return fallback
+
+
 def _scan_tree(tree, text, base, limits):
     """Walk a pre-built DOM for admitted links; returns (links, refused)."""
     source_host, links, seen, refused, max_links, current_base = _init_link_state(base, limits)
@@ -110,13 +125,7 @@ def _scan_tree(tree, text, base, limits):
             href = (node.get_attribute("href") or "").strip()
             rel = tuple((node.get_attribute("rel") or "").split())
             text_body = " ".join(node.get_text().split())
-            fallback = node.get_attribute("aria-label") or node.get_attribute("title") or ""
-            if not fallback:
-                for child in node.children:
-                    if child.tag == "img":
-                        fallback = child.get_attribute("alt") or child.get_attribute("title") or ""
-                        break
-            text, no_text = _anchor_display_text(text_body, fallback)
+            text, no_text = _anchor_display_text(text_body, _tree_fallback(node))
             current_base, admitted_delta = _admit_link(
                 href, text, no_text, rel, seen, links, max_links, base, source_host, current_base
             )

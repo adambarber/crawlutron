@@ -296,3 +296,45 @@ def test_pdf_tier2_without_a_deadline_is_unaffected():
     result = extract(_pdf("jo.pdf"), "application/pdf", limits=LIMITS)
     assert "pdf_deadline_exceeded" not in result.flags
     assert "pdf_tier2" in result.flags
+
+
+def test_pdf_tier2_keeps_the_page_text_gathered_before_the_deadline(monkeypatch):
+    """The rescue's pre-stop text survives: a deadline truncates, it never discards."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    analysed: list[object] = []
+
+    def analysing(page, cap):
+        analysed.append(page)
+        advance_clock(state, 100.0)
+        return "readable page text", [], False, False
+
+    monkeypatch.setattr(pdf_pass, "_tier2_page", analysing)
+    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object(), object()]))
+    result = extract(_blank_pdf(2), "application/pdf", limits=ExtractLimits(deadline=state["now"] + 50.0))
+    assert len(analysed) == 1, "a page past the deadline was still analysed"
+    assert "readable page text" in result.text
+    assert "pdf_deadline_exceeded" in result.flags
+    assert result.truncated is True
+
+
+def test_a_textless_truncated_rescue_still_discloses_the_deadline(monkeypatch):
+    """Kills the mutant dropping the deadline flag from the textless-rescue branch."""
+    monkeypatch.setattr(
+        pdf_pass,
+        "_tier2_extract",
+        lambda content, limits: (
+            "",
+            "low",
+            ["pdf_encoding_partial", "pdf_deadline_exceeded"],
+            [],
+            False,
+            True,
+        ),
+    )
+    text, quality, flags, truncated, used = pdf_pass._try_tier2(
+        b"%PDF-1.4 x", ExtractLimits(), "", "low", [], False
+    )
+    assert (text, quality, used) == ("", "low", False)
+    assert "pdf_deadline_exceeded" in flags, "the rescue's deadline stop was dropped from the result"
+    assert truncated is True

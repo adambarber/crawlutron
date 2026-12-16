@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
+
 from crawlutron_extract import (
     ExtractLimits,
     LinkRecord,
     extract_discovered_links,
 )
+from crawlutron_extract.html_dom import build_dom
 
 
 def _policy():
@@ -123,3 +126,24 @@ def test_empty_anchor_is_admitted_with_no_text_flag():
     assert [str(link.normalized_url) for link in links] == ["http://example.com/empty"]
     assert links[0].text == ""
     assert links[0].no_text is True
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        ('<a href="http://example.com/n"><span><img alt="nested alt"></span></a>', "nested alt"),
+        ('<a href="http://example.com/n"><img><img alt="second"></a>', "second"),
+    ],
+    ids=["nested-image", "first-image-blank"],
+)
+def test_both_link_scan_paths_agree_on_the_image_fallback(html, expected):
+    """One fallback rule for both collectors: same anchor, same text and flag."""
+    limits = ExtractLimits()
+    tree, _truncated, _refused = build_dom(html, limits.max_dom_nodes, limits.max_dom_depth)
+    tokenized, _ = extract_discovered_links(html, "http://example.com/")
+    walked, _ = extract_discovered_links(html, "http://example.com/", tree=tree)
+    assert [(link.text, link.no_text) for link in tokenized] == [
+        (link.text, link.no_text) for link in walked
+    ], "the tokenizer and the tree walk disagree about the anchor's display text"
+    assert tokenized[0].text == expected
+    assert tokenized[0].no_text is True

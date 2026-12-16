@@ -122,6 +122,23 @@ class TestFormatCrawlItemUnified:
         assert result.metadata.title == "T"
         assert result.metadata.description == "d"
 
+    def test_build_unified_result_carries_the_no_text_flag_to_the_wire(self) -> None:
+        """The image-only marker survives shaping: the wire model keeps no_text."""
+        from dataclasses import replace
+
+        from crawlutron.service.unified_shaping import build_unified_result
+        from tests._result_builders import _link
+
+        anchor = replace(_link("/next", "http://example.com/"), text="Next page", no_text=True)
+        item = engine_result(
+            "http://example.com/",
+            "rendered",
+            discovered_links=(anchor,),
+            final_url="http://example.com/",
+        )
+        result = build_unified_result(item)
+        assert [(link.text, link.no_text) for link in result.discovered_links] == [("Next page", True)]
+
 
 def test_extract_carried_metadata_admits_every_field() -> None:
     """A valid payload admits all seventeen PageMetadata fields unchanged."""
