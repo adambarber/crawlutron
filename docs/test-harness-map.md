@@ -127,7 +127,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_walk_trees` | File-tree walks with exemptions and offender sweeps. |
 | `_watch_harnesses` | The watches API over a test's own store: the real router with store and settings overridden, lived in its own module because both the endpoint suite and the store-offload guard need the same app. |
 | `_webhook_doubles` | The webhook delivery path's HTTP answer, staged as a real httpx exchange: two files each stood a fake second-httpx in front of ``deliver_pinned_webhook``, so this patches the ``AsyncClient`` constructor to build a real client over… |
-| `_worker_cap` | Cap xdist workers from CRAWLUTRON_PYTEST_WORKERS; unset leaves the run untouched. |
+| `_worker_cap` | Cap xdist workers from PYTEST_WORKER_CAP; unset leaves the run untouched. |
 | `_worker_doubles` | Worker dispatch: the two shapes ``call_worker`` accepts, and the lie it names -- five tests across two modules re-derived this contract with untyped stand-ins, so these are the same claims stated once on the real models. |
 | `_workflow_documents` | Reading a workflow document: the one parser every CI enforcement check shares. |
 

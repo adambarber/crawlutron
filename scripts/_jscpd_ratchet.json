@@ -1,5 +1,5 @@
 {
-  "count": 938,
+  "count": 935,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -613,9 +613,6 @@
     "tests/test_app_factory.py | tests/test_app_lifecycle.py | 410036afc05e279b": 1,
     "tests/test_atomic_write.py | tests/test_atomic_write.py | bde42e7cb5d261f1": 1,
     "tests/test_atomic_write.py | tests/test_atomic_write.py | d24d507478886db4": 1,
-    "tests/test_battery_door.py | tests/test_battery_lock_single_flight.py | dd429a96912eedac": 1,
-    "tests/test_battery_lock_single_flight.py | tests/test_battery_lock_single_flight.py | 9333ef2f0918dc66": 1,
-    "tests/test_battery_lock_single_flight.py | tests/test_battery_lock_single_flight.py | ceae51d02c891ef8": 1,
     "tests/test_body_cap_state_machine.py | tests/test_unit1_leak_probe.py | 9c03df0be58048a4": 1,
     "tests/test_browser_double_protocols.py | tests/test_double_fidelity.py | 341ae80a285f8c56": 1,
     "tests/test_cache_control.py | tests/test_cache_control.py | 8066a9a659bb2333": 2,

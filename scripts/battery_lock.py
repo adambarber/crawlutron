@@ -1,7 +1,7 @@
-"""The machine-wide battery lock: one battery at a time, with a caller-set wait.
+"""The battery admission: at most four batteries, with a caller-set wait.
 
-The lock inode lives inside the git common dir every worktree shares; the hold is
-inherited by the battery child, so it lasts the battery's lifetime exactly.
+Owner ruling 2026-12-15: two xdist workers each, four concurrent ~ 9-12 GB under
+a 24 GB host. Slot inodes live in the shared git dir; the child inherits the hold.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ BATTERY_WAIT_ENV = "GATE_FANOUT_BATTERY_WAIT_SECONDS"
 FAIL_HELD = "LOCK_HELD"
 EXIT_HELD = 75
 LOCK_NAME = "battery-gate.lock"
+#: Concurrent batteries the owner ruling admits: the cap is this module's, never a caller's.
+BATTERY_SLOTS = 4
 LOCK_POLL_SECONDS = 0.2
 
 
@@ -70,8 +72,29 @@ def battery_lock_path(capture: Callable[[list[str]], str]) -> Path:
     return Path(common) / LOCK_NAME
 
 
+def slot_paths(path: Path, slots: int) -> tuple[Path, ...]:
+    """The inodes one admission may hold, in acquisition order.
+
+    An exclusive admission is the path itself, so its one holder record and any
+    reader that already names it stay valid; a shared admission is its slot files.
+    """
+    if slots == 1:
+        return (path,)
+    return tuple(path.with_name(f"{path.name}.{slot}") for slot in range(slots))
+
+
+def read_holders(path: Path) -> list[int]:
+    """Every pid the battery's slots record: a stale record is not a holder."""
+    return [pid for pid in (read_holder(slot) for slot in slot_paths(path, BATTERY_SLOTS)) if pid is not None]
+
+
+def holder_pid(path: Path) -> int | None:
+    """One holder to name in a refusal: the first slot that records a usable pid."""
+    return next(iter(read_holders(path)), None)
+
+
 def battery_spawn_planned(status_dir: Path, only: str | None, child_running: Callable[[Path], bool]) -> bool:
-    """True when this run would spawn the battery child, so it must take the lock first."""
+    """True when this run would spawn the battery child, so it must take a slot first."""
     if only is not None and only != BATTERY_HOOK_ID:
         return False
     if (status_dir / f"{BATTERY_HOOK_ID}.rc").is_file():
@@ -79,28 +102,48 @@ def battery_spawn_planned(status_dir: Path, only: str | None, child_running: Cal
     return not child_running(status_dir / f"{BATTERY_HOOK_ID}.pid")
 
 
-def acquire_battery_lock(path: Path, wait: float) -> int | None:
-    """Hold the battery lock for up to ``wait`` seconds; None means hang up and retry later.
+def _open_slot(slot: Path) -> int | None:
+    """An fd holding one slot's flock with our pid written, or None when it is taken.
+
+    The module's one raw open: a flock needs an fd, admitted by (file, function). A
+    dead holder's pid without a flock is overwritten, so a stale record is reaped.
+    """
+    fd = os.open(slot, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    os.ftruncate(fd, 0)
+    os.write(fd, str(os.getpid()).encode())
+    return fd
+
+
+def acquire_slots(path: Path, wait: float, slots: int) -> int | None:
+    """Hold one of ``slots`` admissions for up to ``wait`` seconds; None means retry later.
 
     The returned fd is inherited by the battery child, so the hold lasts exactly the
-    battery's lifetime: a killed child releases it by kernel semantics, no stale-lock repair.
+    battery's lifetime: a killed child releases it by kernel semantics, no stale repair.
     """
-    # gate_fanout's battery child, the hardstand battery door, and any other
-    # battery door take this lock; a bare pytest run still bypasses it.
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     deadline = time.monotonic() + wait
     while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                os.close(fd)
-                return None
-            time.sleep(LOCK_POLL_SECONDS)
-            continue
-        os.ftruncate(fd, 0)
-        os.write(fd, str(os.getpid()).encode())
-        return fd
+        for slot in slot_paths(path, slots):
+            fd = _open_slot(slot)
+            if fd is not None:
+                return fd
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(LOCK_POLL_SECONDS)
+
+
+def acquire_battery_lock(path: Path, wait: float) -> int | None:
+    """One of the battery's four admissions: the cap is the owner ruling, not a caller's."""
+    return acquire_slots(path, wait, BATTERY_SLOTS)
+
+
+def acquire_exclusive_lock(path: Path, wait: float) -> int | None:
+    """The one-holder admission a one-user resource pins (the egress stack)."""
+    return acquire_slots(path, wait, 1)
 
 
 def held_line(
@@ -110,9 +153,10 @@ def held_line(
     prefix: str = "gate fanout",
     knob: str = BATTERY_WAIT_ENV,
 ) -> str:
-    """The refusal line: how long we waited, the budget, the holder, and the caller's own knob."""
+    """The refusal line: how long we waited, the budget, the holder, the cap, the caller's knob."""
     return (
         f"{prefix}: battery {FAIL_HELD} waited={waited:.1f}s budget={budget:.0f}s "
-        f"holder_pid={holder if holder is not None else 'none'} \u2014 the battery runs once per machine; "
-        f"retry later (set {knob}=<seconds> to hang up sooner)"
+        f"holder_pid={holder if holder is not None else 'none'} cap={BATTERY_SLOTS} \u2014 "
+        f"at most {BATTERY_SLOTS} batteries run at once per machine; retry later "
+        f"(set {knob}=<seconds> to hang up sooner)"
     )

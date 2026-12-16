@@ -26,7 +26,7 @@ _OPEN_ATTRS = frozenset({"open", "fdopen"})
 _OPEN_DOORS = frozenset(
     {
         ("scripts/dependency_audit.py", "read_text"),
-        ("scripts/battery_lock.py", "acquire_battery_lock"),
+        ("scripts/battery_lock.py", "_open_slot"),
         ("scripts/walk_primitives.py", "read_head_text"),
     }
 )

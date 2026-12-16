@@ -272,7 +272,7 @@ def egress_stack():
     project_name = f"crawlutron-egress-test-{uuid.uuid4().hex[:8]}"
     # Empty host port = Docker auto-allocates; merge env for subprocess PATH
     env = {**os.environ, "COMPOSE_HOST_PORT": ""}
-    lock_fd = battery_lock.acquire_battery_lock(lock_path, STACK_LOCK_WAIT_SECONDS)
+    lock_fd = battery_lock.acquire_exclusive_lock(lock_path, STACK_LOCK_WAIT_SECONDS)
     if lock_fd is None:
         raise refuse_held_stack(lock_path)
     try:

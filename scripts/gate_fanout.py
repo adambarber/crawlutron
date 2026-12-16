@@ -467,7 +467,7 @@ def main() -> int:
             lock_path = battery_lock.battery_lock_path(_git_capture)
             lock_fd = battery_lock.acquire_battery_lock(lock_path, budget)
             if lock_fd is None:
-                holder = _recorded_pid(lock_path)
+                holder = battery_lock.holder_pid(lock_path)
                 print(battery_lock.held_line(time.monotonic() - started, budget, holder), file=sys.stderr)
                 return battery_lock.EXIT_HELD
         _dispatch(status_dir, only=scope, lock_fd=lock_fd)

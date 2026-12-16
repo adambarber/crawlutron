@@ -21,11 +21,11 @@ _HOLDER = """\
 import sys
 from pathlib import Path
 
-from scripts.battery_lock import acquire_battery_lock
+from scripts.battery_lock import acquire_exclusive_lock
 from tests._subprocess_helpers import run_cmd
 
 lock = Path(sys.argv[1])
-print("held" if acquire_battery_lock(lock, 0) is not None else "none")
+print("held" if acquire_exclusive_lock(lock, 0) is not None else "none")
 print(run_cmd([sys.executable, sys.argv[2], str(lock)]).stdout.strip())
 """
 
@@ -33,9 +33,9 @@ _PEER = """\
 import sys
 from pathlib import Path
 
-from scripts.battery_lock import acquire_battery_lock
+from scripts.battery_lock import acquire_exclusive_lock
 
-print(acquire_battery_lock(Path(sys.argv[1]), 0))
+print(acquire_exclusive_lock(Path(sys.argv[1]), 0))
 """
 
 
@@ -81,7 +81,7 @@ def test_the_stack_fixture_cannot_build_before_taking_the_lock() -> None:
     """Killer mutant: a fixture that builds first reds this row (two stacks, one machine)."""
     body = _fixture_source()
 
-    lock_at = body.index("acquire_battery_lock(")
+    lock_at = body.index("acquire_exclusive_lock(")
     build_at = body.index('"build"')
     assert lock_at < build_at, "docker compose build runs before the fixture holds the stack lock"
 
@@ -98,7 +98,7 @@ def test_the_stack_fixture_locks_the_shared_common_dir_path() -> None:
     passed = [
         ast.unparse(node.args[0])
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and ast.unparse(node.func) == "battery_lock.acquire_battery_lock"
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "battery_lock.acquire_exclusive_lock"
     ]
 
     assert len(passed) == 1, f"the fixture must take the stack lock once, took it via {passed}"

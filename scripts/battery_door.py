@@ -1,7 +1,7 @@
-"""The second door onto the battery lock: eight ~1 GB xdist workers, one per machine.
+"""The second door onto the battery admission: two ~1 GB xdist workers, up to four.
 
-``scripts.gate_fanout`` already serialises the pre-commit battery; a direct ``pytest``
-run did not, and five at once OOM-killed the host. Every door funnels in here.
+Every door funnels here, and the owner ruling of 2026-12-15 is what bounds it:
+at most four batteries at once (``scripts.gate_fanout`` admits the commit battery).
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def run_locked(command: Sequence[str], lock_path: Path) -> int:
     started = time.monotonic()
     fd = battery_lock.acquire_battery_lock(lock_path, _wait_seconds())
     if fd is None:
-        holder = battery_lock.read_holder(lock_path)
+        holder = battery_lock.holder_pid(lock_path)
         print(
             battery_lock.held_line(
                 time.monotonic() - started,

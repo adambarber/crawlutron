@@ -44,21 +44,39 @@ def test_no_action_spawns_a_bare_battery() -> None:
     assert bare == []
 
 
-def test_a_held_lock_refuses_the_second_door_and_names_the_holder(tmp_path, monkeypatch, capsys) -> None:
-    """Kills the wait-forever and silent-second-run mutants: the refusal is the proof."""
+def test_a_full_cap_refuses_the_next_door_and_names_the_cap_and_holder(tmp_path, monkeypatch, capsys) -> None:
+    """Kills the wait-forever and silent-over-cap mutants: the refusal is the proof."""
     monkeypatch.setenv(battery_door.WAIT_ENV, "0")
     path = tmp_path / battery_lock.LOCK_NAME
-    holder_fd = battery_lock.acquire_battery_lock(path, 0)
-    assert holder_fd is not None
+    held = [
+        fd
+        for fd in (battery_lock.acquire_battery_lock(path, 0) for _ in range(battery_lock.BATTERY_SLOTS))
+        if fd is not None
+    ]
+    assert len(held) == battery_lock.BATTERY_SLOTS, f"the cap did not admit every slot: {held}"
     try:
         code = battery_door.run_locked(["true"], path)
     finally:
-        os.close(holder_fd)
+        for fd in held:
+            os.close(fd)
     assert code == battery_lock.EXIT_HELD
     refusal = capsys.readouterr().err
     assert "battery door: battery LOCK_HELD" in refusal
     assert f"holder_pid={os.getpid()}" in refusal
+    assert f"cap={battery_lock.BATTERY_SLOTS}" in refusal
     assert f"set {battery_door.WAIT_ENV}=" in refusal
+
+
+def test_two_batteries_run_together_under_the_cap(tmp_path, monkeypatch) -> None:
+    """QUIET: one held slot no longer blocks the second battery."""
+    monkeypatch.setenv(battery_door.WAIT_ENV, "0")
+    path = tmp_path / battery_lock.LOCK_NAME
+    first = battery_lock.acquire_battery_lock(path, 0)
+    assert first is not None
+    try:
+        assert battery_door.run_locked([sys.executable, "-c", "raise SystemExit(0)"], path) == 0
+    finally:
+        os.close(first)
 
 
 def test_the_door_runs_the_command_and_releases_the_lock_after_failure(tmp_path) -> None:
