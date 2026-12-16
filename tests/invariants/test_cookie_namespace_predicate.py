@@ -13,7 +13,7 @@ _STORE = APP_ROOT / "storage" / "coordination_cookies.py"
 
 # Table-wide reads, admitted by function NAME: a re-seal sweep and an existence
 # probe both need every row; a sibling copy elsewhere is still an offender.
-_ADMIN_SWEEP_FUNCTIONS = frozenset({"migrate_legacy_slots", "has_cookies"})
+_ADMIN_SWEEP_FUNCTIONS = frozenset({"migrate_legacy_slots", "has_cookies", "_holds_encrypted_slot"})
 
 
 def test_every_cookie_table_read_is_namespace_scoped() -> None:

@@ -84,8 +84,8 @@ class Opened:
 class EraSeal:
     """The one-time seal over a store's plaintext era.
 
-    The seal row is the durable fact that the era is over; ``active`` is this
-    process's copy, so a plaintext row arriving afterwards is refused, not read.
+    The schema seeds one pending row (NULL ``sealed_at``) and the boot pass stamps
+    it sealed; a missing row is a deleted marker and closes the era too.
     """
 
     def __init__(
@@ -96,68 +96,95 @@ class EraSeal:
         self._read_sql = read_sql
         self._write_sql = write_sql
         self.active = False
+        self._encrypted_seen = False
 
-    def adopt(self) -> bool:
-        """Whether the seal row exists; read once, through the door the context allows."""
-        if self.active:
-            return True
+    def _select(self, sql: str, *, owner: str) -> list[tuple[object, ...]]:
+        """Run one read through the door the current transaction context allows."""
         with self._lock:
             if self._conn.in_transaction and read_txn_depth() == 0:
                 # A write transaction is already open: its snapshot is the read.
                 with in_txn(self._conn):
-                    row = self._conn.execute(self._read_sql).fetchone()
-            else:
-                with txn_read(self._conn, owner="era_seal.adopt"):
-                    row = self._conn.execute(self._read_sql).fetchone()
-        self.active = row is not None
-        return self.active
+                    return self._conn.execute(sql).fetchall()
+            with txn_read(self._conn, owner=owner):
+                return self._conn.execute(sql).fetchall()
+
+    def _marker(self) -> tuple[bool, bool]:
+        """(row present, already sealed): a missing row is a deleted marker."""
+        rows = self._select(self._read_sql, owner="era_seal.adopt")
+        if not rows:
+            return False, False
+        return True, rows[0][0] is not None
+
+    def adopt(self) -> bool:
+        """Whether the era is closed: a stamped seal, or a marker deleted under it."""
+        if self.active:
+            return True
+        present, sealed = self._marker()
+        if not present:
+            self.refuse_missing_marker()
+            return True
+        self.active = sealed
+        return sealed
+
+    def refuse_missing_marker(self) -> None:
+        """Close the era when the marker row is gone: deletion never re-opens plaintext."""
+        if self.active:
+            return
+        self.active = True
+        _logger.warning("era_seal_marker_missing: refusing to re-open the plaintext era")
+
+    def withholds_legacy(self, encrypted_present: Callable[[], bool]) -> bool:
+        """Whether a pre-seal row is refused: closed era, or encrypted rows in an open store."""
+        if self.adopt():
+            return True
+        if self._encrypted_seen:
+            return True
+        if encrypted_present():
+            self._encrypted_seen = True
+            _logger.warning("era_seal_unsealed_under_encrypted_rows: refusing the plaintext era")
+            return True
+        return False
+
+    def rows(self, sql: str, *, owner: str) -> list[tuple[object, ...]]:
+        """Read store rows behind a store-specific legacy evidence check."""
+        return self._select(sql, owner=owner)
 
     def record(self) -> bool:
-        """Write the seal row unless it exists; True when this call wrote it.
+        """Stamp the pending seal row inside the caller's write transaction.
 
-        Called inside the caller's write transaction: the check and the write are
-        one serialized step, so a second process cannot re-seal rows past the seal.
+        The check and the write are one serialized step, so a second process
+        cannot re-seal rows past the seal; missing or sealed returns False.
         """
         with in_txn(self._conn):
-            if self._conn.execute(self._read_sql).fetchone() is not None:
+            row = self._conn.execute(self._read_sql).fetchone()
+            if row is None:
+                self.refuse_missing_marker()
+                return False
+            if row[0] is not None:
                 self.active = True
                 return False
             self._conn.execute(self._write_sql, (time.time(),))
+            self.active = True
             return True
 
-    def refuse_missing_marker(self) -> None:
-        """Close the era when encrypted rows exist with no seal: the marker was removed."""
-        self.active = True
-        _logger.warning("era_seal_missing_under_encrypted_rows: refusing to re-seal the plaintext era")
-
-    def migrate[Row, Candidate](
+    def migrate[Candidate](
         self,
         *,
         scan_sql: str,
         scan_owner: str,
-        classify: Callable[[Row], tuple[Candidate | None, bool]],
+        classify: Callable[[tuple[object, ...]], Candidate | None],
         rewrite: Callable[[sqlite3.Connection, Candidate], None],
     ) -> int:
-        """The one seal pass: scan, refuse on encrypted evidence, re-seal, record.
+        """The one seal pass: scan, re-seal pre-seal rows, stamp the pending marker.
 
-        ``classify`` maps one row to (what to re-seal, whether it is already an
-        authenticated frame); a removed marker closes the era instead of re-sealing.
+        A deleted marker closes the era instead of re-sealing rows; a fresh store's
+        pending row is sealed even when its rows are already encrypted.
         """
         if self.adopt():
             return 0
         with self._lock:
-            with txn_read(self._conn, owner=scan_owner):
-                rows = self._conn.execute(scan_sql).fetchall()
-            candidates: list[Candidate] = []
-            encrypted = False
-            for row in rows:
-                candidate, sealed = classify(row)
-                if candidate is not None:
-                    candidates.append(candidate)
-                encrypted = encrypted or sealed
-            if encrypted:
-                self.refuse_missing_marker()
-                return 0
+            rows = self._select(scan_sql, owner=scan_owner)
+            candidates = [candidate for row in rows if (candidate := classify(row)) is not None]
             migrated = 0
             with txn_write(self._conn, owner="era_seal.migrate"):
                 if not self.record():

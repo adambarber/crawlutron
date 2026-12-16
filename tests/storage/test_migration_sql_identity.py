@@ -66,9 +66,11 @@ _EXPECTED_SQL: dict[str, list[tuple[str, str]]] = {
     ],
     "0002_coordination_cookies_seal": [
         (create_table_sql(COORDINATION_COOKIES_SEAL_SCHEMA), 'DROP TABLE "cookie_seal"'),
+        ('INSERT INTO "cookie_seal" ("sealed_at") VALUES (NULL)', 'DELETE FROM "cookie_seal"'),
     ],
     "0006_watches_seal": [
         (create_table_sql(WATCHES_SEAL_SCHEMA), 'DROP TABLE "watch_seal"'),
+        ('INSERT INTO "watch_seal" ("sealed_at") VALUES (NULL)', 'DELETE FROM "watch_seal"'),
     ],
     "0001_coordination_throttle_buckets_initial": [
         (

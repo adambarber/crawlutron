@@ -10,7 +10,6 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable, Mapping
-from functools import partial
 from pathlib import Path
 
 from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
@@ -42,7 +41,7 @@ _COOKIE_PURPOSE = b"crawlutron-cookie-v1"
 
 # The one-time seal: a row here means this store's plaintext era is over.
 _SEAL_READ_SQL = "SELECT sealed_at FROM cookie_seal LIMIT 1"
-_SEAL_WRITE_SQL = "INSERT INTO cookie_seal (sealed_at) VALUES (?)"
+_SEAL_WRITE_SQL = "UPDATE cookie_seal SET sealed_at = ? WHERE sealed_at IS NULL"
 
 # Why a stored slot yielded no cookies. Counted per reason so a key rotation shows up
 # as `wrong_key` (and a flipped bit as `tampered`) instead of one silent empty jar.
@@ -133,11 +132,29 @@ class SharedCookieStore(CoordinationStore):
 
     def _sealed_out(self, note: bool) -> bool:
         """Whether the seal withholds this row; the reason is noted when it does."""
-        if not (self._seal.active or self._seal.adopt()):
+        if not self._seal.withholds_legacy(self._holds_encrypted_slot):
             return False
         if note:
             self._note_rejection(SEALED)
         return True
+
+    def _holds_encrypted_slot(self) -> bool:
+        """Whether any stored slot is ciphertext beyond the pre-binding era."""
+        rows = self._seal.rows(
+            "SELECT namespace, host, payload FROM coordination_cookies",
+            owner="coordination_cookies.evidence",
+        )
+        box = self._box
+        for namespace, host, payload in rows:
+            text = str(payload)
+            if text.lstrip().startswith("{"):
+                continue
+            if box is None:
+                return True
+            opened = box.unseal(text, aad=self._slot_aad(str(namespace), str(host)))
+            if opened.reason != UNBOUND:
+                return True
+        return False
 
     def _note_rejection(self, reason: str) -> None:
         """Count one refused read and name it; a silent ``{}`` is what hid a rotation."""
@@ -211,23 +228,18 @@ class SharedCookieStore(CoordinationStore):
         return self._seal.migrate(
             scan_sql="SELECT namespace, host, payload FROM coordination_cookies",
             scan_owner="coordination_cookies.legacy_scan",
-            classify=partial(self._pre_seal_row, box),
+            classify=self._pre_seal_row,
             rewrite=self._rewrite_pre_seal_slot,
         )
 
-    def _pre_seal_row(
-        self, box: SecretBox, row: tuple[object, ...]
-    ) -> tuple[tuple[str, str, dict[str, str]] | None, bool]:
-        """One scanned slot: what the pass must re-seal, and whether it is already sealed."""
+    def _pre_seal_row(self, row: tuple[object, ...]) -> tuple[str, str, dict[str, str]] | None:
+        """One scanned slot: what the pass must re-seal, or None when it needs none."""
         namespace, host, payload = row
         slot, slot_host = str(namespace), str(host)
         contents = self._pre_seal_contents(slot, slot_host, str(payload))
-        if contents is not None:
-            return (slot, slot_host, contents), False
-        if str(payload).lstrip().startswith("{"):
-            return None, False
-        opened = box.unseal(str(payload), aad=self._slot_aad(slot, slot_host))
-        return None, opened.value is not None and opened.reason is None
+        if contents is None:
+            return None
+        return (slot, slot_host, contents)
 
     def _rewrite_pre_seal_slot(
         self, _conn: sqlite3.Connection, candidate: tuple[str, str, dict[str, str]]

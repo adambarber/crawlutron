@@ -966,6 +966,7 @@ graph LR
     storage_migrations_0002_caller_keys_add_previous --> storage_migrations_manifest
     storage_migrations_0002_coordination_cookies_seal --> storage_migrations_ddl
     storage_migrations_0002_coordination_cookies_seal --> storage_migrations_manifest
+    storage_migrations_0002_coordination_cookies_seal --> storage_migrations_runner
     storage_migrations_0002_crawl_jobs_drop_canonicalized --> storage_migrations_runner
     storage_migrations_0002_crawl_jobs_drop_canonicalized --> storage_sqlite_store
     storage_migrations_0002_crawl_spills_shared_fence --> storage_migrations_ddl
@@ -987,6 +988,7 @@ graph LR
     storage_migrations_0006_crawl_jobs_split_frontier --> storage_sqlite_store
     storage_migrations_0006_watches_seal --> storage_migrations_ddl
     storage_migrations_0006_watches_seal --> storage_migrations_manifest
+    storage_migrations_0006_watches_seal --> storage_migrations_runner
     storage_migrations_0007_crawl_jobs_add_runner_claim --> storage_migrations_ddl
     storage_migrations_0008_crawl_jobs_add_generation --> storage_migrations_ddl
     storage_migrations_0009_crawl_jobs_add_indexes --> storage_migrations_manifest

@@ -47,6 +47,50 @@ def _stored(path: Path, namespace: str, host: str) -> str:
     return str(row[0])
 
 
+def _seal_row(path: Path) -> tuple[object, ...] | None:
+    """Read the one marker row so a pending or stamped seal can be asserted."""
+    with closing(sqlite3.connect(path)) as conn:
+        return conn.execute("SELECT sealed_at FROM cookie_seal").fetchone()
+
+
+def _delete_cookie_seal(path: Path) -> None:
+    """Delete the seal marker row behind the store's back."""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("DELETE FROM cookie_seal")
+        conn.commit()
+
+
+def _store_with_live_slot(path: Path) -> None:
+    """Create an encrypted slot under the tenant-live namespace, no migrate run."""
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as store:
+        store.merge("tenant-live", "example.com", {"session": "LIVE"})
+
+
+def _assert_load_refused(path: Path, *, migrate_message: str | None = None) -> None:
+    """Reopen the store and assert the planted plaintext row is withheld as sealed."""
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as fresh:
+        if migrate_message is not None:
+            assert fresh.migrate_legacy_slots() == 0, migrate_message
+        assert fresh.load("", "example.com") == {}
+        assert fresh.last_read_rejection == "sealed"
+
+
+def _deleted_seal_with_planted_row(path: Path) -> None:
+    """An empty sealed store, marker deleted, with one plaintext row planted."""
+    _sealed_database(path)
+    _delete_cookie_seal(path)
+    _plant(path, "", "example.com", '{"session": "INJECTED"}')
+
+
+def _live_sealed_deleted_marker_planted(path: Path) -> None:
+    """A sealed live-slot store, marker deleted, with an injected plaintext row."""
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as store:
+        store.merge("", "example.com", {"session": "LIVE"})
+        assert store.migrate_legacy_slots() == 0
+    _delete_cookie_seal(path)
+    _plant(path, "", "example.com", '{"session": "INJECTED"}')
+
+
 def _pre_aad_frame(key: str, payload: str) -> str:
     """One frame exactly as the pre-binding cipher wrote it: the compatibility seed."""
     material = hashlib.pbkdf2_hmac("sha256", key.encode(), b"crawlutron-cookie-v1", 100_000, dklen=64)
@@ -96,14 +140,10 @@ def test_a_plaintext_row_is_refused_once_the_seal_has_run(tmp_path: Path) -> Non
 def test_the_seal_persists_across_store_instances(tmp_path: Path) -> None:
     """The stored seal keeps the pass one-shot: a fresh process migrates nothing and refuses plaintext."""
     path = tmp_path / "cookies.db"
-    with closing(SharedCookieStore(path, encryption_key=KEY)) as store:
-        assert store.migrate_legacy_slots() == 0
+    _sealed_database(path)
     _plant(path, "", "example.com", '{"session": "INJECTED"}')
 
-    with closing(SharedCookieStore(path, encryption_key=KEY)) as reopened:
-        assert reopened.migrate_legacy_slots() == 0, "a sealed store must not re-run the pass"
-        assert reopened.load("", "example.com") == {}
-        assert reopened.last_read_rejection == "sealed"
+    _assert_load_refused(path, migrate_message="a sealed store must not re-run the pass")
 
 
 def test_a_valid_slot_still_decrypts_after_the_seal(tmp_path: Path) -> None:
@@ -195,3 +235,55 @@ def test_a_deleted_seal_never_re_admits_a_planted_row(tmp_path: Path) -> None:
 
         assert reopened.load("tenant-planted", "example.com") == {}
         assert reopened.last_read_rejection == "sealed"
+
+
+def test_a_first_migrate_over_encrypted_rows_records_the_seal(tmp_path: Path) -> None:
+    """A fresh boot over rows current code already encrypted seals the era, not refuses it."""
+    path = tmp_path / "cookies.db"
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as store:
+        store.merge("", "example.com", {"session": "LIVE"})
+
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as first:
+        assert first.migrate_legacy_slots() == 0
+    seal = _seal_row(path)
+    assert seal is not None and seal[0] is not None, (
+        "cookie first migrate over encrypted rows left no seal row"
+    )
+
+    _plant(path, "", "example.com", '{"session": "INJECTED"}')
+    _assert_load_refused(path)
+
+
+def test_a_fresh_read_without_migrate_refuses_plaintext_after_seal_deletion(tmp_path: Path) -> None:
+    """F2: a deleted marker closes the era for a non-migrating fresh reader too."""
+    path = tmp_path / "cookies.db"
+    _live_sealed_deleted_marker_planted(path)
+
+    _assert_load_refused(path)
+
+
+def test_a_sealed_empty_store_with_a_deleted_seal_never_re_adopts_a_planted_row(tmp_path: Path) -> None:
+    """F2: a store sealed with no cookie rows refuses a deleted marker, never re-seals an injection."""
+    path = tmp_path / "cookies.db"
+    _deleted_seal_with_planted_row(path)
+
+    _assert_load_refused(path, migrate_message="a missing marker must not be re-adopted")
+
+
+def test_a_sealed_empty_store_with_a_deleted_seal_refuses_plaintext_without_migrate(tmp_path: Path) -> None:
+    """F2: a missing marker refuses plaintext even with no encrypted slot and no migrate."""
+    path = tmp_path / "cookies.db"
+    _deleted_seal_with_planted_row(path)
+
+    _assert_load_refused(path)
+
+
+def test_plaintext_is_refused_before_migrate_once_the_store_holds_encrypted_rows(tmp_path: Path) -> None:
+    """No legacy fallback on a non-migrating read while the store holds encrypted slots."""
+    path = tmp_path / "cookies.db"
+    _store_with_live_slot(path)
+    _plant(path, "tenant-planted", "example.com", '{"session": "INJECTED"}')
+
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as fresh:
+        assert fresh.load("tenant-planted", "example.com") == {}
+        assert fresh.last_read_rejection == "sealed"

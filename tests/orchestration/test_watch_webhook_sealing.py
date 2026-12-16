@@ -53,6 +53,43 @@ def _stored(path: Path, watch_id: str) -> object:
     return row[0]
 
 
+def _seal_row(path: Path) -> tuple[object, ...] | None:
+    """Read the one marker row so a pending or stamped watch seal can be asserted."""
+    with closing(sqlite3.connect(path)) as conn:
+        return conn.execute("SELECT sealed_at FROM watch_seal").fetchone()
+
+
+def _assert_refused(path: Path, watch_id: str, *, migrate: bool = False, message: str = "") -> None:
+    """Reopen the store and assert the target is withheld as sealed."""
+    with _reopened(path) as fresh:
+        if migrate:
+            assert fresh.migrate_plaintext_webhooks() == 0, message
+        assert _state(fresh, watch_id).webhook_url is None
+        assert fresh.last_read_rejection == "sealed"
+
+
+def _delete_seal_and_plant_target(path: Path, watch_id: str, value: str) -> None:
+    """Delete the marker row and write one plaintext target behind the store's back."""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("DELETE FROM watch_seal")
+        conn.execute("UPDATE watches SET webhook_url = ? WHERE watch_id = ?", (value, watch_id))
+        conn.commit()
+
+
+def _poll_only_with_deleted_seal(path: Path) -> str:
+    """A sealed poll-only store whose marker was deleted and plaintext target planted."""
+    watch_id = _sealed_watch_store(path)
+    _delete_seal_and_plant_target(path, watch_id, TARGET)
+    return watch_id
+
+
+def _live_and_poll_store(path: Path) -> str:
+    """One encrypted target plus one poll-only row whose id names the planting slot."""
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        _create(store, url="https://example.com/live")
+        return _poll_watch(store)
+
+
 def _plant(path: Path, watch_id: str, value: str) -> None:
     """Write the column behind the store's back: the database-writer threat."""
     with closing(sqlite3.connect(path)) as conn:
@@ -188,15 +225,63 @@ def test_a_deleted_seal_never_re_admits_a_planted_target(tmp_path: Path) -> None
     with closing(WatchStore(path, encryption_key=KEY)) as store:
         _create(store, url="https://example.com/live")
         planted = _create(store, url="https://example.com/planted")
-    with closing(sqlite3.connect(path)) as conn:
-        conn.execute("DELETE FROM watch_seal")
-        conn.execute("UPDATE watches SET webhook_url = ? WHERE watch_id = ?", (TARGET, planted.watch_id))
-        conn.commit()
+    _delete_seal_and_plant_target(path, planted.watch_id, TARGET)
+    _assert_refused(
+        path,
+        planted.watch_id,
+        migrate=True,
+        message="a missing seal under encrypted rows must not re-seal",
+    )
 
-    with closing(WatchStore(path, encryption_key=KEY)) as reopened:
-        assert reopened.migrate_plaintext_webhooks() == 0, (
-            "a missing seal under encrypted rows must not re-seal"
-        )
 
-        assert _state(reopened, planted.watch_id).webhook_url is None
-        assert reopened.last_read_rejection == "sealed"
+def test_a_first_migrate_over_encrypted_rows_records_the_seal(tmp_path: Path) -> None:
+    """A fresh boot over rows current code already encrypted seals the era, not refuses it."""
+    path = tmp_path / "watches.db"
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        state = _create(store)
+
+    with _reopened(path) as first:
+        assert first.migrate_plaintext_webhooks() == 0
+    seal = _seal_row(path)
+    assert seal is not None and seal[0] is not None, (
+        "watch first migrate over encrypted rows left no seal row"
+    )
+
+    _plant(path, state.watch_id, "https://receiver.example/hook/INJECTED")
+    _assert_refused(path, state.watch_id)
+
+
+def test_a_fresh_read_without_migrate_refuses_plaintext_after_seal_deletion(tmp_path: Path) -> None:
+    """F2: a deleted marker closes the era for a non-migrating fresh reader too."""
+    path = tmp_path / "watches.db"
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        state = _create(store)
+        assert store.migrate_plaintext_webhooks() == 0
+    _delete_seal_and_plant_target(path, state.watch_id, "https://receiver.example/hook/INJECTED")
+
+    _assert_refused(path, state.watch_id)
+
+
+def test_a_poll_only_store_with_a_deleted_seal_never_re_adopts_an_injected_target(tmp_path: Path) -> None:
+    """F2: a poll-only store's deleted marker is refused, never re-sealed over an injection."""
+    path = tmp_path / "watches.db"
+    watch_id = _poll_only_with_deleted_seal(path)
+
+    _assert_refused(path, watch_id, migrate=True, message="a missing marker must not be re-adopted")
+
+
+def test_a_poll_only_store_with_a_deleted_seal_refuses_plaintext_without_migrate(tmp_path: Path) -> None:
+    """F2: a missing marker refuses plaintext even with no encrypted target and no migrate."""
+    path = tmp_path / "watches.db"
+    watch_id = _poll_only_with_deleted_seal(path)
+
+    _assert_refused(path, watch_id)
+
+
+def test_plaintext_is_refused_before_migrate_once_the_store_holds_encrypted_rows(tmp_path: Path) -> None:
+    """No legacy fallback on a non-migrating read while the store holds encrypted targets."""
+    path = tmp_path / "watches.db"
+    planted = _live_and_poll_store(path)
+    _plant(path, planted, "https://receiver.example/hook/INJECTED")
+
+    _assert_refused(path, planted)

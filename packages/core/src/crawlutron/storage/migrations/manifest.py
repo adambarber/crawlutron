@@ -130,18 +130,18 @@ CRAWL_SPILL_LEASES_SCHEMA = TableSchema(
     ),
 )
 
-# One row means the plaintext era is over for this store: pre-sealing rows are
-# refused from then on, so a database writer cannot inject cookies back in.
+# One row exists from schema creation: NULL sealed_at is the open era, a stamp
+# closes it, and a missing row is a deleted marker that closes it too.
 COORDINATION_COOKIES_SEAL_SCHEMA = TableSchema(
     name="cookie_seal",
-    columns=(ColumnSchema("sealed_at", "REAL", True, None),),
+    columns=(ColumnSchema("sealed_at", "REAL", False, None),),
 )
 
-# One row means the plaintext webhook era is over for this store: a plaintext
-# target is refused from then on, so a database writer cannot restore one.
+# One row exists from schema creation: NULL sealed_at is the open era, a stamp
+# closes it, and a missing row is a deleted marker that closes it too.
 WATCHES_SEAL_SCHEMA = TableSchema(
     name="watch_seal",
-    columns=(ColumnSchema("sealed_at", "REAL", True, None),),
+    columns=(ColumnSchema("sealed_at", "REAL", False, None),),
 )
 
 # Tables in a store schema's lifecycle that are not its single primary table:

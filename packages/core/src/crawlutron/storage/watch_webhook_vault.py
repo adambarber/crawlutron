@@ -11,6 +11,7 @@ import sqlite3
 import threading
 from functools import partial
 
+from crawlutron.storage import at_rest
 from crawlutron.storage.at_rest import (
     CORRUPT,
     LEGACY,
@@ -29,7 +30,7 @@ _logger = logging.getLogger(__name__)
 
 # The one-time seal: a row here means this store's plaintext webhook era is over.
 _SEAL_READ_SQL = "SELECT sealed_at FROM watch_seal LIMIT 1"
-_SEAL_WRITE_SQL = "INSERT INTO watch_seal (sealed_at) VALUES (?)"
+_SEAL_WRITE_SQL = "UPDATE watch_seal SET sealed_at = ? WHERE sealed_at IS NULL"
 
 # The KDF salt: a distinct purpose from the cookie jar, so one master key never
 # derives the same subkeys for two stores.
@@ -64,10 +65,28 @@ class WebhookTargetVault:
 
     def _withheld_by_seal(self, watch_id: str) -> bool:
         """Whether the seal withholds one target; the reason is noted when it does."""
-        if not (self._seal.active or self._seal.adopt()):
+        if not self._seal.withholds_legacy(self._holds_encrypted_target):
             return False
         self._note(watch_id, SEALED)
         return True
+
+    def _holds_encrypted_target(self) -> bool:
+        """Whether any stored target is ciphertext beyond the pre-binding era."""
+        rows = self._seal.rows(
+            "SELECT watch_id, webhook_url FROM watches WHERE webhook_url IS NOT NULL",
+            owner="watch_webhook_vault.evidence",
+        )
+        box = self._box
+        for watch_id, webhook_url in rows:
+            text = str(webhook_url)
+            if text.lstrip().startswith(("http://", "https://")):
+                continue
+            if box is None:
+                return True
+            opened = box.unseal(text, aad=self._webhook_aad(str(watch_id)))
+            if opened.reason != at_rest.UNBOUND:
+                return True
+        return False
 
     def _note(self, watch_id: str, reason: str, *, withheld: bool = True) -> None:
         """Name one target's read outcome; a withheld value also warns once per store."""
@@ -131,19 +150,16 @@ class WebhookTargetVault:
         return self._seal.migrate(
             scan_sql="SELECT watch_id, webhook_url FROM watches WHERE webhook_url IS NOT NULL",
             scan_owner="watch_webhook_vault.scan",
-            classify=partial(self._pre_seal_target, box),
+            classify=self._pre_seal_target,
             rewrite=partial(self._rewrite_pre_seal_target, box),
         )
 
-    def _pre_seal_target(
-        self, box: SecretBox, row: tuple[object, ...]
-    ) -> tuple[tuple[str, str] | None, bool]:
-        """One scanned target: what the pass must re-seal, and whether it is already sealed."""
+    def _pre_seal_target(self, row: tuple[object, ...]) -> tuple[str, str] | None:
+        """One scanned target: what the pass must re-seal, or None when it needs none."""
         watch_id, webhook_url = str(row[0]), str(row[1])
         if webhook_url.lstrip().startswith(("http://", "https://")):
-            return (watch_id, webhook_url), False
-        opened = box.unseal(webhook_url, aad=self._webhook_aad(watch_id))
-        return None, opened.value is not None and opened.reason is None
+            return (watch_id, webhook_url)
+        return None
 
     def _rewrite_pre_seal_target(
         self, box: SecretBox, conn: sqlite3.Connection, candidate: tuple[str, str]
