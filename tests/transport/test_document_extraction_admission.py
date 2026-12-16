@@ -36,6 +36,7 @@ from tests._extract_admission_harness import (
     pdf_patch,
     probe_vacancy_after_a_withheld_refund,
     refuse_app_dns,
+    scripted_extractor,
     stubborn_quiescence_wait,
 )
 from tests._extract_stubs import fast_parse, stalled_parse
@@ -60,18 +61,35 @@ def assert_no_leaked_extraction_in_flight_at_entry():
 def _package_extractor_spy(calls: list[bytes]):
     """A package-extractor stand-in that records a breach instead of parsing."""
 
-    def spy(
-        body: bytes,
-        content_type: str,
-        *,
-        url: str | None = None,
-        limits: object = None,
-        selectors: object | None = None,
-    ) -> object:
+    def record(body: bytes, _limits: object) -> Extraction:
         calls.append(body)
         raise AssertionError("the package extractor must not see an oversized document")
 
-    return spy
+    return scripted_extractor(record)
+
+
+def _hold_slot_release():
+    held: list[offload_mod.DocumentSlot] = []
+    original_release = offload_mod.DocumentSlot.release
+
+    def hold(slot: offload_mod.DocumentSlot) -> None:
+        held.append(slot)
+
+    return held, original_release, hold
+
+
+async def _extract_while_holding(hold, text: str) -> None:
+    with patch.object(offload_mod.DocumentSlot, "release", hold):
+        with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse(text)):
+            assert await doc_mod.extract_document_text(canonical(URL)) == text
+
+
+async def _await_quiescent_and_recover(
+    capacity: int, quiescence_message: str, recovered_message: str
+) -> None:
+    await await_extraction_quiescence(quiescence_message)
+    with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("recovered")):
+        assert await _time_out_capacity(capacity) == ["recovered"] * capacity, recovered_message
 
 
 async def _spend_turns(until) -> None:
@@ -138,18 +156,13 @@ async def test_every_failed_extraction_returns_its_admission_slot(monkeypatch):
     capacity = document_extraction_concurrency()
     parse_calls: list[bytes] = []
 
-    def extractor(
-        body: bytes,
-        content_type: str,
-        *,
-        url: str | None = None,
-        limits: object = None,
-        selectors: object | None = None,
-    ) -> Extraction:
+    def record(body: bytes, _limits: object) -> Extraction:
         parse_calls.append(body)
         if len(parse_calls) <= capacity:
             raise RuntimeError("the parser failed this document")
         return Extraction(markdown="recovered")
+
+    extractor = scripted_extractor(record)
 
     with (
         patch("crawlutron.transport.http_client_pool.get_async_http_client", return_value=pdf_client()),
@@ -250,27 +263,20 @@ async def test_a_timed_out_document_blocks_new_work_until_its_thread_ends(monkey
             await _assert_no_new_submission_while_threads_run(capacity)
         finally:
             release.set()
-        await await_extraction_quiescence("the abandoned parses never refunded their admission slots")
-        with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("recovered")):
-            assert await _time_out_capacity(capacity) == ["recovered"] * capacity, (
-                "the slot did not come back when the abandoned thread ended"
-            )
+        await _await_quiescent_and_recover(
+            capacity,
+            "the abandoned parses never refunded their admission slots",
+            "the slot did not come back when the abandoned thread ended",
+        )
 
 
 async def test_a_zero_in_flight_reading_does_not_prove_the_slots_came_back(monkeypatch):
     """The parse has ended and the count reads zero while its slot is still spent."""
     refuse_app_dns(monkeypatch)
-    held: list[offload_mod.DocumentSlot] = []
-    original_release = offload_mod.DocumentSlot.release
-
-    def hold(slot: offload_mod.DocumentSlot) -> None:
-        held.append(slot)
-
+    held, original_release, hold = _hold_slot_release()
     capacity = document_extraction_concurrency()
     with collected_loop_failures() as loop_failures:
-        with patch.object(offload_mod.DocumentSlot, "release", hold):
-            with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("kept")):
-                assert await doc_mod.extract_document_text(canonical(URL)) == "kept"
+        await _extract_while_holding(hold, "kept")
         assert offload_mod.document_extraction_in_flight() == 0, "the parse never ended"
         assert not extraction_is_quiescent(), (
             "a zero parse count read as a clear gate while its refund was still withheld"
@@ -278,27 +284,21 @@ async def test_a_zero_in_flight_reading_does_not_prove_the_slots_came_back(monke
         # Spend every slot the withheld refund did not: the gate's own door must then
         # refuse the next one, because a slot that was never refunded is not a free one.
         await probe_vacancy_after_a_withheld_refund(held, original_release)
-        await await_extraction_quiescence("the withheld refunds never reached the gate")
-        with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("recovered")):
-            assert await _time_out_capacity(capacity) == ["recovered"] * capacity, (
-                "the gate never gave the refunded slots back"
-            )
+        await _await_quiescent_and_recover(
+            capacity,
+            "the withheld refunds never reached the gate",
+            "the gate never gave the refunded slots back",
+        )
     assert loop_failures == [], f"an unhandled loop failure escaped the witness: {loop_failures!r}"
 
 
 async def test_the_entry_assertion_fails_while_an_admission_slot_is_spent(monkeypatch):
     """The entry check reads the gate, not a parse count that drops before a refund."""
     refuse_app_dns(monkeypatch)
-    held: list[offload_mod.DocumentSlot] = []
-    original_release = offload_mod.DocumentSlot.release
-
-    def hold(slot: offload_mod.DocumentSlot) -> None:
-        held.append(slot)
+    held, original_release, hold = _hold_slot_release()
 
     try:
-        with patch.object(offload_mod.DocumentSlot, "release", hold):
-            with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("held")):
-                assert await doc_mod.extract_document_text(canonical(URL)) == "held"
+        await _extract_while_holding(hold, "held")
         assert offload_mod.document_extraction_in_flight() == 0, "the parse never ended"
         with pytest.raises(AssertionError, match="left an admission slot"):
             _assert_extraction_gate_is_clean()
@@ -315,16 +315,10 @@ async def test_the_quiescence_wait_holds_while_a_refund_is_withheld(monkeypatch)
     check in the witness beside it stays green, so nothing else sees the neuter.
     """
     refuse_app_dns(monkeypatch)
-    held: list[offload_mod.DocumentSlot] = []
-    original_release = offload_mod.DocumentSlot.release
-
-    def hold(slot: offload_mod.DocumentSlot) -> None:
-        held.append(slot)
+    held, original_release, hold = _hold_slot_release()
 
     with collected_loop_failures() as loop_failures:
-        with patch.object(offload_mod.DocumentSlot, "release", hold):
-            with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("held")):
-                assert await doc_mod.extract_document_text(canonical(URL)) == "held"
+        await _extract_while_holding(hold, "held")
         assert not extraction_is_quiescent(), "a withheld refund read as a quiet gate"
         # The wait starts only now: before this extraction the gate was already quiet.
         scope = TaskScope.process(
@@ -354,15 +348,9 @@ async def test_the_quiescence_wait_holds_while_a_refund_is_withheld(monkeypatch)
 async def test_a_failing_vacancy_probe_returns_every_slot_it_holds(monkeypatch):
     """A probe that reds mid-way must not strand the refunds it shares with the gate."""
     refuse_app_dns(monkeypatch)
-    held: list[offload_mod.DocumentSlot] = []
-    original_release = offload_mod.DocumentSlot.release
+    held, original_release, hold = _hold_slot_release()
 
-    def hold(slot: offload_mod.DocumentSlot) -> None:
-        held.append(slot)
-
-    with patch.object(offload_mod.DocumentSlot, "release", hold):
-        with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", fast_parse("kept")):
-            assert await doc_mod.extract_document_text(canonical(URL)) == "kept"
+    await _extract_while_holding(hold, "kept")
     # One slot goes to this test, so the probe's own count assert is the red it must survive.
     extra = await offload_mod.reserve_document_slot(NO_BUDGET_SECONDS)
     assert extra is not None, "the gate refused a slot beside one withheld refund"

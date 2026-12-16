@@ -10,6 +10,7 @@ from unittest.mock import patch
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.transport import document as doc_mod
 from crawlutron.transport import extraction_offload as offload_mod
+from crawlutron_extract import Extraction
 from safe_url.process_state import owner_has_state
 from tests._clocks import HANG_GUARD_SECONDS, await_until
 from tests._fetcher_factories import MockResponse, dispatching_transport_client
@@ -31,6 +32,8 @@ __all__ = [
     "probe_vacancy_after_a_withheld_refund",
     "refuse_app_dns",
     "saturate",
+    "saturated_submission",
+    "scripted_extractor",
     "stubborn_quiescence_wait",
 ]
 
@@ -76,6 +79,40 @@ def pdf_client():
 def pdf_patch(client):
     """Serve every document hop from one stand-in transport."""
     return patch("crawlutron.transport.http_client_pool.get_async_http_client", return_value=client)
+
+
+def scripted_extractor(record):
+    """The package extractor signature with the body delegated to ``record``."""
+
+    def parse(
+        body: bytes,
+        content_type: str,
+        *,
+        url: str | None = None,
+        limits: object = None,
+        selectors: object | None = None,
+    ) -> Extraction:
+        del content_type, url, selectors
+        return record(body, limits)
+
+    return parse
+
+
+async def saturated_submission(
+    monkeypatch, submit: Callable[[], Awaitable[object]], *, finish_label: str = "the admitted extractions"
+):
+    """Park a full gate, run one ``submit`` while every slot is held, then drain."""
+    refuse_app_dns(monkeypatch)
+    capacity = document_extraction_concurrency()
+    entered: list[int] = []
+    release = asyncio.Event()
+    with saturate(entered, release, capacity):
+        admitted = batch(capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
+        outcome = await submit()
+        release.set()
+        await finish(admitted, finish_label)
+    return outcome
 
 
 def saturate(entered: list[int], release: asyncio.Event, capacity: int):

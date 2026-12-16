@@ -6,21 +6,27 @@ names its own seconds in the refusal, so a dropped kwarg cannot pass these rows.
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
-from crawlutron.runtime.resource_budget import document_extraction_concurrency
 from crawlutron.transport.extraction_offload import EXTRACTION_ADMISSION_FLAG, extract_off_loop
-from tests._clocks import await_until
 from tests._extract_admission_harness import (
     SHORT_CEILING,
-    batch,
     extraction_is_quiescent,
-    finish,
-    refuse_app_dns,
-    saturate,
+    saturated_submission,
 )
+
+
+async def _refused_with_ceiling(monkeypatch, ceiling: float):
+    assert extraction_is_quiescent(), "an earlier test spent an admission slot into this one"
+    return await saturated_submission(
+        monkeypatch,
+        lambda: extract_off_loop(
+            b"%PDF-1.4 held",
+            "application/pdf",
+            deadline_seconds=5.0,
+            admission_ceiling_seconds=ceiling,
+        ),
+    )
 
 
 async def test_an_explicit_ceiling_overrides_the_configured_one(monkeypatch, caplog):
@@ -30,21 +36,7 @@ async def test_an_explicit_ceiling_overrides_the_configured_one(monkeypatch, cap
     logs the configured 8 s wait and the pinned ``within 0.05 s`` words never appear.
     """
     assert extraction_is_quiescent(), "an earlier test spent an admission slot into this one"
-    refuse_app_dns(monkeypatch)
-    capacity = document_extraction_concurrency()
-    entered: list[int] = []
-    release = asyncio.Event()
-    with saturate(entered, release, capacity):
-        admitted = batch(capacity)
-        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
-        refused = await extract_off_loop(
-            b"%PDF-1.4 held",
-            "application/pdf",
-            deadline_seconds=5.0,
-            admission_ceiling_seconds=float(SHORT_CEILING),
-        )
-        release.set()
-        await finish(admitted, "the admitted extractions")
+    refused = await _refused_with_ceiling(monkeypatch, float(SHORT_CEILING))
     assert refused.flags == [EXTRACTION_ADMISSION_FLAG], "a saturated gate admitted the held document"
     assert f"within {SHORT_CEILING} s" in caplog.text, (
         "the refusal named the configured ceiling, not the held one"
@@ -59,20 +51,6 @@ async def test_a_non_positive_ceiling_refuses_without_queueing(monkeypatch, ceil
     then logs the caller's 5 s budget, and the pinned ``within 0 s`` words never appear.
     """
     assert extraction_is_quiescent(), "an earlier test spent an admission slot into this one"
-    refuse_app_dns(monkeypatch)
-    capacity = document_extraction_concurrency()
-    entered: list[int] = []
-    release = asyncio.Event()
-    with saturate(entered, release, capacity):
-        admitted = batch(capacity)
-        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
-        refused = await extract_off_loop(
-            b"%PDF-1.4 held",
-            "application/pdf",
-            deadline_seconds=5.0,
-            admission_ceiling_seconds=float(ceiling),
-        )
-        release.set()
-        await finish(admitted, "the admitted extractions")
+    refused = await _refused_with_ceiling(monkeypatch, float(ceiling))
     assert refused.flags == [EXTRACTION_ADMISSION_FLAG], f"a {ceiling} ceiling still admitted a document"
     assert "within 0 s" in caplog.text, f"the {ceiling} ceiling queued instead of refusing at once"

@@ -12,6 +12,7 @@ import crawlutron_extract
 from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync
 from crawlutron_extract import Extraction
 from crawlutron_extract.limits import ExtractLimits
+from tests._extract_admission_harness import scripted_extractor
 from tests._office_container_harnesses import DOCX_TYPE, _make_docx
 
 #: Sentinels no package default carries, so the assertion can only pass from the read.
@@ -48,16 +49,12 @@ def test_extract_sync_hands_the_engine_caps_to_the_document_pool(monkeypatch):
     """
     seen: list[tuple[str, object]] = []
 
-    def parse(
-        body: bytes,
-        content_type: str,
-        *,
-        url: str | None = None,
-        limits: object = None,
-        selectors: object | None = None,
-    ) -> Extraction:
+    def record(body: bytes, limits: object) -> Extraction:
+        del body
         seen.append((threading.current_thread().name, limits))
         return Extraction(text="kept")
+
+    parse = scripted_extractor(record)
 
     monkeypatch.setattr(crawlutron_extract, "extract", parse)
     from crawlutron.transport import content_pipeline
