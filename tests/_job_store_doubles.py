@@ -434,6 +434,10 @@ class LoopGuardWatchStore(WatchStore):
         _refuse_on_loop("WatchStore.claim_due")
         return super().claim_due(now, token, **kwargs)
 
+    def migrate_plaintext_webhooks(self):
+        _refuse_on_loop("WatchStore.migrate_plaintext_webhooks")
+        return super().migrate_plaintext_webhooks()
+
     def renew_claim(self, watch_id, token, **kwargs):
         _refuse_on_loop("WatchStore.renew_claim")
         return super().renew_claim(watch_id, token, **kwargs)

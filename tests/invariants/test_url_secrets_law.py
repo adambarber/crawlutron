@@ -38,10 +38,19 @@ _DELIVERY_SITE = "packages/core/src/crawlutron/service/webhooks.py"
 #: here, and every consumer re-admits it.
 _PERSISTENCE_SITE = "packages/core/src/crawlutron/storage/watch_store.py"
 
+#: #2219: the store's webhook vault -- sealing, opening and the one-time seal pass
+#: all hold the durable text, so it is the same persistence owner as the store.
+_WEBHOOK_VAULT_SITE = "packages/core/src/crawlutron/storage/watch_webhook_vault.py"
+
 #: The model that owns the raw durable text; its projections are all redacted.
 _RAW_OWNER = "packages/core/src/crawlutron/models/watch_state.py"
 
-_SANCTIONED_RAW_STR_MODULES = _ADMISSION_EDGES | {_DELIVERY_SITE, _PERSISTENCE_SITE, _RAW_OWNER}
+_SANCTIONED_RAW_STR_MODULES = _ADMISSION_EDGES | {
+    _DELIVERY_SITE,
+    _PERSISTENCE_SITE,
+    _RAW_OWNER,
+    _WEBHOOK_VAULT_SITE,
+}
 
 
 def _annotation_text(annotation: ast.expr | None) -> str:

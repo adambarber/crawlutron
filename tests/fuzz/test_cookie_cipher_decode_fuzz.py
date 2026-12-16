@@ -228,7 +228,7 @@ def test_an_escaping_exception_is_reported(tmp_path: Path) -> None:
     """The escape arm bites: a decode that raises is a finding, not a refusal."""
 
     class _Raising(SharedCookieStore):
-        def _decode(self, payload: str, *, note: bool = True) -> dict[str, str]:
+        def _decode(self, payload: str, *, aad: bytes, note: bool = True) -> dict[str, str]:
             raise RuntimeError("a decode that leaks its own bug")
 
     path = tmp_path / "cookies.db"
@@ -240,7 +240,7 @@ def test_a_silently_emptied_jar_is_reported(tmp_path: Path) -> None:
     """The silence arm bites: an empty jar with no rejection named is the defect class."""
 
     class _Silent(SharedCookieStore):
-        def _decode(self, payload: str, *, note: bool = True) -> dict[str, str]:
+        def _decode(self, payload: str, *, aad: bytes, note: bool = True) -> dict[str, str]:
             return {}
 
     path = tmp_path / "cookies.db"

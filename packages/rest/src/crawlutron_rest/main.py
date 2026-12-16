@@ -334,6 +334,9 @@ async def _startup_services(
 
     startup_steps.append(("browser_pool", close_browser_pool))
     await _load_cookie_jar(settings, _app, database_path)
+    # The watches store seals its plaintext webhook targets once; the pass is a
+    # no-op after the first boot and without a key, and never runs on a read.
+    await asyncio.to_thread(_app.state.watch_store.migrate_plaintext_webhooks)
     await _bind_metrics(database_path)
     from crawlutron.runtime.metrics import unbind_metric_counters
 

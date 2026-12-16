@@ -382,6 +382,12 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/search/providers_html.py": (1, 1),
     "packages/core/src/crawlutron/storage/admin_audit_store.py": (4, 1),
     "packages/core/src/crawlutron/storage/coordination_cookies.py": (3, 1),  # #1531: CookiePersistenceRefused
+    # #2219: the one at-rest cipher, its reason vocabulary and the era seal;
+    # every sealed store reads its frame through SecretBox and names a refusal with these.
+    "packages/core/src/crawlutron/storage/at_rest.py": (12, 3),
+    # #2219: the watch store's webhook vault -- a delivery URL is a credential, so
+    # its seal/open/migrate doors and their named refusal live in one owned place.
+    "packages/core/src/crawlutron/storage/watch_webhook_vault.py": (2, 1),
     "packages/core/src/crawlutron/storage/coordination_counters.py": (1, 1),
     "packages/core/src/crawlutron/storage/coordination_sync_slots.py": (1, 1),
     # RAISED (4,2) -> (5,3) by #1672: store_executor is the public door db_write
@@ -406,6 +412,8 @@ DECLARED_SURFACE_RATCHET = {
     # functions are runner entry points re-exported by the package door.
     "packages/core/src/crawlutron/storage/migrations/drift.py": (2, 2),
     "packages/core/src/crawlutron/storage/migrations/ddl.py": (2, 2),
+    # #2219: the watch store's read half -- one row becomes one state, owner-scoped.
+    "packages/core/src/crawlutron/storage/watch_store_reads.py": (1, 1),
     "packages/core/src/crawlutron/storage/watch_store.py": (1, 1),
     "packages/core/src/crawlutron/transport/browser.py": (3, 2),
     "packages/core/src/crawlutron/transport/browser_cookies.py": (6, 3),

@@ -25,7 +25,7 @@ result_store = loop_permitted_store(lambda path: LoopGuardResultStore(path / "re
 
 @pytest.fixture
 def loop_guard_watch_store(tmp_path) -> Iterator[LoopGuardWatchStore]:
-    store = LoopGuardWatchStore(tmp_path / "watches.db")
+    store = LoopGuardWatchStore(tmp_path / "watches.db", encryption_key="test-watch-key")
     try:
         yield store
     finally:

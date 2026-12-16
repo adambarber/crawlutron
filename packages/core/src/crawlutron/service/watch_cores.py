@@ -12,6 +12,7 @@ from crawlutron.models.watch_deleted_response import WatchDeletedResponse
 from crawlutron.models.watch_list_response import WatchListResponse
 from crawlutron.models.watch_state import WatchState
 from crawlutron.service.errors import AuthRefusal, ValidationRefusal, WatchLimitExceeded, WatchNotFound
+from crawlutron.storage.watch_webhook_vault import WebhookTargetRefused
 from crawlutron.transport.freshness import default_clock
 from crawlutron.vocabulary.limits import MAX_WATCHES_PER_CALLER
 from safe_url.host_policy import HostPolicy
@@ -87,14 +88,19 @@ async def register_watch_core(
         ) from error
     _refuse_credential_shaped_query(url.raw)
     owner = caller.caller_id
-    watch = await watch_store.acreate_within_limit(
-        url,
-        interval_seconds=payload.interval_seconds,
-        now=default_clock(),
-        limit=MAX_WATCHES_PER_CALLER,
-        webhook_url=webhook_url,
-        owner=owner,
-    )
+    try:
+        watch = await watch_store.acreate_within_limit(
+            url,
+            interval_seconds=payload.interval_seconds,
+            now=default_clock(),
+            limit=MAX_WATCHES_PER_CALLER,
+            webhook_url=webhook_url,
+            owner=owner,
+        )
+    except WebhookTargetRefused as refusal:
+        # The target is a credential: a store that cannot encrypt it refuses by name
+        # rather than persisting it in the clear.
+        raise ValidationRefusal("validation_error", str(refusal)) from refusal
     if watch is None:
         raise WatchLimitExceeded(MAX_WATCHES_PER_CALLER)
     return watch

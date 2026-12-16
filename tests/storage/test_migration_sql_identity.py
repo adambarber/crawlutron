@@ -17,6 +17,7 @@ from yoyo import migrations as _yoyo
 from crawlutron.storage.migrations.manifest import (
     CALLER_KEYS_SCHEMA,
     COORDINATION_COOKIES_SCHEMA,
+    COORDINATION_COOKIES_SEAL_SCHEMA,
     COORDINATION_COUNTERS_SCHEMA,
     COORDINATION_SYNC_SLOTS_SCHEMA,
     COORDINATION_THROTTLE_BUCKETS_SCHEMA,
@@ -27,6 +28,7 @@ from crawlutron.storage.migrations.manifest import (
     KEY_ADMIN_EVENTS_SCHEMA,
     RESULTS_SCHEMA,
     WATCHES_SCHEMA,
+    WATCHES_SEAL_SCHEMA,
     TableSchema,
     create_index_sql,
     create_table_sql,
@@ -61,6 +63,12 @@ _EXPECTED_SQL: dict[str, list[tuple[str, str]]] = {
     ],
     "0001_coordination_cookies_initial": [
         (create_table_sql(COORDINATION_COOKIES_SCHEMA), 'DROP TABLE "coordination_cookies"')
+    ],
+    "0002_coordination_cookies_seal": [
+        (create_table_sql(COORDINATION_COOKIES_SEAL_SCHEMA), 'DROP TABLE "cookie_seal"'),
+    ],
+    "0006_watches_seal": [
+        (create_table_sql(WATCHES_SEAL_SCHEMA), 'DROP TABLE "watch_seal"'),
     ],
     "0001_coordination_throttle_buckets_initial": [
         (

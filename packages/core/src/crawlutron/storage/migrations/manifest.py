@@ -130,6 +130,20 @@ CRAWL_SPILL_LEASES_SCHEMA = TableSchema(
     ),
 )
 
+# One row means the plaintext era is over for this store: pre-sealing rows are
+# refused from then on, so a database writer cannot inject cookies back in.
+COORDINATION_COOKIES_SEAL_SCHEMA = TableSchema(
+    name="cookie_seal",
+    columns=(ColumnSchema("sealed_at", "REAL", True, None),),
+)
+
+# One row means the plaintext webhook era is over for this store: a plaintext
+# target is refused from then on, so a database writer cannot restore one.
+WATCHES_SEAL_SCHEMA = TableSchema(
+    name="watch_seal",
+    columns=(ColumnSchema("sealed_at", "REAL", True, None),),
+)
+
 # Tables in a store schema's lifecycle that are not its single primary table:
 # created, drift-checked and rolled back together, so none can be half-migrated.
 COMPANION_SCHEMAS: dict[StoreSchema, tuple[TableSchema, ...]] = {
@@ -139,6 +153,8 @@ COMPANION_SCHEMAS: dict[StoreSchema, tuple[TableSchema, ...]] = {
         CRAWL_JOB_FRONTIER_SCHEMA,
     ),
     StoreSchema.CRAWL_SPILLS: (CRAWL_SPILL_LEASES_SCHEMA,),
+    StoreSchema.COORDINATION_COOKIES: (COORDINATION_COOKIES_SEAL_SCHEMA,),
+    StoreSchema.WATCHES: (WATCHES_SEAL_SCHEMA,),
 }
 
 RESULTS_SCHEMA = TableSchema(
@@ -332,7 +348,10 @@ MIGRATION_SEQUENCES = {
     ),
     StoreSchema.RESULTS: ("0001_results_initial", "0002_results_add_owner"),
     StoreSchema.COORDINATION_COUNTERS: ("0001_coordination_counters_initial",),
-    StoreSchema.COORDINATION_COOKIES: ("0001_coordination_cookies_initial",),
+    StoreSchema.COORDINATION_COOKIES: (
+        "0001_coordination_cookies_initial",
+        "0002_coordination_cookies_seal",
+    ),
     StoreSchema.COORDINATION_THROTTLE_BUCKETS: ("0001_coordination_throttle_buckets_initial",),
     StoreSchema.COORDINATION_SYNC_SLOTS: ("0001_coordination_sync_slots_initial",),
     StoreSchema.WATCHES: (
@@ -341,6 +360,7 @@ MIGRATION_SEQUENCES = {
         "0003_watches_add_claimed_at",
         "0004_watches_null_ownerless_webhooks",
         "0005_watches_add_webhook_refusals",
+        "0006_watches_seal",
     ),
     StoreSchema.CALLER_KEYS: ("0001_caller_keys_initial", "0002_caller_keys_add_previous"),
     StoreSchema.CRAWL_SPILLS: (

@@ -58,7 +58,7 @@ def build_stores(settings: CrawlerSettings, database_path: str | None = None) ->
         max_entries=get_env_int("CRAWLUTRON_RESULT_MAX_ENTRIES", 1000),
     )
     spill_store = result_store_mod.CrawlSpillStore(db)
-    watch_store = watch_store_mod.WatchStore(db)
+    watch_store = watch_store_mod.WatchStore(db, encryption_key=settings.cookie_encryption_key)
     caller_key_store = key_store_mod.CallerKeyStore(db)
     audit_store = audit_store_mod.AdminAuditStore(db)
     caller_key_store.attach_audit(audit_store)

@@ -1,0 +1,152 @@
+"""The watch store's webhook target at rest: sealed, bound, never verbatim.
+
+The delivery URL is a credential, so the column holds ciphertext while every
+projection stays redacted; the one-time seal retires the plaintext era.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from crawlutron.models.watch_state import WatchState
+from crawlutron.models.webhook_target import WebhookTarget
+from crawlutron.storage.watch_store import WatchStore
+from crawlutron.storage.watch_webhook_vault import WebhookTargetRefused
+from safe_url.host_policy import HostPolicy
+from tests._policy_factories import canonical
+
+KEY = "test-watch-key"
+TARGET = "https://receiver.example/hook/SECRETPATHTOKEN"
+NOW = 1_000_000.0
+INTERVAL = 3600
+
+
+def _target(url: str = TARGET) -> WebhookTarget:
+    return WebhookTarget.admit(url, host_policy=HostPolicy.unrestricted())
+
+
+def _create(store: WatchStore, *, url: str = "https://example.com/feed.xml", webhook: str | None = TARGET):
+    return store.create(
+        canonical(url),
+        interval_seconds=INTERVAL,
+        now=NOW,
+        webhook_url=None if webhook is None else _target(webhook),
+    )
+
+
+def _state(store: WatchStore, watch_id: str) -> WatchState:
+    """The row's state, asserted present: a missing row is the failure, not a skip."""
+    state = store.get(watch_id)
+    assert state is not None
+    return state
+
+
+def _stored(path: Path, watch_id: str) -> object:
+    with closing(sqlite3.connect(path)) as conn:
+        row = conn.execute("SELECT webhook_url FROM watches WHERE watch_id = ?", (watch_id,)).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def _plant(path: Path, watch_id: str, value: str) -> None:
+    """Write the column behind the store's back: the database-writer threat."""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("UPDATE watches SET webhook_url = ? WHERE watch_id = ?", (value, watch_id))
+        conn.commit()
+
+
+def test_the_stored_target_carries_no_plaintext_url(tmp_path: Path) -> None:
+    """At rest the whole URL is ciphertext, path token included."""
+    path = tmp_path / "watches.db"
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        state = _create(store)
+
+    stored = str(_stored(path, state.watch_id))
+    assert stored != TARGET
+    for fragment in (TARGET, "SECRETPATHTOKEN", "receiver.example"):
+        assert fragment not in stored, f"the stored target still carries {fragment!r}"
+
+
+def test_a_valid_target_round_trips_across_the_seal(tmp_path: Path) -> None:
+    """The quiet half: sealing retires plaintext, not the live encrypted targets."""
+    with closing(WatchStore(tmp_path / "watches.db", encryption_key=KEY)) as store:
+        state = _create(store)
+        assert store.migrate_plaintext_webhooks() == 0
+
+        reloaded = store.get(state.watch_id)
+        assert reloaded is not None
+        assert reloaded.webhook_url == TARGET
+        assert reloaded.delivery_url() == TARGET
+
+
+def test_the_projection_stays_redacted(tmp_path: Path) -> None:
+    """In memory the raw URL exists, but every projection of it masks the path."""
+    with closing(WatchStore(tmp_path / "watches.db", encryption_key=KEY)) as store:
+        state = _create(store)
+
+        projected = state.model_dump()["webhook_url"]
+        assert projected is not None
+        assert "SECRETPATHTOKEN" not in projected
+        assert state.delivery_url() == TARGET
+
+
+def _poll_watch(store: WatchStore) -> str:
+    """One poll-only watch row; its id names the row for out-of-band writes."""
+    return _create(store, webhook=None).watch_id
+
+
+def test_a_plaintext_row_from_the_old_code_reads_then_is_sealed(tmp_path: Path) -> None:
+    """A pre-encryption row reads before the seal and is refused by name after it."""
+    path = tmp_path / "watches.db"
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        watch_id = _poll_watch(store)
+        _plant(path, watch_id, TARGET)
+
+        assert _state(store, watch_id).webhook_url == TARGET
+        assert store.last_read_rejection == "legacy"
+        assert store.migrate_plaintext_webhooks() == 1
+
+        _plant(path, watch_id, "https://receiver.example/hook/INJECTED")
+        assert _state(store, watch_id).webhook_url is None
+        assert store.last_read_rejection == "sealed"
+
+
+def test_the_seal_persists_across_store_instances(tmp_path: Path) -> None:
+    """The stored seal keeps the pass one-shot: a fresh process migrates nothing and refuses plaintext."""
+    path = tmp_path / "watches.db"
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        watch_id = _poll_watch(store)
+        assert store.migrate_plaintext_webhooks() == 0
+    _plant(path, watch_id, TARGET)
+
+    with closing(WatchStore(path, encryption_key=KEY)) as reopened:
+        assert reopened.migrate_plaintext_webhooks() == 0, "a sealed store must not re-run the pass"
+        assert _state(reopened, watch_id).webhook_url is None
+        assert reopened.last_read_rejection == "sealed"
+
+
+def test_an_unkeyed_store_refuses_a_webhook_by_name(tmp_path: Path) -> None:
+    """No key means no target persisted: the credential is refused, the poll watch still works."""
+    with closing(WatchStore(tmp_path / "watches.db")) as store:
+        with pytest.raises(WebhookTargetRefused, match="CRAWLUTRON_COOKIE_ENCRYPTION_KEY"):
+            _create(store)
+
+        poll_only = _create(store, webhook=None)
+        assert _state(store, poll_only.watch_id).webhook_url is None
+
+
+def test_a_transplanted_target_is_refused_on_its_new_row(tmp_path: Path) -> None:
+    """A target authenticated for one watch must not decrypt under another."""
+    path = tmp_path / "watches.db"
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        first = _create(store, url="https://example.com/a")
+        second = _create(store, url="https://example.com/b")
+        _plant(path, second.watch_id, str(_stored(path, first.watch_id)))
+
+        assert _state(store, second.watch_id).webhook_url is None
+        assert store.last_read_rejection == "tampered"
+        assert _state(store, first.watch_id).webhook_url == TARGET

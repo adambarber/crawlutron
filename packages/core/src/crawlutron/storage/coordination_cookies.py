@@ -6,16 +6,23 @@ Payloads encrypt at rest with a configured key; without one, writes refuse to pe
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import logging
-import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
+from crawlutron.storage.at_rest import (
+    CORRUPT,
+    LEGACY,
+    NO_KEY,
+    REASONS,
+    SEALED,
+    UNBOUND,
+    EraSeal,
+    SecretBox,
+    context_aad,
+)
 from crawlutron.storage.coordination_store import CoordinationStore
 from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
@@ -27,35 +34,17 @@ _logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_HOSTS_PER_NAMESPACE = 1024
 
-# Framing for an encrypted payload: version + key id + nonce + tag + ciphertext, base64
-# so the binary frame survives a TEXT column. The key id names a rotation.
-_COOKIE_VERSION = b"\x02"
-_COOKIE_KID_LEN = 4
-_COOKIE_NONCE_LEN = 16
-_COOKIE_TAG_LEN = 32
-_COOKIE_KEY_LEN = 32
-_COOKIE_PBKDF2_ITERATIONS = 100_000
-_COOKIE_HEADER_LEN = 1 + _COOKIE_KID_LEN + _COOKIE_NONCE_LEN + _COOKIE_TAG_LEN
+# The cookie store's original salt, kept verbatim so frames from before the
+# context binding derive the same keys and stay readable until they are re-sealed.
+_COOKIE_PURPOSE = b"crawlutron-cookie-v1"
+
+# The one-time seal: a row here means this store's plaintext era is over.
+_SEAL_READ_SQL = "SELECT sealed_at FROM cookie_seal LIMIT 1"
+_SEAL_WRITE_SQL = "INSERT INTO cookie_seal (sealed_at) VALUES (?)"
 
 # Why a stored slot yielded no cookies. Counted per reason so a key rotation shows up
 # as `wrong_key` (and a flipped bit as `tampered`) instead of one silent empty jar.
-_REASON_LEGACY = "legacy"
-_REASON_CORRUPT = "corrupt"
-_REASON_NO_KEY = "no_key"
-_REASON_WRONG_KEY = "wrong_key"
-_REASON_TAMPERED = "tampered"
-_REJECTION_REASONS: tuple[str, ...] = (
-    _REASON_LEGACY,
-    _REASON_CORRUPT,
-    _REASON_NO_KEY,
-    _REASON_WRONG_KEY,
-    _REASON_TAMPERED,
-)
-
-
-def _kid_for(mac_key: bytes) -> bytes:
-    """Four-byte key identifier: it tells a rotation from a tampered row."""
-    return hmac.new(mac_key, b"crawlutron-cookie-kid", hashlib.sha256).digest()[:_COOKIE_KID_LEN]
+_REJECTION_REASONS: tuple[str, ...] = REASONS
 
 
 def _parse_cookie_map(blob: bytes | str) -> dict[str, str] | None:
@@ -105,52 +94,30 @@ class SharedCookieStore(CoordinationStore):
         self.refused_writes = 0
         self.last_refusal: CookiePersistenceRefused | None = None
         self._refusal_logged = False
-        self._enc_key: bytes | None = None
-        self._mac_key: bytes | None = None
-        if encryption_key:
-            derived = self._derive_keys(encryption_key)
-            self._enc_key, self._mac_key = derived
+        self._box = SecretBox(encryption_key, purpose=_COOKIE_PURPOSE) if encryption_key else None
+        # The seal this process acts on: set by the migration, never read per row. The
+        # stored seal keeps that migration one-shot across processes and restarts.
+        self._seal = EraSeal(self._conn, self._lock, read_sql=_SEAL_READ_SQL, write_sql=_SEAL_WRITE_SQL)
 
-    def _derive_keys(self, key: str) -> tuple[bytes, bytes]:
-        """Derive (encryption, MAC) subkeys from the configured cookie key."""
-        material = hashlib.pbkdf2_hmac(
-            "sha256", key.encode("utf-8"), b"crawlutron-cookie-v1", _COOKIE_PBKDF2_ITERATIONS, dklen=64
-        )
-        return material[:_COOKIE_KEY_LEN], material[_COOKIE_KEY_LEN:]
+    def _slot_aad(self, namespace: str, host: str) -> bytes:
+        """The row's own context, authenticated: a payload moved to another slot fails the MAC."""
+        return context_aad("coordination_cookies", namespace or "", host)
 
-    def _keystream(self, key: bytes, nonce: bytes, length: int) -> bytes:
-        """HMAC-SHA256 counter-mode keystream; XOR with plaintext for encryption."""
-        out = bytearray()
-        counter = 0
-        while len(out) < length:
-            block = hmac.new(key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest()
-            out.extend(block)
-            counter += 1
-        return bytes(out[:length])
-
-    def _encrypt(self, payload: str) -> str:
+    def _encrypt(self, payload: str, *, aad: bytes) -> str:
         """Encrypt one serialized slot; raises when no key is configured."""
-        enc_key = self._enc_key
-        mac_key = self._mac_key
-        if enc_key is None or mac_key is None:
+        box = self._box
+        if box is None:
             raise CookiePersistenceRefused("cookie persistence requires a configured encryption key")
-        nonce = os.urandom(_COOKIE_NONCE_LEN)
-        plaintext = payload.encode("utf-8")
-        keystream = self._keystream(enc_key, nonce, len(plaintext))
-        ciphertext = bytes(a ^ b for a, b in zip(plaintext, keystream, strict=True))
-        kid = _kid_for(mac_key)
-        tag = hmac.new(mac_key, _COOKIE_VERSION + kid + nonce + ciphertext, hashlib.sha256).digest()
-        frame = _COOKIE_VERSION + kid + nonce + tag + ciphertext
-        return base64.b64encode(frame).decode("ascii")
+        return box.seal(payload, aad=aad)
 
-    def _encrypt_slot(self, slot: Mapping[str, str]) -> str | None:
+    def _encrypt_slot(self, slot: Mapping[str, str], *, aad: bytes) -> str | None:
         """Encrypt one bounded slot, or count a refusal and return None.
 
         An unconfigured key must cost the cookie, never the request or the boot;
         the first refusal warns, every refusal increments ``refused_writes``.
         """
         try:
-            return self._encrypt(dump_json(bound_slot(dict(slot), self._max_slot_bytes)))
+            return self._encrypt(dump_json(bound_slot(dict(slot), self._max_slot_bytes)), aad=aad)
         except CookiePersistenceRefused as refusal:
             self.refused_writes += 1
             self.last_refusal = refusal
@@ -168,17 +135,21 @@ class SharedCookieStore(CoordinationStore):
         self.last_read_rejection = reason
 
     def _decode_legacy(self, payload: str, *, note: bool = True) -> dict[str, str]:
-        """A pre-encryption plaintext row: readable only while a key can re-seal it."""
+        """A pre-encryption row: readable only before the seal, and only while a key can re-seal it."""
         parsed = _parse_cookie_map(payload)
         if parsed is None:
             if note:
-                self._note_rejection(_REASON_CORRUPT)
+                self._note_rejection(CORRUPT)
+            return {}
+        if self._seal.active:
+            if note:
+                self._note_rejection(SEALED)
             return {}
         if note:
-            self._note_rejection(_REASON_LEGACY)
-        return parsed if self._mac_key is not None else {}
+            self._note_rejection(LEGACY)
+        return parsed if self._box is not None else {}
 
-    def _decode(self, payload: str, *, note: bool = True) -> dict[str, str]:
+    def _decode(self, payload: str, *, aad: bytes, note: bool = True) -> dict[str, str]:
         """Decode one stored slot, naming why it yielded nothing when it does.
 
         The version byte is authenticated inside the tag, never compared before
@@ -187,76 +158,71 @@ class SharedCookieStore(CoordinationStore):
         text = payload.lstrip()
         if text.startswith("{"):
             return self._decode_legacy(text, note=note)
-        try:
-            frame = base64.b64decode(text, validate=True)
-        except ValueError:
+        box = self._box
+        if box is None:
             if note:
-                self._note_rejection(_REASON_CORRUPT)
+                self._note_rejection(NO_KEY)
             return {}
-        if len(frame) < _COOKIE_HEADER_LEN:
+        opened = box.unseal(text, aad=aad)
+        if opened.value is None:
             if note:
-                self._note_rejection(_REASON_CORRUPT)
+                self._note_rejection(opened.reason or CORRUPT)
             return {}
-        version = frame[0:1]
-        kid = frame[1 : 1 + _COOKIE_KID_LEN]
-        cut = 1 + _COOKIE_KID_LEN
-        nonce = frame[cut : cut + _COOKIE_NONCE_LEN]
-        tag_start = cut + _COOKIE_NONCE_LEN
-        tag = frame[tag_start : tag_start + _COOKIE_TAG_LEN]
-        ciphertext = frame[tag_start + _COOKIE_TAG_LEN :]
-        enc_key = self._enc_key
-        mac_key = self._mac_key
-        if enc_key is None or mac_key is None:
+        if opened.reason is not None:
+            # A frame from before the context binding: one more pre-seal shape.
+            if self._seal.active:
+                if note:
+                    self._note_rejection(SEALED)
+                return {}
             if note:
-                self._note_rejection(_REASON_NO_KEY)
-            return {}
-        if not hmac.compare_digest(kid, _kid_for(mac_key)):
-            if note:
-                self._note_rejection(_REASON_WRONG_KEY)
-            return {}
-        expected = hmac.new(mac_key, version + kid + nonce + ciphertext, hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, tag):
-            if note:
-                self._note_rejection(_REASON_TAMPERED if version == _COOKIE_VERSION else _REASON_CORRUPT)
-            return {}
-        keystream = self._keystream(enc_key, nonce, len(ciphertext))
-        plaintext = bytes(a ^ b for a, b in zip(ciphertext, keystream, strict=True))
-        parsed = _parse_cookie_map(plaintext)
+                self._note_rejection(opened.reason)
+        parsed = _parse_cookie_map(opened.value)
         if parsed is None:
             if note:
-                self._note_rejection(_REASON_CORRUPT)
+                self._note_rejection(CORRUPT)
             return {}
         return parsed
 
-    def migrate_legacy_slots(self) -> int:
-        """Re-seal every plaintext slot once; returns how many were rewritten.
+    def _pre_seal_contents(self, namespace: str, host: str, payload: str) -> dict[str, str] | None:
+        """A row's cookies when it is from the pre-seal era (plaintext or pre-binding frame)."""
+        if payload.lstrip().startswith("{"):
+            return _parse_cookie_map(payload)
+        box = self._box
+        if box is None:
+            return None
+        opened = box.unseal(payload, aad=self._slot_aad(namespace, host))
+        if opened.reason != UNBOUND or opened.value is None:
+            return None
+        return _parse_cookie_map(opened.value)
 
-        Run at boot, never on a read: the read path must not write. A second call
-        finds nothing to do, so a restart cannot churn the table.
+    def migrate_legacy_slots(self) -> int:
+        """Re-seal every pre-seal slot once, then record the seal; returns how many were rewritten.
+
+        Run at boot, never on a read: the read path must not write. A store that already
+        carries the seal adopts it and rewrites nothing, so an injected row stays refused.
         """
-        if self._mac_key is None:
+        if self._box is None or self._seal.adopt():
             return 0
         with self._lock:
             with txn_read(self._conn, owner="coordination_cookies.legacy_scan"):
                 rows = self._conn.execute(
                     "SELECT namespace, host, payload FROM coordination_cookies"
                 ).fetchall()
-            legacy = [
-                (str(ns), str(host), str(payload))
-                for ns, host, payload in rows
-                if str(payload).lstrip().startswith("{")
-            ]
-            if not legacy:
-                return 0
             migrated = 0
             with txn_write(self._conn, owner="coordination_cookies.legacy_migrate"):
-                for namespace, host, payload in legacy:
-                    contents = self._decode_legacy(payload)
-                    frame = self._encrypt_slot(contents) if contents else None
+                if not self._seal.record():
+                    return 0
+                for namespace, host, payload in rows:
+                    slot, slot_host = str(namespace), str(host)
+                    contents = self._pre_seal_contents(slot, slot_host, str(payload))
+                    if contents is None:
+                        continue
+                    frame = self._encrypt_slot(contents, aad=self._slot_aad(slot, slot_host))
                     if frame is None:
                         continue
-                    self._upsert_slot(namespace, host, frame, time.time())
+                    self._upsert_slot(slot, slot_host, frame, time.time())
                     migrated += 1
+            self._seal.active = True
         return migrated
 
     def load(self, namespace: str, host: str) -> dict[str, str]:
@@ -265,16 +231,17 @@ class SharedCookieStore(CoordinationStore):
         The returned slot is bounded to ``self._max_slot_bytes`` like every write;
         if bounding dropped entries, ``last_load_bounded`` is set.
         """
+        slot = namespace or ""
         with self._lock:
             with txn_read(self._conn, owner="coordination_cookies.load"):
                 row = self._conn.execute(
                     "SELECT payload FROM coordination_cookies WHERE namespace = ? AND host = ?",
-                    (namespace or "", host),
+                    (slot, host),
                 ).fetchone()
         if row is None:
             self.last_load_bounded = False
             return {}
-        decoded = self._decode(row[0])
+        decoded = self._decode(row[0], aad=self._slot_aad(slot, host))
         bounded = bound_slot(decoded, self._max_slot_bytes)
         self.last_load_bounded = len(bounded) != len(decoded)
         return bounded
@@ -286,17 +253,18 @@ class SharedCookieStore(CoordinationStore):
         on the shared connection -- never the reverse (one RLock per db file).
         """
         key = (namespace or "", host)
+        aad = self._slot_aad(*key)
         with self._lock:
             with txn_write(self._conn, owner="coordination_cookies.merge"):
                 row = self._conn.execute(
                     "SELECT payload FROM coordination_cookies WHERE namespace = ? AND host = ?",
                     key,
                 ).fetchone()
-                existing = self._decode(row[0]) if row else {}
+                existing = self._decode(row[0], aad=aad) if row else {}
                 # Updated names move to the tail: the newest write wins the byte budget.
                 merged = {name: value for name, value in existing.items() if name not in cookies}
                 merged.update(cookies)
-                payload = self._encrypt_slot(merged)
+                payload = self._encrypt_slot(merged, aad=aad)
                 if payload is None:
                     return
                 self._upsert_slot(key[0], key[1], payload, time.time())
@@ -329,10 +297,11 @@ class SharedCookieStore(CoordinationStore):
                 ).fetchone()
                 if row is None:
                     return 0
+                aad = self._slot_aad(*key)
                 kept = {
-                    name: payload for name, payload in self._decode(row[0]).items() if keep(name, payload)
+                    name: value for name, value in self._decode(row[0], aad=aad).items() if keep(name, value)
                 }
-                payload = self._encrypt_slot(kept)
+                payload = self._encrypt_slot(kept, aad=aad)
                 if payload is None:
                     return len(kept)
                 self._upsert_slot(key[0], key[1], payload, time.time())
@@ -346,8 +315,11 @@ class SharedCookieStore(CoordinationStore):
         """
         with self._lock:
             with txn_read(self._conn, owner="coordination_cookies.has_cookies"):
-                for (payload,) in self._conn.execute("SELECT payload FROM coordination_cookies"):
-                    if self._decode(str(payload), note=False):
+                for namespace, host, payload in self._conn.execute(
+                    "SELECT namespace, host, payload FROM coordination_cookies"
+                ):
+                    aad = self._slot_aad(str(namespace), str(host))
+                    if self._decode(str(payload), aad=aad, note=False):
                         return True
         return False
 
@@ -363,13 +335,16 @@ class SharedCookieStore(CoordinationStore):
     def slots_for_namespace(self, namespace: str) -> dict[str, dict[str, str]]:
         """One namespace's slots as {host: cookies}; every access under self._lock."""
 
+        slot = namespace or ""
         with self._lock:
             with txn_read(self._conn, owner="coordination_cookies.slots_for_namespace"):
                 rows = self._conn.execute(
                     "SELECT host, payload FROM coordination_cookies WHERE namespace = ?",
-                    (namespace or "",),
+                    (slot,),
                 ).fetchall()
-        return {str(host): self._decode(payload) for host, payload in rows}
+        return {
+            str(host): self._decode(payload, aad=self._slot_aad(slot, str(host))) for host, payload in rows
+        }
 
     def put(self, namespace: str, host: str, value: Mapping[str, str]) -> None:
         """Replace one slot's payload wholesale (the prune path).
@@ -377,12 +352,13 @@ class SharedCookieStore(CoordinationStore):
         Scoped to exactly this (namespace, host); only removes records, so a
         prune cannot resurrect a deleted cookie.
         """
+        slot = namespace or ""
         with self._lock:
             with txn_write(self._conn, owner="coordination_cookies.put"):
-                payload = self._encrypt_slot(value)
+                payload = self._encrypt_slot(value, aad=self._slot_aad(slot, host))
                 if payload is None:
                     return
-                self._upsert_slot(namespace or "", host, payload, time.time())
+                self._upsert_slot(slot, host, payload, time.time())
 
     def _upsert_slot(self, namespace: str, host: str, payload: str, touched_at: float) -> None:
         """The one upsert statement; ``merge`` and ``put`` differ only in their caller.

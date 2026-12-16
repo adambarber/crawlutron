@@ -16,7 +16,9 @@ from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.ids import new_watch_id
 from crawlutron.storage.job_store_lease import stamp_or_warn
 from crawlutron.storage.migrations import StoreSchema
-from crawlutron.storage.safe_db import in_txn, txn_read, txn_write
+from crawlutron.storage.safe_db import in_txn, txn_write
+from crawlutron.storage.watch_store_reads import WatchReads
+from crawlutron.storage.watch_webhook_vault import WebhookTargetVault
 from crawlutron.vocabulary.limits import WATCH_SWEEP_BATCH_SIZE
 from crawlutron.vocabulary.taxonomy import (
     CrawlClassification,
@@ -30,7 +32,7 @@ __all__ = ["WatchStore"]
 _BUMP_REFUSALS_SQL = "UPDATE watches SET webhook_refusals = webhook_refusals + 1 WHERE watch_id = ?"
 
 
-class WatchStore(CoordinationStore):
+class WatchStore(WatchReads, CoordinationStore):
     """SQLite-backed registry of watches. The connection, PRAGMAs, lock, and
     ``close`` are the base's (it needs nothing beyond a path); it owns no policy or
     tier -- a watch arrives already admitted and the row stores text identity.
@@ -38,11 +40,26 @@ class WatchStore(CoordinationStore):
 
     schema = StoreSchema.WATCHES
 
-    def __init__(self, db_path: str | Path) -> None:
+    def __init__(self, db_path: str | Path, *, encryption_key: str = "") -> None:
         super().__init__(db_path)
         # Column-addressed rows: the schema grows by migration, so positional
         # indexing would couple the read path to ALTER ordering.
         self._conn.row_factory = sqlite3.Row
+        self._webhooks = WebhookTargetVault(self._conn, self._lock, encryption_key)
+
+    @property
+    def last_read_rejection(self) -> str | None:
+        """Why the last webhook target read yielded nothing, when it did."""
+        return self._webhooks.last_read_rejection
+
+    @property
+    def rejected_reads(self) -> dict[str, int]:
+        """Per-reason counts of webhook target reads that yielded nothing."""
+        return self._webhooks.rejected_reads
+
+    def migrate_plaintext_webhooks(self) -> int:
+        """Encrypt every plaintext target once and seal the era; see the vault."""
+        return self._webhooks.migrate()
 
     def _insert_watch(self, state: WatchState, *, limit: int | None) -> int:
         """Insert ``state``; with a limit, only while its owner is still under it."""
@@ -60,7 +77,7 @@ class WatchStore(CoordinationStore):
                         state.watch_id,
                         state.owner,
                         state.url,
-                        state.webhook_url,
+                        self._webhooks.seal(state.watch_id, state.webhook_url),
                         state.interval_seconds,
                         state.status,
                         state.validators.model_dump_json(exclude_none=True),
@@ -115,48 +132,6 @@ class WatchStore(CoordinationStore):
         )
         return state if self._insert_watch(state, limit=limit) == 1 else None
 
-    def get(self, watch_id: str) -> WatchState | None:
-        with self._lock:
-            with txn_read(self._conn, owner="watch_store.get"):
-                row = self._conn.execute("SELECT * FROM watches WHERE watch_id = ?", (watch_id,)).fetchone()
-        return None if row is None else _row_to_state(row)
-
-    def get_for_caller(self, watch_id: str, caller_id: str) -> WatchState | None:
-        """The watch iff ``caller_id`` owns it; a foreign row reads the same miss."""
-        with self._lock:
-            with txn_read(self._conn, owner="watch_store.get_for_caller"):
-                row = self._conn.execute(
-                    "SELECT * FROM watches WHERE watch_id = ? AND owner = ?",
-                    (watch_id, caller_id),
-                ).fetchone()
-        return None if row is None else _row_to_state(row)
-
-    def list_watches(self) -> list[WatchState]:
-        with self._lock:
-            with txn_read(self._conn, owner="watch_store.list_watches"):
-                rows = self._conn.execute("SELECT * FROM watches ORDER BY created_at, watch_id").fetchall()
-        return [_row_to_state(row) for row in rows]
-
-    def list_for_caller(self, caller_id: str) -> list[WatchState]:
-        """The caller's own watches; foreign rows are not listed."""
-        with self._lock:
-            with txn_read(self._conn, owner="watch_store.list_for_caller"):
-                rows = self._conn.execute(
-                    "SELECT * FROM watches WHERE owner = ? ORDER BY created_at, watch_id", (caller_id,)
-                ).fetchall()
-        return [_row_to_state(row) for row in rows]
-
-    def count_for_owner(self, owner: str) -> int:
-        """How many watches ``owner`` has registered; the per-caller cap reads it.
-        Deactivated rows are not counted: the sweep can never run them."""
-        with self._lock:
-            with txn_read(self._conn, owner="watch_store.count_for_owner"):
-                row = self._conn.execute(
-                    "SELECT count(*) FROM watches WHERE owner = ? AND status = ?",
-                    (owner, WatchStatus.ACTIVE),
-                ).fetchone()
-        return int(row[0])
-
     def sweep_batch_size(self) -> int:
         """How many due watches one sweep pass may claim at most: an engine
         constant, never derived from the operator's crawl batch size."""
@@ -177,23 +152,6 @@ class WatchStore(CoordinationStore):
                     "DELETE FROM watches WHERE watch_id = ? AND owner = ?", (watch_id, caller_id)
                 )
         return cursor.rowcount == 1
-
-    def due(self, now: float) -> list[WatchState]:
-        """Active watches whose next check is at or before ``now``, earliest first,
-        capped at one sweep tick so a single pass cannot materialize the whole table.
-        """
-        with self._lock:
-            with txn_read(self._conn, owner="watch_store.due"):
-                rows = self._conn.execute(
-                    """
-                    SELECT * FROM watches
-                    WHERE status = ? AND next_check_at <= ?
-                    ORDER BY next_check_at
-                    LIMIT ?
-                    """,
-                    (WatchStatus.ACTIVE, now, WATCH_SWEEP_BATCH_SIZE),
-                ).fetchall()
-        return [_row_to_state(row) for row in rows]
 
     def claim_due(self, now: float, token: str, *, claim_seconds: float) -> list[WatchState]:
         """Claim at most one sweep tick of due watches; the remainder waits for
@@ -232,7 +190,7 @@ class WatchStore(CoordinationStore):
                     """,
                     (WatchStatus.ACTIVE, now, token, WATCH_SWEEP_BATCH_SIZE),
                 ).fetchall()
-        return [_row_to_state(row) for row in rows]
+        return [self._row_to_state(row) for row in rows]
 
     def renew_claim(self, watch_id: str, token: str, *, now: float) -> bool:
         """Re-stamp ``claimed_at`` while ``token`` still owns the row: a live
@@ -364,14 +322,8 @@ class WatchStore(CoordinationStore):
     aclaim_due = atwin(claim_due)
     arenew_claim = atwin(renew_claim)
     adeactivate = atwin(deactivate)
-    aget = atwin(get)
-    aget_for_caller = atwin(get_for_caller)
-    alist_watches = atwin(list_watches)
-    alist_for_caller = atwin(list_for_caller)
-    acount_for_owner = atwin(count_for_owner)
     adelete = atwin(delete)
     adelete_for_caller = atwin(delete_for_caller)
-    adue = atwin(due)
 
 
 def _drop_undatable_claims(conn: sqlite3.Connection, now: float, stale_before: float) -> None:
@@ -406,25 +358,4 @@ def _new_watch_state(
         next_check_at=now + interval_seconds,
         created_at=now,
         updated_at=now,
-    )
-
-
-def _row_to_state(row: sqlite3.Row) -> WatchState:
-    """Named-value construction: a missing column is an error, not a default."""
-    return WatchState(
-        watch_id=row["watch_id"],
-        owner=row["owner"],
-        url=row["url"],
-        webhook_url=row["webhook_url"],
-        interval_seconds=row["interval_seconds"],
-        status=WatchStatus(row["status"]),
-        validators=ContentValidators.model_validate_json(row["validators"]),
-        next_check_at=row["next_check_at"],
-        last_checked_at=row["last_checked_at"],
-        last_outcome=CrawlClassification(row["last_outcome"]) if row["last_outcome"] else None,
-        last_changed_at=row["last_changed_at"],
-        consecutive_failures=row["consecutive_failures"],
-        webhook_refusals=row["webhook_refusals"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
     )

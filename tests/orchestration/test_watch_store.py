@@ -429,7 +429,7 @@ def test_the_ownerless_webhook_purge_nulls_only_the_anonymous_targets(tmp_path, 
     )
     with monkeypatch.context() as patch:
         patch.setitem(MIGRATION_SEQUENCES, StoreSchema.WATCHES, pre_purge)
-        before = WatchStore(db_path)
+        before = WatchStore(db_path, encryption_key="test-watch-key")
         anonymous = before.create(
             canonical("https://example.com/relay"), webhook_url=target, interval_seconds=INTERVAL, now=NOW
         )
@@ -443,7 +443,7 @@ def test_the_ownerless_webhook_purge_nulls_only_the_anonymous_targets(tmp_path, 
         poll_only = before.create(canonical("https://example.com/poll"), interval_seconds=INTERVAL, now=NOW)
         before.close()
 
-    reopened = WatchStore(db_path)
+    reopened = WatchStore(db_path, encryption_key="test-watch-key")
     try:
         purged = reopened.get(anonymous.watch_id)
         assert purged is not None

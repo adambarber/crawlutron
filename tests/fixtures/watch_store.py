@@ -16,7 +16,7 @@ def watch_store(tmp_path) -> Generator[object]:
     """
     from crawlutron.storage.watch_store import WatchStore
 
-    store = WatchStore(tmp_path / "watches.db")
+    store = WatchStore(tmp_path / "watches.db", encryption_key="test-watch-key")
     with allow_on_loop():
         yield store
     store.close()

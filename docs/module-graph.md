@@ -817,6 +817,7 @@ graph LR
     service_watch_cores --> models_watch_list_response
     service_watch_cores --> models_watch_state
     service_watch_cores --> service_errors
+    service_watch_cores --> storage_watch_webhook_vault
     service_watch_cores --> transport_freshness
     service_watch_cores --> vocabulary_limits
     service_watch_cores --> host_policy
@@ -862,6 +863,7 @@ graph LR
     storage_admin_audit_store --> storage_migrations_manifest
     storage_admin_audit_store --> storage_safe_db
     storage_admin_audit_store --> pydantic
+    storage_at_rest --> storage_safe_db
     storage_caller_key_store --> models_caller_key
     storage_caller_key_store --> models_issued_key
     storage_caller_key_store --> safety_bounded_ttl
@@ -870,6 +872,7 @@ graph LR
     storage_caller_key_store --> storage_safe_db
     storage_caller_key_store --> pydantic
     storage_coordination_cookies --> safety_json_safe
+    storage_coordination_cookies --> storage_at_rest
     storage_coordination_cookies --> storage_coordination_store
     storage_coordination_cookies --> storage_migrations_manifest
     storage_coordination_cookies --> storage_safe_db
@@ -961,6 +964,8 @@ graph LR
     storage_migrations_0001_watches_initial --> storage_migrations_manifest
     storage_migrations_0002_caller_keys_add_previous --> storage_migrations_ddl
     storage_migrations_0002_caller_keys_add_previous --> storage_migrations_manifest
+    storage_migrations_0002_coordination_cookies_seal --> storage_migrations_ddl
+    storage_migrations_0002_coordination_cookies_seal --> storage_migrations_manifest
     storage_migrations_0002_crawl_jobs_drop_canonicalized --> storage_migrations_runner
     storage_migrations_0002_crawl_jobs_drop_canonicalized --> storage_sqlite_store
     storage_migrations_0002_crawl_spills_shared_fence --> storage_migrations_ddl
@@ -980,6 +985,8 @@ graph LR
     storage_migrations_0006_crawl_jobs_split_frontier --> storage_migrations_manifest
     storage_migrations_0006_crawl_jobs_split_frontier --> storage_migrations_runner
     storage_migrations_0006_crawl_jobs_split_frontier --> storage_sqlite_store
+    storage_migrations_0006_watches_seal --> storage_migrations_ddl
+    storage_migrations_0006_watches_seal --> storage_migrations_manifest
     storage_migrations_0007_crawl_jobs_add_runner_claim --> storage_migrations_ddl
     storage_migrations_0008_crawl_jobs_add_generation --> storage_migrations_ddl
     storage_migrations_0009_crawl_jobs_add_indexes --> storage_migrations_manifest
@@ -1024,9 +1031,21 @@ graph LR
     storage_watch_store --> storage_ids
     storage_watch_store --> storage_job_store_lease
     storage_watch_store --> storage_safe_db
+    storage_watch_store --> storage_watch_store_reads
+    storage_watch_store --> storage_watch_webhook_vault
     storage_watch_store --> vocabulary_limits
     storage_watch_store --> vocabulary_taxonomy
     storage_watch_store --> normalized_url
+    storage_watch_store_reads --> models_content_validators
+    storage_watch_store_reads --> models_watch_state
+    storage_watch_store_reads --> models_watch_status
+    storage_watch_store_reads --> storage_coordination_store
+    storage_watch_store_reads --> storage_safe_db
+    storage_watch_store_reads --> storage_watch_webhook_vault
+    storage_watch_store_reads --> vocabulary_limits
+    storage_watch_store_reads --> vocabulary_taxonomy
+    storage_watch_webhook_vault --> storage_at_rest
+    storage_watch_webhook_vault --> storage_safe_db
     transport_body_decode --> charset_normalizer
     transport_body_decode --> models_content_metrics
     transport_body_decode --> safety_safe_regex
