@@ -53,6 +53,11 @@ graph LR
     config_env_census --> config_env_reader_keys
     config_env_census --> config_published_env
     config_env_census --> runtime_process_state
+    config_policy_file --> config_env_reader_keys
+    config_policy_file --> config_file_read
+    config_policy_file --> config_settings_shapes
+    config_policy_file --> models_crawl_policy
+    config_policy_file --> vocabulary_limits
     config_pool_sizing --> runtime_pressure_sizing
     config_pool_sizing --> sensing_pressure_memory
     config_published_env --> runtime_process_state
@@ -68,7 +73,11 @@ graph LR
     config_settings --> vocabulary_log_levels
     config_settings --> vocabulary_search_providers
     config_settings --> url_redaction
+    config_settings_cache --> config_env
+    config_settings_cache --> config_env_census
+    config_settings_cache --> config_policy_file
     config_settings_cache --> config_settings
+    config_settings_cache --> url_redaction
     config_settings_retention --> config_env
     config_settings_retention --> config_settings_shapes
     config_settings_retention --> vocabulary_limits
@@ -2034,6 +2043,7 @@ graph LR
     wire --> httpx
     crawlutron_service___main__ --> config_env
     crawlutron_service___main__ --> config_env_census
+    crawlutron_service___main__ --> config_policy_file
     crawlutron_service___main__ --> config_settings_cache
     crawlutron_service___main__ --> console
     crawlutron_service___main__ --> bind_posture

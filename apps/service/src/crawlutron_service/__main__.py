@@ -13,6 +13,7 @@ import uvicorn
 
 from crawlutron.config.env import set_env_int, set_env_text
 from crawlutron.config.env_census import warn_unknown_env_names
+from crawlutron.config.policy_file import PolicyFileRefusal
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.console import Flag, console_parser
 
@@ -26,10 +27,12 @@ _EXIT_USAGE = 2
 _WORKERS_ENV = "CRAWLUTRON_WORKERS"
 _HOST_ENV = "CRAWLUTRON_HOST"
 _LOG_LEVEL_ENV = "CRAWLUTRON_LOG_LEVEL"
+_POLICY_FILE_ENV = "CRAWLUTRON_POLICY_FILE"
 
 #: The service's runtime knobs; the builder and the flag dataclass are the one console door.
 _SERVICE_FLAGS: tuple[Flag, ...] = (
     Flag("--host", help="Bind interface (default: settings host)."),
+    Flag("--policy", help="TOML policy file (env CRAWLUTRON_POLICY_FILE)."),
     Flag("--port", help="Bind port.", default=SERVICE_PORT, value_type=int),
     Flag("--workers", help="Worker processes.", value_type=int),
     Flag("--log-config", help="uvicorn log configuration file."),
@@ -60,9 +63,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     set_env_int(_WORKERS_ENV, workers)
     if arguments.host is not None:
         set_env_text(_HOST_ENV, arguments.host.strip() or "127.0.0.1")
+    if arguments.policy is not None and arguments.policy.strip():
+        set_env_text(_POLICY_FILE_ENV, arguments.policy.strip())
     if arguments.log_level is not None and arguments.log_level.strip():
         set_env_text(_LOG_LEVEL_ENV, arguments.log_level.strip())
-    settings = get_cached_settings()
+    try:
+        settings = get_cached_settings()
+    except PolicyFileRefusal as refusal:
+        sys.stderr.write(f"crawlutron-service: {refusal}\n")
+        return _EXIT_USAGE
     runtime = runtime_from(
         settings,
         workers=workers,

@@ -1,0 +1,279 @@
+"""Policy file loader: TOML schema, four named refusals, and the derived key roster."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+
+from crawlutron.admission.policy import PolicyTier
+from crawlutron.config.policy_file import (
+    PolicyFileRefusal,
+    accepted_field_names,
+    accepted_key_roster,
+    load_policy_file,
+    refused_field_homes,
+)
+from crawlutron.config.settings import CrawlerSettings, setting_field_keys
+from crawlutron.models.crawl_policy import POLICY_SCHEMA_VERSION
+from tests._policy_file_cases import VALID_POLICY, write_policy
+
+
+def _refusal(tmp_path: Path, text: str, name: str = "policy.toml") -> PolicyFileRefusal:
+    path = write_policy(tmp_path, text, name)
+    with pytest.raises(PolicyFileRefusal) as caught:
+        load_policy_file(path)
+    return caught.value
+
+
+def test_a_valid_policy_file_maps_to_the_settings_env_names(tmp_path: Path) -> None:
+    """The adapter emits exactly the conventional CRAWLUTRON_<FIELD> mapping settings consume."""
+    text = VALID_POLICY
+    policy = load_policy_file(write_policy(tmp_path, text))
+    assert policy.path.name == "policy.toml"
+    assert policy.schema_version == POLICY_SCHEMA_VERSION
+    assert policy.sha256 == hashlib.sha256(text.encode("utf-8")).hexdigest()
+    assert dict(policy.mapping) == {
+        "CRAWLUTRON_ALLOWED_HOSTS": "file.example,sub.example.org",
+        "CRAWLUTRON_DENIED_HOSTS": "denied.example",
+        "CRAWLUTRON_ALLOWED_PORTS": "80,443,8443",
+        "CRAWLUTRON_DENIED_PORTS": "6379",
+        "CRAWLUTRON_RESPECT_ROBOTS": "false",
+        "CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS": "12",
+        "CRAWLUTRON_DEFAULT_MAX_RETRIES": "2",
+    }
+
+
+def test_a_schema_version_only_file_is_valid_and_declares_nothing(tmp_path: Path) -> None:
+    """QUIET: an empty governance file declares no override, so every setting keeps its home."""
+    policy = load_policy_file(write_policy(tmp_path, f'schema_version = "{POLICY_SCHEMA_VERSION}"\n'))
+    assert dict(policy.mapping) == {}
+
+
+def test_malformed_toml_is_the_parse_error_refusal(tmp_path: Path) -> None:
+    """DISTINGUISH: malformed syntax is its own first token, never a schema verdict."""
+    refusal = _refusal(tmp_path, 'schema_version = "2026-06-23"\n[hosts\n')
+    assert str(refusal).startswith("policy_file_parse_error:")
+    assert refusal.reason == "policy_file_parse_error"
+    assert refusal.key_path == ""
+
+
+def test_a_named_but_missing_file_is_the_missing_refusal(tmp_path: Path) -> None:
+    """DISTINGUISH: a missing path names the path and the env knob, not a parse failure."""
+    path = tmp_path / "absent.toml"
+    with pytest.raises(PolicyFileRefusal) as caught:
+        load_policy_file(path)
+    refusal = caught.value
+    assert str(refusal).startswith("policy_file_missing:")
+    assert refusal.reason == "policy_file_missing"
+    assert "absent.toml" in str(refusal)
+    assert "CRAWLUTRON_POLICY_FILE" in str(refusal)
+
+
+@pytest.mark.parametrize("name", ["policy.yml", "policy.yaml"])
+def test_a_yaml_name_is_refused_with_a_rename_remedy(tmp_path: Path, name: str) -> None:
+    """Format is TOML; a YAML-looking name carries the rename remedy instead of guessing."""
+    refusal = _refusal(tmp_path, VALID_POLICY, name=name)
+    assert str(refusal).startswith("policy_file_schema_refusal:")
+    assert "rename" in str(refusal)
+    assert ".toml" in str(refusal)
+
+
+def test_a_stale_schema_version_names_the_accepted_version_and_remedy(tmp_path: Path) -> None:
+    """The file validates its own schema_version; the model's constant is the accepted value."""
+    refusal = _refusal(tmp_path, 'schema_version = "1999-01-01"\n')
+    assert str(refusal).startswith("policy_file_schema_refusal:")
+    assert refusal.key_path == "schema_version"
+    assert refusal.accepted == (POLICY_SCHEMA_VERSION,)
+    assert POLICY_SCHEMA_VERSION in str(refusal)
+    assert "1999-01-01" in str(refusal)
+
+
+def test_a_missing_schema_version_carries_the_example_line(tmp_path: Path) -> None:
+    """Fail-closed: the version declaration is required, not defaulted to the current one."""
+    refusal = _refusal(tmp_path, '[hosts]\nallowed = ["example.com"]\n')
+    assert str(refusal).startswith("policy_file_schema_refusal:")
+    assert refusal.key_path == "schema_version"
+    assert f'schema_version = "{POLICY_SCHEMA_VERSION}"' in refusal.example
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "schema_version = 20260623\n",
+        'schema_version = "2026-06-23"\n[robots]\nrespect = "yes"\n',
+        'schema_version = "2026-06-23"\n[hosts]\nallowed = "example.com"\n',
+        'schema_version = "2026-06-23"\n[hosts]\nallowed = [1]\n',
+        'schema_version = "2026-06-23"\n[limits]\ntimeout_seconds = "30"\n',
+        'schema_version = "2026-06-23"\n[limits]\ntimeout_seconds = true\n',
+        'schema_version = "2026-06-23"\n[ports]\nallowed = ["80"]\n',
+    ],
+    ids=[
+        "schema-int",
+        "robots-string",
+        "hosts-string",
+        "hosts-int-item",
+        "limit-string",
+        "limit-bool",
+        "port-string",
+    ],
+)
+def test_wrong_types_are_the_schema_refusal(tmp_path: Path, body: str) -> None:
+    """RED: a value of the wrong TOML type is refused, never coerced into a plausible setting."""
+    refusal = _refusal(tmp_path, body)
+    assert str(refusal).startswith("policy_file_schema_refusal:")
+    assert refusal.reason == "policy_file_schema_refusal"
+
+
+def test_an_unknown_key_names_the_accepted_set_nearest_spelling_and_example(tmp_path: Path) -> None:
+    """RED: a typo carries the way back, unlike the bare 'unknown setting keys' ValueError."""
+    body = 'schema_version = "2026-06-23"\n[hosts]\nalowed = ["example.com"]\n'
+    refusal = _refusal(tmp_path, body)
+    assert str(refusal).startswith("policy_file_schema_refusal:")
+    assert refusal.key_path == "hosts.alowed"
+    assert refusal.nearest == "allowed"
+    assert set(refusal.accepted) == {"allowed", "denied"}
+    assert "allowed" in refusal.example and "[" in refusal.example
+    text = str(refusal)
+    assert "allowed" in text and "denied" in text and "did you mean 'allowed'" in text
+
+
+def test_an_unknown_top_level_key_names_the_top_level_table_roster(tmp_path: Path) -> None:
+    """RED: an unknown table is refused with the tables the file accepts."""
+    refusal = _refusal(tmp_path, 'schema_version = "2026-06-23"\n[host]\nallowed = ["x"]\n')
+    assert str(refusal).startswith("policy_file_schema_refusal:")
+    assert refusal.key_path == "host"
+    assert refusal.nearest == "hosts"
+    assert set(refusal.accepted) == {"hosts", "limits", "ports", "robots", "schema_version"}
+    assert refusal.example
+
+
+@pytest.mark.parametrize(
+    ("body", "env_home"),
+    [
+        ("global_concurrency = 4\n", "CRAWLUTRON_GLOBAL_CONCURRENCY"),
+        ("per_domain_concurrency = 4\n", "CRAWLUTRON_PER_DOMAIN_CONCURRENCY"),
+        ("max_batch_size = 10\n", "CRAWLUTRON_MAX_BATCH_SIZE"),
+        ("max_concurrent_pages = 4\n", "CRAWLUTRON_MAX_CONCURRENT_PAGES"),
+        ("allow_private_targets = true\n", "CRAWLUTRON_ALLOW_PRIVATE_TARGETS"),
+        ("workers = 4\n", "CRAWLUTRON_WORKERS"),
+        ('tavily_api_key = "secret"\n', "CRAWLUTRON_TAVILY_API_KEY"),
+        ('key_admin_token = "secret"\n', "CRAWLUTRON_KEY_ADMIN_TOKEN"),
+        ('webhook_secret = "secret"\n', "CRAWLUTRON_WEBHOOK_SECRET"),
+        ('cookie_encryption_key = "secret"\n', "CRAWLUTRON_COOKIE_ENCRYPTION_KEY"),
+        ("[limits]\nglobal_concurrency = 4\n", "CRAWLUTRON_GLOBAL_CONCURRENCY"),
+        ('[secrets]\ntavily_api_key = "secret"\n', "CRAWLUTRON_TAVILY_API_KEY"),
+    ],
+    ids=[
+        "sizing-global",
+        "sizing-domain",
+        "sizing-batch",
+        "sizing-pages",
+        "hatch-private",
+        "hatch-workers",
+        "secret-tavily",
+        "secret-admin",
+        "secret-webhook",
+        "secret-cookie",
+        "sizing-in-limits",
+        "secret-in-table",
+    ],
+)
+def test_sizing_hatch_and_secret_keys_name_their_env_home(tmp_path: Path, body: str, env_home: str) -> None:
+    """RED: a refused category never silently parses; its remedy names the env variable to use."""
+    refusal = _refusal(tmp_path, f'schema_version = "{POLICY_SCHEMA_VERSION}"\n{body}')
+    assert str(refusal).startswith("policy_file_schema_refusal:")
+    assert env_home in str(refusal)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "[limits]\ntimeout_seconds = 0\n",
+        "[limits]\ntimeout_seconds = 121\n",
+        "[limits]\nmax_retries = -1\n",
+        "[limits]\nmax_retries = 6\n",
+        "[ports]\nallowed = [0]\n",
+        "[ports]\nallowed = [70000]\n",
+    ],
+    ids=[
+        "timeout-zero",
+        "timeout-high",
+        "retries-negative",
+        "retries-high",
+        "port-zero",
+        "port-high",
+    ],
+)
+def test_out_of_range_limits_are_the_bound_refusal(tmp_path: Path, body: str) -> None:
+    """DISTINGUISH: an out-of-range value is a bound refusal with the accepted range, never clamped."""
+    refusal = _refusal(tmp_path, f'schema_version = "{POLICY_SCHEMA_VERSION}"\n{body}')
+    assert str(refusal).startswith("policy_file_bound_refusal:")
+    assert refusal.reason == "policy_file_bound_refusal"
+    assert refusal.key_path
+
+
+def test_four_failure_classes_have_four_distinct_first_tokens(tmp_path: Path) -> None:
+    """DISTINGUISH: parse, schema, bound, and missing are told apart by their first token."""
+    parse = _refusal(tmp_path, "not = [valid\n")
+    schema = _refusal(tmp_path, 'schema_version = "1999-01-01"\n')
+    bound = _refusal(tmp_path, 'schema_version = "2026-06-23"\n[limits]\ntimeout_seconds = 0\n')
+    path = tmp_path / "missing.toml"
+    with pytest.raises(PolicyFileRefusal) as caught:
+        load_policy_file(path)
+    missing = caught.value
+    tokens = [str(item).split(":", 1)[0] for item in (parse, schema, bound, missing)]
+    assert tokens == [
+        "policy_file_parse_error",
+        "policy_file_schema_refusal",
+        "policy_file_bound_refusal",
+        "policy_file_missing",
+    ]
+    assert [item.reason for item in (parse, schema, bound, missing)] == tokens
+
+
+def test_the_accepted_roster_maps_every_short_key_to_a_field_key() -> None:
+    """The closure: short file keys resolve through _field_keys(), never a second env list."""
+    roster = accepted_key_roster()
+    field_keys = setting_field_keys()
+    assert roster
+    assert {item.env_name for item in roster} <= field_keys
+    accepted = accepted_field_names()
+    settings_fields = {item.name for item in fields(CrawlerSettings)}
+    assert accepted <= settings_fields
+    assert accepted | set(refused_field_homes()) == settings_fields
+    assert set(refused_field_homes().values()) <= field_keys
+
+
+def test_the_closure_covers_every_settings_field_and_every_policy_tier_field() -> None:
+    """PolicyTier's limits are the only tier fields, and each names a settings default field."""
+    roster = accepted_key_roster()
+    limits = {item.key: item for item in roster if item.table == "limits"}
+    tier_names = set(PolicyTier.__dataclass_fields__)
+    assert set(limits) == tier_names
+    for tier_name in tier_names:
+        settings_field = f"default_{tier_name}"
+        assert settings_field in accepted_field_names()
+        assert limits[tier_name].field == settings_field
+        assert limits[tier_name].env_name == f"CRAWLUTRON_{settings_field.upper()}"
+
+
+def test_the_roster_document_agrees_with_the_loader_in_both_directions() -> None:
+    """Drift: every loader row is documented and every documented row is a loader row."""
+    from tests._walk_primitives import read_file_text
+    from tests.chokepoint_paths import REPO_ROOT
+
+    text = read_file_text(REPO_ROOT / "docs/policy-file.md")
+    documented = {
+        (cells[0].strip("`"), cells[1].strip("`"))
+        for line in text.splitlines()
+        if line.startswith("| `")
+        and (cells := [part.strip() for part in line.strip("|").split("|")])
+        and len(cells) >= 2
+    }
+    roster = {(item.table, item.key) for item in accepted_key_roster()}
+    assert documented == roster, (
+        f"documented-only={sorted(documented - roster)} loader-only={sorted(roster - documented)}"
+    )

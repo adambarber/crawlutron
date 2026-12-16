@@ -31,6 +31,7 @@ exists for local runs.
 | Flag | Default comes from | Effect |
 | --- | --- | --- |
 | `--host` | `CRAWLUTRON_HOST`, default `127.0.0.1` | Bind interface. |
+| `--policy PATH` | `CRAWLUTRON_POLICY_FILE`, unset | TOML policy file; the flag is published to `CRAWLUTRON_POLICY_FILE` for forked workers. A refusal exits `2` before serving. |
 | `--port` | `SERVICE_PORT`, `8765` | Listen port, local runs only. |
 | `--workers N` | `CRAWLUTRON_WORKERS`, default `1` | Worker processes to serve. |
 | `--log-level` | `CRAWLUTRON_LOG_LEVEL`, default `info` | Log level for uvicorn and the service; the flag is published to `CRAWLUTRON_LOG_LEVEL`. |

@@ -6,7 +6,11 @@ The suite installs it per test and restores the production store afterwards.
 from __future__ import annotations
 
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.config.settings_cache import SettingsStore, install_settings_store
+from crawlutron.config.settings_cache import (
+    SettingsStore,
+    install_settings_store,
+    settings_from_environment,
+)
 
 
 class EnvSettingsStore:
@@ -14,7 +18,7 @@ class EnvSettingsStore:
 
     def get(self) -> CrawlerSettings:
         """Return settings parsed from the environment as it stands right now."""
-        return CrawlerSettings.from_mapping()
+        return settings_from_environment()
 
 
 def reset_settings_cache() -> None:

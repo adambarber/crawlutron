@@ -158,6 +158,11 @@ def _warn_unmapped_mapping_keys(values: Mapping[str, str]) -> None:
         )
 
 
+def setting_field_keys() -> set[str]:
+    """Public door onto the conventional ``CRAWLUTRON_<FIELD>`` names a field can land on."""
+    return _field_keys()
+
+
 def _field_keys() -> set[str]:
     """Every ``CRAWLUTRON_<FIELD>`` name a settings field can land on."""
     return {f"{_KEY_PREFIX}{item.name.upper()}" for item in fields(CrawlerSettings)}

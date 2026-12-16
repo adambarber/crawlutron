@@ -19,7 +19,7 @@
 #
 # A new document lands with its row in the same commit. A row whose document is gone is a red,
 # so retiring a document means deleting its row in the same commit that deletes the file.
-# 68 tracked markdown documents: 23 published, 45 internal.
+# 69 tracked markdown documents: 24 published, 45 internal.
 
 [[document]]
 path = ".github/ISSUE_TEMPLATE/bug_report.md"
@@ -143,6 +143,10 @@ status = "internal"
 
 [[document]]
 path = "docs/module-graph.md"
+status = "published"
+
+[[document]]
+path = "docs/policy-file.md"
 status = "published"
 
 [[document]]

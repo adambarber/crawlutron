@@ -28,6 +28,7 @@ _OPEN_DOORS = frozenset(
         ("scripts/dependency_audit.py", "read_text"),
         ("scripts/battery_lock.py", "_open_slot"),
         ("scripts/walk_primitives.py", "read_head_text"),
+        ("packages/core/src/crawlutron/config/file_read.py", "read_bytes"),
     }
 )
 

@@ -11,6 +11,7 @@ import importlib
 import io
 import os
 import pathlib
+import re
 from collections.abc import Callable
 from functools import partial
 from typing import NamedTuple
@@ -90,9 +91,19 @@ def _module_graph_rejected(text: str) -> str:
     return text.replace(lines[0] + "\n", "", 1)
 
 
+def _policy_roster_stale(text: str) -> str:
+    """A hand-edited key row the loader's walk cannot produce."""
+    return text.replace("| `hosts` | `allowed` |", "| `hosts` | `ghost` |", 1)
+
+
 def _ledger_stale(text: str) -> str:
     """A hand-typed census; the derived one disagrees, so compare mode names the drift."""
-    return text.replace("# 68 tracked markdown documents", "# 1 tracked markdown document")
+    return re.sub(
+        r"# \d+ tracked markdown documents: \d+ published, \d+ internal\.",
+        "# 1 tracked markdown document",
+        text,
+        count=1,
+    )
 
 
 def _ledger_rejected(text: str) -> str:
@@ -135,6 +146,13 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "differs from generated live inventory",
         _harness_map_stale,
         _harness_map_rejected,
+    ),
+    _RepairCase(
+        "scripts.policy_file_roster",
+        "docs/policy-file.md",
+        "differs from generated live inventory",
+        _policy_roster_stale,
+        _policy_roster_stale,
     ),
     _RepairCase(
         "scripts.site.property_inventory",

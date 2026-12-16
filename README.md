@@ -428,6 +428,7 @@ All settings are read from `CRAWLUTRON_*` environment variables (defaults shown)
 
 | Variable | Default | Meaning |
 | -------- | ------- | ------- |
+| `CRAWLUTRON_POLICY_FILE` | unset | Optional TOML policy file (hosts, ports, robots, limits). File values win over env; wire request policy wins over the file; refusals exit 2 at startup. Roster: `docs/policy-file.md`. |
 | `CRAWLUTRON_GLOBAL_CONCURRENCY` | _(RAM-derived; floor 1, bounded by the derived HTTP concurrency)_ | Per-crawl in-flight budget and the primitive the background webhook width derives from. The default is this box's RAM-derived HTTP concurrency, so a large host is not throttled to a small one's width. Out-of-range is refused with a `WARNING` and the derived value is used. |
 | `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | `2` | Max concurrent tasks per host. |
 | `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | `500` | Delay between requests to the same host. |
