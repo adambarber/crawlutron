@@ -6,17 +6,13 @@ queue that may hold thousands. The runner loads whole for a ranker; the pop refu
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
-from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.json_value import JsonValue
-from crawlutron.service import job_runner
 from crawlutron.service.job_frontier import BATCH_SIZE, pop_frontier
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStore
 from crawlutron.storage.safe_db import StorageBusy, allow_on_loop
-from tests._job_harnesses import make_job_store
+from tests._job_harnesses import make_job_store, run_job_with_engine
 from tests._policy_factories import canonical
 
 ROOT = "https://example.test/root"
@@ -115,13 +111,9 @@ async def test_run_job_with_a_ranker_pops_past_the_window(tmp_path) -> None:
     store = make_job_store(tmp_path)
     job = _ranked_job(store)
     engine = _RecordingEngine()
-    job_runner.install_execute_crawl(engine)
     try:
-        await job_runner.run_job(
-            job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event(), priority=_ranked
-        )
+        await run_job_with_engine(engine, job.job_id, store, priority=_ranked)
     finally:
-        job_runner.reset_execute_crawl()
         store.close()
 
     assert engine.batches, "the runner never reached the engine"

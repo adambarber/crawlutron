@@ -22,7 +22,7 @@ from crawlutron.storage.safe_db import (
     allow_on_loop,
 )
 from tests._job_drivers import _seed_job
-from tests._job_harnesses import ScriptedExecute, make_job_store
+from tests._job_harnesses import ScriptedExecute, make_job_store, run_job_with_engine
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result
 
@@ -40,33 +40,62 @@ SEEDED_POLICY: dict[str, JsonValue] = {
 _RETRY_ATTEMPTS = 3
 
 
-class _FailingEngine:
+async def _sitemap_candidates(root_url, context, container):
+    return [ROOT]
+
+
+def _seeded_store(tmp_path, *, policy=POLICY):
+    """A fresh job store holding one seeded job under ``policy``."""
+    store = make_job_store(tmp_path)
+    return store, _seed_job(store, ROOT, policy, frontier=[ROOT])
+
+
+async def _run_and_load(tmp_path, engine=None, *, policy=POLICY, prepare=None, **run_kwargs):
+    """Seed a job, run it (optionally under ``engine``), and return its finished row."""
+    store, job = _seeded_store(tmp_path, policy=policy)
+    if prepare is not None:
+        prepare(store, job)
+    if engine is None:
+        await job_runner.run_job(
+            job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event(), **run_kwargs
+        )
+    else:
+        await run_job_with_engine(engine, job.job_id, store, **run_kwargs)
+    finished = await store.aload(job.job_id)
+    assert finished is not None
+    return finished
+
+
+class _CountingEngine:
+    """Engine stand-in with a shared call counter."""
+
+    calls = 0
+
+    async def __call__(
+        self, payload: object, *, settings: object, shutdown_event: object
+    ) -> ProducerEnvelope:
+        self.calls += 1
+        return await self._batch()
+
+    async def _batch(self) -> ProducerEnvelope:
+        raise NotImplementedError
+
+
+class _FailingEngine(_CountingEngine):
     """Engine stand-in that fails every batch with one storage error and counts calls."""
 
     def __init__(self, error: BaseException) -> None:
         self.error = error
         self.calls = 0
 
-    async def __call__(
-        self, payload: object, *, settings: object, shutdown_event: object
-    ) -> ProducerEnvelope:
-        self.calls += 1
+    async def _batch(self) -> ProducerEnvelope:
         raise self.error
 
 
 class TestStorageFailurePausesForRecovery:
     async def test_storage_busy_in_the_claimed_loop_ends_paused_not_failed(self, tmp_path) -> None:
         """StorageError in _run_claimed_loop exhausts retries and ends PAUSED, never FAILED."""
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, POLICY, frontier=[ROOT])
-        engine = _FailingEngine(StorageBusy("database is locked"))
-        job_runner.install_execute_crawl(engine)
-        try:
-            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
-        finally:
-            job_runner.reset_execute_crawl()
-        finished = await store.aload(job.job_id)
-        assert finished is not None
+        finished = await _run_and_load(tmp_path, _FailingEngine(StorageBusy("database is locked")))
         assert finished.status is JobStatus.PAUSED
         assert finished.status is not JobStatus.FAILED
 
@@ -74,75 +103,43 @@ class TestStorageFailurePausesForRecovery:
         self, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An unknown-outcome db_write timeout pauses for boot rewind, never FAILED."""
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, POLICY, frontier=[ROOT])
 
         async def _unknown_write(txn, *, owner="", timeout_seconds=30.0):
             raise TimeoutError("orphaned txn outcome unknown")
 
-        monkeypatch.setattr(store._container, "db_write", _unknown_write)
-        await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
-        finished = await store.aload(job.job_id)
-        assert finished is not None
+        finished = await _run_and_load(
+            tmp_path,
+            prepare=lambda store, job: monkeypatch.setattr(store._container, "db_write", _unknown_write),
+        )
         assert finished.status is JobStatus.PAUSED
         assert finished.status is not JobStatus.FAILED
         assert finished.error is not None
 
     async def test_non_storage_exception_still_fails_terminal(self, tmp_path) -> None:
         """A non-storage exception keeps the pre-existing terminal-failure path."""
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, POLICY, frontier=[ROOT])
-        job_runner.install_execute_crawl(_FailingEngine(ValueError("boom")))
-        try:
-            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
-        finally:
-            job_runner.reset_execute_crawl()
-        finished = await store.aload(job.job_id)
-        assert finished is not None
+        finished = await _run_and_load(tmp_path, _FailingEngine(ValueError("boom")))
         assert finished.status is JobStatus.FAILED
 
     async def test_pause_transition_raising_is_fail_safe_not_failed(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """If aset_status(PAUSED) itself raises StorageError the row stays RUNNING for recovery."""
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, POLICY, frontier=[ROOT])
-        job_runner.install_execute_crawl(_FailingEngine(StorageBusy("database is locked")))
-        real_aset_status = store.aset_status
 
-        async def _failing_pause(
-            job_id: str,
-            new: JobStatus,
-            *,
-            expected: JobStatus | frozenset[JobStatus],
-            error: str | None = None,
-            claimed_by: str | None = None,
-            claim_now: float | None = None,
-            clear_claim: bool = False,
-            claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
-            require_owner: bool = False,
-        ) -> bool:
-            if new is JobStatus.PAUSED:
-                raise StorageBusy("pause write locked")
-            return await real_aset_status(
-                job_id,
-                new,
-                expected=expected,
-                error=error,
-                claimed_by=claimed_by,
-                claim_now=claim_now,
-                clear_claim=clear_claim,
-                claim_seconds=claim_seconds,
-                require_owner=require_owner,
-            )
+        def _install_failing_pause(store, job):
+            real_aset_status = store.aset_status
 
-        monkeypatch.setattr(store, "aset_status", _failing_pause)
-        try:
-            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
-        finally:
-            job_runner.reset_execute_crawl()
-        finished = await store.aload(job.job_id)
-        assert finished is not None
+            async def _failing_pause(job_id, new, *args, **kwargs) -> bool:
+                if new is JobStatus.PAUSED:
+                    raise StorageBusy("pause write locked")
+                return await real_aset_status(job_id, new, *args, **kwargs)
+
+            monkeypatch.setattr(store, "aset_status", _failing_pause)
+
+        finished = await _run_and_load(
+            tmp_path,
+            _FailingEngine(StorageBusy("database is locked")),
+            prepare=_install_failing_pause,
+        )
         assert finished.status is JobStatus.RUNNING
         assert finished.status is not JobStatus.FAILED
         assert finished.claimed_by is None  # cleared so boot recovery rewinds the row
@@ -155,16 +152,8 @@ class TestStorageFailurePausesForRecovery:
         self, tmp_path, error: StorageError
     ) -> None:
         """StorageBusy, StoreConnectionPoisoned and WriteRejected all exhaust the fixed bound then pause."""
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, POLICY, frontier=[ROOT])
         engine = _FailingEngine(error)
-        job_runner.install_execute_crawl(engine)
-        try:
-            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
-        finally:
-            job_runner.reset_execute_crawl()
-        finished = await store.aload(job.job_id)
-        assert finished is not None
+        finished = await _run_and_load(tmp_path, engine)
         assert finished.status is JobStatus.PAUSED
         assert engine.calls == _RETRY_ATTEMPTS
 
@@ -176,21 +165,15 @@ class TestStorageFailurePausesForRecovery:
         The attempt loop reuses one object, so without a reload the retry's seed save is
         fence-refused on the spent generation and the job never reaches its pause bound.
         """
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
-
-        async def sitemap_candidates(root_url, context, container):
-            return [ROOT]
-
         engine = _FailingEngine(StorageBusy("database is locked"))
-        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
-        job_runner.install_execute_crawl(engine)
-        try:
-            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
-        finally:
-            job_runner.reset_execute_crawl()
-        finished = await store.aload(job.job_id)
-        assert finished is not None
+        finished = await _run_and_load(
+            tmp_path,
+            engine,
+            policy=SEEDED_POLICY,
+            prepare=lambda store, job: monkeypatch.setattr(
+                job_runner, "fetch_job_sitemap_candidates", _sitemap_candidates
+            ),
+        )
         assert finished.status is JobStatus.PAUSED, (
             "a sitemap-seeded job that exhausted the storage-failure bound is still "
             f"{finished.status.value}: the retry's seed save was refused on the "
@@ -208,34 +191,28 @@ class TestRefusedBatchSaveAbandonsTheBatch:
         The race is armed on the save that carries results, not a reload ordinal, so a new
         reload elsewhere cannot shift it; a refused save must abandon the batch.
         """
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, POLICY, frontier=[ROOT])
-        job_runner.install_execute_crawl(
-            ScriptedExecute(results=[engine_result(canonical(ROOT), Classification.rendered)])
-        )
-        real_save = store.asave
+        scripted = ScriptedExecute(results=[engine_result(canonical(ROOT), Classification.rendered)])
         armed = False
         sibling_generation = 0
 
-        async def racing_save(job_state):
-            nonlocal armed, sibling_generation
-            if not armed and job_state.results:
-                # The batch save is the first save carrying results: a sibling write
-                # lands immediately before it, so the fence must refuse this one.
-                armed = True
-                sibling = await store.aload(job.job_id)
-                assert sibling is not None
-                assert await real_save(sibling) is True
-                sibling_generation = sibling.generation
-            return await real_save(job_state)
+        def _install_race(store, job):
+            real_save = store.asave
 
-        monkeypatch.setattr(store, "asave", racing_save)
-        try:
-            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
-        finally:
-            job_runner.reset_execute_crawl()
-        finished = await store.aload(job.job_id)
-        assert finished is not None
+            async def racing_save(job_state):
+                nonlocal armed, sibling_generation
+                if not armed and job_state.results:
+                    # The batch save is the first save carrying results: a sibling write
+                    # lands immediately before it, so the fence must refuse this one.
+                    armed = True
+                    sibling = await store.aload(job.job_id)
+                    assert sibling is not None
+                    assert await real_save(sibling) is True
+                    sibling_generation = sibling.generation
+                return await real_save(job_state)
+
+            monkeypatch.setattr(store, "asave", racing_save)
+
+        finished = await _run_and_load(tmp_path, scripted, prepare=_install_race)
         assert finished.status is JobStatus.RUNNING, (
             "the batch save was fence-refused, yet the loop ran on and left the job "
             f"{finished.status.value}: a refused write must abandon the batch, never "
@@ -257,8 +234,6 @@ class TestRefusedSitemapSeedAbandonsBeforeTheLoop:
         A refusal means the seeded frontier never reached the row, so the loop must
         not start and crawl from an un-seeded job.
         """
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
         scripted = ScriptedExecute(results=[engine_result(canonical(ROOT), Classification.rendered)])
         calls = 0
 
@@ -267,32 +242,25 @@ class TestRefusedSitemapSeedAbandonsBeforeTheLoop:
             calls += 1
             return await scripted(payload, settings=settings, shutdown_event=shutdown_event)
 
-        async def sitemap_candidates(root_url, context, container):
-            return [ROOT]
+        def _install_refusal(store, job):
+            real_asave = store.asave
+            seed_refused = False
 
-        real_asave = store.asave
-        seed_refused = False
+            async def refusing_seed_save(job_state):
+                nonlocal seed_refused
+                if not seed_refused:
+                    seed_refused = True
+                    return False
+                return await real_asave(job_state)
 
-        async def refusing_seed_save(job_state):
-            nonlocal seed_refused
-            if not seed_refused:
-                seed_refused = True
-                return False
-            return await real_asave(job_state)
+            monkeypatch.setattr(store, "asave", refusing_seed_save)
+            monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", _sitemap_candidates)
 
-        monkeypatch.setattr(store, "asave", refusing_seed_save)
-        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
-        job_runner.install_execute_crawl(counting)
-        try:
-            await job_runner.run_job(job.job_id, store, CrawlerSettings.from_mapping({}), asyncio.Event())
-        finally:
-            job_runner.reset_execute_crawl()
+        finished = await _run_and_load(tmp_path, counting, policy=SEEDED_POLICY, prepare=_install_refusal)
         assert calls == 0, (
             "the sitemap seed save was fence-refused, yet the claim loop ran and crawled "
             f"{calls} batch(es) from a row that never held the seeded frontier"
         )
-        finished = await store.aload(job.job_id)
-        assert finished is not None
         assert finished.status is JobStatus.RUNNING
 
 
@@ -316,7 +284,7 @@ async def _row_witness(store: JobStore, job_id: str) -> tuple[object, ...]:
     )
 
 
-class _ReclaimedMidBatchEngine:
+class _ReclaimedMidBatchEngine(_CountingEngine):
     """Hand the claim back, resume it under a new token, then fail the batch."""
 
     def __init__(self, store: JobStore, job_id: str, *, delete_row: bool = False) -> None:
@@ -326,10 +294,7 @@ class _ReclaimedMidBatchEngine:
         self.calls = 0
         self.witness: tuple[object, ...] | None = None
 
-    async def __call__(
-        self, payload: object, *, settings: object, shutdown_event: object
-    ) -> ProducerEnvelope:
-        self.calls += 1
+    async def _batch(self) -> ProducerEnvelope:
         handed_back = await revert_to_paused(self.store, self.job_id, _STALE_TOKEN)
         assert handed_back, "the stale pass must still hold the claim it hands back"
         resumed = await claim_for_resume(self.store, self.job_id, _RESUME_TOKEN, DEFAULT_JOB_CLAIM_SECONDS)
@@ -351,25 +316,11 @@ class TestTheStalePassNeverSeedsTheResumedRow:
         RED: a resumed row while a stale pass retries; QUIET: still claimed by that pass.
         The batch count cannot move: renew_claim refuses the stale token either way.
         """
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
-
-        async def sitemap_candidates(root_url, context, container):
-            return [ROOT]
+        store, job = _seeded_store(tmp_path, policy=SEEDED_POLICY)
 
         engine = _ReclaimedMidBatchEngine(store, job.job_id)
-        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
-        job_runner.install_execute_crawl(engine)
-        try:
-            await job_runner.run_job(
-                job.job_id,
-                store,
-                CrawlerSettings.from_mapping({}),
-                asyncio.Event(),
-                claim_token=_STALE_TOKEN,
-            )
-        finally:
-            job_runner.reset_execute_crawl()
+        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", _sitemap_candidates)
+        await run_job_with_engine(engine, job.job_id, store, claim_token=_STALE_TOKEN)
         assert engine.witness is not None, "the batch never ran, so nothing was reclaimed"
         after = await _row_witness(store, job.job_id)
         assert after == engine.witness, (
@@ -388,26 +339,12 @@ class TestTheDeletedRowNeverSeedsThroughAStalePass:
         RED: the row vanishes while a stale pass retries; QUIET: still claimed by that
         pass. The swallowed-error record discriminates them; the batch count is invariant.
         """
-        store = make_job_store(tmp_path)
-        job = _seed_job(store, ROOT, SEEDED_POLICY, frontier=[ROOT])
-
-        async def sitemap_candidates(root_url, context, container):
-            return [ROOT]
+        store, job = _seeded_store(tmp_path, policy=SEEDED_POLICY)
 
         engine = _ReclaimedMidBatchEngine(store, job.job_id, delete_row=True)
-        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
-        job_runner.install_execute_crawl(engine)
-        try:
-            with caplog.at_level(logging.ERROR):
-                await job_runner.run_job(
-                    job.job_id,
-                    store,
-                    CrawlerSettings.from_mapping({}),
-                    asyncio.Event(),
-                    claim_token=_STALE_TOKEN,
-                )
-        finally:
-            job_runner.reset_execute_crawl()
+        monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", _sitemap_candidates)
+        with caplog.at_level(logging.ERROR):
+            await run_job_with_engine(engine, job.job_id, store, claim_token=_STALE_TOKEN)
         assert await store.aload(job.job_id) is None, (
             "the pass that lost its row wrote it back: a caller's delete must not be undone "
             "by a retry that never held the row again"
@@ -450,18 +387,7 @@ class TestTheSeedNeverErasesTheResumedRows:
 
         engine = _FailingEngine(StorageBusy("the resumed seed must stop before the loop"))
         monkeypatch.setattr(job_runner, "fetch_job_sitemap_candidates", sitemap_candidates)
-        job_runner.install_execute_crawl(engine)
-        try:
-            await job_runner.run_job(
-                job.job_id,
-                store,
-                CrawlerSettings.from_mapping({}),
-                asyncio.Event(),
-                preclaimed=True,
-                claim_token=_RESUME_TOKEN,
-            )
-        finally:
-            job_runner.reset_execute_crawl()
+        await run_job_with_engine(engine, job.job_id, store, preclaimed=True, claim_token=_RESUME_TOKEN)
         after = await store.aload(job.job_id)
         assert after is not None
         assert [row.get("url") for row in after.results] == [earlier.raw], (
