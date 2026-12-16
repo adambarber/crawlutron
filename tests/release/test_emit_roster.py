@@ -38,6 +38,25 @@ def _lines(output: Path) -> dict[str, str]:
     return dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
 
 
+def _assert_roster_refusal(code: int, output: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A roster failure exits 3 with one named stderr line, no traceback and no output."""
+    assert code == 3
+    stderr = capsys.readouterr().err
+    assert "Roster resolution failed" in stderr
+    assert "Traceback" not in stderr
+    assert len(stderr.strip().splitlines()) == 1
+    assert not output.exists()
+
+
+def _assert_path_refusal(code: int, output: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A member-path refusal exits 3 naming the relative-path law, with no traceback or output."""
+    assert code == 3
+    stderr = capsys.readouterr().err
+    assert "must be a relative path inside the repository root" in stderr
+    assert "Traceback" not in stderr
+    assert not output.exists()
+
+
 def test_a_repository_with_no_tags_emits_an_empty_roster(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -187,12 +206,7 @@ def test_an_unresolvable_roster_returns_the_roster_failure_code(
 
     code, output = _emit(monkeypatch, root, tmp_path)
 
-    assert code == 3
-    stderr = capsys.readouterr().err
-    assert "Roster resolution failed" in stderr
-    assert "Traceback" not in stderr
-    assert len(stderr.strip().splitlines()) == 1
-    assert not output.exists()
+    _assert_roster_refusal(code, output, capsys)
 
 
 BROKEN_MANIFESTS = (
@@ -221,12 +235,7 @@ def test_a_broken_manifest_returns_the_roster_failure_code(
 
     code, output = _emit(monkeypatch, root, tmp_path)
 
-    assert code == 3
-    stderr = capsys.readouterr().err
-    assert "Roster resolution failed" in stderr
-    assert "Traceback" not in stderr
-    assert len(stderr.strip().splitlines()) == 1
-    assert not output.exists()
+    _assert_roster_refusal(code, output, capsys)
 
 
 def test_a_missing_manifest_returns_the_roster_failure_code(
@@ -238,12 +247,7 @@ def test_a_missing_manifest_returns_the_roster_failure_code(
 
     code, output = _emit(monkeypatch, root, tmp_path)
 
-    assert code == 3
-    stderr = capsys.readouterr().err
-    assert "Roster resolution failed" in stderr
-    assert "Traceback" not in stderr
-    assert len(stderr.strip().splitlines()) == 1
-    assert not output.exists()
+    _assert_roster_refusal(code, output, capsys)
 
 
 NON_UTF8_MANIFESTS = (
@@ -269,12 +273,7 @@ def test_a_non_utf8_manifest_returns_the_roster_failure_code(
 
     code, output = _emit(monkeypatch, root, tmp_path)
 
-    assert code == 3
-    stderr = capsys.readouterr().err
-    assert "Roster resolution failed" in stderr
-    assert "Traceback" not in stderr
-    assert len(stderr.strip().splitlines()) == 1
-    assert not output.exists()
+    _assert_roster_refusal(code, output, capsys)
 
 
 def test_a_non_utf8_tag_name_returns_the_roster_failure_code(
@@ -290,12 +289,7 @@ def test_a_non_utf8_tag_name_returns_the_roster_failure_code(
 
     code, output = _emit(monkeypatch, root, tmp_path)
 
-    assert code == 3
-    stderr = capsys.readouterr().err
-    assert "Roster resolution failed" in stderr
-    assert "Traceback" not in stderr
-    assert len(stderr.strip().splitlines()) == 1
-    assert not output.exists()
+    _assert_roster_refusal(code, output, capsys)
 
 
 def test_an_absolute_member_pattern_returns_the_roster_failure_code(
@@ -311,11 +305,7 @@ def test_an_absolute_member_pattern_returns_the_roster_failure_code(
 
     code, output = _emit(monkeypatch, root, tmp_path)
 
-    assert code == 3
-    stderr = capsys.readouterr().err
-    assert "must be a relative path inside the repository root" in stderr
-    assert "Traceback" not in stderr
-    assert not output.exists()
+    _assert_path_refusal(code, output, capsys)
 
 
 def test_an_absolute_existing_member_directory_returns_the_roster_failure_code(
@@ -337,11 +327,7 @@ def test_an_absolute_existing_member_directory_returns_the_roster_failure_code(
 
     code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
 
-    assert code == 3
-    stderr = capsys.readouterr().err
-    assert "must be a relative path inside the repository root" in stderr
-    assert "Traceback" not in stderr
-    assert not output.exists()
+    _assert_path_refusal(code, output, capsys)
 
 
 def test_a_member_pattern_escaping_the_root_returns_the_roster_failure_code(
@@ -361,11 +347,7 @@ def test_a_member_pattern_escaping_the_root_returns_the_roster_failure_code(
 
     code, output = _emit(monkeypatch, root, tmp_path, release_tag=None)
 
-    assert code == 3
-    stderr = capsys.readouterr().err
-    assert "must be a relative path inside the repository root" in stderr
-    assert "Traceback" not in stderr
-    assert not output.exists()
+    _assert_path_refusal(code, output, capsys)
 
 
 def test_an_empty_member_pattern_names_no_member(
