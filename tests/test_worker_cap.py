@@ -14,6 +14,7 @@ from typing import cast
 
 import pytest
 
+from scripts import battery_door
 from tests._walk_primitives import discovered_files, read_file_text
 from tests._worker_cap import WORKERS_ENV, apply_worker_cap
 from utils.paths import REPO_ROOT
@@ -80,13 +81,21 @@ def test_an_unusable_cap_refuses_by_name(monkeypatch, declared) -> None:
         apply_worker_cap(_config(8))
 
 
+def test_xdist_disabled_with_the_cap_set_does_not_crash(monkeypatch) -> None:
+    """The documented debug path (-p no:xdist) has no numprocesses option: the cap must no-op."""
+    monkeypatch.setenv(WORKERS_ENV, "2")
+    config = cast(pytest.Config, SimpleNamespace(option=SimpleNamespace(tx=[], dist="no")))
+    apply_worker_cap(config)
+
+
+def _spawns_battery(run: str) -> bool:
+    """Whether an action's command can reach the battery: pytest, pre-commit, or a commit's hooks."""
+    return any(word in run for word in ("pytest", "pre-commit", "git commit"))
+
+
 def _battery_actions(actions: dict[str, dict[str, object]]) -> list[str]:
-    """Actions whose command can reach the battery: pytest, pre-commit, or a commit's hooks."""
-    return sorted(
-        name
-        for name, action in actions.items()
-        if any(word in str(action.get("run", "")) for word in ("pytest", "pre-commit", "git commit"))
-    )
+    """Actions whose command can reach the battery, by name."""
+    return sorted(name for name, action in actions.items() if _spawns_battery(str(action.get("run", ""))))
 
 
 def test_local_lanes_arm_the_two_worker_cap() -> None:
@@ -129,3 +138,17 @@ def test_local_gate_actions_raise_the_wall_above_a_two_worker_battery() -> None:
     assert fanout, "no hardstand action runs gate_fanout: the census would be vacuous"
     missing = [name for name in fanout if "GATE_FANOUT_WALL_SECONDS" not in actions[name].get("env", [])]
     assert missing == [], f"actions that run gate_fanout with the default wall: {missing}"
+
+
+def test_action_timeouts_clear_a_contended_battery() -> None:
+    """A battery can wait its whole budget and then run: the action budget must cover both."""
+    document = tomllib.loads(read_file_text(REPO_ROOT / "hardstand.toml"))
+    wait = max(float(document["env"]["GATE_FANOUT_WALL_SECONDS"]), float(battery_door.DEFAULT_WAIT_SECONDS))
+    actions = {action["name"]: action for action in document["actions"]}
+    short = [
+        name
+        for name, action in actions.items()
+        if _spawns_battery(str(action["run"]))
+        and float(str(action["timeout"]).rstrip("s")) <= wait + _TWO_WORKER_BATTERY_SECONDS
+    ]
+    assert short == [], f"actions that can kill a battery after it waited: {short}"

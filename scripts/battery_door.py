@@ -18,8 +18,8 @@ from scripts import battery_lock
 from utils.paths import REPO_ROOT
 
 WAIT_ENV = "BATTERY_DOOR_WAIT_SECONDS"
-#: Seconds a door waits for the lock before refusing: above one contended
-#: battery (measured 351-366s idle) with headroom for the queue ahead of it.
+#: Seconds a door waits for a slot before refusing: above one contended battery
+#: (measured 576s at two workers) with headroom for the queue ahead of it.
 DEFAULT_WAIT_SECONDS = "900"
 EXIT_REFUSED = 2
 

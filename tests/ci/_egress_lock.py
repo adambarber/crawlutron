@@ -30,7 +30,7 @@ def stack_lock_path() -> Path:
 
 def refuse_held_stack(lock_path: Path) -> AssertionError:
     """The failure naming the peer that kept the stack lock, so a red run says who held it."""
-    holder = battery_lock.read_holder(lock_path)
+    holder = battery_lock.holder_pid(lock_path, 1)
     return AssertionError(
         f"another egress stack held {lock_path.name} for {STACK_LOCK_WAIT_SECONDS:.0f}s "
         f"(holder_pid={holder if holder is not None else 'none'}); the topology rows share one "

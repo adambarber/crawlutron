@@ -83,14 +83,24 @@ def slot_paths(path: Path, slots: int) -> tuple[Path, ...]:
     return tuple(path.with_name(f"{path.name}.{slot}") for slot in range(slots))
 
 
-def read_holders(path: Path) -> list[int]:
-    """Every pid the battery's slots record: a stale record is not a holder."""
-    return [pid for pid in (read_holder(slot) for slot in slot_paths(path, BATTERY_SLOTS)) if pid is not None]
+def read_holders(path: Path, slots: int = BATTERY_SLOTS) -> list[int]:
+    """Every pid a live holder records across ``slots``; a stale record is skipped."""
+    recorded = (read_holder(slot) for slot in slot_paths(path, slots))
+    return [pid for pid in recorded if pid is not None and _alive(pid)]
 
 
-def holder_pid(path: Path) -> int | None:
-    """One holder to name in a refusal: the first slot that records a usable pid."""
-    return next(iter(read_holders(path)), None)
+def holder_pid(path: Path, slots: int = BATTERY_SLOTS) -> int | None:
+    """One live holder to name in a refusal: the first slot that records a live pid."""
+    return next(iter(read_holders(path, slots)), None)
+
+
+def _alive(pid: int) -> bool:
+    """True while a process named by ``pid`` exists; signal 0 probes and never sends."""
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
 
 
 def battery_spawn_planned(status_dir: Path, only: str | None, child_running: Callable[[Path], bool]) -> bool:

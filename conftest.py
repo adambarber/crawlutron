@@ -12,5 +12,5 @@ from tests._worker_cap import apply_worker_cap
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Cap xdist workers when CRAWLUTRON_PYTEST_WORKERS asks; a no-op otherwise."""
+    """Cap xdist workers when PYTEST_WORKER_CAP asks; a no-op otherwise."""
     apply_worker_cap(config)

@@ -188,6 +188,29 @@ def test_a_stale_holder_record_without_a_hold_is_reaped(tmp_path) -> None:
         os.close(fd)
 
 
+def test_a_dead_pid_is_not_a_holder_and_a_live_one_is(tmp_path) -> None:
+    """Kills the trust-the-pidfile mutant: a record left by a killed process names nobody."""
+    path = tmp_path / battery_lock.LOCK_NAME
+    slots = battery_lock.slot_paths(path, battery_lock.BATTERY_SLOTS)
+    #: Above every platform's pid ceiling (Linux 2^22, macOS 99998): certainly no process.
+    dead = 4_194_305
+    slots[0].write_text(str(dead), encoding="utf-8")
+    slots[1].write_text(str(os.getpid()), encoding="utf-8")
+    assert battery_lock.read_holders(path) == [os.getpid()]
+    assert battery_lock.holder_pid(path) == os.getpid()
+
+
+def test_holder_pid_reads_an_exclusive_admission_too(tmp_path) -> None:
+    """Kills the battery-slots-only mutant: a one-holder admission's record is the path itself."""
+    path = tmp_path / "egress-stack.lock"
+    holder = battery_lock.acquire_exclusive_lock(path, 0)
+    assert holder is not None
+    try:
+        assert battery_lock.holder_pid(path, 1) == os.getpid()
+    finally:
+        os.close(holder)
+
+
 def test_a_zero_budget_tries_once_and_refuses(tmp_path, monkeypatch) -> None:
     """Kills the sleep-then-refuse mutant: budget 0 means one attempt, no poll."""
     path = tmp_path / battery_lock.LOCK_NAME

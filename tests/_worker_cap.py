@@ -34,7 +34,7 @@ def apply_worker_cap(config: pytest.Config) -> None:
     workers = declared_workers()
     if workers is None:
         return
-    resolved = config.option.numprocesses
+    resolved = getattr(config.option, "numprocesses", None)
     if not isinstance(resolved, int):
         return
     capped = min(workers, resolved)
