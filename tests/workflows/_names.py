@@ -120,6 +120,8 @@ WorkflowStem = Annotated[_BOUNDED, AfterValidator(_kebab)]
 JobId = Annotated[_BOUNDED, AfterValidator(_kebab)]
 StepId = Annotated[_BOUNDED, AfterValidator(_kebab)]
 EnvName = Annotated[_BOUNDED, AfterValidator(_upper_snake)]
+# A secret is addressed exactly like an environment variable: UPPER_SNAKE.
+SecretName = EnvName
 _PROSE = StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
 _ONE_LINE = StringConstraints(strip_whitespace=True, min_length=1)
 ActionRef = Annotated[

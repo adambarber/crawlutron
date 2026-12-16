@@ -15,6 +15,12 @@ on:
   push:
     branches: [main]   # tag pushes enter through release.yml, never here
   workflow_call:
+    # Forwarded explicitly by each caller; the image job's Docker Hub login reads them.
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
   # Kept so the suite can be re-run on demand against a given ref without
   # opening a PR.
   workflow_dispatch:
@@ -895,5 +901,8 @@ jobs:
     uses: $/.github/workflows/packaging.yml
     with:
       image: ${{ needs.changes.outputs.image }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     permissions:
       contents: read

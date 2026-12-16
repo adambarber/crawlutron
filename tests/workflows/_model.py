@@ -30,6 +30,7 @@ from tests.workflows._names import (
     ExpressionText,
     InputValue,
     JobId,
+    SecretName,
     StepId,
     StepName,
     TimeoutMinutes,
@@ -150,6 +151,7 @@ class Job(BaseModel):
     if_: Expression | None = Field(default=None, alias="if")
     uses: ActionRef | None = None
     with_: Mapping[str, InputValue] = Field(default_factory=dict, alias="with")
+    secrets: Mapping[SecretName, InputValue] = Field(default_factory=dict)
     permissions: Mapping[PermissionScope, PermissionLevel] = Field(default_factory=dict)
     runs_on: Runner | None = Field(default=None, alias="runs-on")
     timeout_minutes: TimeoutMinutes | None = Field(default=None, alias="timeout-minutes")

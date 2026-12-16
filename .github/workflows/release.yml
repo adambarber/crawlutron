@@ -61,6 +61,9 @@ jobs:
     needs: [released]
     if: ${{ needs.released.outputs.selected != '[]' }}
     uses: $/.github/workflows/ci.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     permissions:
       contents: read
       pull-requests: read

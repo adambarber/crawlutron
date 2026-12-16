@@ -25,6 +25,29 @@ from tests._walk_primitives import workspace_package_dirs
 from tests.release._script_loader import load_script
 
 
+def _strings(value: object) -> list[str]:
+    """Every string nested anywhere in a workflow value, keys included."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [part for key, inner in value.items() for part in [str(key), *_strings(inner)]]
+    if isinstance(value, (list, tuple)):
+        return [part for inner in value for part in _strings(inner)]
+    return []
+
+
+def _job_steps(jobs: dict[str, object]) -> list[tuple[str, dict[str, object]]]:
+    """Every (job name, step) pair in a workflow document."""
+    pairs: list[tuple[str, dict[str, object]]] = []
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps", []):
+            if isinstance(step, dict):
+                pairs.append((name, step))
+    return pairs
+
+
 def _write_workspace_root(base: pathlib.Path) -> None:
     """The workspace root manifest: the member glob plus the root's own project table."""
     (base / "pyproject.toml").write_text(
@@ -302,7 +325,7 @@ def test_image_builds_supply_no_secret() -> None:
     for step in builds:
         with_ = step.get("with")
         assert isinstance(with_, dict)
-        assert "secrets" not in with_, "packaging.yml passes a secret into a build"
+        assert "secrets." not in " ".join(_strings(with_)), "packaging.yml passes a secret into a build"
         assert with_.get("file") == _relative_dockerfile(), (
             f"packaging.yml must build the app-owned Dockerfile, got {with_.get('file')!r}"
         )
@@ -343,7 +366,9 @@ def test_the_release_workflow_builds_through_the_script() -> None:
     ]
     assert image_steps, "release.yml must call scripts.release.image"
     for step in image_steps:
-        assert "secrets" not in step.get("with", {}), "release.yml passes a secret into a build"
+        assert "secrets." not in " ".join(_strings(step.get("with", {}))), (
+            "release.yml passes a secret into a build"
+        )
 
 
 def test_the_release_image_step_carries_the_docker_hub_credentials() -> None:
@@ -367,32 +392,61 @@ def test_the_release_image_step_carries_the_docker_hub_credentials() -> None:
 
 
 def test_packaging_authenticates_only_to_pull_and_never_pushes() -> None:
-    """packaging.yml logs in before setup-buildx to avoid anonymous pull limits, and never pushes."""
+    """packaging.yml logs in once, before setup-buildx, guarded against fork and Dependabot runs."""
     jobs = workflow_document("packaging.yml").get("jobs")
     assert isinstance(jobs, dict)
-    image_job = jobs.get("packaging-image")
-    assert isinstance(image_job, dict)
-    steps = [step for step in image_job.get("steps", []) if isinstance(step, dict)]
-    logins = [index for index, step in enumerate(steps) if "docker/login-action" in str(step.get("uses", ""))]
+    steps = _job_steps(jobs)
+    logins = [(name, step) for name, step in steps if "docker/login-action" in str(step.get("uses", ""))]
+    assert len(logins) == 1, f"packaging.yml must log in exactly once across every job, found {len(logins)}"
+    assert logins[0][0] == "packaging-image", "the only Docker Hub login belongs to the image job"
+    holders = [(name, step) for name, step in steps if "DOCKERHUB_" in " ".join(_strings(step))]
+    assert [step for _, step in holders] == [logins[0][1]], (
+        "no step but the login may name Docker Hub secrets"
+    )
+    image_steps = [step for step in jobs["packaging-image"].get("steps", []) if isinstance(step, dict)]
+    login = image_steps.index(logins[0][1])
     buildx = [
-        index for index, step in enumerate(steps) if "docker/setup-buildx-action" in str(step.get("uses", ""))
+        index
+        for index, step in enumerate(image_steps)
+        if "docker/setup-buildx-action" in str(step.get("uses", ""))
     ]
     builds = [
-        index for index, step in enumerate(steps) if "docker/build-push-action" in str(step.get("uses", ""))
+        index
+        for index, step in enumerate(image_steps)
+        if "docker/build-push-action" in str(step.get("uses", ""))
     ]
-    assert len(logins) == 1, f"packaging.yml must log in once, found {len(logins)}"
     assert buildx and builds, "packaging.yml must set up buildx and build the image"
-    assert logins[0] < buildx[0], "the Docker Hub login must precede setup-buildx, which pulls buildkit"
-    assert logins[0] < builds[0], "the Docker Hub login must precede the image build"
-    with_ = steps[logins[0]].get("with")
+    assert login < buildx[0], "the Docker Hub login must precede setup-buildx, which pulls buildkit"
+    assert login < builds[0], "the Docker Hub login must precede the image build"
+    with_ = logins[0][1].get("with")
     assert isinstance(with_, dict)
     assert with_.get("username") == "${{ secrets.DOCKERHUB_USERNAME }}"
     assert with_.get("password") == "${{ secrets.DOCKERHUB_TOKEN }}"
+    guard = str(logins[0][1].get("if", ""))
+    assert "github.event_name != 'pull_request'" in guard, "the login must skip fork pull requests"
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in guard
+    assert "dependabot[bot]" in guard, "Dependabot runs carry no secrets, so they must skip the login"
     for step in image_build_steps("packaging.yml"):
         with_ = step.get("with")
         assert isinstance(with_, dict)
         assert with_.get("push") is False, "packaging.yml must never push"
-        assert "secrets" not in with_, "packaging.yml must not pass a secret into a build"
+        assert "secrets." not in " ".join(_strings(with_)), (
+            "packaging.yml must not pass a secret into a build"
+        )
+
+
+@pytest.mark.parametrize(("workflow", "job"), [("ci.yml", "packaging"), ("release.yml", "ci")])
+def test_every_reusable_call_that_reaches_packaging_forwards_secrets(workflow: str, job: str) -> None:
+    """A reusable call drops secrets unless it passes them, so the login would fail on empty inputs."""
+    jobs = workflow_document(workflow).get("jobs")
+    assert isinstance(jobs, dict)
+    call = jobs.get(job)
+    assert isinstance(call, dict), f"{workflow} has no {job} job"
+    passed = call.get("secrets")
+    assert isinstance(passed, dict), f"{workflow}'s {job} call must forward secrets"
+    for name in ("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"):
+        expected = "${{ secrets." + name + " }}"
+        assert passed.get(name) == expected, f"{workflow}'s {job} call must forward {name}"
 
 
 def test_default_build_target_is_the_reload_free_runtime() -> None:

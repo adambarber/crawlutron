@@ -11,6 +11,11 @@ on:
         required: false
         default: "true"
         type: string
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -67,8 +72,9 @@ jobs:
         # setup-buildx pulls moby/buildkit from Docker Hub, which rate-limits
         # unauthenticated pulls from shared runner IPs. This authenticates the pull only;
         # the build step still receives no credentials and never pushes. Fork pull
-        # requests receive no secrets, so they skip the login rather than fail on empty inputs.
-        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        # requests and Dependabot runs receive no secrets, so they skip the login
+        # rather than fail on empty inputs.
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
