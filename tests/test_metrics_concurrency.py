@@ -43,6 +43,25 @@ def _scrub_rows(shared_db: Path) -> Generator[None]:
         store.close()
 
 
+@pytest.fixture
+def make_counters(shared_db: Path):
+    """Create a counters store on the shared db; close every one at teardown.
+
+    The GC finalizer alone races the per-test leak ledger, so the fixture that
+    opened each connection closes it before the ledger check runs.
+    """
+    created: list[CoordinationCounters] = []
+
+    def make(factory=CoordinationCounters, **kwargs):
+        store = factory(shared_db, **kwargs)
+        created.append(store)
+        return store
+
+    yield make
+    for store in created:
+        store.close()
+
+
 def _hammer(store, work) -> None:
     """Run ``work`` from ten threads released together, forcing preemption."""
     start = threading.Barrier(THREADS)
@@ -72,15 +91,15 @@ async def test_concurrent_local_increments_are_never_lost():
     await _assert_throttle_total(store)
 
 
-async def test_concurrent_shared_store_increments_are_never_lost(shared_db):
+async def test_concurrent_shared_store_increments_are_never_lost(make_counters):
     """The SQL upsert path stays exact under the same hammer."""
-    store = MetricsStore(counters=CoordinationCounters(shared_db))
+    store = MetricsStore(counters=make_counters())
     await _assert_throttle_total(store)
 
 
-async def test_concurrent_series_registration_never_crosses_the_cap(shared_db):
+async def test_concurrent_series_registration_never_crosses_the_cap(make_counters):
     """Callers registering past the cap while others race must fold, not overflow."""
-    counters = CoordinationCounters(shared_db)
+    counters = make_counters()
     store = MetricsStore(counters=counters)
     for existing in range(255):
         await store.observe_crawl(caller_id=f"seed-{existing}")
@@ -141,13 +160,13 @@ def _start_parked_flush(counters: _ParkedFlush) -> threading.Thread:
     return flusher
 
 
-def test_snapshot_never_observes_the_flush_neither_state(shared_db):
+def test_snapshot_never_observes_the_flush_neither_state(make_counters):
     """Kills the two-step flush mutant: swap, release ``_lock``, then commit.
     While a batch is in flight a snapshot sees it exactly once -- pending
     before the handoff, rows after it -- never in neither place.
     """
     gate = threading.Event()
-    counters = _ParkedFlush(shared_db, gate=gate)
+    counters = make_counters(_ParkedFlush, gate=gate)
     counters.add_pending("caller:bee", 1.0)
     assert counters.snapshot() == {"caller:bee": 1.0}
 
@@ -173,13 +192,13 @@ def test_snapshot_never_observes_the_flush_neither_state(shared_db):
     assert not flusher.is_alive() and not reader.is_alive()
 
 
-def test_reset_during_flush_ends_in_one_clean_state(shared_db):
+def test_reset_during_flush_ends_in_one_clean_state(make_counters):
     """reset() racing a flush must end in one clean state, never a resurrected
     batch: the handoff holds the write lock, so reset blocks until the commit.
     A reset that skips the lock finishes inside the window and resurrects it.
     """
     gate = threading.Event()
-    counters = _ParkedFlush(shared_db, gate=gate)
+    counters = make_counters(_ParkedFlush, gate=gate)
     counters.add_pending("caller:bee", 1.0)
     reset_finished = threading.Event()
 
@@ -200,22 +219,22 @@ def test_reset_during_flush_ends_in_one_clean_state(shared_db):
     assert counters.snapshot() == {}, "reset during a flush left a trace of the batch"
 
 
-def test_second_flush_of_an_empty_batch_is_a_no_op(shared_db):
+def test_second_flush_of_an_empty_batch_is_a_no_op(make_counters):
     """A second flush after the first commits nothing; pending is drained once."""
-    counters = _ParkedFlush(shared_db, gate=None)
+    counters = make_counters(_ParkedFlush, gate=None)
     counters.add_pending("bee", 2.0)
     counters.flush()
     counters.flush()
     assert counters.snapshot() == {"bee": 2.0}
 
 
-def test_series_cap_holds_under_forced_flush_window(shared_db):
+def test_series_cap_holds_under_forced_flush_window(make_counters):
     """Ten registrations race while every flush is parked mid-handoff: a
     snapshot that sees a batch in neither pending nor the rows lets each
     registration mint its own series past 257; the atomic handoff keeps the cap."""
     gate = threading.Event()
     gate.set()  # open while seeding: flushes commit normally
-    counters = _ParkedFlush(shared_db, gate=gate)
+    counters = make_counters(_ParkedFlush, gate=gate)
     store = MetricsStore(counters=counters)
     for existing in range(255):
         asyncio.run(store.observe_crawl(caller_id=f"seed-{existing}"))
@@ -252,28 +271,28 @@ class _RecordingSnapshot(CoordinationCounters):
         return super().snapshot()
 
 
-async def test_caller_series_source_read_runs_off_the_loop(shared_db):
+async def test_caller_series_source_read_runs_off_the_loop(make_counters):
     """The caller-series source read runs off the event loop.
 
     Red before step 2: snapshot() ran on the loop thread; green after it runs
     on a worker thread via asyncio.to_thread.
     """
     loop_ident = threading.get_ident()
-    counters = _RecordingSnapshot(shared_db)
+    counters = make_counters(_RecordingSnapshot)
     store = MetricsStore(counters=counters)
     await store.observe_crawl(caller_id="off-loop")
     assert counters.snapshot_idents, "store.snapshot was never called"
     assert all(ident != loop_ident for ident in counters.snapshot_idents)
 
 
-async def test_bind_holds_write_lock_across_carryover(shared_db) -> None:
+async def test_bind_holds_write_lock_across_carryover(make_counters) -> None:
     """An increment parked mid-RMW while bind carries over ``_local`` is
     flushed with the carryover: bind holds the write lock, so nothing is
     stranded; unfixed, bind clears ``_local`` mid-RMW and reads 1.0 instead of 2.0."""
     KEY = "extraction_doc_pool_unavailable_total"
     store = MetricsStore()  # no store bound yet
     store.record_doc_pool_unavailable()  # _local[KEY] = 1.0
-    counters = CoordinationCounters(shared_db)
+    counters = make_counters()
 
     parked = threading.Event()
     released = threading.Event()
@@ -291,11 +310,11 @@ async def test_bind_holds_write_lock_across_carryover(shared_db) -> None:
     )
 
 
-async def test_repeat_caller_reads_store_once(shared_db) -> None:
+async def test_repeat_caller_reads_store_once(make_counters) -> None:
     """Repeat observations of one caller read the shared table once, not per
     call: the admitted-series cache answers for known callers. A new caller
     still consults the store and folds at the cap."""
-    counters = _RecordingSnapshot(shared_db)
+    counters = make_counters(_RecordingSnapshot)
     store = MetricsStore(counters=counters)
     for _ in range(3):
         await store.observe_crawl(caller_id="repeat")
@@ -308,10 +327,10 @@ async def test_repeat_caller_reads_store_once(shared_db) -> None:
     assert len(counters.snapshot_idents) > 1  # new callers still consult the store
 
 
-async def test_caller_cache_is_cleared_on_reset(shared_db) -> None:
+async def test_caller_cache_is_cleared_on_reset(make_counters) -> None:
     """The admitted-series cache is cleared on reset, so a reset caller
     re-consults the shared table."""
-    counters = _RecordingSnapshot(shared_db)
+    counters = make_counters(_RecordingSnapshot)
     store = MetricsStore(counters=counters)
     await store.observe_crawl(caller_id="repeat")
     assert len(counters.snapshot_idents) == 1
@@ -322,23 +341,23 @@ async def test_caller_cache_is_cleared_on_reset(shared_db) -> None:
     assert len(counters.snapshot_idents) == 2
 
 
-async def test_caller_cache_is_cleared_on_bind(shared_db) -> None:
+async def test_caller_cache_is_cleared_on_bind(make_counters) -> None:
     """The admitted-series cache is cleared on bind: carryover flushes into the
     rebound store and a repeat caller re-consults it."""
     store = MetricsStore()  # no store bound yet
     await store.observe_crawl(caller_id="repeat")  # _local holds caller:repeat = 1
-    bound = _RecordingSnapshot(shared_db)
+    bound = make_counters(_RecordingSnapshot)
     await store.bind_counters(bound)  # carryover flushes _local into bound
     await store.observe_crawl(caller_id="repeat")  # cache cleared: re-consults bound
     assert len(bound.snapshot_idents) == 1  # exactly one re-consultation
     assert (await store.snapshot()).caller_counts == {"repeat": 2.0}  # carryover + new
 
 
-async def test_admitted_series_count_stays_at_cap(shared_db) -> None:
+async def test_admitted_series_count_stays_at_cap(make_counters) -> None:
     """A caller-id flood cannot grow the admitted-series dict past the cap:
     folded callers are not cached, so the cache stops at the cap while the
     overflow series keeps bare == sum(labels) exact."""
-    counters = CoordinationCounters(shared_db)
+    counters = make_counters()
     store = MetricsStore(counters=counters)
     for i in range(400):
         await store.observe_crawl(caller_id=f"flood-{i}")
