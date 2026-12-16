@@ -1,5 +1,5 @@
 {
-  "count": 874,
+  "count": 859,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -409,17 +409,6 @@
     "tests/release/test_image_multiarch.py | tests/release/test_image_multiarch.py | 656f8b008bd1be03": 1,
     "tests/release/test_image_multiarch.py | tests/release/test_image_multiarch.py | 9f949b7bca3be10f": 2,
     "tests/release/test_image_readme.py | tests/release/test_image_readme.py | 8242efee389e082b": 1,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | 031b9b0861dab0a1": 1,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | 329d18bcf031c8a5": 1,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | 3ca6938424de9438": 3,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | 739fe5010419f18e": 1,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | 90068b14c8a8a3b1": 2,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | 90c241b32fcd16c7": 2,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | 922f072d0f89e656": 1,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | 9516406e2d84c275": 1,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | a8d6f19909ee3928": 1,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | b365288ffd15ae36": 1,
-    "tests/release/test_install_graph_wait.py | tests/release/test_install_graph_wait.py | dd1ed9a5e3a6a4de": 1,
     "tests/release/test_publication_predicate.py | tests/release/test_publication_predicate.py | 0ba9f7eafd88cfee": 1,
     "tests/release/test_release_artifacts.py | tests/release/test_release_artifacts.py | 5929fbda8e4c2cbd": 1,
     "tests/release/test_release_artifacts.py | tests/release/test_release_artifacts.py | d378c777b041b553": 1,
@@ -752,8 +741,13 @@
     "tests/transport/test_walk_deadline.py | tests/transport/test_walk_deadline.py | b0f55465a306fd9c": 1,
     "tests/transport/test_walk_deadline.py | tests/transport/test_walk_deadline.py | dbc6c2bfc9779d04": 1,
     "tests/transport/test_walk_deadline.py | tests/transport/test_walk_deadline.py | e21a7001f87e1c10": 1,
+    "tests/workflows/_ci_coverage_rules.py | tests/workflows/_ci_coverage_rules.py | 73c837f1962e92b7": 5,
     "tests/workflows/_ci_coverage_rules.py | tests/workflows/_ci_coverage_rules.py | 857b92648e0b892c": 1,
+    "tests/workflows/_ci_rules.py | tests/workflows/_ci_rules.py | 35b14685412ef1de": 1,
+    "tests/workflows/_ci_rules.py | tests/workflows/_ci_rules.py | 36ac0054dc5debe5": 1,
     "tests/workflows/_ci_rules.py | tests/workflows/_ci_rules.py | d94169663552d4f5": 1,
+    "tests/workflows/_codeql_rules.py | tests/workflows/_codeql_rules.py | ae3735cba5a89a54": 1,
+    "tests/workflows/_codeql_rules.py | tests/workflows/_codeql_rules.py | e5800c3ef4726e5b": 4,
     "tests/workflows/_facts.py | tests/workflows/_facts.py | 1e982e7a6d04968b": 1,
     "tests/workflows/_facts.py | tests/workflows/_policy.py | b452802a8960db4b": 1,
     "tests/workflows/_model.py | tests/workflows/_model.py | 11ae9882695a4b92": 2,
@@ -787,11 +781,6 @@
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | 2359b0a33318d9f8": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | db7a414dc02a9e1d": 3,
-    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | e2cba089b0e61f6f": 1,
-    "tests/workflows/_ci_coverage_rules.py | tests/workflows/_ci_coverage_rules.py | 73c837f1962e92b7": 5,
-    "tests/workflows/_ci_rules.py | tests/workflows/_ci_rules.py | 35b14685412ef1de": 1,
-    "tests/workflows/_ci_rules.py | tests/workflows/_ci_rules.py | 36ac0054dc5debe5": 1,
-    "tests/workflows/_codeql_rules.py | tests/workflows/_codeql_rules.py | ae3735cba5a89a54": 1,
-    "tests/workflows/_codeql_rules.py | tests/workflows/_codeql_rules.py | e5800c3ef4726e5b": 4
+    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | e2cba089b0e61f6f": 1
   }
 }

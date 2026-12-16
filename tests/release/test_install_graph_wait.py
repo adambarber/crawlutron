@@ -11,6 +11,59 @@ from tests.release._install_graph_doubles import NOT_FOUND, result_of, sequenced
 from tests.release._script_loader import load_script
 
 
+def _wait_results(module, *tail):
+    """The install-attempt window of not-found reports followed by the probe results."""
+    return [result_of(1, NOT_FOUND)] * module.INSTALL_ATTEMPTS + list(tail)
+
+
+def _scripted(module, monkeypatch, *results):
+    """Wire the scripted _run double for one module and return its recorded commands."""
+    run, commands = sequenced_run(*results)
+    monkeypatch.setattr(module, "_run", run)
+    return commands
+
+
+def _install(module, *, pip: str = "pip", package: str = "crawlutron") -> None:
+    """Run the retry door with the common member coordinates."""
+    module._install_with_retry(pip, package, "0.6.2")
+
+
+def _refusal_code(module, *, package: str = "crawlutron") -> int:
+    """Run the retry door expecting a refusal and return its exit code."""
+    with pytest.raises(SystemExit) as exit_code:
+        _install(module, package=package)
+    code = exit_code.value.code
+    assert isinstance(code, int)
+    return code
+
+
+def _probes(commands: list[list[str]]) -> list[list[str]]:
+    """The pip-download probe commands the run recorded."""
+    return [command for command in commands if command[:2] == ["pip", "download"]]
+
+
+_THREE_PROBE_TAIL = (
+    result_of(1, NOT_FOUND),
+    result_of(1, NOT_FOUND),
+    result_of(0),
+    result_of(0),
+)
+
+
+def _three_probe_commands(module, monkeypatch):
+    """A wait that exhausts its window and succeeds on its third probe."""
+    commands = _scripted(module, monkeypatch, *_wait_results(module, *_THREE_PROBE_TAIL))
+    _install(module)
+    return commands
+
+
+def _assert_three_probes(capsys, commands: list[list[str]]) -> None:
+    """Three probes were recorded and the success log names the real count."""
+    probes = _probes(commands)
+    assert len(probes) == 3
+    assert "after 3 probe(s)" in capsys.readouterr().out
+
+
 class TestPropagationWait:
     """The install probe distinguishes index propagation from a genuinely broken artifact."""
 
@@ -20,10 +73,9 @@ class TestPropagationWait:
         Mutant killed: a door that exits on the first not-found failure instead of retrying.
         """
         module = load_script("install_graph")
-        run, commands = sequenced_run(result_of(1, NOT_FOUND), result_of(0))
-        monkeypatch.setattr(module, "_run", run)
+        commands = _scripted(module, monkeypatch, result_of(1, NOT_FOUND), result_of(0))
 
-        module._install_with_retry("pip", "clean-venv", "0.6.2")
+        _install(module, package="clean-venv")
 
         installs = [command for command in commands if "install" in command]
         assert len(installs) == 2
@@ -38,10 +90,9 @@ class TestPropagationWait:
         report, enters the failure branch and exits 3 on an already-published index.
         """
         module = load_script("install_graph")
-        run, commands = sequenced_run(result_of(0))
-        monkeypatch.setattr(module, "_run", run)
+        commands = _scripted(module, monkeypatch, result_of(0))
 
-        module._install_with_retry("pip", "crawlutron", "0.6.2")
+        _install(module)
 
         assert [command[:2] for command in commands] == [["pip", "install"]]
 
@@ -53,11 +104,9 @@ class TestPropagationWait:
         """
         module = load_script("install_graph")
         venv_pip = "/probe/bin/pip"
-        window_fail = result_of(1, NOT_FOUND)
-        run, commands = sequenced_run(*([window_fail] * module.INSTALL_ATTEMPTS), result_of(0), result_of(0))
-        monkeypatch.setattr(module, "_run", run)
+        commands = _scripted(module, monkeypatch, *_wait_results(module, result_of(0), result_of(0)))
 
-        module._install_with_retry(venv_pip, "crawlutron", "0.6.2")
+        _install(module, pip=venv_pip)
 
         assert commands
         assert {command[0] for command in commands} == {venv_pip, "sleep"}
@@ -70,13 +119,9 @@ class TestPropagationWait:
         Mutant killed: a door that waits out every failure, masking a broken artifact as slow propagation.
         """
         module = load_script("install_graph")
-        run, commands = sequenced_run(result_of(1, "error: connection reset by peer"))
-        monkeypatch.setattr(module, "_run", run)
+        commands = _scripted(module, monkeypatch, result_of(1, "error: connection reset by peer"))
 
-        with pytest.raises(SystemExit) as exit_code:
-            module._install_with_retry("pip", "crawlutron", "0.6.2")
-
-        assert exit_code.value.code == 3
+        assert _refusal_code(module) == 3
         assert not any(command[:2] == ["pip", "download"] for command in commands)
         installs = [command for command in commands if "install" in command]
         assert len(installs) == module.INSTALL_ATTEMPTS
@@ -90,13 +135,11 @@ class TestPropagationWait:
         Mutant killed: a door that reports never-resolved without probing the named dependency.
         """
         module = load_script("install_graph")
-        window_fail = result_of(1, NOT_FOUND)
-        run, commands = sequenced_run(*([window_fail] * module.INSTALL_ATTEMPTS), result_of(0), result_of(0))
-        monkeypatch.setattr(module, "_run", run)
+        commands = _scripted(module, monkeypatch, *_wait_results(module, result_of(0), result_of(0)))
 
-        module._install_with_retry("pip", "crawlutron", "0.6.2")
+        _install(module)
 
-        probes = [command for command in commands if command[:2] == ["pip", "download"]]
+        probes = _probes(commands)
         assert probes and NOT_FOUND.split("for ")[1] in probes[0]
         installs = [command for command in commands if "install" in command]
         assert len(installs) == module.INSTALL_ATTEMPTS + 1
@@ -110,18 +153,14 @@ class TestPropagationWait:
         Mutant killed: a door that reports exhaustion without naming which spec never appeared.
         """
         module = load_script("install_graph")
-        run, commands = sequenced_run(result_of(1, NOT_FOUND), result_of(1, NOT_FOUND))
-        monkeypatch.setattr(module, "_run", run)
+        commands = _scripted(module, monkeypatch, result_of(1, NOT_FOUND), result_of(1, NOT_FOUND))
 
-        with pytest.raises(SystemExit) as exit_code:
-            module._install_with_retry("pip", "crawlutron", "0.6.2")
-
-        assert exit_code.value.code == 3
+        assert _refusal_code(module) == 3
         err = capsys.readouterr().err
         assert "crawlutron-mcp-sdk>=0.7.0" in err
         assert "propagation" in err
         assert "timed out" not in err
-        probes = [command for command in commands if command[:2] == ["pip", "download"]]
+        probes = _probes(commands)
         assert len(probes) == module.DEP_WAIT_PROBES
 
     def test_a_member_that_appears_then_still_fails_reds_as_broken(
@@ -133,15 +172,10 @@ class TestPropagationWait:
         without re-reading the report it just failed with.
         """
         module = load_script("install_graph")
-        window_fail = result_of(1, NOT_FOUND)
         broken = result_of(1, "error: [SSL: CERTIFICATE_VERIFY_FAILED]")
-        run, _ = sequenced_run(*([window_fail] * module.INSTALL_ATTEMPTS), result_of(0), broken)
-        monkeypatch.setattr(module, "_run", run)
+        _scripted(module, monkeypatch, *_wait_results(module, result_of(0), broken))
 
-        with pytest.raises(SystemExit) as exit_code:
-            module._install_with_retry("pip", "crawlutron", "0.6.2")
-
-        assert exit_code.value.code == 3
+        assert _refusal_code(module) == 3
         err = capsys.readouterr().err
         assert "still failed" in err and "not a propagation delay" in err
         assert "never offered" not in err
@@ -154,21 +188,8 @@ class TestPropagationWait:
         Mutant killed: printing a fixed probe count instead of the loop's attempt index.
         """
         module = load_script("install_graph")
-        window_fail = result_of(1, NOT_FOUND)
-        run, commands = sequenced_run(
-            *([window_fail] * module.INSTALL_ATTEMPTS),
-            window_fail,
-            window_fail,
-            result_of(0),
-            result_of(0),
-        )
-        monkeypatch.setattr(module, "_run", run)
-
-        module._install_with_retry("pip", "crawlutron", "0.6.2")
-
-        probes = [command for command in commands if command[:2] == ["pip", "download"]]
-        assert len(probes) == 3
-        assert "after 3 probe(s)" in capsys.readouterr().out
+        commands = _three_probe_commands(module, monkeypatch)
+        _assert_three_probes(capsys, commands)
 
     def test_the_wait_sleeps_its_declared_probe_interval(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The band row pins the constant; this row pins the argv that spends it.
@@ -177,13 +198,7 @@ class TestPropagationWait:
         while recovery collapses, because only the argv decides the real wait.
         """
         module = load_script("install_graph")
-        window_fail = result_of(1, NOT_FOUND)
-        run, commands = sequenced_run(
-            *([window_fail] * module.INSTALL_ATTEMPTS), window_fail, window_fail, result_of(0), result_of(0)
-        )
-        monkeypatch.setattr(module, "_run", run)
-
-        module._install_with_retry("pip", "crawlutron", "0.6.2")
+        commands = _three_probe_commands(module, monkeypatch)
 
         sleeps = [command[1] for command in commands if command[0] == "sleep"]
         assert set(sleeps) == {str(module.ATTEMPT_SLEEP_SECONDS), str(module.DEP_WAIT_SLEEP_SECONDS)}
@@ -197,24 +212,15 @@ class TestPropagationWait:
         Mutant killed: a door that treats a broken listed artifact as a propagation delay.
         """
         module = load_script("install_graph")
-        window_fail = result_of(1, NOT_FOUND)
         broken = result_of(1, "THESE PACKAGES DO NOT MATCH THE HASHES")
-        run, commands = sequenced_run(
-            *([window_fail] * module.INSTALL_ATTEMPTS),
-            broken,
-            broken,
-        )
-        monkeypatch.setattr(module, "_run", run)
+        commands = _scripted(module, monkeypatch, *_wait_results(module, broken, broken))
 
-        with pytest.raises(SystemExit) as exit_code:
-            module._install_with_retry("pip", "clean-venv", "0.6.2")
-
-        assert exit_code.value.code == 3
+        assert _refusal_code(module, package="clean-venv") == 3
         err = capsys.readouterr().err
         assert "not a propagation delay" in err
         assert "crawlutron-mcp-sdk>=0.7.0" in err
         assert "the index listed" not in err, "the report names no listing, so the message must not claim one"
-        probes = [command for command in commands if command[:2] == ["pip", "download"]]
+        probes = _probes(commands)
         assert len(probes) == 2
 
     def test_a_transient_probe_failure_keeps_waiting(
@@ -225,21 +231,21 @@ class TestPropagationWait:
         Mutant killed: classifying any non-not-found probe report as broken on its first sight.
         """
         module = load_script("install_graph")
-        window_fail = result_of(1, NOT_FOUND)
-        run, commands = sequenced_run(
-            *([window_fail] * module.INSTALL_ATTEMPTS),
-            result_of(1, "error: connection reset by peer"),
-            window_fail,
-            result_of(0),
-            result_of(0),
+        commands = _scripted(
+            module,
+            monkeypatch,
+            *_wait_results(
+                module,
+                result_of(1, "error: connection reset by peer"),
+                result_of(1, NOT_FOUND),
+                result_of(0),
+                result_of(0),
+            ),
         )
-        monkeypatch.setattr(module, "_run", run)
 
-        module._install_with_retry("pip", "crawlutron", "0.6.2")
+        _install(module)
 
-        probes = [command for command in commands if command[:2] == ["pip", "download"]]
-        assert len(probes) == 3
-        assert "after 3 probe(s)" in capsys.readouterr().out
+        _assert_three_probes(capsys, commands)
 
     def test_the_probe_cleans_up_its_scratch_downloads(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
@@ -305,13 +311,7 @@ class TestWaitOrder:
         ``continue`` bypasses it and every retry re-asks the index immediately.
         """
         module = load_script("install_graph")
-        window_fail = result_of(1, NOT_FOUND)
-        run, commands = sequenced_run(
-            *([window_fail] * module.INSTALL_ATTEMPTS), window_fail, window_fail, result_of(0), result_of(0)
-        )
-        monkeypatch.setattr(module, "_run", run)
-
-        module._install_with_retry("pip", "crawlutron", "0.6.2")
+        commands = _three_probe_commands(module, monkeypatch)
 
         probes = [index for index, command in enumerate(commands) if command[:2] == ["pip", "download"]]
         order = [
