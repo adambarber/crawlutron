@@ -34,6 +34,7 @@ DOOR_CALL_MESSAGE = "lifecycle door cancel call site"
 # The liveness probes here cancel the same doors' retire paths directly.
 DOOR_TEST_FILES = frozenset(
     {
+        "tests/admission/_task_scope_harness.py",
         "tests/admission/test_task_scope.py",
         "tests/admission/test_task_scope_idempotent_release.py",
         "tests/admission/test_task_scope_exit_bound.py",
