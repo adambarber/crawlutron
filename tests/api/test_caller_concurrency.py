@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
+from crawlutron.service.caller_concurrency import CallerConcurrencyTracker, CoordinationHandle
 
 
 def _tracker_with_lock(caller: str = "test-caller"):
@@ -83,16 +83,18 @@ class TestCallerConcurrencyTrackerOffLoop:
         assert await tracker.sync_in_flight("key-a") == 1
 
 
+async def _reserved_tracker(tmp_path):
+    tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+    await tracker.reserve("key-a", max_concurrency=10)
+    return tracker, CoordinationHandle.arelease
+
+
 class TestCallerConcurrencyTrackerStrand:
     """A durable reservation is never forgotten before its row is released (#1964)."""
 
     async def test_a_failed_durable_release_keeps_the_slot_for_a_retry(self, tmp_path, monkeypatch):
         """A store failure must not lose the slot id: the retry releases the row."""
-        from crawlutron.service.caller_concurrency import CoordinationHandle
-
-        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
-        await tracker.reserve("key-a", max_concurrency=10)
-        real = CoordinationHandle.arelease
+        tracker, real = await _reserved_tracker(tmp_path)
         attempts = {"count": 0}
 
         async def flaky(self, caller_id, slot_id):
@@ -109,11 +111,7 @@ class TestCallerConcurrencyTrackerStrand:
 
     async def test_a_cancelled_durable_release_keeps_the_slot_for_a_retry(self, tmp_path, monkeypatch):
         """Cancellation mid-release must not strand the durable row."""
-        from crawlutron.service.caller_concurrency import CoordinationHandle
-
-        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
-        await tracker.reserve("key-a", max_concurrency=10)
-        real = CoordinationHandle.arelease
+        tracker, real = await _reserved_tracker(tmp_path)
         gate = asyncio.Event()
 
         async def blocked(self, caller_id, slot_id):
@@ -143,7 +141,8 @@ class TestCallerConcurrencyTrackerSharedEntry:
 
     async def test_concurrent_releases_of_one_caller_never_double_delete(self, tmp_path):
         """Kills the unconditional ``del``: the second resumer deletes a gone entry."""
-        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
+        tracker, _real = await _reserved_tracker(tmp_path)
+        tracker.reset()
         await tracker.reserve("", max_concurrency=10)
         await tracker.reserve("", max_concurrency=10)
         outcomes = await asyncio.gather(tracker.release(""), tracker.release(""), return_exceptions=True)
@@ -152,11 +151,7 @@ class TestCallerConcurrencyTrackerSharedEntry:
 
     async def test_a_release_never_deletes_an_entry_a_new_admit_recreated(self, tmp_path, monkeypatch):
         """Kills deleting by key: the release's list is no longer the caller entry."""
-        from crawlutron.service.caller_concurrency import CoordinationHandle
-
-        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
-        await tracker.reserve("key-a", max_concurrency=10)
-        real = CoordinationHandle.arelease
+        tracker, real = await _reserved_tracker(tmp_path)
 
         async def reset_then_admit(self, caller_id, slot_id):
             tracker.reset()
@@ -170,11 +165,7 @@ class TestCallerConcurrencyTrackerSharedEntry:
 
     async def test_a_release_resuming_after_reset_is_a_named_no_op(self, tmp_path, monkeypatch):
         """Kills the cross-reset crash: reset owns the entry, release owns its slot."""
-        from crawlutron.service.caller_concurrency import CoordinationHandle
-
-        tracker = CallerConcurrencyTracker(coordination_db_path=str(tmp_path / "coord.db"))
-        await tracker.reserve("key-a", max_concurrency=10)
-        real = CoordinationHandle.arelease
+        tracker, real = await _reserved_tracker(tmp_path)
 
         async def resetting(self, caller_id, slot_id):
             tracker.reset()

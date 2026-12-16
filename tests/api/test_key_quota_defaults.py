@@ -30,28 +30,32 @@ async def _issue(client, body: dict[str, JsonValue]) -> _IssuedKey:
     return response.json()
 
 
+async def _assert_stored_max_pages(keys, issued: _IssuedKey, expected: int) -> None:
+    record = await keys.aget_for_id(issued["key_id"])
+    assert record is not None
+    assert record.max_pages == expected
+
+
+async def _assert_crawl_default_limit(client, store, issued: _IssuedKey, expected: int) -> None:
+    response = await post_crawl(client, max_pages=None, key=issued["secret"])
+    stored = await _stored_request(store, response)
+    assert stored.policy.limits.max_pages == expected
+
+
 async def test_a_key_issued_without_max_pages_stores_the_default(tmp_path):
     async with quota_client(tmp_path) as (client, store, _results, keys):
         issued = await _issue(client, {"label": "agent-default"})
         assert issued["max_pages"] == 100, "the public default is 100; pin the literal, not the constant"
-        record = await keys.aget_for_id(issued["key_id"])
-        assert record is not None
-        assert record.max_pages == DEFAULT_MAX_PAGES
-        response = await post_crawl(client, max_pages=None, key=issued["secret"])
-        stored = await _stored_request(store, response)
-        assert stored.policy.limits.max_pages == DEFAULT_MAX_PAGES
+        await _assert_stored_max_pages(keys, issued, DEFAULT_MAX_PAGES)
+        await _assert_crawl_default_limit(client, store, issued, DEFAULT_MAX_PAGES)
 
 
 async def test_a_key_issued_with_an_explicit_zero_is_unbounded_at_the_door(tmp_path):
     async with quota_client(tmp_path) as (client, store, _results, keys):
         issued = await _issue(client, {"label": "agent-unbounded", "max_pages": 0})
         assert issued["max_pages"] == 0
-        record = await keys.aget_for_id(issued["key_id"])
-        assert record is not None
-        assert record.max_pages == 0
-        response = await post_crawl(client, max_pages=None, key=issued["secret"])
-        stored = await _stored_request(store, response)
-        assert stored.policy.limits.max_pages == 0
+        await _assert_stored_max_pages(keys, issued, 0)
+        await _assert_crawl_default_limit(client, store, issued, 0)
 
 
 async def test_a_key_issued_with_an_explicit_zero_admits_a_one_page_request(tmp_path):
@@ -92,9 +96,5 @@ async def test_a_key_issued_with_a_page_bound_keeps_it(tmp_path):
     async with quota_client(tmp_path) as (client, store, _results, keys):
         issued = await _issue(client, {"label": "agent-five", "max_pages": 5})
         assert issued["max_pages"] == 5
-        record = await keys.aget_for_id(issued["key_id"])
-        assert record is not None
-        assert record.max_pages == 5
-        response = await post_crawl(client, max_pages=None, key=issued["secret"])
-        stored = await _stored_request(store, response)
-        assert stored.policy.limits.max_pages == 5
+        await _assert_stored_max_pages(keys, issued, 5)
+        await _assert_crawl_default_limit(client, store, issued, 5)

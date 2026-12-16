@@ -1,5 +1,5 @@
 {
-  "count": 594,
+  "count": 588,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -110,8 +110,6 @@
     "tests/api/test_caller_auth.py | tests/api/test_caller_auth.py | 22679362ab705173": 1,
     "tests/api/test_caller_auth.py | tests/api/test_caller_auth.py | 3172ec4e928b3ad0": 1,
     "tests/api/test_caller_auth.py | tests/api/test_caller_auth.py | 9ba4b0a83c2ea9a3": 1,
-    "tests/api/test_caller_concurrency.py | tests/api/test_caller_concurrency.py | 9763823fe8159c1a": 1,
-    "tests/api/test_caller_concurrency.py | tests/api/test_caller_concurrency.py | 9fba2264f895d416": 3,
     "tests/api/test_cookie_offload.py | tests/transport/test_fetch_edges.py | b9705d453689d08b": 1,
     "tests/api/test_crawl.py | tests/mcp/test_mcp_crawl_delivery_refusal.py | 5135d9e3fc5b5f62": 1,
     "tests/api/test_domain_error_rebase.py | tests/api/test_domain_error_rebase.py | 9678e1d2accf4405": 1,
@@ -121,7 +119,6 @@
     "tests/api/test_job_control.py | tests/service/test_resume_wedge_liveness.py | 718dcef9fd6ef134": 1,
     "tests/api/test_job_requeue.py | tests/api/test_job_requeue.py | c3c654a1d5ea2f4a": 1,
     "tests/api/test_job_requeue.py | tests/service/test_resume_wedge_liveness.py | af29b50c7e1bec0c": 1,
-    "tests/api/test_key_quota_defaults.py | tests/api/test_key_quota_defaults.py | cbed24b923183f88": 2,
     "tests/api/test_key_quota_defaults.py | tests/api/test_key_quota_defaults.py | fd00c7d59a9d5f3e": 2,
     "tests/api/test_lifespan_unwind.py | tests/api/test_lifespan_unwind.py | 119be59468233c53": 1,
     "tests/api/test_openapi_auth_responses.py | tests/api/test_openapi_auth_responses.py | cad95a966e64b06b": 1,
