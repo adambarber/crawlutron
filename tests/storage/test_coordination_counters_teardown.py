@@ -19,32 +19,8 @@ import pytest
 from crawlutron.runtime import metrics as runtime_metrics
 from crawlutron.storage.coordination_counters import CoordinationCounters
 from crawlutron.storage.safe_db import StoreClosed
+from tests._metrics_rebind_harness import ArmedCounterStore, CountingCounterStore
 from tests.invariants.test_no_leaked_store_connections import live_ledgered_sites
-
-
-class _RaisingCounters(CoordinationCounters):
-    """A store whose next batch commit raises, to pin the retryable-flush arm."""
-
-    def __init__(self, path: str | Path) -> None:
-        super().__init__(path)
-        self.armed = True
-
-    def add_many(self, deltas) -> None:
-        if self.armed:
-            raise sqlite3.OperationalError("database is locked")
-        super().add_many(deltas)
-
-
-class _BatchRecorder(CoordinationCounters):
-    """Counts batch commits so "wrote nothing" is observable, not inferred."""
-
-    def __init__(self, path: str | Path) -> None:
-        super().__init__(path)
-        self.batches = 0
-
-    def add_many(self, deltas) -> None:
-        self.batches += 1
-        super().add_many(deltas)
 
 
 def _bound(store: runtime_metrics.MetricsStore) -> CoordinationCounters | None:
@@ -91,7 +67,7 @@ def test_a_raising_flush_propagates_and_still_closes_the_connection(tmp_path: Pa
     connection: the explicit door and the GC door carry one teardown contract.
     """
     db = tmp_path / "raising.db"
-    counters = _RaisingCounters(db)
+    counters = ArmedCounterStore(db)
     counters.add_pending("requests_total", 3.0)
 
     with pytest.raises(sqlite3.OperationalError, match="database is locked"):
@@ -119,7 +95,7 @@ def test_a_second_close_is_a_no_op(tmp_path: Path) -> None:
 def test_a_quiet_flush_and_close_commit_nothing(tmp_path: Path) -> None:
     """An empty buffer opens no transaction: a quiet close writes no row."""
     db = tmp_path / "quiet.db"
-    counters = _BatchRecorder(db)
+    counters = CountingCounterStore(db)
     try:
         counters.flush()
         assert counters.batches == 0, "an empty buffer must not commit"
@@ -154,7 +130,7 @@ async def test_unbind_detaches_even_when_the_flush_fails(tmp_path: Path) -> None
     db = tmp_path / "unbind_failing.db"
     store = runtime_metrics.get_metrics()
     previous = store.counters
-    counters = _RaisingCounters(db)
+    counters = ArmedCounterStore(db)
     counters.add_pending("requests_total", 3.0)
     reopened = CoordinationCounters(db)
     try:

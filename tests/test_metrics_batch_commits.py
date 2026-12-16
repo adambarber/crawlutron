@@ -13,20 +13,9 @@ from crawlutron.runtime import metrics as runtime_metrics
 from crawlutron.storage import coordination_counters
 from crawlutron.vocabulary import strategies
 from tests import _result_builders
+from tests._metrics_rebind_harness import CountingCounterStore
 
 _STRATEGY = strategies.HTTP_DECLARED_CRAWLER
-
-
-class _CountingCounters(coordination_counters.CoordinationCounters):
-    """A shared store that counts how many batched transactions it committed."""
-
-    def __init__(self, path: str) -> None:
-        super().__init__(path)
-        self.batches = 0
-
-    def add_many(self, deltas) -> None:
-        self.batches += 1
-        super().add_many(deltas)
 
 
 def _meter(
@@ -51,7 +40,7 @@ def _rendered(count: int) -> list[EngineCrawlResult]:
 
 async def test_commits_per_crawl_is_bounded_not_linear(tmp_path) -> None:
     """A 50-result ``observe_crawl`` must commit once, not ~156 times."""
-    counters = _CountingCounters(str(tmp_path / "commits.db"))
+    counters = CountingCounterStore(str(tmp_path / "commits.db"))
     store = runtime_metrics.MetricsStore(counters=counters)
     try:
         await store.observe_crawl(

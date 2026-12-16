@@ -15,6 +15,7 @@ from crawlutron.runtime import metrics as runtime_metrics
 from crawlutron.runtime.metrics import MetricsStore
 from crawlutron.storage.coordination_counters import CoordinationCounters
 from tests._clocks import await_until
+from tests._metrics_rebind_harness import ParkedCounterStore, bind_in_thread, join_thread
 
 _KEY = "admin_auth_failures_total"
 
@@ -57,21 +58,18 @@ class _SignallingBindMetrics(MetricsStore):
         await super().bind_counters(counters)
 
 
-class _ParkedAdd(CoordinationCounters):
+class _ParkedAdd(ParkedCounterStore):
     """A counters store whose first add parks before it lands: the window between
     the binding read and the add, held only as long as the caller's own lock."""
 
     def __init__(self, path: str | Path) -> None:
         super().__init__(path)
-        self.entered = threading.Event()
-        self.release = threading.Event()
         self.parked = False
 
     def add_pending(self, name: str, delta: float = 1.0) -> None:
         if not self.parked:
             self.parked = True
-            self.entered.set()
-            assert self.release.wait(timeout=5), "the parked add was never released"
+            self._park("the parked add was never released")
         super().add_pending(name, delta)
 
 
@@ -99,26 +97,6 @@ class _ParkedLocal(dict[str, float]):
         super().__setitem__(key, value)
 
 
-def _bind_in_thread(
-    store: MetricsStore, counters: CoordinationCounters, errors: list[BaseException]
-) -> threading.Thread:
-    """Bind ``counters`` on its own event loop, recording any failure instead of losing it."""
-
-    def rebind() -> None:
-        try:
-            asyncio.run(store.bind_counters(counters))
-        except Exception as exc:  # the failure IS the result
-            errors.append(exc)
-
-    return threading.Thread(target=rebind)
-
-
-def _join(thread: threading.Thread) -> None:
-    """Join inside a hang guard: a parked event never released fails here by name."""
-    thread.join(timeout=30)
-    assert not thread.is_alive(), "the thread never finished: a parked event was not released"
-
-
 async def test_a_rebind_flushes_an_add_that_raced_the_swap(tmp_path) -> None:
     """An add that read the displaced store is flushed with it, never stranded after:
     the write lock serializes the add with the binding publish (kills the
@@ -128,7 +106,7 @@ async def test_a_rebind_flushes_an_add_that_raced_the_swap(tmp_path) -> None:
     replacement = CoordinationCounters(tmp_path / "replacement.db")
     errors: list[BaseException] = []
     adder = threading.Thread(target=store.record_admin_auth_failure)
-    binder = _bind_in_thread(store, replacement, errors)
+    binder = bind_in_thread(store, replacement, errors)
     try:
         adder.start()
         await await_until(displaced.entered.is_set, "the add never parked")
@@ -137,8 +115,8 @@ async def test_a_rebind_flushes_an_add_that_raced_the_swap(tmp_path) -> None:
         # Unfixed: the bind publishes and flushes while the add is still parked.
         await await_until(lambda: not binder.is_alive() or store.write_lock_held(), "the bind never resolved")
         displaced.release.set()
-        _join(adder)
-        _join(binder)
+        join_thread(adder)
+        join_thread(binder)
 
         assert not errors, errors
         assert await displaced.aget(_KEY) == 1.0, "the increment was stranded in the flushed store"
@@ -213,7 +191,7 @@ async def test_warm_add_racing_bind_never_crosses_the_series_cap(tmp_path) -> No
         warm = threading.Thread(target=observe_warm)
         warm.start()
         assert parked.entered.wait(timeout=5), "the warm lookup never parked"
-        binder = _bind_in_thread(store, replacement, errors)
+        binder = bind_in_thread(store, replacement, errors)
         binder.start()
         # Fixed: the parked lookup holds the write lock, so this is already true. Unfixed:
         # only the binder's own lock/publish satisfies it, after the bind landed.
@@ -222,8 +200,8 @@ async def test_warm_add_racing_bind_never_crosses_the_series_cap(tmp_path) -> No
             "the bind never reached its publish or blocked on the write lock",
         )
         parked.release.set()
-        _join(warm)
-        _join(binder)
+        join_thread(warm)
+        join_thread(binder)
 
         assert not warm_errors, warm_errors
         assert not errors, errors

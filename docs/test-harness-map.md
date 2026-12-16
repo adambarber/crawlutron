@@ -81,6 +81,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_mcp_wire_helpers` | MCP wire-shape helpers shared by the MCP test suites. |
 | `_member_manifest` | Strict typed projection of a workspace member manifest. |
 | `_metrics_budget_ledger` | Hermetic budget ledger for the metrics gates (#253). |
+| `_metrics_rebind_harness` | Shared doubles and thread helpers for the metrics rebind and counter teardown suites. |
 | `_numeric_surface` | Shared mechanics for the numeric request-surface gates (core service and SDK). |
 | `_office_container_harnesses` | In-memory Office container builders shared by the extraction behavior tests. |
 | `_office_cost` | Counted-work instrument for the office scan bounds. |
