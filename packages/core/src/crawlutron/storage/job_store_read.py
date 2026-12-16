@@ -198,11 +198,13 @@ def _merge_live_collections(
 
 
 # Every field the job response exposes, shared by single and list reads so the
-# two cannot drift into describing different jobs.
+# two cannot drift; counts are index probes in the statement, not per-row reads.
 JOB_STATUS_PROJECTION = """
     SELECT job_id, root_url, status, created_at, updated_at, stats, error, owner,
            COALESCE(kind, 'whole_site') AS kind,
            (SELECT count(*) FROM crawl_job_frontier f WHERE f.job_id = crawl_jobs.job_id) AS frontier_size,
+           (SELECT count(*) FROM crawl_job_visited v WHERE v.job_id = crawl_jobs.job_id) AS visited_size,
+           (SELECT count(*) FROM crawl_job_results r WHERE r.job_id = crawl_jobs.job_id) AS results_count,
            COALESCE(json_extract(stats, '$.cap_truncated'), 0) AS cap_truncated
       FROM crawl_jobs
 """
@@ -244,10 +246,10 @@ class JobStatusView(TypedDict):
     error: str | None
 
 
-def status_row(row: sqlite3.Row, visited: int, results: int) -> JobStatusView:
-    """Shape one projected row into the status view the API returns: frontier_size
-    and cap_truncated are NULL on a fresh job, and ``kind`` is selected because
-    recovery reads it from this view (it was missing, so every job read as whole-site).
+def status_row(row: sqlite3.Row) -> JobStatusView:
+    """Shape one projected row into the status view the API returns.
+
+    Counts are projection columns, so a list row and a single read cannot disagree.
     """
     return {
         "job_id": row["job_id"],
@@ -258,8 +260,8 @@ def status_row(row: sqlite3.Row, visited: int, results: int) -> JobStatusView:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "frontier_size": row["frontier_size"] or 0,
-        "visited_size": visited,
-        "results_count": results,
+        "visited_size": row["visited_size"],
+        "results_count": row["results_count"],
         "cap_truncated": bool(row["cap_truncated"]),
         # The stats column was written from ``dict[str, int]``; the read is the
         # checked one, so a corrupt column reads as zeros, never as the raw value.

@@ -93,6 +93,16 @@ class TestCrawlApi(_AsgiEndpointTests):
         # Next_page_url stays a standard field regardless
         assert result["next_page_url"] == f"{self.base}/page2"
 
+    async def test_default_crawl_carries_no_markdown_and_the_openapi_text_agrees(self):
+        """The advertised default must match an observed response, not just the policy object."""
+        body = await completed_crawl(self.client, make_crawl_payload(f"{self.base}/"))
+        result = wire_result(body)
+        assert result["markdown"] is None
+        assert result["text"] is not None
+        openapi = await self.client.get("/openapi.json")
+        description = openapi.json()["paths"]["/v1/crawl"]["post"]["description"]
+        assert "Returns LLM-friendly condensed Markdown" not in description
+
     async def test_v1_crawl_batch_returns_one_result_per_url(self):
         payload = make_crawl_payload(
             f"{self.base}/",

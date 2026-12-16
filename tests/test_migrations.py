@@ -456,7 +456,9 @@ def test_migration_bookkeeping_never_leaks_into_store_payloads(tmp_path):
     result = result_store.get("request-1")
     wire_payload = json.dumps({"jobs": jobs, "result": result}, sort_keys=True)
 
-    assert jobs[0]["results_count"] == 0  # listing reads no per-job counts by default (#1131)
+    # The list reports the same counts as the single read (#1194), and none of
+    # the bookkeeping tables leak into either wire payload below.
+    assert (jobs[0]["visited_size"], jobs[0]["results_count"]) == (0, 1)
     for table_name in _BOOKKEEPING_TABLES:
         assert table_name not in wire_payload
     store.close()

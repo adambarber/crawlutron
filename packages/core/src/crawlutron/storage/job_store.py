@@ -371,8 +371,7 @@ class JobStore(JobReap, JobLease):
             row = _fetch_owner_row(self._conn, statement, (job_id, *params))
             if row is None:
                 return None
-            visited, results = self._accumulators.counts_for(job_id)
-        return status_row(row, visited, results)
+        return status_row(row)
 
     def exists(self, job_id: str) -> bool:
         return self._has_job_row(job_id, None)

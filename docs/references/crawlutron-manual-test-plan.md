@@ -150,7 +150,7 @@ Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 ### 6.1 Strategy coverage
 | TC | Strategy(s) | Expectation |
 |---|---|---|
-| TC-CRAWL-HTTP-01 | `[HTTP_DECLARED_CRAWLER]` | Direct HTTP; `selected_strategy=HTTP_DECLARED_CRAWLER`; `extraction_method=http_html` or `document_extract`; markdown present. |
+| TC-CRAWL-HTTP-01 | `[HTTP_DECLARED_CRAWLER]` | Direct HTTP; `selected_strategy=HTTP_DECLARED_CRAWLER`; `extraction_method=http_html` or `document_extract`; `text` present and `markdown` null unless `policy.browser_profile.include_markdown` is true (opt-in). |
 | TC-CRAWL-CFFI-01 | `[HTTP_CFFI_IMPERSONATE]` | curl_cffi chrome124 impersonation; `selected_strategy=HTTP_CFFI_IMPERSONATE`; browser-like UA/headers applied. |
 | TC-CRAWL-BR-01 | `[BROWSER_HEADLESS]` | Camoufox headless render; `selected_strategy=BROWSER_HEADLESS`; JS-rendered content captured. |
 | TC-CRAWL-BRW-01 | `[BROWSER_HEADED_WARMED]` | Headed Firefox with warmup URL before target; `selected_strategy=BROWSER_HEADED_WARMED`. |

@@ -1,7 +1,9 @@
 """Capabilities, agent-hints and well-known discovery payload contracts."""
 
+from crawlutron.admission.render_options import policy_wants_markdown
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.capabilities_response import CapabilitiesResponse
+from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_strategy import CrawlStrategy
 from crawlutron_rest.discovery.agent_hints import (
     EXAMPLE_POLICIES,
@@ -118,6 +120,15 @@ class TestCapabilitiesWireContract:
         assert "async_mode" in timing["large_crawl_guidance"]
         assert "/v1/jobs" in timing["large_crawl_guidance"]
         assert body["features"]["async_mode"] is True
+
+    async def test_openapi_markdown_promise_matches_the_default_policy(self, async_client):
+        """The /v1/crawl text advertises Markdown only as far as the default policy carries it."""
+        openapi = (await async_client.get("/openapi.json")).json()
+        description = openapi["paths"]["/v1/crawl"]["post"]["description"]
+        promises_by_default = "Returns LLM-friendly condensed Markdown" in description
+        assert promises_by_default is policy_wants_markdown(CrawlPolicy())
+        if not promises_by_default:
+            assert "include_markdown" in description, "an opt-in default must name its knob"
 
     async def test_timing_guidance_is_one_string_shared_by_every_surface(self, async_client):
         """The no-time-ceiling guidance shipped as three hand-maintained copies.

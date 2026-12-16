@@ -1,4 +1,4 @@
-"""One bounded-parameter job listing: LIMIT binds at the scan, counts never run."""
+"""One bounded-parameter job listing: LIMIT binds at the scan, counts ride the projection."""
 
 from __future__ import annotations
 
@@ -47,4 +47,4 @@ def read_job_list(
         params = (*params, max(0, limit), max(0, offset))
     with txn_read(conn, owner="job_store.read_job_list"):
         rows = conn.execute(statement, params).fetchall()
-    return [status_row(r, 0, 0) for r in rows]
+    return [status_row(r) for r in rows]

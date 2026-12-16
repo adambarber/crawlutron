@@ -265,16 +265,6 @@ class JobAccumulators:
             job.frontier_clear = was_clear
             raise
 
-    def counts_for(self, job_id: str) -> tuple[int, int]:
-        """``(visited, results)`` for one job without reading either list."""
-        with txn_read(self._conn, owner="job_store_accumulators.counts_for"):
-            row = self._conn.execute(
-                "SELECT (SELECT count(*) FROM crawl_job_visited WHERE job_id = ?) AS visited,"
-                " (SELECT count(*) FROM crawl_job_results WHERE job_id = ?) AS results",
-                (job_id, job_id),
-            ).fetchone()
-        return row["visited"], row["results"]
-
     def _frontier_tail(self, job: CrawlJobState, mark: int) -> list[FrontierEntryDict]:
         """The queue tail beyond the persisted mark, as items for digesting."""
         return [entry.to_dict() for entry in islice(job.frontier, mark, None)]

@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from crawlutron.vocabulary.limits import DEFAULT_JOB_LIST_LIMIT, MAX_JOB_LIST_LIMIT
-from tests._policy_factories import UNRESTRICTED_HOST_POLICY
+from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
 
 def _seed_jobs(job_store, count: int, owner: str = "") -> list[str]:
@@ -30,6 +30,25 @@ async def test_page_2_returns_the_exact_slice(keyed_client, job_store):
     # Newest-first: the seed order is oldest->newest, so offset 5 skips the 5 newest.
     assert body["total"] == 12
     assert [row["job_id"] for row in body["jobs"]] == list(reversed(job_ids))[5:10]
+
+
+async def test_a_listed_row_carries_the_counts_the_single_read_reports(keyed_client, job_store):
+    """GET /v1/jobs and GET /v1/jobs/{id} must not disagree about a job's counts (#1194)."""
+    job = job_store.create("https://example.test/counted", UNRESTRICTED_HOST_POLICY, owner="key_a")
+    loaded = await job_store.aload(job.job_id)
+    assert loaded is not None
+    loaded.visited.add(canonical("https://example.test/page"))
+    loaded.results = [{"url": "https://example.test/page", "status": "success"}]
+    assert await job_store.asave(loaded)
+
+    listed = (await keyed_client.get("/v1/jobs")).json()["jobs"][0]
+    single = (await keyed_client.get(f"/v1/jobs/{job.job_id}")).json()
+
+    assert (listed["visited_size"], listed["results_count"]) == (1, 1)
+    assert (listed["visited_size"], listed["results_count"]) == (
+        single["visited_size"],
+        single["results_count"],
+    )
 
 
 async def test_offset_past_the_end_returns_an_empty_page(keyed_client, job_store):
