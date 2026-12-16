@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, TypedDict, Unpack
+from typing import TypedDict, Unpack
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, params
 
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron_rest.api.caller_auth import (
@@ -79,7 +79,7 @@ async def operator_guard(request: Request) -> bool:
 
 
 #: The guard each posture mounts; Depends instances, keyed by posture.
-_POLICY_DEPENDENCIES: dict[RoutePolicy, tuple[Any, ...]] = {
+_POLICY_DEPENDENCIES: dict[RoutePolicy, tuple[params.Depends, ...]] = {
     RoutePolicy.PUBLIC: (),
     RoutePolicy.CALLER_READ: (Depends(guard_request),),
     RoutePolicy.CALLER_WORK: (Depends(guard_request),),
@@ -101,8 +101,7 @@ _POLICY_RESPONSES: dict[RoutePolicy, dict[int | str, dict[str, object]]] = {
 class PosturedRouter(APIRouter):
     """An ``APIRouter`` carrying exactly one declared posture (#915).
 
-    The boot checks read the stamp through ``include_router``'s
-    ``original_router``; a routes-copied mount drops it and refuses to boot.
+    The boot checks map every mounted route to the postured router that owns it.
     """
 
     policy: RoutePolicy

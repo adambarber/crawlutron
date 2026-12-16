@@ -1879,6 +1879,8 @@ graph LR
     api_policy_router --> api_exceptions
     api_policy_router --> api_route_layer
     api_policy_router --> fastapi
+    api_route_boot --> api_exempt_route_boot
+    api_route_boot --> api_route_layer
     api_route_layer --> models_caller_identity
     api_route_layer --> api_caller_auth
     api_route_layer --> api_credentials
@@ -1998,6 +2000,7 @@ graph LR
     main --> api_exempt_route_boot
     main --> api_mcp_router
     main --> api_middleware
+    main --> api_route_boot
     main --> api_route_postures
     main --> api_router_registry
     main --> api_security_headers

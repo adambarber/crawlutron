@@ -139,7 +139,7 @@ suite_offenders, suite_measurement = _gate(*_SUITE_HOMES)
 
 #: Production: every member import root, derived from the uv manifest rather than a hand list,
 #: so a new member is walked without an edit here. Both metrics move down only.
-_PRODUCTION_BUDGETS = {_METRIC: 71, _ANY: 15}
+_PRODUCTION_BUDGETS = {_METRIC: 70, _ANY: 14}
 
 #: Per-root Any literals: a growth inside one root names that root (a clean root goes red on its
 #: own seal at 0), instead of hiding in a raised aggregate. Each removal lowers its literal.
@@ -151,7 +151,7 @@ _PRODUCTION_ANY_BY_ROOT = {
     "packages/crawlutron-admit/src/crawlutron_admit": 10,
     "packages/extract/src/crawlutron_extract": 0,
     "packages/mcp/src/crawlutron_mcp": 2,
-    "packages/rest/src/crawlutron_rest": 1,
+    "packages/rest/src/crawlutron_rest": 0,
     "packages/safe-url/src/safe_url": 0,
     "packages/sdk/src/crawlutron_sdk": 0,
 }

@@ -14,7 +14,12 @@ if TYPE_CHECKING:
     from fastapi.routing import APIRoute
 
 
-def collect_mounted(routes: Sequence[object], mounted: dict[tuple[str, str], APIRoute]) -> None:
+def collect_mounted(
+    routes: Sequence[object],
+    mounted: dict[tuple[str, str], APIRoute],
+    owners: dict[int, object] | None = None,
+    owner: object | None = None,
+) -> None:
     """Walk mounted routes, descending into included routers."""
     from fastapi.routing import APIRoute
 
@@ -22,10 +27,12 @@ def collect_mounted(routes: Sequence[object], mounted: dict[tuple[str, str], API
         if type(route).__name__ == "_IncludedRouter":
             inner = getattr(route, "original_router", None)
             if inner is not None:
-                collect_mounted(getattr(inner, "routes", ()), mounted)
+                collect_mounted(getattr(inner, "routes", ()), mounted, owners, inner)
             continue
         if not isinstance(route, APIRoute):
             continue
+        if owners is not None:
+            owners[id(route)] = owner
         for method in route.methods or ():
             mounted.setdefault((method.lower(), route.path), route)
 

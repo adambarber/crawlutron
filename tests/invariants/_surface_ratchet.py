@@ -343,6 +343,7 @@ DECLARED_SURFACE_RATCHET = {
     "packages/rest/src/crawlutron_rest/api/route_policy.py": (1, 0),
     # #915: the derived (method, path) -> posture map builder.
     "packages/rest/src/crawlutron_rest/api/route_postures.py": (1, 1),
+    "packages/rest/src/crawlutron_rest/api/route_boot.py": (1, 1),
     # #818: the fail-closed boot validator for the layer-exempt ratchet.
     "packages/rest/src/crawlutron_rest/api/exempt_route_boot.py": (2, 2),
     # #668: the anonymous IP-bucket meter over the docs surfaces, /mcp
