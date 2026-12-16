@@ -450,6 +450,12 @@ def test_compose_config_parses(egress_stack) -> None:
     print("Compose config parses successfully")
 
 
+def _assert_network_internal(net_name: str, expected: str, message: str) -> None:
+    result = run_cmd(["docker", "network", "inspect", net_name, "--format", "{{.Internal}}"])
+    assert result.returncode == 0
+    assert result.stdout.strip() == expected, message
+
+
 @pytest.mark.slow
 def test_network_topology(egress_stack) -> None:
     """Verify network topology: app internal only, proxy dual-homed, origin egress only."""
@@ -473,22 +479,13 @@ def test_network_topology(egress_stack) -> None:
         print(f"{name}: correctly on networks {actual_networks}")
 
     # Verify internal network is internal-only
-    net_name = f"{project_name}_internal"
-    result = run_cmd(["docker", "network", "inspect", net_name, "--format", "{{.Internal}}"])
-    assert result.returncode == 0
-    assert result.stdout.strip() == "true", "internal network must be internal-only"
+    _assert_network_internal(f"{project_name}_internal", "true", "internal network must be internal-only")
     print("internal network correctly marked as internal-only")
 
     # Verify egress network is NOT internal-only
-    net_name = f"{project_name}_egress"
-    result = run_cmd(["docker", "network", "inspect", net_name, "--format", "{{.Internal}}"])
-    assert result.returncode == 0
-    assert result.stdout.strip() == "false", "egress network must allow external access"
+    _assert_network_internal(f"{project_name}_egress", "false", "egress network must allow external access")
     print("egress network correctly allows external access")
 
     # Ingress is an ordinary bridge: only the relay attaches, never the app.
-    net_name = f"{project_name}_ingress"
-    result = run_cmd(["docker", "network", "inspect", net_name, "--format", "{{.Internal}}"])
-    assert result.returncode == 0
-    assert result.stdout.strip() == "false", "ingress network must allocate a host port"
+    _assert_network_internal(f"{project_name}_ingress", "false", "ingress network must allocate a host port")
     print("ingress network correctly allows loopback host port allocation")

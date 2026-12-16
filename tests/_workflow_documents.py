@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
@@ -36,6 +37,19 @@ def jobs(document: dict[object, object]) -> dict[str, dict[str, object]]:
     raw = document.get("jobs")
     assert isinstance(raw, dict), "the workflow declares no jobs"
     return {str(name): job for name, job in raw.items() if isinstance(job, dict)}
+
+
+def typed_jobs(
+    document: Mapping[str, object], *, empty: str = "the workflow declares no jobs"
+) -> dict[str, dict[str, object]]:
+    """The jobs mapping narrowed to string keys and mapping rows, refusing a bad row."""
+    jobs = document.get("jobs")
+    assert isinstance(jobs, dict), empty
+    typed: dict[str, dict[str, object]] = {}
+    for name, job in jobs.items():
+        assert isinstance(job, dict), f"job {name} is not a mapping"
+        typed[str(name)] = job
+    return typed
 
 
 def runner_steps(job: object) -> list[dict[str, object]]:

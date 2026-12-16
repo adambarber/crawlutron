@@ -14,6 +14,7 @@ import yaml
 import scripts.pin_verify as pv
 from tests._ci_contract import ENV_CREDENTIAL_INPUTS, RELEASE_WORKFLOW_PATH, WORKFLOW_PATH
 from tests._host_assert import host_in_text
+from tests._workflow_documents import typed_jobs
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._script_loader import load_script
 
@@ -34,11 +35,15 @@ def _jobs(document: dict[str, object] | None = None) -> dict[str, dict[str, obje
     document = _workflow() if document is None else document
     jobs = document.get("jobs")
     assert isinstance(jobs, dict), "the workflow declares no jobs"
-    typed: dict[str, dict[str, object]] = {}
-    for name, job in jobs.items():
-        assert isinstance(job, dict), f"job {name} is not a mapping"
-        typed[str(name)] = job
-    return typed
+    return typed_jobs(document)
+
+
+def _publish_jobs():
+    """Each publish job in the release and testpypi workflows, asserted present."""
+    for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
+        job = _jobs(_workflow(path)).get(name)
+        assert job is not None, f"{path.name} job {name} is missing"
+        yield path, name, job
 
 
 def _steps_of(job: dict[str, object]) -> list[dict[str, object]]:
@@ -93,9 +98,7 @@ class TestPublishBoundaryTrust:
 
     def test_publish_steps_authenticate_with_no_password(self) -> None:
         """Both publish steps ride the job's OIDC credential, never a secret."""
-        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
-            job = _jobs(_workflow(path)).get(name)
-            assert job is not None, f"{path.name} job {name} is missing"
+        for path, name, job in _publish_jobs():
             steps = [
                 step for step in _steps_of(job) if "pypa/gh-action-pypi-publish" in str(step.get("uses", ""))
             ]
@@ -109,9 +112,7 @@ class TestPublishBoundaryTrust:
 
     def test_publish_steps_sign_attestations_and_keep_skip_existing(self) -> None:
         """The trusted flow signs PEP 740 attestations; retries stay resume-only."""
-        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
-            job = _jobs(_workflow(path)).get(name)
-            assert job is not None, f"{path.name} job {name} is missing"
+        for path, name, job in _publish_jobs():
             for step in _steps_of(job):
                 if "pypa/gh-action-pypi-publish" not in str(step.get("uses", "")):
                     continue
@@ -126,9 +127,7 @@ class TestPublishBoundaryTrust:
 
     def test_no_token_refusal_step_remains(self) -> None:
         """The empty-token guards outlived the token path; nothing may rebind a PyPI secret."""
-        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
-            job = _jobs(_workflow(path)).get(name)
-            assert job is not None, f"{path.name} job {name} is missing"
+        for path, name, job in _publish_jobs():
             for step in _steps_of(job):
                 env = step.get("env") or {}
                 assert isinstance(env, dict)
@@ -145,9 +144,7 @@ class TestPublishBoundaryTrust:
 
     def test_publish_jobs_hold_the_oidc_grant(self) -> None:
         """Trusted publishing needs id-token: write, and only on the upload jobs."""
-        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
-            job = _jobs(_workflow(path)).get(name)
-            assert job is not None, f"{path.name} job {name} is missing"
+        for path, name, job in _publish_jobs():
             permissions = job.get("permissions") or {}
             assert isinstance(permissions, dict)
             assert permissions.get("id-token") == "write", (
@@ -156,9 +153,7 @@ class TestPublishBoundaryTrust:
 
     def test_publish_jobs_download_and_upload_only(self) -> None:
         """A job holding the OIDC grant runs no checkout and no build machinery."""
-        for path, name in ((RELEASE_WORKFLOW_PATH, "publish"), (WORKFLOW_PATH, "testpypi")):
-            job = _jobs(_workflow(path)).get(name)
-            assert job is not None, f"{path.name} job {name} is missing"
+        for path, name, job in _publish_jobs():
             for step in _steps_of(job):
                 uses = str(step.get("uses", ""))
                 assert not uses.startswith("actions/checkout@"), (

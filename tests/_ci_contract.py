@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from tests._walk_primitives import package_roots, workspace_package_dirs, workspace_project
+from tests._workflow_documents import typed_jobs
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -461,13 +462,7 @@ _HOOK_MODULE = re.compile(r"\.venv/bin/python -m ([\w.]+)")
 def _jobs(workflow: str) -> dict[str, dict[str, object]]:
     document = yaml.safe_load(workflow)
     assert isinstance(document, dict), "the workflow must be a mapping"
-    jobs = document.get("jobs")
-    assert isinstance(jobs, dict) and jobs, "the workflow must declare jobs"
-    typed: dict[str, dict[str, object]] = {}
-    for name, job in jobs.items():
-        assert isinstance(job, dict), f"job {name} is not a mapping"
-        typed[str(name)] = job
-    return typed
+    return typed_jobs(document)
 
 
 def derived_required_needs(workflow: str) -> set[str]:
