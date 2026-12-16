@@ -85,3 +85,41 @@ def test_link_record_carries_text_rel_and_raw():
     assert rec.raw_href == "http://example.com/p"
     assert rec.text == "text here"
     assert rec.rel == ("nofollow", "next")
+    assert rec.no_text is False
+
+
+def test_image_only_anchor_is_discovered_with_alt_text():
+    html = '<a href="http://example.com/next"><img src="/next.png" alt="Next page"></a>'
+    links, refused = extract_discovered_links(html, "http://example.com/")
+    assert not refused
+    assert [str(link.normalized_url) for link in links] == ["http://example.com/next"]
+    assert links[0].text == "Next page"
+    assert links[0].no_text is True
+
+
+def test_image_only_anchor_falls_back_to_title():
+    html = '<a href="http://example.com/next"><img src="/next.png" title="Next by title"></a>'
+    links, refused = extract_discovered_links(html, "http://example.com/")
+    assert not refused
+    assert links[0].text == "Next by title"
+    assert links[0].no_text is True
+
+
+def test_anchor_aria_label_and_title_are_text_fallbacks():
+    html = (
+        '<a href="http://example.com/a" aria-label="Aria name"></a>'
+        '<a href="http://example.com/b" title="Title name"></a>'
+    )
+    links, refused = extract_discovered_links(html, "http://example.com/")
+    assert not refused
+    assert [link.text for link in links] == ["Aria name", "Title name"]
+    assert [link.no_text for link in links] == [True, True]
+
+
+def test_empty_anchor_is_admitted_with_no_text_flag():
+    html = '<a href="http://example.com/empty"></a>'
+    links, refused = extract_discovered_links(html, "http://example.com/")
+    assert not refused
+    assert [str(link.normalized_url) for link in links] == ["http://example.com/empty"]
+    assert links[0].text == ""
+    assert links[0].no_text is True

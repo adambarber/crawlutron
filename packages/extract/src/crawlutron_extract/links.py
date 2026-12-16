@@ -42,11 +42,25 @@ class LinkRecord:
     text: str
     rel: tuple[str, ...]
     is_same_host: bool
+    #: True when the anchor carried no text child of its own: the display text
+    #: came from an ``alt``/``title``/``aria-label`` attribute, or is absent.
+    no_text: bool = False
+
+
+def _anchor_display_text(text_body: str, fallback: str) -> tuple[str, bool]:
+    """Display text and whether the anchor had a text child of its own.
+
+    Admitted on ``href`` alone; without a text child the display text falls back
+    to ``alt``/``title``/``aria-label`` and ``no_text`` is True.
+    """
+    text = text_body or fallback
+    return text, not bool(text_body)
 
 
 def _admit_link(
     href: str,
-    text_body: str,
+    text: str,
+    no_text: bool,
     rel: tuple[str, ...],
     seen: set[str],
     links: list[LinkRecord],
@@ -61,7 +75,7 @@ def _admit_link(
     """
     refused_delta = 0
     admitted: NormalizedUrl | None = None
-    if href and text_body and not href.startswith(_DROP_SCHEMES):
+    if href and not href.startswith(_DROP_SCHEMES):
         admitted = resolve_or_admit(href, current_base or base, HostPolicy.unrestricted())
     if admitted is None:
         refused_delta = 1
@@ -72,9 +86,10 @@ def _admit_link(
                 LinkRecord(
                     normalized_url=admitted,
                     raw_href=href,
-                    text=text_body,
+                    text=text,
                     rel=rel,
                     is_same_host=admitted.host == source_host,
+                    no_text=no_text,
                 )
             )
     return current_base, refused_delta
@@ -95,10 +110,17 @@ def _scan_tree(tree, text, base, limits):
             href = (node.get_attribute("href") or "").strip()
             rel = tuple((node.get_attribute("rel") or "").split())
             text_body = " ".join(node.get_text().split())
-            current_base, delta = _admit_link(
-                href, text_body, rel, seen, links, max_links, base, source_host, current_base
+            fallback = node.get_attribute("aria-label") or node.get_attribute("title") or ""
+            if not fallback:
+                for child in node.children:
+                    if child.tag == "img":
+                        fallback = child.get_attribute("alt") or child.get_attribute("title") or ""
+                        break
+            text, no_text = _anchor_display_text(text_body, fallback)
+            current_base, admitted_delta = _admit_link(
+                href, text, no_text, rel, seen, links, max_links, base, source_host, current_base
             )
-            refused += delta
+            refused += admitted_delta
             return current_base
         for child in node.children:
             current_base = visit(child, current_base)
@@ -112,16 +134,17 @@ def _scan_html(text, base, limits):
     """Parse HTML text for admitted links; returns (links, refused)."""
     source_host, links, seen, refused, max_links, current_base = _init_link_state(base, limits)
 
-    def admit(href: str, text_body: str, rel: tuple[str, ...]) -> None:
+    def admit(href: str, text: str, no_text: bool, rel: tuple[str, ...]) -> None:
         nonlocal refused, current_base
         current_base, delta = _admit_link(
-            href, text_body, rel, seen, links, max_links, base, source_host, current_base
+            href, text, no_text, rel, seen, links, max_links, base, source_host, current_base
         )
         refused += delta
 
     class _Scanner(AnchorScanner):
         def on_anchor(self, href, text, rel):
-            admit(href, text, rel)
+            display_text, no_text = _anchor_display_text(text, self._link_fallback)
+            admit(href, display_text, no_text, rel)
 
     class _P(HtmlParser):
         def handle_starttag(self, tag, attrs):

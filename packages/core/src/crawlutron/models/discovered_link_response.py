@@ -19,3 +19,6 @@ class DiscoveredLinkResponse(BaseModel):
     is_same_host: bool = Field(
         description="True when the discovered link host matches the source page host exactly."
     )
+    no_text: Annotated[bool, Field(description="True when the anchor carried no text child of its own.")] = (
+        False
+    )

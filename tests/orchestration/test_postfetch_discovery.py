@@ -343,3 +343,19 @@ def test_the_discovery_envelope_declares_its_seven_keys():
         "next_page_url",
         "llm_metadata",
     }
+
+
+def test_post_fetch_discovery_keeps_image_only_link_with_alt_text():
+    """The DOM-tree discovery path admits an image-only anchor and names its fallback."""
+    html = '<html><body><a href="/next" rel="next"><img src="/next.png" alt="Next page"></a></body></html>'
+    result = extract_post_fetch_discovery(
+        html,
+        canonical("http://example.com/"),
+        include_links=True,
+        host_policy=UNRESTRICTED_HOST_POLICY,
+    )
+    assert result["discovered_link_count"] == 1
+    (link,) = result["discovered_links"]
+    assert str(link.normalized_url) == "http://example.com/next"
+    assert link.text == "Next page"
+    assert link.no_text is True

@@ -17,3 +17,5 @@ class DiscoveredLink:
     source_url: NormalizedUrl
     host: str
     is_same_host: bool
+    #: True when the anchor carried no text child of its own.
+    no_text: bool = False

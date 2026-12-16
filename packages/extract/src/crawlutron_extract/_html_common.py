@@ -74,6 +74,9 @@ class AnchorScanner:
         self._link_url = ""
         self._link_rel: tuple[str, ...] = ()
         self._link_text_parts: list[str] = []
+        #: Display text carried by attributes when the anchor has no text child:
+        #: the anchor's own aria-label/title, else the first inner image's alt/title.
+        self._link_fallback = ""
 
     @property
     def in_link(self) -> bool:
@@ -81,13 +84,16 @@ class AnchorScanner:
         return self._in_link
 
     def scan_starttag(self, tag: str, attrs: dict[str, str]) -> None:
-        """Open an anchor on ``<a>``; every other tag is the caller's business."""
-        if tag != "a":
+        """Open an anchor on ``<a>``; remember the first usable attribute fallback."""
+        if tag == "a":
+            self._in_link = True
+            self._link_url = attrs.get("href", "").strip()
+            self._link_rel = tuple(attrs.get("rel", "").split())
+            self._link_text_parts = []
+            self._link_fallback = attrs.get("aria-label") or attrs.get("title") or ""
             return
-        self._in_link = True
-        self._link_url = attrs.get("href", "").strip()
-        self._link_rel = tuple(attrs.get("rel", "").split())
-        self._link_text_parts = []
+        if tag == "img" and self._in_link and not self._link_fallback:
+            self._link_fallback = attrs.get("alt") or attrs.get("title") or ""
 
     def scan_data(self, data: str) -> None:
         """Collect anchor text while inside one."""

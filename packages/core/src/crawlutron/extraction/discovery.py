@@ -60,6 +60,7 @@ def _link_record_to_discovered_link(record: LinkRecord, source_url: NormalizedUr
         source_url=source_url,
         host=record.normalized_url.host,
         is_same_host=record.is_same_host,
+        no_text=record.no_text,
     )
 
 
