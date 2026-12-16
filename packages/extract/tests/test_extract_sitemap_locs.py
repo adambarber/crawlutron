@@ -34,14 +34,18 @@ def test_sitemapindex_children_are_their_own_list():
     ]
 
 
+def _assert_locs(xml: str, page_locs: list[str], sitemap_locs: list[str]) -> None:
+    locs, sitemaps = extract_sitemap_locs(xml)
+    assert [str(loc) for loc in locs] == page_locs
+    assert [str(sitemap) for sitemap in sitemaps] == sitemap_locs
+
+
 def test_mixed_urlset_and_sitemapindex():
     xml = (
         "<sitemapindex><sitemap><loc>http://example.com/s2.xml</loc></sitemap></sitemapindex>"
         "<urlset><url><loc>http://example.com/a</loc></url></urlset>"
     )
-    locs, sitemaps = extract_sitemap_locs(xml)
-    assert [str(loc) for loc in locs] == ["http://example.com/a"]
-    assert [str(sitemap) for sitemap in sitemaps] == ["http://example.com/s2.xml"]
+    _assert_locs(xml, ["http://example.com/a"], ["http://example.com/s2.xml"])
 
 
 def test_loc_whitespace_and_newlines_stripped():
@@ -182,9 +186,7 @@ def test_loc_inside_sitemap_goes_to_sitemap_locs():
         "<sitemapindex><sitemap><loc>http://example.com/s2.xml</loc></sitemap>"
         "<urlset><url><loc>http://example.com/a</loc></url></urlset>"
     )
-    locs, sitemaps = extract_sitemap_locs(xml)
-    assert [str(loc) for loc in locs] == ["http://example.com/a"]
-    assert [str(sitemap) for sitemap in sitemaps] == ["http://example.com/s2.xml"]
+    _assert_locs(xml, ["http://example.com/a"], ["http://example.com/s2.xml"])
 
 
 def test_loc_after_sitemap_close_goes_to_page_locs():
@@ -192,9 +194,7 @@ def test_loc_after_sitemap_close_goes_to_page_locs():
         "<sitemap><loc>http://example.com/s2.xml</loc></sitemap>"
         "<urlset><url><loc>http://example.com/a</loc></url></urlset>"
     )
-    locs, sitemaps = extract_sitemap_locs(xml)
-    assert [str(loc) for loc in locs] == ["http://example.com/a"]
-    assert [str(sitemap) for sitemap in sitemaps] == ["http://example.com/s2.xml"]
+    _assert_locs(xml, ["http://example.com/a"], ["http://example.com/s2.xml"])
 
 
 def test_deeply_nested_sitemap_tracks_depth():
@@ -203,12 +203,11 @@ def test_deeply_nested_sitemap_tracks_depth():
         "<loc>http://example.com/mid.xml</loc></sitemap>"
         "<urlset><url><loc>http://example.com/a</loc></url></urlset>"
     )
-    locs, sitemaps = extract_sitemap_locs(xml)
-    assert [str(loc) for loc in locs] == ["http://example.com/a"]
-    assert [str(sitemap) for sitemap in sitemaps] == [
-        "http://example.com/deep.xml",
-        "http://example.com/mid.xml",
-    ]
+    _assert_locs(
+        xml,
+        ["http://example.com/a"],
+        ["http://example.com/deep.xml", "http://example.com/mid.xml"],
+    )
 
 
 def test_max_input_bytes_refuses_oversized_input():

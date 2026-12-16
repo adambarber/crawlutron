@@ -6,6 +6,7 @@ import json
 
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.html_forms_frames import FormFrameCollector
+from tests._html_form_probe import assert_one_form_action, carriers, srcdoc_iframe
 from tests._html_form_probe import field_from_html as _field_from_html
 
 
@@ -155,23 +156,15 @@ def test_quality_medium_with_form():
 def test_srcdoc_forms_and_tables_merge_into_the_parent():
     """A form and a table inside srcdoc are merged, not silently dropped."""
     inner = b"<form action='/nested'><input name='q'></form><table><tr><td>cell</td></tr></table>"
-    escaped = (
-        inner.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
-    )
-    html = b'<iframe srcdoc="' + escaped + b'"></iframe>'
-    result = extract(html, "text/html")
-    assert len(result.forms) == 1
-    assert result.forms[0]["action"] == "/nested"
+    html = srcdoc_iframe(inner)
+    result = assert_one_form_action(html, "/nested")
     assert result.tables
 
 
 def test_srcdoc_forms_over_the_cap_report_truncation():
     """150 forms inside srcdoc are capped AND reported, never silently dropped."""
     forms = b"".join(b'<form action="/%d"><input name="q"></form>' % index for index in range(150))
-    escaped = (
-        forms.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
-    )
-    html = b'<iframe srcdoc="' + escaped + b'"></iframe>'
+    html = srcdoc_iframe(forms)
     result = extract(html, "text/html")
     assert len(result.forms) == 100
     assert result.truncated is True
@@ -289,15 +282,7 @@ def test_form_action_query_secret_never_reaches_a_carrier():
     result = extract(html, "text/html")
     form = result.forms[0]
     assert form["action"] == "/x?csrf=[REDACTED]"
-    carriers = (
-        result.text,
-        result.markdown,
-        json.dumps(result.forms),
-        json.dumps(result.frames),
-        json.dumps(result.metadata),
-        json.dumps(result.flags),
-    )
-    for carrier in carriers:
+    for carrier in carriers(result):
         assert "TOK" not in carrier, carrier
 
 

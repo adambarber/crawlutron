@@ -12,6 +12,7 @@ import pytest
 
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.html_tables import TableCollector
+from tests._html_form_probe import assert_one_form_action
 
 
 def test_basic_html_text_and_markdown():
@@ -78,9 +79,7 @@ def test_frames_extracted():
 
 def test_forms_extracted():
     html = b'<form action="/submit" method="post"><input name="q" value="v"></form>'
-    result = extract(html, "text/html")
-    assert len(result.forms) == 1
-    assert result.forms[0]["action"] == "/submit"
+    result = assert_one_form_action(html, "/submit")
     assert result.forms[0]["method"] == "POST"
     assert len(result.forms[0]["fields"]) == 1
 
@@ -461,17 +460,22 @@ def test_colspan_bomb_honours_col_cap():
     assert "table_grid_degraded" in result.flags
 
 
-def test_rowspan_bomb_bounds_row_booking():
-    """Declared rowspan beyond max_table_rows must bound the occupied booking."""
-    limits = ExtractLimits(max_table_rows=10)
+def _booked_collector(attrs: dict[str, str], limits: ExtractLimits) -> TableCollector:
     collector = TableCollector(limits)
     collector.handle_starttag("table", {})
     collector.handle_starttag("tr", {})
-    collector.handle_starttag("td", {"rowspan": "3000000"})
+    collector.handle_starttag("td", attrs)
     collector.handle_data("x")
     collector.handle_endtag("td")
     collector.handle_endtag("tr")
     collector.handle_endtag("table")
+    return collector
+
+
+def test_rowspan_bomb_bounds_row_booking():
+    """Declared rowspan beyond max_table_rows must bound the occupied booking."""
+    limits = ExtractLimits(max_table_rows=10)
+    collector = _booked_collector({"rowspan": "3000000"}, limits)
     assert max(collector._occupied) <= limits.max_table_rows
     assert len(collector._occupied) <= limits.max_table_rows + 1
 
@@ -479,13 +483,6 @@ def test_rowspan_bomb_bounds_row_booking():
 def test_colspan_booking_bounded_by_col_cap():
     """Declared colspan beyond max_table_cols must bound the occupied columns."""
     limits = ExtractLimits(max_table_cols=5)
-    collector = TableCollector(limits)
-    collector.handle_starttag("table", {})
-    collector.handle_starttag("tr", {})
-    collector.handle_starttag("td", {"colspan": "3000000"})
-    collector.handle_data("x")
-    collector.handle_endtag("td")
-    collector.handle_endtag("tr")
-    collector.handle_endtag("table")
+    collector = _booked_collector({"colspan": "3000000"}, limits)
     occupied_cols = {c for s in collector._occupied.values() for c in s}
     assert max(occupied_cols) < limits.max_table_cols

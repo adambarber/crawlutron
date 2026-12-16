@@ -6,6 +6,7 @@ from crawlutron_extract import ExtractLimits, extract
 from crawlutron_extract.html_dom import build_dom
 from crawlutron_extract.html_pass import _HTMLExtractor
 from crawlutron_extract.html_refused import RefusedFrames
+from tests._html_form_probe import srcdoc_iframe
 
 
 def _iframes(count: int) -> bytes:
@@ -15,11 +16,7 @@ def _iframes(count: int) -> bytes:
 
 def _srcdoc_iframes(count: int) -> bytes:
     """One document whose single outer iframe carries count nested iframes."""
-    inner = _iframes(count)
-    escaped = (
-        inner.replace(b"&", b"&amp;").replace(b'"', b"&quot;").replace(b"<", b"&lt;").replace(b">", b"&gt;")
-    )
-    return b'<iframe srcdoc="' + escaped + b'"></iframe>'
+    return srcdoc_iframe(_iframes(count))
 
 
 def test_frame_cap_applies_on_the_main_html_path():

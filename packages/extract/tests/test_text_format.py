@@ -61,11 +61,28 @@ def test_json_deep_nesting():
     assert "json_depth_refused" in result.flags
 
 
+def _assert_text_format_refused(result, flag: str) -> None:
+    assert result.get("_quality", "failed") == "failed"
+    assert flag in cast(list[str], result["quality_flags"])
+
+
+def _assert_text_format_admitted(result, flag: str) -> None:
+    assert result.get("_quality", "failed") != "failed"
+    assert flag not in cast(list[str], result["quality_flags"])
+
+
+def _assert_extract_refused(content: bytes, content_type: str, flag: str) -> None:
+    result = extract(content, content_type)
+    assert result.quality == Quality.FAILED
+    assert flag in result.flags
+    assert result.text == ""
+
+
 def test_json_2000_deep_refused_never_raises():
     payload = "[" * 2000 + "0" + "]" * 2000
-    result = extract_text_format(payload, "application/json", ExtractLimits())
-    assert result.get("_quality", "failed") == "failed"
-    assert "json_depth_refused" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(
+        extract_text_format(payload, "application/json", ExtractLimits()), "json_depth_refused"
+    )
 
 
 def test_json_depth_boundary_49_50_51():
@@ -87,9 +104,9 @@ def test_json_brackets_inside_string_not_refused():
 
 def test_jsonl_deep_line_refused():
     payload = '{"id": 1}\n' + "[" * 2000 + "0" + "]" * 2000
-    result = extract_text_format(payload, "application/jsonl", ExtractLimits())
-    assert result.get("_quality", "failed") == "failed"
-    assert "json_depth_refused" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(
+        extract_text_format(payload, "application/jsonl", ExtractLimits()), "json_depth_refused"
+    )
 
 
 def test_the_text_layer_keeps_no_second_depth_or_cap_implementation():
@@ -142,79 +159,66 @@ def test_json_input_capped_refused_before_jsonl_split():
     so a body above the byte cap cannot be admitted as many small lines."""
     limits = ExtractLimits(max_input_bytes=5)
     payload = '{"a": 1}'
-    result = extract_text_format(payload, "application/json", limits)
-    assert result.get("_quality", "failed") == "failed"
-    assert "json_input_capped" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(extract_text_format(payload, "application/json", limits), "json_input_capped")
 
 
 def test_json_input_at_exact_cap_admitted():
     """Boundary: JSON input exactly at max_input_bytes is admitted."""
     limits = ExtractLimits(max_input_bytes=5)
     result = extract_text_format("false", "application/json", limits)
-    assert result.get("_quality", "failed") != "failed"
-    assert "json_input_capped" not in cast(list[str], result["quality_flags"])
+    _assert_text_format_admitted(result, "json_input_capped")
 
 
 def test_json_input_one_byte_over_cap_refused():
     """Boundary: JSON input one byte over max_input_bytes is refused."""
     limits = ExtractLimits(max_input_bytes=5)
-    result = extract_text_format('{"":0}', "application/json", limits)
-    assert result.get("_quality", "failed") == "failed"
-    assert "json_input_capped" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(
+        extract_text_format('{"":0}', "application/json", limits), "json_input_capped"
+    )
 
 
 def test_csv_input_over_byte_cap_refused():
     """CSV input above max_input_bytes counts UTF-8 bytes and is refused."""
     limits = ExtractLimits(max_input_bytes=5)
-    result = extract_text_format("a,b,c,d,e", "text/csv", limits)
-    assert result.get("_quality", "failed") == "failed"
-    assert "csv_input_capped" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(extract_text_format("a,b,c,d,e", "text/csv", limits), "csv_input_capped")
 
 
 def test_csv_input_at_exact_byte_cap_admitted():
     """Boundary: CSV input exactly at max_input_bytes is admitted."""
     limits = ExtractLimits(max_input_bytes=5)
     result = extract_text_format("a,bc\n", "text/csv", limits)
-    assert result.get("_quality", "failed") != "failed"
-    assert "csv_input_capped" not in cast(list[str], result["quality_flags"])
+    _assert_text_format_admitted(result, "csv_input_capped")
 
 
 def test_csv_input_one_byte_over_byte_cap_refused():
     """Boundary: CSV input one byte over max_input_bytes is refused."""
     limits = ExtractLimits(max_input_bytes=5)
-    result = extract_text_format("a,bcd\n", "text/csv", limits)
-    assert result.get("_quality", "failed") == "failed"
-    assert "csv_input_capped" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(extract_text_format("a,bcd\n", "text/csv", limits), "csv_input_capped")
 
 
 def test_csv_byte_cap_counts_multibyte_utf8():
     """Byte cap counts UTF-8 bytes: 3 chars = 6 bytes exceeds a 5-byte cap."""
     limits = ExtractLimits(max_input_bytes=5)
-    result = extract_text_format("é,é\n", "text/csv", limits)
-    assert result.get("_quality", "failed") == "failed"
-    assert "csv_input_capped" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(extract_text_format("é,é\n", "text/csv", limits), "csv_input_capped")
 
 
 def test_xml_input_over_byte_cap_refused():
     limits = ExtractLimits(max_input_bytes=5)
-    result = extract_text_format("<a>hello</a>", "application/xml", limits)
-    assert result.get("_quality", "failed") == "failed"
-    assert "xml_input_capped" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(
+        extract_text_format("<a>hello</a>", "application/xml", limits), "xml_input_capped"
+    )
 
 
 def test_xml_input_at_exact_byte_cap_admitted():
     """Boundary: XML input exactly at max_input_bytes is admitted."""
     limits = ExtractLimits(max_input_bytes=5)
     result = extract_text_format("<ab/>", "application/xml", limits)
-    assert result.get("_quality", "failed") != "failed"
-    assert "xml_input_capped" not in cast(list[str], result["quality_flags"])
+    _assert_text_format_admitted(result, "xml_input_capped")
 
 
 def test_xml_input_one_byte_over_byte_cap_refused():
     limits = ExtractLimits(max_input_bytes=5)
-    result = extract_text_format("<abc/>", "application/xml", limits)
-    assert result.get("_quality", "failed") == "failed"
-    assert "xml_input_capped" in cast(list[str], result["quality_flags"])
+    _assert_text_format_refused(extract_text_format("<abc/>", "application/xml", limits), "xml_input_capped")
 
 
 def test_malformed_json():
@@ -234,10 +238,7 @@ def test_xml_basic():
 
 def test_xml_dtd_refused():
     content = b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "bar">]><root>&xxe;</root>'
-    result = extract(content, "application/xml")
-    assert result.quality == Quality.FAILED
-    assert "xml_dtd_refused" in result.flags
-    assert result.text == ""
+    _assert_extract_refused(content, "application/xml", "xml_dtd_refused")
 
 
 def test_xml_malformed():
@@ -337,7 +338,4 @@ def test_xml_valid_document_still_extracts():
 
 def test_xml_external_dtd_refused_before_parse():
     content = b'<!DOCTYPE root SYSTEM "http://example.invalid/evil.dtd"><root>ok</root>'
-    result = extract(content, "application/xml")
-    assert result.quality == Quality.FAILED
-    assert "xml_dtd_refused" in result.flags
-    assert result.text == ""
+    _assert_extract_refused(content, "application/xml", "xml_dtd_refused")

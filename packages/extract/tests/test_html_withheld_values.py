@@ -205,23 +205,21 @@ def test_plain_textarea_body_still_reaches_page_text():
     assert "hello" in result.markdown
 
 
-def test_untyped_textarea_accumulates_chunks():
-    """An untyped textarea joins every data chunk into its value."""
+def _textarea_value(attrs: dict[str, str]) -> str:
     collector = FormFrameCollector(ExtractLimits())
-    collector.handle_starttag("textarea", {"name": "msg"})
+    collector.handle_starttag("textarea", attrs)
     collector.handle_data("hel")
     collector.handle_data("lo")
     collector.handle_endtag("textarea")
     forms, _ = collector.result()
-    assert forms[0]["fields"][0]["value"] == "hello"
+    return forms[0]["fields"][0]["value"]
+
+
+def test_untyped_textarea_accumulates_chunks():
+    """An untyped textarea joins every data chunk into its value."""
+    assert _textarea_value({"name": "msg"}) == "hello"
 
 
 def test_text_textarea_accumulates_chunks():
     """A type=text textarea joins every data chunk into its value."""
-    collector = FormFrameCollector(ExtractLimits())
-    collector.handle_starttag("textarea", {"type": "text", "name": "msg"})
-    collector.handle_data("hel")
-    collector.handle_data("lo")
-    collector.handle_endtag("textarea")
-    forms, _ = collector.result()
-    assert forms[0]["fields"][0]["value"] == "hello"
+    assert _textarea_value({"type": "text", "name": "msg"}) == "hello"

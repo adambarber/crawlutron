@@ -5,20 +5,14 @@ from __future__ import annotations
 import json
 
 from crawlutron_extract import extract
+from tests._html_form_probe import carriers
 
 
 def test_a_frame_src_query_credential_never_reaches_a_carrier():
     """An iframe src carrying a credential is masked at collection time (#1951)."""
     result = extract(b'<iframe src="https://example.com/embed?token=TOK"></iframe>', "text/html")
     assert result.frames[0]["src"] == "https://example.com/embed?token=[REDACTED]"
-    carriers = (
-        result.text,
-        result.markdown,
-        json.dumps(result.forms),
-        json.dumps(result.frames),
-        json.dumps(result.flags),
-    )
-    for carrier in carriers:
+    for carrier in carriers(result):
         assert "TOK" not in carrier, carrier
 
 

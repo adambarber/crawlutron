@@ -129,22 +129,22 @@ def test_pdf_clean_long_page_reaches_high():
     assert body in result.text
 
 
-def test_pdf_single_stream_inflated_cap_refuses():
-    """One stream decompressing past max_pdf_inflated_bytes is refused as failed."""
+def _assert_pdf_refused(streams: tuple[str, ...]) -> None:
     limits = ExtractLimits(max_pdf_inflated_bytes=100)
-    result = extract(_make_pdf("x" * 200), "application/pdf", limits=limits)
+    result = extract(_make_pdf(*streams), "application/pdf", limits=limits)
     assert result.quality == Quality.FAILED
     assert result.text == ""
     assert "pdf_inflated_exceeds_cumulative_cap" in result.flags
+
+
+def test_pdf_single_stream_inflated_cap_refuses():
+    """One stream decompressing past max_pdf_inflated_bytes is refused as failed."""
+    _assert_pdf_refused(("x" * 200,))
 
 
 def test_pdf_cumulative_inflated_cap_refuses():
     """Streams under any single cap but over the cumulative cap are refused."""
-    limits = ExtractLimits(max_pdf_inflated_bytes=100)
-    result = extract(_make_pdf("x" * 60, "x" * 60), "application/pdf", limits=limits)
-    assert result.quality == Quality.FAILED
-    assert result.text == ""
-    assert "pdf_inflated_exceeds_cumulative_cap" in result.flags
+    _assert_pdf_refused(("x" * 60, "x" * 60))
 
 
 def test_pdf_inflate_peak_stays_within_the_cap():

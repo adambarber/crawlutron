@@ -146,40 +146,33 @@ def test_truncated_archive_refused():
     assert result.text == ""
 
 
-def test_a_deflate_damaged_member_is_a_flagged_result():
-    """Kills M1 (delete the member try/except): zlib.error escapes and this row reds."""
-    payload = _corrupt_member(_make_docx(compress_type=zipfile.ZIP_DEFLATED), "word/document.xml", "deflate")
+def _assert_corrupt_payload(payload: bytes) -> None:
     result = extract(payload, DOCX_TYPE)
     assert result.quality == Quality.FAILED
     assert result.flags == ["corrupt_container"]
     assert result.text == ""
+
+
+def test_a_deflate_damaged_member_is_a_flagged_result():
+    """Kills M1 (delete the member try/except): zlib.error escapes and this row reds."""
+    _assert_corrupt_payload(
+        _corrupt_member(_make_docx(compress_type=zipfile.ZIP_DEFLATED), "word/document.xml", "deflate")
+    )
 
 
 def test_an_encrypted_member_flag_is_a_flagged_result():
     """Kills deleting the flag-bit refusal: zipfile raises RuntimeError and this row reds."""
-    payload = _corrupt_member(_make_docx(), "word/document.xml", "encrypted")
-    result = extract(payload, DOCX_TYPE)
-    assert result.quality == Quality.FAILED
-    assert result.flags == ["corrupt_container"]
-    assert result.text == ""
+    _assert_corrupt_payload(_corrupt_member(_make_docx(), "word/document.xml", "encrypted"))
 
 
 def test_a_crc_damaged_member_is_a_flagged_result():
     """Kills M3 (a tuple without BadZipFile): the CRC refusal escapes and this row reds."""
-    payload = _corrupt_member(_make_docx(), "word/document.xml", "crc")
-    result = extract(payload, DOCX_TYPE)
-    assert result.quality == Quality.FAILED
-    assert result.flags == ["corrupt_container"]
-    assert result.text == ""
+    _assert_corrupt_payload(_corrupt_member(_make_docx(), "word/document.xml", "crc"))
 
 
 def test_an_unsupported_compression_method_is_a_flagged_result():
     """Kills dropping NotImplementedError from the tuple: unsupported methods escape."""
-    payload = _corrupt_member_method(_make_docx(), "word/document.xml")
-    result = extract(payload, DOCX_TYPE)
-    assert result.quality == Quality.FAILED
-    assert result.flags == ["corrupt_container"]
-    assert result.text == ""
+    _assert_corrupt_payload(_corrupt_member_method(_make_docx(), "word/document.xml"))
 
 
 @pytest.mark.parametrize(
@@ -421,26 +414,7 @@ def test_zip_cumulative_inflated_cap_refuses():
 
 def _docx(body_text: str) -> bytes:
     """Minimal DOCX whose document.xml holds body_text as one w:t run."""
-    return _make_zip(
-        _content_types_xml(
-            [
-                (
-                    b"/word/document.xml",
-                    b"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
-                )
-            ]
-        ),
-        b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
-        b'officeDocument/2006/relationships/document" Target="word/'
-        b'document.xml"/>'
-        b"</Relationships>",
-        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        b"<w:body>"
-        b"<w:p><w:r><w:t>" + body_text.encode("utf-8") + b"</w:t></w:r></w:p></w:body></w:document>",
-    )
+    return _make_docx(body=b"<w:p><w:r><w:t>" + body_text.encode("utf-8") + b"</w:t></w:r></w:p>")
 
 
 def test_oversized_office_text_is_capped_and_text_capped():
