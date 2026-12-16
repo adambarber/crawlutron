@@ -323,5 +323,11 @@ def parse_selector_list(selector: str) -> list[SelectorChain]:
 
 
 def validate_css(selector: str) -> None:
-    """Validate a CSS selector; raise SelectorError if outside the supported subset."""
+    """Validate a CSS selector; raise SelectorError if outside the supported subset.
+
+    A blank selector matches nothing a caller could mean, so it is refused like a
+    blank xpath instead of silently parsing to an empty chain.
+    """
+    if not selector or not selector.strip():
+        raise SelectorError("Empty selector", selector)
     parse_selector_list(selector)
