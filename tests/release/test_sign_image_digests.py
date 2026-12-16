@@ -30,14 +30,55 @@ def _index_document() -> str:
     )
 
 
-def _module_with_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def _stub_registry(monkeypatch: pytest.MonkeyPatch, *, index: str = _INDEX, raw=None, fake=None):
     module = load_script("sign_image_digests")
-    fake = FakeRun()
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
-    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
-    monkeypatch.setattr(module, "_run", fake)
-    _logged_in(monkeypatch, tmp_path)
-    return module, fake
+    run = fake if fake is not None else FakeRun()
+    raw_document = _index_document() if raw is None else raw
+    monkeypatch.setattr(module, "_index_digest", lambda reference: index)
+    monkeypatch.setattr(module, "_raw_index", lambda reference: raw_document)
+    monkeypatch.setattr(module, "_run", run)
+    return module, run
+
+
+def _ready_module(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    index: str = _INDEX,
+    raw=None,
+    fake=None,
+    login: bool = True,
+    host: str = "ghcr.io",
+    document: dict[str, object] | None = None,
+    image: str | None = "ghcr.io/adambarber/crawlutron:0.6.2",
+):
+    module, run = _stub_registry(monkeypatch, index=index, raw=raw, fake=fake)
+    if document is not None:
+        _config_document(monkeypatch, tmp_path, document)
+    elif login:
+        _logged_in(monkeypatch, tmp_path, host=host)
+    if image is not None:
+        monkeypatch.setenv("IMAGE", image)
+    return module, run
+
+
+def _module_with_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    return _ready_module(monkeypatch, tmp_path)
+
+
+def _recorder(commands: list[list[str]], stdout: str):
+    def record(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        commands.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout, "")
+
+    return record
+
+
+def _module_with_recorder(monkeypatch: pytest.MonkeyPatch, stdout: str):
+    module = load_script("sign_image_digests")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(module, "_run", _recorder(commands, stdout))
+    return module, commands
 
 
 def _logged_in(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str = "ghcr.io") -> None:
@@ -109,14 +150,7 @@ def test_the_index_digest_is_taken_from_the_registry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The value signed is the registry's answer, never a locally assumed digest."""
-    module = load_script("sign_image_digests")
-    commands: list[list[str]] = []
-
-    def resolve(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        commands.append(list(command))
-        return subprocess.CompletedProcess(command, 0, f"{_INDEX}\n", "")
-
-    monkeypatch.setattr(module, "_run", resolve)
+    module, commands = _module_with_recorder(monkeypatch, f"{_INDEX}\n")
 
     assert module._index_digest("ghcr.io/adambarber/crawlutron:0.6.2") == _INDEX
     assert commands[0][:3] == ["docker", "buildx", "imagetools"]
@@ -135,14 +169,7 @@ def test_a_failed_resolution_exits_3(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_raw_index_is_read_from_the_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     """The platform list comes from the published index, never a composed guess."""
-    module = load_script("sign_image_digests")
-    commands: list[list[str]] = []
-
-    def read(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        commands.append(list(command))
-        return subprocess.CompletedProcess(command, 0, _index_document(), "")
-
-    monkeypatch.setattr(module, "_run", read)
+    module, commands = _module_with_recorder(monkeypatch, _index_document())
 
     assert module._raw_index("ghcr.io/adambarber/crawlutron:0.6.2") == _index_document()
     assert commands[0][:4] == ["docker", "buildx", "imagetools", "inspect"]
@@ -181,13 +208,8 @@ def test_a_missing_registry_config_names_the_login_step(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Kills the token-hungry-login mutant: signing needs a config, never a secret."""
-    module = load_script("sign_image_digests")
-    fake = FakeRun()
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
-    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
-    monkeypatch.setattr(module, "_run", fake)
+    module, fake = _ready_module(monkeypatch, tmp_path, login=False)
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "absent"))
-    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 3
     assert "run the login step first" in capsys.readouterr().err
@@ -198,12 +220,7 @@ def test_a_config_for_another_registry_is_not_a_login(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Kills the any-config-passes mutant: cosign needs this host, not some host."""
-    module = load_script("sign_image_digests")
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
-    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
-    monkeypatch.setattr(module, "_run", FakeRun())
-    _logged_in(monkeypatch, tmp_path, host="docker.io")
-    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+    module, _ = _ready_module(monkeypatch, tmp_path, host="docker.io")
 
     assert module.main() == 3
     assert "no docker config for ghcr.io" in capsys.readouterr().err
@@ -224,28 +241,19 @@ def test_docker_hub_logins_are_stored_under_their_legacy_key(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Kills the literal-host mutant: Docker Hub never keys auths as "docker.io"."""
-    module = load_script("sign_image_digests")
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
-    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
-    monkeypatch.setattr(module, "_run", FakeRun())
-    _config_document(
+    module, _ = _ready_module(
         monkeypatch,
         tmp_path,
-        {"auths": {"https://index.docker.io/v1/": {"auth": "stub"}}},
+        document={"auths": {"https://index.docker.io/v1/": {"auth": "stub"}}},
+        image="docker.io/adambarber/crawlutron:0.6.2",
     )
-    monkeypatch.setenv("IMAGE", "docker.io/adambarber/crawlutron:0.6.2")
 
     assert module.main() == 0
 
 
 def test_a_credential_store_is_a_credential(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Kills the auths-only mutant: a credsStore runner has no auths row at all."""
-    module = load_script("sign_image_digests")
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
-    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
-    monkeypatch.setattr(module, "_run", FakeRun())
-    _config_document(monkeypatch, tmp_path, {"credsStore": "osxkeychain", "auths": {}})
-    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+    module, _ = _ready_module(monkeypatch, tmp_path, document={"credsStore": "osxkeychain", "auths": {}})
 
     assert module.main() == 0
 
@@ -254,12 +262,7 @@ def test_a_malformed_index_reaches_the_typed_exit_not_a_traceback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Kills the unguarded-boundary mutant: a bad index exits 3, never escapes."""
-    module = load_script("sign_image_digests")
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
-    monkeypatch.setattr(module, "_raw_index", lambda reference: "not json")
-    monkeypatch.setattr(module, "_run", FakeRun())
-    _logged_in(monkeypatch, tmp_path)
-    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+    module, _ = _ready_module(monkeypatch, tmp_path, raw="not json")
 
     assert module.main() == 3
     assert "cannot read the digest list" in capsys.readouterr().err
@@ -267,10 +270,8 @@ def test_a_malformed_index_reaches_the_typed_exit_not_a_traceback(
 
 def test_one_platform_repeated_in_the_index_is_signed_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """A digest that appears twice is one signature, never a duplicate push."""
-    module = load_script("sign_image_digests")
     repeated = json.dumps({"manifests": [{"digest": _INDEX}, {"digest": _AMD64}]})
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
-    monkeypatch.setattr(module, "_raw_index", lambda reference: repeated)
+    module, _ = _stub_registry(monkeypatch, raw=repeated)
     assert module.digests("ghcr.io/adambarber/crawlutron:0.6.2") == (_INDEX, _AMD64)
 
 
@@ -278,12 +279,7 @@ def test_a_non_digest_reference_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Signing a tag name would sign a mutable pointer; only a digest is acceptable."""
-    module = load_script("sign_image_digests")
-    monkeypatch.setattr(module, "_index_digest", lambda reference: "latest")
-    monkeypatch.setattr(module, "_raw_index", lambda reference: "{}")
-    monkeypatch.setattr(module, "_run", FakeRun())
-    _logged_in(monkeypatch, tmp_path)
-    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+    module, _ = _ready_module(monkeypatch, tmp_path, index="latest", raw="{}")
 
     assert module.main() == 3
     assert "not a sha256: digest" in capsys.readouterr().err
@@ -303,11 +299,7 @@ def test_a_failed_signature_exits_4(
             return refused(command, capture=capture, input=input)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(module, "_index_digest", lambda reference: _INDEX)
-    monkeypatch.setattr(module, "_raw_index", lambda reference: _index_document())
-    monkeypatch.setattr(module, "_run", run)
-    _logged_in(monkeypatch, tmp_path)
-    monkeypatch.setenv("IMAGE", "ghcr.io/adambarber/crawlutron:0.6.2")
+    module, _ = _ready_module(monkeypatch, tmp_path, fake=run)
 
     assert module.main() == 4
     assert "cosign sign failed" in capsys.readouterr().err
