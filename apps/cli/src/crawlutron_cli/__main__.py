@@ -7,7 +7,6 @@ to the service, which is the single source of truth.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import time
 
@@ -15,6 +14,7 @@ from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.console import SafeArgumentParser, masked_text, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL, run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
+from crawlutron.safety.json_safe import ParseRefused, parse_stored_json
 from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
 
 from .body import ServiceBody
@@ -287,8 +287,8 @@ def _report_bufferless_sink() -> int:
 def _parsed_body(body: bytes) -> object | None:
     """The body's parsed JSON, or None when it does not parse; one parse per body."""
     try:
-        return json.loads(body)
-    except (json.JSONDecodeError, ValueError):
+        return parse_stored_json(body.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ParseRefused, ValueError):
         return None
 
 

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import os
 from typing import IO, Protocol
 
-from crawlutron.safety.json_safe import dump_json
+from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
 
 __all__ = ["write_bytes"]
 
@@ -41,8 +40,10 @@ def _as_output(body: bytes, output: str, pretty: bool) -> bytes:
     if output != "json" or not pretty:
         return body
     try:
-        return dump_json(json.loads(body.decode("utf-8")), ensure_ascii=False, indent=2).encode("utf-8")
-    except (UnicodeDecodeError, ValueError):
+        return dump_json(parse_stored_json(body.decode("utf-8")), ensure_ascii=False, indent=2).encode(
+            "utf-8"
+        )
+    except (UnicodeDecodeError, ParseRefused, ValueError):
         return body
 
 

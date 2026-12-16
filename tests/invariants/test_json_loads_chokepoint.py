@@ -66,10 +66,10 @@ def _measured() -> dict[str, int]:
     return counts
 
 
-# Detector-correction re-seed: down-only. Stored-blob narrowings are budgeted,
-# not exempted wholesale, so every new bare ``json.loads`` is a red gate.
+# Detector-correction re-seed: down-only. The four left are frozen migrations 0003/0006 and
+# the cache/cookie decoders that classify non-finite corruption before any ledger decision.
 _RATCHET = {
-    "json_loads.load_bearing": 6,
+    "json_loads.load_bearing": 4,
 }
 
 

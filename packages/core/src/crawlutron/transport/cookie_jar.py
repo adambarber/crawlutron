@@ -20,7 +20,7 @@ from http.cookiejar import CookieJar as StdCookieJar
 from typing import TYPE_CHECKING, cast
 
 from crawlutron.runtime import process_state
-from crawlutron.safety.json_safe import dump_json
+from crawlutron.safety.json_safe import dump_json, parse_stored_json
 from crawlutron.storage.coordination_cookies import DEFAULT_MAX_HOSTS_PER_NAMESPACE
 from crawlutron.storage.coordination_store import atwin
 from crawlutron.storage.safe_db import read_closed_as
@@ -251,19 +251,17 @@ class CookieJar:
 
     @staticmethod
     def _read_legacy_file(path: str) -> dict[str, dict[str, str]]:
-        import json
-
         if not os.path.exists(path):
             return {}
         try:
             with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+                data = parse_stored_json(f.read())
         except Exception:
             return {}  # corrupted file -> nothing to import
         if not isinstance(data, dict):
             return {}
         return {
-            domain: cookies
+            domain: cast(dict[str, str], cookies)
             for domain, cookies in data.items()
             if isinstance(domain, str) and isinstance(cookies, dict)
         }

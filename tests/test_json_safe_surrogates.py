@@ -34,3 +34,15 @@ def test_the_stored_json_door_refuses_an_escaped_unpaired_surrogate() -> None:
     """The stored column door shares the decoded-text refusal."""
     with pytest.raises(ParseRefused, match="surrogate"):
         parse_stored_json(r'{"a":"\ud800"}')
+
+
+def test_an_escaped_lone_surrogate_list_element_is_refused() -> None:
+    """Pins the list arm: the text is encodable, so only the container walk can refuse."""
+    with pytest.raises(ParseRefused, match="surrogate"):
+        parse_json(r'{"a":["\ud800"]}', expected=dict, max_depth=5)
+
+
+def test_an_escaped_lone_surrogate_dict_key_is_refused() -> None:
+    """Pins the dict-key arm: a key decodes to the same unencodable str as a value."""
+    with pytest.raises(ParseRefused, match="surrogate"):
+        parse_json(r'{"\ud800":1}', expected=dict, max_depth=5)

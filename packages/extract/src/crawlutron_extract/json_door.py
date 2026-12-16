@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+from typing import cast
 
 #: Cap on admitted JSON input bytes; crawled content is bounded before it ever
 #: reaches ``json.loads``.
@@ -38,6 +39,24 @@ def _finite_number(token: str) -> object:
     return value
 
 
+def _refuse_unpaired_surrogates(value: object) -> None:
+    """Refuse decoded strings UTF-8 cannot encode: an unpaired surrogate escape."""
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise JsonRefused("json carries an unpaired surrogate") from error
+        return
+    if isinstance(value, dict):
+        for key, item in cast(dict[object, object], value).items():
+            _refuse_unpaired_surrogates(key)
+            _refuse_unpaired_surrogates(item)
+        return
+    if isinstance(value, list):
+        for item in cast(list[object], value):
+            _refuse_unpaired_surrogates(item)
+
+
 def json_depth(obj: object) -> int:
     """Nesting depth of a parsed JSON value; the root container counts as 1.
 
@@ -65,7 +84,11 @@ def parse_json(
     """
     if not isinstance(text, str):
         raise JsonRefused(f"json input must be str, got {type(text).__name__}")
-    if len(text.encode("utf-8")) > max_bytes:
+    try:
+        encoded = text.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise JsonRefused("json carries an unpaired surrogate") from error
+    if len(encoded) > max_bytes:
         raise JsonRefused("json input exceeds byte cap")
     try:
         data = json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
@@ -85,4 +108,5 @@ def parse_json(
         raise JsonRefused(f"json depth exceeds max_depth={max_depth}", reason=DEPTH_REFUSED) from error
     if depth > max_depth:
         raise JsonRefused(f"json depth exceeds max_depth={max_depth}", reason=DEPTH_REFUSED)
+    _refuse_unpaired_surrogates(data)
     return data
