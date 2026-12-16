@@ -97,6 +97,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_config=runtime.log_config,
         log_level=runtime.log_level,
         reload=runtime.reload,
+        server_header=False,
     )
     return 0
 
