@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import asyncio
 
-from crawlutron.orchestration.engine import purge_robots_cache
 from crawlutron.service.sweep_loop import sweep_forever
 from crawlutron.transport.content_cache import ContentCache, shared_content_cache
+from crawlutron.transport.robots import purge_robots_cache
 
 CACHE_MAINTENANCE_INTERVAL_SECONDS = 300.0
 

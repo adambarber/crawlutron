@@ -44,9 +44,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # RAISED to (10, 8) by #314/F2: connection_data_version is the one PRAGMA read
     # chokepoint outside configure_store_connection, backing the table-trust digest.
     "packages/core/src/crawlutron/storage/sqlite_store.py": (11, 9),
-    # robots_pattern_to_regex is public (#190) -- robots_allows itself calls it; the matcher class
-    # behind it stays private, and RobotsMatcher stays public as the function's return type.
-    "packages/core/src/crawlutron/transport/robots.py": (13, 4),
+    # robots_pattern_to_regex is public (#190); RobotsMatcher stays public as its return type;
+    # #2005 raises to (14, 5) so purge_robots_cache homes here, not an engine alias.
+    "packages/core/src/crawlutron/transport/robots.py": (14, 5),
     "packages/core/src/crawlutron/safety/bounded_io.py": (4, 2),
     # RAISED (5,2) -> (7,4) by #1672/#1024: decompress_body_off_loop is the awaited
     # CPU door and undecodable_codings is the header-consumption predicate.

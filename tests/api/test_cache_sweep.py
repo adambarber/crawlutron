@@ -10,6 +10,11 @@ import pathlib
 
 import pytest
 
+from crawlutron.safety.bounded_ttl import BoundedTTLCache
+from crawlutron.transport import robots as robots_mod
+from crawlutron.transport.content_cache import ContentCache
+from crawlutron.transport.robots import RobotsRules
+from crawlutron.vocabulary.robots import RobotsSource
 from crawlutron_admit import Count, Duration
 from tests._clocks import advance_clock, arrange_clock, await_until, bounded_join
 from tests._walk_primitives import clear_discovery_cache, discovered_files
@@ -20,6 +25,15 @@ def _envelopes(root: pathlib.Path) -> tuple[pathlib.Path, ...]:
     """Json envelopes in a dir that CHANGES: the discovery memo is for a static tree."""
     clear_discovery_cache()
     return discovered_files(root, "*.json")
+
+
+def _robots_sweep_setup(monkeypatch, start: float):
+    """A fake robots cache on the transport module plus its matching clock and rules value."""
+    times, clock = arrange_clock(start=start)
+    robots = BoundedTTLCache[str, RobotsRules](max_entries=8, ttl=600.0, clock=clock)
+    monkeypatch.setattr(robots_mod, "robots_cache", robots)
+    value = RobotsRules([], [], None, RobotsSource.unavailable)
+    return times, clock, robots, value
 
 
 class TestMaintenanceTick:
@@ -57,17 +71,9 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
     """
 
     def test_a_pass_purges_exactly_the_expired_robots_entries(self, monkeypatch, tmp_path):
-        from crawlutron.orchestration import engine
-        from crawlutron.safety.bounded_ttl import BoundedTTLCache
         from crawlutron.service.cache_sweep import cache_maintenance_once
-        from crawlutron.transport.content_cache import ContentCache
-        from crawlutron.transport.robots import RobotsRules
-        from crawlutron.vocabulary.robots import RobotsSource
 
-        _times, clock = arrange_clock(start=5000.0)
-        robots = BoundedTTLCache[str, RobotsRules](max_entries=8, ttl=600.0, clock=clock)
-        monkeypatch.setattr(engine, "robots_cache", robots)
-        value = RobotsRules([], [], None, RobotsSource.unavailable)
+        _times, clock, robots, value = _robots_sweep_setup(monkeypatch, 5000.0)
         robots.put("live.test", value, ttl=600.0)
         robots.put("expired.test", value, ttl=-1.0)
 
@@ -83,9 +89,9 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
         """A ``now``/``clock`` parameter lets a caller inject a stamp from another
         domain; the container's own clock is the only admissible one.
         """
-        from crawlutron.orchestration.engine import purge_robots_cache
         from crawlutron.safety.bounded_ttl import BoundedTTLCache
         from crawlutron.service.cache_sweep import cache_maintenance_once, sweep_cache_forever
+        from crawlutron.transport.robots import purge_robots_cache
 
         seams = (
             BoundedTTLCache.purge_expired,
@@ -111,18 +117,10 @@ class TestRobotsPurgeSharesTheCacheClockDomain:
         """The shipped tick, not just the pass it calls: an epoch clock supplied by the
         sweep purged every robots entry, silently disabling the cache.
         """
-        from crawlutron.orchestration import engine
-        from crawlutron.safety.bounded_ttl import BoundedTTLCache
         from crawlutron.service import cache_sweep
-        from crawlutron.transport.content_cache import ContentCache
-        from crawlutron.transport.robots import RobotsRules
-        from crawlutron.vocabulary.robots import RobotsSource
         from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
 
-        times, clock = arrange_clock(start=5000.0)
-        robots = BoundedTTLCache[str, RobotsRules](max_entries=8, ttl=600.0, clock=clock)
-        monkeypatch.setattr(engine, "robots_cache", robots)
-        value = RobotsRules([], [], None, RobotsSource.unavailable)
+        times, clock, robots, value = _robots_sweep_setup(monkeypatch, 5000.0)
         for key, ttl in ttls.items():
             robots.put(key, value, ttl=ttl)
         assert len(robots) == len(ttls)

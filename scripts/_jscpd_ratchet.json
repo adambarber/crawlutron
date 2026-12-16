@@ -1,5 +1,5 @@
 {
-  "count": 921,
+  "count": 920,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -166,7 +166,6 @@
     "tests/api/test_async_crawl_cancel_while_queued.py | tests/api/test_async_crawl_semaphore.py | f46dd7e01aba62c1": 1,
     "tests/api/test_async_crawl_semaphore.py | tests/api/test_async_crawl_semaphore.py | 03252c7adf92c089": 1,
     "tests/api/test_body_cap_streaming.py | tests/api/test_body_cap_streaming.py | 06c02c73f6ad6cd7": 1,
-    "tests/api/test_cache_sweep.py | tests/api/test_cache_sweep.py | ddc4e725d6a7a040": 1,
     "tests/api/test_caller_auth.py | tests/api/test_caller_auth.py | 1ba6a6e734162e90": 1,
     "tests/api/test_caller_auth.py | tests/api/test_caller_auth.py | 22679362ab705173": 1,
     "tests/api/test_caller_auth.py | tests/api/test_caller_auth.py | 3172ec4e928b3ad0": 1,

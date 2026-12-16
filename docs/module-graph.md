@@ -571,9 +571,9 @@ graph LR
     service_async_crawl_runner --> vocabulary_taxonomy
     service_async_crawl_runner --> normalized_url
     service_async_crawl_runner --> url_redaction
-    service_cache_sweep --> orchestration_engine
     service_cache_sweep --> service_sweep_loop
     service_cache_sweep --> transport_content_cache
+    service_cache_sweep --> transport_robots
     service_caller_auth --> models_caller_identity
     service_caller_auth --> models_caller_key
     service_caller_auth --> models_quota_count

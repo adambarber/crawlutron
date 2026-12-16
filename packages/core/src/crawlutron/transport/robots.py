@@ -54,6 +54,13 @@ robots_cache: BoundedTTLCache[tuple[str, HostPolicy], RobotsRules] = BoundedTTLC
     max_entries=ROBOTS_CACHE_MAX_ENTRIES,
     ttl=ROBOTS_CACHE_TTL_SECONDS,
 )
+
+
+def purge_robots_cache() -> int:
+    """Purge expired robots rules from the shared cache; return the removed count."""
+    return robots_cache.purge_expired()
+
+
 _inflight: dict[tuple[str, HostPolicy], asyncio.Task[RobotsRules]] = {}
 
 
@@ -286,6 +293,7 @@ __all__ = [
     "RobotsRules",
     "cached_sitemaps",
     "load_robots_rules",
+    "purge_robots_cache",
     "robots_allows",
     "robots_cache",
     "robots_pattern_to_regex",

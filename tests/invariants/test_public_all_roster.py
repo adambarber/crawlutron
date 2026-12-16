@@ -167,7 +167,13 @@ def test_the_all_order_detector_bites():
 
 def test_engine_exposes_no_robots_reexport_aliases() -> None:
     """The live robots doors are imported from their true home."""
-    for name in ("RobotsMatcher", "load_robots_rules", "cached_sitemaps"):
+    for name in (
+        "RobotsMatcher",
+        "load_robots_rules",
+        "cached_sitemaps",
+        "purge_robots_cache",
+        "robots_cache",
+    ):
         assert not hasattr(engine, name), name
 
 

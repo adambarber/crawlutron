@@ -54,11 +54,6 @@ if TYPE_CHECKING:
     from crawlutron.models.webhook_target import WebhookTarget
 
 logger = logging.getLogger(__name__)
-robots_cache = _robots_policy.robots_cache
-
-
-def purge_robots_cache() -> int:
-    return robots_cache.purge_expired()
 
 
 def parse_lastmod(lastmod: str | None) -> float | None:
@@ -309,12 +304,12 @@ def _pipeline_dependencies(
 
 def _reset() -> None:
     """Rebuild every process-wide resource the engine shares across crawls."""
-    robots_cache.clear()
+    _robots_policy.robots_cache.clear()
 
 
 def _has() -> bool:
     """Whether the engine's own shared resource still holds state."""
-    return bool(robots_cache)
+    return bool(_robots_policy.robots_cache)
 
 
 process_state.register(__name__, _reset, _has)

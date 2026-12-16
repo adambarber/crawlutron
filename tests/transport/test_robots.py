@@ -8,12 +8,17 @@ from unittest.mock import patch
 
 from crawlutron.admission.policy import read_policy
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.orchestration import engine as engine_mod
 from crawlutron.orchestration.engine import crawl_request
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
+from crawlutron.transport import robots as robots_mod
 from crawlutron.transport.cache import HttpCache
 from crawlutron.transport.fetch_policy import discovery_diagnostics
-from crawlutron.transport.robots import RobotsRules, robots_allows, robots_pattern_to_regex
+from crawlutron.transport.robots import (
+    RobotsRules,
+    purge_robots_cache,
+    robots_allows,
+    robots_pattern_to_regex,
+)
 from crawlutron.vocabulary.robots import RobotsSource
 from tests._fetch_doubles import FetcherDouble
 from tests._fetcher_factories import fake_fetcher as _fake_fetcher
@@ -38,7 +43,7 @@ class TestRobotsCacheLocking:
         # that callers must compose correctly. The shared cache is that audited type.
         from crawlutron.safety.bounded_ttl import BoundedTTLCache
 
-        cache = engine_mod.robots_cache
+        cache = robots_mod.robots_cache
         assert isinstance(cache, BoundedTTLCache)
         assert hasattr(cache, "put") and hasattr(cache, "purge_expired") and hasattr(cache, "peek")
 
@@ -123,26 +128,24 @@ def test_identical_patterns_on_different_hosts_are_isolated():
 
 
 def test_purge_removes_only_expired_production_tuples():
-    import crawlutron.orchestration.engine as em
-    from crawlutron.orchestration.engine import purge_robots_cache
 
-    assert isinstance(em.robots_cache, BoundedTTLCache)
-    em.robots_cache.clear()
+    assert isinstance(robots_mod.robots_cache, BoundedTTLCache)
+    robots_mod.robots_cache.clear()
     try:
         # Expired entry: ttl-1 (engines treat expires_at > now as fresh).
-        em.robots_cache.put(
+        robots_mod.robots_cache.put(
             robots_entry_key("http://old.test"), RobotsRules([], [], None, RobotsSource.unavailable), ttl=-1.0
         )
-        em.robots_cache.put(
+        robots_mod.robots_cache.put(
             robots_entry_key("http://fresh.test"),
             RobotsRules([], [], None, RobotsSource.unavailable),
             ttl=600.0,
         )
         assert purge_robots_cache() == 1
-        assert em.robots_cache.get(robots_entry_key("http://old.test")) is None
-        assert em.robots_cache.get(robots_entry_key("http://fresh.test")) is not None
+        assert robots_mod.robots_cache.get(robots_entry_key("http://old.test")) is None
+        assert robots_mod.robots_cache.get(robots_entry_key("http://fresh.test")) is not None
     finally:
-        em.robots_cache.clear()
+        robots_mod.robots_cache.clear()
 
 
 async def test_purge_handles_production_shaped_entries():
@@ -151,16 +154,15 @@ async def test_purge_handles_production_shaped_entries():
     Production stores the 3-tuple under a (origin, policy) key; both halves
     of that shape used to be wrong here at once, raising on purge."""
 
-    import crawlutron.orchestration.engine as em
     from crawlutron.orchestration.engine import crawl_request
     from crawlutron.transport.robots import ROBOTS_CACHE_MAX_ENTRIES
 
-    em.robots_cache.clear()
+    robots_mod.robots_cache.clear()
     try:
         for i in range(ROBOTS_CACHE_MAX_ENTRIES + 1):
             # Stale entries (ttl -1) stay present under the chokepoint's purge-only-deletion semantics; the is
             # that a full cache must not crash purging during a real crawl.
-            em.robots_cache.put(
+            robots_mod.robots_cache.put(
                 robots_entry_key(f"http://purge-{i}.test"),
                 RobotsRules([], [], None, RobotsSource.unavailable),
                 ttl=-1.0,
@@ -179,37 +181,34 @@ async def test_purge_handles_production_shaped_entries():
             http_fetcher=fetcher,
         )
         assert result["results"][0].status == "success"
-        assert len(em.robots_cache) <= ROBOTS_CACHE_MAX_ENTRIES
+        assert len(robots_mod.robots_cache) <= ROBOTS_CACHE_MAX_ENTRIES
     finally:
-        em.robots_cache.clear()
+        robots_mod.robots_cache.clear()
 
 
 def test_failure_ttl_is_60s_not_600s():
     """G3 pin: robots transport failure writes ttl=60s, not the 600s default."""
 
-    import crawlutron.orchestration.engine as em
-
-    em.robots_cache.clear()
+    robots_mod.robots_cache.clear()
     try:
         # Pin the stored per-entry TTL: a 500 response writes rules=[(False,"/")]
         # with ttl=min(600,60)=60 seconds.
         key = robots_entry_key("http://fail-ttl.test")
         pinned = RobotsRules([(False, "/")], [], None, RobotsSource.unreachable)
-        em.robots_cache.put(key, pinned, ttl=60.0)
-        assert em.robots_cache.peek(key) == pinned
-        delta = em.robots_cache.time_until_expiry(key)
+        robots_mod.robots_cache.put(key, pinned, ttl=60.0)
+        assert robots_mod.robots_cache.peek(key) == pinned
+        delta = robots_mod.robots_cache.time_until_expiry(key)
         assert delta is not None, "the fetch wrote a robots entry; the cache must hold it"
         # 60s TTL at write time → delta ≈ 60, never the 600s default.
         assert delta > 45.0 and delta < 90.0
     finally:
-        em.robots_cache.clear()
+        robots_mod.robots_cache.clear()
 
 
 async def test_robots_cache_shared_across_requests():
-    import crawlutron.orchestration.engine as em
 
     # Reset any module-level robots cache so the test is deterministic.
-    cache = getattr(em, "robots_cache", None)
+    cache = getattr(robots_mod, "robots_cache", None)
     if isinstance(cache, dict):
         cache.clear()
 
