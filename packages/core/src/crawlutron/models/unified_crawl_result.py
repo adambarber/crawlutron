@@ -104,9 +104,10 @@ class UnifiedCrawlResult(BaseModel):
     validators: Annotated[
         ContentValidators | None,
         Field(
-            description="Origin validators (ETag / Last-Modified) for the delivered representation. Echo "
-            "these back via CrawlRequest.validators to revalidate cheaply; a 304 yields a not_modified "
-            "result.",
+            description="Origin validators (ETag / Last-Modified) for the delivered representation. "
+            "To revalidate cheaply, echo them back via CrawlRequest.validators keyed by URL using "
+            "the FetchValidators field names (if_none_match / if_modified_since); a 304 yields a "
+            "not_modified result.",
         ),
     ] = None
     delta_classification: str | None = None

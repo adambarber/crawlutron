@@ -339,6 +339,38 @@ def test_validator_values_honor_the_header_value_law():
         FetchValidators(if_none_match='"a\x00b"')
 
 
+def test_unified_result_validator_description_names_the_echo_vocabulary():
+    """Kills the mutant that documents the refused bare etag/last_modified payload."""
+    from typing import get_args, get_origin
+
+    from crawlutron.models.crawl_request import CrawlRequest
+    from crawlutron.models.fetch_validators import FetchValidators
+    from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
+
+    description = UnifiedCrawlResult.model_fields["validators"].description or ""
+    request_annotation = CrawlRequest.model_fields["validators"].annotation
+    assert get_origin(request_annotation) is dict
+    key_type, value_type = get_args(request_annotation)
+    assert key_type is str and value_type is FetchValidators
+    assert "URL" in description
+    for field_name in FetchValidators.model_fields:
+        assert field_name in description, f"description omits {field_name}"
+
+
+def test_validator_payload_is_url_keyed_and_the_bare_payload_names_etag():
+    """The real echo shape constructs; the old bare dump is refused by field path."""
+    from crawlutron.models.crawl_request import CrawlRequest
+
+    request = CrawlRequest(
+        url="https://example.com/",
+        validators={"https://example.com/": {"if_none_match": "abc"}},
+    )
+    assert request.validators["https://example.com/"].if_none_match == "abc"
+    with pytest.raises(ValidationError) as caught:
+        CrawlRequest(url="https://example.com/", validators={"etag": "abc"})
+    assert "validators.etag" in str(caught.value)
+
+
 class TestJobControlActionIsALiteral:
     """The action is one of three words, validated at the model edge.
 
