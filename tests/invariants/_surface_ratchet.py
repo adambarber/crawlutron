@@ -142,6 +142,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/limits.py": (7, 5),
     "packages/extract/src/crawlutron_extract/models.py": (2, 0),
     "packages/extract/src/crawlutron_extract/office.py": (1, 1),
+    # #2093: notes_member_name resolves a slide's notes part through its OPC relationship.
+    "packages/extract/src/crawlutron_extract/office_notes.py": (1, 1),
     "packages/extract/src/crawlutron_extract/_extract.py": (2, 1),
     "packages/extract/src/crawlutron_extract/charset.py": (1, 1),
     # #2223: one `Selectors` carrier, both selection doors, the flag names and the

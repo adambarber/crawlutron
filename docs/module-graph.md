@@ -1575,8 +1575,10 @@ graph LR
     links --> _html_common
     links --> limits
     office --> limits
+    office --> office_notes
     office --> pdf_inflate
     office --> safe_regex
+    office_notes --> safe_regex
     pagination --> _html_common
     pdf_inflate --> limits
     pdf_pass --> limits

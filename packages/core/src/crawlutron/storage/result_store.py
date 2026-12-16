@@ -6,6 +6,7 @@ connection. Payloads store keyed by ``request_id`` with TTL + count + byte guard
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
@@ -167,6 +168,46 @@ class CrawlResultStore(_PayloadStoreGuardrails):
         now = self._clock()
         return now - self._ttl_seconds if self._ttl_seconds > 0 else 0.0
 
+    def _fetch_page_rows(
+        self,
+        cutoff: float,
+        *,
+        owner: str | None,
+        scan: tuple[float, str] | None,
+        limit: int,
+    ) -> list[sqlite3.Row]:
+        """One bounded raw-row batch after ``scan``, ordered newest first."""
+        with txn_read(self._conn, owner="result_store.payloads_page_rows"):
+            if scan is None:
+                if owner is None:
+                    return self._conn.execute(
+                        "SELECT stored_at, request_id, payload FROM results"
+                        " WHERE stored_at >= ? ORDER BY stored_at DESC, request_id DESC LIMIT ?",
+                        (cutoff, limit),
+                    ).fetchall()
+                return self._conn.execute(
+                    "SELECT stored_at, request_id, payload FROM results"
+                    " WHERE stored_at >= ? AND owner = ?"
+                    " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
+                    (cutoff, owner, limit),
+                ).fetchall()
+            at, after_id = scan
+            if owner is None:
+                return self._conn.execute(
+                    "SELECT stored_at, request_id, payload FROM results"
+                    " WHERE stored_at >= ? AND (stored_at < ? OR (stored_at = ? AND "
+                    "request_id < ?))"
+                    " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
+                    (cutoff, at, at, after_id, limit),
+                ).fetchall()
+            return self._conn.execute(
+                "SELECT stored_at, request_id, payload FROM results"
+                " WHERE stored_at >= ? AND owner = ?"
+                " AND (stored_at < ? OR (stored_at = ? AND request_id < ?))"
+                " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
+                (cutoff, owner, at, at, after_id, limit),
+            ).fetchall()
+
     def payloads_page(
         self, *, limit: int, cursor: tuple[float, str] | None = None, owner: str | None = None
     ) -> list[tuple[tuple[float, str], JsonValue]]:
@@ -175,54 +216,31 @@ class CrawlResultStore(_PayloadStoreGuardrails):
         When ``owner`` is given, only rows owned by that caller are returned.
         """
         cutoff = self._cutoff()
-        with self._lock:
-            with txn_read(self._conn, owner="result_store.payloads_page"):
-                if cursor is None:
-                    if owner is None:
-                        rows = self._conn.execute(
-                            "SELECT stored_at, request_id, payload FROM results"
-                            " WHERE stored_at >= ? ORDER BY stored_at DESC, request_id DESC LIMIT ?",
-                            (cutoff, limit),
-                        ).fetchall()
-                    else:
-                        rows = self._conn.execute(
-                            "SELECT stored_at, request_id, payload FROM results"
-                            " WHERE stored_at >= ? AND owner = ?"
-                            " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
-                            (cutoff, owner, limit),
-                        ).fetchall()
-                else:
-                    at, request_id = cursor
-                    if owner is None:
-                        rows = self._conn.execute(
-                            "SELECT stored_at, request_id, payload FROM results"
-                            " WHERE stored_at >= ? AND (stored_at < ? OR (stored_at = ? AND "
-                            "request_id < ?))"
-                            " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
-                            (cutoff, at, at, request_id, limit),
-                        ).fetchall()
-                    else:
-                        rows = self._conn.execute(
-                            "SELECT stored_at, request_id, payload FROM results"
-                            " WHERE stored_at >= ? AND owner = ?"
-                            " AND (stored_at < ? OR (stored_at = ? AND request_id < ?))"
-                            " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
-                            (cutoff, owner, at, at, request_id, limit),
-                        ).fetchall()
         page: list[tuple[tuple[float, str], JsonValue]] = []
-        for stored_at, request_id, payload in rows:
-            try:
-                value = parse_stored_json(payload)
-            except ParseRefused as exc:
-                _logger.warning(
-                    "result_entry_corrupt",
-                    extra={
-                        "request_id": redact_urls_in_text(request_id),
-                        "error": redact_urls_in_text(str(exc)),
-                    },
-                )
-                continue
-            page.append(((stored_at, request_id), value))
+        with self._lock, txn_read(self._conn, owner="result_store.payloads_page"):
+            scan = cursor
+            while len(page) < limit:
+                rows = self._fetch_page_rows(cutoff, owner=owner, scan=scan, limit=limit)
+                if not rows:
+                    break
+                for stored_at, request_id, payload in rows:
+                    try:
+                        value = parse_stored_json(payload)
+                    except ParseRefused as exc:
+                        _logger.warning(
+                            "result_entry_corrupt",
+                            extra={
+                                "request_id": redact_urls_in_text(request_id),
+                                "error": redact_urls_in_text(str(exc)),
+                            },
+                        )
+                        continue
+                    page.append(((stored_at, request_id), value))
+                    if len(page) >= limit:
+                        break
+                if len(rows) < limit:
+                    break
+                scan = (rows[-1][0], rows[-1][1])
         return page
 
     def retained_count(self, *, owner: str | None = None) -> int:

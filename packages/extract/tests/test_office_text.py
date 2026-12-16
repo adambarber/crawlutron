@@ -155,6 +155,82 @@ def test_the_old_wrong_notes_path_is_ignored():
     assert result.text == "[Slide 1]\nBody"
 
 
+def _notes_xml(body: str) -> bytes:
+    """A PowerPoint-shaped notes slide with a body placeholder and a sldNum field."""
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>'
+        '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr>'
+        '<a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/>'
+        "</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>"
+        f"<a:t>{body}</a:t></a:r></a:p></p:txBody></p:sp>"
+        '<p:sp><p:nvSpPr><p:cNvPr id="4" name="Slide Number Placeholder 3"/>'
+        '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>'
+        '<p:nvPr><p:ph type="sldNum" sz="quarter" idx="10"/></p:nvPr></p:nvSpPr><p:spPr/>'
+        '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{GUID}" type="slidenum">'
+        "<a:t>1</a:t></a:fld></a:p></p:txBody></p:sp>"
+        "</p:spTree></p:cSld></p:notes>"
+    ).encode()
+
+
+def _pptx_one_slide_with_notes(notes_xml: bytes) -> bytes:
+    slide = b"<p:sld><p:cSld><p:sp><a:t>Body</a:t></p:sp></p:cSld></p:sld>"
+    return _make_zip(
+        _content_types_xml([(b"/ppt/slides/slide1.xml", b"slide+xml")]),
+        b"",
+        slide,
+        extra=[("ppt/notesSlides/notesSlide1.xml", notes_xml)],
+        main_path="ppt/slides/slide1.xml",
+    )
+
+
+def test_a_notes_slide_with_only_the_slide_number_placeholder_emits_no_notes():
+    """Kills the mutant that reports the sldNum field's digit as speaker notes."""
+    result = extract(_pptx_one_slide_with_notes(_notes_xml("")), PPTX_TYPE)
+    assert result.text == "[Slide 1]\nBody"
+
+
+def test_a_real_notes_body_extracts_while_the_slide_number_is_dropped():
+    """Kills the mutant that drops the whole notes shape instead of only sldNum."""
+    result = extract(_pptx_one_slide_with_notes(_notes_xml("Real note")), PPTX_TYPE)
+    assert result.text == "[Slide 1]\nBody\n[Notes] Real note"
+
+
+def test_notes_are_attributed_through_the_slide_opc_relationship():
+    """Kills the stem-matching mutant on a deck whose notes are reordered."""
+    slide1 = b"<p:sld><p:cSld><p:sp><a:t>First body</a:t></p:sp></p:cSld></p:sld>"
+    slide2 = b"<p:sld><p:cSld><p:sp><a:t>Second body</a:t></p:sp></p:cSld></p:sld>"
+
+    def rels(notes_index: int) -> bytes:
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.'
+            'openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" '
+            f'Target="../notesSlides/notesSlide{notes_index}.xml"/></Relationships>'
+        ).encode()
+
+    notes1 = b'<?xml version="1.0"?><p:notes><a:t>Notes for second</a:t></p:notes>'
+    notes2 = b'<?xml version="1.0"?><p:notes><a:t>Notes for first</a:t></p:notes>'
+    pptx = _make_zip(
+        _content_types_xml([(b"/ppt/slides/slide1.xml", b"slide+xml")]),
+        b"",
+        slide1,
+        extra=[
+            ("ppt/slides/slide2.xml", slide2),
+            ("ppt/slides/_rels/slide1.xml.rels", rels(2)),
+            ("ppt/slides/_rels/slide2.xml.rels", rels(1)),
+            ("ppt/notesSlides/notesSlide1.xml", notes1),
+            ("ppt/notesSlides/notesSlide2.xml", notes2),
+        ],
+        main_path="ppt/slides/slide1.xml",
+    )
+    result = extract(pptx, PPTX_TYPE)
+    assert result.text == (
+        "[Slide 1]\nFirst body\n[Notes] Notes for first\n[Slide 2]\nSecond body\n[Notes] Notes for second"
+    )
+
+
 @pytest.mark.parametrize("name", sorted(STRIP_GOLDEN))
 def test_each_strip_golden_reaches_the_notes_door(name):
     """The product door, not just the pattern: the note text must match the golden."""

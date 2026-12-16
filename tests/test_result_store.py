@@ -180,6 +180,23 @@ def test_a_corrupt_page_row_is_skipped_and_logged_beside_a_good_sibling(tmp_path
     assert warnings[0].__dict__["request_id"] == "crawl_corrupt"
 
 
+def test_a_corrupt_page_head_row_does_not_consume_the_page_window(tmp_path, caplog):
+    """Kills the mutant that applies LIMIT before skipping corrupt rows: limit=1 sees past it."""
+    store = _store_with_corrupt_payload(tmp_path, good=True)
+    try:
+        with closing(sqlite3.connect(tmp_path / "corrupt.db")) as conn:
+            conn.execute("UPDATE results SET stored_at = ? WHERE request_id = ?", (2000.0, "crawl_corrupt"))
+            conn.commit()
+        with caplog.at_level(logging.WARNING):
+            page = store.payloads_page(limit=1)
+    finally:
+        store.close()
+
+    assert _page_payloads(page) == [_payload("good")]
+    warnings = [r.getMessage() for r in caplog.records if r.getMessage() == "result_entry_corrupt"]
+    assert warnings == ["result_entry_corrupt"]
+
+
 def test_a_corrupt_page_warning_redacts_and_escapes_the_request_id(tmp_path, caplog):
     """Kills the mutant that logs the corrupt row's request id raw."""
     store = _store_with_corrupt_payload(tmp_path)

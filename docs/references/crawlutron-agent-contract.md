@@ -171,8 +171,9 @@ Persist these fields downstream for auditability and policy review:
 - `discovered_links_truncated`
 - `error`
 - `validators` (origin `etag` / `last_modified`; feed back via
-  `CrawlRequest.validators` to revalidate cheaply — a `304` yields a
-  `not_modified` result with no content instead of a full fetch)
+  `CrawlRequest.validators` keyed by URL with `if_none_match` / `if_modified_since`
+  to revalidate cheaply — a `304` yields a `not_modified` result with no content
+  instead of a full fetch)
 
 ## Result Retrieval
 

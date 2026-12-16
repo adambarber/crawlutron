@@ -36,6 +36,7 @@ HOSTILE_HEAD: dict[str, tuple[str, int]] = {
     "_WT_TEXT_RE": ("<w:t", 150_000),
     "_WT_PSTYLE_RE": ("<w:pStyle ", 150_000),
     "_DRAWING_TEXT_RE": ("<a:t", 150_000),
+    "_SLD_NUM_PH_RE": ("<p:ph ", 150_000),
     "_SST_TEXT_RE": ("<t", 150_000),
     "_CELL_TYPE_RE": ("a t=", 150_000),
     "_CELL_TEXT_RE": ("<t", 150_000),
@@ -71,6 +72,7 @@ ELEMENT_SCANS: dict[str, tuple[str, int]] = {
     "w:tr": ("<w:tr>x</w:tr>", 100_000),
     "w:tc": ("<w:tc>x</w:tc>", 100_000),
     "c": ("<c>x</c>", 100_000),
+    "p:sp": ("<p:sp>x</p:sp>", 100_000),
 }
 
 #: A realistic sample and the text a working pattern must find in it. A row whose
@@ -81,6 +83,7 @@ NEEDLE: dict[str, tuple[str, str | None]] = {
     "_WT_TEXT_RE": ("<w:t>hello</w:t>", "hello"),
     "_WT_PSTYLE_RE": ('<w:pStyle w:val="Heading1"/>', "Heading1"),
     "_DRAWING_TEXT_RE": ("<a:t>hello</a:t>", "hello"),
+    "_SLD_NUM_PH_RE": ('<p:ph type="sldNum" sz="quarter"/>', None),
     "_SST_TEXT_RE": ("<t>hello</t>", "hello"),
     "_CELL_TYPE_RE": ('<c t="s">', "s"),
     "_CELL_TEXT_RE": ("<t>hello</t>", "hello"),
