@@ -43,8 +43,8 @@ BLOCK_LENGTH = 40
 _BUDGETS = {
     "abc size": 0,
     # LOWERED 358 -> 357 (#383); 355 -> 348 (#419); 348 -> 345 (#314); 345 -> 346 (#1131);
-    # 346 -> 345 (#1131); 343 (#2142 envelope builder split); 342 (#2257); 338 (#2219 watch split).
-    "largest class": 338,
+    # 346 -> 345 (#1131); 343 (#2142); 342 (#2257); 338 (#2219); 337 (#2343 aset mirror).
+    "largest class": 337,
 }
 
 #: The scripts/ tree: SEALED at zero by #419 (main and _run split; the rows
