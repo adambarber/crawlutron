@@ -155,6 +155,16 @@ def _validators_for(state: PipelineState, job: CrawlTask) -> dict[str, str] | No
     return state.validators_by_url.get(job.normalized_url)
 
 
+def _resolved_content_cache(state: PipelineState) -> ContentCache | None:
+    """The one content cache both the fetch chain and the seed filter read.
+
+    The state's own cache wins; otherwise the dependency's, only while the feature is enabled.
+    """
+    return state.content_cache or (
+        state.dependencies.get_content_cache() if state.settings.content_cache_enabled else None
+    )
+
+
 async def _run_job(state: PipelineState, job: CrawlTask) -> tuple[int, EngineCrawlResult]:
     robots_sitemaps = (
         []
@@ -176,8 +186,7 @@ async def _run_job(state: PipelineState, job: CrawlTask) -> tuple[int, EngineCra
                 browser_worker=state.browser_worker,
                 global_concurrency=state.settings.global_concurrency,
                 cache=state.cache or state.dependencies.shared_http_cache,
-                content_cache=state.content_cache
-                or (state.dependencies.get_content_cache() if state.settings.content_cache_enabled else None),
+                content_cache=_resolved_content_cache(state),
                 scheduler=state.scheduler,
                 domain=job.domain,
                 robots_sitemaps=robots_sitemaps,
@@ -262,7 +271,7 @@ async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[Normalize
         await asyncio.to_thread(
             state.dependencies.fresh_seeds,
             candidates,
-            state.content_cache,
+            _resolved_content_cache(state),
             state.policy,
             settings=state.settings,
         )
