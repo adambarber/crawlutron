@@ -250,30 +250,14 @@ def test_a_cross_thread_probe_of_an_open_connection_is_live() -> None:
 
 def test_a_connection_opened_in_another_thread_is_live_from_this_one(monkeypatch) -> None:
     """An off-thread connection reads live while open, and its own close is recorded."""
-    from tests._store_leak_ledger import _tracking_connect
+    from tests._store_leak_ledger import _cross_thread_connection, _tracking_connect
 
     monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
-    opened: list[sqlite3.Connection] = []
-    ready, release = threading.Event(), threading.Event()
-
-    def opener() -> None:
-        opened.append(sqlite3.connect(":memory:"))
-        ready.set()
-        release.wait(timeout=10)
-        opened[0].close()
-
-    thread = threading.Thread(target=opener)
-    thread.start()
-    try:
-        assert ready.wait(timeout=10)
-        assert still_executing(opened[0]) is True
+    with _cross_thread_connection() as (conn, release):
+        assert still_executing(conn) is True
         release.set()
-        thread.join()
-        assert still_executing(opened[0]) is False
-    finally:
-        release.set()
-        thread.join()
-        _forget_connection(opened[0])
+    assert still_executing(conn) is False
+    _forget_connection(conn)
 
 
 def test_a_foreign_connection_factory_is_refused_loudly(monkeypatch) -> None:
@@ -320,28 +304,13 @@ def test_the_sweep_problem_joins_this_process_and_every_worker() -> None:
 def test_a_failed_cross_thread_close_is_never_recorded_as_closed(monkeypatch) -> None:
     """F1: the record follows the close. A close sqlite refuses (wrong thread)
     must leave the connection LIVE, or a hidden leak sweeps as CLOSED."""
-    from tests._store_leak_ledger import _tracking_connect
+    from tests._store_leak_ledger import _cross_thread_connection, _tracking_connect
 
     monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
-    opened: list[sqlite3.Connection] = []
-    ready, release = threading.Event(), threading.Event()
-
-    def opener() -> None:
-        opened.append(sqlite3.connect(":memory:"))
-        ready.set()
-        release.wait(timeout=10)
-        opened[0].close()
-
-    thread = threading.Thread(target=opener)
-    thread.start()
-    try:
-        assert ready.wait(timeout=10)
+    with _cross_thread_connection() as (conn, _release):
         with pytest.raises(sqlite3.ProgrammingError):
-            opened[0].close()  # refused: a foreign thread may not close it
-        assert still_executing(opened[0]) is True, "a failed close was recorded as a close"
-    finally:
-        release.set()
-        thread.join()
+            conn.close()  # refused: a foreign thread may not close it
+        assert still_executing(conn) is True, "a failed close was recorded as a close"
 
 
 class _CountingConnection(_RecordedConnection):
@@ -357,28 +326,13 @@ class _CountingConnection(_RecordedConnection):
 def test_a_cross_thread_probe_of_an_open_connection_runs_no_sql(monkeypatch) -> None:
     """F6: a foreign-thread probe reads the record, never SQL that can block on
     the opener's mutex (one battery hang, two 120s dumps on loaded hosts)."""
-    from tests._store_leak_ledger import _tracking_connect
+    from tests._store_leak_ledger import _cross_thread_connection, _tracking_connect
 
     monkeypatch.setattr(sqlite3, "connect", _tracking_connect)
-    opened: list[sqlite3.Connection] = []
-    ready, release = threading.Event(), threading.Event()
-
-    def opener() -> None:
-        opened.append(sqlite3.connect(":memory:", factory=_CountingConnection))
-        ready.set()
-        release.wait(timeout=10)
-        opened[0].close()
-
     _CountingConnection.executes = 0
-    thread = threading.Thread(target=opener)
-    thread.start()
-    try:
-        assert ready.wait(timeout=10)
-        assert still_executing(opened[0]) is True
+    with _cross_thread_connection(factory=_CountingConnection) as (conn, _release):
+        assert still_executing(conn) is True
         assert _CountingConnection.executes == 0, "a cross-thread probe executed SQL on a foreign connection"
-    finally:
-        release.set()
-        thread.join()
 
 
 def test_a_leaked_threads_late_open_names_its_opener_not_the_running_test(monkeypatch) -> None:

@@ -158,35 +158,21 @@ def test_the_sweep_forgets_a_tracked_connection_already_closed() -> None:
 def test_the_sweep_buckets_a_cross_thread_connection_red_without_aborting() -> None:
     """F5: the sweep's own close cannot abort the hook chain. A cross-thread
     refusal leaves the connection tracked, so the verdict buckets it RED."""
-    import threading
-
     from tests._store_leak_ledger import (
         _APP_FACTORY_OWNER,
+        _cross_thread_connection,
         close_app_factory_connections,
     )
 
-    opened: list[sqlite3.Connection] = []
-    ready, release = threading.Event(), threading.Event()
-
-    def opener() -> None:
-        opened.append(sqlite3.connect(":memory:"))
-        ready.set()
-        release.wait(timeout=10)
-        opened[0].close()
-
-    thread = threading.Thread(target=opener)
-    thread.start()
-    try:
-        assert ready.wait(timeout=10)
-        with _isolated_session_ledger():
-            _seed_ledger(opened[0], _APP_FACTORY_OWNER)
-            close_app_factory_connections()  # must not raise from this thread
-            verdict = open_at_teardown()
-            assert verdict.red, f"the cross-thread connection was not bucketed red: {verdict}"
-    finally:
-        release.set()
-        thread.join()
-        _forget_connection(opened[0])
+    with _cross_thread_connection() as (conn, _release):
+        try:
+            with _isolated_session_ledger():
+                _seed_ledger(conn, _APP_FACTORY_OWNER)
+                close_app_factory_connections()  # must not raise from this thread
+                verdict = open_at_teardown()
+                assert verdict.red, f"the cross-thread connection was not bucketed red: {verdict}"
+        finally:
+            _forget_connection(conn)
 
 
 def test_the_live_scan_never_reports_a_closed_entry() -> None:

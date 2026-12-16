@@ -13,6 +13,8 @@ import sqlite3
 import sys
 import threading
 import weakref
+from collections.abc import Generator
+from contextlib import contextmanager
 from types import FrameType
 from typing import NamedTuple
 
@@ -304,6 +306,33 @@ def open_at_teardown() -> TeardownVerdict:
         else:
             unclosed_after_finalize.append(f"{sites[cid]} [owner gone, finalizer did not close]")
     return TeardownVerdict(tuple(owned_open), tuple(unclosed_after_finalize), finalized, closed)
+
+
+@contextmanager
+def _cross_thread_connection(
+    factory: type[sqlite3.Connection] | None = None,
+) -> Generator[tuple[sqlite3.Connection, threading.Event], None, None]:
+    """A connection opened on another thread, held open until the caller sets the event."""
+    opened: list[sqlite3.Connection] = []
+    ready, release = threading.Event(), threading.Event()
+
+    def opener() -> None:
+        if factory is None:
+            opened.append(sqlite3.connect(":memory:"))
+        else:
+            opened.append(sqlite3.connect(":memory:", factory=factory))
+        ready.set()
+        release.wait()
+        opened[0].close()
+
+    thread = threading.Thread(target=opener)
+    thread.start()
+    try:
+        assert ready.wait(timeout=10), "the opener thread never produced a connection"
+        yield opened[0], release
+    finally:
+        release.set()
+        thread.join()
 
 
 def _forget_connection(conn: sqlite3.Connection) -> None:
