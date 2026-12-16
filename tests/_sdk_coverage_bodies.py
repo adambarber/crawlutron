@@ -45,6 +45,52 @@ _SEARCH_BODY = {
     "data": [],
 }
 
+_ACCEPTED_BODY = {"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"}
+_TERMINAL_BODY = {
+    "request_id": "abc",
+    "submitted_count": 1,
+    "policy_schema_version": "1",
+    "success": True,
+    "results": [],
+}
+_CAPABILITIES_BODY = {
+    "service": "crawlutron",
+    "version": "1",
+    "policy_schema_version": "1",
+    "supported_strategies": [],
+    "supported_extractions": [],
+    "supported_classifications": [],
+    "output_fields": [],
+    "default_limits": {},
+    "features": {},
+    "auth": {},
+    "crawl_timing": {},
+    "search": {},
+    "mcp": {},
+    "openapi_url": "/openapi.json",
+    "swagger_ui_url": "/docs",
+}
+
+
+def _accepted_handler(request: httpx.Request) -> httpx.Response:
+    del request
+    return httpx.Response(202, json=_ACCEPTED_BODY)
+
+
+def _boom_handler(request: httpx.Request):
+    del request
+    raise httpx.ConnectError("boom")
+
+
+def _terminal_handler(request: httpx.Request) -> httpx.Response:
+    del request
+    return httpx.Response(200, json=_TERMINAL_BODY)
+
+
+def _health_handler(request: httpx.Request) -> httpx.Response:
+    del request
+    return httpx.Response(200, json={"status": "healthy"})
+
 
 def _scripted(statuses, seen, ok_body):
     """Replay ``statuses`` per request, returning ``ok_body`` on 200."""

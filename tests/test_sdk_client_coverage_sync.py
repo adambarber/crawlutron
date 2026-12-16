@@ -14,6 +14,12 @@ from crawlutron_sdk.models import (
     CrawlRequest,
     HealthResponse,
 )
+from tests._sdk_coverage_bodies import (
+    _CAPABILITIES_BODY,
+    _accepted_handler,
+    _boom_handler,
+    _health_handler,
+)
 
 
 def _sync_client(handler, *, timing=None) -> CrawlutronClientSync:
@@ -38,10 +44,7 @@ def test_sync_async_only_transport_refused():
 def test_sync_transport_failure_raises():
     """A sync transport failure becomes a CrawlutronTransportError."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("boom")
-
-    client = _sync_client(handler)
+    client = _sync_client(_boom_handler)
     try:
         with pytest.raises(CrawlutronTransportError, match="boom"):
             client.ready()
@@ -52,13 +55,7 @@ def test_sync_transport_failure_raises():
 def test_sync_crawl_async_returns_accepted():
     """The sync crawl_async door returns the accepted handle."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            202,
-            json={"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"},
-        )
-
-    client = _sync_client(handler)
+    client = _sync_client(_accepted_handler)
     try:
         accepted = client.crawl_async(CrawlRequest(url="https://example.com/"))
     finally:
@@ -70,10 +67,7 @@ def test_sync_crawl_async_returns_accepted():
 def test_sync_health_returns_response():
     """Sync health returns a typed HealthResponse."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"status": "healthy"})
-
-    client = _sync_client(handler)
+    client = _sync_client(_health_handler)
     try:
         response = client.health()
     finally:
@@ -85,10 +79,7 @@ def test_sync_health_returns_response():
 def test_sync_client_as_context_manager():
     """The sync client supports the context-manager protocol: __enter__ and __exit__ run."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"status": "healthy"})
-
-    with _sync_client(handler) as client:
+    with _sync_client(_health_handler) as client:
         response = client.health()
     assert response.status == "healthy"
 
@@ -96,10 +87,7 @@ def test_sync_client_as_context_manager():
 def test_sync_wait_for_transport_error_raises():
     """A sync transport error mid-poll is re-raised while budget remains."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("boom")
-
-    client = _sync_client(handler)
+    client = _sync_client(_boom_handler)
     try:
         with pytest.raises(CrawlutronTransportError, match="boom"):
             client.wait_for("abc", poll_interval=0, max_wait=60)
@@ -110,13 +98,7 @@ def test_sync_wait_for_transport_error_raises():
 def test_sync_wait_for_timeout():
     """Sync wait_for whose budget expires raises the timeout error."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            202,
-            json={"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"},
-        )
-
-    client = _sync_client(handler)
+    client = _sync_client(_accepted_handler)
     try:
         with pytest.raises(CrawlutronTransportError) as excinfo:
             client.wait_for("abc", poll_interval=0, max_wait=0.2)
@@ -169,26 +151,7 @@ def test_sync_capabilities_returns_response():
     """Sync capabilities returns a typed CapabilitiesResponse."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "service": "crawlutron",
-                "version": "1",
-                "policy_schema_version": "1",
-                "supported_strategies": [],
-                "supported_extractions": [],
-                "supported_classifications": [],
-                "output_fields": [],
-                "default_limits": {},
-                "features": {},
-                "auth": {},
-                "crawl_timing": {},
-                "search": {},
-                "mcp": {},
-                "openapi_url": "/openapi.json",
-                "swagger_ui_url": "/docs",
-            },
-        )
+        return httpx.Response(200, json=_CAPABILITIES_BODY)
 
     client = _sync_client(handler)
     try:

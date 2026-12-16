@@ -27,11 +27,15 @@ from crawlutron_sdk.models import (
 )
 from tests._clocks import Timeline
 from tests._sdk_coverage_bodies import (
+    _CAPABILITIES_BODY,
     _JOB_STATUS,
     _READY,
     _SEARCH_BODY,
     _WATCH_STATE,
+    _accepted_handler,
+    _boom_handler,
     _scripted,
+    _terminal_handler,
 )
 
 
@@ -93,13 +97,7 @@ async def test_async_retry_bounded_at_max_retries():
 async def test_async_poll_timeout_message():
     """A wait_for whose budget expires raises a timeout naming the request and bound."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            202,
-            json={"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"},
-        )
-
-    client = _client(handler)
+    client = _client(_accepted_handler)
     try:
         with pytest.raises(CrawlutronTransportError) as excinfo:
             await client.wait_for("abc", poll_interval=0, max_wait=0.2)
@@ -112,10 +110,7 @@ async def test_async_poll_timeout_message():
 async def test_async_poll_transport_error_raises_with_budget_left():
     """A transport error mid-poll is re-raised while the budget is not exhausted."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("boom")
-
-    client = _client(handler)
+    client = _client(_boom_handler)
     try:
         with pytest.raises(CrawlutronTransportError, match="boom"):
             await client.wait_for("abc", poll_interval=0, max_wait=60)
@@ -127,10 +122,7 @@ async def test_async_poll_transport_error_raises_with_budget_left():
 async def test_async_poll_transport_error_with_exhausted_budget_is_timeout():
     """Exhausted-budget transport error surfaces as the timeout, not the transport error."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("boom")
-
-    client = _client(handler)
+    client = _client(_boom_handler)
     try:
         with pytest.raises(CrawlutronTransportError) as excinfo:
             await client.wait_for("j1", poll_interval=0.0, max_wait=0.0)
@@ -169,23 +161,7 @@ _ASYNC_CASES = [
         "GET",
         "/v1/capabilities",
         CapabilitiesResponse,
-        {
-            "service": "crawlutron",
-            "version": "1",
-            "policy_schema_version": "1",
-            "supported_strategies": [],
-            "supported_extractions": [],
-            "supported_classifications": [],
-            "output_fields": [],
-            "default_limits": {},
-            "features": {},
-            "auth": {},
-            "crawl_timing": {},
-            "search": {},
-            "mcp": {},
-            "openapi_url": "/openapi.json",
-            "swagger_ui_url": "/docs",
-        },
+        _CAPABILITIES_BODY,
     ),
     (
         "GET",
@@ -254,19 +230,7 @@ async def test_async_methods_return_typed_responses(method, path, model, body):
 async def test_async_wait_for_no_budget_polls_once():
     """wait_for with max_wait=None polls once with no remaining bound (remaining is None)."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "request_id": "abc",
-                "submitted_count": 1,
-                "policy_schema_version": "1",
-                "success": True,
-                "results": [],
-            },
-        )
-
-    async with _client(handler) as client:
+    async with _client(_terminal_handler) as client:
         response = await client.wait_for("abc", max_wait=None)
     assert response.request_id == "abc"
 
