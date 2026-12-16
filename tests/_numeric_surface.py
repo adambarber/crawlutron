@@ -161,3 +161,58 @@ def walk(
             if isinstance(base, type) and issubclass(base, BaseModel):
                 pending.append(base)
     return visited, sorted(rows)
+
+
+def assert_door_declared(
+    kinds: Callable[[str, str], frozenset[str]], model_name: str, field_name: str
+) -> None:
+    """Kills a bare ``int`` field: no declared door means no yes/no refusal at all."""
+    assert kinds(model_name, field_name)
+
+
+def assert_refuses_boolean(
+    models: dict[str, type[BaseModel]],
+    kinds: Callable[[str, str], frozenset[str]],
+    model_name: str,
+    field_name: str,
+    *,
+    require_loc: bool = False,
+) -> None:
+    """Kills a door that is declared but does not fire: the message and kind both red."""
+    model = models[model_name]
+    caught = refusals(model, field_name, True)
+    assert caught, f"{model_name}.{field_name} accepted True"
+    if require_loc:
+        assert caught[0]["loc"][:1] == (field_name,)
+    if BOOLEAN_DOOR in kinds(model_name, field_name):
+        assert "boolean" in " ".join(str(error["msg"]) for error in caught)
+    else:
+        assert STRICT_DOOR in kinds(model_name, field_name)
+        assert any(str(error["type"]).endswith("_type") for error in caught), caught
+
+
+def assert_bound_reaches_schema_standard(
+    models: dict[str, type[BaseModel]], model_name: str, field_name: str
+) -> None:
+    """Kills a bound declared after the door: it would land as ``ge``, not ``minimum``."""
+    assert nonstandard_bounds(models[model_name], field_name) == []
+
+
+def assert_real_number_crosses(models: dict[str, type[BaseModel]], model_name: str, field_name: str) -> None:
+    """Kills an over-broad door: a legal number (not the boolean) must still validate."""
+    field = models[model_name].model_fields[field_name]
+    assert not refusals(models[model_name], field_name, 5.0 if base_type(field.annotation) is float else 5)
+
+
+def assert_omission_and_null_legal(
+    models: dict[str, type[BaseModel]], model_name: str, field_name: str
+) -> None:
+    """Kills a door that turns an absent or explicit ``null`` knob into a crash."""
+    model = models[model_name]
+    field = model.model_fields[field_name]
+    body = payload(model, field_name, None)
+    del body[field_name]
+    named = [error["type"] for error in errors(model, body) if error["loc"][:1] == (field_name,)]
+    assert named == (["missing"] if field.is_required() else []), named
+    if nullable(field):
+        assert not refusals(model, field_name, None)

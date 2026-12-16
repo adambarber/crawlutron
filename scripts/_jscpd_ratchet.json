@@ -1,5 +1,5 @@
 {
-  "count": 912,
+  "count": 906,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -378,13 +378,7 @@
     "tests/models/test_caller_identity_quota_bounds.py | tests/models/test_caller_key_secret_repr.py | b76a1d640128e254": 1,
     "tests/models/test_caller_identity_quota_bounds.py | tests/models/test_caller_key_secret_repr.py | d6a61bacf5913a4a": 1,
     "tests/models/test_crawl_result_elapsed_ms.py | tests/transport/test_scheduler.py | 67701237f9a5e138": 1,
-    "tests/models/test_numeric_request_surface.py | tests/sdk/test_sdk_numeric_request_surface.py | 0a8fb9ac6261f6b1": 1,
     "tests/models/test_numeric_request_surface.py | tests/sdk/test_sdk_numeric_request_surface.py | 48c3521e43622a26": 1,
-    "tests/models/test_numeric_request_surface.py | tests/sdk/test_sdk_numeric_request_surface.py | 7067d83e93f030e6": 1,
-    "tests/models/test_numeric_request_surface.py | tests/sdk/test_sdk_numeric_request_surface.py | 7fdd1e88c2a7731c": 1,
-    "tests/models/test_numeric_request_surface.py | tests/sdk/test_sdk_numeric_request_surface.py | bbbc52b340bfb934": 1,
-    "tests/models/test_numeric_request_surface.py | tests/sdk/test_sdk_numeric_request_surface.py | c45b105639e815ec": 1,
-    "tests/models/test_numeric_request_surface.py | tests/sdk/test_sdk_numeric_request_surface.py | dd6d7b4176bbfc7b": 1,
     "tests/models/test_numeric_wire_knobs.py | tests/models/test_numeric_wire_knobs.py | 7dad2ebca5eb76ca": 1,
     "tests/orchestration/test_admission_stall_yield.py | tests/orchestration/test_admission_stall_yield.py | 2720e48a5481f434": 1,
     "tests/orchestration/test_admission_stall_yield.py | tests/orchestration/test_admission_stall_yield.py | 6583077b96f97107": 1,

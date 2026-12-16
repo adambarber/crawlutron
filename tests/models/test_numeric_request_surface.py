@@ -23,13 +23,13 @@ from crawlutron_mcp.registry import TOOL_SPECS
 from tests._numeric_surface import (
     BOOLEAN_DOOR,
     NUMERIC_BASES,
-    STRICT_DOOR,
+    assert_bound_reaches_schema_standard,
+    assert_door_declared,
+    assert_omission_and_null_legal,
+    assert_real_number_crosses,
+    assert_refuses_boolean,
     base_type,
     door_kinds,
-    errors,
-    nonstandard_bounds,
-    nullable,
-    payload,
     refusals,
     walk,
 )
@@ -148,47 +148,27 @@ def test_response_and_state_models_stay_outside_the_request_surface() -> None:
 
 @pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
 def test_the_numeric_field_declares_a_door(model_name: str, field_name: str) -> None:
-    """Kills a bare ``int`` field: no declared door means no yes/no refusal at all."""
-    assert _kinds(model_name, field_name)
+    assert_door_declared(_kinds, model_name, field_name)
 
 
 @pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
 def test_the_door_refuses_a_boolean(model_name: str, field_name: str) -> None:
-    """Kills a door that is declared but does not fire: the loc and the message both red."""
-    model, _ = _field(model_name, field_name)
-    caught = refusals(model, field_name, True)
-    assert caught, f"{model_name}.{field_name} accepted True"
-    if BOOLEAN_DOOR in _kinds(model_name, field_name):
-        assert "boolean" in " ".join(str(error["msg"]) for error in caught)
-    else:
-        assert STRICT_DOOR in _kinds(model_name, field_name)
-        assert any(str(error["type"]).endswith("_type") for error in caught), caught
+    assert_refuses_boolean(_MODELS, _kinds, model_name, field_name)
 
 
 @pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
 def test_a_declared_bound_reaches_the_schema_standard(model_name: str, field_name: str) -> None:
-    """Kills a bound declared after the door: it would land as ``ge``, not ``minimum``."""
-    model, _ = _field(model_name, field_name)
-    assert nonstandard_bounds(model, field_name) == []
+    assert_bound_reaches_schema_standard(_MODELS, model_name, field_name)
 
 
 @pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
 def test_a_real_number_still_crosses(model_name: str, field_name: str) -> None:
-    """Kills an over-broad door: a legal number (not the boolean) must still validate."""
-    model, field = _field(model_name, field_name)
-    assert not refusals(model, field_name, 5.0 if base_type(field.annotation) is float else 5)
+    assert_real_number_crosses(_MODELS, model_name, field_name)
 
 
 @pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
 def test_omission_and_null_stay_legal(model_name: str, field_name: str) -> None:
-    """Kills a door that turns an absent or explicit ``null`` knob into a crash."""
-    model, field = _field(model_name, field_name)
-    body = payload(model, field_name, None)
-    del body[field_name]
-    named = [error["type"] for error in errors(model, body) if error["loc"][:1] == (field_name,)]
-    assert named == (["missing"] if field.is_required() else []), named
-    if nullable(field):
-        assert not refusals(model, field_name, None)
+    assert_omission_and_null_legal(_MODELS, model_name, field_name)
 
 
 @pytest.mark.parametrize(

@@ -12,16 +12,15 @@ from pydantic import BaseModel
 import crawlutron.models as core_models_package
 import crawlutron_sdk.models as sdk_models
 from tests._numeric_surface import (
-    BOOLEAN_DOOR,
     NUMERIC_BASES,
-    STRICT_DOOR,
+    assert_bound_reaches_schema_standard,
+    assert_door_declared,
+    assert_omission_and_null_legal,
+    assert_real_number_crosses,
+    assert_refuses_boolean,
     base_type,
     door_kinds,
-    errors,
     models_in,
-    nonstandard_bounds,
-    nullable,
-    payload,
     refusals,
     walk,
 )
@@ -57,6 +56,13 @@ def _core_mirror(model_name: str) -> type[BaseModel] | None:
     return _CORE_MODELS.get(model_name)
 
 
+_declared_door = assert_door_declared
+_refused_boolean = assert_refuses_boolean
+_standard_bound = assert_bound_reaches_schema_standard
+_crossed_number = assert_real_number_crosses
+_legal_omission = assert_omission_and_null_legal
+
+
 def test_the_census_visits_every_request_model() -> None:
     """Kills a renamed request model: the suffix rule would drop it from the walk."""
     assert len(_REQUESTS) == _PINNED_REQUEST_MODEL_COUNT
@@ -82,50 +88,29 @@ def test_the_census_covers_every_numeric_field() -> None:
     assert direct <= set(_NUMERIC_ROWS)
 
 
-@pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
+@pytest.mark.parametrize("model_name, field_name", _NUMERIC_ROWS, ids=_IDS)
 def test_the_numeric_field_declares_a_door(model_name: str, field_name: str) -> None:
-    """Kills a bare ``int`` field: a client could then send ``true`` as a count."""
-    assert _kinds(model_name, field_name)
+    _declared_door(_kinds, model_name, field_name)
 
 
-@pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
+@pytest.mark.parametrize("model_name, field_name", _NUMERIC_ROWS, ids=_IDS)
 def test_the_door_refuses_a_boolean(model_name: str, field_name: str) -> None:
-    """Kills a door that is declared but does not fire: the loc and the message both red."""
-    model = _MODELS[model_name]
-    caught = refusals(model, field_name, True)
-    assert caught, f"{model_name}.{field_name} accepted True"
-    assert caught[0]["loc"][:1] == (field_name,)
-    if BOOLEAN_DOOR in _kinds(model_name, field_name):
-        assert "boolean" in " ".join(str(error["msg"]) for error in caught)
-    else:
-        assert STRICT_DOOR in _kinds(model_name, field_name)
-        assert any(str(error["type"]).endswith("_type") for error in caught), caught
+    _refused_boolean(_MODELS, _kinds, model_name, field_name, require_loc=True)
 
 
-@pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
+@pytest.mark.parametrize("model_name, field_name", _NUMERIC_ROWS, ids=_IDS)
 def test_a_declared_bound_reaches_the_schema_standard(model_name: str, field_name: str) -> None:
-    """Kills a bound declared after the door: it would land as ``ge``, not ``minimum``."""
-    assert nonstandard_bounds(_MODELS[model_name], field_name) == []
+    _standard_bound(_MODELS, model_name, field_name)
 
 
-@pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
+@pytest.mark.parametrize("model_name, field_name", _NUMERIC_ROWS, ids=_IDS)
 def test_a_real_number_still_crosses(model_name: str, field_name: str) -> None:
-    """Kills an over-broad door: a legal number (not the boolean) must still validate."""
-    field = _MODELS[model_name].model_fields[field_name]
-    assert not refusals(_MODELS[model_name], field_name, 5.0 if base_type(field.annotation) is float else 5)
+    _crossed_number(_MODELS, model_name, field_name)
 
 
-@pytest.mark.parametrize(("model_name", "field_name"), _NUMERIC_ROWS, ids=_IDS)
+@pytest.mark.parametrize("model_name, field_name", _NUMERIC_ROWS, ids=_IDS)
 def test_omission_and_null_stay_legal(model_name: str, field_name: str) -> None:
-    """Kills a door that turns an absent or explicit ``null`` knob into a client crash."""
-    model = _MODELS[model_name]
-    field = model.model_fields[field_name]
-    body = payload(model, field_name, None)
-    del body[field_name]
-    named = [error["type"] for error in errors(model, body) if error["loc"][:1] == (field_name,)]
-    assert named == (["missing"] if field.is_required() else []), named
-    if nullable(field):
-        assert not refusals(model, field_name, None)
+    _legal_omission(_MODELS, model_name, field_name)
 
 
 def test_a_mirrored_numeric_knob_refuses_the_same_boolean_in_both_packages() -> None:
