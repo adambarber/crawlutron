@@ -1,5 +1,5 @@
 {
-  "count": 884,
+  "count": 874,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -583,11 +583,6 @@
     "tests/test_commit_author_guard.py | tests/test_commit_citation_gate.py | 6af1991c669ac058": 1,
     "tests/test_commit_citation_gate.py | tests/test_commit_citation_gate.py | 6d930db772110a1d": 1,
     "tests/test_commit_citation_gate_git_failure.py | tests/test_commit_citation_gate_git_failure.py | 0dd9c441fdcc11e2": 1,
-    "tests/test_commit_citation_gate_git_failure.py | tests/test_commit_citation_gate_git_failure.py | 3d8aff3fc6808230": 1,
-    "tests/test_commit_citation_gate_git_failure.py | tests/test_commit_citation_gate_git_failure.py | a3307dea5e694214": 3,
-    "tests/test_commit_citation_gate_git_failure.py | tests/test_commit_citation_gate_git_failure.py | f0f3adb17a012757": 2,
-    "tests/test_commit_citation_gate_git_failure.py | tests/test_commit_citation_gate_git_failure.py | f2148384616db8ec": 1,
-    "tests/test_commit_citation_gate_git_failure.py | tests/test_commit_citation_gate_git_failure.py | f3e3b80e7e14d19b": 3,
     "tests/test_console_mask.py | tests/test_console_mask.py | 075a5c38ddf8650d": 1,
     "tests/test_delivery_gate.py | tests/test_delivery_gate.py | 4b274a1f81a48906": 1,
     "tests/test_delivery_gate.py | tests/test_delivery_gate.py | 670fffb7f146be0c": 1,
