@@ -10,7 +10,11 @@ import uvicorn
 
 from crawlutron.config.env import get_env_text
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.config.settings_cache import get_cached_settings
+from crawlutron.config.settings_cache import (
+    SettingsStore,
+    get_cached_settings,
+    install_settings_store,
+)
 from crawlutron_rest.bind_posture import refuse_private_targets_on_exposed_bind, warn_if_bound_off_loopback
 from crawlutron_service import __main__ as service_main
 from crawlutron_service.runtime import SERVICE_PORT, resolve_port, runtime_from
@@ -156,7 +160,8 @@ def test_default_boot_stays_quiet_and_publishes_no_bind(monkeypatch, caplog) -> 
 def test_the_log_level_flag_reaches_the_served_app_settings(
     monkeypatch, flag: str, settings_level: str, uvicorn_level: str
 ) -> None:
-    """One flag governs both uvicorn and the served app's settings logger."""
+    """One flag governs uvicorn and the service's settings logger."""
+    install_settings_store(SettingsStore())
     recorded = _start_uvicorn(monkeypatch)
     assert service_main.main(["--log-level", flag]) == 0
     assert get_env_text(_LOG_LEVEL_ENV) == flag
