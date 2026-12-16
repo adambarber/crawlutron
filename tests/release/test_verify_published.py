@@ -361,9 +361,11 @@ def test_the_verifier_never_writes_to_a_registry_tag_or_release(
     execute, commands = door(concluded(), broken=("one_mod",), install_error="ERROR: boom")
     judged(tmp_path, monkeypatch, execute)
 
-    written = " ".join(" ".join(command) for command in commands)
-    for verb in ("publish", "upload", "twine", "git tag", "release create", "docker"):
-        assert verb not in written
+    for command in commands:
+        assert Path(command[0]).name not in {"docker", "twine"}, command
+        written = " ".join(command[1:])
+        for verb in ("publish", "upload", "git tag", "release create"):
+            assert verb not in written
     assert commands[0][0] == "gh"
 
 

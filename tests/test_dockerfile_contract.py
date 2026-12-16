@@ -347,7 +347,7 @@ def test_the_release_workflow_builds_through_the_script() -> None:
 
 
 def test_the_release_image_step_carries_the_docker_hub_credentials() -> None:
-    """Docker Hub login belongs to the release job alone, and never to a pull request."""
+    """The release image step carries the Docker Hub credentials and never runs on a pull request."""
     jobs = workflow_document("release.yml").get("jobs")
     assert isinstance(jobs, dict)
     image_steps = [
@@ -366,15 +366,33 @@ def test_the_release_image_step_carries_the_docker_hub_credentials() -> None:
         assert step.get("if") == "github.event_name != 'pull_request'"
 
 
-def test_no_ci_path_outside_the_release_job_can_push_an_image() -> None:
-    """packaging.yml builds only: no registry login step and no Docker Hub secrets."""
-    text = read_tracked(SERVICE_ROOT / ".github/workflows/packaging.yml")
-    assert "docker/login-action" not in text, "packaging.yml must not log in to a registry"
-    assert "DOCKERHUB_" not in text, "packaging.yml must not hold registry credentials"
+def test_packaging_authenticates_only_to_pull_and_never_pushes() -> None:
+    """packaging.yml logs in before setup-buildx to avoid anonymous pull limits, and never pushes."""
+    jobs = workflow_document("packaging.yml").get("jobs")
+    assert isinstance(jobs, dict)
+    image_job = jobs.get("packaging-image")
+    assert isinstance(image_job, dict)
+    steps = [step for step in image_job.get("steps", []) if isinstance(step, dict)]
+    logins = [index for index, step in enumerate(steps) if "docker/login-action" in str(step.get("uses", ""))]
+    buildx = [
+        index for index, step in enumerate(steps) if "docker/setup-buildx-action" in str(step.get("uses", ""))
+    ]
+    builds = [
+        index for index, step in enumerate(steps) if "docker/build-push-action" in str(step.get("uses", ""))
+    ]
+    assert len(logins) == 1, f"packaging.yml must log in once, found {len(logins)}"
+    assert buildx and builds, "packaging.yml must set up buildx and build the image"
+    assert logins[0] < buildx[0], "the Docker Hub login must precede setup-buildx, which pulls buildkit"
+    assert logins[0] < builds[0], "the Docker Hub login must precede the image build"
+    with_ = steps[logins[0]].get("with")
+    assert isinstance(with_, dict)
+    assert with_.get("username") == "${{ secrets.DOCKERHUB_USERNAME }}"
+    assert with_.get("password") == "${{ secrets.DOCKERHUB_TOKEN }}"
     for step in image_build_steps("packaging.yml"):
         with_ = step.get("with")
         assert isinstance(with_, dict)
         assert with_.get("push") is False, "packaging.yml must never push"
+        assert "secrets" not in with_, "packaging.yml must not pass a secret into a build"
 
 
 def test_default_build_target_is_the_reload_free_runtime() -> None:

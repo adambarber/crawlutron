@@ -63,6 +63,16 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
+      - name: Log in to Docker Hub for public pulls
+        # setup-buildx pulls moby/buildkit from Docker Hub, which rate-limits
+        # unauthenticated pulls from shared runner IPs. This authenticates the pull only;
+        # the build step still receives no credentials and never pushes. Fork pull
+        # requests receive no secrets, so they skip the login rather than fail on empty inputs.
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Select the cache export
         id: cache
