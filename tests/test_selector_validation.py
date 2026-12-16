@@ -44,3 +44,11 @@ def test_valid_css_selector_accepted():
 def test_valid_xpath_accepted():
     policy = CrawlPolicy(xpath="//div[@class='content']//p[1]/text()")
     assert policy.xpath == "//div[@class='content']//p[1]/text()"
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_css_selector_is_refused_like_blank_xpath(blank):
+    with pytest.raises(ValidationError, match="css_selector"):
+        CrawlPolicy(css_selector=blank)
+    with pytest.raises(ValidationError, match="xpath"):
+        CrawlPolicy(xpath=blank)

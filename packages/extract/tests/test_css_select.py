@@ -23,7 +23,7 @@ from tests._walk_primitives import discovered_files
 
 _CHAIN_SHAPE = "list[tuple[list[tuple[str, ...]], str | None]]"
 
-REFUSED = ["//a[", "'unmatched", '"unmatched']
+REFUSED = ["", "   ", "//a[", "'unmatched", '"unmatched']
 ACCEPTED = ["[a^='v']", "[a$='v']", "[a*='v']", "[a='v']", '[a="v"]', "[a=v]", "[a]"]
 
 
